@@ -186,34 +186,49 @@ export default async function handler(req, res) {
           }
 
           // Capture outgoing dealer on this table so push completion is auditable
+          // and duration_minutes + current_status stay in sync with tables/dealer-scan.
+          const nowMs = Date.now();
+          const nowIso = new Date(nowMs).toISOString();
           let previousDealerEnded = null;
+          let outgoingDealerId = null;
           try {
               const { data: prevRot, error: prevRotErr } = await getSupabase()
                   .from('commander_dealer_rotations')
-                  .select('id, dealer_name')
+                  .select('id, dealer_id, dealer_name, started_at')
                   .eq('venue_id', venueId)
                   .eq('table_number', tableNum)
                   .is('ended_at', null)
-                  .limit(1);
+                  .limit(5);
               if (prevRotErr) {
                   console.warn('[dealer/scan-in] previous rotation read warning:', prevRotErr.message || prevRotErr);
-              } else if (prevRot?.[0]?.dealer_name && prevRot[0].dealer_name !== dealerName) {
-                  previousDealerEnded = prevRot[0].dealer_name;
+              } else if (Array.isArray(prevRot) && prevRot.length > 0) {
+                  for (const row of prevRot) {
+                      const startedMs = row.started_at ? new Date(row.started_at).getTime() : NaN;
+                      const durMins = Number.isFinite(startedMs) ? Math.max(0, Math.round((nowMs - startedMs) / 60000)) : null;
+                      noteWrite(await getSupabase()
+                          .from('commander_dealer_rotations')
+                          .update({ ended_at: nowIso, ...(durMins !== null ? { duration_minutes: durMins } : {}) })
+                          .eq('id', row.id)
+                          .eq('venue_id', venueId), 'dealer/scan-in:commander_dealer_rotations.update');
+                      if (row.dealer_name && row.dealer_name !== dealerName && !previousDealerEnded) {
+                          previousDealerEnded = row.dealer_name;
+                          outgoingDealerId = row.dealer_id || null;
+                      }
+                  }
               }
           } catch { /* non-fatal */ }
 
-          // End any current dealer rotation for this table
+          // End any remaining open rotation for this table or for this dealer at another table
           noteWrite(await getSupabase()
               .from('commander_dealer_rotations')
-              .update({ ended_at: new Date().toISOString() })
+              .update({ ended_at: nowIso })
               .eq('venue_id', venueId)
               .eq('table_number', tableNum)
               .is('ended_at', null), 'dealer/scan-in:commander_dealer_rotations.update');
 
-          // Also end any current rotation for this dealer (if they were at another table)
           noteWrite(await getSupabase()
               .from('commander_dealer_rotations')
-              .update({ ended_at: new Date().toISOString() })
+              .update({ ended_at: nowIso })
               .eq('venue_id', venueId)
               .eq('dealer_id', dealerId)
               .is('ended_at', null), 'dealer/scan-in:commander_dealer_rotations.update');
@@ -257,12 +272,34 @@ export default async function handler(req, res) {
                   dealer_name: dealerName,
                   table_number: tableNum,
                   rotation_date: businessDateKey(new Date(), rotationTimeZone, rotationRolloverHour),
-                  started_at: new Date().toISOString()
+                  started_at: nowIso
               })
               .select()
               .maybeSingle();
 
           if (rotationError) throw rotationError;
+
+          // Sync active game dealer_staff_id and dealer current_status (matching tables/dealer-scan.js)
+          if (tableRow?.id) {
+              noteWrite(await getSupabase()
+                  .from('commander_games')
+                  .update({ dealer_staff_id: staffBadge?.id || dealerId })
+                  .eq('venue_id', venueId)
+                  .eq('table_id', tableRow.id)
+                  .in('status', ['waiting', 'running']), 'dealer/scan-in:commander_games.update');
+          }
+          if (outgoingDealerId && String(outgoingDealerId) !== String(dealerId)) {
+              noteWrite(await getSupabase()
+                  .from('commander_dealers')
+                  .update({ current_status: 'available' })
+                  .eq('id', outgoingDealerId)
+                  .eq('venue_id', venueId), 'dealer/scan-in:commander_dealers.outgoing');
+          }
+          noteWrite(await getSupabase()
+              .from('commander_dealers')
+              .update({ current_status: 'dealing' })
+              .eq('id', dealerId)
+              .eq('venue_id', venueId), 'dealer/scan-in:commander_dealers.incoming');
 
           // Update member's last visit (only when matched against a real commander_members row)
           const linkedMemberId = member?._is_staff_badge ? (member.member_id || null) : member?.id;
@@ -270,8 +307,8 @@ export default async function handler(req, res) {
               noteWrite(await getSupabase()
                   .from('commander_members')
                   .update({
-                      last_visit: new Date().toISOString(),
-                      updated_at: new Date().toISOString()
+                      last_visit: nowIso,
+                      updated_at: nowIso
                   })
                   .eq('id', linkedMemberId)
                   .eq('venue_id', venueId), 'dealer/scan-in:commander_members.update');
@@ -291,7 +328,7 @@ export default async function handler(req, res) {
                   // reads them. The tablets render only name, photo_url, started_at.
                   dealer: {
                       name: dealerName,
-                      photo_url: member.photo_url,
+                      photo_url: staffBadge?.photo_url || member?.photo_url || null,
                       started_at: rotation.started_at
                   },
                   rotation_id: rotation.id,

@@ -1615,8 +1615,13 @@ export default function TableTabletsPage() {
         setClaimingTable(parsedNum);
         try {
             const existingToken = getDeviceCredential(venueId, parsedNum);
+            const prevTableNum = Number(tableLock?.table_number || 0);
+            const prevToken = (prevTableNum > 0 && prevTableNum !== parsedNum)
+                ? getDeviceCredential(venueId, prevTableNum)
+                : '';
             const headers = { 'Content-Type': 'application/json' };
             if (existingToken) headers[DEVICE_CREDENTIAL_HEADER] = existingToken;
+            if (prevToken) headers['x-previous-device-credential'] = prevToken;
             const res = await commanderFetch('/api/commander/dealer/device-token', {
                 method: 'POST',
                 headers,
@@ -1629,6 +1634,9 @@ export default function TableTabletsPage() {
             const json = await parseApiResponse(res);
             if (res.ok && json.success) {
                 const payload = apiData(json);
+                if (prevToken && prevTableNum > 0 && prevTableNum !== parsedNum) {
+                    clearDeviceCredential(venueId, prevTableNum);
+                }
                 const mintedToken = String(payload?.token || payload?.device_token || '').trim();
                 if (mintedToken) {
                     storeDeviceCredential(venueId, mintedToken, payload?.expires_at || null, parsedNum);
@@ -1718,13 +1726,14 @@ export default function TableTabletsPage() {
         claimTableForThisDevice(tableNumber);
     }, [claimTableForThisDevice]);
 
-    // Release this device's pairing when a manager unlocks the tablet with their PIN
+    // Release this device's pairing when a manager unlocks the tablet with their PIN.
+    // Retries server DELETE before clearing local credential so a transient Wi-Fi blip
+    // cannot orphan the table as Taken for 30 days.
     onUnlockCleanupRef.current = (verifiedManagerStaff) => {
         const prevLock = tableLock;
         exitTabletFullscreen().catch(() => {});
         if (!prevLock?.table_number || !venueId) return;
         const unlockedTable = Number(prevLock.table_number);
-        clearDeviceCredential(venueId, unlockedTable);
         const revokeBody = prevLock.device_id
             ? { device_id: prevLock.device_id, table_number: unlockedTable, venue_id: venueId }
             : prevLock.pairing_id
@@ -1735,14 +1744,29 @@ export default function TableTabletsPage() {
             if (verifiedManagerStaff?.sig) {
                 headers['x-staff-session'] = JSON.stringify(verifiedManagerStaff);
             }
-            commanderFetch('/api/commander/dealer/device-token', {
-                method: 'DELETE',
-                headers,
-                body: JSON.stringify(revokeBody),
-            })
-                .then(() => fetchDisplayStatus())
-                .catch(() => {});
+            const attemptRevoke = async (attemptsLeft) => {
+                try {
+                    const res = await commanderFetch('/api/commander/dealer/device-token', {
+                        method: 'DELETE',
+                        headers,
+                        body: JSON.stringify(revokeBody),
+                    });
+                    if (res.ok) {
+                        clearDeviceCredential(venueId, unlockedTable);
+                        fetchDisplayStatus();
+                        return;
+                    }
+                } catch { /* retry below */ }
+                if (attemptsLeft > 0) {
+                    setTimeout(() => { attemptRevoke(attemptsLeft - 1); }, 800);
+                } else {
+                    setToast({ type: 'error', text: `Table ${unlockedTable} Unlocked Locally - Tap Unpair If Still Marked Taken` });
+                    fetchDisplayStatus();
+                }
+            };
+            attemptRevoke(2);
         } else {
+            clearDeviceCredential(venueId, unlockedTable);
             fetchDisplayStatus();
         }
     };
@@ -2728,7 +2752,7 @@ const headers = { 'Content-Type': 'application/json' };
         if (!seatScanner || typeof window === 'undefined') return undefined;
         const onHardwareScan = (event) => {
             const parsed = event?.detail;
-            if (!parsed || (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id' && parsed.kind !== 'raw_scan')) return;
+            if (!parsed || (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id' && parsed.kind !== 'staff_badge' && parsed.kind !== 'raw_scan')) return;
             const code = String(parsed.code || parsed.raw || '').trim();
             if (!code || seatSubmitRef.current) return;
             event.preventDefault();
@@ -2738,6 +2762,22 @@ const headers = { 'Content-Type': 'application/json' };
         window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
         return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
     }, [seatScanner]);
+
+    // USB / Bluetooth hardware wedge listener while Dealer Scan-In modal is open
+    // (accepts both STAFF- badges AND employee player CMD-/CMDV2. cards hands-free)
+    useEffect(() => {
+        if (!scanningTable || typeof window === 'undefined') return undefined;
+        const onHardwareScan = (event) => {
+            const parsed = event?.detail;
+            if (!parsed || (parsed.kind !== 'staff_badge' && parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id' && parsed.kind !== 'raw_scan')) return;
+            const code = String(parsed.code || parsed.raw || '').trim();
+            if (!code || dealerScanSubmitRef.current) return;
+            event.preventDefault();
+            handleDealerScan(code, { fromCamera: false });
+        };
+        window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+        return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    }, [scanningTable]);
 
     // ── Renders a single table visualization (reused in grid and fullscreen) ──
     const renderTableVisual = (table, isFullscreen = false) => {

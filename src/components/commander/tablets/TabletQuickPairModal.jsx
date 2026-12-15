@@ -39,6 +39,7 @@ import {
   resolveTableAssignmentState,
 } from '../../../lib/commander/tabletQuickPair';
 import { HARDWARE_SCAN_EVENT } from '../../../lib/commander/hardwareWedge';
+import { acquireTabletCameraStream, formatCameraError } from '../../../lib/commander/cameraErrors';
 
 export default function TabletQuickPairModal({
   open = false,
@@ -119,6 +120,7 @@ export default function TabletQuickPairModal({
           scannedVenueId: parsed.venueId,
         });
         if (!ok) {
+          onRefreshStatus?.();
           setErrorMsg(`Could Not Pair Table ${parsed.tableNumber} - Check If Position Was Just Taken`);
           return false;
         }
@@ -127,6 +129,7 @@ export default function TabletQuickPairModal({
       if (parsed.kind === 'table_url') {
         const ok = await onClaimRef.current?.(parsed.tableNumber);
         if (!ok) {
+          onRefreshStatus?.();
           setErrorMsg(`Could Not Claim Table ${parsed.tableNumber} - Check If Position Was Just Taken`);
           return false;
         }
@@ -137,7 +140,7 @@ export default function TabletQuickPairModal({
       qrSubmitRef.current = false;
       setRedeemingQr(false);
     }
-  }, [venueId, displayStatus, stopCamera]);
+  }, [venueId, displayStatus, stopCamera, onRefreshStatus]);
 
   const startCamera = useCallback((facing = cameraFacing) => {
     stopCamera();
@@ -155,9 +158,7 @@ export default function TabletQuickPairModal({
         return;
       }
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: facing, width: { ideal: 640 }, height: { ideal: 480 } },
-        });
+        const stream = await acquireTabletCameraStream({ facingMode: facing });
         if (scannerGenRef.current !== gen) {
           stream.getTracks().forEach((t) => t.stop());
           return;
@@ -175,6 +176,13 @@ export default function TabletQuickPairModal({
           } else if (attempts < 20) {
             attempts += 1;
             scanTimeoutRef.current = setTimeout(attachVideo, 100);
+            return;
+          } else {
+            // Video element failed to mount after retries — release camera tracks cleanly.
+            stream.getTracks().forEach((t) => t.stop());
+            if (streamRef.current === stream) streamRef.current = null;
+            setCameraOpen(false);
+            setErrorMsg('Camera Preview Unavailable - Tap An Open Table Below Or Paste Pairing Code');
             return;
           }
           Promise.all([
@@ -205,10 +213,10 @@ export default function TabletQuickPairModal({
           });
         };
         attachVideo();
-      } catch {
+      } catch (camErr) {
         if (scannerGenRef.current !== gen) return;
         setCameraOpen(false);
-        setErrorMsg('Camera Access Denied - Tap An Open Table Below Or Paste Pairing Code');
+        setErrorMsg(formatCameraError(camErr) || 'Camera Access Denied - Tap An Open Table Below Or Paste Pairing Code');
       }
     }, 180);
   }, [cameraFacing, stopCamera, handleDecodedPairingValue]);

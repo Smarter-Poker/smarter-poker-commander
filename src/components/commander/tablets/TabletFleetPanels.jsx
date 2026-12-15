@@ -69,6 +69,7 @@ import { formatLastSeen } from '../../../lib/commander/floorAttention';
 import { getDeviceCredential } from '../../../lib/commander/tabletCredentialClient';
 import {
   extractLocalCredentialPairingId,
+  isStandalonePwaMode,
   isTabletFullscreenOrStandalone,
   requestTabletFullscreen,
   exitTabletFullscreen,
@@ -383,8 +384,8 @@ export function QrPairingWizardModal({
           </SatinButton>
           <a
             href={previewUrl}
-            target="_blank"
-            rel="noopener noreferrer"
+            target={isStandalonePwaMode() ? undefined : '_blank'}
+            rel={isStandalonePwaMode() ? undefined : 'noopener noreferrer'}
             className="cmd-satin-btn"
             data-variant="ghost"
             style={{ flex: 1, minHeight: 44, textDecoration: 'none' }}
@@ -2743,8 +2744,8 @@ export default function TabletFleetPanels({
 
                 <a
                   href={`/commander/tablet/${tNum}?venue=${encodeURIComponent(venueId || '')}&preview=1`}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  target={isStandalonePwaMode() ? undefined : '_blank'}
+                  rel={isStandalonePwaMode() ? undefined : 'noopener noreferrer'}
                   className="cmd-satin-btn"
                   data-variant="ghost"
                   style={{
