@@ -33,6 +33,32 @@ const EVENT_POLL_MS = 60000;
 const PAYOUTS_SHOWN = 9;
 const PAGE_CSS = 'html, body { background: radial-gradient(ellipse at 50% -10%, #0b2a55 0%, #03070d 58%) fixed, #03070d !important; }';
 
+const PHONE_ES_OVERRIDES = Object.freeze({
+  'blinds': 'Ciegas',
+  'ante': 'Ante',
+  'resume alert': 'Alerta De Reanudacion',
+  'alert me before resume': 'Avisarme Antes De Reanudar',
+  'alerts on': 'Alertas Activas',
+  'resumes in': 'Reanuda En',
+  'awaiting td resume': 'Esperando Al Director',
+  'dismiss': 'Cerrar',
+  'play has resumed': 'El Juego Se Ha Reanudado',
+  'one minute until play resumes': 'Un Minuto Para Reanudar',
+  'two minutes until play resumes': 'Dos Minutos Para Reanudar',
+  'please return to your seat': 'Por Favor Regrese A Su Asiento',
+  'play resumes soon': 'El Juego Reanuda Pronto',
+});
+
+function translatePhoneLabel(text, locale) {
+  if (locale !== 'es' || !text) return text;
+  const translated = tvTranslate(text, 'es');
+  if (translated && translated !== text) return translated;
+  const key = String(text).trim().toLowerCase();
+  if (PHONE_ES_OVERRIDES[key]) return PHONE_ES_OVERRIDES[key];
+  if (/^level\s+\d+$/i.test(key)) return text.replace(/^level/i, 'Nivel');
+  return text;
+}
+
 function playPhoneGentleChime() {
   if (typeof window === 'undefined') return;
   try {
@@ -54,6 +80,7 @@ export default function TournamentClockPhone() {
   const [locale, setLocale] = useState('en');
   const [alertsOn, setAlertsOn] = useState(false);
   const [resumeBanner, setResumeBanner] = useState(null);
+  const [colorUpDetails, setColorUpDetails] = useState(null);
   const eventRef = useRef(null);
   const tilesRef = useRef(null);
   const eventAtRef = useRef(0);
@@ -74,7 +101,7 @@ export default function TournamentClockPhone() {
     if (q === 'es' || q === 'en') { setLocale(q); return; }
     if (typeof navigator !== 'undefined' && /^es\b/i.test(navigator.language || '')) setLocale('es');
   }, [router.query.lang]);
-  const tr = useCallback(text => tvTranslate(text, locale), [locale]);
+  const tr = useCallback(text => translatePhoneLabel(text, locale), [locale]);
 
   const load = useCallback(async (signal) => {
     if (!id) return;
@@ -91,6 +118,7 @@ export default function TournamentClockPhone() {
       if (res.status === 404) { setState('missing'); return; }
       if (!res.ok || !json?.success) { setState(s => (s === 'ready' ? 'stale' : 'error')); return; }
       const data = apiData(json);
+      setColorUpDetails(data?.colorUpDetails || data?.color_up_details || data?.clock?.colorUpDetails || null);
       const next = publicClockView(eventRef.current, data, { nowMs: Number(data.server_now_ms) || Date.now() });
       // The room's tiles decide which extra records the next read asks for.
       const ids = layoutTileIds(next.layout);
@@ -128,7 +156,7 @@ export default function TournamentClockPhone() {
     return Math.max(0, Math.min(100, 100 - (remaining / (minutes * 60)) * 100));
   }, [view, remaining]);
 
-  const toggleResumeAlerts = useCallback(() => {
+  const toggleResumeAlerts = useCallback(async () => {
     const next = !alertsOn;
     setAlertsOn(next);
     if (typeof window !== 'undefined' && id) {
@@ -139,13 +167,30 @@ export default function TournamentClockPhone() {
     }
     if (next) {
       if (typeof Notification !== 'undefined' && typeof Notification.requestPermission === 'function' && Notification.permission === 'default') {
-        try { Notification.requestPermission().catch?.(() => {}); } catch { /* ignore */ }
+        try { await Notification.requestPermission(); } catch { /* ignore */ }
+      }
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && typeof window !== 'undefined' && 'PushManager' in window && id) {
+        try {
+          const registration = await navigator.serviceWorker.ready;
+          const existingSub = await registration?.pushManager?.getSubscription?.();
+          const subJson = existingSub?.toJSON ? existingSub.toJSON() : existingSub || null;
+          const hasValidPushSub = Boolean(subJson?.endpoint && subJson?.keys?.p256dh && subJson?.keys?.auth);
+          await fetch(`/api/commander/tournaments/${encodeURIComponent(id)}/break-alert`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(
+              hasValidPushSub
+                ? { subscription: subJson, locale }
+                : { channel: 'browser', locale }
+            ),
+          }).catch(() => {});
+        } catch { /* gracefully keep local notification + chime fallback */ }
       }
       playPhoneGentleChime();
     } else {
       setResumeBanner(null);
     }
-  }, [alertsOn, id]);
+  }, [alertsOn, id, locale]);
 
   const triggerResumeAlert = useCallback((headline, detail) => {
     setResumeBanner({ headline, detail });
@@ -251,7 +296,48 @@ export default function TournamentClockPhone() {
                   {alertsOn ? <BellRing size={14} aria-hidden="true" /> : <Bell size={14} aria-hidden="true" />}
                   {alertsOn ? tr('Alerts On') : tr('Alert Me Before Resume')}
                 </SatinButton>
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  data-testid="phone-lang-toggle"
+                  aria-label="Toggle Language Between English And Spanish"
+                  onClick={() => setLocale((prev) => (prev === 'es' ? 'en' : 'es'))}
+                  style={{ minHeight: 40, padding: '6px 12px', fontSize: 12, fontWeight: 800 }}
+                >
+                  {locale === 'es' ? 'ES / EN' : 'EN / ES'}
+                </SatinButton>
               </div>
+              {colorUpDetails?.label && (
+                <div
+                  data-testid="phone-color-up-badge"
+                  style={{
+                    marginTop: 8,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '6px 12px',
+                    borderRadius: 999,
+                    background: 'rgba(10, 24, 41, 0.9)',
+                    border: '1px solid #1054AE',
+                    color: '#F2F7FF',
+                    fontSize: 12,
+                    fontWeight: 800,
+                  }}
+                >
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      width: 10,
+                      height: 10,
+                      borderRadius: '50%',
+                      background: colorUpDetails.hex || colorUpDetails.color || '#1054AE',
+                      border: '1.5px solid rgba(255,255,255,0.7)',
+                      flexShrink: 0,
+                    }}
+                  />
+                  <span>{colorUpDetails.label}</span>
+                </div>
+              )}
             </header>
 
             {resumeBanner && (

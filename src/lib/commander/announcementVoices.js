@@ -16,6 +16,16 @@
  *   - Shared `localStorage` persistence (`commander_announcer_voice`) & cross-tab sync
  */
 import { PA_PRIORITY, emitPaCaption, setPaDucking } from './paQueueArbiter.js';
+import {
+  PA_CHIME_PRESETS,
+  PA_EQ_PRESETS,
+  applyRoomEqPreset,
+  markAudioAutoplayBlocked,
+  playPreAnnouncementChime,
+} from './paAudioEnhancer.js';
+import { resolveCachedAudioUrl } from './offlineAudioCache.js';
+
+export { PA_CHIME_PRESETS, PA_EQ_PRESETS };
 
 export const ANNOUNCER_VOICE_STORAGE_KEY = 'commander_announcer_voice';
 export const ANNOUNCER_VOICE_EVENT = 'commander-announcer-voice-change';
@@ -119,6 +129,7 @@ const VOICE_IDS = new Set(ANNOUNCER_VOICES.map((v) => v.id));
 
 let activeAudio = null;
 let activeEndedListener = null;
+let activeObjectUrlRevoke = null;
 let pendingTimer = null;
 let playSeq = 0;
 let audioLockState = 'unknown'; // 'unknown' | 'armed' | 'locked'
@@ -394,13 +405,16 @@ export function armRoomAudio(voiceId) {
             probe.pause();
           } catch { /* ignore */ }
           setAudioLockState('armed');
+          markAudioAutoplayBlocked(false);
         }).catch((err) => {
           if (err && (err.name === 'NotAllowedError' || /not allowed|user didn't interact/i.test(String(err.message || '')))) {
             setAudioLockState('locked');
+            markAudioAutoplayBlocked(true);
           }
         });
       } else {
         setAudioLockState('armed');
+        markAudioAutoplayBlocked(false);
       }
       unlocked = true;
     }
@@ -409,6 +423,7 @@ export function armRoomAudio(voiceId) {
   }
   if (unlocked) {
     setAudioLockState('armed');
+    markAudioAutoplayBlocked(false);
     preloadAnnouncerVoice(voiceId || getSelectedAnnouncerVoice()).catch(() => {});
   }
   return unlocked;
@@ -581,12 +596,21 @@ export function buildBlindAnnouncementClips(level = {}) {
   return ['level_up'];
 }
 
+function revokeActiveObjectUrl() {
+  if (typeof activeObjectUrlRevoke === 'function') {
+    const fn = activeObjectUrlRevoke;
+    activeObjectUrlRevoke = null;
+    try { fn(); } catch { /* ignore */ }
+  }
+}
+
 export function stopAnnouncementClip() {
   playSeq += 1;
   if (pendingTimer) {
     clearTimeout(pendingTimer);
     pendingTimer = null;
   }
+  revokeActiveObjectUrl();
   releaseDucking();
   if (!activeAudio) return;
   try {
@@ -605,6 +629,7 @@ export function resetAnnouncementDedupe() {
   stopAnnouncementClip();
   recentDedupeMap.clear();
   audioLockState = 'unknown';
+  markAudioAutoplayBlocked(false);
   lastAnnouncementPlayedAt = null;
   activeAudio = null;
   activeEndedListener = null;
@@ -636,6 +661,7 @@ function claimDedupeKey(dedupeKey, dedupeMs = DEFAULT_DEDUPE_MS) {
 }
 
 export function playAnnouncementClipDetailed(clipKey, options = {}) {
+  if (options?.muted === true) return { played: false, suppressed: false, reason: 'muted' };
   if (typeof window === 'undefined') return { played: false, suppressed: false, reason: 'ssr' };
   const AudioCtor = window.Audio;
   if (typeof AudioCtor !== 'function') return { played: false, suppressed: false, reason: 'no_audio' };
@@ -651,6 +677,11 @@ export function playAnnouncementClipDetailed(clipKey, options = {}) {
   const url = getAnnouncementClipUrl(voiceId, resolvedClip);
   if (!url) return { played: false, suppressed: false, reason: 'no_url' };
 
+  const rawVol = typeof options?.volume === 'number' ? options.volume : 1.0;
+  const safeVol = Number.isFinite(rawVol) ? Math.min(1, Math.max(0, rawVol)) : 1.0;
+  const eqPreset = options?.eqPreset || 'standard';
+  const chimePreset = options?.chimePreset || 'none';
+
   const delayMs = Number.isFinite(Number(options?.delayMs)) && Number(options.delayMs) > 0
     ? Math.min(2000, Math.round(Number(options.delayMs)))
     : 0;
@@ -662,7 +693,11 @@ export function playAnnouncementClipDetailed(clipKey, options = {}) {
   stopAnnouncementClip();
   const seq = playSeq;
 
-  const startSpanishChainedPlayback = (safeVol) => {
+  if (chimePreset && chimePreset !== 'none') {
+    playPreAnnouncementChime(chimePreset, { volume: safeVol });
+  }
+
+  const startSpanishChainedPlayback = (vol) => {
     if (seq !== playSeq) return;
     const esUrl = getAnnouncementClipUrl('mateo', resolvedClip);
     if (!esUrl || !activeAudio) {
@@ -674,41 +709,69 @@ export function playAnnouncementClipDetailed(clipKey, options = {}) {
     const onEsEnded = () => {
       if (esEnded || seq !== playSeq) return;
       esEnded = true;
+      revokeActiveObjectUrl();
       releaseDucking();
     };
-    try {
-      audio.muted = false;
-      audio.volume = safeVol;
-      audio.src = preloadedBlobUrls.get(esUrl) || esUrl;
-      if (!audio.readyState || audio.readyState > 0) {
-        try { audio.currentTime = 0; } catch { /* Safari InvalidStateError */ }
+    const launchEs = (resolvedSrc, revokeFn) => {
+      if (seq !== playSeq) {
+        if (typeof revokeFn === 'function') revokeFn();
+        return;
       }
-      attachAudioEndedHandler(audio, onEsEnded);
-      audio.onerror = () => {
-        if (seq !== playSeq) return;
+      try {
+        revokeActiveObjectUrl();
+        activeObjectUrlRevoke = typeof revokeFn === 'function' ? revokeFn : null;
+        audio.muted = false;
+        applyRoomEqPreset(audio, eqPreset, { volume: vol });
+        audio.src = resolvedSrc;
+        if (!audio.readyState || audio.readyState > 0) {
+          try { audio.currentTime = 0; } catch { /* Safari InvalidStateError */ }
+        }
+        attachAudioEndedHandler(audio, onEsEnded);
+        audio.onerror = () => {
+          if (seq !== playSeq) return;
+          revokeActiveObjectUrl();
+          releaseDucking();
+        };
+        const onEsStarted = () => {
+          if (seq !== playSeq) return;
+          recordAnnouncementPlayed('mateo', resolvedClip);
+          markAudioAutoplayBlocked(false);
+          engageDucking();
+          emitPaCaption({
+            text: getAnnouncementCaptionText(resolvedClip, 'mateo'),
+            clipKey: resolvedClip,
+            voiceId: 'mateo',
+            priority,
+          });
+        };
+        const esPlay = audio.play();
+        if (esPlay && typeof esPlay.then === 'function') {
+          esPlay.then(onEsStarted).catch((err) => {
+            if (seq !== playSeq) return;
+            if (err && (err.name === 'NotAllowedError' || /not allowed|user didn't interact/i.test(String(err.message || '')))) {
+              setAudioLockState('locked');
+              markAudioAutoplayBlocked(true);
+            }
+            revokeActiveObjectUrl();
+            releaseDucking();
+          });
+        } else {
+          onEsStarted();
+        }
+      } catch {
+        revokeActiveObjectUrl();
         releaseDucking();
-      };
-      const onEsStarted = () => {
-        if (seq !== playSeq) return;
-        recordAnnouncementPlayed('mateo', resolvedClip);
-        engageDucking();
-        emitPaCaption({
-          text: getAnnouncementCaptionText(resolvedClip, 'mateo'),
-          clipKey: resolvedClip,
-          voiceId: 'mateo',
-          priority,
-        });
-      };
-      const esPlay = audio.play();
-      if (esPlay && typeof esPlay.then === 'function') {
-        esPlay.then(onEsStarted).catch(() => {
-          if (seq === playSeq) releaseDucking();
-        });
-      } else {
-        onEsStarted();
       }
-    } catch {
-      releaseDucking();
+    };
+
+    if (preloadedBlobUrls.has(esUrl)) {
+      launchEs(preloadedBlobUrls.get(esUrl), null);
+    } else if (typeof window.caches !== 'undefined' && typeof window.caches.open === 'function') {
+      resolveCachedAudioUrl(esUrl)
+        .then((resolved) => launchEs(resolved.url || esUrl, resolved.fromCache ? resolved.revoke : null))
+        .catch(() => launchEs(esUrl, null));
+    } else {
+      launchEs(esUrl, null);
     }
   };
 
@@ -718,75 +781,97 @@ export function playAnnouncementClipDetailed(clipKey, options = {}) {
     const fireErrorOnce = () => {
       if (errored || seq !== playSeq) return;
       errored = true;
+      revokeActiveObjectUrl();
       releaseDucking();
       if (typeof options?.onError === 'function') {
         try { options.onError(); } catch { /* ignore */ }
       }
     };
-    try {
-      if (!activeAudio) {
-        activeAudio = new AudioCtor();
-      }
-      const audio = activeAudio;
-      const rawVol = typeof options?.volume === 'number' ? options.volume : 1.0;
-      const safeVol = Number.isFinite(rawVol) ? Math.min(1, Math.max(0, rawVol)) : 1.0;
-      audio.muted = false;
-      audio.volume = safeVol;
-      audio.src = preloadedBlobUrls.get(url) || url;
-      if (!audio.readyState || audio.readyState > 0) {
-        try { audio.currentTime = 0; } catch { /* Safari InvalidStateError when readyState === 0 */ }
-      }
 
-      let primaryEnded = false;
-      const onPrimaryEnded = () => {
-        if (primaryEnded || seq !== playSeq) return;
-        primaryEnded = true;
-        if (shouldChainSpanish) {
-          pendingTimer = setTimeout(() => {
-            pendingTimer = null;
-            startSpanishChainedPlayback(safeVol);
-          }, BILINGUAL_CHAIN_GAP_MS);
-        } else {
-          releaseDucking();
+    const launchPrimary = (resolvedSrc, revokeFn) => {
+      if (seq !== playSeq) {
+        if (typeof revokeFn === 'function') revokeFn();
+        return { played: false, suppressed: false, reason: 'superseded' };
+      }
+      try {
+        if (!activeAudio) {
+          activeAudio = new AudioCtor();
         }
-      };
+        const audio = activeAudio;
+        revokeActiveObjectUrl();
+        activeObjectUrlRevoke = typeof revokeFn === 'function' ? revokeFn : null;
+        audio.muted = false;
+        applyRoomEqPreset(audio, eqPreset, { volume: safeVol });
+        audio.src = resolvedSrc;
+        if (!audio.readyState || audio.readyState > 0) {
+          try { audio.currentTime = 0; } catch { /* Safari InvalidStateError when readyState === 0 */ }
+        }
 
-      attachAudioEndedHandler(audio, onPrimaryEnded);
-      audio.onerror = () => fireErrorOnce();
+        let primaryEnded = false;
+        const onPrimaryEnded = () => {
+          if (primaryEnded || seq !== playSeq) return;
+          primaryEnded = true;
+          revokeActiveObjectUrl();
+          if (shouldChainSpanish) {
+            pendingTimer = setTimeout(() => {
+              pendingTimer = null;
+              startSpanishChainedPlayback(safeVol);
+            }, BILINGUAL_CHAIN_GAP_MS);
+          } else {
+            releaseDucking();
+          }
+        };
 
-      const onPrimaryStarted = () => {
-        if (seq !== playSeq) return;
-        recordAnnouncementPlayed(voiceId, resolvedClip);
-        setAudioLockState('armed');
-        engageDucking();
-        emitPaCaption({
-          text: options?.captionText || getAnnouncementCaptionText(resolvedClip, voiceId),
-          clipKey: resolvedClip,
-          voiceId,
-          priority,
-        });
-      };
+        attachAudioEndedHandler(audio, onPrimaryEnded);
+        audio.onerror = () => fireErrorOnce();
 
-      const playResult = audio.play();
-      if (playResult && typeof playResult.then === 'function') {
-        playResult
-          .then(onPrimaryStarted)
-          .catch((err) => {
-            if (seq !== playSeq) return;
-            if (err && err.name === 'AbortError') return;
-            if (err && (err.name === 'NotAllowedError' || /not allowed|user didn't interact/i.test(String(err.message || '')))) {
-              setAudioLockState('locked');
-            }
-            fireErrorOnce();
+        const onPrimaryStarted = () => {
+          if (seq !== playSeq) return;
+          recordAnnouncementPlayed(voiceId, resolvedClip);
+          setAudioLockState('armed');
+          markAudioAutoplayBlocked(false);
+          engageDucking();
+          emitPaCaption({
+            text: options?.captionText || getAnnouncementCaptionText(resolvedClip, voiceId),
+            clipKey: resolvedClip,
+            voiceId,
+            priority,
           });
-      } else {
-        onPrimaryStarted();
+        };
+
+        const playResult = audio.play();
+        if (playResult && typeof playResult.then === 'function') {
+          playResult
+            .then(onPrimaryStarted)
+            .catch((err) => {
+              if (seq !== playSeq) return;
+              if (err && err.name === 'AbortError') return;
+              if (err && (err.name === 'NotAllowedError' || /not allowed|user didn't interact/i.test(String(err.message || '')))) {
+                setAudioLockState('locked');
+                markAudioAutoplayBlocked(true);
+              }
+              fireErrorOnce();
+            });
+        } else {
+          onPrimaryStarted();
+        }
+        return { played: true, suppressed: false, reason: 'ok' };
+      } catch {
+        fireErrorOnce();
+        return { played: false, suppressed: false, reason: 'exception' };
       }
-      return { played: true, suppressed: false, reason: 'ok' };
-    } catch {
-      fireErrorOnce();
-      return { played: false, suppressed: false, reason: 'exception' };
+    };
+
+    if (preloadedBlobUrls.has(url)) {
+      return launchPrimary(preloadedBlobUrls.get(url), null);
     }
+    if (typeof window.caches !== 'undefined' && typeof window.caches.open === 'function') {
+      resolveCachedAudioUrl(url)
+        .then((resolved) => launchPrimary(resolved.url || url, resolved.fromCache ? resolved.revoke : null))
+        .catch(() => launchPrimary(url, null));
+      return { played: true, suppressed: false, reason: 'ok' };
+    }
+    return launchPrimary(url, null);
   };
 
   if (delayMs > 0) {
@@ -811,9 +896,13 @@ export function playCustomVenueAudioUrl(
     title = 'Floor Announcement',
     delayMs = 0,
     priority = PA_PRIORITY.CLOCK_LEVEL,
+    eqPreset = 'standard',
+    chimePreset = 'none',
+    muted = false,
     onError,
   } = {}
 ) {
+  if (muted === true) return { played: false, reason: 'muted' };
   if (!isValidCustomPaClipUrl(url)) return false;
   if (typeof window === 'undefined') return false;
   const AudioCtor = window.Audio;
@@ -832,67 +921,92 @@ export function playCustomVenueAudioUrl(
   stopAnnouncementClip();
   const seq = playSeq;
 
+  if (chimePreset && chimePreset !== 'none') {
+    playPreAnnouncementChime(chimePreset, { volume: safeVol });
+  }
+
   const startCustom = () => {
     if (seq !== playSeq) return false;
     let errored = false;
     const handleErr = () => {
       if (errored || seq !== playSeq) return;
       errored = true;
+      revokeActiveObjectUrl();
       releaseDucking();
       if (typeof onError === 'function') {
         try { onError(); } catch { /* ignore */ }
       }
     };
-    try {
-      if (!activeAudio) {
-        activeAudio = new AudioCtor();
-      }
-      const audio = activeAudio;
-      audio.muted = false;
-      audio.volume = safeVol;
-      audio.src = cleanUrl;
-      if (!audio.readyState || audio.readyState > 0) {
-        try { audio.currentTime = 0; } catch { /* Safari InvalidStateError */ }
-      }
-      let ended = false;
-      attachAudioEndedHandler(audio, () => {
-        if (ended || seq !== playSeq) return;
-        ended = true;
-        releaseDucking();
-      });
-      audio.onerror = handleErr;
 
-      const onStarted = () => {
-        if (seq !== playSeq) return;
-        recordAnnouncementPlayed('custom', 'custom_clip');
-        setAudioLockState('armed');
-        engageDucking();
-        emitPaCaption({
-          text: captionTitle,
-          clipKey: 'custom_clip',
-          voiceId: null,
-          priority,
+    const launchCustom = (resolvedSrc, revokeFn) => {
+      if (seq !== playSeq) {
+        if (typeof revokeFn === 'function') revokeFn();
+        return false;
+      }
+      try {
+        if (!activeAudio) {
+          activeAudio = new AudioCtor();
+        }
+        const audio = activeAudio;
+        revokeActiveObjectUrl();
+        activeObjectUrlRevoke = typeof revokeFn === 'function' ? revokeFn : null;
+        audio.muted = false;
+        applyRoomEqPreset(audio, eqPreset, { volume: safeVol });
+        audio.src = resolvedSrc;
+        if (!audio.readyState || audio.readyState > 0) {
+          try { audio.currentTime = 0; } catch { /* Safari InvalidStateError */ }
+        }
+        let ended = false;
+        attachAudioEndedHandler(audio, () => {
+          if (ended || seq !== playSeq) return;
+          ended = true;
+          revokeActiveObjectUrl();
+          releaseDucking();
         });
-      };
+        audio.onerror = handleErr;
 
-      const res = audio.play();
-      if (res && typeof res.then === 'function') {
-        res.then(onStarted).catch((err) => {
+        const onStarted = () => {
           if (seq !== playSeq) return;
-          if (err && err.name === 'AbortError') return;
-          if (err && (err.name === 'NotAllowedError' || /not allowed|user didn't interact/i.test(String(err.message || '')))) {
-            setAudioLockState('locked');
-          }
-          handleErr();
-        });
-      } else {
-        onStarted();
+          recordAnnouncementPlayed('custom', 'custom_clip');
+          setAudioLockState('armed');
+          markAudioAutoplayBlocked(false);
+          engageDucking();
+          emitPaCaption({
+            text: captionTitle,
+            clipKey: 'custom_clip',
+            voiceId: null,
+            priority,
+          });
+        };
+
+        const res = audio.play();
+        if (res && typeof res.then === 'function') {
+          res.then(onStarted).catch((err) => {
+            if (seq !== playSeq) return;
+            if (err && err.name === 'AbortError') return;
+            if (err && (err.name === 'NotAllowedError' || /not allowed|user didn't interact/i.test(String(err.message || '')))) {
+              setAudioLockState('locked');
+              markAudioAutoplayBlocked(true);
+            }
+            handleErr();
+          });
+        } else {
+          onStarted();
+        }
+        return true;
+      } catch {
+        handleErr();
+        return false;
       }
+    };
+
+    if (typeof window.caches !== 'undefined' && typeof window.caches.open === 'function') {
+      resolveCachedAudioUrl(cleanUrl)
+        .then((resolved) => launchCustom(resolved.url || cleanUrl, resolved.fromCache ? resolved.revoke : null))
+        .catch(() => launchCustom(cleanUrl, null));
       return true;
-    } catch {
-      handleErr();
-      return false;
     }
+    return launchCustom(cleanUrl, null);
   };
 
   if (safeDelay > 0) {
@@ -914,6 +1028,8 @@ export function previewAnnouncerVoice(voiceId, clipKey = 'tournament_starting') 
 }
 
 const announcementVoices = {
+  PA_CHIME_PRESETS,
+  PA_EQ_PRESETS,
   ANNOUNCER_VOICE_STORAGE_KEY,
   ANNOUNCER_VOICE_EVENT,
   AUDIO_LOCK_EVENT,

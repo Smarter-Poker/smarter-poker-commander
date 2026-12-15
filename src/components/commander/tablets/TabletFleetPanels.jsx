@@ -806,12 +806,34 @@ export function FullscreenTableChrome({
     [tournamentSettings]
   );
   const effectiveShotClockEnabled = Boolean(shotClockCfg.enabled);
+  const tournamentClockPaused = Boolean(
+    fullscreenTable?.tournament_id
+    && (
+      tournamentStatus === 'paused'
+      || tournamentStatus === 'break'
+      || tournamentData.clock?.clock_state?.status === 'paused'
+      || tournamentData.clock_state?.status === 'paused'
+      || tournamentData.is_paused === true
+      || tournamentData.paused === true
+      || tournamentData.alerts?.on_break
+      || tournamentData.on_break
+    )
+  );
+  const shotClockCouplePause = Boolean(
+    tournamentSettings.shot_clock_couple_pause !== false
+    && tournamentSettings.shot_clock?.couple_pause !== false
+  );
   const shotClock = useTabletCountdown(JSON.stringify([venueId, fullscreenTableNum, fullscreenTable?.tournament_id]));
   const shotClockSeconds = shotClock.remaining;
   useTabletClockFeedback(shotClockSeconds, shotClock.phase === 'running' || shotClock.phase === 'expired', shotClock.cycle);
   useEffect(() => {
     if (!effectiveShotClockEnabled) { shotClock.clear(); setShotClockCollapsed(false); }
   }, [effectiveShotClockEnabled, shotClock.clear, setShotClockCollapsed]);
+  useEffect(() => {
+    if (effectiveShotClockEnabled && tournamentClockPaused && shotClockCouplePause && shotClock.phase === 'running') {
+      shotClock.pause();
+    }
+  }, [effectiveShotClockEnabled, tournamentClockPaused, shotClockCouplePause, shotClock.phase, shotClock.pause]);
   const baseTimeBankChips = shotClockCfg.time_bank_chips + globalTimeBankBonus;
   const [seatTimeBanks, setSeatTimeBanks] = useState({});
   const [selectedTimeBankSeat, setSelectedTimeBankSeat] = useState(null);
@@ -1525,6 +1547,30 @@ export function FullscreenTableChrome({
             <div style={{ fontSize: 18, fontWeight: 800, color: '#FFFFFF', letterSpacing: 3, textTransform: 'uppercase', marginBottom: 14, opacity: 0.92 }}>
               {isExpired ? "TIME'S UP" : `TABLE ${n} SHOT CLOCK`}
             </div>
+            {tournamentClockPaused && shotClockCouplePause && (
+              <div
+                role="status"
+                data-testid="shot-clock-tournament-paused-badge"
+                style={{
+                  marginBottom: 12,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '6px 14px',
+                  borderRadius: 999,
+                  background: 'rgba(239, 68, 68, 0.22)',
+                  border: '1.5px solid #EF4444',
+                  color: '#F2F7FF',
+                  fontSize: 12,
+                  fontWeight: 800,
+                  letterSpacing: '0.05em',
+                  textTransform: 'uppercase',
+                }}
+              >
+                <AlertTriangle size={14} color="#FCA5A5" aria-hidden="true" />
+                Tournament Clock Paused
+              </div>
+            )}
             <TabletClockDial seconds={secs} duration={shotClock.totalSeconds} paused={shotClock.phase === 'paused'} label="Shot Clock" />
             <div style={{ marginTop: 18, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center' }}>
               {secs > 0 && <SatinButton variant="secondary" size="md" onClick={shotClock.phase === 'paused' ? shotClock.resume : shotClock.pause}>{shotClock.phase === 'paused' ? 'Resume' : 'Pause'}</SatinButton>}

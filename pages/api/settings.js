@@ -54,6 +54,7 @@ import {
   normalizeVenuePosPrintSettings,
   validateVenuePosPrintSettings,
 } from '../../src/lib/commander/posSettingsSchema';
+import { sanitizePaSchedule } from '../../src/lib/commander/paScheduler';
 
 export { ALLOWED_VENUE_PROFILE_FIELDS };
 // The canonical venue type is read-only here. It controls the cashier's club
@@ -174,9 +175,16 @@ const EXTENDED_CONFIG_KEYS = [
   'custom_pa_clips',
   'voice_by_tournament_type',
   'voice_by_zone',
+  'pa_chime_preset',
+  'pa_eq_preset',
+  'pa_schedule',
+  'shot_clock_couple_pause',
   // High-value manual card-time addition threshold requiring Manager PIN
   'manual_time_manager_threshold_minutes',
 ];
+
+const VALID_PA_CHIME_PRESETS = Object.freeze(['none', 'classic_chime', 'wsop_bell', 'soft_gong']);
+const VALID_PA_EQ_PRESETS = Object.freeze(['standard', 'crowded_room', 'large_hall']);
 
 const VALID_ANNOUNCER_VOICES = Object.freeze(['gideon', 'helena', 'fraser', 'mateo']);
 const VALID_VOICE_TOURNAMENT_TYPES = Object.freeze([
@@ -838,6 +846,30 @@ function validateSettingsPayload(updates) {
     }
   }
 
+  if (updates.pa_chime_preset !== undefined && updates.pa_chime_preset !== null) {
+    const chime = typeof updates.pa_chime_preset === 'string' ? updates.pa_chime_preset.trim().toLowerCase() : '';
+    if (!VALID_PA_CHIME_PRESETS.includes(chime)) {
+      return 'PA Chime Preset Must Be None, Classic Chime, WSOP Bell, Or Soft Gong';
+    }
+  }
+
+  if (updates.pa_eq_preset !== undefined && updates.pa_eq_preset !== null) {
+    const eq = typeof updates.pa_eq_preset === 'string' ? updates.pa_eq_preset.trim().toLowerCase() : '';
+    if (!VALID_PA_EQ_PRESETS.includes(eq)) {
+      return 'PA EQ Preset Must Be Standard, Crowded Room, Or Large Hall';
+    }
+  }
+
+  if (updates.pa_schedule !== undefined && updates.pa_schedule !== null) {
+    if (!Array.isArray(updates.pa_schedule)) {
+      return 'PA Schedule Must Be A List';
+    }
+  }
+
+  if (updates.shot_clock_couple_pause !== undefined && typeof updates.shot_clock_couple_pause !== 'boolean') {
+    return 'Shot Clock Couple Pause Must Be True Or False';
+  }
+
   if (updates.member_card_auto_print_on_enroll !== undefined && typeof updates.member_card_auto_print_on_enroll !== 'boolean') {
     return 'Auto-Print On New Sign-Up Must Be True Or False';
   }
@@ -1011,6 +1043,14 @@ function hydrateExtendedSettings(row) {
     custom_pa_clips: normalizeCustomPaClips(ext.custom_pa_clips),
     voice_by_tournament_type: normalizeVoiceByTournamentType(ext.voice_by_tournament_type),
     voice_by_zone: normalizeVoiceByZone(ext.voice_by_zone),
+    pa_chime_preset: VALID_PA_CHIME_PRESETS.includes(String(ext.pa_chime_preset ?? custom.pa_chime_preset ?? '').trim().toLowerCase())
+      ? String(ext.pa_chime_preset ?? custom.pa_chime_preset).trim().toLowerCase()
+      : 'classic_chime',
+    pa_eq_preset: VALID_PA_EQ_PRESETS.includes(String(ext.pa_eq_preset ?? custom.pa_eq_preset ?? '').trim().toLowerCase())
+      ? String(ext.pa_eq_preset ?? custom.pa_eq_preset).trim().toLowerCase()
+      : 'standard',
+    pa_schedule: sanitizePaSchedule(ext.pa_schedule ?? custom.pa_schedule),
+    shot_clock_couple_pause: Boolean(ext.shot_clock_couple_pause ?? custom.shot_clock_couple_pause ?? false),
     staff_theme_prefs: (custom.staff_theme_prefs && typeof custom.staff_theme_prefs === 'object' && !Array.isArray(custom.staff_theme_prefs))
       ? custom.staff_theme_prefs
       : {},
@@ -1710,6 +1750,24 @@ export default async function handler(req, res) {
             }
             if (extKey === 'voice_by_zone') {
               nextTcConfig[extKey] = normalizeVoiceByZone(updates[extKey]);
+              continue;
+            }
+            if (extKey === 'pa_chime_preset') {
+              const chime = String(updates[extKey] || '').trim().toLowerCase();
+              nextTcConfig[extKey] = VALID_PA_CHIME_PRESETS.includes(chime) ? chime : 'classic_chime';
+              continue;
+            }
+            if (extKey === 'pa_eq_preset') {
+              const eq = String(updates[extKey] || '').trim().toLowerCase();
+              nextTcConfig[extKey] = VALID_PA_EQ_PRESETS.includes(eq) ? eq : 'standard';
+              continue;
+            }
+            if (extKey === 'pa_schedule') {
+              nextTcConfig[extKey] = sanitizePaSchedule(updates[extKey]);
+              continue;
+            }
+            if (extKey === 'shot_clock_couple_pause') {
+              nextTcConfig[extKey] = Boolean(updates[extKey]);
               continue;
             }
             if (FLOOR_ALERT_KEYS.has(extKey)) {
