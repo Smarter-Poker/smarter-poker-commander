@@ -10,6 +10,11 @@ import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
 import { businessDayRange, isDateKey } from '../../src/lib/commander/businessDate';
 import { logAction } from '../../src/lib/commander/audit';
 import { clubSchedule, COVER_KEYS, eventCover, eventsForDay, shareCaption } from '../../src/lib/commander/calendarEvents';
+import {
+  buildFlyerSpec,
+  buildFreerollSocialCaption,
+  buildFreerollSocialStorySvg,
+} from '../../src/lib/commander/freerollExports';
 
 export const config = { api: { bodyParser: { sizeLimit: '4mb' } } };
 const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
@@ -116,6 +121,191 @@ async function share(db, staff, page, body, res) {
   return ok(res, { postId: saved.id });
 }
 
+async function readFreerollQualificationsSafe(db, freerollId) {
+  try {
+    let q = db
+      .from('commander_freeroll_qualifications')
+      .select('id, freeroll_id, hours_logged, points_earned, is_qualified, is_alternate')
+      .eq('freeroll_id', freerollId);
+    if (typeof q?.limit === 'function') q = q.limit(1000);
+    const res = await q;
+    if (res?.error || !Array.isArray(res?.data)) return [];
+    return res.data;
+  } catch {
+    return [];
+  }
+}
+
+function buildFreerollSocialPack(freeroll, quals, venueName) {
+  return {
+    freeroll: {
+      id: freeroll.id,
+      name: freeroll.name,
+      scheduled_date: freeroll.scheduled_date || null,
+      status: freeroll.status || 'qualifying',
+      prize_pool: Number(freeroll.prize_pool) || 0,
+      qualification_type: freeroll.qualification_type || 'cash_hours',
+      qualification_threshold: Number(freeroll.qualification_threshold) || 0,
+    },
+    caption: buildFreerollSocialCaption(freeroll, quals, { venueName }),
+    story_svg: buildFreerollSocialStorySvg(freeroll, quals, { venueName }),
+    flyer_spec: buildFlyerSpec(freeroll, venueName),
+  };
+}
+
+async function getFreerollSocial(db, staff, venueRow, page, req, res) {
+  const venueId = staff.venue_id;
+  const venueName = page?.name || venueRow?.name || 'Poker Room';
+  const freerollId = req.query.freeroll_id ? String(req.query.freeroll_id).trim() : '';
+  const pageSummary = page ? { id: page.id, name: page.name, slug: page.slug } : null;
+
+  if (freerollId) {
+    if (!uuid.test(freerollId)) return fail(res, 400, 'Valid Freeroll ID Required');
+    const freeroll = checked(
+      await db
+        .from('commander_freerolls')
+        .select('*')
+        .eq('venue_id', venueId)
+        .eq('id', freerollId)
+        .maybeSingle()
+    );
+    if (!freeroll) return fail(res, 404, 'Freeroll Not Found');
+    const quals = await readFreerollQualificationsSafe(db, freeroll.id);
+    return ok(res, {
+      page: pageSummary,
+      ...buildFreerollSocialPack(freeroll, quals, venueName),
+    });
+  }
+
+  let listQuery = db
+    .from('commander_freerolls')
+    .select('*')
+    .eq('venue_id', venueId);
+  if (typeof listQuery?.order === 'function') {
+    listQuery = listQuery.order('scheduled_date', { ascending: true });
+  }
+  if (typeof listQuery?.limit === 'function') {
+    listQuery = listQuery.limit(25);
+  }
+  const allRows = (checked(await listQuery) || []).filter(
+    (fr) => fr && !['cancelled', 'completed'].includes(String(fr.status || '').toLowerCase())
+  );
+
+  const items = await Promise.all(
+    allRows.map(async (fr) => {
+      const quals = await readFreerollQualificationsSafe(db, fr.id);
+      return buildFreerollSocialPack(fr, quals, venueName);
+    })
+  );
+
+  return ok(res, {
+    page: pageSummary,
+    freerolls: items,
+  });
+}
+
+async function handleFreerollPost(db, staff, venueRow, page, body, res) {
+  const venueId = staff.venue_id;
+  const venueName = page?.name || venueRow?.name || 'Poker Room';
+
+  if (body.action === 'preview_freeroll') {
+    if (body.freeroll && typeof body.freeroll === 'object') {
+      const inlineQuals = Array.isArray(body.qualifications) ? body.qualifications : [];
+      return ok(res, buildFreerollSocialPack(body.freeroll, inlineQuals, venueName));
+    }
+    const targetId = String(body.freeroll_id || body.id || '').trim();
+    if (!uuid.test(targetId)) return fail(res, 400, 'Valid Freeroll ID Required');
+    const freeroll = checked(
+      await db.from('commander_freerolls').select('*').eq('venue_id', venueId).eq('id', targetId).maybeSingle()
+    );
+    if (!freeroll) return fail(res, 404, 'Freeroll Not Found');
+    const quals = await readFreerollQualificationsSafe(db, freeroll.id);
+    return ok(res, buildFreerollSocialPack(freeroll, quals, venueName));
+  }
+
+  if (!page?.owner_id || (body.pageId && page.id !== body.pageId)) {
+    return fail(res, 409, 'Check The Linked Club Page');
+  }
+
+  const freerollId = String(body.freeroll_id || body.id || '').trim();
+  if (!uuid.test(freerollId)) return fail(res, 400, 'Valid Freeroll ID Required');
+  const freeroll = checked(
+    await db
+      .from('commander_freerolls')
+      .select('*')
+      .eq('venue_id', venueId)
+      .eq('id', freerollId)
+      .maybeSingle()
+  );
+  if (!freeroll) return fail(res, 404, 'Freeroll Not Found');
+  if (String(freeroll.status || '').toLowerCase() === 'cancelled') {
+    return fail(res, 409, 'Cancelled Freerolls Cannot Be Shared');
+  }
+
+  const quals = await readFreerollQualificationsSafe(db, freeroll.id);
+  const generatedCaption = buildFreerollSocialCaption(freeroll, quals, { venueName: page.name });
+  const finalCaption =
+    typeof body.caption === 'string' && body.caption.trim()
+      ? body.caption.trim().slice(0, 2200)
+      : generatedCaption;
+  const publicLink = `https://commander.smarter.poker/commander/freerolls/public/${encodeURIComponent(freeroll.id)}`;
+  const key = `commander:freeroll:${page.id}:${freeroll.id}`;
+  const payload = {
+    content: `${finalCaption}\n${publicLink}`,
+    media_urls: [eventCover({ name: freeroll.name, tournament_type: 'freeroll', venue_id: venueId }, true)],
+    metadata: {
+      publication_key: key,
+      post_kind: 'freeroll_schedule',
+      freeroll_id: freeroll.id,
+      auto_synced: true,
+    },
+    updated_at: new Date().toISOString(),
+  };
+
+  let previous = db
+    .from('social_page_posts')
+    .select('id')
+    .eq('page_id', page.id)
+    .eq('content_type', 'event')
+    .eq('author_id', page.owner_id)
+    .eq('metadata->>publication_key', key);
+  const post = checked(await previous.order('created_at', { ascending: false }).limit(1).maybeSingle());
+  const result = post
+    ? await db
+        .from('social_page_posts')
+        .update(payload)
+        .eq('id', post.id)
+        .eq('page_id', page.id)
+        .select('id')
+        .maybeSingle()
+    : await db
+        .from('social_page_posts')
+        .insert({
+          ...payload,
+          author_id: page.owner_id,
+          page_id: page.id,
+          content_type: 'event',
+          visibility: 'public',
+          is_approved: true,
+          is_pinned: false,
+        })
+        .select('id')
+        .maybeSingle();
+
+  if (result.error?.code === '23505') return fail(res, 409, 'Already Shared. Refresh The Club Page.');
+  const saved = checked(result);
+  if (!saved?.id) return fail(res, 409, 'Could Not Confirm Club Post');
+  await logAction(
+    { action: 'share_freeroll_social', category: 'promotion' },
+    { venueId, staffId: staff.id, targetType: 'social_page_posts', targetId: saved.id }
+  );
+  return ok(res, {
+    postId: saved.id,
+    caption: finalCaption,
+    story_svg: buildFreerollSocialStorySvg(freeroll, quals, { venueName: page.name }),
+  });
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
   if (!['GET', 'POST'].includes(req.method)) return fail(res, 405, 'Method Not Allowed');
@@ -129,9 +319,21 @@ export default async function handler(req, res) {
       requireServiceRoleKey('calendar-social'));
     const body = req.body || {};
     if (req.method === 'POST' && body.action === 'cover') return await setCover(db, staff, body, res);
-    const venue = checked(await db.from('poker_venues').select('id,social_hub_page_id').eq('id', staff.venue_id).maybeSingle());
+    const venue = checked(await db.from('poker_venues').select('id,name,social_hub_page_id').eq('id', staff.venue_id).maybeSingle());
     const page = await officialPage(db, venue);
-    if (req.method === 'GET') return ok(res, { page: page ? { id: page.id, name: page.name, slug: page.slug } : null });
+    if (req.method === 'GET') {
+      if (req.query.source === 'freeroll' || req.query.freeroll_id) {
+        return await getFreerollSocial(db, staff, venue, page, req, res);
+      }
+      return ok(res, { page: page ? { id: page.id, name: page.name, slug: page.slug } : null });
+    }
+    if (
+      body.action === 'preview_freeroll' ||
+      body.action === 'share_freeroll' ||
+      (body.action === 'share' && (body.source === 'freeroll' || Boolean(body.freeroll_id)))
+    ) {
+      return await handleFreerollPost(db, staff, venue, page, body, res);
+    }
     if (body.action === 'share') return await share(db, staff, page, body, res);
     return fail(res, 400, 'Unknown Action');
   } catch (error) {
