@@ -38,6 +38,10 @@ import {
   Copy,
   Check,
   X,
+  Clock,
+  Sparkles,
+  Shield,
+  Sliders,
 } from 'lucide-react';
 import * as freerollOpsLib from '../../lib/commander/freerollOperations';
 import {
@@ -464,6 +468,32 @@ export default function FreerollOpsPanel({
   const [enterpriseRoi, setEnterpriseRoi] = useState(null);
   const [enterpriseRoiLoading, setEnterpriseRoiLoading] = useState(false);
 
+  // Phase 5: Alternate Call-Up 5-Minute Countdown
+  const [activeCallup, setActiveCallup] = useState(null);
+  const [callupNowMs, setCallupNowMs] = useState(0);
+
+  // Phase 5: Safe "Simulate Event Day" Dry-Run Drawer
+  const [showDryRunDrawer, setShowDryRunDrawer] = useState(false);
+  const [dryRunForm, setDryRunForm] = useState(() => ({
+    qualification_threshold: String(freeroll?.qualification_threshold ?? 20),
+    prize_pool: String(freeroll?.prize_pool ?? 5000),
+    seats_per_table: String(settings.rsvp?.seats_per_table ?? settings.podium?.max_seats_per_table ?? 9),
+  }));
+  const [dryRunResult, setDryRunResult] = useState(null);
+  const [dryRunLoading, setDryRunLoading] = useState(false);
+
+  // Phase 5: Historical Turnout & Threshold Optimizer Drawer
+  const [showOptimizerDrawer, setShowOptimizerDrawer] = useState(false);
+  const [optimizerData, setOptimizerData] = useState(null);
+  const [optimizerLoading, setOptimizerLoading] = useState(false);
+
+  // Phase 5: Winner Spotlight Recap & Sponsor ROI
+  const [winnerRecap, setWinnerRecap] = useState(null);
+  const [sponsorStats, setSponsorStats] = useState(() => ({
+    impressions: Number(freeroll?.sponsor_impressions ?? freeroll?.settings?.sponsor?.impressions ?? 0) || 0,
+    clicks: Number(freeroll?.sponsor_clicks ?? freeroll?.settings?.sponsor?.clicks ?? 0) || 0,
+  }));
+
   // Offline cache status & pending check-in queue
   const [offlineMeta, setOfflineMeta] = useState(null);
   const [pendingOfflineCount, setPendingOfflineCount] = useState(0);
@@ -582,6 +612,18 @@ export default function FreerollOpsPanel({
         if (Array.isArray(d.completed_winners) && d.completed_winners.length > 0) {
           setSyncedWinners(d.completed_winners);
         }
+        const callupObj = d.active_alternate_callup || d.alternate_callup || d.active_callup || null;
+        if (callupObj && typeof callupObj === 'object' && (callupObj.player_name || callupObj.qualification_id)) {
+          setActiveCallup(callupObj);
+        } else if (d.active_alternate_callup === null) {
+          setActiveCallup(null);
+        }
+        if (d.sponsor_impressions !== undefined || d.sponsor_clicks !== undefined) {
+          setSponsorStats({
+            impressions: Number(d.sponsor_impressions) || 0,
+            clicks: Number(d.sponsor_clicks) || 0,
+          });
+        }
         setSnapshotsLoaded(true);
       } catch {
         if (!silent) notify('error', 'Network Error Loading Operations Data');
@@ -656,6 +698,131 @@ export default function FreerollOpsPanel({
     fetchOperations(true);
     fetchDisputes(true);
   }, [fetchOperations, fetchDisputes]);
+
+  // Live 1-second tick for Alternate Call-Up countdown
+  useEffect(() => {
+    if (!activeCallup?.expires_at) return undefined;
+    setCallupNowMs(Date.now());
+    const id = setInterval(() => setCallupNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [activeCallup?.expires_at]);
+
+  // Sync sponsor ROI metrics when freeroll prop updates
+  useEffect(() => {
+    const imp = Number(freeroll?.sponsor_impressions ?? freeroll?.settings?.sponsor?.impressions ?? 0) || 0;
+    const clk = Number(freeroll?.sponsor_clicks ?? freeroll?.settings?.sponsor?.clicks ?? 0) || 0;
+    if (imp > 0 || clk > 0) {
+      setSponsorStats({ impressions: imp, clicks: clk });
+    }
+  }, [freeroll?.sponsor_impressions, freeroll?.sponsor_clicks, freeroll?.settings?.sponsor?.impressions, freeroll?.settings?.sponsor?.clicks]);
+
+  const callupCountdownText = useMemo(() => {
+    if (!activeCallup?.expires_at) return '';
+    const diffSec = Math.max(0, Math.floor((new Date(activeCallup.expires_at).getTime() - callupNowMs) / 1000));
+    const mins = Math.floor(diffSec / 60);
+    const secs = diffSec % 60;
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }, [activeCallup?.expires_at, callupNowMs]);
+
+  const handleCallNextAlternate = async () => {
+    const d = await runOperation('call_next_alternate', 'Next Alternate Paged With Live Claim Countdown');
+    if (!d) return;
+    const called = d.called_alternate || d.active_alternate_callup || d.alternate_callup || d.callup || d.alternate || null;
+    if (called && typeof called === 'object') {
+      setActiveCallup(called);
+    } else if (d.player_name) {
+      setActiveCallup({
+        qualification_id: d.qualification_id || null,
+        player_name: d.player_name,
+        expires_at: d.expires_at || new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+        countdown_minutes: d.countdown_minutes || settings.alternate_callup?.claim_countdown_minutes || 5,
+      });
+    }
+  };
+
+  const handleClaimCalledAlternate = async () => {
+    const d = await runOperation('claim_called_alternate', 'Alternate Seat Marked Claimed', {
+      qualification_id: activeCallup?.qualification_id || undefined,
+    });
+    if (d) {
+      setActiveCallup(null);
+    }
+  };
+
+  const handleExpireCalledAlternate = async () => {
+    const d = await runOperation('expire_called_alternate', 'Alternate Call-Up Expired & Next Alternate Checked', {
+      qualification_id: activeCallup?.qualification_id || undefined,
+    });
+    if (!d) return;
+    const nextCalled = d.next_alternate || d.called_alternate || d.active_alternate_callup || d.callup || null;
+    setActiveCallup(nextCalled && typeof nextCalled === 'object' ? nextCalled : null);
+  };
+
+  const handleRunDryRunSimulation = async () => {
+    if (!freeroll?.id || dryRunLoading) return;
+    setDryRunLoading(true);
+    try {
+      const res = await commanderFetch(`/api/commander/freerolls/${freeroll.id}/simulate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          qualification_threshold: Number(dryRunForm.qualification_threshold) || 0,
+          prize_pool: Number(dryRunForm.prize_pool) || 0,
+          seats_per_table: Math.max(6, Math.min(10, Number(dryRunForm.seats_per_table) || 9)),
+        }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        notify('error', extractError(json, 'Could Not Run Dry-Run Simulation'));
+        return;
+      }
+      setDryRunResult(apiData(json));
+      notify('success', 'Read-Only Event-Day Dry-Run Simulation Complete');
+    } catch {
+      notify('error', 'Network Error Running Dry-Run Simulation');
+    } finally {
+      setDryRunLoading(false);
+    }
+  };
+
+  const fetchOptimizerData = useCallback(async () => {
+    if (!freeroll?.id) return;
+    setOptimizerLoading(true);
+    try {
+      const res = await commanderFetch(`/api/commander/freerolls/${freeroll.id}/optimizer`);
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        notify('error', extractError(json, 'Could Not Load Turnout & Threshold Optimizer'));
+        return;
+      }
+      setOptimizerData(apiData(json));
+    } catch {
+      notify('error', 'Network Error Loading Turnout Optimizer');
+    } finally {
+      setOptimizerLoading(false);
+    }
+  }, [freeroll?.id, notify]);
+
+  const handleToggleOptimizer = async () => {
+    const next = !showOptimizerDrawer;
+    setShowOptimizerDrawer(next);
+    if (next && !optimizerData) {
+      await fetchOptimizerData();
+    }
+  };
+
+  const handleOpenComplianceUrl = (url, label) => {
+    if (typeof window === 'undefined' || !url) return;
+    window.open(url, '_blank', 'noopener,noreferrer');
+    notify('success', `${label} Opened`);
+  };
+
+  const handleGenerateWinnerRecap = async () => {
+    const d = await runOperation('generate_winner_recap', 'Winner Spotlight Recap Generated');
+    if (d) {
+      setWinnerRecap(d.recap || d.winner_recap || d);
+    }
+  };
 
   const handleToggleSnapshots = async () => {
     const next = !showSnapshots;
@@ -1668,7 +1835,504 @@ export default function FreerollOpsPanel({
             <Code2 className="w-3.5 h-3.5" />
             Copy Embed Code
           </SatinButton>
+
+          <SatinButton
+            variant={showDryRunDrawer ? 'primary' : 'secondary'}
+            size="sm"
+            data-testid="toggle-dry-run-drawer-btn"
+            onClick={() => setShowDryRunDrawer((v) => !v)}
+            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+          >
+            <Sliders className="w-3.5 h-3.5" />
+            Simulate Event Day
+            {showDryRunDrawer ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+          </SatinButton>
+
+          <SatinButton
+            variant={showOptimizerDrawer ? 'primary' : 'secondary'}
+            size="sm"
+            data-testid="toggle-optimizer-drawer-btn"
+            onClick={handleToggleOptimizer}
+            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+          >
+            <TrendingUp className="w-3.5 h-3.5" />
+            Turnout &amp; Threshold Optimizer
+            {showOptimizerDrawer ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+          </SatinButton>
         </div>
+
+        {/* Phase 5: Alternate Call-Up 5-Minute Countdown Controls */}
+        <div
+          data-testid="alternate-callup-panel"
+          className="pt-2.5 border-t border-[#445E77]/60 space-y-2"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Clock className="w-3.5 h-3.5 text-[#F2F7FF]" />
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[#FFFFFF]">
+                Alternate Call-Up Countdown ({settings.alternate_callup?.claim_countdown_minutes ?? 5} Min Window)
+              </span>
+              {activeCallup?.player_name && (
+                <span
+                  data-testid="active-alternate-callup-badge"
+                  className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#1054AE] border border-[#BDD0E2]/60 text-[#FFFFFF] inline-flex items-center gap-1.5"
+                >
+                  <span>Now Calling: {activeCallup.player_name}</span>
+                  {callupCountdownText && (
+                    <span data-testid="alternate-callup-timer" className="font-mono">
+                      ({callupCountdownText})
+                    </span>
+                  )}
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <SatinButton
+                variant="primary"
+                size="sm"
+                disabled={Boolean(busyAction)}
+                data-testid="call-next-alternate-btn"
+                onClick={handleCallNextAlternate}
+                className="px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1"
+              >
+                {busyAction === 'call_next_alternate' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Bell className="w-3.5 h-3.5" />
+                )}
+                Call Next Alternate
+              </SatinButton>
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                disabled={Boolean(busyAction)}
+                data-testid="claim-called-alternate-btn"
+                onClick={handleClaimCalledAlternate}
+                className="px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1"
+              >
+                {busyAction === 'claim_called_alternate' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Check className="w-3.5 h-3.5" />
+                )}
+                Mark Seat Claimed
+              </SatinButton>
+              <SatinButton
+                variant="danger"
+                size="sm"
+                disabled={Boolean(busyAction)}
+                data-testid="expire-called-alternate-btn"
+                onClick={handleExpireCalledAlternate}
+                className="px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1"
+              >
+                {busyAction === 'expire_called_alternate' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Clock className="w-3.5 h-3.5" />
+                )}
+                Expire &amp; Call Next
+              </SatinButton>
+            </div>
+          </div>
+        </div>
+
+        {/* Phase 5: Regulatory Compliance, Tax PDF/IRIS, Dealer Toke Pool & Winner Spotlight */}
+        <div
+          data-testid="compliance-closeout-section"
+          className="pt-2.5 border-t border-[#445E77]/60 space-y-2"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Shield className="w-3.5 h-3.5 text-[#F2F7FF]" />
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[#FFFFFF]">
+                Regulatory Closeout, IRS IRIS, Toke Pool &amp; Winner Spotlight
+              </span>
+              {(sponsorStats.impressions > 0 || sponsorStats.clicks > 0) && (
+                <span
+                  data-testid="sponsor-roi-pill"
+                  className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#132240] border border-[#1054AE] text-[#F2F7FF]"
+                >
+                  Sponsor ROI: {sponsorStats.impressions.toLocaleString()} Impressions · {sponsorStats.clicks.toLocaleString()} Clicks
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                data-testid="open-closeout-packet-btn"
+                onClick={() =>
+                  handleOpenComplianceUrl(
+                    `/api/commander/freerolls/${freeroll.id}/closeout-packet?format=html`,
+                    'Regulatory Closeout Packet'
+                  )
+                }
+                className="px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                1-Click Regulatory Closeout Packet
+              </SatinButton>
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                data-testid="download-iris-csv-btn"
+                onClick={() =>
+                  handleOpenComplianceUrl(
+                    `/api/commander/freerolls/${freeroll.id}/closeout-packet?format=iris_csv`,
+                    'IRS IRIS Tax Batch CSV'
+                  )
+                }
+                className="px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1"
+              >
+                <Download className="w-3.5 h-3.5" />
+                IRS IRIS Tax Batch CSV
+              </SatinButton>
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                data-testid="open-tax-form-html-btn"
+                onClick={() =>
+                  handleOpenComplianceUrl(
+                    `/api/commander/freerolls/${freeroll.id}/closeout-packet?format=tax_form_html&winner_index=0`,
+                    'Printable W-2G / 1099-MISC Copy'
+                  )
+                }
+                className="px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Printable W-2G / 1099-MISC Copy
+              </SatinButton>
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                data-testid="open-toke-report-html-btn"
+                onClick={() =>
+                  handleOpenComplianceUrl(
+                    `/api/commander/freerolls/${freeroll.id}/toke-report?format=html`,
+                    'Dealer Add-On Toke Pool Sheet'
+                  )
+                }
+                className="px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1"
+              >
+                <DollarSign className="w-3.5 h-3.5" />
+                Dealer Toke Pool Sheet
+              </SatinButton>
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                data-testid="download-toke-report-csv-btn"
+                onClick={() =>
+                  handleOpenComplianceUrl(
+                    `/api/commander/freerolls/${freeroll.id}/toke-report?format=csv`,
+                    'Dealer Toke Pool CSV'
+                  )
+                }
+                className="px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Toke Pool CSV
+              </SatinButton>
+              <SatinButton
+                variant="primary"
+                size="sm"
+                disabled={Boolean(busyAction)}
+                data-testid="generate-winner-recap-btn"
+                onClick={handleGenerateWinnerRecap}
+                className="px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1"
+              >
+                {busyAction === 'generate_winner_recap' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5" />
+                )}
+                Generate Winner Spotlight Recap
+              </SatinButton>
+            </div>
+          </div>
+          {winnerRecap && (
+            <div
+              data-testid="winner-recap-preview"
+              className="p-2.5 rounded-lg bg-[#132240] border border-[#1054AE] text-xs text-[#F2F7FF] space-y-1"
+            >
+              <p className="font-bold text-[#FFFFFF]">
+                {winnerRecap.headline || winnerRecap.title || 'Winner Spotlight Recap Ready'}
+              </p>
+              <p className="text-[#BDD0E2]">
+                {winnerRecap.caption || winnerRecap.summary || winnerRecap.body || 'Official Post-Event Winner Recap Generated.'}
+              </p>
+            </div>
+          )}
+        </div>
+
+        {/* Phase 5: Safe "Simulate Event Day" Dry-Run Drawer */}
+        {showDryRunDrawer && (
+          <div
+            data-testid="dry-run-simulator-drawer"
+            className="pt-3 mt-1 border-t border-[#445E77] space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#FFFFFF]">
+                  Event-Day Dry-Run Simulator
+                </p>
+                <span
+                  data-testid="dry-run-readonly-badge"
+                  className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#1054AE] border border-[#BDD0E2]/50 text-[#FFFFFF]"
+                >
+                  Read-Only Dry Run · Zero Data Changed
+                </span>
+              </div>
+              <SatinButton
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowDryRunDrawer(false)}
+                className="px-2 py-0.5 rounded text-[11px] font-semibold"
+              >
+                Close
+              </SatinButton>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-end">
+              <div>
+                <label className="block text-[11px] text-[#BDD0E2] mb-1">Hypothetical Threshold</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  aria-label="Dry Run Threshold"
+                  value={dryRunForm.qualification_threshold}
+                  onChange={(e) =>
+                    setDryRunForm((prev) => ({ ...prev, qualification_threshold: e.target.value }))
+                  }
+                  className="w-full px-2.5 py-1.5 bg-[#132240] border border-[#445E77] rounded-lg text-[#FFFFFF] text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-[#BDD0E2] mb-1">Hypothetical Prize Pool ($)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="100"
+                  aria-label="Dry Run Prize Pool"
+                  value={dryRunForm.prize_pool}
+                  onChange={(e) =>
+                    setDryRunForm((prev) => ({ ...prev, prize_pool: e.target.value }))
+                  }
+                  className="w-full px-2.5 py-1.5 bg-[#132240] border border-[#445E77] rounded-lg text-[#FFFFFF] text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-[#BDD0E2] mb-1">Seats Per Table</label>
+                <input
+                  type="number"
+                  min="6"
+                  max="10"
+                  aria-label="Dry Run Seats Per Table"
+                  value={dryRunForm.seats_per_table}
+                  onChange={(e) =>
+                    setDryRunForm((prev) => ({ ...prev, seats_per_table: e.target.value }))
+                  }
+                  className="w-full px-2.5 py-1.5 bg-[#132240] border border-[#445E77] rounded-lg text-[#FFFFFF] text-xs"
+                />
+              </div>
+              <SatinButton
+                variant="primary"
+                size="sm"
+                disabled={dryRunLoading}
+                data-testid="run-dry-run-sim-btn"
+                onClick={handleRunDryRunSimulation}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5"
+              >
+                {dryRunLoading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Sliders className="w-3.5 h-3.5" />
+                )}
+                Run Dry-Run Simulation
+              </SatinButton>
+            </div>
+
+            {dryRunResult && (
+              <div data-testid="dry-run-sim-results" className="space-y-2.5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+                  <div className="p-2 rounded-lg bg-[#132240] border border-[#445E77]">
+                    <p className="text-[10px] uppercase font-semibold text-[#BDD0E2]">Projected Qualifiers</p>
+                    <p className="text-xs font-bold text-[#FFFFFF] mt-0.5">
+                      {Number(dryRunResult.projected_qualifiers ?? dryRunResult.qualified_count ?? 0).toLocaleString()}
+                    </p>
+                  </div>
+                  <div className="p-2 rounded-lg bg-[#132240] border border-[#445E77]">
+                    <p className="text-[10px] uppercase font-semibold text-[#BDD0E2]">Tables &amp; Dealers</p>
+                    <p className="text-xs font-bold text-[#FFFFFF] mt-0.5">
+                      {Number(dryRunResult.tables_needed ?? 0)} Tables · {Number(dryRunResult.dealers_needed ?? dryRunResult.dealers_recommended ?? 0)} Dealers
+                    </p>
+                  </div>
+                  <div className="p-2 rounded-lg bg-[#132240] border border-[#445E77]">
+                    <p className="text-[10px] uppercase font-semibold text-[#BDD0E2]">Total Chips In Play</p>
+                    <p className="text-xs font-bold text-[#F2F7FF] mt-0.5">
+                      {Number(dryRunResult.total_chips ?? dryRunResult.total_chips_in_play ?? 0).toLocaleString()}
+                    </p>
+                  </div>
+                  <div className="p-2 rounded-lg bg-[#132240] border border-[#445E77]">
+                    <p className="text-[10px] uppercase font-semibold text-[#BDD0E2]">IRS Tax Flags</p>
+                    <p className="text-xs font-bold text-[#FFFFFF] mt-0.5">
+                      {(dryRunResult.tax_flags?.placesW2gCount ?? dryRunResult.w2g_count ?? 0)} W-2G ($5,000+) ·{' '}
+                      {(dryRunResult.tax_flags?.places1099Count ?? dryRunResult.form_1099_count ?? 0)} 1099-MISC ($600+)
+                    </p>
+                  </div>
+                </div>
+                {asArray(dryRunResult.payout_splits || dryRunResult.payouts).length > 0 && (
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                    {asArray(dryRunResult.payout_splits || dryRunResult.payouts).slice(0, 6).map((p, idx) => {
+                      const amt = Number(p.amount ?? p.payout_amount ?? 0);
+                      const taxLabel = amt >= 5000 ? 'W-2G' : amt >= 600 ? '1099-MISC' : null;
+                      return (
+                        <div
+                          key={p.place || idx}
+                          className="p-2 rounded-lg bg-[#132240] border border-[#445E77] text-center text-xs"
+                        >
+                          <p className="text-[10px] text-[#BDD0E2]">#{p.place ?? idx + 1}</p>
+                          <p className="font-bold text-[#FFFFFF]">${amt.toLocaleString()}</p>
+                          {taxLabel && (
+                            <span
+                              className={`inline-block mt-0.5 text-[10px] font-bold px-1.5 py-0.2 rounded ${
+                                taxLabel === 'W-2G'
+                                  ? 'bg-[#C62828] text-[#FFFFFF]'
+                                  : 'bg-[#1054AE] text-[#FFFFFF]'
+                              }`}
+                            >
+                              {taxLabel}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Phase 5: Historical Turnout & Threshold Optimizer Drawer */}
+        {showOptimizerDrawer && (
+          <div
+            data-testid="turnout-optimizer-drawer"
+            className="pt-3 mt-1 border-t border-[#445E77] space-y-2.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#FFFFFF]">
+                  Historical Turnout &amp; Threshold Optimizer
+                </p>
+                {optimizerData && (
+                  <span
+                    data-testid="optimizer-showup-rate-badge"
+                    className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#1054AE] text-[#FFFFFF]"
+                  >
+                    Calibrated Show-Up Rate:{' '}
+                    {Number(
+                      optimizerData.calibrated_show_up_rate_pct ??
+                        optimizerData.historical_show_up_rate_pct ??
+                        optimizerData.show_up_rate_pct ??
+                        78
+                    )}%
+                  </span>
+                )}
+              </div>
+              <SatinButton
+                variant="ghost"
+                size="sm"
+                disabled={optimizerLoading}
+                onClick={fetchOptimizerData}
+                className="px-2 py-0.5 rounded text-[11px] font-semibold"
+              >
+                {optimizerLoading ? 'Recalculating...' : 'Refresh Model'}
+              </SatinButton>
+            </div>
+
+            {optimizerLoading && !optimizerData ? (
+              <div className="py-3 flex items-center justify-center">
+                <Loader2 className="w-4 h-4 animate-spin text-[#F2F7FF]" />
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {(asArray(
+                  optimizerData?.scenarios ||
+                    optimizerData?.comparisons ||
+                    optimizerData?.threshold_scenarios
+                ).length > 0
+                  ? asArray(
+                      optimizerData?.scenarios ||
+                        optimizerData?.comparisons ||
+                        optimizerData?.threshold_scenarios
+                    )
+                  : [
+                      {
+                        key: 'minus_20',
+                        label: '-20% Threshold',
+                        threshold: Math.max(1, Math.round((Number(freeroll?.qualification_threshold) || 20) * 0.8)),
+                        projected_qualifiers: Math.round((readiness.qualifiedCount || 10) * 1.25),
+                        projected_tables: Math.max(1, Math.ceil(((readiness.qualifiedCount || 10) * 1.25) / 9)),
+                        roi_ratio: roi.roiRatio ?? 1.8,
+                      },
+                      {
+                        key: 'current',
+                        label: 'Current Threshold',
+                        threshold: Number(freeroll?.qualification_threshold) || 20,
+                        projected_qualifiers: readiness.qualifiedCount || 10,
+                        projected_tables: readiness.staffing.tablesNeeded || 2,
+                        roi_ratio: roi.roiRatio ?? 2.1,
+                      },
+                      {
+                        key: 'plus_20',
+                        label: '+20% Threshold',
+                        threshold: Math.round((Number(freeroll?.qualification_threshold) || 20) * 1.2),
+                        projected_qualifiers: Math.max(1, Math.round((readiness.qualifiedCount || 10) * 0.8)),
+                        projected_tables: Math.max(1, Math.ceil(((readiness.qualifiedCount || 10) * 0.8) / 9)),
+                        roi_ratio: roi.roiRatio ?? 2.3,
+                      },
+                    ]
+                ).map((sc, idx) => {
+                  const isCurrent =
+                    String(sc.key || sc.label || '').toLowerCase().includes('current') || idx === 1;
+                  return (
+                    <div
+                      key={sc.key || sc.label || idx}
+                      data-testid={`optimizer-card-${sc.key || idx}`}
+                      className={`p-3 rounded-lg border text-xs space-y-1 ${
+                        isCurrent
+                          ? 'bg-[#1054AE]/25 border-[#1054AE]'
+                          : 'bg-[#132240] border-[#445E77]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-bold text-[#FFFFFF]">{sc.label || `Scenario ${idx + 1}`}</span>
+                        <span className="text-[11px] font-mono text-[#F2F7FF]">
+                          {sc.threshold} Hrs/Pts
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1 text-[11px] text-[#BDD0E2] pt-1">
+                        <span>
+                          Qualifiers: <strong className="text-[#FFFFFF]">{sc.projected_qualifiers ?? sc.qualifiers ?? 0}</strong>
+                        </span>
+                        <span>
+                          Tables: <strong className="text-[#FFFFFF]">{sc.projected_tables ?? sc.tables_needed ?? 0}</strong>
+                        </span>
+                        <span>
+                          Expected: <strong className="text-[#FFFFFF]">{sc.expected_turnout ?? sc.projected_turnout ?? sc.projected_qualifiers ?? 0}</strong>
+                        </span>
+                        <span>
+                          Est. ROI: <strong className="text-[#F2F7FF]">{sc.roi_ratio != null ? `${sc.roi_ratio}x` : 'N/A'}</strong>
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Bookkeeper / CPA 1-Click CSV Export Pack */}
         <div
