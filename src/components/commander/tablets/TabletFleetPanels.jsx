@@ -846,6 +846,7 @@ export function FullscreenTableChrome({
   const [bagProofBusy, setBagProofBusy] = useState(false);
 
   // Wave 5 Table Action Bar state
+  const [wave5BarOpen, setWave5BarOpen] = useState(false);
   const [wave5Busy, setWave5Busy] = useState('');
   const [wave5MixedHand, setWave5MixedHand] = useState(1);
   const [wave5TagTeamIdx, setWave5TagTeamIdx] = useState(0);
@@ -1411,13 +1412,24 @@ export function FullscreenTableChrome({
         <div
           data-testid="fullscreen-wave5-action-bar"
           style={{
-            position: 'absolute', top: isH4hActive ? 110 : 54, left: '50%', transform: 'translateX(-50%)', zIndex: 71,
-            display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'center',
-            padding: '5px 10px', borderRadius: 12, maxWidth: '94vw',
+            position: 'absolute', bottom: 10, left: 12, zIndex: 71,
+            display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap',
+            padding: wave5BarOpen ? '6px 10px' : '3px 6px', borderRadius: 12, maxWidth: 'calc(100vw - 24px)',
             background: '#0D192E', border: '1px solid #445E77',
             boxShadow: '0 4px 16px rgba(0,0,0,0.45)',
           }}
         >
+          <SatinButton
+            variant={wave5BarOpen ? 'primary' : 'secondary'}
+            size="sm"
+            data-testid="fullscreen-w5-toggle"
+            onClick={() => setWave5BarOpen((v) => !v)}
+            style={{ minHeight: 32, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
+          >
+            <Bell size={13} aria-hidden="true" /> {wave5BarOpen ? 'Hide Floor Tools' : 'Floor Tools'}
+          </SatinButton>
+          {wave5BarOpen && (
+            <>
           <SatinButton
             variant="secondary"
             size="sm"
@@ -1502,6 +1514,8 @@ export function FullscreenTableChrome({
               S{p.seatNumber}: {p.banner}
             </span>
           ))}
+            </>
+          )}
         </div>
       )}
       {isBreakOrPaused && (

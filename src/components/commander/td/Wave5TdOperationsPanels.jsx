@@ -1457,9 +1457,10 @@ export function Wave5ResultsMediaExportPanel({
   venueName = 'Poker Room',
   onToast,
 }) {
+  const safeTournament = tournament && typeof tournament === 'object' ? tournament : {};
   const officialExports = useMemo(
-    () => buildOfficialResultsExports(tournament, asArray(entries)),
-    [tournament, entries]
+    () => buildOfficialResultsExports(safeTournament, asArray(entries)),
+    [safeTournament, entries]
   );
 
   const mediaPack = useMemo(

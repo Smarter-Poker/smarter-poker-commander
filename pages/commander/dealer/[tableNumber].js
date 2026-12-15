@@ -362,6 +362,7 @@ export default function DealerTablet() {
   const [bagProofSubmitting, setBagProofSubmitting] = useState(false);
 
   // Wave 5 Table Action Bar state
+  const [wave5DrawerOpen, setWave5DrawerOpen] = useState(false);
   const [wave5ActionBusy, setWave5ActionBusy] = useState('');
   const [wave5MixedHandNum, setWave5MixedHandNum] = useState(1);
   const [wave5TagTeamIdx, setWave5TagTeamIdx] = useState(0);
@@ -4280,11 +4281,24 @@ export default function DealerTablet() {
                   </div>
                 );
               })()}
-              {/* Wave 5 Compact Table Action Bar */}
+              {/* Wave 5 Compact Table Action Bar (fixed bottom-left collapsible pill so .tt-dealer-board height stays untouched) */}
               <div
                 data-testid="dealer-wave5-action-bar"
-                className="mt-2 rounded-xl px-3 py-2 bg-[#0D192E] border border-[#445E77] flex items-center justify-between gap-2 flex-wrap"
+                style={{ position: 'fixed', bottom: 8, left: 10, zIndex: 45, maxWidth: 'calc(100vw - 20px)' }}
+                className="rounded-xl px-2 py-1.5 bg-[#0D192E] border border-[#445E77] flex items-center gap-1.5 flex-wrap shadow-lg"
               >
+                <SatinButton
+                  variant={wave5DrawerOpen ? 'primary' : 'secondary'}
+                  size="sm"
+                  data-testid="dealer-w5-toggle-btn"
+                  onClick={() => setWave5DrawerOpen((v) => !v)}
+                  style={{ minHeight: 32 }}
+                  className="px-2.5 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
+                >
+                  <Bell className="w-3.5 h-3.5" aria-hidden="true" /> {wave5DrawerOpen ? 'Hide Floor Tools' : 'Floor Tools'}
+                </SatinButton>
+                {wave5DrawerOpen && (
+                <>
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <SatinButton
                     variant="secondary"
@@ -4361,6 +4375,8 @@ export default function DealerTablet() {
                     <Users className="w-3.5 h-3.5" aria-hidden="true" /> Tag-Team: {dealerWave5TagState.active_player_name}
                   </SatinButton>
                 </div>
+                </>
+                )}
               </div>
             </div>
           );
