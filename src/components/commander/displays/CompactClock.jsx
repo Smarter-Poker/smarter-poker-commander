@@ -1,5 +1,6 @@
 import board from '../../../../styles/TournamentClockBoard.module.css';
 import cc from '../../../../styles/ClockCompact.module.css';
+import { formatCompactCountdown } from '../../../lib/commander/compactClock';
 import { clockThemeStyle } from './TournamentClockBoard';
 
 // Width of the countdown in em: tabular digits and narrow colons.
@@ -12,19 +13,36 @@ const timerUnits = text => [...String(text)].reduce((w, ch) => w + (ch === ':' ?
  * variant "dealer": the Dealer And Floor View, level, time, blinds and ante only.
  * Presentation only: the owning screen supplies confirmed values.
  */
-export default function CompactClock({ variant = 'split', theme, title, level, countdown, status, blinds, ante,
+export default function CompactClock({ variant = 'split', theme, title, level, countdown, status, pauseReason = null,
+  etaSecondsLeft = null, finalHands = null, controls = null, blinds, ante,
   next, nextTitle = 'Next Level', progress = 0, stats = [], tr = s => s, testId }) {
   const shown = variant === 'dealer' ? [] : stats.slice(0, 3);
   // Size by at least a four digit time, so two halves showing 12:34 and 1:39 match.
   const fit = Math.min(100 / Math.max(timerUnits('00:00'), timerUnits(countdown)), 46);
+  const hasEta = etaSecondsLeft !== null && etaSecondsLeft !== undefined && Number.isFinite(Number(etaSecondsLeft));
   return <section className={`${board.frame} ${cc.pane}`} data-compact-clock={variant} data-testid={testId}
     aria-label={title || tr('Tournament Clock')} style={clockThemeStyle(theme || {})}>
-    <header className={cc.head}>
+    <header className={cc.head} style={controls ? { flexWrap: 'wrap' } : undefined}>
       <h2 className={cc.title}>{title || tr('Tournament')}</h2>
       <span className={`${board.level} ${cc.level}`}>{tr(`Level ${level}`)}</span>
+      {controls && <div data-testid="compact-clock-controls" style={{ width: '100%', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 4 }}>{controls}</div>}
     </header>
     <div className={`${board.timeFrame} ${cc.time}`} data-clock-section="timer">
-      {status && <div className={`${board.status} ${cc.status}`}>{tr(status)}</div>}
+      {(status || pauseReason) && (
+        <div className={`${board.status} ${cc.status}`}>
+          {status ? tr(status) : ''}{status && pauseReason ? ` · ${pauseReason}` : (!status && pauseReason ? pauseReason : '')}
+        </div>
+      )}
+      {hasEta && (
+        <div className={`${board.status} ${cc.status}`} data-testid="compact-clock-eta">
+          {Number(etaSecondsLeft) > 0 ? `${tr('Resumes In')} ${formatCompactCountdown(etaSecondsLeft)}` : tr('Awaiting TD Resume')}
+        </div>
+      )}
+      {finalHands?.active && (
+        <div className={`${board.status} ${cc.status}`} data-testid="compact-clock-final-hands">
+          {`Final ${finalHands.total} Hands · Hand ${finalHands.current} Of ${finalHands.total}`}
+        </div>
+      )}
       <div className={cc.timerWindow}>
         <div role="timer" aria-label="Tournament Countdown" className={cc.timer} style={{ fontSize: `min(${fit.toFixed(2)}cqw, 94cqh)` }}>{countdown}</div>
       </div>

@@ -108,7 +108,7 @@ export const SETTINGS_TABS = [
   { id: 'alerts', label: 'Notifications', title: 'Notifications', sub: 'Seat-Call Texts, App Alerts, Owner Email Reports And Message Wording',
     keys: ['owner_report_emails_text', 'scheduled_reports', 'sms_cooldown_minutes', 'sms_seat_call_template', 'sms_timeout_template'], profile: [] },
   { id: 'floor', label: 'Waitlist & Floor', title: 'Waitlist & Floor', sub: 'Waitlist Rules, Public Screens, Kiosk Lock, Floor Call Categories And Needs Attention Alerts',
-    keys: ['call_timeout_minutes', 'max_waitlist_size', 'default_wait_time_per_player', 'auto_refresh_interval', 'theme_config', 'member_card_theme', 'member_card_density', 'member_card_default_copies', 'member_card_auto_print_on_enroll', 'kiosk_exit_pin', 'floor_call_types', 'floor_role_permissions', 'seat_hold_alert_minutes', 'meal_break_alert_minutes', 'runner_sla_alert_minutes', 'default_announcer_voice', 'auto_pause_rules'], profile: [] },
+    keys: ['call_timeout_minutes', 'max_waitlist_size', 'default_wait_time_per_player', 'auto_refresh_interval', 'theme_config', 'member_card_theme', 'member_card_density', 'member_card_default_copies', 'member_card_auto_print_on_enroll', 'kiosk_exit_pin', 'floor_call_types', 'floor_role_permissions', 'seat_hold_alert_minutes', 'meal_break_alert_minutes', 'runner_sla_alert_minutes', 'default_announcer_voice', 'auto_pause_rules', 'custom_pa_clips', 'voice_by_tournament_type', 'voice_by_zone', 'has_stream_deck_token'], profile: [] },
   { id: 'billing', label: 'Time Billing', title: 'Time Billing & Comps', sub: 'Hourly Rates, Comp Earn Rate, Per-Game Overrides And Bulk Time Packages',
     keys: ['venue_type', 'time_billing_rate', 'auto_comp_rate', 'game_rate_overrides', 'bulk_time_packages', 'paid_memberships_enabled', 'publish_membership_plans'], profile: [] },
   { id: 'security', label: 'Security & Approvals', title: 'Security & Approvals', sub: 'Your Two-Factor Sign In, PIN Gate For Sensitive Pages And Dollar Limits That Need A Second Sign-Off',
@@ -258,6 +258,51 @@ function hydrateDualApprovalThresholds(raw) {
   };
 }
 
+const VALID_SETTINGS_VOICES = ['gideon', 'helena', 'fraser', 'mateo'];
+
+function hydrateAutoPauseRules(raw) {
+  const src = isPlainObject(raw) ? raw : {};
+  const redraw = Array.isArray(src.redraw_at_players)
+    ? [...new Set(src.redraw_at_players.map(Number).filter((n) => Number.isInteger(n) && n >= 2 && n <= 99))]
+        .sort((a, b) => b - a)
+        .slice(0, 6)
+    : [];
+  const pct = Number(src.stop_at_players_pct);
+  const lvl = Number(src.stop_at_level);
+  return {
+    on_final_table: src.on_final_table === true,
+    on_final_level_end: src.on_final_level_end === true,
+    on_emergency: src.on_emergency === true,
+    on_late_reg_close: src.on_late_reg_close === true,
+    on_bubble: src.on_bubble === true,
+    redraw_at_players: redraw,
+    stop_at_players_pct: Number.isFinite(pct) && pct >= 1 && pct <= 50 ? Math.round(pct * 100) / 100 : 0,
+    stop_at_level: Number.isInteger(lvl) && lvl >= 1 && lvl <= 100 ? lvl : 0,
+  };
+}
+
+function hydrateCustomPaClips(raw) {
+  return asArray(raw)
+    .filter((c) => isPlainObject(c) && String(c.id || '').trim() && String(c.label || '').trim() && String(c.url || '').trim())
+    .slice(0, 8)
+    .map((c) => ({
+      id: String(c.id).trim().slice(0, 64),
+      label: String(c.label).trim().slice(0, 80),
+      url: String(c.url).trim(),
+    }));
+}
+
+function hydrateVoiceMap(raw) {
+  if (!isPlainObject(raw)) return {};
+  const out = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const key = String(k || '').trim();
+    const voice = String(v || '').trim().toLowerCase();
+    if (key && VALID_SETTINGS_VOICES.includes(voice)) out[key] = voice;
+  }
+  return out;
+}
+
 const DEFAULT_SETTINGS = {
   auto_refresh_interval: 30,
   default_wait_time_per_player: 15,
@@ -322,7 +367,16 @@ const DEFAULT_SETTINGS = {
     on_final_table: false,
     on_final_level_end: false,
     on_emergency: false,
+    on_late_reg_close: false,
+    on_bubble: false,
+    redraw_at_players: [],
+    stop_at_players_pct: 0,
+    stop_at_level: 0,
   },
+  custom_pa_clips: [],
+  voice_by_tournament_type: {},
+  voice_by_zone: {},
+  has_stream_deck_token: false,
 };
 
 /**
@@ -558,16 +612,14 @@ export default function CommanderSettingsPage() {
       member_card_auto_print_on_enroll: d.member_card_auto_print_on_enroll !== false,
       paid_memberships_enabled: d.paid_memberships_enabled !== false,
       publish_membership_plans: d.publish_membership_plans === true,
-      default_announcer_voice: ['gideon', 'helena', 'fraser'].includes(String(d.default_announcer_voice || '').toLowerCase())
+      default_announcer_voice: VALID_SETTINGS_VOICES.includes(String(d.default_announcer_voice || '').toLowerCase())
         ? String(d.default_announcer_voice).toLowerCase()
         : 'gideon',
-      auto_pause_rules: isPlainObject(d.auto_pause_rules)
-        ? {
-            on_final_table: d.auto_pause_rules.on_final_table === true,
-            on_final_level_end: d.auto_pause_rules.on_final_level_end === true,
-            on_emergency: d.auto_pause_rules.on_emergency === true,
-          }
-        : { on_final_table: false, on_final_level_end: false, on_emergency: false },
+      auto_pause_rules: hydrateAutoPauseRules(d.auto_pause_rules),
+      custom_pa_clips: hydrateCustomPaClips(d.custom_pa_clips),
+      voice_by_tournament_type: hydrateVoiceMap(d.voice_by_tournament_type),
+      voice_by_zone: hydrateVoiceMap(d.voice_by_zone),
+      has_stream_deck_token: d.has_stream_deck_token === true,
     };
     import('../../src/lib/commander/memberCardPrint')
       .then((mod) => mod.setMemberCardPrintPrefs({
@@ -851,16 +903,13 @@ export default function CommanderSettingsPage() {
         member_card_auto_print_on_enroll: settings.member_card_auto_print_on_enroll !== false,
         paid_memberships_enabled: settings.paid_memberships_enabled !== false,
         publish_membership_plans: settings.publish_membership_plans === true,
-        default_announcer_voice: ['gideon', 'helena', 'fraser'].includes(String(settings.default_announcer_voice || '').toLowerCase())
+        default_announcer_voice: VALID_SETTINGS_VOICES.includes(String(settings.default_announcer_voice || '').toLowerCase())
           ? String(settings.default_announcer_voice).toLowerCase()
           : 'gideon',
-        auto_pause_rules: isPlainObject(settings.auto_pause_rules)
-          ? {
-              on_final_table: settings.auto_pause_rules.on_final_table === true,
-              on_final_level_end: settings.auto_pause_rules.on_final_level_end === true,
-              on_emergency: settings.auto_pause_rules.on_emergency === true,
-            }
-          : { on_final_table: false, on_final_level_end: false, on_emergency: false },
+        auto_pause_rules: hydrateAutoPauseRules(settings.auto_pause_rules),
+        custom_pa_clips: hydrateCustomPaClips(settings.custom_pa_clips),
+        voice_by_tournament_type: hydrateVoiceMap(settings.voice_by_tournament_type),
+        voice_by_zone: hydrateVoiceMap(settings.voice_by_zone),
         venue_profile: venueProfile,
       };
       if (staff?.role === 'owner') {
@@ -1918,6 +1967,19 @@ export default function CommanderSettingsPage() {
                   controlsDisabled={controlsDisabled}
                   onChange={handleChange}
                   onError={setError}
+                  onSuccess={(msg) => {
+                    setSuccess(msg);
+                    setTimeout(() => setSuccess(null), 3500);
+                  }}
+                  onStreamDeckRotated={() => {
+                    lastLocalSubpanelSaveAtRef.current = Date.now();
+                    setSettings((prev) => ({ ...prev, has_stream_deck_token: true }));
+                    setSavedSnapshot((prev) => ({
+                      ...prev,
+                      settings: { ...prev.settings, has_stream_deck_token: true },
+                    }));
+                    broadcastChange('settings');
+                  }}
                 />
               </div>
             </section>

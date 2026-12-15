@@ -12,6 +12,12 @@ import { apiData, asArray } from '../../../lib/commander/apiShape';
 import { buildClockOverlayPath, OVERLAY_POSITIONS, OVERLAY_CORNERS, OVERLAY_TILE_CHOICES } from '../../../lib/commander/clockPublicView';
 
 const CORNER_LABELS = { top_right: 'Top Right', top_left: 'Top Left', bottom_right: 'Bottom Right', bottom_left: 'Bottom Left' };
+const STREAM_DELAY_CHOICES = [
+  { sec: 0, label: 'Live (0s)' },
+  { sec: 300, label: '5 Min' },
+  { sec: 900, label: '15 Min' },
+  { sec: 1800, label: '30 Min' },
+];
 
 export default function ClockOverlayLinkPanel({ tournaments = [], tournamentId = '', onChangeTournament, origin = '', onNotify }) {
   const [presets, setPresets] = useState([]);
@@ -21,6 +27,7 @@ export default function ClockOverlayLinkPanel({ tournaments = [], tournamentId =
   const [position, setPosition] = useState('lower_third');
   const [corner, setCorner] = useState('top_right');
   const [bg, setBg] = useState('transparent');
+  const [delaySec, setDelaySec] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -35,10 +42,10 @@ export default function ClockOverlayLinkPanel({ tournaments = [], tournamentId =
   }, []);
 
   const path = useMemo(() => buildClockOverlayPath({
-    tournamentId, position, corner, bg,
+    tournamentId, position, corner, bg, delaySec,
     presetId: source === 'preset' ? presetId : '',
     tiles: source === 'tiles' ? tiles : [],
-  }), [tournamentId, position, corner, bg, source, presetId, tiles]);
+  }), [tournamentId, position, corner, bg, delaySec, source, presetId, tiles]);
   const fullUrl = `${origin || 'https://commander.smarter.poker'}${path}`;
 
   const toggleTile = id => setTiles(list => (list.includes(id) ? list.filter(t => t !== id) : [...list, id].slice(0, 8)));
@@ -130,6 +137,22 @@ export default function ClockOverlayLinkPanel({ tournaments = [], tournamentId =
             <SatinChip selected={bg === 'transparent'} onClick={() => setBg('transparent')} className="min-h-[44px] px-4 text-xs font-bold">Transparent</SatinChip>
             <SatinChip selected={bg === 'chroma'} onClick={() => setBg('chroma')} className="min-h-[44px] px-4 text-xs font-bold">Chroma Blue</SatinChip>
           </div>
+        </div>
+      </div>
+
+      <div className="text-xs font-semibold text-[#BDD0E2]">
+        Stream Delay
+        <div className="flex flex-wrap gap-2 mt-1.5" role="group" aria-label="Stream Delay" data-testid="clock-overlay-delay">
+          {STREAM_DELAY_CHOICES.map(choice => (
+            <SatinChip
+              key={choice.sec}
+              selected={delaySec === choice.sec}
+              onClick={() => setDelaySec(choice.sec)}
+              className="min-h-[44px] px-4 text-xs font-bold"
+            >
+              {choice.label}
+            </SatinChip>
+          ))}
         </div>
       </div>
 

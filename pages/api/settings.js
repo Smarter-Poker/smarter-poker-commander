@@ -168,9 +168,121 @@ const EXTENDED_CONFIG_KEYS = [
   // Venue-wide pre-recorded announcer voice & tournament auto-pause guardrails
   'default_announcer_voice',
   'auto_pause_rules',
+  'custom_pa_clips',
+  'voice_by_tournament_type',
+  'voice_by_zone',
   // High-value manual card-time addition threshold requiring Manager PIN
   'manual_time_manager_threshold_minutes',
 ];
+
+const VALID_ANNOUNCER_VOICES = Object.freeze(['gideon', 'helena', 'fraser', 'mateo']);
+const VALID_VOICE_TOURNAMENT_TYPES = Object.freeze([
+  'main_event',
+  'turbo',
+  'bounty',
+  'freeroll',
+  'satellite',
+  'high_roller',
+]);
+const CUSTOM_PA_CLIP_URL_RE = /^(?:https:\/\/[^\s"'<>]+|\/audio\/[A-Za-z0-9/_.-]+)\.(?:mp3|wav|ogg|m4a)$/i;
+
+export function isValidCustomPaClipUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 500 || trimmed.includes('..')) return false;
+  return CUSTOM_PA_CLIP_URL_RE.test(trimmed);
+}
+
+export function normalizeAutoPauseRules(raw) {
+  const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const redrawList = [];
+  if (Array.isArray(r.redraw_at_players)) {
+    const seen = new Set();
+    for (const item of r.redraw_at_players) {
+      if (typeof item === 'boolean') continue;
+      const n = Number(item);
+      if (Number.isInteger(n) && n >= 2 && n <= 99 && !seen.has(n)) {
+        seen.add(n);
+        redrawList.push(n);
+      }
+      if (redrawList.length >= 6) break;
+    }
+  }
+  redrawList.sort((a, b) => b - a);
+
+  const rawPct = r.stop_at_players_pct;
+  const pctNum = (rawPct !== undefined && rawPct !== null && rawPct !== '' && typeof rawPct !== 'boolean')
+    ? Number(rawPct)
+    : 0;
+  const stopAtPlayersPct = (Number.isFinite(pctNum) && pctNum >= 1 && pctNum <= 50)
+    ? Math.round(pctNum * 100) / 100
+    : 0;
+
+  const rawLvl = r.stop_at_level;
+  const lvlNum = (rawLvl !== undefined && rawLvl !== null && rawLvl !== '' && typeof rawLvl !== 'boolean')
+    ? Number(rawLvl)
+    : 0;
+  const stopAtLevel = (Number.isInteger(lvlNum) && lvlNum >= 1 && lvlNum <= 100)
+    ? lvlNum
+    : 0;
+
+  return {
+    on_final_table: r.on_final_table === true,
+    on_final_level_end: r.on_final_level_end === true,
+    on_emergency: r.on_emergency === true,
+    on_late_reg_close: r.on_late_reg_close === true,
+    on_bubble: r.on_bubble === true,
+    redraw_at_players: redrawList,
+    stop_at_players_pct: stopAtPlayersPct,
+    stop_at_level: stopAtLevel,
+  };
+}
+
+export function normalizeCustomPaClips(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seenIds = new Set();
+  for (const clip of raw) {
+    if (!clip || typeof clip !== 'object' || Array.isArray(clip)) continue;
+    const id = String(clip.id || '').trim().slice(0, 64);
+    const label = String(clip.label || '').trim().slice(0, 80);
+    const url = String(clip.url || '').trim();
+    if (!id || !label || !isValidCustomPaClipUrl(url) || seenIds.has(id)) continue;
+    seenIds.add(id);
+    out.push({ id, label, url });
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+export function normalizeVoiceByTournamentType(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [k, val] of Object.entries(raw)) {
+    const cleanKey = String(k || '').trim().toLowerCase();
+    if (!VALID_VOICE_TOURNAMENT_TYPES.includes(cleanKey)) continue;
+    if (val === null || val === undefined || val === '') continue;
+    const cleanVoice = String(val).trim().toLowerCase();
+    if (VALID_ANNOUNCER_VOICES.includes(cleanVoice)) {
+      out[cleanKey] = cleanVoice;
+    }
+  }
+  return out;
+}
+
+export function normalizeVoiceByZone(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [zoneName, val] of Object.entries(raw).slice(0, 32)) {
+    const cleanZone = String(zoneName || '').trim().slice(0, 60);
+    if (!cleanZone || val === null || val === undefined || val === '') continue;
+    const cleanVoice = String(val).trim().toLowerCase();
+    if (VALID_ANNOUNCER_VOICES.includes(cleanVoice)) {
+      out[cleanZone] = cleanVoice;
+    }
+  }
+  return out;
+}
 
 const FLOOR_ALERT_KEYS = new Set([
   'floor_alert_push_due',
@@ -615,8 +727,8 @@ function validateSettingsPayload(updates) {
 
   if (updates.default_announcer_voice !== undefined && updates.default_announcer_voice !== null) {
     const v = String(updates.default_announcer_voice).trim().toLowerCase();
-    if (!['gideon', 'helena', 'fraser'].includes(v)) {
-      return 'Default Announcer Voice Must Be Gideon, Helena, Or Fraser';
+    if (!VALID_ANNOUNCER_VOICES.includes(v)) {
+      return 'Default Announcer Voice Must Be Gideon, Helena, Fraser, Or Mateo';
     }
   }
 
@@ -624,9 +736,98 @@ function validateSettingsPayload(updates) {
     if (typeof updates.auto_pause_rules !== 'object' || Array.isArray(updates.auto_pause_rules)) {
       return 'Auto-Pause Rules Must Be An Object';
     }
-    for (const k of ['on_final_table', 'on_final_level_end', 'on_emergency']) {
-      if (updates.auto_pause_rules[k] !== undefined && typeof updates.auto_pause_rules[k] !== 'boolean') {
+    const r = updates.auto_pause_rules;
+    for (const k of ['on_final_table', 'on_final_level_end', 'on_emergency', 'on_late_reg_close', 'on_bubble']) {
+      if (r[k] !== undefined && typeof r[k] !== 'boolean') {
         return 'Auto-Pause Rule Flags Must Be True Or False';
+      }
+    }
+    if (r.redraw_at_players !== undefined) {
+      if (!Array.isArray(r.redraw_at_players) || r.redraw_at_players.length > 6) {
+        return 'Redraw Player Counts Must Be An Array Of Up To 6 Values';
+      }
+      for (const item of r.redraw_at_players) {
+        const n = Number(item);
+        if (typeof item === 'boolean' || item === '' || item === null || !Number.isInteger(n) || n < 2 || n > 99) {
+          return 'Redraw Player Counts Must Be Integers Between 2 And 99';
+        }
+      }
+    }
+    if (r.stop_at_players_pct !== undefined && r.stop_at_players_pct !== null && r.stop_at_players_pct !== '') {
+      const pct = Number(r.stop_at_players_pct);
+      if (typeof r.stop_at_players_pct === 'boolean' || !Number.isFinite(pct) || (pct !== 0 && (pct < 1 || pct > 50))) {
+        return 'Day 1 Stop Player Percentage Must Be 0 Or Between 1 And 50';
+      }
+    }
+    if (r.stop_at_level !== undefined && r.stop_at_level !== null && r.stop_at_level !== '') {
+      const lvl = Number(r.stop_at_level);
+      if (typeof r.stop_at_level === 'boolean' || !Number.isInteger(lvl) || (lvl !== 0 && (lvl < 1 || lvl > 100))) {
+        return 'Day 1 Stop Level Must Be 0 Or An Integer Between 1 And 100';
+      }
+    }
+  }
+
+  if (updates.custom_pa_clips !== undefined && updates.custom_pa_clips !== null) {
+    if (!Array.isArray(updates.custom_pa_clips) || updates.custom_pa_clips.length > 8) {
+      return 'Custom PA Clips Must Be A List Of Up To 8 Audio Clips';
+    }
+    const seenClipIds = new Set();
+    for (const clip of updates.custom_pa_clips) {
+      if (!clip || typeof clip !== 'object' || Array.isArray(clip)) {
+        return 'Each Custom PA Clip Must Be An Object';
+      }
+      const cid = typeof clip.id === 'string' ? clip.id.trim() : '';
+      const clabel = typeof clip.label === 'string' ? clip.label.trim() : '';
+      if (!cid || cid.length > 64) {
+        return 'Each Custom PA Clip Requires An ID Up To 64 Characters';
+      }
+      if (seenClipIds.has(cid)) {
+        return 'Duplicate Custom PA Clip IDs Are Not Allowed';
+      }
+      seenClipIds.add(cid);
+      if (!clabel || clabel.length > 80) {
+        return 'Each Custom PA Clip Requires A Label Up To 80 Characters';
+      }
+      if (!isValidCustomPaClipUrl(clip.url)) {
+        return 'Custom PA Clip URL Must Start With https:// Or /audio/ And End In .mp3, .wav, .ogg, Or .m4a';
+      }
+    }
+  }
+
+  if (updates.voice_by_tournament_type !== undefined && updates.voice_by_tournament_type !== null) {
+    if (typeof updates.voice_by_tournament_type !== 'object' || Array.isArray(updates.voice_by_tournament_type)) {
+      return 'Voice Routing By Tournament Type Must Be An Object';
+    }
+    for (const [k, val] of Object.entries(updates.voice_by_tournament_type)) {
+      const cleanKey = String(k || '').trim().toLowerCase();
+      if (!VALID_VOICE_TOURNAMENT_TYPES.includes(cleanKey)) {
+        return `Unsupported Tournament Type For Voice Routing: ${k}`;
+      }
+      if (val === null || val === '') continue;
+      const cleanVoice = typeof val === 'string' ? val.trim().toLowerCase() : '';
+      if (!VALID_ANNOUNCER_VOICES.includes(cleanVoice)) {
+        return 'Mapped Tournament Announcer Voice Must Be Gideon, Helena, Fraser, Or Mateo';
+      }
+    }
+  }
+
+  if (updates.voice_by_zone !== undefined && updates.voice_by_zone !== null) {
+    if (typeof updates.voice_by_zone !== 'object' || Array.isArray(updates.voice_by_zone)) {
+      return 'Voice Routing By Zone Must Be An Object';
+    }
+    const zoneEntries = Object.entries(updates.voice_by_zone);
+    if (zoneEntries.length > 32) {
+      return 'Voice Routing Supports Up To 32 TV Zones';
+    }
+    for (const [zoneName, val] of zoneEntries) {
+      const cleanZone = String(zoneName || '').trim();
+      if (!cleanZone || cleanZone.length > 60) {
+        return 'Zone Name For Voice Routing Must Be 1 To 60 Characters';
+      }
+      if (val === null || val === '') continue;
+      const cleanVoice = typeof val === 'string' ? val.trim().toLowerCase() : '';
+      if (!VALID_ANNOUNCER_VOICES.includes(cleanVoice)) {
+        return 'Mapped Zone Announcer Voice Must Be Gideon, Helena, Fraser, Or Mateo';
       }
     }
   }
@@ -703,13 +904,20 @@ function hydrateExtendedSettings(row) {
     : {};
   const hasKioskExitPin = Boolean(ext.kiosk_exit_pin);
   const hasCloudPrntToken = Boolean(ext.cloudprnt_token_hash);
+  const hasStreamDeckToken = Boolean(ext.stream_deck_token_hash);
 
-  // Never expose plaintext kiosk_exit_pin or cloudprnt_token_hash on GET/PUT responses
+  // Never expose plaintext kiosk_exit_pin, cloudprnt_token_hash, or stream_deck_token_hash on GET/PUT responses
   if (Object.prototype.hasOwnProperty.call(ext, 'kiosk_exit_pin')) {
     delete ext.kiosk_exit_pin;
   }
   if (Object.prototype.hasOwnProperty.call(ext, 'cloudprnt_token_hash')) {
     delete ext.cloudprnt_token_hash;
+  }
+  if (Object.prototype.hasOwnProperty.call(ext, 'stream_deck_token_hash')) {
+    delete ext.stream_deck_token_hash;
+  }
+  if (Object.prototype.hasOwnProperty.call(ext, 'stream_deck_token')) {
+    delete ext.stream_deck_token;
   }
   if (base.desk_customization && typeof base.desk_customization === 'object') {
     const { report_presets: _omitReportPresets, ...cleanCustom } = custom;
@@ -789,14 +997,14 @@ function hydrateExtendedSettings(row) {
     publish_membership_plans: ext.publish_membership_plans === true,
     pos_print_settings: ext.pos_print_settings ? normalizeVenuePosPrintSettings(ext.pos_print_settings) : null,
     has_cloudprnt_token: hasCloudPrntToken,
-    default_announcer_voice: ['gideon', 'helena', 'fraser'].includes(String(ext.default_announcer_voice || '').trim().toLowerCase())
+    has_stream_deck_token: hasStreamDeckToken,
+    default_announcer_voice: VALID_ANNOUNCER_VOICES.includes(String(ext.default_announcer_voice || '').trim().toLowerCase())
       ? String(ext.default_announcer_voice).trim().toLowerCase()
       : 'gideon',
-    auto_pause_rules: {
-      on_final_table: ext.auto_pause_rules?.on_final_table === true,
-      on_final_level_end: ext.auto_pause_rules?.on_final_level_end === true,
-      on_emergency: ext.auto_pause_rules?.on_emergency === true,
-    },
+    auto_pause_rules: normalizeAutoPauseRules(ext.auto_pause_rules),
+    custom_pa_clips: normalizeCustomPaClips(ext.custom_pa_clips),
+    voice_by_tournament_type: normalizeVoiceByTournamentType(ext.voice_by_tournament_type),
+    voice_by_zone: normalizeVoiceByZone(ext.voice_by_zone),
     staff_theme_prefs: (custom.staff_theme_prefs && typeof custom.staff_theme_prefs === 'object' && !Array.isArray(custom.staff_theme_prefs))
       ? custom.staff_theme_prefs
       : {},
@@ -1062,6 +1270,56 @@ export default async function handler(req, res) {
               token,
               cloudprnt_url: `${origin}/api/commander/print-jobs/cloudprnt?venue_id=${staff.venue_id}&token=${encodeURIComponent(token)}`,
               pos_print_settings: nextPos,
+            },
+          });
+        }
+        if (action === 'rotate_stream_deck_token') {
+          const token = `sd_${crypto.randomBytes(24).toString('base64url')}`;
+          const tokenHash = crypto.createHash('sha256').update(token, 'utf8').digest('hex');
+          const { data: existingRow, error: existingErr } = await supabase
+            .from('commander_venue_settings')
+            .select('desk_customization')
+            .eq('venue_id', staff.venue_id)
+            .maybeSingle();
+          if (existingErr) {
+            return res.status(500).json({ success: false, error: 'Failed To Load Venue Settings' });
+          }
+          const curDesk = existingRow?.desk_customization && typeof existingRow.desk_customization === 'object'
+            ? existingRow.desk_customization
+            : {};
+          const curTc = curDesk.tc_config && typeof curDesk.tc_config === 'object'
+            ? { ...curDesk.tc_config }
+            : {};
+          delete curTc.stream_deck_token;
+          const nextDesk = {
+            ...curDesk,
+            tc_config: {
+              ...curTc,
+              stream_deck_token_hash: tokenHash,
+            },
+          };
+          const { error: saveErr } = await supabase
+            .from('commander_venue_settings')
+            .upsert(
+              {
+                venue_id: staff.venue_id,
+                desk_customization: nextDesk,
+                updated_at: new Date().toISOString(),
+                updated_by: staff.id,
+              },
+              { onConflict: 'venue_id' }
+            );
+          if (saveErr) {
+            return res.status(500).json({ success: false, error: 'Failed To Rotate Stream Deck Token' });
+          }
+          clearVenueSettingsCache(staff.venue_id);
+          const origin = String(process.env.COMMANDER_PUBLIC_ORIGIN || 'https://commander.smarter.poker').replace(/\/+$/, '');
+          return res.status(200).json({
+            success: true,
+            data: {
+              token,
+              has_stream_deck_token: true,
+              stream_deck_url_template: `${origin}/api/commander/tournaments/{tournamentId}/stream-deck`,
             },
           });
         }
@@ -1426,18 +1684,23 @@ export default async function handler(req, res) {
             }
             if (extKey === 'default_announcer_voice') {
               const v = String(updates[extKey] || '').trim().toLowerCase();
-              nextTcConfig[extKey] = ['gideon', 'helena', 'fraser'].includes(v) ? v : 'gideon';
+              nextTcConfig[extKey] = VALID_ANNOUNCER_VOICES.includes(v) ? v : 'gideon';
               continue;
             }
             if (extKey === 'auto_pause_rules') {
-              const r = updates[extKey] && typeof updates[extKey] === 'object' && !Array.isArray(updates[extKey])
-                ? updates[extKey]
-                : {};
-              nextTcConfig[extKey] = {
-                on_final_table: r.on_final_table === true,
-                on_final_level_end: r.on_final_level_end === true,
-                on_emergency: r.on_emergency === true,
-              };
+              nextTcConfig[extKey] = normalizeAutoPauseRules(updates[extKey]);
+              continue;
+            }
+            if (extKey === 'custom_pa_clips') {
+              nextTcConfig[extKey] = normalizeCustomPaClips(updates[extKey]);
+              continue;
+            }
+            if (extKey === 'voice_by_tournament_type') {
+              nextTcConfig[extKey] = normalizeVoiceByTournamentType(updates[extKey]);
+              continue;
+            }
+            if (extKey === 'voice_by_zone') {
+              nextTcConfig[extKey] = normalizeVoiceByZone(updates[extKey]);
               continue;
             }
             if (FLOOR_ALERT_KEYS.has(extKey)) {
