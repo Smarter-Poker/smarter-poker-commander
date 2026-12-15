@@ -15,30 +15,110 @@
  * No login required - URL serves as status link. Never uses staff commanderFetch!
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
+import Head from 'next/head';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
 import dynamic from 'next/dynamic';
 import { getMemberCardQrPayload } from '../../../../src/lib/commander/memberCardQr';
-import SEOHead from '../../../../src/components/seo/SEOHead';
-import {
-  Clock, CheckCircle2, AlertTriangle, Loader2, Bell, XCircle, RefreshCw,
-  LogOut, UserCheck, Navigation, SkipForward, Layers, QrCode, ChevronDown,
-  ChevronUp, ShieldCheck, Coins, Sparkles, ChevronRight,
-} from 'lucide-react';
-import { getToken } from '../../../../src/lib/commander/clientAuth';
 import { apiData, readJson } from '../../../../src/lib/commander/apiShape';
-import { getCommanderLang, setCommanderLang, SUPPORTED_LANGS, LANG_LABELS, t } from '../../../../src/lib/commander/i18n';
-
 import { deadlineElapsed } from '../../../../src/lib/commander/waitlistDeadline';
 import useClientNow from '../../../../src/hooks/useClientNow';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
-// The QR encoder is only needed when the player opens a real membership pass.
+// Keep non-critical widgets and multi-language dictionaries off the mobile first load.
 const WaitlistQr = dynamic(() => import('../../../../src/components/commander/displays/WaitlistQr'), { ssr: false });
 const ActiveFreerollTicker = dynamic(
   () => import('../../../../src/components/commander/freerolls/ActiveFreerollTicker'),
   { ssr: false }
 );
+
+const SUPPORTED_LANGS = ['en', 'es', 'zh', 'vi'];
+const LANG_LABELS = { en: 'EN', es: 'ES', zh: '\u4E2D\u6587', vi: 'VI' };
+const LANG_STORAGE_KEY = 'commander_ui_lang';
+const EN_TEXT_OVERRIDES = { imHereCheckIn: "I'm Here \u00B7 Check In" };
+
+function readStoredLang() {
+  if (typeof window === 'undefined') return 'en';
+  try {
+    const stored = window.localStorage.getItem(LANG_STORAGE_KEY);
+    if (stored && SUPPORTED_LANGS.includes(stored)) return stored;
+  } catch { /* ignore storage restrictions */ }
+  return 'en';
+}
+
+function writeStoredLang(nextLang) {
+  const safe = SUPPORTED_LANGS.includes(nextLang) ? nextLang : 'en';
+  if (typeof window !== 'undefined') {
+    try { window.localStorage.setItem(LANG_STORAGE_KEY, safe); } catch { /* ignore */ }
+  }
+  return safe;
+}
+
+function readPlayerToken() {
+  if (typeof window === 'undefined') return '';
+  try {
+    const unified = window.localStorage.getItem('smarter-poker-auth');
+    if (unified) {
+      try {
+        const p = JSON.parse(unified);
+        if (typeof p?.access_token === 'string' && p.access_token.trim()) return p.access_token.trim();
+      } catch { /* ignore malformed entry */ }
+    }
+    const keys = Object.keys(window.localStorage || {});
+    for (let i = 0; i < keys.length; i += 1) {
+      const k = keys[i];
+      if (!k.startsWith('sb-') || !k.endsWith('-auth-token')) continue;
+      const raw = window.localStorage.getItem(k);
+      if (!raw) continue;
+      try {
+        const p = JSON.parse(raw);
+        if (typeof p?.access_token === 'string' && p.access_token.trim()) return p.access_token.trim();
+      } catch { /* ignore malformed entry */ }
+    }
+    const legacy = window.localStorage.getItem('commander_token');
+    if (typeof legacy === 'string' && legacy.trim()) return legacy.trim();
+  } catch { /* ignore storage restrictions */ }
+  return '';
+}
+
+function SvgIcon({ className, children, ...rest }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+      {...rest}
+    >
+      {children}
+    </svg>
+  );
+}
+
+const Clock = (p) => <SvgIcon {...p}><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></SvgIcon>;
+const CheckCircle2 = (p) => <SvgIcon {...p}><circle cx="12" cy="12" r="10" /><path d="m9 12 2 2 4-4" /></SvgIcon>;
+const AlertTriangle = (p) => <SvgIcon {...p}><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></SvgIcon>;
+const Loader2 = (p) => <SvgIcon {...p}><path d="M21 12a9 9 0 1 1-6.219-8.56" /></SvgIcon>;
+const Bell = (p) => <SvgIcon {...p}><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></SvgIcon>;
+const XCircle = (p) => <SvgIcon {...p}><circle cx="12" cy="12" r="10" /><path d="m15 9-6 6" /><path d="m9 9 6 6" /></SvgIcon>;
+const RefreshCw = (p) => <SvgIcon {...p}><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><path d="M8 16H3v5" /></SvgIcon>;
+const LogOut = (p) => <SvgIcon {...p}><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><polyline points="16 17 21 12 16 7" /><line x1="21" x2="9" y1="12" y2="12" /></SvgIcon>;
+const UserCheck = (p) => <SvgIcon {...p}><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><polyline points="16 11 18 13 22 9" /></SvgIcon>;
+const Navigation = (p) => <SvgIcon {...p}><polygon points="3 11 22 2 13 21 11 13 3 11" /></SvgIcon>;
+const SkipForward = (p) => <SvgIcon {...p}><polygon points="5 4 15 12 5 20 5 4" /><line x1="19" x2="19" y1="5" y2="19" /></SvgIcon>;
+const Layers = (p) => <SvgIcon {...p}><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z" /><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65" /><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65" /></SvgIcon>;
+const QrCode = (p) => <SvgIcon {...p}><rect width="5" height="5" x="3" y="3" rx="1" /><rect width="5" height="5" x="16" y="3" rx="1" /><rect width="5" height="5" x="3" y="16" rx="1" /><path d="M21 16h-3a2 2 0 0 0-2 2v3" /><path d="M21 21v.01" /><path d="M12 7v3a2 2 0 0 1-2 2H7" /><path d="M3 12h.01" /><path d="M12 3h.01" /><path d="M12 16v.01" /><path d="M16 12h1" /><path d="M21 12v.01" /><path d="M12 21v-1" /></SvgIcon>;
+const ChevronDown = (p) => <SvgIcon {...p}><path d="m6 9 6 6 6-6" /></SvgIcon>;
+const ChevronUp = (p) => <SvgIcon {...p}><path d="m18 15-6-6-6 6" /></SvgIcon>;
+const ShieldCheck = (p) => <SvgIcon {...p}><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></SvgIcon>;
+const Coins = (p) => <SvgIcon {...p}><circle cx="8" cy="8" r="6" /><path d="M18.09 10.37A6 6 0 1 1 10.34 18" /><path d="M7 6h1v4" /><path d="m16.71 13.88.7.71-2.82 2.82" /></SvgIcon>;
+const Sparkles = (p) => <SvgIcon {...p}><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" /></SvgIcon>;
+const ChevronRight = (p) => <SvgIcon {...p}><path d="m9 18 6-6-6-6" /></SvgIcon>;
 
 function formatGameHeader(gameType, stakes) {
   const g = String(gameType || 'Cash Game').toUpperCase();
@@ -55,9 +135,12 @@ function showVenueTime(timestamp, timeZone, lang) {
     hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).format(new Date(timestamp));
 }
 
-function callDestination(entry, lang) {
-  if (!entry.called_table_number) return t(lang, 'reportToFrontDesk', 'Please Report To The Front Desk Immediately');
-  return t(lang, 'reportToCalledTable', 'Go To Table {table}').replace('{table}', entry.called_table_number);
+function callDestination(entry, lang, translateFn) {
+  const tr = typeof translateFn === 'function'
+    ? translateFn
+    : (_l, _k, fb) => fb;
+  if (!entry.called_table_number) return tr(lang, 'reportToFrontDesk', 'Please Report To The Front Desk Immediately');
+  return tr(lang, 'reportToCalledTable', 'Go To Table {table}').replace('{table}', entry.called_table_number);
 }
 
 function formatCallCountdown(seconds) {
@@ -127,15 +210,40 @@ function PersonalStatus({ router, id }) {
   const [alertsEnabled, setAlertsEnabled] = useState(false);
   const [reliability, setReliability] = useState(null);
   const [lang, setLang] = useState('en');
+  const [i18nTranslate, setI18nTranslate] = useState(null);
+  const i18nRef = useRef(null);
   const prevStatusRef = useRef(null);
   const statusRead = useRef(0);
 
+  const t = useCallback((activeLang, key, fallback) => {
+    if (activeLang && activeLang !== 'en' && typeof i18nTranslate === 'function') {
+      return i18nTranslate(activeLang, key, fallback);
+    }
+    if (Object.prototype.hasOwnProperty.call(EN_TEXT_OVERRIDES, key)) {
+      return EN_TEXT_OVERRIDES[key];
+    }
+    return fallback !== undefined ? fallback : key;
+  }, [i18nTranslate]);
+
   useEffect(() => {
-    setLang(getCommanderLang());
+    setLang(readStoredLang());
   }, []);
 
+  useEffect(() => {
+    if (lang === 'en' || i18nRef.current) return undefined;
+    let alive = true;
+    import('../../../../src/lib/commander/i18n')
+      .then((mod) => {
+        if (!alive || typeof mod?.t !== 'function') return;
+        i18nRef.current = mod.t;
+        setI18nTranslate(() => mod.t);
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [lang]);
+
   const handleLangChange = (nextLang) => {
-    setLang(setCommanderLang(nextLang));
+    setLang(writeStoredLang(nextLang));
   };
 
   const fetchStatus = useCallback(async (signal) => {
@@ -145,7 +253,7 @@ function PersonalStatus({ router, id }) {
     try {
       // Public player page: use plain fetch with optional player Bearer token (never commanderFetch)
       const headers = {};
-      const token = getToken();
+      const token = readPlayerToken();
       if (token) headers.Authorization = `Bearer ${token}`;
       // The link's own key: the route sends the full name only to its holder.
       if (selfKey) headers['x-waitlist-key'] = selfKey;
@@ -177,7 +285,7 @@ function PersonalStatus({ router, id }) {
         try {
           if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
             new Notification('Your Seat Is Ready!', {
-              body: `${formatGameHeader(nextEntry.game_type, nextEntry.stakes)} · ${callDestination(nextEntry, getCommanderLang())}`
+              body: `${formatGameHeader(nextEntry.game_type, nextEntry.stakes)} · ${callDestination(nextEntry, readStoredLang(), i18nRef.current)}`
             });
           }
         } catch { /* notification unsupported */ }
@@ -324,7 +432,7 @@ function PersonalStatus({ router, id }) {
 
   const postAction = async (url, body, method = 'POST') => {
     const headers = { 'Content-Type': 'application/json' };
-    const token = getToken();
+    const token = readPlayerToken();
     if (token) headers.Authorization = `Bearer ${token}`;
     const res = await fetch(url, { method, headers, body: JSON.stringify({ ...body, k: selfKey }) });
     const json = await res.json().catch(() => ({}));
@@ -450,11 +558,11 @@ function PersonalStatus({ router, id }) {
 
   return (
     <>
-      <SEOHead
-        title={`Waitlist Status - ${gameHeader} | Club Commander`}
-        description="Live Poker Room Waitlist Position And Seat-Ready Alerts."
-        noindex={true}
-      />
+      <Head>
+        <title>{`Waitlist Status - ${gameHeader} | Club Commander`}</title>
+        <meta name="description" content="Live Poker Room Waitlist Position And Seat-Ready Alerts." />
+        <meta name="robots" content="noindex, nofollow" />
+      </Head>
       <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans flex flex-col items-center justify-center p-6">
         <div className="w-full max-w-sm space-y-5">
 
@@ -529,7 +637,7 @@ function PersonalStatus({ router, id }) {
             <section aria-labelledby="seat-ready-title" className="cmd-panel p-6 text-center">
               <Bell className="w-12 h-12 text-[#F2F7FF] mx-auto mb-3 motion-safe:animate-bounce" />
               <h2 id="seat-ready-title" className="text-2xl font-bold text-white mb-2">{t(lang, 'seatReady', 'Your Seat Is Ready!')}</h2>
-              <p className="text-white/90 text-sm">{callDestination(entry, lang)}</p>
+              <p className="text-white/90 text-sm">{callDestination(entry, lang, t)}</p>
               <div className="cmd-device-band mt-4 py-3 px-4 rounded-xl bg-[#040D18] inline-block">
                 <p className="text-xs text-white/80 uppercase tracking-wider">{t(lang, 'timeToRespond', 'Time To Respond')}</p>
                 <p className="text-4xl font-mono font-bold text-white tabular-nums mt-0.5">
