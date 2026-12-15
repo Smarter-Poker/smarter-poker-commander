@@ -656,7 +656,7 @@ export default async function handler(req, res) {
               hasLinkedTournament
                   ? getSupabase()
                       .from('commander_tournaments')
-                      .select('id, name, buyin_amount, buyin_fee, settings')
+                      .select('id, name, buyin_amount, buyin_fee, settings, tournament_type')
                       .eq('id', tableData.tournament_id)
                       .eq('venue_id', resolvedVenueId)
                       .maybeSingle()
@@ -1305,6 +1305,7 @@ export default async function handler(req, res) {
                   ...(pairedDevice ? { pairing_label: caller.device.pairing_id.slice(-8).toUpperCase(), floor_call: floorCallRes.error ? undefined : floorCallRes.data?.[0] || null, recent_service_requests: serviceRes.error ? null : serviceRes.data || [] } : {}),
                   table: {
                       ...baseTable,
+                      ...(tournamentRes.data?.tournament_type === 'mystery_bounty' ? { tournament_type: 'mystery_bounty' } : {}),
                       house_rules: hydratedHouseRules,
                   },
                   players: allPlayers.map((p) => shapePlayerForView(p, view)),

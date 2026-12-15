@@ -10,6 +10,7 @@
  */
 import { useState, useEffect, useRef, useCallback } from 'react';
 import dynamic from 'next/dynamic';
+const MysteryChestOverlay = dynamic(() => import('../../../src/components/commander/MysteryChestOverlay'), { ssr: false });
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
@@ -1068,6 +1069,8 @@ function PlayerTable() {
 
   return (
     <>
+      {table && <MysteryChestOverlay role="display" released={!table.tournament_id} venueId={effectiveVenueId} tableNumber={tableNumber}
+        tournamentId={table.tournament_type === 'mystery_bounty' ? table.tournament_id : null} />}
       <SEOHead
         title={`Table ${tableNumber || ''} - Player Display | Club Commander`}
         description="Read-Only Player Table Display With Live Timers, High Hand, And Service Requests."

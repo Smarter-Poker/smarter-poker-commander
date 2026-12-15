@@ -1,3 +1,4 @@
+import { clockMysteryInventory } from '../../../../src/lib/commander/clockMysteryInventory';
 import { venueDisplayBrand } from '../../../../src/lib/commander/venueDisplayBrand';
 import { isToolOn } from '../../../../src/lib/commander/tournamentToolSwitches';
 import useVenueDisplayBrand from '../../../../src/hooks/useVenueDisplayBrand';
@@ -26,6 +27,7 @@ import FloorStatusStrip from '../../../../src/components/commander/displays/Floo
  */
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
+const MysteryChestOverlay = dynamic(() => import('../../../../src/components/commander/MysteryChestOverlay'), { ssr: false });
 // Three physical pixels/module survive the clock stage compositor at short Fire TV viewports.
 const ClockQr = dynamic(() => import('../../../../src/components/commander/displays/WaitlistQr'), { ssr: false });
 import { useRouter } from 'next/router';
@@ -891,6 +893,11 @@ export default function ClockDisplay() {
         const tObj = asObject(tData.tournament);
         const cTourney = asObject(cData.tournament);
         const mergedTourney = { ...cTourney, ...tObj };
+        // The public clock can outlive the staff-only tournament read. Only
+        // mystery events carry this aggregate on that feed.
+        if (!mergedTourney.tournament_type && Array.isArray(cData.wave3_telemetry?.mystery_vault?.tiers)) {
+          mergedTourney.tournament_type = 'mystery_bounty';
+        }
         if (cRes?.success && (mergedTourney.id || mergedTourney.name)) {
           publicFallbackUsed = true;
           if (signal?.aborted || readNumber < appliedRead.current) return;
@@ -979,6 +986,7 @@ export default function ClockDisplay() {
               final_hands: clockInfo.finalHands || null,
             },
             currentMessage: cData.currentMessage || null,
+            mystery_vault: cData.wave3_telemetry?.mystery_vault,
             clock_meta: cData.clock_meta || cData.meta || (cData.mystery_bounty_reveal ? { mystery_bounty_reveal: cData.mystery_bounty_reveal } : null),
             preset: cData.preset,
             preset_rule: cData.preset_rule,
@@ -2089,31 +2097,20 @@ export default function ClockDisplay() {
   const tableMax = tSettings.table_max || 9;
   const shotClockCfg = normalizeShotClockConfig(t);
   const mixedGameInfo = getActiveMixedGame(gameVariant, Math.max(0, (currentLevel || 1) - 1));
-  const mysteryEnvelopes = asArray(tSettings.mystery_bounty?.tiers?.length ? tSettings.mystery_bounty.tiers : tSettings.mystery_bounty_envelopes);
   const isMysteryBountyEvent = String(t.tournament_type || '').toLowerCase() === 'mystery_bounty';
-  const mysteryVaultSummary = isMysteryBountyEvent
-    ? summarizeMysteryBountyVault(
-        mysteryEnvelopes.map((tier) => ({
-          ...tier,
-          count: tier?.count ?? tier?.total_count ?? tier?.total ?? 0,
-          drawn: tier?.drawn ?? tier?.drawn_count ?? tier?.claimed ?? 0,
-        })),
-        asArray(tSettings.mystery_bounty?.drawn_history || tSettings.mystery_bounty?.pulls),
-        {
-          activationMode: tSettings.mystery_bounty?.activation_mode || 'itm',
-          activationLevel: Number(tSettings.mystery_bounty?.activation_level) || 0,
-          currentLevel: Number(currentLevel) || 1,
-          isItm: Boolean(payouts.length > 0 && playersIn > 0 && playersIn <= payouts.length),
-          currentDay: Number(t.current_day) || 1,
-        }
-      )
-    : null;
-  const mysteryTopRemaining = mysteryVaultSummary?.topRemainingBounty || mysteryEnvelopes.reduce((max, tier) => {
-    const total = Number(tier?.total_count ?? tier?.count) || 0;
-    const drawn = Number(tier?.drawn_count ?? tier?.drawn) || 0;
-    const rem = Math.max(0, total - drawn);
-    return rem > 0 ? Math.max(max, Number(tier?.amount) || 0) : max;
-  }, 0);
+  // Public TVs have the clock API's live summary. The floor feed gives staff
+  // settings and paired devices only the public counts from those settings.
+  const inventory = isMysteryBountyEvent ? (data.mystery_inventory || clockMysteryInventory(tSettings)) : null;
+  const vault = inventory && (Array.isArray(data.mystery_vault?.tiers) ? data.mystery_vault
+    : summarizeMysteryBountyVault(inventory.tiers, [], {
+      activationMode: inventory.activationMode, activationLevel: inventory.activationLevel,
+      currentLevel: Number(currentLevel) || 1, currentDay: Number(t.current_day) || 1,
+      isItm: playersIn > 0 && playersIn <= (payouts.length || Number(t.paying_places) || 0),
+    }));
+  const mysteryVaultSummary = inventory?.unlocked
+    ? { ...vault, isActivated: true, activationLabel: 'Active (Unlocked By Tournament Director)' }
+    : vault;
+  const mysteryTopRemaining = mysteryVaultSummary?.topRemainingBounty || 0;
   const isClockRunningForEta = clockState.status === 'running' || t.status === 'running';
   const estimatedFinish = isToolOn(tvToolSwitches, 'finish_eta') && isClockRunningForEta && totalChips > 0 && blindStructure.length > 0
     ? estimateTournamentFinishTime({
@@ -2170,6 +2167,7 @@ export default function ClockDisplay() {
     playersRemaining: playersIn, bigBlind: blinds.big_blind,
     gameType: explicitVariant ? getGameVariantLabel(explicitVariant) : null,
     started: !['scheduled', 'registration', 'registering'].includes(t.status),
+    mysteryVault: t.tournament_type ? mysteryVaultSummary : undefined,
     extras: tileFeeds.extras, feeds: tileFeeds.feeds, lateRegistration: clock.late_registration,
     alerts: { on_break: isBreak || Boolean(currentRow?.is_break), final_table: Boolean(alerts.final_table) || t.status === 'final_table', hand_for_hand: isH4H },
     tables: tablesList, finalTableSize: tSettings.final_table_size || tSettings.table_max,
@@ -2244,6 +2242,7 @@ export default function ClockDisplay() {
         <SEOHead title="Commander - Dealer Clock" description="Club Commander Poker Room Management Tool." noindex={true} />
         <TvDisplayShell screenName="Dealer Clock" venueId={resolvedVenueId} venueName={t.venue_name || ''} deviceId={deviceId}
           deviceConfig={deviceConfig} queryOrientation={router.query.orientation} staleLabel={staleLabel} isPreview={previewParam} skipOverlays>
+          {isMysteryBountyEvent && !previewParam && !rehearsalScene && <MysteryChestOverlay tournamentId={id} role="display" />}
           <main className={`${compactStyles.dealer} h-screen`}>
             <CompactClock variant="dealer" testId="dealer-clock" theme={preset?.theme} title={t.name || tr('Tournament')}
               level={currentLevel} countdown={formatClock(displaySeconds)}
@@ -2273,6 +2272,7 @@ export default function ClockDisplay() {
   return (
     <>
       <SEOHead title="Commander - Clock Display" description="Club Commander Poker Room Management Tool." noindex={true} />
+      {isMysteryBountyEvent && !previewParam && !rehearsalScene && <MysteryChestOverlay tournamentId={id} role="display" />}
 
       <InlineStyle css={`
         html, body { overflow: hidden !important; overscroll-behavior: none !important; }
@@ -2923,6 +2923,7 @@ export default function ClockDisplay() {
             nextRound={screenOpts.show_next_round !== false && clockShowsNextRoundLine(breakBlinds, nextBlinds) ? (nextBlinds.is_break
               ? <>{tr('Break')} ({nextBlinds.duration ?? nextBlinds.duration_minutes ?? 0} Min){afterBreakBlinds && <div>After Break: {(afterBreakBlinds.small_blind || 0).toLocaleString()} / {(afterBreakBlinds.big_blind || 0).toLocaleString()} · {formatAnteLabel(afterBreakBlinds)}</div>}</>
               : <>{(nextBlinds.small_blind || 0).toLocaleString()} / {(nextBlinds.big_blind || 0).toLocaleString()} · {formatAnteLabel(nextBlinds)}</>) : null}
+            mysteryRows={clockFacts.mysteryRows}
             prizePool={prizePool} showPrizePool={screenOpts.show_prize_pool !== false} showPayouts={screenOpts.show_payouts !== false}
             payouts={remainingPayouts.map((p, i) => ({ place: p.place || i + 1, amount: resolvePayoutAmount(p, prizePool) }))}
             nextBreak={nextBreakSec ? formatClock(nextBreakSec) : '--:--'} colorUp={nextColorUpLabel}
