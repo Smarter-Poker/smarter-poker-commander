@@ -211,7 +211,7 @@ async function updateTournament(req, res, id, staff) {
     // client-sent settings blob cannot clobber the live clock state)
     const { data: existing, error: fetchError } = await getSupabase()
       .from('commander_tournaments')
-      .select('venue_id, status, actual_start, max_entries, settings, updated_at')
+      .select('venue_id, tournament_type, status, actual_start, max_entries, settings, updated_at')
       .eq('id', id)
       .maybeSingle();
 
@@ -391,14 +391,27 @@ async function updateTournament(req, res, id, staff) {
       }
     }
 
-    const shotClockWrite = hasTournamentShotClockSettings(updates.settings);
+    // This appearance setting has its own audited settings_patch. A general
+    // settings form left open on another tablet must not revert a later pick.
+    const mysterySettingsWrite = existing.tournament_type === 'mystery_bounty' && updates.settings !== undefined;
+    if (mysterySettingsWrite) {
+      if (!updates.settings || typeof updates.settings !== 'object' || Array.isArray(updates.settings)) {
+        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Settings Must Be An Object' } });
+      }
+      if (existing.settings?.mystery_chest_theme != null) {
+        updates.settings.mystery_chest_theme = existing.settings.mystery_chest_theme;
+      } else {
+        delete updates.settings.mystery_chest_theme;
+      }
+    }
+    const checkRevision = mysterySettingsWrite || hasTournamentShotClockSettings(updates.settings);
     let write = getSupabase()
       .from('commander_tournaments')
       .update(updates)
       .eq('id', id);
     // Starting the event must win over a stale attempt to opt it into a shot
     // clock. The caller reloads a conflicting form instead of overwriting it.
-    if (shotClockWrite) write = existing.updated_at == null
+    if (checkRevision) write = existing.updated_at == null
       ? write.is('updated_at', null)
       : write.eq('updated_at', existing.updated_at);
     const { data: tournament, error } = await write
@@ -406,7 +419,7 @@ async function updateTournament(req, res, id, staff) {
       .maybeSingle();
 
     if (error) throw error;
-    if (shotClockWrite && !tournament) {
+    if (checkRevision && !tournament) {
       return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'The Tournament Changed. Reload Its Settings And Try Again' } });
     }
 

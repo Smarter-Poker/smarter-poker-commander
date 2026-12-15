@@ -7,6 +7,7 @@ import { denyNonDirector, isTournamentDirector } from '../../../../src/lib/comma
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { checkDeviceCredential, DEVICE_CREDENTIAL_HEADER } from '../../../../src/lib/commander/deviceCredential';
 import { publicAlias } from '../../../../src/lib/commander/publicAlias';
+import { normalizeChestTheme } from '../../../../src/lib/commander/mysteryChestThemes';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 
@@ -76,6 +77,50 @@ function status(id) {
   return reads.get(id);
 }
 
+async function loadTheme(id) {
+  // Bound the optional lookup below one active poll, including any transport
+  // retry delay. Only the style request can be aborted, never the award.
+  const controller = new AbortController();
+  let timer;
+  try {
+    const query = getSupabase().from('commander_tournaments')
+      .select('theme:settings->>mystery_chest_theme').eq('id', id)
+      .abortSignal(controller.signal).maybeSingle();
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new Error('Mystery chest theme lookup timed out'));
+      }, 500);
+    });
+    const { data, error } = await Promise.race([query, deadline]);
+    if (error) throw error;
+    return normalizeChestTheme(data?.theme);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Prewarm before the first draw, then recheck as each new draw arrives.
+// Only the public style is cached. Every poll still gets a fresh draw.
+const themes = new Map();
+function displayTheme(id, drawId, req) {
+  const now = Date.now();
+  const cached = themes.get(id);
+  if (cached && cached.drawId === drawId && cached.until > now) return cached.request;
+
+  const entry = { drawId, until: now + 2000 };
+  entry.request = loadTheme(id).catch(error => {
+    // Keep the last known style on the screen if this optional read fails.
+    // Never hide a live pick or a confirmed award because of the artwork.
+    if (themes.get(id) === entry) themes.delete(id);
+    reportApiError(error, req);
+    return undefined;
+  });
+  if (!cached && themes.size >= 256) themes.delete(themes.keys().next().value);
+  themes.set(id, entry);
+  return entry.request;
+}
+
 // Treat a partial reveal as closed. Never forward raw server fields such as
 // winner IDs, actor, draw history or the values behind unopened chests.
 function displayState({ currency, pending, draw }) {
@@ -110,6 +155,7 @@ export default async function handler(req, res) {
 
   try {
     let result;
+    let theme;
     if (read) {
       result = await status(id);
     } else {
@@ -146,10 +192,11 @@ export default async function handler(req, res) {
 
       const db = getSupabase();
       const { data: tournament, error } = await db.from('commander_tournaments')
-        .select('id, venue_id').eq('id', id).maybeSingle();
+        .select('id, venue_id, theme:settings->>mystery_chest_theme').eq('id', id).maybeSingle();
       if (error) throw error;
       if (!tournament) return reject(res, 'NOT_FOUND');
       if (denyCrossVenue(res, caller, tournament, 'Tournament')) return;
+      theme = normalizeChestTheme(tournament.theme);
       // applyRateLimit attached the venue push hook. A paired tablet may
       // have no staff header, so supply the verified room for that broadcast.
       req.body.venue_id = tournament.venue_id;
@@ -162,12 +209,16 @@ export default async function handler(req, res) {
         // A fresh read after a pick (including a lost reply) must not join a
         // read issued before the pick. The older read may still be in flight.
         reads.delete(id);
+        themes.delete(id);
       }
     }
     if (result.error) throw result.error;
     if (!result.data) return reject(res, 'UNAVAILABLE');
     if (result.data.error) return reject(res, result.data.error);
-    return res.status(200).json({ success: true, data: displayState(result.data) });
+    const data = displayState(result.data);
+    if (read) theme = await displayTheme(id, data.draw?.id, req);
+    if (theme) data.theme = theme;
+    return res.status(200).json({ success: true, data });
   } catch (error) {
     reportApiError(error, req);
     return reject(res, 'UNAVAILABLE');

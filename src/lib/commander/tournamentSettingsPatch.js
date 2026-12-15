@@ -12,6 +12,7 @@
  */
 
 import { tournamentShotClockSettingsPatch, tournamentShotClockTransitionError, validateTournamentShotClockSettings } from './tournamentShotClock';
+import { normalizeChestTheme } from './mysteryChestThemes';
 
 export const SETTINGS_PATCH_MAX_KEYS = 10;
 export const SETTINGS_PATCH_MAX_ATTEMPTS = 4;
@@ -32,6 +33,9 @@ export function validateSettingsPatch(raw) {
   if (size > 64 * 1024) return { error: 'Settings Patch Is Too Large' };
   const shotClockError = validateTournamentShotClockSettings(raw, { allowRemoval: true });
   if (shotClockError) return { error: shotClockError };
+  if (raw.mystery_chest_theme != null && normalizeChestTheme(raw.mystery_chest_theme) !== raw.mystery_chest_theme) {
+    return { error: 'Invalid Mystery Bounty Theme' };
+  }
   return { patch: { ...raw } };
 }
 

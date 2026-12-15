@@ -20,6 +20,7 @@ import { useConfirmAction } from '../../../../src/components/commander/shared/Co
 import { Save, Plus, Trash2, Clock, DollarSign, Coffee, Loader2, Settings, Check, ArrowLeft, AlertTriangle, AlertCircle, ShieldCheck, BookmarkPlus, Vault } from 'lucide-react';
 import { validateBlindStructure, normalizeStructure } from '../../../../src/lib/commander/structureValidation';
 import BlindStructureEditor from '../../../../src/components/commander/tournaments/BlindStructureEditor';
+import MysteryChestThemePicker from '../../../../src/components/commander/MysteryChestThemePicker';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { getStaffSession } from '../../../../src/lib/commander/clientAuth';
@@ -1682,6 +1683,21 @@ export default function TournamentSettings() {
                     placeholder={tournamentType === 'pko' ? String(Math.floor(Number(buyinAmount || 0) / 2)) : '25'}
                     className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none" />
                 </div>
+              )}
+
+              {tournament.tournament_type === 'mystery_bounty' && tournament.id === id && (
+                <MysteryChestThemePicker
+                  key={id}
+                  tournamentId={id}
+                  value={tournament.settings?.mystery_chest_theme}
+                  disabled={saving}
+                  onSaved={(theme) => {
+                    setTournament((prev) => prev?.id === id
+                      ? { ...prev, settings: { ...prev.settings, mystery_chest_theme: theme } }
+                      : prev);
+                    broadcastChange('tournaments');
+                  }}
+                />
               )}
 
               {/* Satellite */}
