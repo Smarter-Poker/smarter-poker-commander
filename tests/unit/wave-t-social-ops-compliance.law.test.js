@@ -410,8 +410,11 @@ describe('Wave T.3 — Distribution Health, Atomic Sync & Embed Widget', () => {
 
   it('system-info.js lazy-loads DistributionHealthCard via next/dynamic ssr: false', () => {
     const sysInfo = read('pages/commander/system-info.js');
-    expect(sysInfo).toContain("import('../../src/components/commander/DistributionHealthCard')");
-    expect(sysInfo).toContain('<DistributionHealthCard />');
+    expect(sysInfo).toContain("import('../../src/components/commander/system/SystemInfoDetails')");
+    expect(sysInfo).toContain('<SystemInfoDetails');
+    const details = read('src/components/commander/system/SystemInfoDetails.jsx');
+    expect(details).toMatch(/DistributionHealthCard\s*=\s*dynamic\([\s\S]*?\.\.\/DistributionHealthCard['"][\s\S]*?ssr:\s*false/);
+    expect(details).toContain('<DistributionHealthCard />');
   });
 });
 

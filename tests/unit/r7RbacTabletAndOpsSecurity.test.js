@@ -28,6 +28,7 @@ import { harness, call, staffHeader, staffRow } from './helpers/w2cHarness';
 import { resetWithExtras } from './helpers/cmdbHarness';
 import { resetCmdg } from './helpers/cmdgHarness';
 import { installCompLedger } from './helpers/cmdiHarness';
+import { clearVenueTimeZoneCache, clearVenueRolloverCache } from '../../src/lib/commander/venueTimeZone';
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
@@ -847,6 +848,10 @@ describe('5. P1-8 & P2-5 Tournament/Session RBAC, Closed-Day/Idempotency & Quiet
   });
 
   it('enforces denyTableStaff, refuseIfDayClosed, and idempotency_key deduplication on session-action add_time', async () => {
+    // The venue time zone is cached per venue id; an earlier test's zone would
+    // shift the business day against this UTC todayKey between 00:00 and 06:00 UTC.
+    clearVenueTimeZoneCache();
+    clearVenueRolloverCache(VENUE_A);
     // venueTimeZone caches a venue's zone for 10 minutes, and earlier tests in this file
     // read VENUE_A with no zone (Chicago fallback). Close both candidate business dates
     // so the result does not depend on the hour the suite runs (UTC and Chicago differ
@@ -861,6 +866,7 @@ describe('5. P1-8 & P2-5 Tournament/Session RBAC, Closed-Day/Idempotency & Quiet
       poker_venues: [{ id: VENUE_A, timezone: 'UTC' }],
       commander_venue_settings: [{ venue_id: VENUE_A, room_open: false }],
       commander_day_closes: [...new Set([todayKey, chicagoKey])].map((key, i) => ({ id: `dc-today-${i}`, venue_id: VENUE_A, close_date: key })),
+      commander_members: [{ id: MEMBER_A_UUID, venue_id: VENUE_A, membership_status: 'active', membership_tier: 'standard' }],
       commander_tables: [{ id: 'tbl-2', venue_id: VENUE_A, table_number: 2, max_seats: 9, mode: 'cash' }],
       commander_table_sessions: [
         {

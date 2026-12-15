@@ -8,12 +8,17 @@
  *   - release_unclaimed  : Mark unclaimed qualified seats no_show & promote alternates
  *   - redeem_points      : Atomic FOR UPDATE points redemption RPC
  *   - refund_points      : Atomic FOR UPDATE points refund RPC
- *   - rollover_next      : Clone next series freeroll + carry over excess hours
- *   - record_tax_event   : Record validated 1099-MISC / W-2G promotional tax event
+ *   - rollover_next        : Clone next series freeroll + carry over excess hours
+ *   - record_tax_event     : Record validated 1099-MISC / W-2G promotional tax event
+ *   - sync_tournament_results : Sync paid tournament winners, close freeroll & debit promo fund
+ *   - merge_flights        : Consolidate Day 1 multi-flight bagged stacks into Day 2 finale
+ *   - link_promo_fund      : Link freeroll to promo/jackpot pool key & optional accrual entry
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../../src/lib/commander/roleGuard';
+import { OWNER_MANAGER_ADMIN } from '../../../../src/lib/commander/promotionRoles';
+import { isReservedJackpotPoolKey } from '../../../../src/lib/commander/freerollSecurity';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -37,7 +42,15 @@ import {
   computePreFlightReadiness,
   computeFreerollRoi,
   computeRolloverHours,
+  computeSeriesTrendMetrics,
+  computeMultiFlightBagMerge,
 } from '../../../../src/lib/commander/freerollOperations';
+import {
+  createSignedRsvpToken,
+  buildRsvpDeepLink,
+  deliverFreerollNotifications,
+} from '../../../../src/lib/commander/freerollDelivery';
+import { isMissingTableError } from '../../../../src/lib/commander/dedicatedLedgerAdapter';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const W2G_WRITE_ROLES = ['owner', 'manager', 'admin', 'gm'];
@@ -98,17 +111,67 @@ async function loadAllQualificationsWithAttendance(supabase, freerollId) {
   return rows;
 }
 
-async function insertNotifications(supabase, notifications) {
-  if (!notifications.length) return 0;
-  const chunkSize = 200;
-  let inserted = 0;
-  for (let i = 0; i < notifications.length; i += chunkSize) {
-    const chunk = notifications.slice(i, i + chunkSize);
-    const { error } = await supabase.from('commander_notifications').insert(chunk);
-    if (error) throw error;
-    inserted += chunk.length;
+async function recordPromoLedgerEntry(
+  supabase,
+  { venueId, poolKey, entryType, amountDollars, notes, createdBy, idempotencyKey = null }
+) {
+  if (!poolKey || !Number.isFinite(amountDollars) || amountDollars <= 0) {
+    return { recorded: false, duplicate: false };
   }
-  return inserted;
+  const amountCents = Math.round((amountDollars + Number.EPSILON) * 100);
+  const signedCents = entryType === 'payout' ? -amountCents : amountCents;
+
+  if (idempotencyKey) {
+    const { data: existingRow, error: existErr } = await supabase
+      .from('commander_jackpot_ledger')
+      .select('id')
+      .eq('venue_id', venueId)
+      .eq('idempotency_key', idempotencyKey)
+      .limit(1)
+      .maybeSingle();
+    if (existErr) {
+      if (isMissingTableError(existErr)) return { recorded: false, duplicate: false };
+      throw existErr;
+    }
+    if (existingRow?.id) {
+      return { recorded: false, duplicate: true };
+    }
+  }
+
+  const { data: latestRow, error: latestErr } = await supabase
+    .from('commander_jackpot_ledger')
+    .select('balance_after_cents')
+    .eq('venue_id', venueId)
+    .eq('pool_key', poolKey)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (latestErr) {
+    if (isMissingTableError(latestErr)) return { recorded: false, duplicate: false };
+    throw latestErr;
+  }
+
+  const prevBalance = Number(latestRow?.balance_after_cents) || 0;
+  const nextBalance = Math.max(0, prevBalance + signedCents);
+
+  const { error: insErr } = await supabase.from('commander_jackpot_ledger').insert({
+    venue_id: venueId,
+    pool_key: poolKey,
+    entry_type: entryType,
+    amount_cents: signedCents,
+    balance_after_cents: nextBalance,
+    notes: notes ? String(notes).slice(0, 300) : null,
+    created_by: createdBy ? String(createdBy).slice(0, 120) : 'Staff',
+    idempotency_key: idempotencyKey || null,
+  });
+
+  if (insErr) {
+    if (String(insErr.code || '') === '23505') return { recorded: false, duplicate: true };
+    if (isMissingTableError(insErr)) return { recorded: false, duplicate: false };
+    throw insErr;
+  }
+
+  return { recorded: true, duplicate: false, balance_after_cents: nextBalance };
 }
 
 function scheduleRuleForCadence(cadence) {
@@ -168,6 +231,9 @@ export default async function handler(req, res) {
     }
     if (action === 'rollover_next') return handleRolloverNext(req, res, supabase, freeroll, guard);
     if (action === 'record_tax_event') return handleRecordTaxEvent(req, res, supabase, freeroll, guard);
+    if (action === 'sync_tournament_results') return handleSyncTournamentResults(req, res, supabase, freeroll, guard);
+    if (action === 'merge_flights') return handleMergeFlights(req, res, supabase, freeroll, guard);
+    if (action === 'link_promo_fund') return handleLinkPromoFund(req, res, supabase, freeroll, guard);
 
     return sendError(res, 400, 'INVALID_ACTION', 'Unknown Freeroll Operation Action');
   } catch (err) {
@@ -181,25 +247,208 @@ export default async function handler(req, res) {
   }
 }
 
-async function handleGetOperations(res, supabase, freeroll) {
-  const { data: snapshots, error: snapErr } = await supabase
-    .from('commander_freeroll_snapshots')
-    .select('*')
-    .eq('freeroll_id', freeroll.id)
-    .order('created_at', { ascending: false })
-    .limit(50);
-  if (snapErr) throw snapErr;
+async function loadSisterVenuesOptions(supabase, primaryVenueId) {
+  const numericVenueId = parseInt(primaryVenueId, 10);
+  if (!Number.isInteger(numericVenueId) || numericVenueId <= 0) return [];
 
-  const qualifications = await loadAllQualificationsWithAttendance(supabase, freeroll.id);
+  const [staffRes, subRes] = await Promise.all([
+    supabase
+      .from('commander_staff')
+      .select('user_id, linked_user_id')
+      .eq('venue_id', numericVenueId)
+      .eq('role', 'owner')
+      .eq('is_active', true)
+      .limit(100),
+    supabase
+      .from('commander_subscriptions')
+      .select('owner_id')
+      .eq('venue_id', numericVenueId)
+      .in('status', ['active', 'trialing'])
+      .limit(100),
+  ]);
+  if (staffRes.error) throw staffRes.error;
+  if (subRes.error) throw subRes.error;
+
+  const ownerIds = new Set();
+  for (const row of staffRes.data || []) {
+    if (row.user_id) ownerIds.add(String(row.user_id));
+    if (row.linked_user_id) ownerIds.add(String(row.linked_user_id));
+  }
+  for (const row of subRes.data || []) {
+    if (row.owner_id) ownerIds.add(String(row.owner_id));
+  }
+  if (ownerIds.size === 0) return [];
+
+  const ownerList = Array.from(ownerIds);
+  const [peerStaffUserRes, peerStaffLinkedRes, peerSubRes] = await Promise.all([
+    supabase
+      .from('commander_staff')
+      .select('venue_id')
+      .in('user_id', ownerList)
+      .eq('role', 'owner')
+      .eq('is_active', true)
+      .limit(200),
+    supabase
+      .from('commander_staff')
+      .select('venue_id')
+      .in('linked_user_id', ownerList)
+      .eq('role', 'owner')
+      .eq('is_active', true)
+      .limit(200),
+    supabase
+      .from('commander_subscriptions')
+      .select('venue_id')
+      .in('owner_id', ownerList)
+      .in('status', ['active', 'trialing'])
+      .limit(200),
+  ]);
+  if (peerStaffUserRes.error) throw peerStaffUserRes.error;
+  if (peerStaffLinkedRes.error) throw peerStaffLinkedRes.error;
+  if (peerSubRes.error) throw peerSubRes.error;
+
+  const otherVenueIds = new Set();
+  for (const row of [
+    ...(peerStaffUserRes.data || []),
+    ...(peerStaffLinkedRes.data || []),
+    ...(peerSubRes.data || []),
+  ]) {
+    const vid = parseInt(row.venue_id, 10);
+    if (Number.isInteger(vid) && vid > 0 && vid !== numericVenueId) {
+      otherVenueIds.add(vid);
+    }
+  }
+  if (otherVenueIds.size === 0) return [];
+
+  const { data: venues, error: venueErr } = await supabase
+    .from('poker_venues')
+    .select('id, name')
+    .in('id', Array.from(otherVenueIds).slice(0, 50))
+    .eq('is_active', true)
+    .order('name', { ascending: true })
+    .limit(50);
+  if (venueErr) throw venueErr;
+
+  return (venues || []).map((v) => ({ id: v.id, name: v.name || `Venue #${v.id}` }));
+}
+
+async function loadSeriesTrend(supabase, freeroll, currentQualifications) {
+  const rootSeriesId = freeroll.parent_series_id || freeroll.id;
+  const { data: seriesRows, error: seriesErr } = await supabase
+    .from('commander_freerolls')
+    .select('id, name, scheduled_date, created_at, prize_pool, progressive_pool_accrued, parent_series_id')
+    .eq('venue_id', freeroll.venue_id)
+    .or(`id.eq.${rootSeriesId},parent_series_id.eq.${rootSeriesId}`)
+    .order('scheduled_date', { ascending: true, nullsFirst: false })
+    .limit(50);
+  if (seriesErr) throw seriesErr;
+
+  const events = seriesRows || [];
+  if (!events.some((e) => e.id === freeroll.id)) {
+    events.push({
+      id: freeroll.id,
+      name: freeroll.name,
+      scheduled_date: freeroll.scheduled_date,
+      created_at: freeroll.created_at,
+      prize_pool: freeroll.prize_pool,
+      progressive_pool_accrued: freeroll.progressive_pool_accrued,
+    });
+  }
+
+  const otherIds = events.map((e) => e.id).filter((id) => id !== freeroll.id);
+  const statsByEvent = new Map();
+
+  const tallyEvent = (eventId, rows) => {
+    let totalHours = 0;
+    let qualifiedCount = 0;
+    let checkedInCount = 0;
+    let addonCollected = 0;
+    for (const r of rows) {
+      totalHours += Number(r.hours_logged) || 0;
+      if (r.is_qualified && !r.is_alternate) qualifiedCount += 1;
+      const att = Array.isArray(r.attendance) ? r.attendance[0] : r.attendance;
+      if (att?.checked_in_at) checkedInCount += 1;
+      if (r.dealer_addon_paid) addonCollected += Number(r.dealer_addon_amount) || 0;
+    }
+    statsByEvent.set(eventId, {
+      total_hours_logged: Math.round(totalHours * 10) / 10,
+      qualified_count: qualifiedCount,
+      checked_in_count: checkedInCount,
+      addon_collected: Math.round(addonCollected * 100) / 100,
+    });
+  };
+
+  tallyEvent(freeroll.id, currentQualifications || []);
+
+  if (otherIds.length > 0) {
+    const grouped = new Map();
+    const pageSize = 500;
+    for (let from = 0; from < 5000; from += pageSize) {
+      const { data: page, error: qErr } = await supabase
+        .from('commander_freeroll_qualifications')
+        .select('freeroll_id, hours_logged, is_qualified, is_alternate, dealer_addon_paid, dealer_addon_amount, attendance:commander_freeroll_attendance(checked_in_at)')
+        .in('freeroll_id', otherIds)
+        .range(from, from + pageSize - 1);
+      if (qErr) throw qErr;
+      const list = page || [];
+      for (const r of list) {
+        const arr = grouped.get(r.freeroll_id) || [];
+        arr.push(r);
+        grouped.set(r.freeroll_id, arr);
+      }
+      if (list.length < pageSize) break;
+    }
+    for (const oid of otherIds) {
+      tallyEvent(oid, grouped.get(oid) || []);
+    }
+  }
+
+  const enriched = events.map((ev) => {
+    const s = statsByEvent.get(ev.id) || {
+      total_hours_logged: 0,
+      qualified_count: 0,
+      checked_in_count: 0,
+      addon_collected: 0,
+    };
+    return { ...ev, ...s };
+  });
+
+  return computeSeriesTrendMetrics(enriched);
+}
+
+async function handleGetOperations(res, supabase, freeroll) {
+  const [snapRes, flightsRes, qualifications, sisterVenuesOptions] = await Promise.all([
+    supabase
+      .from('commander_freeroll_snapshots')
+      .select('*')
+      .eq('freeroll_id', freeroll.id)
+      .order('created_at', { ascending: false })
+      .limit(50),
+    supabase
+      .from('commander_freerolls')
+      .select('id, name, status, scheduled_date')
+      .eq('venue_id', freeroll.venue_id)
+      .neq('id', freeroll.id)
+      .order('scheduled_date', { ascending: false, nullsFirst: false })
+      .limit(50),
+    loadAllQualificationsWithAttendance(supabase, freeroll.id),
+    loadSisterVenuesOptions(supabase, freeroll.venue_id),
+  ]);
+  if (snapRes.error) throw snapRes.error;
+  if (flightsRes.error) throw flightsRes.error;
+
   const readiness = computePreFlightReadiness(freeroll, qualifications);
   const roi = computeFreerollRoi(freeroll, qualifications);
+  const seriesTrend = await loadSeriesTrend(supabase, freeroll, qualifications);
 
   return res.status(200).json({
     success: true,
     data: {
-      snapshots: snapshots || [],
+      snapshots: snapRes.data || [],
       readiness,
       roi,
+      series_trend: seriesTrend,
+      sister_venues_options: sisterVenuesOptions,
+      same_venue_flights: flightsRes.data || [],
     },
   });
 }
@@ -291,6 +540,14 @@ async function handleSendRsvpBlast(req, res, supabase, freeroll, guard) {
       excludedBlockedCount += 1;
       continue;
     }
+    const rsvpToken = createSignedRsvpToken({
+      freerollId: freeroll.id,
+      qualificationId: q.id,
+      playerId: q.player_id,
+      venueId: freeroll.venue_id,
+      status: 'confirmed',
+    });
+    const actionUrl = buildRsvpDeepLink(rsvpToken);
     notifications.push({
       venue_id: freeroll.venue_id,
       player_id: q.player_id,
@@ -308,11 +565,16 @@ async function handleSendRsvpBlast(req, res, supabase, freeroll, guard) {
         freeroll_id: freeroll.id,
         qualification_id: q.id,
         freeroll_name: freeroll.name,
+        action_url: actionUrl,
       },
     });
   }
 
-  const sentCount = await insertNotifications(supabase, notifications);
+  const { inAppCount: sentCount, pushSentCount } = await deliverFreerollNotifications(
+    supabase,
+    notifications,
+    { pushTag: 'freeroll-rsvp' }
+  );
 
   const { error: updErr } = await supabase
     .from('commander_freerolls')
@@ -327,7 +589,11 @@ async function handleSendRsvpBlast(req, res, supabase, freeroll, guard) {
     targetType: 'commander_freerolls',
     targetId: freeroll.id,
     targetName: freeroll.name || 'Freeroll',
-    metadata: { sent_count: sentCount, excluded_blocked_count: excludedBlockedCount },
+    metadata: {
+      sent_count: sentCount,
+      push_sent_count: pushSentCount,
+      excluded_blocked_count: excludedBlockedCount,
+    },
     req,
   });
 
@@ -335,6 +601,7 @@ async function handleSendRsvpBlast(req, res, supabase, freeroll, guard) {
     success: true,
     data: {
       sent_count: sentCount,
+      push_sent_count: pushSentCount,
       excluded_blocked_count: excludedBlockedCount,
       rsvp_sent_at: nowIso,
     },
@@ -411,11 +678,23 @@ async function handleSendBubbleNudges(req, res, supabase, freeroll, guard) {
         freeroll_id: freeroll.id,
         qualification_id: q.id,
         remaining: remainingText,
+        action_url: '/commander/my-promos',
       },
     });
   }
 
-  const sentCount = await insertNotifications(supabase, notifications);
+  const { inAppCount: sentCount, pushSentCount } = await deliverFreerollNotifications(
+    supabase,
+    notifications,
+    { pushTag: 'freeroll-bubble' }
+  );
+
+  const { error: bubbleUpdErr } = await supabase
+    .from('commander_freerolls')
+    .update({ bubble_nudged_at: nowIso, updated_at: nowIso })
+    .eq('id', freeroll.id)
+    .eq('venue_id', freeroll.venue_id);
+  if (bubbleUpdErr) throw bubbleUpdErr;
 
   await safeAudit('freeroll_bubble_nudges', {
     venueId: freeroll.venue_id,
@@ -423,13 +702,21 @@ async function handleSendBubbleNudges(req, res, supabase, freeroll, guard) {
     targetType: 'commander_freerolls',
     targetId: freeroll.id,
     targetName: freeroll.name || 'Freeroll',
-    metadata: { sent_count: sentCount, excluded_blocked_count: excludedBlockedCount },
+    metadata: {
+      sent_count: sentCount,
+      push_sent_count: pushSentCount,
+      excluded_blocked_count: excludedBlockedCount,
+    },
     req,
   });
 
   return res.status(200).json({
     success: true,
-    data: { sent_count: sentCount, excluded_blocked_count: excludedBlockedCount },
+    data: {
+      sent_count: sentCount,
+      push_sent_count: pushSentCount,
+      excluded_blocked_count: excludedBlockedCount,
+    },
   });
 }
 
@@ -483,6 +770,14 @@ async function handleReleaseUnclaimed(req, res, supabase, freeroll, guard) {
     if (promErr) throw promErr;
 
     if (alt.player_id) {
+      const rsvpToken = createSignedRsvpToken({
+        freerollId: freeroll.id,
+        qualificationId: alt.id,
+        playerId: alt.player_id,
+        venueId: freeroll.venue_id,
+        status: 'confirmed',
+      });
+      const actionUrl = buildRsvpDeepLink(rsvpToken);
       promoteNotifs.push({
         venue_id: freeroll.venue_id,
         player_id: alt.player_id,
@@ -497,13 +792,20 @@ async function handleReleaseUnclaimed(req, res, supabase, freeroll, guard) {
           requested_type: 'freeroll_alternate_promoted',
           freeroll_id: freeroll.id,
           qualification_id: alt.id,
+          action_url: actionUrl,
         },
       });
     }
   }
 
+  let pushSentCount = 0;
+  let sentCount = 0;
   if (promoteNotifs.length > 0) {
-    await insertNotifications(supabase, promoteNotifs);
+    const delivered = await deliverFreerollNotifications(supabase, promoteNotifs, {
+      pushTag: 'freeroll-promoted',
+    });
+    sentCount = delivered.inAppCount;
+    pushSentCount = delivered.pushSentCount;
   }
 
   await safeAudit('freeroll_release_unclaimed', {
@@ -515,6 +817,8 @@ async function handleReleaseUnclaimed(req, res, supabase, freeroll, guard) {
     metadata: {
       released_count: unclaimed.length,
       promoted_count: toPromote.length,
+      sent_count: sentCount,
+      push_sent_count: pushSentCount,
     },
     req,
   });
@@ -524,6 +828,8 @@ async function handleReleaseUnclaimed(req, res, supabase, freeroll, guard) {
     data: {
       released_count: unclaimed.length,
       promoted_count: toPromote.length,
+      sent_count: sentCount,
+      push_sent_count: pushSentCount,
     },
   });
 }
@@ -812,5 +1118,355 @@ async function handleRecordTaxEvent(req, res, supabase, freeroll, guard) {
   return res.status(201).json({
     success: true,
     data: { tax_event: taxEvent },
+  });
+}
+
+async function handleSyncTournamentResults(req, res, supabase, freeroll, guard) {
+  const settings = normalizeFreerollSettings(freeroll.settings);
+  const tournamentId = settings.linked_tournament_id || null;
+  if (!tournamentId) {
+    return sendError(res, 400, 'TOURNAMENT_NOT_LINKED', 'Link A Tournament Before Syncing Results');
+  }
+
+  const refError = await verifyVenueOwnedFreerollRefs(supabase, freeroll.venue_id, {
+    linkedTournamentId: tournamentId,
+  });
+  if (refError) {
+    return sendError(res, refError.status, refError.code, refError.message);
+  }
+
+  const entries = [];
+  const pageSize = 500;
+  for (let from = 0; from < 5000; from += pageSize) {
+    const { data: page, error: entryErr } = await supabase
+      .from('commander_tournament_entries')
+      .select('id, player_id, player_name, finish_position, payout_amount, payout_position, status')
+      .eq('tournament_id', tournamentId)
+      .range(from, from + pageSize - 1);
+    if (entryErr) throw entryErr;
+    const list = page || [];
+    entries.push(...list);
+    if (list.length < pageSize) break;
+  }
+
+  const paidEntries = entries
+    .filter((e) => Number(e.payout_amount) > 0)
+    .sort((a, b) => {
+      const posA = Number(a.finish_position ?? a.payout_position) || 999999;
+      const posB = Number(b.finish_position ?? b.payout_position) || 999999;
+      if (posA !== posB) return posA - posB;
+      return (Number(b.payout_amount) || 0) - (Number(a.payout_amount) || 0);
+    });
+
+  const winners = paidEntries.map((e, idx) => ({
+    entry_id: e.id,
+    player_id: e.player_id || null,
+    player_name: e.player_name || 'Winner',
+    finish_position: Number(e.finish_position ?? e.payout_position) || idx + 1,
+    payout_amount: Math.round((Number(e.payout_amount) + Number.EPSILON) * 100) / 100,
+  }));
+
+  const completedPayoutTotal =
+    Math.round(
+      (winners.reduce((sum, w) => sum + (Number(w.payout_amount) || 0), 0) + Number.EPSILON) * 100
+    ) / 100;
+
+  const thresh1099 = Math.max(0, Number(settings.tax_reporting?.flag_1099_threshold ?? 600));
+  const threshW2g = Math.max(0, Number(settings.tax_reporting?.flag_w2g_threshold ?? 5000));
+  const taxFlaggedWinners = winners
+    .filter((w) => w.payout_amount >= thresh1099)
+    .map((w) => ({
+      ...w,
+      form_type: w.payout_amount >= threshW2g ? 'W-2G' : '1099-MISC',
+      withholding_required: w.payout_amount >= threshW2g,
+    }));
+
+  const promoPoolKey =
+    String(freeroll.promo_fund_pool_key || settings.progressive_pool?.promo_fund_pool_key || '').trim();
+  // Debiting a promo fund is a ledger post: same rule as /promotions/jackpot-ledger (jackpot.ledger_post).
+  if (promoPoolKey && completedPayoutTotal > 0) {
+    if (isReservedJackpotPoolKey(promoPoolKey)) {
+      return sendError(res, 400, 'VALIDATION_ERROR', 'Freeroll Promo Fund Cannot Be A Jackpot Pool');
+    }
+    if (denyUnlessRole(res, guard, OWNER_MANAGER_ADMIN, 'Posting A Freeroll Payout To The Promo Fund Ledger')) return;
+  }
+  const nowIso = new Date().toISOString();
+  const { error: updErr } = await supabase
+    .from('commander_freerolls')
+    .update({
+      status: 'completed',
+      completed_payout_total: completedPayoutTotal,
+      completed_winners: winners,
+      updated_at: nowIso,
+    })
+    .eq('id', freeroll.id)
+    .eq('venue_id', freeroll.venue_id);
+  if (updErr) throw updErr;
+
+  let promoLedgerDebited = false;
+  if (promoPoolKey && completedPayoutTotal > 0) {
+    const ledgerRes = await recordPromoLedgerEntry(supabase, {
+      venueId: freeroll.venue_id,
+      poolKey: promoPoolKey,
+      entryType: 'payout',
+      amountDollars: completedPayoutTotal,
+      notes: `Freeroll Payout: ${freeroll.name}`,
+      createdBy: guard?.display_name || guard?.role || 'Staff',
+      idempotencyKey: `freeroll-payout-${freeroll.id}`,
+    });
+    promoLedgerDebited = Boolean(ledgerRes.recorded);
+  }
+
+  await safeAudit('freeroll_sync_tournament_results', {
+    venueId: freeroll.venue_id,
+    staffId: guard?.id || null,
+    targetType: 'commander_freerolls',
+    targetId: freeroll.id,
+    targetName: freeroll.name || 'Freeroll',
+    metadata: {
+      tournament_id: tournamentId,
+      winners_count: winners.length,
+      completed_payout_total: completedPayoutTotal,
+      tax_flagged_count: taxFlaggedWinners.length,
+      promo_fund_pool_key: promoPoolKey || null,
+      promo_ledger_debited: promoLedgerDebited,
+    },
+    req,
+  });
+
+  return res.status(200).json({
+    success: true,
+    data: {
+      completed_payout_total: completedPayoutTotal,
+      winners,
+      tax_flagged_winners: taxFlaggedWinners,
+      promo_ledger_debited: promoLedgerDebited,
+    },
+  });
+}
+
+async function handleMergeFlights(req, res, supabase, freeroll, guard) {
+  const rawIds = req.body?.source_flight_ids;
+  if (!Array.isArray(rawIds) || rawIds.length === 0 || rawIds.length > 10) {
+    return sendError(res, 400, 'VALIDATION_ERROR', 'Provide Between 1 And 10 source_flight_ids');
+  }
+  const sourceFlightIds = Array.from(
+    new Set(
+      rawIds.filter(
+        (id) => typeof id === 'string' && UUID_RE.test(id) && String(id) !== String(freeroll.id)
+      )
+    )
+  );
+  if (sourceFlightIds.length === 0) {
+    return sendError(res, 400, 'INVALID_ID', 'Valid Distinct source_flight_ids UUIDs Required');
+  }
+
+  const { data: flights, error: flightErr } = await supabase
+    .from('commander_freerolls')
+    .select('id, venue_id, name')
+    .in('id', sourceFlightIds)
+    .limit(20);
+  if (flightErr) throw flightErr;
+
+  const flightList = flights || [];
+  if (flightList.length !== sourceFlightIds.length) {
+    return sendError(res, 404, 'NOT_FOUND', 'One Or More Source Flights Were Not Found');
+  }
+  const expectedVenueId = parseInt(freeroll.venue_id, 10);
+  for (const fl of flightList) {
+    if (parseInt(fl.venue_id, 10) !== expectedVenueId) {
+      return sendError(res, 403, 'FORBIDDEN', 'All Source Flights Must Belong To This Venue');
+    }
+  }
+
+  // Fail-closed self-exclusion lookup before consolidating Day 2 qualifiers.
+  let excludedSet;
+  try {
+    const excludedIds = await getExcludedPlayerIdsForVenue(supabase, freeroll.venue_id);
+    excludedSet = new Set(excludedIds.map((id) => String(id)));
+  } catch (exErr) {
+    console.warn('[freerolls/operations] merge_flights self-exclusion unavailable:', exErr?.message || exErr);
+    return sendError(res, 503, 'EXCLUSION_CHECK_UNAVAILABLE', EXCLUSION_CHECK_UNAVAILABLE_MESSAGE);
+  }
+
+  const flightRows = [];
+  const pageSize = 500;
+  for (let from = 0; from < 5000; from += pageSize) {
+    const { data: page, error: qErr } = await supabase
+      .from('commander_freeroll_qualifications')
+      .select('id, freeroll_id, player_id, player_name, bagged_chips, starting_chips, tier_label, is_qualified')
+      .in('freeroll_id', sourceFlightIds)
+      .eq('is_qualified', true)
+      .range(from, from + pageSize - 1);
+    if (qErr) throw qErr;
+    const list = page || [];
+    flightRows.push(...list);
+    if (list.length < pageSize) break;
+  }
+
+  let excludedBlockedCount = 0;
+  const eligibleRows = [];
+  for (const r of flightRows) {
+    if (r.player_id && excludedSet.has(String(r.player_id))) {
+      excludedBlockedCount += 1;
+      continue;
+    }
+    eligibleRows.push(r);
+  }
+
+  const settings = normalizeFreerollSettings(freeroll.settings);
+  const mergeMode = settings.multi_flight?.mode || 'best_stack_forward';
+  const multiBagBonusAmount = Number(settings.multi_flight?.multi_bag_bonus_amount) || 0;
+  const merged = computeMultiFlightBagMerge(eligibleRows, mergeMode, multiBagBonusAmount);
+
+  const nowIso = new Date().toISOString();
+  const upsertWithId = [];
+  const insertWalkIns = [];
+
+  for (let i = 0; i < merged.length; i += 1) {
+    const m = merged[i];
+    const rowPayload = {
+      freeroll_id: freeroll.id,
+      player_id: m.player_id || null,
+      player_name: m.player_name || 'Flight Qualifier',
+      bagged_chips: m.best_bag,
+      starting_chips: m.best_bag,
+      bonus_chips: m.multi_bag_bonus || 0,
+      source_flight_id: m.source_flight_id || null,
+      double_qual_count: m.bags_count || 1,
+      tier_label: m.tier_label || 'Day 2 Bag',
+      seat_priority: i + 1,
+      is_qualified: true,
+      is_alternate: false,
+      qualified_at: nowIso,
+      updated_at: nowIso,
+    };
+    if (m.player_id) {
+      upsertWithId.push(rowPayload);
+    } else {
+      insertWalkIns.push(rowPayload);
+    }
+  }
+
+  if (upsertWithId.length > 0) {
+    const { error: upErr } = await supabase
+      .from('commander_freeroll_qualifications')
+      .upsert(upsertWithId, { onConflict: 'freeroll_id,player_id', ignoreDuplicates: false });
+    if (upErr) throw upErr;
+  }
+  if (insertWalkIns.length > 0) {
+    const { error: insErr } = await supabase
+      .from('commander_freeroll_qualifications')
+      .insert(insertWalkIns);
+    if (insErr) throw insErr;
+  }
+
+  await safeAudit('freeroll_merge_flights', {
+    venueId: freeroll.venue_id,
+    staffId: guard?.id || null,
+    targetType: 'commander_freerolls',
+    targetId: freeroll.id,
+    targetName: freeroll.name || 'Freeroll',
+    metadata: {
+      source_flight_ids: sourceFlightIds,
+      merged_count: merged.length,
+      multi_bag_count: merged.filter((m) => m.bags_count > 1).length,
+      excluded_blocked_count: excludedBlockedCount,
+    },
+    req,
+  });
+
+  return res.status(200).json({
+    success: true,
+    data: {
+      merged_count: merged.length,
+      multi_bag_count: merged.filter((m) => m.bags_count > 1).length,
+      excluded_blocked_count: excludedBlockedCount,
+      qualifiers: merged,
+    },
+  });
+}
+
+async function handleLinkPromoFund(req, res, supabase, freeroll, guard) {
+  if (denyUnlessRole(res, guard, OWNER_MANAGER_ADMIN, 'Linking Or Posting To A Freeroll Promo Fund')) return;
+  const rawKey = req.body?.promo_fund_pool_key;
+  const poolKey = rawKey === null || rawKey === undefined ? '' : String(rawKey).trim();
+  if (poolKey.length > 80) {
+    return sendError(res, 400, 'VALIDATION_ERROR', 'Promo Fund Pool Key Must Be 80 Characters Or Fewer');
+  }
+  if (poolKey && !/^[a-zA-Z0-9_:-]{1,80}$/.test(poolKey)) {
+    return sendError(res, 400, 'VALIDATION_ERROR', 'Promo Fund Pool Key Contains Invalid Characters');
+  }
+  if (poolKey && isReservedJackpotPoolKey(poolKey)) {
+    return sendError(res, 400, 'VALIDATION_ERROR', 'Freeroll Promo Fund Cannot Be A Jackpot Pool');
+  }
+
+  const rawAccrual = req.body?.accrual_amount;
+  let accrualAmount = 0;
+  if (rawAccrual !== undefined && rawAccrual !== null && rawAccrual !== '') {
+    accrualAmount = Number(rawAccrual);
+    if (!Number.isFinite(accrualAmount) || accrualAmount < 0 || accrualAmount > 10000000) {
+      return sendError(res, 400, 'VALIDATION_ERROR', 'Accrual Amount Must Be Between 0 And 10,000,000');
+    }
+  }
+
+  const settings = normalizeFreerollSettings(freeroll.settings);
+  const updatedSettings = {
+    ...settings,
+    progressive_pool: {
+      ...settings.progressive_pool,
+      promo_fund_pool_key: poolKey,
+    },
+  };
+  const nowIso = new Date().toISOString();
+
+  const { error: updErr } = await supabase
+    .from('commander_freerolls')
+    .update({
+      promo_fund_pool_key: poolKey || null,
+      settings: updatedSettings,
+      updated_at: nowIso,
+    })
+    .eq('id', freeroll.id)
+    .eq('venue_id', freeroll.venue_id);
+  if (updErr) throw updErr;
+
+  let accrualRecorded = false;
+  if (poolKey && accrualAmount > 0) {
+    const idempKey = req.body?.idempotency_key
+      ? String(req.body.idempotency_key).trim().slice(0, 120)
+      : null;
+    const ledgerRes = await recordPromoLedgerEntry(supabase, {
+      venueId: freeroll.venue_id,
+      poolKey,
+      entryType: 'drop',
+      amountDollars: accrualAmount,
+      notes: req.body?.notes ? String(req.body.notes).trim() : `Freeroll Promo Accrual: ${freeroll.name}`,
+      createdBy: guard?.display_name || guard?.role || 'Staff',
+      idempotencyKey: idempKey,
+    });
+    accrualRecorded = Boolean(ledgerRes.recorded);
+  }
+
+  await safeAudit('freeroll_link_promo_fund', {
+    venueId: freeroll.venue_id,
+    staffId: guard?.id || null,
+    targetType: 'commander_freerolls',
+    targetId: freeroll.id,
+    targetName: freeroll.name || 'Freeroll',
+    metadata: {
+      promo_fund_pool_key: poolKey || null,
+      accrual_amount: accrualAmount,
+      accrual_recorded: accrualRecorded,
+    },
+    req,
+  });
+
+  return res.status(200).json({
+    success: true,
+    data: {
+      promo_fund_pool_key: poolKey || null,
+      accrual_recorded: accrualRecorded,
+    },
   });
 }

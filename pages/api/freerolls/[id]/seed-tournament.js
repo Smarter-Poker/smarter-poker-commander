@@ -131,6 +131,7 @@ export default async function handler(req, res) {
     let skippedAlreadySeeded = 0;
     let excludedBlockedCount = 0;
     const defaultBaseChips = Math.max(0, Number(settings.stack_config?.base_chips) || 15000);
+    const eligibleIds = [];
 
     for (const row of rows) {
       const att = Array.isArray(row.attendance) ? row.attendance[0] : row.attendance;
@@ -151,20 +152,55 @@ export default async function handler(req, res) {
         continue;
       }
 
-      // Atomic FOR UPDATE SQL RPC prevents concurrent duplicate tournament entries.
-      const { data: seedStatus, error: seedErr } = await supabase.rpc('commander_freeroll_seed_entry', {
+      eligibleIds.push(row.id);
+    }
+
+    let batchStatus = 'ok';
+    if (eligibleIds.length > 0) {
+      // Single set-based atomic FOR UPDATE SQL RPC prevents concurrent duplicate tournament entries.
+      const { data: batchResult, error: batchErr } = await supabase.rpc('commander_freeroll_seed_batch', {
         p_venue_id: freeroll.venue_id,
         p_freeroll_id: freerollId,
-        p_qualification_id: row.id,
         p_tournament_id: tournamentId,
+        p_qualification_ids: eligibleIds,
         p_default_chips: defaultBaseChips,
       });
-      if (seedErr) throw seedErr;
 
-      if (seedStatus === 'ok') {
-        seededCount += 1;
-      } else if (seedStatus === 'already_seeded') {
-        skippedAlreadySeeded += 1;
+      if (batchErr) {
+        const errCode = String(batchErr.code || '').toUpperCase();
+        if (errCode === '42883' || errCode === 'PGRST202') {
+          // Graceful backward-compatible fallback only while Phase 3 batch RPC migration is rolling out.
+          for (const qualId of eligibleIds) {
+            const { data: seedStatus, error: seedErr } = await supabase.rpc('commander_freeroll_seed_entry', {
+              p_venue_id: freeroll.venue_id,
+              p_freeroll_id: freerollId,
+              p_qualification_id: qualId,
+              p_tournament_id: tournamentId,
+              p_default_chips: defaultBaseChips,
+            });
+            if (seedErr) throw seedErr;
+            if (seedStatus === 'ok') seededCount += 1;
+            else if (seedStatus === 'already_seeded') skippedAlreadySeeded += 1;
+          }
+        } else {
+          throw batchErr;
+        }
+      } else {
+        batchStatus = batchResult?.status || 'ok';
+        if (batchStatus === 'invalid_chips') {
+          return sendError(res, 400, 'VALIDATION_ERROR', 'Default Starting Chips Out Of Range');
+        }
+        if (batchStatus === 'not_found') {
+          return sendError(res, 404, 'NOT_FOUND', 'Freeroll Not Found');
+        }
+        if (batchStatus === 'unavailable') {
+          return sendError(res, 409, 'UNAVAILABLE', 'Freeroll Is Cancelled And Cannot Seed Players');
+        }
+        if (batchStatus === 'tournament_not_found') {
+          return sendError(res, 404, 'TOURNAMENT_NOT_FOUND', 'Linked Tournament Not Found');
+        }
+        seededCount += Number(batchResult?.seeded_count) || 0;
+        skippedAlreadySeeded += Number(batchResult?.skipped_count) || 0;
       }
     }
 
@@ -180,6 +216,7 @@ export default async function handler(req, res) {
         seeded_count: seededCount,
         skipped_already_seeded: skippedAlreadySeeded,
         excluded_blocked_count: excludedBlockedCount,
+        status: batchStatus,
       },
       req,
     });
@@ -191,6 +228,7 @@ export default async function handler(req, res) {
         skipped_already_seeded: skippedAlreadySeeded,
         excluded_blocked_count: excludedBlockedCount,
         tournament_id: tournamentId,
+        status: batchStatus,
       },
     });
   } catch (err) {

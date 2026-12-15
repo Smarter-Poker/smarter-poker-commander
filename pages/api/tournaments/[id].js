@@ -18,6 +18,7 @@ import { structureRejection, normalizeStructure } from '../../../src/lib/command
 // byte-identical private version, imported by nothing and free to drift - so a
 // rule tightened on create would simply not apply on update.
 import { validateTournamentPayload } from '../../../src/lib/commander/tournamentPayload';
+import { hasTournamentShotClockSettings, tournamentShotClockSettingsPatch, tournamentShotClockTransitionError } from '../../../src/lib/commander/tournamentShotClock';
 import { denyNonDirector } from '../../../src/lib/commander/tournamentRoles';
 import { validateSettingsPatch, applyTournamentSettingsPatch } from '../../../src/lib/commander/tournamentSettingsPatch';
 import { fetchTournamentToolSwitches } from '../../../src/lib/commander/tournamentToolSwitches';
@@ -210,7 +211,7 @@ async function updateTournament(req, res, id, staff) {
     // client-sent settings blob cannot clobber the live clock state)
     const { data: existing, error: fetchError } = await getSupabase()
       .from('commander_tournaments')
-      .select('venue_id, status, max_entries, settings')
+      .select('venue_id, status, actual_start, max_entries, settings, updated_at')
       .eq('id', id)
       .maybeSingle();
 
@@ -238,6 +239,9 @@ async function updateTournament(req, res, id, staff) {
       }
       if (result.conflict) {
         return res.status(409).json({ success: false, error: { code: 'SETTINGS_CHANGED', message: 'The Tournament Kept Changing. Nothing Was Saved, Please Try Again' } });
+      }
+      if (result.error?.code === 'SHOT_CLOCK_LOCKED') {
+        return res.status(409).json({ success: false, error: { code: result.error.code, message: result.error.message } });
       }
       if (result.error) throw result.error;
       await logAction({ action: 'update_tournament_settings', category: 'tournament' }, {
@@ -374,20 +378,37 @@ async function updateTournament(req, res, id, staff) {
     // must never clobber the live clock, so the stored clock_state is carried
     // over into any client-sent settings blob.
     if (updates.settings !== undefined) {
+      const shotClockError = tournamentShotClockTransitionError(existing, updates.settings);
+      if (shotClockError) {
+        return res.status(409).json({ success: false, error: { code: shotClockError.code, message: shotClockError.message } });
+      }
+      if (updates.settings && typeof updates.settings === 'object' && !Array.isArray(updates.settings)) {
+        updates.settings = tournamentShotClockSettingsPatch(existing.settings, updates.settings);
+      }
       const storedClockState = (existing.settings || {}).clock_state;
       if (updates.settings && typeof updates.settings === 'object' && storedClockState !== undefined) {
         updates.settings = { ...updates.settings, clock_state: storedClockState };
       }
     }
 
-    const { data: tournament, error } = await getSupabase()
+    const shotClockWrite = hasTournamentShotClockSettings(updates.settings);
+    let write = getSupabase()
       .from('commander_tournaments')
       .update(updates)
-      .eq('id', id)
+      .eq('id', id);
+    // Starting the event must win over a stale attempt to opt it into a shot
+    // clock. The caller reloads a conflicting form instead of overwriting it.
+    if (shotClockWrite) write = existing.updated_at == null
+      ? write.is('updated_at', null)
+      : write.eq('updated_at', existing.updated_at);
+    const { data: tournament, error } = await write
       .select()
       .maybeSingle();
 
     if (error) throw error;
+    if (shotClockWrite && !tournament) {
+      return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'The Tournament Changed. Reload Its Settings And Try Again' } });
+    }
 
     // Audit log (guard: .maybeSingle() can return null even without error)
     await logAction({ action: isCancelling ? 'cancel_tournament' : 'update_tournament', category: 'tournament' }, {

@@ -994,6 +994,23 @@ export default function TDControlCenter() {
   );
   const h4hRoundNumber = Math.max(1, Number(h4hState?.round_number) || 1);
 
+  const bossBountyConfig =
+    tournament?.metadata?.freeroll_boss_bounty ||
+    tournament?.settings?.boss_bounty ||
+    tournament?.settings?.freeroll_boss_bounty ||
+    null;
+  const bossBountyTargets = Array.isArray(bossBountyConfig?.targets)
+    ? bossBountyConfig.targets.map((x) => String(x || '').trim()).filter(Boolean)
+    : typeof bossBountyConfig?.target_names === 'string'
+      ? bossBountyConfig.target_names.split(',').map((x) => x.trim()).filter(Boolean)
+      : [];
+  const bossBountyAmount = Math.max(0, Number(bossBountyConfig?.bounty_amount ?? tournament?.bounty_amount ?? 0) || 0);
+  const bossMysteryEnvelopes = Boolean(bossBountyConfig?.mystery_envelopes);
+  const showBossBountyBanner = Boolean(
+    (bossBountyConfig && bossBountyConfig.enabled !== false && (bossBountyTargets.length > 0 || bossBountyAmount > 0 || bossMysteryEnvelopes)) ||
+    Number(tournament?.bounty_amount || 0) > 0
+  );
+
   const handleAnnounceBlinds = () => {
     const msg = buildBlindsAnnouncement(currentBlindRow, displayLevel);
     const voiceId = hasSavedLocalAnnouncerVoice()
@@ -1098,6 +1115,40 @@ export default function TDControlCenter() {
                 className="min-h-[36px] px-3 rounded-lg border border-[#445E77] text-[#F2F7FF] text-xs font-bold active:bg-[#1E3A5F] flex-shrink-0">
                 Update
               </SatinButton>
+            </div>
+          </div>
+        )}
+
+        {showBossBountyBanner && (
+          <div className="min-w-0" data-testid="td-boss-bounty-banner">
+            <div className="bg-[#0D192E] border border-[#1054AE]/60 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Trophy className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" aria-hidden="true" />
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold uppercase tracking-wider text-[#F2F7FF]">
+                    Free Roll Boss / Mystery Bounty Target
+                  </p>
+                  <p className="text-xs text-[#BDD0E2] mt-0.5 truncate">
+                    {bossBountyTargets.length > 0
+                      ? `Targets: ${bossBountyTargets.join(', ')}`
+                      : bossMysteryEnvelopes
+                        ? 'Mystery Bounty Envelopes Active For Eliminations'
+                        : 'Bounty Active For Table Eliminations'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 flex-shrink-0">
+                {bossBountyAmount > 0 && (
+                  <span className="rounded-full bg-[#1054AE] px-2.5 py-0.5 text-xs font-extrabold text-[#FFFFFF]">
+                    {`${formatMoney(bossBountyAmount)} Bounty`}
+                  </span>
+                )}
+                {bossMysteryEnvelopes && (
+                  <span className="rounded-full bg-[#132240] border border-[#445E77] px-2.5 py-0.5 text-xs font-bold text-[#F2F7FF]">
+                    Mystery Envelopes
+                  </span>
+                )}
+              </div>
             </div>
           </div>
         )}

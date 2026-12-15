@@ -556,6 +556,7 @@ describe('5. Wave 4 Enterprise QR Suite (Lost-Card Rotation, Rotating Mobile Pas
     vi.doUnmock('../../src/lib/commander/serviceRoleKey');
     vi.doUnmock('../../src/lib/supabaseServerClient');
     vi.doUnmock('../../src/lib/commander/tableSeatMirror');
+    vi.doUnmock('../../src/lib/commander/audit');
   });
 
   it('mints and verifies rotating CMDV2 mobile pass tokens and fails closed on tampering, wrong venue, or expired screenshots', async () => {
@@ -625,6 +626,7 @@ describe('5. Wave 4 Enterprise QR Suite (Lost-Card Rotation, Rotating Mobile Pas
     try {
       const updatedPayloads = [];
       const activityInserts = [];
+      const auditLog = vi.fn().mockResolvedValue(null);
       const memberUuid = '11111111-2222-4333-8444-555555555555';
       const oldQr = 'CMD-1996-OLD12345';
       let liveMember = {
@@ -702,6 +704,9 @@ describe('5. Wave 4 Enterprise QR Suite (Lost-Card Rotation, Rotating Mobile Pas
       vi.doMock('../../src/lib/supabaseServerClient', () => ({
         createClient: () => ({ from: makeChain }),
       }));
+      // The shared audit writer has its own client; assert the call without
+      // making an external request from this QR-rotation unit test.
+      vi.doMock('../../src/lib/commander/audit', () => ({ logAudit: auditLog }));
       vi.doMock('../../src/lib/commander/auth', async (importOriginal) => {
         const actual = await importOriginal();
         return {
@@ -757,6 +762,18 @@ describe('5. Wave 4 Enterprise QR Suite (Lost-Card Rotation, Rotating Mobile Pas
       expect(res.body?.data?.new_qr).toMatch(/^CMD-1996-[a-f0-9]{8}$/);
       expect(updatedPayloads[0]?.notes).toContain(`[REVOKED_QR:${oldQr}]`);
       expect(activityInserts[0]?.event_type).toBe('qr_card_revoked');
+      expect(auditLog).toHaveBeenCalledWith(expect.objectContaining({
+        venueId: 1996,
+        actorType: 'staff',
+        action: 'member_card_rotated',
+        targetType: 'member',
+        targetId: memberUuid,
+        changes: expect.objectContaining({
+          previous_qr_code: oldQr,
+          new_qr_code: res.body.data.new_qr,
+          reason: 'Lost Card',
+        }),
+      }));
 
       // 1. Old static QR is immediately rejected with 403 CARD_REVOKED
       const staticLookupRes = await lookupVenueMemberByScan({ from: makeChain }, { venueId: 1996, rawInput: oldQr });

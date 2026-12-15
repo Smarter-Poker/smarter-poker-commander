@@ -19,6 +19,7 @@ import {
   Plus, RefreshCw, Search, ShieldCheck, Save, X, Copy,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
+import CobaltWorkspace, { CobaltSection } from '../../../src/components/commander/shared/CobaltWorkspace';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip, SatinDialog } from '../../../src/components/commander/shared/Satin';
@@ -910,6 +911,7 @@ export default function TaxCompliance() {
 
   return (
     <CommanderLayout title="Tax Compliance / W-2G" backHref="/commander/reports">
+      <CobaltWorkspace section="reports">
       <SEOHead
         title="Commander - Tax Compliance"
         description="Club Commander IRS Form W-2G And Annual 1096 Compliance Console."
@@ -1012,7 +1014,8 @@ export default function TaxCompliance() {
 
         <div className="p-4 space-y-4">
           {/* Controls Strip */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <CobaltSection title="Tax Year & Event Filters" data-report-filters="">
+          <div className="flex flex-wrap items-center gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <select
                 value={year || currentYear}
@@ -1059,6 +1062,7 @@ export default function TaxCompliance() {
               />
             </div>
           </div>
+        </CobaltSection>
 
           {/* Payer EIN & Legal Address Config Drawer */}
           {showPayerConfig && (
@@ -1697,6 +1701,7 @@ export default function TaxCompliance() {
           </form>
         </SatinDialog>
       </main>
+    </CobaltWorkspace>
     </CommanderLayout>
   );
 }

@@ -22,6 +22,8 @@ import {
 import {
   verifySameOperatorSisterVenues,
   verifyVenueOwnedFreerollRefs,
+  voucherConfigNeedsCompRole,
+  VOUCHER_CONFIG_ROLES,
 } from '../../../../src/lib/commander/freerollSecurity';
 import { QUALIFICATION_COLUMNS } from '../../../../src/lib/commander/rewardPointsRetirement';
 import { freerollFieldError } from '../index';
@@ -174,6 +176,12 @@ async function updateFreeroll(req, res, existing, guard) {
       ? deepMergeSettings(normalizeFreerollSettings(existing.settings), body.settings)
       : normalizeFreerollSettings(body.settings);
     patch.settings = merged;
+    if (
+      voucherConfigNeedsCompRole(normalizeFreerollSettings(existing.settings), merged) &&
+      denyUnlessRole(res, guard, VOUCHER_CONFIG_ROLES, 'Setting A Club Voucher Value')
+    ) {
+      return;
+    }
   }
 
   const effectiveSettingsForValidation = patch.settings || normalizeFreerollSettings(existing.settings);

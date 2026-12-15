@@ -1096,7 +1096,7 @@ describe('7. Settings API & UI floor alert thresholds', () => {
     }
 
     // Settings UI renders all 5 controls
-    const settingsUi = readSrc('pages/commander/settings.js');
+    const settingsUi = readSrc('src/components/commander/settings/SettingsSecondarySections.jsx');
     expect(settingsUi).toContain('Overdue Seat Hold & Meal Break Alerts');
     expect(settingsUi).toContain('Seat Hold Alert Threshold (Minutes)');
     expect(settingsUi).toContain('Meal Break Alert Threshold (Minutes)');

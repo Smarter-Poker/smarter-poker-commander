@@ -28,10 +28,16 @@ import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import BackgroundPicker, { useTabletBackground } from '../../src/components/commander/tablets/BackgroundPicker';
 import { tabletRoomStyle } from '../../src/lib/commander/tabletBackground';
+import { tabletTheme } from '../../src/lib/commander/tabletTheme';
+import TabletFeltIdentity from '../../src/components/commander/tablets/TabletFeltIdentity';
+import useTabletPlayerPress from '../../src/hooks/useTabletPlayerPress';
 import SeatPortrait from '../../src/components/commander/tablets/SeatPortrait';
 import { computeSeatPositions } from '../../src/components/commander/tablets/landscapeSeats';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../src/components/commander/shared/ClubArenaTable';
 import { apiData, asArray, readJson, apiError } from '../../src/lib/commander/apiShape';
+import { saveCashChipCount } from '../../src/lib/commander/saveCashChipCount';
+import { cashClockUrgent } from '../../src/lib/commander/cashClockUrgent';
+import { tabletHaptic } from '../../src/lib/commander/tabletFeedback';
 import { playSuccess } from '../../src/lib/commander/soundEngine';
 import { floorAttentionRows, floorFeeds } from '../../src/lib/commander/floorAttention';
 import useLastGoodData from '../../src/lib/commander/useLastGoodData';
@@ -353,12 +359,7 @@ export function getTimerColor(seconds) {
 // Uses navigator.vibrate() where supported (Android tablets).
 // On iOS, audio cues go through the shared soundEngine singleton.
 function haptic(intensity = 'medium') {
-    try {
-        const ms = intensity === 'light' ? 10 : intensity === 'heavy' ? 50 : 25;
-        if (typeof navigator !== 'undefined' && navigator.vibrate) {
-            navigator.vibrate(ms);
-        }
-    } catch (e) { console.warn("[table-tablets.js]", e); }
+    tabletHaptic(intensity === 'light' ? 10 : intensity === 'heavy' ? 50 : 25);
 }
 
 export default function TableTabletsPage() {
@@ -454,6 +455,7 @@ export default function TableTabletsPage() {
     }, [showPinModal]);
     // Player interactions (fullscreen mode)
     const [showPlayerMenu, setShowPlayerMenu] = useState(null); // { number, taken, tableNumber }
+    const playerPress = useTabletPlayerPress(JSON.stringify([venueId, fullscreenTable?.id, fullscreenTable?.table_number]));
     const [playerActionLoading, setPlayerActionLoading] = useState(false);
     const [toast, setToast] = useState(null);
 
@@ -472,10 +474,7 @@ export default function TableTabletsPage() {
     const handleSeatScanRef = useRef(null);
     const [movingPlayer, setMovingPlayer] = useState(null); // { seat, player_name, tableNumber }
     // Shot Clock (tournament per-hand decision timer)
-    const [shotClockSeconds, setShotClockSeconds] = useState(null);
     const [shotClockCollapsed, setShotClockCollapsed] = useState(false);
-    const shotClockRef = useRef(null);
-    const shotClockVoiceFired = useRef(false);
     // Call Floor state
     const [callFloorSending, setCallFloorSending] = useState(false);
     const [callFloorStatus, setCallFloorStatus] = useState(null);
@@ -570,10 +569,7 @@ export default function TableTabletsPage() {
             // Full reset when closing fullscreen
             setCallFloorStatus(null);
             setCallFloorId(null);
-            if (shotClockRef.current) { clearInterval(shotClockRef.current); shotClockRef.current = null; }
-            setShotClockSeconds(null);
             setShotClockCollapsed(false);
-            shotClockVoiceFired.current = false;
             setShowPlayerMenu(null);
             setMovingPlayer(null);
             setChipCountInput(null);
@@ -588,10 +584,7 @@ export default function TableTabletsPage() {
                 || prevTournamentRef.current !== fullscreenTable.tournament_id)) {
                 setCallFloorStatus(null);
                 setCallFloorId(null);
-                if (shotClockRef.current) { clearInterval(shotClockRef.current); shotClockRef.current = null; }
-                setShotClockSeconds(null);
                 setShotClockCollapsed(false);
-                shotClockVoiceFired.current = false;
                 setShowPlayerMenu(null);
                 setMovingPlayer(null);
                 setChipCountInput(null);
@@ -915,6 +908,12 @@ export default function TableTabletsPage() {
                                 membership_tier: s.membership_tier,
                                 membership_status: s.membership_status,
                                 membership_expires: s.membership_expires,
+                                membership_required: s.membership_required,
+                                membership_valid: s.membership_valid,
+                                membership_check_status: s.membership_check_status,
+                                has_time_clock: s.has_time_clock,
+                                current_chips: s.current_chips,
+                                occupancy_id: s.occupancy_id,
                                 time_remaining: s.time_remaining,
                                 time_balance_minutes: s.time_balance_minutes,
                                 is_low: s.is_low,
@@ -2041,37 +2040,6 @@ export default function TableTabletsPage() {
         setTrayBusy('');
     };
 
-    const handleTrayDealerBreak = async (tableNum) => {
-        const currentDealerInfo = dealerMap[tableNum];
-        if (!currentDealerInfo?.dealer_id) {
-            setToast({ type: 'error', text: 'Scan A Dealer Into This Table First' });
-            return;
-        }
-        setTrayBusy('dealer_break');
-        try {
-            const res = await commanderFetch('/api/commander/dealers/rotations', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    venue_id: venueId,
-                    dealer_id: currentDealerInfo.dealer_id,
-                    action: 'break'
-                })
-            });
-            const json = await parseApiResponse(res);
-            if (json.success) {
-                setToast({ type: 'success', text: apiData(json).message || `${currentDealerInfo.name} Sent To Break` });
-                broadcastChange('dealers');
-                fetchAll();
-            } else {
-                setToast({ type: 'error', text: json.error || 'Dealer Break Failed' });
-            }
-        } catch {
-            setToast({ type: 'error', text: 'Network Error' });
-        }
-        setTrayBusy('');
-    };
-
     const submitTrayHighHand = async () => {
         if (!fullscreenTable || !hhPlayerName.trim() || !hhDescription.trim()) return;
         const tNum = fullscreenTable.table_number || fullscreenTable.number;
@@ -2104,6 +2072,10 @@ export default function TableTabletsPage() {
         setHhBusy(false);
     };
 
+    const openAddTimeModal = (modal) => {
+        setAddTimeModal(modal ? { ...modal, seat: showPlayerMenu } : null);
+    };
+
     const submitAddTimeModal = async () => {
         if (!addTimeModal) return;
         const mins = parseInt(addTimeMinutes, 10);
@@ -2121,15 +2093,44 @@ export default function TableTabletsPage() {
         }
     };
 
+    const updateCashChipCount = async (menu, chipCount) => {
+        const saved = await saveCashChipCount(commanderFetch, {
+            venueId, tableNumber: menu.tableNumber,
+            player: { ...menu.taken, seat_number: menu.number }, chipCount,
+        });
+        broadcastChange('tables');
+        fetchAll();
+        return saved;
+    };
+
     // ── Player action handlers (for fullscreen mode) ──
     const callSessionAction = async (tableNumber, seatNumber, action, extra = {}) => {
+        // These are the menu snapshots, never the current occupant at this position.
+        const selected = [showPlayerMenu, movingPlayer?.seat, crossTableMoveFor?.seat, addTimeModal?.seat]
+            .find((seat) => Number(seat?.tableNumber) === Number(tableNumber) && Number(seat?.number) === Number(seatNumber));
+        const player = selected?.taken;
+        if (!(player?.is_untimed_seat ? player.occupancy_id : player?.session_id)) {
+            return { success: false, error: 'Player Changed. Reopen The Player Menu And Try Again.' };
+        }
         setPlayerActionLoading(true);
         try {
-const res = await commanderFetch('/api/commander/dealer/session-action', {
+            const payload = {
+                ...extra, table_number: tableNumber, seat_number: seatNumber, venue_id: venueId, action,
+                expected_session_id: player.is_untimed_seat ? null : player.session_id,
+                expected_occupancy_id: player.is_untimed_seat ? player.occupancy_id : null,
+            };
+            const moveOperation = `cash-move-${tableNumber}-${seatNumber}`;
+            if (action === 'move') {
+                // The transaction carries the latest locked chip count, not this menu's count.
+                delete payload.expected_chip_count;
+                payload.request_id = floorOperationKey(venueId, moveOperation, payload);
+            }
+            const res = await commanderFetch('/api/commander/dealer/session-action', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ table_number: tableNumber, seat_number: seatNumber, venue_id: venueId, action, ...extra }) });
+                body: JSON.stringify(payload) });
             const json = await parseApiResponse(res);
+            if (res.ok && json.success && action === 'move') finishFloorOperation(venueId, moveOperation);
             if (json.success) broadcastChange('tables'); // <== NEW FIX: Sync player actions across floor
             setPlayerActionLoading(false);
             return json;
@@ -2140,6 +2141,12 @@ const res = await commanderFetch('/api/commander/dealer/session-action', {
     };
 
     const removePlayer = async (tableNumber, seatNumber) => {
+        const player = Number(showPlayerMenu?.tableNumber) === Number(tableNumber) && Number(showPlayerMenu?.number) === Number(seatNumber)
+            ? showPlayerMenu.taken : null;
+        if (!(player?.is_untimed_seat ? player.occupancy_id : player?.session_id)) {
+            setToast({ type: 'error', text: 'Player Changed. Reopen The Player Menu And Try Again.' });
+            return;
+        }
         // Unseating credits unused minutes back to the member and writes a comp
         // row, so a double-tap is a real money event. setPlayerActionLoading is
         // React state and does not flip until the next render; this ref does.
@@ -2150,7 +2157,11 @@ const res = await commanderFetch('/api/commander/dealer/session-action', {
 const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ table_number: tableNumber, seat_number: seatNumber, venue_id: venueId }) });
+                body: JSON.stringify({
+                    table_number: tableNumber, seat_number: seatNumber, venue_id: venueId,
+                    expected_session_id: player.is_untimed_seat ? null : player.session_id,
+                    expected_occupancy_id: player.is_untimed_seat ? player.occupancy_id : null,
+                }) });
             const json = await parseApiResponse(res);
             if (json.success) {
                 setToast({ type: 'success', text: `${apiData(json).player_name} Removed · ${apiData(json).unused_minutes_returned}m Returned` });
@@ -2706,29 +2717,19 @@ const headers = { 'Content-Type': 'application/json' };
         const nameMaxWidth = sp(isFullscreen ? 140 : 110, 40);
 
         return (
-            <div className={isFullscreen ? "tt-landscape" : "tt-landscape tt-mini"} data-dark-surface="true" style={clubArenaRoomStyle({ ...(isFullscreen ? { backgroundColor: 'transparent', backgroundImage: 'none', } : tabletRoomStyle(background.current)), position: 'relative', width: '100%', paddingBottom: '64%', overflow: isFullscreen ? 'visible' : 'hidden', borderRadius: isFullscreen ? 0 : 12 })}>
+            <div className={isFullscreen ? "tt-landscape tt-premium" : "tt-landscape tt-mini tt-premium"} data-tablet-theme={tabletTheme(background.theme)} data-dark-surface="true" style={clubArenaRoomStyle({ ...(isFullscreen || background.current === 'black-diamond' ? { backgroundColor: 'transparent', backgroundImage: 'none', } : tabletRoomStyle(background.current)), position: 'relative', width: '100%', paddingBottom: '64%', overflow: isFullscreen ? 'visible' : 'hidden', borderRadius: isFullscreen ? 0 : 12 })}>
                 <div className={SEAT_BOX_CLASS} style={{ ...SEAT_BOX_STYLE, position: 'absolute', top: 0, left: 0, right: 0, aspectRatio: '1 / 1', marginTop: '-18%' }}>
                     {/* Club Arena table skin (felt + rail) */}
-                    <ClubArenaTableFelt />
+                    <ClubArenaTableFelt tabletTheme={tabletTheme(background.theme)} />
 
                     {/* Game info in center */}
                     <div className="ca-seat-center" style={{
                         position: 'absolute', top: '50%', left: '50%',
                         transform: 'translate(-50%, -50%)', zIndex: 5, textAlign: 'center' }}>
-                        <div style={{ fontSize: sp(isFullscreen ? 16 : 13, 9), fontWeight: 600, color: 'rgba(255,255,255,0.5)', textTransform: 'uppercase', letterSpacing: 1.5, marginBottom: 4 }}>
-                            {venueName || ''}{venueName ? ' · ' : ''}TABLE {tNum}
-                        </div>
-                        {isTournamentTable(table) && (table.tournament?.name || table._tournamentData?.name) && (
-                            <div style={{ fontSize: sp(isFullscreen ? 16 : 12, 9), fontWeight: 900, color: '#F2F7FF', letterSpacing: 0.5, marginBottom: 4, textShadow: '0 0 12px rgba(16, 84, 174,0.3)' }}>
-                                {table.tournament?.name || table._tournamentData?.name}
-                            </div>
-                        )}
-                        <div style={{ fontSize: sp(isFullscreen ? 22 : 18, 12), fontWeight: 800, color: 'rgba(255,255,255,0.85)', letterSpacing: 0.5 }}>
-                            {isTournamentTable(table) && !game?.game_type && !table.game_type ? 'Tournament' : getFullGameName(game?.game_type || table.game_type)}
-                        </div>
-                        {!isTourn && <div style={{ fontSize: sp(isFullscreen ? 20 : 16, 10), color: 'rgba(255,255,255,0.7)', marginTop: 2, fontWeight: 700 }}>
-                            {formatStakes(game?.stakes || table.stakes)}
-                        </div>}
+                        <TabletFeltIdentity venueName={venueName} isTournament={isTourn}
+                            tournament={table._tournamentData || table.tournament}
+                            gameName={getFullGameName(game?.game_type || table.game_type)}
+                            stakes={formatStakes(game?.stakes || table.stakes)} />
                         {table._seatsUnavailable && (
                             <div role="status">
                                 <p>Could Not Load Table Tablets</p>
@@ -2740,7 +2741,7 @@ const headers = { 'Content-Type': 'application/json' };
                                 Open Camera
                             </SatinButton>
                         )}
-                        {table.table_purpose && (
+                        {!isTourn && table.table_purpose === 'must_move' && (
                             <div style={{ fontSize: sp(isFullscreen ? 11 : 9, 8), fontWeight: 800, marginTop: 6, padding: '2px 10px', borderRadius: 4, display: 'inline-block', letterSpacing: 1.5, textTransform: 'uppercase', background: isTournamentTable(table) ? 'rgba(16, 84, 174,0.25)' : table.table_purpose === 'must_move' ? 'rgba(16, 84, 174,0.3)' : 'rgba(16, 84, 174,0.25)', color: '#F2F7FF', border: `1px solid ${isTournamentTable(table) ? 'rgba(16, 84, 174,0.5)' : table.table_purpose === 'must_move' ? 'rgba(16, 84, 174,0.5)' : 'rgba(16, 84, 174,0.4)'}` }}>
                                 {isTournamentTable(table) ? 'Tournament' : table.table_purpose === 'must_move' ? 'Must Move' : 'Main Game'}
                             </div>
@@ -2774,6 +2775,7 @@ const headers = { 'Content-Type': 'application/json' };
                                     </div>
                                     {/* Name + DEALER label */}
                                     <div className="ca-seat__text" style={{ overflow: 'hidden' }}>
+                                        <span className="tt-dealer-label">Dealer</span>
                                         <div className="ca-seat__name" style={{
                                             fontSize, fontWeight: 600, lineHeight: 1.2,
                                             color: '#F2F7FF',
@@ -2799,26 +2801,40 @@ const headers = { 'Content-Type': 'application/json' };
                         const isIncomingMove = isOccupied && isTourn && Boolean(seat.taken?.incoming_move);
                         const isBlindedOff = isOccupied && isTourn && Boolean(seat.taken?.absent_marked);
                         const fullName = seat.taken?.player_name || '';
-                        const memberActive = seat.taken?.membership_status === 'active';
+                        const membershipRequired = !isTourn && seat.taken?.membership_required === true;
+                        const memberActive = membershipRequired && seat.taken?.membership_valid === true;
 
                         const leftPct = parseFloat(pos.left);
                         const badgeTransform = 'translate(-50%, -50%)';
                         const badgeDirection = 'column';
 
                         // Timer computation - live 1-second countdown (FREEZE when paused/meal_break)
-                        let timerText = null, timerColor = null;
+                        let timerText = null, timerColor = null, timerUrgent = false;
                         const isPausedOrBreak = seat.taken?.session_status === 'paused' || seat.taken?.session_status === 'meal_break';
-                        if (isOccupied && seat.taken) {
+                        if (isOccupied && !isTourn && seat.taken?.has_time_clock === true) {
                             if (seat.taken.time_remaining != null) {
                                 const rem = isPausedOrBreak ? Math.max(0, seat.taken.time_remaining) : adjustTime(seat.taken.time_remaining);
                                 timerText = rem <= 0 ? 'EXPIRED' : (isPausedOrBreak ? `Paused ${formatTime(rem)}` : formatTime(rem));
                                 timerColor = isPausedOrBreak ? '#9FB3C8' : getTimerColor(rem);
+                                timerUrgent = cashClockUrgent(seat.taken, rem);
                             }
                         }
 
                         return (
                             <div key={seat.number}
                                 className={seatClass(leftPct)} data-seat={seat.number}
+                                data-empty={!isOccupied ? 'true' : undefined}
+                                {...playerPress(`${tNum}:${seat.number}`, () => { haptic('light'); setShowPlayerMenu({ ...seat, tableNumber: tNum }); }, !isFullscreen || !isOccupied || Boolean(movingPlayer))}
+                                role={isFullscreen ? 'button' : undefined}
+                                tabIndex={isFullscreen ? 0 : undefined}
+                                aria-haspopup={isOccupied && isFullscreen ? 'dialog' : undefined}
+                                aria-label={isFullscreen ? `Seat ${seat.number} ${fullName || 'Open Seat'}${isOccupied ? ', Hold For Player Menu' : ''}` : undefined}
+                                onKeyDown={isFullscreen ? (e) => {
+                                    if (e.target !== e.currentTarget || !['Enter', ' '].includes(e.key)) return;
+                                    e.preventDefault();
+                                    if (isOccupied) setShowPlayerMenu({ ...seat, tableNumber: tNum });
+                                    else openSeatScanner(tNum, seat.number);
+                                } : undefined}
                                 onClick={isFullscreen ? () => {
                                     haptic('light');
                                     if (movingPlayer && !isOccupied) {
@@ -2863,10 +2879,11 @@ const headers = { 'Content-Type': 'application/json' };
                                     borderRadius: sp(12, 6),
                                     padding: `${sp(5, 2)} ${sp(10, 4)} ${sp(5, 2)} ${sp(5, 2)}`,
                                     border: `2px solid ${isOccupied
-                                        ? (isPendingVerify ? 'rgba(239, 68, 68, 0.85)' : memberActive ? 'rgba(16, 84, 174,0.7)' : seat.taken?.membership_status ? 'rgba(239,68,68,0.5)' : 'rgba(16, 84, 174,0.5)')
+                                        ? (isPendingVerify ? 'rgba(239, 68, 68, 0.85)' : memberActive ? 'rgba(16, 84, 174,0.7)' : membershipRequired ? 'rgba(239,68,68,0.5)' : 'rgba(16, 84, 174,0.5)')
                                         : 'rgba(62,64,66,0.6)'}`,
                                     backdropFilter: 'blur(6px)',
                                     minWidth: sp(isFullscreen ? 80 : 70, 30) }}>
+                                <span className="tt-seat-number" aria-hidden="true">{seat.number}</span>
                                 {/* Avatar circle */}
                                 <div className="ca-seat__avatar" style={{
                                     position: 'relative',
@@ -2876,13 +2893,13 @@ const headers = { 'Content-Type': 'application/json' };
                                         ? 'var(--sd-cobalt, #1054AE)'
                                         : 'rgba(255,255,255,0.06)',
                                     border: `2px solid ${isOccupied
-                                        ? (isPendingVerify ? '#EF4444' : memberActive ? '#1054AE' : seat.taken?.membership_status ? '#EF4444' : '#1054AE')
+                                        ? (isPendingVerify ? '#EF4444' : memberActive ? '#1054AE' : membershipRequired ? '#EF4444' : '#1054AE')
                                         : 'rgba(62,64,66,0.5)'}`,
                                     overflow: 'visible' }}>
                                     {isOccupied ? (
                                         <SeatPortrait player={seat.taken} seat={seat.number} />
                                     ) : (
-                                        <span style={{ fontSize: sp(isFullscreen ? 18 : 16, 8), fontWeight: 600, color: movingPlayer && isFullscreen ? '#F2F7FF' : '#BDD0E2' }}>{seat.number}</span>
+                                        <span className="tt-open-plus" aria-hidden="true">+</span>
                                     )}
                                     {/* Missed Blinds Sticker - overlays top-right of avatar without clipping */}
                                     {isOccupied && (seat.taken?.missed_blinds || 0) > 0 && (
@@ -2907,11 +2924,11 @@ const headers = { 'Content-Type': 'application/json' };
                                         color: isOccupied ? '#F2F7FF' : (movingPlayer && isFullscreen ? '#F2F7FF' : '#BDD0E2'),
                                         overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                                         maxWidth: nameMaxWidth, position: 'relative' }}>
-                                        {isOccupied ? fullName : (movingPlayer && isFullscreen ? 'Move Here' : 'Open')}
+                                        {isOccupied ? fullName : (movingPlayer && isFullscreen ? 'Move Here' : 'Open Seat')}
 
                                     </div>
                                     {/* Tournament Chip Count */}
-                                    {isOccupied && isTourn && seat.taken?.current_chips != null && (
+                                    {isOccupied && seat.taken?.current_chips != null && (
                                         <div className="ca-seat__meta" style={{
                                             fontSize: sp(isFullscreen ? 12 : 11, 8),
                                             fontWeight: 700,
@@ -3021,16 +3038,16 @@ const headers = { 'Content-Type': 'application/json' };
                                         </div>
                                     )}
                                     {!isOccupied && isFullscreen && (
-                                        <div className="ca-seat__meta" style={{ fontSize: sp(10, 8), color: movingPlayer ? 'rgba(16, 84, 174,0.6)' : 'rgba(255,255,255,0.25)' }}>{movingPlayer ? 'Tap To Confirm' : 'Tap To Seat'}</div>
+                                        <div className="ca-seat__meta tt-open-hint" style={{ fontSize: sp(10, 8) }}>{movingPlayer ? 'Tap To Confirm' : 'Tap To Seat'}</div>
                                     )}
                                     {timerText && (
-                                        <div className="ca-seat__meta" style={{
+                                        <div className="ca-seat__meta tt-cash-time" data-urgent={timerUrgent} style={{
                                             fontSize: sp(isFullscreen ? 13 : 12, 8), fontWeight: 700, color: timerColor,
                                             fontFamily: 'monospace', lineHeight: 1.2 }}>
                                             {timerText}
                                         </div>
                                     )}
-                                    {isOccupied && seat.taken?.time_balance_minutes > 0 && (
+                                    {isOccupied && seat.taken?.has_time_clock === true && seat.taken?.time_balance_minutes > 0 && (
                                         <div className="ca-seat__meta" style={{ fontSize: sp(isFullscreen ? 11 : 10, 8), color: '#F2F7FF', fontWeight: 600 }}>
                                             {Math.floor(seat.taken.time_balance_minutes)}m Balance
                                         </div>
@@ -3124,7 +3141,9 @@ const headers = { 'Content-Type': 'application/json' };
             {fullscreenTable && (
                 <FullscreenTableChrome
                     key={JSON.stringify([venueId, fullscreenTable.id, fullscreenTable.table_number, fullscreenTable.tournament_id])}
-                    roomStyle={tabletRoomStyle(background.current)}
+                    roomStyle={background.current && background.current !== 'black-diamond' ? tabletRoomStyle(background.current) : undefined}
+                    theme={background.theme}
+                    venueName={venueName}
                     fullscreenTable={fullscreenTable}
                     lockedTable={lockedTable}
                     isTournamentTable={isTournamentTable}
@@ -3149,7 +3168,6 @@ const headers = { 'Content-Type': 'application/json' };
                     trayBusy={trayBusy}
                     sendTrayFloorCall={sendTrayFloorCall}
                     sendTrayFoodRequest={sendTrayFoodRequest}
-                    handleTrayDealerBreak={handleTrayDealerBreak}
                     setHhPlayerName={setHhPlayerName}
                     setHhDescription={setHhDescription}
                     setHighHandModal={setHighHandModal}
@@ -3157,12 +3175,8 @@ const headers = { 'Content-Type': 'application/json' };
                     lockedTournamentId={lockedTournamentId}
                     setLockedTournamentId={setLockedTournamentId}
                     setShowTournamentClock={setShowTournamentClock}
-                    shotClockSeconds={shotClockSeconds}
-                    setShotClockSeconds={setShotClockSeconds}
                     shotClockCollapsed={shotClockCollapsed}
                     setShotClockCollapsed={setShotClockCollapsed}
-                    shotClockRef={shotClockRef}
-                    shotClockVoiceFired={shotClockVoiceFired}
                     toast={toast}
                     onPrintMoveSlip={handlePrintMoveSlip}
                     movingPlayer={movingPlayer}
@@ -3250,13 +3264,14 @@ const headers = { 'Content-Type': 'application/json' };
                     runnerActionId={runnerActionId}
                     removePlayer={removePlayer}
                     callSessionAction={callSessionAction}
+                    onUpdateCashChipCount={updateCashChipCount}
                     fetchAll={fetchAll}
                     setToast={setToast}
                     lastBustedEntry={lastBustedEntry}
                     chipCountInput={chipCountInput}
                     setChipCountInput={setChipCountInput}
                     setAddTimeMinutes={setAddTimeMinutes}
-                    setAddTimeModal={setAddTimeModal}
+                    setAddTimeModal={openAddTimeModal}
                     tournamentNotice={tournamentNotice}
                     setTournamentNotice={setTournamentNotice}
                     restoreConfirm={restoreConfirm}
@@ -3426,7 +3441,7 @@ const headers = { 'Content-Type': 'application/json' };
                             {canUnpair && !lockedTable && (
                                 <SatinButton variant={showBackgrounds ? 'primary' : 'secondary'} size="lg"
                                     aria-expanded={showBackgrounds} onClick={() => setShowBackgrounds(!showBackgrounds)}>
-                                    Table Backgrounds
+                                    Table Designs
                                 </SatinButton>
                             )}
                         </nav>
@@ -3732,7 +3747,7 @@ const headers = { 'Content-Type': 'application/json' };
             </div>
 
             {sharedOverlays}
-            <FloorQuickJumpBar tables={tables} />
+            {!lockedTable && <FloorQuickJumpBar tables={tables} />}
     </CommanderLayout>
     );
 }

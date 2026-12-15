@@ -17,6 +17,7 @@ const RoomBoardTickerStrip = dynamic(
 import { useRouter } from 'next/router';
 import { Trophy, Clock, Users, Loader2, QrCode, Pause, AlertTriangle } from 'lucide-react';
 import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
+import CobaltDisplayPreviewTools from '../../../src/components/commander/displays/CobaltDisplayPreviewTools';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
 import useClubBranding from '../../../src/lib/commander/useClubBranding';
@@ -498,7 +499,11 @@ function CombinedPanels() {
         {/* Branded Header */}
         <div className="cmd-device-band bg-[#0C55C0] px-5 py-2.5 flex items-center justify-between flex-shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            {isPreview && <DisplayPreviewBackButton />}
+            {isPreview && (
+              <CobaltDisplayPreviewTools title="Combined Display" manageHref="/commander/displays#display-combined" manageLabel="Configure Layout">
+                <DisplayPreviewBackButton />
+              </CobaltDisplayPreviewTools>
+            )}
             {clubLogoUrl && (
               <img src={clubLogoUrl} alt={clubName || 'Club Logo'} className="w-7 h-7 rounded-md object-cover bg-white/10" />
             )}
