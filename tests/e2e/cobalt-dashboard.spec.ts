@@ -2143,14 +2143,28 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 1000
     await page.screenshot({ path: info.outputPath('staged-payment.png') });
     await page.getByRole('button', { name: 'Close Payment Modal' }).click();
     await page.getByRole('button', { name: /^Completed \(1\)/ }).click();
-    // Freeze the application's deferred print callback so the auto-print
-    // receipt iframe can be inspected without invoking an operating-system printer.
+    // The browser print pipeline can finish its image decode before a
+    // frozen clock advances (decode promises are not timers). Stub only the
+    // new receipt iframe's OS print boundary before its document is written.
+    // Keep the real receipt HTML, rendering, and all caller logic in place.
+    await page.evaluate(() => {
+      const append = Node.prototype.appendChild;
+      Node.prototype.appendChild = function <T extends Node>(child: T): T {
+        const result = append.call(this, child) as T;
+        if (child instanceof HTMLIFrameElement && child.dataset.commanderPrintFrame === '1' && child.contentWindow) {
+          child.contentWindow.print = () => { child.dataset.testPrintDispatched = 'true'; };
+        }
+        return result;
+      };
+    });
     await page.clock.install({ time: new Date('2026-12-09T18:00:00Z') });
     await page.clock.pauseAt(new Date('2026-12-09T18:01:00Z'));
     await page.getByRole('button', { name: 'Print Receipt' }).click();
     const receiptFrame = page.frameLocator('iframe[data-commander-print-frame="1"]');
     await expect(receiptFrame.locator('body')).toContainText('Sample Member');
     await expect(receiptFrame.locator('body')).toContainText('$12.00');
+    await page.clock.runFor(3000);
+    await expect(page.locator('iframe[data-commander-print-frame="1"]')).toHaveAttribute('data-test-print-dispatched', 'true');
     await page.evaluate(() => {
       const iframe = document.querySelector('iframe[data-commander-print-frame="1"]');
       if (iframe instanceof HTMLIFrameElement) {
