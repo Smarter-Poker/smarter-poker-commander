@@ -1,9 +1,10 @@
+import { fitsTvConfig } from '../../../src/lib/commander/tvConfigBudget';
 /**
  * On-Demand TV Live Proof API
  * POST /api/commander/displays/proof
  *   - action: 'request' (staff with DISPLAY_ROLES): records proof_requested_at on device
  *   - default (paired TV via x-device-credential OR staff session): persists bounded
- *     structured live proof snapshot under `config.last_proof` (<4 KB total config)
+ *     structured live proof snapshot under `config.last_proof` (separate summary and photo limits)
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
@@ -134,7 +135,7 @@ export default async function handler(req, res) {
 
     const { data: existing, error: loadErr } = await supabase
       .from('commander_table_displays')
-      .select('id, venue_id, device_id, device_name, config')
+      .select('id, venue_id, device_id, device_name, config, updated_at')
       .eq('device_id', deviceId)
       .maybeSingle();
 
@@ -159,15 +160,17 @@ export default async function handler(req, res) {
 
     if (action === 'request') {
       const nextCfg = { ...baseCfg, proof_requested_at: nowIso };
-      const maxConfigBytes = baseCfg?.last_proof?.thumbnail_data_url ? 40000 : 4000;
-      if (JSON.stringify(nextCfg).length > maxConfigBytes) {
+      if (!fitsTvConfig(nextCfg)) {
         return res.status(400).json({ success: false, error: 'Display Config Size Limit Exceeded' });
       }
-      const { error: reqErr } = await supabase
+      let write = supabase
         .from('commander_table_displays')
         .update({ config: nextCfg })
         .eq('device_id', deviceId)
         .eq('venue_id', existing.venue_id);
+      if (existing.updated_at) write = write.eq('updated_at', existing.updated_at);
+      const { data: saved, error: reqErr } = await write.select('id').maybeSingle();
+      if (!reqErr && !saved) return res.status(409).json({ success: false, error: 'TV Changed During Capture' });
 
       if (reqErr) {
         console.warn('[displays/proof] request update error:', reqErr.message || reqErr);
@@ -191,23 +194,24 @@ export default async function handler(req, res) {
 
     const proof = { ...cleaned.proof, visible_items: [...cleaned.proof.visible_items] };
     const nextCfg = { ...baseCfg, last_proof: proof };
-    const maxConfigBytes = proof.thumbnail_data_url ? 40000 : 4000;
-    while (JSON.stringify(nextCfg).length > maxConfigBytes && proof.visible_items.length > 0) {
+    while (!fitsTvConfig(nextCfg) && proof.visible_items.length > 0) {
       proof.visible_items.pop();
     }
-    if (JSON.stringify(nextCfg).length > maxConfigBytes && proof.thumbnail_data_url) {
+    if (!fitsTvConfig(nextCfg) && proof.thumbnail_data_url) {
       delete proof.thumbnail_data_url;
     }
-    const finalLimit = proof.thumbnail_data_url ? 40000 : 4000;
-    if (JSON.stringify(nextCfg).length > finalLimit) {
+    if (!fitsTvConfig(nextCfg)) {
       return res.status(400).json({ success: false, error: 'Display Config Size Limit Exceeded' });
     }
 
-    const { error: saveErr } = await supabase
+    let write = supabase
       .from('commander_table_displays')
       .update({ config: nextCfg })
       .eq('device_id', deviceId)
       .eq('venue_id', existing.venue_id);
+    if (existing.updated_at) write = write.eq('updated_at', existing.updated_at);
+    const { data: saved, error: saveErr } = await write.select('id').maybeSingle();
+    if (!saveErr && !saved) return res.status(409).json({ success: false, error: 'TV Changed During Capture' });
 
     if (saveErr) {
       console.warn('[displays/proof] save error:', saveErr.message || saveErr);

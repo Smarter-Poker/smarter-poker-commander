@@ -162,6 +162,7 @@ test.describe('Fire TV Pro Wall System', () => {
     await expect(page.locator('header.approved-global-header')).toHaveCount(0);
     const codeText = await page.locator('[data-tv-pair-code]').getAttribute('data-tv-pair-code');
     expect(codeText).toMatch(/^[2-9A-HJ-NP-Z]{6}$/);
+    await expect(page.getByRole('button', { name: 'New Code' })).toBeInViewport({ ratio: 1 });
 
     // Once staff claims on poll 2, TV stores credential and navigates automatically to live-clock!
     await page.waitForURL(/\/commander\/displays\/live-clock/, { timeout: 15_000 });
@@ -169,6 +170,61 @@ test.describe('Fire TV Pro Wall System', () => {
     await expect(page.locator('[data-tv-bottom-bar="1"]')).toBeVisible();
     await expect(page.locator('[data-tv-powered-by="1"]')).toHaveText('Powered By Smarter Poker');
 
+    await context.close();
+  });
+
+  test('Silk identifies an unpaired direct board, while staff previews stay clear', async ({ browser, baseURL }) => {
+    const context = await browser.newContext({
+      viewport: { width: 960, height: 540 }, userAgent: FIRE_TV_UA, serviceWorkers: 'block',
+    });
+    await isolateExternalNetwork(context, baseURL);
+    const page = await context.newPage();
+    await installWaitlistMocks(page);
+    const board = `${baseURL}/commander/displays/waitlist?venue_id=${VENUE_ID}`;
+    await page.goto(board);
+    const hint = page.locator('[data-tv-pairing-hint]');
+    await expect(hint).toBeVisible();
+    await expect(hint).toContainText('Unpaired TV');
+    await expect(hint).toHaveAttribute('href', '/commander/tv');
+    await page.goto(board + '&preview=1');
+    await expect(page.getByRole('button', { name: 'Back', exact: true }).first()).toBeVisible();
+    await expect(hint).toHaveCount(0);
+    await context.close();
+  });
+
+  test('startup outage retains the paired receiver and retry opens only its saved board', async ({ browser, baseURL }) => {
+    const context = await browser.newContext({
+      viewport: { width: 960, height: 540 }, userAgent: FIRE_TV_UA, serviceWorkers: 'block',
+    });
+    await isolateExternalNetwork(context, baseURL);
+    const page = await context.newPage();
+    await installWaitlistMocks(page);
+    await page.addInitScript(venueId => {
+      const device = { token: 'local-test', device_id: 'tv-retry', venue_id: venueId, source: 'tv_short' };
+      if (!localStorage.getItem('commander_tv_credential_v1')) {
+        localStorage.setItem('commander_tv_credential_v1', JSON.stringify({ active: device.device_id, byId: { [device.device_id]: device } }));
+      }
+    }, VENUE_ID);
+    let offline = true;
+    let registrations = 0;
+    await page.route('**/api/commander/displays/pair**', route => {
+      registrations++;
+      return route.fulfill({ json: { success: true, data: { paired: false } } });
+    });
+    await page.route('**/api/commander/displays/tv-retry/config**', route => {
+      if (offline) return route.fulfill({ status: 503, json: { success: false } });
+      expect(route.request().headers()['x-device-credential']).toEqual('local-test');
+      return route.fulfill({ json: { success: true, data: { display: {
+        device_id: 'tv-retry', venue_id: VENUE_ID, display_mode: 'waitlist', config: {},
+      } } } });
+    });
+    await page.goto(`${baseURL}/tv`);
+    await expect(page.getByRole('button', { name: 'Retry Connection' })).toBeVisible();
+    await expect(page.locator('[data-tv-pair-code]')).toHaveCount(0);
+    offline = false;
+    await page.getByRole('button', { name: 'Retry Connection' }).click();
+    await expect(page).toHaveURL(/displays\/waitlist.*device_id=tv-retry/);
+    expect(registrations).toBe(0);
     await context.close();
   });
 

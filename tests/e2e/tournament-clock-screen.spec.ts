@@ -17,7 +17,7 @@ async function screens(context: BrowserContext, baseURL?: string, publicScreen =
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) throw new Error('Synthetic screen fixtures require a local server.');
   const device = { device_id: 'rail-tv', device_type: 'tv', device_name: 'Rail TV', venue_id: 990001, display_mode: 'clock', clock_tournament_id: a, reported_screen: 'clock', reported_tournament_id: b as string | null, reported_at: new Date().toISOString(), is_online: true, last_heartbeat: new Date().toISOString() };
   const observedEvents: string[] = [];
-  const state = { offline: false, feedUnavailable: false, floorUnavailable: false, status: 'running', seconds: 105, level: 0, breakEnd: null as string | null, presetId: 'navy', presetColor: '#86DAFF', presetTheme: {} as Record<string, string>, presetDisplay: {} as Record<string, any>, cycle: false, floor: { dealer_rotation_tables: [] as number[], table_breaks: [] as number[] } };
+  const state = { eventStatus: 'running', liveEvent: null as typeof events[number] | null, offline: false, feedUnavailable: false, floorUnavailable: false, status: 'running', seconds: 105, level: 0, breakEnd: null as string | null, presetId: 'navy', presetColor: '#86DAFF', presetTheme: {} as Record<string, string>, presetDisplay: {} as Record<string, any>, cycle: false, floor: { dealer_rotation_tables: [] as number[], table_breaks: [] as number[] } };
   const writes: string[] = [];
   await context.routeWebSocket('**/*', socket => socket.close());
   await context.addInitScript(({ origin, publicScreen }) => {
@@ -57,7 +57,7 @@ async function screens(context: BrowserContext, baseURL?: string, publicScreen =
       if (path === '/settings') data = { venue_profile: { id: 990001, name: 'Screen Test Room' } };
       if (path === '/displays/live-clock') {
         expect(url.searchParams.get('venue_id')).toBe('990001');
-        data = { venue_id:990001, venue_name:'Screen Test Room', venue_logo_url:'/fixture-venue-logo.svg' };
+        data = { venue_id:990001, venue_name:'Screen Test Room', venue_logo_url:'/fixture-venue-logo.svg', active_tournament: state.liveEvent };
       }
       if (path === '/displays/room-board' && url.searchParams.get('section') === 'floor') {
         if (publicScreen) return route.fulfill({status:401,headers,json:{success:false}});
@@ -81,7 +81,7 @@ async function screens(context: BrowserContext, baseURL?: string, publicScreen =
           preset:{id:'navy',theme:{text:'#86DAFF'},display_options:{}}};
       }
       if (event) data = path.endsWith('/floor-view') ? {
-        server_now_ms: Date.now(), tournament: { ...event, settings: { clock_preset_id: state.presetId } },
+        server_now_ms: Date.now(), tournament: { ...event, status: event.id === a ? state.eventStatus : event.status, settings: { clock_preset_id: state.presetId } },
         ...(url.searchParams.get('include')?.split(',').includes('preset') ? { preset: currentPreset } : {}),
         clock: { current_level: state.level, current_blinds: blinds[state.level], next_blinds: blinds[state.level+1], clock_state: { status: state.status, remaining_seconds: state.seconds } },
         alerts: { on_break: Boolean(state.breakEnd), break_ends_at: state.breakEnd }, stats: {},
@@ -1470,4 +1470,57 @@ test('Clock Elements places the board on a snap grid by keyboard, styles tiles, 
   await clock.clock.runFor(600);
   await expect(clock.locator('[data-clock-layout="grid"]')).toHaveCount(0);
   await expect(clock.locator('[data-clock-board="premium"]')).toBeVisible();
+});
+
+test('completed clock stops and hands off only in auto-follow mode with wall preferences intact', async ({ page, context, baseURL }) => {
+  const { state, writes } = await screens(context, baseURL);
+  state.eventStatus = 'completed';
+  state.seconds = 0;
+  await page.clock.install();
+  const pinned = '/commander/tournaments/' + a + '/clock-display?venue_id=990001&muted=1&orientation=landscape';
+  await page.goto(pinned);
+  await expect(page.locator('[data-clock-result="completed"]')).toBeVisible();
+  await expect(page.getByRole('img', { name: 'Tournament Results QR Code' })).toBeVisible();
+  await page.clock.fastForward(16000);
+  await expect(page).toHaveURL(new RegExp(a + '/clock-display'));
+  await page.goto(pinned + '&auto_follow=1&fallback=waitlist');
+  await expect(page.getByRole('status').filter({ hasText: 'Checking For The Next Tournament' })).toBeVisible();
+  state.liveEvent = events[1];
+  state.seconds = 105;
+  await page.clock.fastForward(16000);
+  await expect(page).toHaveURL(new RegExp(b + '/clock-display'));
+  await expect(page.getByText('Night Flight', {exact:true}).first()).toBeVisible();
+  expect(Object.fromEntries(new URL(page.url()).searchParams)).toMatchObject({
+    venue_id: '990001', auto_follow: '1', muted: '1', orientation: 'landscape', fallback: 'waitlist',
+  });
+  expect(writes.filter(path => path.endsWith('/clock'))).toEqual([]);
+});
+
+test('cancelled event suppresses the results QR and the clock controls', async ({ page, context, baseURL }) => {
+  const { state, writes } = await screens(context, baseURL);
+  state.eventStatus = 'cancelled';
+  await page.goto('/commander/tournaments/' + a + '/clock-display?venue_id=990001');
+  await expect(page.locator('[data-clock-result="cancelled"]')).toBeVisible();
+  await expect(page.getByRole('img', { name: 'Tournament Results QR Code' })).toHaveCount(0);
+  await expect(page.locator('[data-clock-staff-controls]')).toHaveCount(0);
+  await page.keyboard.press('Space');
+  expect(writes.filter(path => path.endsWith('/clock'))).toEqual([]);
+});
+
+test('live clock keeps following while idle and an empty queue never covers a called seat', async ({ page, context, baseURL }) => {
+  await screens(context, baseURL);
+  const table = { id: 'fixture-table', table_number: 1, status: 'in_use', game_type: 'NLH', stakes: '1/3' };
+  const calls: unknown[] = [];
+  await page.route('**/api/commander/tables?*', route => route.fulfill({ json: { success: true, data: { tables: [table] } } }));
+  await page.route('**/api/commander/waitlist?*', route => route.fulfill({ json: { success: true, data: { waitlist: calls } } }));
+  await page.goto('/commander/displays/live-clock?venue_id=990001&fallback=waitlist');
+  await expect(page.locator('[data-tv-smart-fallback="waitlist"] iframe')).toBeVisible();
+  await expect(page).toHaveURL(/displays\/live-clock/);
+  const board = '/commander/displays/waitlist?venue_id=990001&fallback=promotions';
+  await page.goto(board);
+  await expect(page.locator('[data-tv-smart-fallback="promotions"] iframe')).toBeVisible();
+  calls.push({ id: 'call', status: 'called', player_name: 'Fixture Player', game_type: 'NLH', stakes: '1/3', called_table_number: 1, last_called_at: new Date().toISOString() });
+  await page.reload();
+  await expect(page.getByText('Now Calling', {exact:true})).toBeVisible();
+  await expect(page.locator('[data-tv-smart-fallback]')).toHaveCount(0);
 });

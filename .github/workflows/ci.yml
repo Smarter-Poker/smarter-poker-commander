@@ -305,6 +305,7 @@ jobs:
         run: |
           node scripts/ci/test-room-opening-invariants.mjs
           node scripts/ci/test-waitlist-deadlines.mjs
+          node scripts/ci/test-tv-assignment.mjs
           bash scripts/ci/test-floor-operations.sh
           bash scripts/ci/test-floor-call-alerts.sh
           bash scripts/ci/test-floor-sandbox.sh

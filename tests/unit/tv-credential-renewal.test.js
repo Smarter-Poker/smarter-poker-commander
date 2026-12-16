@@ -221,3 +221,41 @@ it.each(['canonical-only', 'foreign-device', 'foreign-venue', 'different-token',
   expect(getTvCredential('tv-lobby').source).toBe(variation === 'explicit-short' ? 'tv_short' : 'tv_pair');
   expect(localStorage.getItem('commander_tv_credential_v1')).toBe(before);
 });
+
+it('keeps a loading clock connected, withholds screen proof and checks in before offline expiry in low bandwidth mode', async () => {
+  pair('active');
+  const beats = [];
+  const intervals = vi.spyOn(globalThis, 'setInterval');
+  vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+    if (String(url).endsWith('/heartbeat')) beats.push(JSON.parse(init.body));
+    return Response.json({ success: true, data: { display: {
+      device_id: 'tv-lobby', venue_id: '12', display_mode: 'clock', config: { low_bandwidth_mode: true },
+    } } });
+  }));
+  try {
+    const { rerender, result } = renderHook(({ screenReady }) => useDisplayHeartbeat({
+      venueId: '12', currentScreen: 'clock', tournamentId: 'test-event', screenReady,
+    }), { initialProps: { screenReady: false } });
+    await waitFor(() => expect(result.current.deviceConfig?.config?.low_bandwidth_mode).toBe(true));
+    expect(intervals.mock.calls.map(([, delay]) => delay)).toContain(90000);
+    expect(beats[0]?.screen_ready).toBe(false);
+    expect(beats[0]).not.toHaveProperty('screen');
+    expect(beats[0]).not.toHaveProperty('tournament_id');
+    rerender({ screenReady: true });
+    await waitFor(() => expect(beats.at(-1)).toMatchObject({ screen: 'clock', tournament_id: 'test-event' }));
+  } finally {
+    intervals.mockRestore();
+  }
+});
+
+it.each([503, 200])('keeps the saved pairing after an unavailable or mismatched boot response (%s)', async status => {
+  pair('active');
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: { display: {
+    venue_id: '34', device_id: 'tv-elsewhere', display_mode: 'waitlist',
+  } } }, { status })));
+  const screen = render(React.createElement(TvPairingPage));
+  expect(await screen.findByText('Retry Connection')).toBeTruthy();
+  expect(screen.container.querySelector('[data-tv-pair-code]')).toBeNull();
+  expect(getTvCredential('tv-lobby')?.token).toBe('active');
+  expect(router.replace).not.toHaveBeenCalled();
+});

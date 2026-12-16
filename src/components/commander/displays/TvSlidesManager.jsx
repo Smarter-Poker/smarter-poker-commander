@@ -6,23 +6,25 @@
  * (validated image URL or <= 300KB data URL) that rotate on Promotions and
  * Combined Wall TVs.
  */
-import { useState, useEffect, useCallback } from 'react';
-import { Image as ImageIcon, Plus, Trash2, Edit3, Loader2, CheckCircle2, Calendar, Upload, Download } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowUp, ArrowDown, Image as ImageIcon, Plus, Trash2, Edit3, Loader2, CheckCircle2, Calendar, Upload, Download } from 'lucide-react';
 import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
-import { commanderFetch, commanderFetchJSON } from '../../../lib/commander/commanderFetch';
-import { apiData, asArray } from '../../../lib/commander/apiShape';
+import { useTvSlideLibrary } from './useTvSlideLibrary';
 import {
   SLIDE_CATEGORIES,
   MAX_DISPLAY_SLIDES,
   MAX_SLIDE_DATA_URL_BYTES,
   DEFAULT_SLIDE_DURATION_SEC,
   validateSlideImageUrl,
+  safeSlideVideoUrl,
+  sanitizeDisplaySlide,
   slideCategoryLabel,
   isSlideInDateRange,
   buildSlideProofOfPlayCsv,
 } from '../../../lib/commander/tvSlides';
-import { broadcastChange } from '../../../lib/commander/useCommanderSync';
-import { broadcastTvSignal } from '../../../lib/commander/tvRealtime';
+
+
+import TvSlideRotation from './TvSlideRotation';
 
 const BLANK_DRAFT = {
   id: '',
@@ -30,6 +32,8 @@ const BLANK_DRAFT = {
   subtitle: '',
   category: 'flyer',
   image_url: '',
+  video_url: '',
+  transition: 'slide',
   start_date: '',
   end_date: '',
   duration_seconds: DEFAULT_SLIDE_DURATION_SEC,
@@ -37,90 +41,21 @@ const BLANK_DRAFT = {
 };
 
 export default function TvSlidesManager({ venueId, onToast }) {
-  const [slides, setSlides] = useState([]);
-  const [impressionsBySlide, setImpressionsBySlide] = useState({});
-  const [last7dBySlide, setLast7dBySlide] = useState({});
-  const [impressionsByZone, setImpressionsByZone] = useState({});
-  const [totalImpressions, setTotalImpressions] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const [reading, setReading] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [showEditor, setShowEditor] = useState(false);
   const [editingIndex, setEditingIndex] = useState(-1);
   const [draft, setDraft] = useState(BLANK_DRAFT);
-  const [formError, setFormError] = useState('');
-
-  const loadSlides = useCallback(async (signal) => {
-    if (!venueId) {
-      setLoading(false);
-      return;
-    }
-    try {
-      const json = await commanderFetchJSON(
-        `/api/commander/displays/slides?venue_id=${encodeURIComponent(venueId)}`,
-        signal ? { signal } : {}
-      );
-      if (json?.success) {
-        const d = apiData(json);
-        setSlides(asArray(d.slides));
-        setImpressionsBySlide(d.impressions_by_slide && typeof d.impressions_by_slide === 'object' ? d.impressions_by_slide : {});
-        setLast7dBySlide(d.last_7d_by_slide && typeof d.last_7d_by_slide === 'object' ? d.last_7d_by_slide : {});
-        setImpressionsByZone(d.impressions_by_zone && typeof d.impressions_by_zone === 'object' ? d.impressions_by_zone : {});
-        setTotalImpressions(Number(d.total_impressions) || 0);
-      }
-    } catch (err) {
-      if (err?.name !== 'AbortError') {
-        console.warn('[TvSlidesManager] load error:', err?.message || err);
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [venueId]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    loadSlides(controller.signal);
-    return () => controller.abort();
-  }, [loadSlides]);
-
-  const persistSlides = async (nextSlides, successMessage) => {
-    if (!venueId || saving) return false;
-    setSaving(true);
-    setFormError('');
-    try {
-      const res = await commanderFetch('/api/commander/displays/slides', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ venue_id: venueId, slides: nextSlides }),
-      });
-      const json = await res.json().catch(() => null);
-      if (!res.ok || !json?.success) {
-        const msg = typeof json?.error === 'string'
-          ? json.error
-          : (json?.error?.message || 'Failed To Save TV Slides');
-        setFormError(msg);
-        onToast?.({ type: 'error', text: msg });
-        return false;
-      }
-      const d = apiData(json);
-      setSlides(asArray(d.slides));
-      broadcastChange('displays');
-      broadcastTvSignal(venueId, 'config', { slides_updated: true });
-      onToast?.({ type: 'success', text: successMessage });
-      return true;
-    } catch {
-      const msg = 'Network Error Saving TV Slides';
-      setFormError(msg);
-      onToast?.({ type: 'error', text: msg });
-      return false;
-    } finally {
-      setSaving(false);
-    }
-  };
+  const {
+    slides, previous, impressionsBySlide, last7dBySlide, impressionsByZone, totalImpressions,
+    loading, loadFailed, saving, formError, setFormError, loadSlides, persistSlides,
+  } = useTvSlideLibrary(venueId, onToast, showEditor);
 
   const openCreate = () => {
     setEditingIndex(-1);
     setDraft({ ...BLANK_DRAFT, id: `slide-${Date.now().toString(36)}` });
     setFormError('');
+    setPreviewOpen(false);
     setShowEditor(true);
   };
 
@@ -128,19 +63,31 @@ export default function TvSlidesManager({ venueId, onToast }) {
     setEditingIndex(index);
     setDraft({ ...BLANK_DRAFT, ...slide });
     setFormError('');
+    setPreviewOpen(false);
     setShowEditor(true);
   };
 
-  const handleFileUpload = (e) => {
+  const handleFileUpload = (e, video = false) => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    if (!file || reading) return;
+    e.target.value = '';
     if (file.size > MAX_SLIDE_DATA_URL_BYTES) {
-      setFormError('Uploaded Slide Image Must Be 300KB Or Smaller');
+      setFormError('Uploaded Slide Media Must Be 300KB Or Smaller');
       return;
     }
     const reader = new FileReader();
+    setReading(true);
+    reader.onloadend = () => setReading(false);
+    reader.onerror = () => setFormError('Could Not Read Slide Media');
     reader.onload = () => {
       const result = typeof reader.result === 'string' ? reader.result : '';
+      if (video) {
+        const url = safeSlideVideoUrl(result);
+        if (!url) return setFormError('Upload A Valid MP4 Or WebM File');
+        setDraft(prev => ({ ...prev, video_url: url }));
+        setFormError('');
+        return;
+      }
       const check = validateSlideImageUrl(result);
       if (!check.ok) {
         setFormError(check.error);
@@ -154,6 +101,7 @@ export default function TvSlidesManager({ venueId, onToast }) {
 
   const handleSaveSlide = async (e) => {
     e.preventDefault();
+    if (reading) return;
     const title = draft.title.trim();
     if (!title) {
       setFormError('Slide Title Is Required');
@@ -170,6 +118,7 @@ export default function TvSlidesManager({ venueId, onToast }) {
     }
 
     const entry = {
+      ...draft,
       id: draft.id || `slide-${Date.now().toString(36)}`,
       title,
       subtitle: draft.subtitle.trim(),
@@ -191,6 +140,13 @@ export default function TvSlidesManager({ venueId, onToast }) {
       setEditingIndex(-1);
       setDraft(BLANK_DRAFT);
     }
+  };
+
+  const moveSlide = (from, to) => {
+    if (saving || showEditor || from === to || !slides[from] || !slides[to]) return;
+    const next = [...slides];
+    next.splice(to, 0, ...next.splice(from, 1));
+    persistSlides(next, 'Slide Order Saved');
   };
 
   const handleToggleSlide = (index) => {
@@ -221,6 +177,7 @@ export default function TvSlidesManager({ venueId, onToast }) {
     onToast?.({ type: 'success', text: 'Proof-Of-Play CSV Exported' });
   };
 
+  const preview = showEditor && previewOpen ? sanitizeDisplaySlide(draft) : null;
   const activeCount = slides.filter((s) => isSlideInDateRange(s)).length;
 
   return (
@@ -236,7 +193,7 @@ export default function TvSlidesManager({ venueId, onToast }) {
                 TV Ad &amp; Flyer Slides
               </h2>
               <p className="text-xs text-[#9FB3C8]">
-                Rotate Custom Venue Flyers, Food &amp; Drink Specials, And Sponsor Spotlights On Promotions &amp; Combined TVs ({activeCount} Active Now)
+                Rotate Custom Venue Flyers, Food &amp; Drink Specials, And Sponsor Spotlights On Promotions &amp; Combined TVs ({activeCount} In Date Range)
               </p>
             </div>
           </div>
@@ -257,7 +214,7 @@ export default function TvSlidesManager({ venueId, onToast }) {
             <SatinButton
               variant="primary"
               size="sm"
-              disabled={saving || slides.length >= MAX_DISPLAY_SLIDES || !venueId}
+              disabled={showEditor || saving || loading || loadFailed || slides.length >= MAX_DISPLAY_SLIDES || !venueId}
               onClick={openCreate}
               className="min-h-[44px] px-3.5 text-xs font-bold flex items-center gap-1.5"
             >
@@ -266,6 +223,23 @@ export default function TvSlidesManager({ venueId, onToast }) {
             </SatinButton>
           </div>
         </div>
+
+        {previous && !showEditor && !loadFailed && (
+          <SatinButton disabled={saving} onClick={() => persistSlides(previous, 'Slide Library Restored')}>
+            Undo Last Library Change
+          </SatinButton>
+        )}
+        {formError && !showEditor && <p role="alert">{formError}</p>}
+        {loadFailed && (
+          <div role="alert" className="flex flex-wrap gap-2 items-center text-sm">
+            Slide Library Unavailable Or Changed
+            <SatinButton onClick={() => {
+              setShowEditor(false);
+              setFormError('');
+              loadSlides();
+            }}>Reload Library And Discard Edits</SatinButton>
+          </div>
+        )}
 
         {showEditor && (
           <form onSubmit={handleSaveSlide} className="rounded-xl bg-[#040D18] border border-[#2A4560] p-4 space-y-3">
@@ -342,7 +316,7 @@ export default function TvSlidesManager({ venueId, onToast }) {
                 </label>
                 <input
                   id="tv-slide-image"
-                  type="text"
+                  type="text" disabled={reading}
                   value={draft.image_url}
                   onChange={(e) => setDraft((p) => ({ ...p, image_url: e.target.value }))}
                   placeholder="https://example.com/flyer.jpg"
@@ -356,6 +330,7 @@ export default function TvSlidesManager({ venueId, onToast }) {
                   <input
                     type="file"
                     accept="image/png,image/jpeg,image/webp,image/gif"
+                    disabled={reading || saving}
                     onChange={handleFileUpload}
                     className="sr-only"
                   />
@@ -404,11 +379,47 @@ export default function TvSlidesManager({ venueId, onToast }) {
               </div>
             </div>
 
+            <div className="grid sm:grid-cols-2 gap-3 text-sm">
+              <div className="space-y-2">
+                {draft.video_url?.startsWith('data:') ? (
+                  <SatinButton disabled={reading || saving} onClick={() => setDraft(p => ({ ...p, video_url: '' }))}>Remove Uploaded Video</SatinButton>
+                ) : (
+                  <label>
+                    Video URL (Optional)
+                    <input type="url" disabled={reading} maxLength={2000} value={draft.video_url}
+                      onChange={e => setDraft(p => ({ ...p, video_url: e.target.value }))}
+                      placeholder="https://smarter.poker/media/ad.mp4"
+                      className="block w-full px-3 py-2 mt-1 rounded-lg" />
+                    <small>Muted MP4 Or WebM On smarter.poker Or commander.smarter.poker. The Image Is The Fallback.</small>
+                  </label>
+                )}
+                <label className="block">
+                  Upload Video (MP4 Or WebM, 300KB Max)
+                  <input type="file" className="block max-w-full" accept="video/mp4,video/webm"
+                    disabled={reading || saving} onChange={e => handleFileUpload(e, true)} />
+                </label>
+              </div>
+              <label>
+                Transition
+                <select value={draft.transition} className="block w-full px-3 py-2 mt-1 rounded-lg"
+                  onChange={e => setDraft(p => ({ ...p, transition: e.target.value }))}>
+                  <option value="slide">Slide</option>
+                  <option value="fade">Fade</option>
+                  <option value="cut">Cut</option>
+                </select>
+              </label>
+            </div>
+            {draft.title && (
+              <details className="cmd-hub-group" onToggle={e => setPreviewOpen(e.currentTarget.open)}>
+                <summary className="cursor-pointer text-sm font-bold">Preview Slide</summary>
+                {previewOpen && (preview.ok ? <TvSlideRotation slide={preview.slide} compact isPreview /> : <p role="alert">{preview.error}</p>)}
+              </details>
+            )}
             <div className="flex justify-end gap-2 pt-1">
               <SatinButton
                 variant="secondary"
                 size="sm"
-                onClick={() => { setShowEditor(false); setFormError(''); }}
+                disabled={reading || saving} onClick={() => { setShowEditor(false); setFormError(''); }}
                 className="min-h-[44px] px-4 text-xs font-semibold"
               >
                 Cancel
@@ -417,7 +428,7 @@ export default function TvSlidesManager({ venueId, onToast }) {
                 type="submit"
                 variant="primary"
                 size="sm"
-                disabled={saving}
+                disabled={saving || reading || loadFailed}
                 className="min-h-[44px] px-4 text-xs font-bold flex items-center gap-1.5"
               >
                 {saving && <Loader2 className="w-4 h-4 animate-spin" />}
@@ -440,11 +451,20 @@ export default function TvSlidesManager({ venueId, onToast }) {
               return (
                 <div
                   key={slide.id || idx}
+                  draggable={!saving && !showEditor && !loadFailed}
+                  onDragStart={e => e.dataTransfer.setData('application/x-commander-slide', slide.id)}
+                  onDragOver={e => e.preventDefault()}
+                  onDrop={e => {
+                    e.preventDefault();
+                    const id = e.dataTransfer.getData('application/x-commander-slide');
+                    if (id) moveSlide(slides.findIndex(s => s.id === id), idx);
+                  }}
                   className="rounded-xl bg-[#040D18] border border-[#2A4560] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3"
                 >
-                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <div className="flex items-center gap-3 min-w-[min(100%,190px)] flex-1">
                     {slide.image_url ? (
                       <img
+                        draggable={false}
                         src={slide.image_url}
                         alt={slide.title}
                         className="w-12 h-12 rounded-lg object-cover border border-[#445E77] shrink-0"
@@ -463,7 +483,7 @@ export default function TvSlidesManager({ venueId, onToast }) {
                         </span>
                         {liveNow ? (
                           <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#1054AE]/15 text-[#F2F7FF] inline-flex items-center gap-1">
-                            <CheckCircle2 className="w-3 h-3" aria-hidden="true" /> Live On TVs
+                            <CheckCircle2 className="w-3 h-3" aria-hidden="true" /> In Date Range
                           </span>
                         ) : (
                           <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#132A42] text-[#9FB3C8]">
@@ -474,7 +494,7 @@ export default function TvSlidesManager({ venueId, onToast }) {
                       {slide.subtitle && (
                         <p className="text-xs text-[#BDD0E2] truncate mt-0.5">{slide.subtitle}</p>
                       )}
-                      <p className="text-[11px] text-[#9FB3C8] flex items-center gap-2 mt-0.5">
+                      <p className="text-[11px] text-[#9FB3C8] flex flex-wrap items-center gap-2 mt-0.5">
                         <span>{slide.duration_seconds || DEFAULT_SLIDE_DURATION_SEC}s Display</span>
                         <span
                           data-testid={`tv-slide-impressions-${slide.id || idx}`}
@@ -496,10 +516,20 @@ export default function TvSlidesManager({ venueId, onToast }) {
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {slides.length > 1 && <>
+                      <SatinButton disabled={saving || showEditor || loadFailed || idx === 0}
+                        aria-label={`Move Up ${slide.title}`} onClick={() => moveSlide(idx, idx - 1)}>
+                        <ArrowUp size={16} aria-hidden="true" />
+                      </SatinButton>
+                      <SatinButton disabled={saving || showEditor || loadFailed || idx === slides.length - 1}
+                        aria-label={`Move Down ${slide.title}`} onClick={() => moveSlide(idx, idx + 1)}>
+                        <ArrowDown size={16} aria-hidden="true" />
+                      </SatinButton>
+                    </>}
                     <SatinChip
                       selected={slide.active !== false}
-                      disabled={saving}
+                      disabled={saving || showEditor || loadFailed}
                       onClick={() => handleToggleSlide(idx)}
                       aria-label={`Toggle Slide ${slide.title}`}
                       className="min-h-[44px] px-3 text-xs font-semibold"
@@ -509,7 +539,7 @@ export default function TvSlidesManager({ venueId, onToast }) {
                     <SatinButton
                       variant="secondary"
                       size="sm"
-                      disabled={saving}
+                      disabled={saving || showEditor || loadFailed}
                       onClick={() => openEdit(slide, idx)}
                       aria-label={`Edit Slide ${slide.title}`}
                       className="min-h-[44px] min-w-[44px] px-2.5 flex items-center justify-center"
@@ -519,7 +549,7 @@ export default function TvSlidesManager({ venueId, onToast }) {
                     <SatinButton
                       variant="danger"
                       size="sm"
-                      disabled={saving}
+                      disabled={saving || showEditor || loadFailed}
                       onClick={() => handleRemoveSlide(idx)}
                       aria-label={`Remove Slide ${slide.title}`}
                       className="min-h-[44px] min-w-[44px] px-2.5 flex items-center justify-center"

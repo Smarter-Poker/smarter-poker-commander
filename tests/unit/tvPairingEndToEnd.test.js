@@ -248,6 +248,53 @@ describe('TV device credential signing & minting boundaries', () => {
 });
 
 describe('Live TV Discovery + 6-Char Code Pairing Handshake (/api/displays/pair)', () => {
+  it('keeps both heartbeat routes honest during loading and replays lost impression receipts only once', async () => {
+    const deviceId = 'tv-12-other';
+    const headers = { 'x-device-credential': dc.signDeviceCredential({ kind: 'tv', venue_id: 12, device_id: deviceId, version: 0 }) };
+    const body = {
+      device_id: deviceId, venue_id: 12, screen: 'waitlist', screen_ready: true,
+      receiver: { kind: 'silk', model: 'AFTMM', profile: 'a'.repeat(16), session: 'b'.repeat(16) },
+      slide_impressions: { promo: 1 }, impression_batch: 'f'.repeat(32),
+    };
+    const first = await call(heartbeatHandler, { method: 'POST', headers, body });
+    expect(first.statusCode).toBe(200);
+    expect(first.body.impressions_saved).toBe(true);
+    const loading = await call(heartbeatByIdHandler, {
+      method: 'POST', query: { deviceId }, headers,
+      body: { ...body, screen: 'clock', screen_ready: false },
+    });
+    expect(loading.statusCode).toBe(200);
+    const tv = currentDb.tables.commander_table_displays.find(d => d.device_id === deviceId);
+    expect(tv.reported_screen).toBe('waitlist');
+    expect(tv.config.telemetry).toMatchObject({ receiver: { kind: 'silk', model: 'AFTMM' }, screen_ready: false });
+    expect(tv.config.slide_impressions).toEqual({ promo: 1 });
+    const ready = await call(heartbeatHandler, { method: 'POST', headers, body: { ...body, screen: 'clock' } });
+    expect(ready.statusCode).toBe(200);
+    expect(tv.reported_screen).toBe('clock');
+    expect(tv.config.telemetry.screen_ready).toBe(true);
+    expect(tv.config.slide_impressions).toEqual({ promo: 1 });
+  });
+
+  it('keeps room-linked Fire TVs isolated on shared Wi-Fi across both staff pairing paths', async () => {
+    const network = { 'x-forwarded-for': '198.51.100.88' };
+    const headers = { ...(await staffHeader(MANAGER_B)), ...network };
+    const code = 'L7M4P2';
+    const ann = await call(pairHandler, {
+      method: 'POST', headers: network,
+      body: { action: 'announce', source: 'tv_short', preferred_code: code, venue_id: 12, preferred_device_id: 'tv-l7m4p2' },
+    });
+    expect(ann.statusCode).toBe(201);
+    const scan = await call(pairHandler, { method: 'GET', headers, query: { venue_id: '34' } });
+    expect(scan.body.data.discovered.map(d => d.code)).not.toContain(code);
+    for (const action of ['claim', undefined]) {
+      const claim = await call(pairHandler, { method: 'POST', headers,
+        body: { action, venue_id: 34, code, device_name: 'Wrong Room' },
+      });
+      expect(claim.statusCode).toBe(403);
+    }
+    expect(currentDb.tables.commander_table_displays.some(d => d.device_id === 'tv-l7m4p2')).toBe(false);
+  });
+
   it('announces a TV, discovers it on same Wi-Fi or room link without leaking across venues, claims it, and delivers its credential once', async () => {
     // 1. TV #1 opens /commander/displays/pair on same room Wi-Fi (IP 198.51.100.42)
     const ann1 = await call(pairHandler, {
@@ -369,6 +416,18 @@ describe('Live TV Discovery + 6-Char Code Pairing Handshake (/api/displays/pair)
     });
     expect(cfg.statusCode).toBe(200);
     expect(cfg.body.data.display.device_id).toBe(pairedDeviceId);
+    const tvRow = currentDb.tables.commander_table_displays.find(d => d.device_id === pairedDeviceId);
+    tvRow.last_heartbeat = '2025-01-01T00:00:00Z';
+    tvRow.is_online = false;
+    const pa = await call(configHandler, {
+      method: 'GET',
+      query: { deviceId: pairedDeviceId, audio_blocked: '1', drift_ms: '32' },
+      headers: tvHeaders,
+    });
+    expect(pa.statusCode).toBe(200);
+    expect(tvRow.config).toMatchObject({ audio_blocked: true, drift_ms: 32 });
+    expect(tvRow.last_heartbeat).toBe('2025-01-01T00:00:00Z');
+    expect(tvRow.is_online).toBe(false);
 
     const tk = await call(takeoverHandler, {
       method: 'GET',

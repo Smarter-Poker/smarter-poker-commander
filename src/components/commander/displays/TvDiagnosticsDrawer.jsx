@@ -12,6 +12,7 @@
  *    and last feed error
  *  - Provides 1-click Capture Live Proof, Hard Repair Cache, and Replace Stick actions
  */
+import { useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -27,6 +28,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { receiverLabel, receiverReport } from '../../../lib/commander/tvReceiver';
 import { SatinButton, SatinDialog } from '../shared/Satin';
 import {
   PUBLISHED_FIRETV_APK_VERSION,
@@ -39,6 +41,7 @@ import { deviceZoneOf, tvZoneLabel } from '../../../lib/commander/tvZones';
 import { modeLabel } from './TvDeviceControls';
 
 function formatRssiQuality(rssi) {
+  if (rssi == null) return 'Not Reported';
   const n = Number(rssi);
   if (!Number.isFinite(n)) return 'N/A';
   if (n >= -55) return `${n} dBm (Strong)`;
@@ -52,6 +55,26 @@ function formatClockDrift(driftMs) {
   if (!Number.isFinite(n)) return 'Synced';
   if (Math.abs(n) < 1000) return `${n >= 0 ? '+' : ''}${Math.round(n)} ms`;
   return `${n >= 0 ? '+' : ''}${(n / 1000).toFixed(1)} s`;
+}
+
+function DiagnosticReport({ report }) {
+  const [feedback, setFeedback] = useState('');
+  const copyReport = async () => {
+    try {
+      await navigator.clipboard.writeText(report);
+      setFeedback('Report Copied');
+    } catch {
+      setFeedback('Select The Report Below And Copy It Manually');
+    }
+  };
+  return (
+    <>
+      <SatinButton type="button" onClick={copyReport}>Copy Report</SatinButton>
+      <span role="status" className="ml-2 text-xs">{feedback}</span>
+      <textarea readOnly rows={10} className="w-full p-2 text-xs" aria-label="Diagnostic Report"
+        value={report} onFocus={event => event.target.select()} />
+    </>
+  );
 }
 
 export default function TvDiagnosticsDrawer({
@@ -129,6 +152,15 @@ export default function TvDiagnosticsDrawer({
         </div>
 
         <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
+          {!device.is_online && <section className="space-y-2 text-sm">
+            <h3 className="font-bold">Reconnect This TV</h3>
+            <ol className="list-decimal space-y-1 pl-5">
+              <li>Check TV Power, HDMI Input And Fire Stick Wi-Fi.</li>
+              <li>Reopen Commander TV On The Same Stick. Keep Its App Data.</li>
+              <li>If A Code Appears, Pair It Here. Replace An Offline TV Only After Checking Its Name And Location.</li>
+              <li>Refresh Devices And Check The Reported Screen.</li>
+            </ol>
+          </section>}
           {/* Active Hardware / Network Warnings */}
           {(hdmiOff || apkOutdated || health.warnings.length > 0 || degradedReason) && (
             <div className="rounded-xl bg-[#2A0A0A] border border-[#EF4444]/60 p-3 space-y-1.5" role="status">
@@ -218,17 +250,23 @@ export default function TvDiagnosticsDrawer({
                 Hardware &amp; Network
               </p>
               <dl className="grid grid-cols-2 gap-y-1.5 text-xs">
+                <dt className="text-[#9FB3C8]">Receiver</dt>
+                <dd className="text-right">{receiverLabel(tele.receiver)}</dd>
+                <dt className="text-[#9FB3C8]">Model / OS</dt>
+                <dd className="text-right break-words">{[tele.receiver?.model, tele.receiver?.os].filter(Boolean).join(' / ') || 'Not Reported'}</dd>
+                <dt className="text-[#9FB3C8]">Site Quota Left</dt>
+                <dd className="text-right">{Number.isInteger(tele.receiver?.available) ? tele.receiver.available + ' MB' : 'Not Reported'}</dd>
                 <dt className="text-[#9FB3C8]">LAN IP</dt>
                 <dd className="font-mono text-right text-white">{tele.lan_ip || 'Not Reported'}</dd>
                 <dt className="text-[#9FB3C8]">Wi-Fi Signal</dt>
                 <dd className="font-mono text-right text-white">{formatRssiQuality(tele.wifi_rssi)}</dd>
                 <dt className="text-[#9FB3C8]">HDMI Output</dt>
                 <dd className={`font-semibold text-right ${hdmiOff ? 'text-[#EF4444]' : 'text-white'}`}>
-                  {tele.hdmi_connected === false ? 'Disconnected / Off' : (tele.hdmi_connected === true ? 'Connected' : 'Browser Mode')}
+                  {tele.hdmi_connected === false ? 'Disconnected / Off' : (tele.hdmi_connected === true ? 'Connected' : 'Not Reported')}
                 </dd>
                 <dt className="text-[#9FB3C8]">Kiosk APK</dt>
                 <dd className="font-mono text-right text-white">
-                  {nativeVer ? `v${nativeVer}` : 'Browser / Silk'}
+                  {nativeVer ? `v${nativeVer}` : 'Not Reported'}
                 </dd>
                 <dt className="text-[#9FB3C8]">Viewport</dt>
                 <dd className="font-mono text-right text-white">
@@ -249,7 +287,7 @@ export default function TvDiagnosticsDrawer({
               <dl className="grid grid-cols-2 gap-y-1.5 text-xs">
                 <dt className="text-[#9FB3C8]">7-Day Uptime</dt>
                 <dd className="font-mono text-right text-white">{uptimePct !== null ? `${uptimePct}%` : 'Collecting'}</dd>
-                <dt className="text-[#9FB3C8]">Wi-Fi Drops (7d)</dt>
+                <dt className="text-[#9FB3C8]">Connection Gaps (7d)</dt>
                 <dd className="font-mono text-right text-white">{disconnects !== null ? disconnects : 0}</dd>
                 <dt className="text-[#9FB3C8]">Frame Rate / Heap</dt>
                 <dd className="font-mono text-right text-white">
@@ -267,11 +305,25 @@ export default function TvDiagnosticsDrawer({
             </div>
           </div>
 
+          {Array.isArray(tele.gaps) && tele.gaps.length > 0 && (
+            <details className="cmd-hub-group text-sm">
+              <summary className="cursor-pointer">Recent Connection Gaps</summary>
+              {tele.gaps.map(([start, end]) => (
+                <p key={end}>{formatSeen?.(start) || start} To {formatSeen?.(end) || end}</p>
+              ))}
+            </details>
+          )}
+          <details className="cmd-hub-group text-sm">
+            <summary className="cursor-pointer">Diagnostic Report</summary>
+            <p className="text-xs my-2">Profile IDs Reset When App Data Is Cleared. Site Quota Is Browser Storage. HDMI And Startup Support Vary By Device.</p>
+            <DiagnosticReport key={device.device_id} report={receiverReport(device, health)} />
+          </details>
+
           {/* Active Screen & Error Summary */}
           <div className="rounded-xl bg-[#040D18] border border-[#445E77]/70 p-3 text-xs flex flex-wrap items-center justify-between gap-2">
             <span className="text-[#BDD0E2] flex items-center gap-1.5">
               <Monitor className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
-              Active Route: <strong className="text-white">{modeLabel(device.reported_screen || device.display_mode || 'rotation')}</strong>
+              Last Known Route: <strong className="text-white">{modeLabel(device.reported_screen || device.display_mode || 'rotation')}</strong>
             </span>
             {tele.last_error_code ? (
               <span className="text-[#EF4444] font-semibold flex items-center gap-1">

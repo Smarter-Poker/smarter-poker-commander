@@ -19,6 +19,14 @@ export const MAX_WALL_ZONE_LENGTH = 48;
 export const MAX_STAGGER_INDEX = 49;
 
 export const WALL_ZONE_PRESETS = Object.freeze({
+  special_event: Object.freeze({
+    id: 'special_event', label: 'Special Event', description: 'Event Messages And Sponsors',
+    display_mode: 'rotation', rotation_screens: Object.freeze(['announcements', 'promotions']), rotation_interval: 20,
+  }),
+  closed: Object.freeze({
+    id: 'closed', label: 'After Hours', description: 'Show Room Announcements Only',
+    display_mode: 'announcements', rotation_screens: Object.freeze(['announcements']), rotation_interval: 30,
+  }),
   cash_night: Object.freeze({
     id: 'cash_night',
     label: 'Cash Night',

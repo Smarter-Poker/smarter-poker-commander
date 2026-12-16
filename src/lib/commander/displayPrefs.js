@@ -396,6 +396,18 @@ export function classifyTvHealth(device, nowMs = Date.now()) {
     degraded = true;
     warnings.push('Wake Lock Off');
   }
+  if (tele.receiver?.conflict && nowMs - Date.parse(tele.receiver.conflict) < 120000) {
+    degraded = true;
+    warnings.push('Possible Duplicate TV Sessions');
+  }
+  if (tele.screen_ready === false) {
+    degraded = true;
+    warnings.push('Waiting For Screen Report');
+  }
+  if (tele.health_status === 'degraded') {
+    degraded = true;
+    warnings.push('Receiver Performance Degraded');
+  }
   if (tele.hdmi_connected === false) {
     degraded = true;
     warnings.push('HDMI Disconnected / TV Off');

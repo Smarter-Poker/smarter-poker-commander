@@ -204,3 +204,5 @@
 .bottom[data-clock-large-text] { min-height: 6.4cqw; }
 .bottom[data-clock-large-text] .leader { font-size: 2.5cqw; }
 .bottom[data-clock-large-text] .leaders h2 { font-size: 2.4cqw; }
+
+.resultLink svg { display: block; width: 26vmin; height: auto; }

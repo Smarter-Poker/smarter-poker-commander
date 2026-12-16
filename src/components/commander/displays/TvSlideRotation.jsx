@@ -9,7 +9,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { Award, Sparkles, UtensilsCrossed, Megaphone, Calendar } from 'lucide-react';
 import {
-  filterEligibleSponsorSlides,
+  filterEligibleSponsorSlides, nextSlideBoundary, safeSlideVideoUrl,
   slideCategoryLabel,
 } from '../../../lib/commander/tvSlides';
 import { weightedSponsorOrder } from '../../../lib/commander/sponsorSchedule';
@@ -21,6 +21,7 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getStaffSession } from '../../../lib/commander/clientAuth';
 import { DEVICE_CREDENTIAL_HEADER, tvCredentialHeaders } from '../../../lib/commander/deviceCredentialClient';
 import { precacheTvMediaAssets } from '../../../lib/commander/tvOfflineCache';
+import motion from './TvSlideRotation.module.css';
 import WaitlistQr from './WaitlistQr';
 
 const CATEGORY_ICONS = {
@@ -54,15 +55,16 @@ function recordImpressionKey(key, nowMs) {
  * override from deviceConfig.config.custom_slides and break/idle filtering.
  */
 export function useVenueDisplaySlides(venueId, deviceConfig = null, scheduleContext = {}) {
-  const [venueSlides, setVenueSlides] = useState([]);
+  const [library, setLibrary] = useState(null);
+  const venueSlides = library?.venueId === venueId ? library?.slides : null;
 
   useEffect(() => {
     if (!venueId) {
-      setVenueSlides([]);
+      setLibrary(null);
       return undefined;
     }
     const unsubscribe = subscribeTvTakeoverStore(venueId, (snap) => {
-      setVenueSlides(asArray(snap.displaySlides));
+      setLibrary({ venueId, slides: asArray(snap.displaySlides) });
     });
     return () => unsubscribe();
   }, [venueId]);
@@ -75,11 +77,18 @@ export function useVenueDisplaySlides(venueId, deviceConfig = null, scheduleCont
   const isTournamentBreak = Boolean(scheduleContext?.isTournamentBreak);
   const isIdle = Boolean(scheduleContext?.isIdle);
 
+  const source = deviceSlides.length > 0 ? deviceSlides : venueSlides;
+  const [boundary, setBoundary] = useState(0);
+  useEffect(() => {
+    const next = nextSlideBoundary(source);
+    if (!Number.isFinite(next)) return undefined;
+    const timer = setTimeout(() => setBoundary(t => t + 1), Math.max(1, Math.min(2147483647, next - Date.now())));
+    return () => clearTimeout(timer);
+  }, [source, boundary]);
   const eligibleSlides = useMemo(() => {
-    const source = deviceSlides.length > 0 ? deviceSlides : venueSlides;
     // Phase 5: each slide appears by its share of the rotation, spread evenly (equal shares keep the saved order).
     return weightedSponsorOrder(filterEligibleSponsorSlides(source, { isTournamentBreak, isIdle }));
-  }, [deviceSlides, venueSlides, isTournamentBreak, isIdle]);
+  }, [source, boundary, isTournamentBreak, isIdle]);
 
   // Pre-cache active remote slide image URLs into bounded CacheStorage for offline Wi-Fi survival
   // (skipped when venue Low-Bandwidth / Cellular Failover Mode is enabled).
@@ -258,20 +267,26 @@ export default function TvSlideRotation({
   slide,
   compact = false,
   venueId = null,
+  deviceId = null,
   isPreview = false,
 }) {
   const slideId = slide?.id ? String(slide.id).trim() : '';
 
   // Record a verified proof-of-play impression each time a slide renders on a live TV.
   useEffect(() => {
-    if (isPreview || !slideId || typeof window === 'undefined') return;
+    if (isPreview || !deviceId || !slideId || typeof window === 'undefined') return;
     try {
+      // An in-tab reassignment must never bill plays to the next device.
+      if (window.__commanderSlideDeviceId !== String(deviceId)) {
+        window.__commanderSlideImpressions = {};
+        window.__commanderSlideDeviceId = String(deviceId);
+      }
       const bag = window.__commanderSlideImpressions && typeof window.__commanderSlideImpressions === 'object'
         ? window.__commanderSlideImpressions
         : (window.__commanderSlideImpressions = {});
       bag[slideId] = (Number(bag[slideId]) || 0) + 1;
     } catch { /* ignore */ }
-  }, [isPreview, slideId]);
+  }, [isPreview, deviceId, slideId]);
 
   // Sponsor screen time (Phase 5): tell this TV's meter which sponsor is on screen. Previews never count.
   const isSponsorSlide = Boolean(slide && (slide.category === 'sponsor' || slide.sponsor_name));
@@ -281,9 +296,10 @@ export default function TvSlideRotation({
     return () => announceSponsorShown('slides', null);
   }, [isPreview, isSponsorSlide, slideId]);
 
-  // Debounced lightweight impression beacon for authenticated/paired non-preview TVs
+  // Paired displays already report via heartbeat. Sending a second beacon
+  // would count the same play twice in the daily and zone rollups.
   useEffect(() => {
-    if (isPreview || !venueId || !slideId || typeof window === 'undefined') return undefined;
+    if (isPreview || deviceId || !venueId || !slideId || typeof window === 'undefined') return undefined;
     const credHeaders = tvCredentialHeaders(null, venueId);
     const hasDeviceCred = Boolean(credHeaders[DEVICE_CREDENTIAL_HEADER]);
     const hasStaff = Boolean(getStaffSession());
@@ -308,22 +324,31 @@ export default function TvSlideRotation({
       }).catch(() => {});
     }, 1500);
     return () => clearTimeout(timer);
-  }, [isPreview, venueId, slideId]);
+  }, [isPreview, deviceId, venueId, slideId]);
 
+  const [failedVideo, setFailedVideo] = useState('');
   if (!slide) return null;
   const Icon = CATEGORY_ICONS[slide.category] || Sparkles;
   const badgeText = slideCategoryLabel(slide.category);
 
   const lowBandwidth = typeof window !== 'undefined' && window.__commanderLowBandwidth === true;
+  const video = !lowBandwidth && safeSlideVideoUrl(slide.video_url);
+  const transition = lowBandwidth || slide.transition === 'cut' ? '' : slide.transition === 'fade' ? motion.fade : motion.slide;
   return (
     <div
+      key={slideId}
       data-tv-custom-slide={slide.id || 'custom'}
-      className={`${lowBandwidth ? '' : 'slide-in '}w-full cmd-tv-panel cmd-tv-panel--hero rounded-3xl text-center flex flex-col items-center justify-center ${
+      className={`${transition} w-full cmd-tv-panel cmd-tv-panel--hero rounded-3xl text-center flex flex-col items-center justify-center ${
         compact ? 'p-5' : 'px-10 py-10'
       }`}
       style={{ maxWidth: '100%' }}
     >
-      {slide.image_url && (
+      {video && video !== failedVideo ? (
+        <video key={video} aria-label={slide.title} muted autoPlay playsInline loop
+          poster={slide.image_url || undefined} src={video}
+          onError={() => setFailedVideo(video)}
+          className={compact ? 'max-h-40 max-w-full mb-3' : 'max-h-[34vh] max-w-full mb-6'} />
+      ) : slide.image_url && (
         <div
           className={`${compact ? 'mb-3 max-h-40' : 'mb-6 max-h-[34vh]'} rounded-2xl overflow-hidden mx-auto border border-[#445E77] bg-[#040D18]`}
           style={{ maxWidth: compact ? 420 : 960 }}

@@ -713,7 +713,7 @@ export default function PromotionsDisplay() {
               )}
             </div>
           ) : currentSlide?.kind === 'custom_slide' && currentSlide?.slide ? (
-            <TvSlideRotation key={currentSlide.id} slide={currentSlide.slide} venueId={venueId} isPreview={isPreview} />
+            <TvSlideRotation key={currentSlide.id} slide={currentSlide.slide} deviceId={deviceId} venueId={venueId} isPreview={isPreview} />
           ) : currentSlide?.kind === 'rewards_ladder' && currentSlide?.ladder ? (
             <TvRewardsLadderSlide key={currentSlide.id} ladder={currentSlide.ladder} />
           ) : null}

@@ -170,6 +170,7 @@ async function fixtures(
         if (b.location_note !== undefined) { nextCfg.location_note = b.location_note; cfgTouched = true; }
         if (b.sort_order !== undefined) { nextCfg.sort_order = b.sort_order; cfgTouched = true; }
         if (cfgTouched) dev.config = nextCfg;
+        if (b.assignment_locked !== undefined) dev.assignment_locked = b.assignment_locked;
         if (b.device_name !== undefined) dev.device_name = b.device_name;
         if (b.display_mode !== undefined) dev.display_mode = b.display_mode;
         if (b.rotation_screens !== undefined) dev.rotation_screens = b.rotation_screens;
@@ -331,7 +332,7 @@ test('Bulk Remove Offline TVs modal removes selected offline TVs in one batch', 
   await page.goto('/commander/displays#display-devices');
   await page.getByTestId('tv-tools').locator('summary').click();
   const list = page.getByRole('list', { name: 'Paired TVs' });
-  await expect(list.getByRole('button')).toHaveCount(3);
+  await expect(list.getByRole('listitem')).toHaveCount(3);
   await expect(list.getByRole('button', { name: /Bar TV/ })).toContainText('Offline');
   const openBtn = page.getByTestId('open-bulk-remove-offline-btn');
   await expect(openBtn).toContainText('Remove Offline TVs (2)', { timeout: 60000 });
@@ -437,4 +438,30 @@ test('brush role sees supervisor fleet actions disabled and manager bulk remove 
   await expect(page.getByTestId('identify-all-tvs-btn')).toBeDisabled();
   await expect(page.getByTestId('capture-all-proofs-btn')).toBeDisabled();
   await expect(page.getByTestId('open-bulk-remove-offline-btn')).toHaveCount(0);
+});
+
+test('two paired receivers show independent reports and a manager can swap and lock assignments', async ({ context, page, baseURL }) => {
+  const { writes, devices } = await fixtures(context, baseURL);
+  for (const [i, dev] of devices.entries()) {
+    const screen = i ? 'clock' : 'waitlist';
+    Object.assign(dev, { id: '10000000-0000-0000-0000-00000000000' + i, assignment_version: i,
+      display_mode: screen, reported_screen: screen, is_online: true, last_heartbeat: new Date().toISOString(),
+      reported_at: new Date().toISOString(), ...(i ? { reported_event: { name: 'Evening Bounty' } } : {}) });
+  }
+  await page.goto('/commander/displays#display-devices');
+  const rail = page.getByTestId('fleet-tv-rail');
+  await expect(rail).toContainText('Reported · Waitlist Board');
+  await expect(page.getByTestId('fleet-tv-bar')).toContainText('Reported · Tournament Clock · Evening Bounty');
+  await rail.locator('summary').click();
+  await rail.getByLabel('Swap Screens With Rail TV').selectOption(String(devices[1].id));
+  await page.getByRole('button', { name: 'Swap Screens', exact: true }).click();
+  await expect.poll(() => writes.find(w => w.path === '/displays/zones')?.body).toMatchObject({
+    first: devices[0].id, second: devices[1].id, action: 'swap_screens', first_version: 0, second_version: 1,
+  });
+  await rail.getByRole('button', { name: 'Lock Screen', exact: true }).click();
+  await expect(rail.getByLabel('Change Screen For Rail TV')).toBeDisabled();
+  await rail.getByRole('button', { name: 'Unlock Screen', exact: true }).click();
+  await rail.getByLabel('Change Screen For Rail TV').selectOption('live_clock');
+  await expect(rail).toContainText('Different Screen Reported');
+  await expect(rail).toContainText('Assigned · Live Tournament Clock');
 });

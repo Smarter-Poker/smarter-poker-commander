@@ -18,8 +18,10 @@ import { isSameVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { DISPLAY_SCREENS } from '../../../../src/lib/commander/displayRegistration';
 import { sanitizeTvTelemetry } from '../../../../src/lib/commander/displayPrefs';
+import { mergeReceiver } from '../../../../src/lib/commander/tvReceiver';
 import { updateUptimeTelemetry } from '../../../../src/lib/commander/tvLiveProof';
-import { sanitizeSlideImpressions, mergeSlideImpressions, mergeDailySlideImpressions, localDateKey } from '../../../../src/lib/commander/tvSlides';
+import { recordHeartbeatImpressions } from '../../../../src/lib/commander/tvHeartbeatImpressions';
+import { sanitizeSlideImpressions } from '../../../../src/lib/commander/tvSlides';
 import { isInternalPairingRow } from '../../../../src/lib/commander/tvPairing';
 
 let _supabase = null;
@@ -117,7 +119,7 @@ export default async function handler(req, res) {
       const now = new Date().toISOString();
 
       const observation = {};
-      if (body.screen !== undefined) {
+      if (body.screen_ready !== false && body.screen !== undefined) {
         if (!DISPLAY_SCREENS.includes(body.screen)) {
           return res.status(400).json({
             success: false,
@@ -221,6 +223,14 @@ export default async function handler(req, res) {
         ...uptimePatch,
         reported_at: now,
       };
+      if (body.screen_ready === false) {
+        mergedTelemetry.screen_ready = false;
+        delete mergedTelemetry.rendered_screen;
+        delete mergedTelemetry.screen;
+      } else if (observation.reported_screen) {
+        mergedTelemetry.screen_ready = true;
+      }
+      mergeReceiver(mergedTelemetry, body.receiver, now, prevHeartbeatIso);
       if (!uptimePatch.degraded_reason) {
         delete mergedTelemetry.degraded_reason;
       }
@@ -263,33 +273,14 @@ export default async function handler(req, res) {
         ? Math.max(0, Math.min(120000, Math.round(Number(baseCfg.reload_delay_ms))))
         : 0;
 
-      // Phase C/F Proof-of-Play sponsor slide impressions merge (totals + rolling 14d daily buckets).
-      if (impressionDelta) {
-        const todayKey = localDateKey(now);
-        const nextCfg = {
-          ...baseCfg,
-          slide_impressions: mergeSlideImpressions(baseCfg.slide_impressions, impressionDelta),
-          slide_impressions_daily: mergeDailySlideImpressions(baseCfg.slide_impressions_daily, impressionDelta, todayKey, 14),
-        };
-        const budgetCfg = JSON.stringify(nextCfg).length <= 6000
-          ? nextCfg
-          : { ...baseCfg, slide_impressions: nextCfg.slide_impressions };
-        if (JSON.stringify(budgetCfg).length <= 6000) {
-          const { error: impErr } = await getSupabase()
-            .from('commander_table_displays')
-            .update({ config: budgetCfg })
-            .eq('device_id', deviceId)
-            .eq('venue_id', venueId);
-          if (impErr) {
-            console.warn('[displays/deviceId/heartbeat] slide_impressions merge warning:', impErr.message || impErr);
-          }
-        }
-      }
-
-      // Minimum the screen needs - no config, no rotation settings.
+      // Phase C/F Proof-of-Play sponsor slide impressions merge (totals + up to 60 daily buckets).
+      const impressionsSaved = impressionDelta
+        ? await recordHeartbeatImpressions(getSupabase(), rpcData, impressionDelta, body.impression_batch, now)
+        : false;
       const credentialRenewal = await renewTvHeartbeatCredential(req, caller, deviceId, getSupabase());
       return res.status(200).json({
         success: true,
+        ...(impressionDelta ? { impressions_saved: impressionsSaved } : {}),
         ...(credentialRenewal ? { credential_renewal: credentialRenewal } : {}),
         timestamp: now,
         server_now_ms: Date.now(),

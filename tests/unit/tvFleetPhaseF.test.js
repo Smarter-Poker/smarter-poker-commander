@@ -328,7 +328,7 @@ describe('Phase F — Wall Spanning, Smart Fallback, Low-Bandwidth, Visual Tiles
     const hbSrc = fs.readFileSync(path.join(root, 'src/hooks/useDisplayHeartbeat.js'), 'utf8');
     expect(hbSrc).toContain('lowBandwidthMode');
     expect(hbSrc).toContain('__commanderLowBandwidth');
-    expect(hbSrc).toContain('HEARTBEAT_INTERVAL_MS * 3');
+    expect(hbSrc).toContain('lowBandwidthMode ? HEARTBEAT_INTERVAL_MS * 2 : HEARTBEAT_INTERVAL_MS');
 
     const slideSrc = fs.readFileSync(path.join(root, 'src/components/commander/displays/TvSlideRotation.jsx'), 'utf8');
     expect(slideSrc).toContain('__commanderLowBandwidth');

@@ -34,6 +34,8 @@ vi.mock('@supabase/auth-helpers-nextjs', () => ({
   createPagesServerClient: () => ({ auth: { getUser: async () => ({ data: { user: null } }) } }),
 }));
 
+const { default: zonesHandler } = await import('../../pages/api/displays/zones.js');
+const { fleetStatus, canSwapTv } = await import('../../src/lib/commander/tvFleetStatus.js');
 const { default: displaysHandler } = await import('../../pages/api/displays/index.js');
 const { default: configHandler } = await import('../../pages/api/displays/[deviceId]/config.js');
 const { default: pairHandler } = await import('../../pages/api/displays/pair.js');
@@ -156,6 +158,53 @@ describe('Displays v2 Fleet Operations APIs & Lifecycle Hardening', () => {
         },
       ],
     });
+  });
+
+  it('separates assignment, recent events, outdated reports and failed status reads', () => {
+    const now = Date.now();
+    const row = { id: 'rail', assignment_version: 0, is_online: true, display_mode: 'clock',
+      clock_tournament_id: 'A', reported_tournament_id: 'B', reported_screen: 'clock', reported_at: new Date(now).toISOString() };
+    expect(fleetStatus(row, true, 'UTC', now).state).toBe('Status Unknown');
+    expect(fleetStatus(row, false, 'UTC', now).warning).toBe('Different Event Reported');
+    expect(fleetStatus(row, false, 'UTC', now + 120000).current).toBe(false);
+    expect(fleetStatus({ ...row, display_mode: 'live_clock' }, false, 'UTC', now).warning).toBe('');
+    expect(fleetStatus({ ...row, display_mode: 'waitlist' }, false, 'UTC', now).warning).toBe('Different Screen Reported');
+    expect(canSwapTv(row)).toBe(true);
+    expect(canSwapTv({ ...row, config: { tv_schedule: { enabled: true } } })).toBe(false);
+  });
+
+  it('requires venue managers and current revisions for screen swaps', async () => {
+    const args = { action: 'swap_screens', venue_id: 77, first: '10000000-0000-0000-0000-000000000001',
+      second: '20000000-0000-0000-0000-000000000002', first_version: 2, second_version: 4 };
+    const run = async (who, body = args) => call(zonesHandler, { method: 'POST', headers: await staffHeader(who), body });
+    const rpc = vi.fn(() => ({ data: false, error: null }));
+    harness.db.rpcHandlers.commander_swap_tv_screens = rpc;
+    expect((await run(floorA)).statusCode).toBe(403);
+    expect((await run(managerOther)).statusCode).toBe(403);
+    expect((await run(managerA, { ...args, second: args.first })).statusCode).toBe(400);
+    expect((await run(managerA, { ...args, second_version: null })).statusCode).toBe(400);
+    expect(rpc).not.toHaveBeenCalled();
+    expect((await run(managerA)).statusCode).toBe(409);
+    rpc.mockReturnValueOnce({ data: true, error: null });
+    expect((await run(managerA)).statusCode).toBe(200);
+    expect(rpc.mock.calls[1][0]).toEqual({ p_first: args.first, p_second: args.second, p_venue_id: 77, p_first_version: 2, p_second_version: 4 });
+    expect(logActionSpy.mock.calls.at(-1)[0].action).toBe('tv_screens_swapped');
+  });
+
+  it('locks assignment across direct and zone changes while allowing brightness after a full photo', async () => {
+    const edit = async (staff, body) => call(configHandler, { method: 'PATCH', query: { deviceId: 'tv-main-1' }, headers: await staffHeader(staff), body });
+    const row = harness.db.tables.commander_table_displays[0];
+    row.config.last_proof = { thumbnail_data_url: 'data:image/jpeg;base64,' + 'A'.repeat(32000) };
+    expect((await edit(floorA, { assignment_locked: true })).statusCode).toBe(403);
+    expect((await edit(managerA, { assignment_locked: true })).statusCode).toBe(200);
+    expect((await edit(floorA, { display_mode: 'waitlist' })).statusCode).toBe(409);
+    expect((await edit(managerA, { assignment_locked: false, display_mode: 'waitlist' })).statusCode).toBe(409);
+    expect((await edit(floorA, { ambient_mode: 'invalid' })).statusCode).toBe(400);
+    expect((await edit(floorA, { ambient_mode: 'night' })).statusCode).toBe(200);
+    expect(harness.db.tables.commander_table_displays[0].config.ambient_mode).toBe('night');
+    expect(harness.db.tables.commander_table_displays[0].config.last_proof.thumbnail_data_url.length).toBeGreaterThan(32000);
+    expect((await edit(managerA, { assignment_locked: false })).statusCode).toBe(200);
+    expect((await edit(floorA, { display_mode: 'waitlist' })).statusCode).toBe(200);
   });
 
   it('preserves a TV that came back online before offline removal', async () => {
@@ -297,6 +346,21 @@ describe('Displays v2 Fleet Operations APIs & Lifecycle Hardening', () => {
     expect(harness.db.tables.commander_table_displays.find((d) => d.device_id === 'tv-main-1').config.location_note).toBeUndefined();
   });
 
+  it.each(['online', 'locked', 'conflicting device'])('refuses an %s replacement before writing or retiring either TV', async kind => {
+    const rows = harness.db.tables.commander_table_displays;
+    const target = rows.find(d => d.device_id === 'tv-off-1');
+    if (kind === 'online') target.last_heartbeat = new Date().toISOString();
+    if (kind === 'locked') target.assignment_locked = true;
+    const before = JSON.stringify(rows);
+    const result = await call(pairHandler, {
+      method: 'POST', headers: await staffHeader(managerA),
+      body: { code: 'ZXCVBN', venue_id: 77, replace_device_id: target.device_id,
+        ...(kind === 'conflicting device' ? { device_id: 'tv-main-1' } : {}) },
+    });
+    expect(result.statusCode).toBe(409);
+    expect(JSON.stringify(rows)).toBe(before);
+  });
+
   it('POST /api/displays/pair with replace_device_id inherits settings, revokes & removes old duplicate TV, and audits tv_replaced_on_pair', async () => {
     const pairRes = await call(pairHandler, {
       method: 'POST',
@@ -318,6 +382,9 @@ describe('Displays v2 Fleet Operations APIs & Lifecycle Hardening', () => {
     const pairedId = pairRes.body.data.display.device_id;
     const pairedRow = harness.db.tables.commander_table_displays.find((d) => d.device_id === pairedId);
     expect(pairedRow).toBeTruthy();
+    expect(pairedRow.id).toBe('row-tv-2');
+    expect(pairedRow.last_heartbeat).toBeNull();
+    expect(pairedRow.reported_screen).toBeNull();
     expect(pairedRow.device_name).toBe('Bar TV Old');
     expect(pairedRow.display_mode).toBe('clock');
     expect(pairedRow.config.zone).toBe('bar');

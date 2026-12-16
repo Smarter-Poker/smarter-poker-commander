@@ -23,6 +23,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import dynamic from 'next/dynamic';
 import Head from 'next/head';
 import { Volume2, Tv, Megaphone, Trophy, Sparkles, Clock } from 'lucide-react';
+import { getTvCredential } from '../../../lib/commander/deviceCredentialClient';
+import { receiverPlatform } from '../../../lib/commander/tvReceiver';
 import TvErrorBoundary from './TvErrorBoundary';
 import TvOrientationFrame from './TvOrientationFrame';
 import TvStaleNote from './TvStaleNote';
@@ -270,6 +272,16 @@ export default function TvDisplayShell({
   localDisplayPrefs = null,
   children,
 }) {
+  const [pairingHint, setPairingHint] = useState('');
+  useEffect(() => {
+    if (disabled || isPreview || skipOverlays || window.self !== window.top) return;
+    const ua = navigator.userAgent || '';
+    if (receiverPlatform(ua).kind === 'browser' && !/\bAFT[A-Z0-9]+\b/i.test(ua)) return;
+    const saved = getTvCredential();
+    const wrongRoom = saved && venueId && String(saved.venue_id) !== String(venueId);
+    const otherScreen = saved && deviceId && saved.device_id !== deviceId;
+    setPairingHint(wrongRoom || otherScreen ? 'Different TV Assignment' : saved ? '' : 'Unpaired TV');
+  }, [disabled, isPreview, skipOverlays, deviceId, venueId]);
   const orientation = resolveTvOrientation(queryOrientation, deviceConfig);
   const resolvedPrefs = useMemo(
     () => resolveRemoteDisplayPrefs(deviceConfig, localDisplayPrefs),
@@ -680,6 +692,13 @@ export default function TvDisplayShell({
 
       {!skipOverlays && (
         <>
+          {pairingHint && !isPreview && (
+            <a data-tv-pairing-hint="1" href="/commander/tv" style={{
+              position: 'fixed', right: '2%', bottom: '2%', zIndex: 40,
+              background: '#071727', color: '#F2F7FF', padding: '0.4em 0.75em',
+              fontSize: 'clamp(14px, 1.4vw, 28px)', borderRadius: 8,
+            }}>{pairingHint} · Open Commander TV</a>
+          )}
           <TvStaleNote label={staleLabel} />
           <TvDimOverlay config={deviceConfig} venueName={venueName || ''} />
           {venueId && <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />}

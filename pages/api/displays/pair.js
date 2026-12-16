@@ -497,7 +497,7 @@ async function handleDiscover(req, res) {
       && String(cfg.requested_venue_id) === String(venueId);
     const matchesSameNetwork = Boolean(staffNetHash && cfg.network_hash && timingSafeHexEqual(staffNetHash, cfg.network_hash));
 
-    if (!matchesVenueLink && !matchesSameNetwork) continue;
+    if (cfg.requested_venue_id != null ? !matchesVenueLink : !matchesSameNetwork) continue;
 
     const hbMs = row.last_heartbeat ? Date.parse(row.last_heartbeat) : nowMs;
     discovered.push({
@@ -546,7 +546,13 @@ async function handleAnnounce(req, res, body) {
     if (venueCheckErr) {
       console.warn('[displays/pair] announce venue verify warning:', venueCheckErr.message || venueCheckErr);
     }
-    if (venueRow?.id) verifiedVenueId = venueRow.id;
+    if (!venueRow?.id || venueCheckErr) {
+      return res.status(venueCheckErr ? 503 : 404).json({
+        success: false,
+        error: { code: 'VENUE_UNAVAILABLE', message: 'Check The Room Link And Try Again' },
+      });
+    }
+    verifiedVenueId = venueRow.id;
   }
 
   const ua = typeof req?.headers?.['user-agent'] === 'string' ? req.headers['user-agent'] : '';
@@ -615,6 +621,7 @@ async function handleAnnounce(req, res, body) {
         beaconSource === 'tv_short'
         && exCfg.source === 'tv_short'
         && exCfg.claimed !== true
+        && String(exCfg.requested_venue_id ?? null) === String(verifiedVenueId)
         && (!exCfg.preferred_device_id || exCfg.preferred_device_id === preferredDeviceId)
       ) {
         const refreshedCfg = {
@@ -968,6 +975,8 @@ async function handleClaim(req, res, body) {
       error: { code: 'CODE_NOT_FOUND', message: 'TV Pairing Code Not Found Or Expired. Check The Code On The TV And Try Again.' },
     });
   }
+
+  if (cfg.requested_venue_id != null && denyCrossVenue(res, staff, { venue_id: cfg.requested_venue_id }, 'Display')) return;
 
   const revState = await readDeviceCredentialVersion(supabase, venueId);
   if (revState.error) {
@@ -1609,7 +1618,7 @@ async function handleClaimPost(req, res, staff) {
     }
     const { data: oldRow, error: oldErr } = await supabase
       .from('commander_table_displays')
-      .select('id, venue_id, device_id, device_name, device_type, display_mode, rotation_screens, rotation_interval, clock_tournament_id, config')
+      .select('id, venue_id, device_id, device_name, device_type, display_mode, rotation_screens, rotation_interval, clock_tournament_id, config, assignment_locked, assignment_version, updated_at, last_heartbeat')
       .eq('device_id', replaceDeviceId)
       .maybeSingle();
     if (oldErr) throw oldErr;
@@ -1620,6 +1629,12 @@ async function handleClaimPost(req, res, staff) {
       });
     }
     if (denyCrossVenue(res, staff, oldRow, 'Display')) return;
+    if (oldRow.assignment_locked || (oldRow.last_heartbeat && !(Date.parse(oldRow.last_heartbeat) <= nowMs - 120_000))) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'TV_UNAVAILABLE', message: 'Only An Offline, Unlocked TV Can Be Replaced' },
+      });
+    }
     replacedRow = oldRow;
   }
 
@@ -1635,7 +1650,10 @@ async function handleClaimPost(req, res, staff) {
   const effectiveInterval = replacedRow && body.inherit_replaced_settings !== false && Number.isFinite(Number(replacedRow.rotation_interval))
     ? Math.min(300, Math.max(5, Number(replacedRow.rotation_interval)))
     : safeInterval;
-  const effectiveTournamentId = clockTournamentId || (replacedRow && body.inherit_replaced_settings !== false ? (replacedRow.clock_tournament_id || null) : null);
+  // Auto-follow always resolves the current event. An inherited pin would
+  // otherwise keep the retired stick's event attached to the new assignment.
+  const effectiveTournamentId = effectiveMode === 'live_clock' ? null
+    : clockTournamentId || (replacedRow && body.inherit_replaced_settings !== false ? (replacedRow.clock_tournament_id || null) : null);
 
   // Check whether an active waiting beacon exists for this 6-char code
   // (from /commander/displays/pair OR a /tv Fire TV Stick).
@@ -1650,11 +1668,18 @@ async function handleClaimPost(req, res, staff) {
       .is('venue_id', null)
       .maybeSingle();
     if (bRowErr) {
-      console.warn('[displays/pair] claim-post beacon lookup warning:', bRowErr.message || bRowErr);
+      throw bRowErr;
     }
     const bCfg = bRow?.config && typeof bRow.config === 'object' ? bRow.config : null;
     const bExpMs = bCfg?.expires_at ? Date.parse(bCfg.expires_at) : 0;
-    if (bRow && bCfg && bCfg.claimed !== true && Number.isFinite(bExpMs) && bExpMs > nowMs) {
+    if (bRow) {
+      if (!bCfg || bCfg.claimed === true || !Number.isFinite(bExpMs) || bExpMs <= nowMs) {
+        return res.status(409).json({
+          success: false,
+          error: { code: 'CODE_INACTIVE', message: 'Ask The TV To Show A New Pairing Code' },
+        });
+      }
+      if (bCfg.requested_venue_id != null && denyCrossVenue(res, staff, { venue_id: bCfg.requested_venue_id }, 'Display')) return;
       waitingBeacon = { row: bRow, cfg: bCfg };
     }
   }
@@ -1667,6 +1692,13 @@ async function handleClaimPost(req, res, staff) {
 
   if (existingErr) throw existingErr;
   if (existing && denyCrossVenue(res, staff, existing, 'Display')) return;
+
+  if (existing && replacedRow) {
+    return res.status(409).json({
+      success: false,
+      error: { code: 'TV_ALREADY_REGISTERED', message: 'Pair A New TV To Replace The Offline TV' },
+    });
+  }
 
   // If the waiting TV is on /commander/displays/pair (polling POST action:'poll'),
   // also mint its signed TV credential so it wakes up and launches instead of
@@ -1697,6 +1729,13 @@ async function handleClaimPost(req, res, staff) {
     }
   }
 
+  if (waitingBeacon && waitingBeacon.cfg.source !== 'tv_short' && !beaconTvToken) {
+    // A signing outage must never downgrade a protected beacon to public code pickup.
+    return res.status(503).json({
+      success: false,
+      error: { code: 'SIGNING_UNAVAILABLE', message: 'Could Not Pair This TV Right Now' },
+    });
+  }
   const useBeaconSecretHandoff = Boolean(waitingBeacon && waitingBeacon.cfg.source !== 'tv_short' && beaconTvToken);
   const inheritedCfg = replacedRow && body.inherit_replaced_settings !== false
     ? pickRestorableTvConfig(replacedRow.config)
@@ -1756,69 +1795,76 @@ async function handleClaimPost(req, res, staff) {
       }
     }
   } else {
-    const { data: created, error: insErr } = await supabase
-      .from('commander_table_displays')
-      .insert({
-        venue_id: venueId,
-        table_id: null,
-        device_id: rawDeviceId,
-        device_name: effectiveDeviceName,
-        device_type: safeDeviceType,
-        display_mode: effectiveMode,
-        rotation_screens: effectiveScreens,
-        rotation_interval: effectiveInterval,
-        clock_tournament_id: effectiveTournamentId,
-        config: nextCfg,
-        is_online: false,
-        last_heartbeat: null,
-      })
-      .select()
-      .maybeSingle();
-
-    if (insErr) throw insErr;
+    const values = {
+      venue_id: venueId,
+      table_id: null,
+      device_id: rawDeviceId,
+      device_name: effectiveDeviceName,
+      device_type: safeDeviceType,
+      display_mode: effectiveMode,
+      rotation_screens: effectiveScreens,
+      rotation_interval: effectiveInterval,
+      clock_tournament_id: effectiveTournamentId,
+      config: nextCfg,
+      is_online: false,
+      last_heartbeat: null,
+    };
+    let write;
+    if (replacedRow) {
+      // Rebind the same device slot in one statement. A racing heartbeat, lock,
+      // assignment change or second replacement must leave both sticks intact.
+      write = supabase.from('commander_table_displays')
+        .update({ ...values, updated_at: nowIso, reported_screen: null, reported_tournament_id: null, reported_at: null })
+        .eq('id', replacedRow.id)
+        .eq('venue_id', venueId)
+        .eq('device_id', replacedRow.device_id);
+      for (const column of ['last_heartbeat', 'updated_at', 'assignment_version']) {
+        write = replacedRow[column] == null ? write.is(column, null) : write.eq(column, replacedRow[column]);
+      }
+    } else {
+      write = supabase.from('commander_table_displays').insert(values);
+    }
+    const { data: created, error: insErr } = await write.select().maybeSingle();
+    if (insErr && !['PT409', '23505'].includes(insErr.code)) throw insErr;
+    if (!created || insErr) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'TV_CHANGED', message: 'TV Status Changed. Refresh The Device List Before Pairing.' },
+      });
+    }
     savedDisplay = created;
     statusCode = 201;
   }
 
-  // Retire the replaced duplicate TV row and revoke its old stick credentials cleanly.
-  if (replacedRow && replacedRow.device_id !== rawDeviceId && savedDisplay) {
-    const { error: delOldErr } = await supabase
-      .from('commander_table_displays')
-      .delete()
-      .eq('id', replacedRow.id)
-      .eq('venue_id', venueId);
-    if (delOldErr) {
-      console.warn('[displays/pair] delete replaced TV warning:', delOldErr.message || delOldErr);
-    } else {
-      const oldCfg = replacedRow.config && typeof replacedRow.config === 'object' ? replacedRow.config : null;
-      const oldRevokeIds = Array.from(new Set(
-        [oldCfg?.pairing_id, String(replacedRow.device_id || '')].filter((id) => id && extractPairingId(String(id)))
-      ));
-      for (const pid of oldRevokeIds) {
-        try {
-          await revokeSingleDeviceCredential(supabase, venueId, String(pid), { now: nowMs, updatedBy: staff?.id || null });
-        } catch (revErr) {
-          console.warn('[displays/pair] replaced TV revoke warning:', revErr?.message || revErr);
-        }
-      }
-      await pruneRemovedDevicesFromFleetSnapshot(supabase, venueId, [replacedRow.device_id], {
-        updatedBy: staff?.id || null,
-      });
+  if (replacedRow && savedDisplay) {
+    const oldCfg = replacedRow.config && typeof replacedRow.config === 'object' ? replacedRow.config : null;
+    const oldRevokeIds = Array.from(new Set(
+      [oldCfg?.pairing_id, String(replacedRow.device_id || '')].filter((id) => id && extractPairingId(String(id)))
+    ));
+    for (const pid of oldRevokeIds) {
       try {
-        await logAction(
-          { action: 'tv_replaced_on_pair', category: 'settings' },
-          {
-            venueId,
-            staffId: staff?.id || null,
-            targetType: 'commander_device',
-            targetId: savedDisplay.device_id,
-            targetName: savedDisplay.device_name || savedDisplay.device_id,
-            metadata: { replaced_device_id: replacedRow.device_id, replaced_name: replacedRow.device_name || '' },
-            req,
-          }
-        );
-      } catch { /* non-fatal audit warning */ }
+        await revokeSingleDeviceCredential(supabase, venueId, String(pid), { now: nowMs, updatedBy: staff?.id || null });
+      } catch (revErr) {
+        console.warn('[displays/pair] replaced TV revoke warning:', revErr?.message || revErr);
+      }
     }
+    await pruneRemovedDevicesFromFleetSnapshot(supabase, venueId, [replacedRow.device_id], {
+      updatedBy: staff?.id || null,
+    });
+    try {
+      await logAction(
+        { action: 'tv_replaced_on_pair', category: 'settings' },
+        {
+          venueId,
+          staffId: staff?.id || null,
+          targetType: 'commander_device',
+          targetId: savedDisplay.device_id,
+          targetName: savedDisplay.device_name || savedDisplay.device_id,
+          metadata: { replaced_device_id: replacedRow.device_id, replaced_name: replacedRow.device_name || '' },
+          req,
+        }
+      );
+    } catch { /* non-fatal audit warning */ }
   }
 
   // Finalize cross-protocol handoff on any waiting beacon for this 6-char code.

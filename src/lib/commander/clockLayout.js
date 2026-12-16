@@ -1093,7 +1093,7 @@ export function buildClockFacts({ tournament = {}, stats = {}, blindStructure = 
   const scheduledMs = Date.parse(t.scheduled_start || '');
   if (Number.isFinite(scheduledMs)) {
     facts.startTime = new Date(scheduledMs).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-    facts.startsInSeconds = !started && present(nowMs) && Number(nowMs) > 0 ? Math.max(0, Math.floor((scheduledMs - Number(nowMs)) / 1000)) : null;
+    facts.startsInSeconds = !started && present(nowMs) && Number(nowMs) > 0 ? Math.max(0, Math.ceil((scheduledMs - Number(nowMs)) / 1000)) : null;
   }
 
   const startMs = Date.parse(t.actual_start || t.started_at || '');

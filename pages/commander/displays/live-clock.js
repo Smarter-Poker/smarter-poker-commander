@@ -18,7 +18,8 @@ import SEOHead from '../../../src/components/seo/SEOHead';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { saveTvBoardSnapshot, loadTvBoardSnapshot } from '../../../src/lib/commander/tvOfflineCache';
-import { getServerClockOffsetMs } from '../../../src/lib/commander/tvClockSync';
+import { tvClockUrl, formatCountdown } from '../../../src/lib/commander/tvClockHandoff';
+import { updateServerClockOffset, getServerClockOffsetMs } from '../../../src/lib/commander/tvClockSync';
 import { getTvCredential } from '../../../src/lib/commander/deviceCredentialClient';
 import useDisplayHeartbeat, { buildScreenUrl } from '../../../src/hooks/useDisplayHeartbeat';
 import useWakeLock from '../../../src/hooks/useWakeLock';
@@ -30,17 +31,6 @@ import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
 import FloorStatusStrip from '../../../src/components/commander/displays/FloorStatusStrip';
-
-function formatCountdown(targetIso, nowMs) {
-  if (!targetIso || !nowMs) return '--:--:--';
-  const targetMs = Date.parse(targetIso);
-  if (!Number.isFinite(targetMs)) return '--:--:--';
-  const diffSec = Math.max(0, Math.floor((targetMs - nowMs) / 1000));
-  const h = Math.floor(diffSec / 3600);
-  const m = Math.floor((diffSec % 3600) / 60);
-  const s = diffSec % 60;
-  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
 
 function formatMoney(n) {
   const num = Number(n) || 0;
@@ -66,6 +56,8 @@ export default function LiveTournamentClockDisplay() {
   const [upcoming, setUpcoming] = useState([]);
   const [loading, setLoading] = useState(true);
   const [nowMs] = useClientNow({ asNumber: true, intervalMs: 1000 });
+  const [syncError, setSyncError] = useState('');
+  const currentRead = useRef(0);
   const redirectedRef = useRef('');
 
   useEffect(() => {
@@ -99,9 +91,9 @@ export default function LiveTournamentClockDisplay() {
     venueId: venueId || null,
     currentScreen: 'live_clock',
     disabled: isPreview,
-    screenReady: !loading,
+    screenReady: !loading && !syncError && Boolean(venueId),
   });
-  const { staleLabel, markGood } = useTvScreen();
+  const { staleLabel, markGood, markError } = useTvScreen();
   const bilingual = useVenueBilingualMode(venueId || null, router.query.bilingual || router.query.lang);
   const tr = bilingual.tr;
 
@@ -109,26 +101,35 @@ export default function LiveTournamentClockDisplay() {
   useEffect(() => {
     if (!venueId) return;
     const cached = loadTvBoardSnapshot('live_clock', venueId);
-    if (cached?.payload) {
-      if (cached.payload.brandRecord) setBrandRecord((prev) => prev || cached.payload.brandRecord);
-      if (Array.isArray(cached.payload.upcoming)) setUpcoming((prev) => (prev.length > 0 ? prev : cached.payload.upcoming));
-      setLoading(false);
-    }
+    redirectedRef.current = '';
+    setSyncError('');
+    setActiveTournament(null);
+    setBrandRecord(cached?.payload?.brandRecord || null);
+    setUpcoming(asArray(cached?.payload?.upcoming));
+    setLoading(!cached?.payload);
+    return () => { currentRead.current++; };
   }, [venueId]);
 
   const fetchLiveClock = useCallback(async (signal) => {
     if (!venueId) return;
+    const read = ++currentRead.current;
+    const startedAt = Date.now();
     try {
       const res = await commanderFetch(
         `/api/commander/displays/live-clock?venue_id=${encodeURIComponent(venueId)}`,
         { cache: 'no-store', signal }
       );
-      if (!res.ok) return;
       const json = await readJson(res);
-      if (signal?.aborted) return;
-      if (!json?.success) return;
+      if (signal?.aborted || read !== currentRead.current) return;
       const payload = apiData(json);
-      if (String(payload?.venue_id) !== String(venueId)) return;
+      if (!res.ok || !json?.success || String(payload?.venue_id) !== String(venueId)) {
+        throw new Error('Invalid Tournament Schedule');
+      }
+      // A cached API timestamp represents the previous request, not this one.
+      if (payload.server_now_ms > 0 && !Number(res.headers.get('Age')) && !/HIT|STALE/i.test(res.headers.get('x-vercel-cache') || '')) {
+        updateServerClockOffset(startedAt, payload.server_now_ms);
+      }
+      setSyncError('');
       setBrandRecord({id:payload.venue_id,name:payload.venue_name,logo_url:payload.venue_logo_url,custom_logo_url:payload.venue_custom_logo_url});
       const active = payload?.active_tournament || null;
       const upcomingList = asArray(payload?.upcoming_tournaments);
@@ -141,26 +142,23 @@ export default function LiveTournamentClockDisplay() {
       setLoading(false);
       markGood();
 
-      if (!isPreview && active?.id && redirectedRef.current !== active.id) {
+      if (!isPreview && active?.id && !redirectedRef.current) {
         redirectedRef.current = active.id;
-        const params = new URLSearchParams();
-        if (deviceId) params.set('device_id', deviceId);
-        params.set('venue_id', String(venueId));
-        params.set('auto_follow', '1');
-        for (const passthroughKey of ['orientation', 'voice', 'voice_id', 'muted', 'bilingual', 'lang', 'ambient', 'preset']) {
-          if (router.query[passthroughKey]) {
-            params.set(passthroughKey, String(router.query[passthroughKey]));
-          }
+        const url = tvClockUrl({ venueId, deviceId: deviceId || router.query.device_id, tournamentId: active.id, query: router.query });
+        const opened = await router.replace(url).catch(() => false);
+        if (!opened && redirectedRef.current === active.id) {
+          redirectedRef.current = '';
+          markError('CLOCK_NAVIGATION_FAILED');
+          setSyncError('Unable To Open Clock. Retrying On Next Update.');
         }
-        router.replace(`/commander/tournaments/${encodeURIComponent(active.id)}/clock-display?${params.toString()}`).catch(() => {});
-      } else if (!isPreview && !active && fallbackMode === 'waitlist') {
-        const params = new URLSearchParams();
-        if (deviceId) params.set('device_id', deviceId);
-        params.set('venue_id', String(venueId));
-        router.replace(`/commander/displays/waitlist?${params.toString()}`).catch(() => {});
       }
-    } catch { /* retry on next sync */ }
-  }, [venueId, isPreview, deviceId, fallbackMode, router, markGood]);
+    } catch {
+      if (signal?.aborted || read !== currentRead.current) return;
+      setLoading(false);
+      markError('SCHEDULE_UNAVAILABLE');
+      setSyncError('Reconnecting To Tournament Schedule');
+    }
+  }, [venueId, isPreview, deviceId, router, markGood, markError]);
 
   useEffect(() => {
     if (!venueId) return undefined;
@@ -176,12 +174,12 @@ export default function LiveTournamentClockDisplay() {
 
   const nextEvent = activeTournament || upcoming[0] || null;
   const totalBuyin = nextEvent ? (Number(nextEvent.buyin_amount) || 0) + (Number(nextEvent.buyin_fee) || 0) : 0;
-  const configFallback = normalizeFallbackScreen(deviceConfig?.config?.fallback_screen || '');
+  const configFallback = normalizeFallbackScreen(fallbackMode || deviceConfig?.config?.fallback_screen || '');
   const showEmbeddedFallback = Boolean(
     !isPreview
     && !loading
     && !activeTournament
-    && !fallbackMode
+    && !syncError
     && configFallback
     && venueId
   );
@@ -206,7 +204,7 @@ export default function LiveTournamentClockDisplay() {
         deviceId={deviceId}
         deviceConfig={deviceConfig}
         queryOrientation={router.query.orientation}
-        staleLabel={tr(staleLabel)}
+        staleLabel={tr(syncError || staleLabel)}
         isPreview={isPreview}
       >
         <div
@@ -249,7 +247,7 @@ export default function LiveTournamentClockDisplay() {
               fontWeight: 800,
               color: '#F2F7FF',
             }}>
-              {tr('Auto-Follow Active')}
+              {syncError ? tr('Reconnecting') : tr('Auto-Follow Active')}
             </div>
           </header>
 
@@ -308,7 +306,7 @@ export default function LiveTournamentClockDisplay() {
                   </div>
                 </div>
 
-                {upcoming.length > 1 && (
+                {upcoming.length > (activeTournament ? 0 : 1) && (
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 18 }}>
                     {upcoming.slice(activeTournament ? 0 : 1, activeTournament ? 3 : 4).map((ev) => {
                       const bi = (Number(ev.buyin_amount) || 0) + (Number(ev.buyin_fee) || 0);
@@ -344,7 +342,7 @@ export default function LiveTournamentClockDisplay() {
                     ? 'Checking Tournament Schedule...'
                     : !venueId
                       ? 'Pair This Wall TV To Begin'
-                      : tr('Standing By For Next Tournament')}
+                      : tr(syncError || 'Standing By For Next Tournament')}
                 </div>
                 <div style={{ fontSize: 22, color: '#BDD0E2', maxWidth: 760 }}>
                   {!venueId
