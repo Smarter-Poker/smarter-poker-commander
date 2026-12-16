@@ -1513,7 +1513,7 @@ for (const width of [390, 1440]) {
       await tab.click();
       expect(await tab.locator('span').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
       const qr = page.getByRole('img', { name: label + ' QR Code', exact: true });
-      expect(await decode(qr)).toEqual(['https://smarter.poker/hub/commander/' + path + '/' + venueId]);
+      expect(await decode(qr)).toEqual(['https://smarter.poker/hub/commander/' + path + '/' + venueId + '?ref=qr_' + venueId]);
       if (path === 'check-in') await page.screenshot({ path: info.outputPath('venue-qr-' + width + '.jpg') });
     }
     const download = page.waitForEvent('download');
@@ -1521,7 +1521,7 @@ for (const width of [390, 1440]) {
     const png = await download;
     expect(png.suggestedFilename()).toMatch(/\.png$/);
     const codes = await readBarcodes(readFileSync((await png.path())!), { formats: ['QRCode'] });
-    expect(codes.map(code => code.text)).toEqual(['https://smarter.poker/hub/commander/lobby/' + venueId]);
+    expect(codes.map(code => code.text)).toEqual(['https://smarter.poker/hub/commander/lobby/' + venueId + '?ref=qr_' + venueId]);
     let token: string | null = 'local-test-member-token';
     let memberNumber: string | null = 'FIXTURE-17';
     await page.route('**/api/commander/members/fixture-member?*', route => route.fulfill({
