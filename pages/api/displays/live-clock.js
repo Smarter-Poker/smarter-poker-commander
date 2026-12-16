@@ -1,3 +1,4 @@
+import { isPublicTournamentRow, isPublicVenueRow } from '../../../src/lib/commander/publicVisibility';
 import { venueDisplayBrand, venueLogoUrl } from '../../../src/lib/commander/venueDisplayBrand';
 /**
  * Auto-Following Live Tournament Clock Resolver API
@@ -95,15 +96,18 @@ export default async function handler(req, res) {
     // Old scheduled rows could otherwise hide every running event in the room.
     const roomEvents = () => getSupabase()
       .from('commander_tournaments')
-      .select('id, venue_id, name, status, tournament_type, buyin_amount, buyin_fee, starting_chips, guaranteed_pool, scheduled_start, current_level')
-      .eq('venue_id', venueId);
+      .select('id, venue_id, name, status, tournament_type, buyin_amount, buyin_fee, starting_chips, guaranteed_pool, scheduled_start, current_level, broadcast_to_smarter, settings')
+      .eq('venue_id', venueId)
+      .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
+      .is('settings->>test_batch', null)
+      .or('settings->>is_test_data.is.null,settings->>is_test_data.eq.false');
     const [{ data: tournaments, error: tErr }, { data: schedule, error: scheduleErr }, { data: venue, error: venueErr }, { data: roomSettings, error: settingsErr }] = await Promise.all([
       roomEvents().in('status', LIVE_CLOCK_ACTIVE_STATUSES).order('scheduled_start', { ascending: true }),
       roomEvents().eq('status', 'scheduled').gte('scheduled_start', new Date().toISOString())
         .order('scheduled_start', { ascending: true }).limit(6),
       getSupabase()
         .from('poker_venues')
-        .select('id, name, logo_url')
+        .select('id, name, logo_url, is_active, is_suppressed, canonical_venue_id')
         .eq('id', venueId)
         .maybeSingle(),
       getSupabase().from('commander_venue_settings').select('desk_customization').eq('venue_id', venueId).maybeSingle(),
@@ -111,13 +115,20 @@ export default async function handler(req, res) {
 
     if (tErr) throw tErr;
     if (scheduleErr) throw scheduleErr;
-    if (venueErr) console.warn('[displays/live-clock] Venue lookup warning:', venueErr.message || venueErr);
+    if (venueErr) throw venueErr;
+    if (!isPublicVenueRow(venue)) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Venue Not Found' } });
+    }
     if (settingsErr) console.warn('[displays/live-clock] Venue branding fallback read warning:', settingsErr.message || settingsErr);
 
-    const list = Array.isArray(tournaments) ? tournaments : [];
+    // The selector hands off to the public clock. Apply its visibility rule
+    // before ranking, and never put control fields in a cached response.
+    const visible = rows => (rows || []).filter(isPublicTournamentRow)
+      .map(({ settings, broadcast_to_smarter, ...event }) => event);
+    const list = visible(tournaments);
     const activeTournament = pickActiveLiveTournament(list);
     const activeIds = new Set(list.map(event => event.id));
-    const upcomingTournaments = (schedule || []).filter(event => !activeIds.has(event.id));
+    const upcomingTournaments = visible(schedule).filter(event => !activeIds.has(event.id));
 
     // Only cache publicly when the response is 200 OK AND venue_id came strictly
     // from the URL query parameter (never from x-staff-session / x-device-credential).
