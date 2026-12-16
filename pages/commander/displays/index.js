@@ -11,7 +11,7 @@ import { useRouter } from 'next/router';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Monitor, Tv, ExternalLink, Copy, CheckCircle2, Clock, Users, Trophy,
-  Megaphone, Loader2, Timer, Wifi, WifiOff, Plus, Trash2, RefreshCw,
+  Megaphone, Loader2, Timer, Plus, Trash2, RefreshCw,
   LayoutGrid, Sparkles, Sliders, Radio, XCircle, RotateCw, ShieldAlert,
   Volume2, Globe, Eye, Play, Pause, Search, Camera, RotateCcw,
   Minimize2, Maximize2
@@ -23,7 +23,7 @@ import SEOHead from '../../../src/components/seo/SEOHead';
 import { getVenueId } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/commanderFetch';
 import PageBar from '../../../src/components/commander/shared/PageBar';
-import CobaltWorkspace, { CobaltMetrics, CobaltToolLink } from '../../../src/components/commander/shared/CobaltWorkspace';
+import CobaltWorkspace from '../../../src/components/commander/shared/CobaltWorkspace';
 import cobaltStyles from '../../../src/components/commander/displays/CobaltDisplayControls.module.css';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { clockScreenStatus } from '../../../src/lib/commander/clockScreenStatus';
@@ -265,6 +265,7 @@ export default function DisplayManagement() {
   });
 
   // Pair new TV device state
+  const [pairByCode, setPairByCode] = useState(false);
   const [showPairForm, setShowPairForm] = useState(false);
   const [pairTargetDevice, setPairTargetDevice] = useState(null);
   const [updatingDeviceId, setUpdatingDeviceId] = useState(null);
@@ -295,11 +296,12 @@ export default function DisplayManagement() {
 
   // Auto-open Pair TV panel when a staff phone scans a TV's pairing QR code.
   useEffect(() => {
-    if (queryPairCode) {
+    if (queryPairCode || claimTvCode || claimTvDeviceId) {
+      setPairByCode(!queryPairCode);
       setPairTargetDevice(null);
       setShowPairForm(true);
     }
-  }, [queryPairCode]);
+  }, [queryPairCode, claimTvCode, claimTvDeviceId]);
 
   useEffect(() => {
     try {
@@ -1653,20 +1655,20 @@ export default function DisplayManagement() {
           {!clockOnly && venueId && <AutomationPauseBanner venueId={venueId} staff={staff} onNotify={setToast} />}
         </PageBar>
 
-        {!clockOnly && <div className={cobaltStyles.content}>
-          <CobaltMetrics items={[
-            { label: 'Paired TVs', value: loading ? 'Loading...' : tvList.length, icon: Tv },
-            { label: 'Devices Online', value: loading ? 'Loading...' : onlineCount, icon: Wifi },
-            { label: 'Devices Offline', value: loading ? 'Loading...' : offlineCount, icon: WifiOff, tone: offlineCount > 0 ? 'danger' : undefined },
-            { label: 'TV Updates Available', value: loading ? 'Loading...' : outdatedTvCount, icon: RotateCw },
-          ]} />
-          <nav aria-label="TV Display Sections" className={cobaltStyles.toolGrid}>
-            <CobaltToolLink href="#display-devices" label="Connected Devices" description="Pair TVs And Set Playlists" icon={Tv} />
-            <CobaltToolLink href="#display-boards" label="Room Screens" description="Waitlist, Announcements And More" icon={Monitor} />
-            <CobaltToolLink href="#display-clocks" label="Tournament Clocks" description="Find A Clock By Event" icon={Timer} />
-            <CobaltToolLink href="#display-combined" label="Combined Screens" description="Show Multiple Boards Together" icon={LayoutGrid} />
+        {!clockOnly && (
+          <nav aria-label="TV Display Sections" className="grid grid-cols-2 sm:grid-cols-4 gap-2 px-4 pb-3">
+            {[
+              ['display-devices', 'Devices', Tv],
+              ['display-boards', 'Room Screens', Monitor],
+              ['display-clocks', 'Tournament Clocks', Timer],
+              ['display-combined', 'Combined Screens', LayoutGrid],
+            ].map(([id, label, Icon]) => (
+              <a key={id} href={`#${id}`} data-variant="secondary" className="cmd-satin-btn flex items-center justify-center gap-1.5 text-center text-xs font-semibold min-h-[44px] px-1">
+                <Icon size={16} aria-hidden="true" />{label}
+              </a>
+            ))}
           </nav>
-        </div>}
+        )}
         {toast && (
           <div className="fixed top-24 right-4 left-4 sm:left-auto sm:max-w-sm z-[9999]">
             <div role={toast.type === 'success' ? 'status' : 'alert'} className={`rounded-xl px-4 py-3 text-sm font-semibold border bg-[#0A1829] shadow-2xl ${
@@ -2297,15 +2299,121 @@ export default function DisplayManagement() {
               <h2 className="text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider">
                 Connected TVs &amp; Devices
               </h2>
-              <span className="text-xs px-2 py-0.5 rounded-full bg-[#132A42] text-[#F2F7FF] font-semibold">
-                {onlineCount}/{devices.length} Online
-              </span>
-              {devices.length > 0 && offlineCount > 0 && (
-                <span data-testid="tv-offline-count" className="text-xs px-2 py-0.5 rounded-full bg-[#EF4444]/15 border border-[#EF4444]/50 text-[#EF4444] font-semibold">
-                  {offlineCount} Offline
-                </span>
+              <div data-cobalt-metrics="" className="flex flex-wrap gap-2 text-xs text-[#BDD0E2] font-semibold">
+                {loading ? 'Loading...' : screenFeed.unavailable ? 'Device Status Unavailable' : <>
+                  <span>{tvList.length} Paired {tvList.length === 1 ? 'TV' : 'TVs'}</span>
+                  {tabletCount > 0 && <span>{tabletCount} Other {tabletCount === 1 ? 'Device' : 'Devices'}</span>}
+                  <span>{onlineCount}/{devices.length} Online</span>
+                  {offlineCount > 0 && <span data-testid="tv-offline-count" className="text-[#FFAAAA]">{offlineCount} Offline</span>}
+                  {outdatedTvCount > 0 && <span>TV Updates Available ({outdatedTvCount})</span>}
+                </>}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <SatinButton variant="secondary"
+                onClick={() => fetchData()}
+                className="px-2.5 py-1.5 rounded-lg text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5 active:bg-[#1B3753]"
+                aria-label="Refresh Devices"
+              >
+                <RefreshCw className="w-3.5 h-3.5" /> Refresh
+              </SatinButton>
+              <SatinButton variant="primary"
+                aria-expanded={showPairForm}
+                disabled={!canManageDisplays}
+                title={!canManageDisplays ? 'Display Management Requires Owner, Manager, Floor, Or Brush Role' : undefined}
+                onClick={() => {
+                  if (showPairForm && !pairTargetDevice) {
+                    setShowPairForm(false);
+                    clearPairingQueryParams();
+                  } else {
+                    setPairByCode(false);
+                    setPairTargetDevice(null);
+                    setShowPairForm(true);
+                  }
+                }}
+                className="px-3 py-1.5 rounded-lg text-white text-xs font-semibold flex items-center gap-1.5 active:bg-[#0A4AA8]"
+              >
+                <Plus className="w-3.5 h-3.5" /> Pair TV Device
+              </SatinButton>
+            </div>
+          </div>
+
+          {showPairForm && (
+            <div className="mb-3">
+              {!pairTargetDevice && (
+                <div className="mb-2 space-y-2">
+                  <p className="text-sm text-[#BDD0E2]">Open Commander TV On Each Fire Stick. Use Its Own Code To Add A Separate TV.</p>
+                  <div className="flex flex-wrap gap-2">
+                    <SatinChip selected={!pairByCode} onClick={() => setPairByCode(false)}>Find A TV</SatinChip>
+                    <SatinChip selected={pairByCode} onClick={() => setPairByCode(true)}>Enter TV Code</SatinChip>
+                  </div>
+                </div>
+              )}
+              {pairByCode && !pairTargetDevice ? (
+                <PairTvByCodeBar
+                  venueId={venueId}
+                  devices={devices}
+                  initialCode={claimTvCode}
+                  initialDeviceId={claimTvDeviceId}
+                  onPaired={async () => {
+                    clearPairingQueryParams();
+                    await fetchData();
+                  }}
+                  onCommission={(pairedDev) => setCommissioningDevice(pairedDev)}
+                  onToast={setToast}
+                  onCopy={copyUrl}
+                />
+              ) : (
+                <TvPairingPanel
+                  venueId={venueId}
+                  baseUrl={getBaseUrl()}
+                  existingDeviceCount={devices.length}
+                  activeTournaments={activeTournaments}
+                  initialCode={queryPairCode}
+                  targetDevice={pairTargetDevice}
+                  onClose={() => {
+                    setShowPairForm(false);
+                    setPairTargetDevice(null);
+                    clearPairingQueryParams();
+                  }}
+                  onPaired={async () => {
+                    clearPairingQueryParams();
+                    await fetchData();
+                  }}
+                  onCopyUrl={copyUrl}
+                  onToast={setToast}
+                />
               )}
             </div>
+          )}
+
+          {tvList.length > 0 && (
+            <ul aria-label="Paired TVs" className="grid gap-2 mb-3 sm:grid-cols-2 xl:grid-cols-3">
+              {tvList.map(dev => (
+                <li key={dev.device_id} className="min-w-0">
+                  <SatinButton variant="card" onClick={() => focusDeviceCard(dev.device_id)}
+                    className="flex w-full items-center justify-between gap-3 p-3 text-left">
+                    <span className="min-w-0 break-words">
+                      <strong className="block">{dev.device_name || dev.device_id}</strong>
+                      <span className="text-xs text-[#BDD0E2]">
+                        {dev.config?.telemetry?.is_fire_tv && 'Fire TV · '}
+                        {dev.is_online && !screenFeed.unavailable && dev.reported_screen ? 'Reported' : 'Assigned'} · {String((dev.is_online && !screenFeed.unavailable && dev.reported_screen) || dev.display_mode || 'Unknown').replaceAll('_', ' ')}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-xs text-right">
+                      <strong className={dev.is_online || screenFeed.unavailable ? 'text-[#BDD0E2]' : 'text-[#FFAAAA]'}>
+                        {screenFeed.unavailable ? 'Status Unknown' : dev.is_online ? 'Online' : 'Offline'}
+                      </strong>
+                      <span className="block text-[#BDD0E2]">{formatSeen(dev.last_heartbeat) || 'Never Seen'}</span>
+                    </span>
+                  </SatinButton>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <details className="cmd-hub-group mb-3" data-testid="tv-tools">
+            <summary className="cursor-pointer py-2 font-semibold text-sm">Wall Previews &amp; Device Tools</summary>
             <div className="flex flex-wrap items-center gap-2">
               {tvList.length > 0 && (
                 <SatinButton
@@ -2395,44 +2503,26 @@ export default function DisplayManagement() {
                   {`Remove Offline TVs (${offlineCount})`}
                 </SatinButton>
               )}
-              <SatinButton variant="secondary"
-                onClick={() => fetchData()}
-                className="px-2.5 py-1.5 rounded-lg text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5 active:bg-[#1B3753]"
-                aria-label="Refresh Devices"
-              >
-                <RefreshCw className="w-3.5 h-3.5" /> Refresh
-              </SatinButton>
-              <SatinButton variant="primary"
-                disabled={!canManageDisplays}
-                title={!canManageDisplays ? 'Display Management Requires Owner, Manager, Floor, Or Brush Role' : undefined}
-                onClick={() => {
-                  if (showPairForm && !pairTargetDevice) {
-                    setShowPairForm(false);
-                  } else {
-                    setPairTargetDevice(null);
-                    setShowPairForm(true);
-                  }
-                }}
-                className="px-3 py-1.5 rounded-lg text-white text-xs font-semibold flex items-center gap-1.5 active:bg-[#0A4AA8]"
-              >
-                <Plus className="w-3.5 h-3.5" /> Pair TV Device
-              </SatinButton>
             </div>
-          </div>
 
-          <PairTvByCodeBar
-            venueId={venueId}
-            devices={devices}
-            initialCode={claimTvCode}
-            initialDeviceId={claimTvDeviceId}
-            onPaired={async () => {
-              clearPairingQueryParams();
-              await fetchData();
-            }}
-            onCommission={(pairedDev) => setCommissioningDevice(pairedDev)}
-            onToast={setToast}
-            onCopy={copyUrl}
-          />
+            {devices.length > 0 && (
+              <TvWallGridOverview
+                devices={devices}
+                venueId={venueId}
+                serverVersion={serverVersion}
+                selectedZone={selectedZoneFilter}
+                onSelectZone={setSelectedZoneFilter}
+                onIdentify={handleIdentifyTv}
+                onFocusDevice={focusDeviceCard}
+                onRemove={(dev) => handleRemoveDevice(dev.device_id, dev.device_name, true)}
+                onReloadCanary={() => handleRemoteReloadAll({ canaryOnly: true })}
+                onStaggeredReload={() => handleRemoteReloadAll({ staggerSeconds: 3 })}
+                canOperateReloads={canOperateTakeovers}
+                canManageDisplays={canManageDisplays}
+                busy={Boolean(takeoverBusy) || Boolean(updatingDeviceId)}
+              />
+            )}
+          </details>
 
           {lastRemovedDevice && (
             <div
@@ -2530,28 +2620,6 @@ export default function DisplayManagement() {
             </div>
           )}
 
-          {showPairForm && (
-            <TvPairingPanel
-              venueId={venueId}
-              baseUrl={getBaseUrl()}
-              existingDeviceCount={devices.length}
-              activeTournaments={activeTournaments}
-              initialCode={queryPairCode}
-              targetDevice={pairTargetDevice}
-              onClose={() => {
-                setShowPairForm(false);
-                setPairTargetDevice(null);
-                clearPairingQueryParams();
-              }}
-              onPaired={async () => {
-                clearPairingQueryParams();
-                await fetchData();
-              }}
-              onCopyUrl={copyUrl}
-              onToast={setToast}
-            />
-          )}
-
           {(outdatedTvCount > 0 || outdatedApkCount > 0) && (
             <div
               role="status"
@@ -2611,10 +2679,8 @@ export default function DisplayManagement() {
               devices={devices}
               serverVersion={serverVersion}
               roomOpen={roomOpen}
-              canBulkRemove={canResetTvs}
               reloadingOutdated={reloadingOutdated}
               onFilterStatus={(nextStatus) => setStatusFilter(nextStatus)}
-              onOpenBulkRemove={() => setShowBulkRemoveModal(true)}
               onReloadOutdated={handleReloadOutdatedTvs}
               onCommissionNext={(dev) => setCommissioningDevice(dev)}
               onFocusDevice={focusDeviceCard}
@@ -2627,28 +2693,11 @@ export default function DisplayManagement() {
           )}
 
           {devices.length > 0 && (
-            <TvWallGridOverview
-              devices={devices}
-              venueId={venueId}
-              serverVersion={serverVersion}
-              selectedZone={selectedZoneFilter}
-              onSelectZone={setSelectedZoneFilter}
-              onIdentify={handleIdentifyTv}
-              onFocusDevice={focusDeviceCard}
-              onRemove={(dev) => handleRemoveDevice(dev.device_id, dev.device_name, true)}
-              onReloadCanary={() => handleRemoteReloadAll({ canaryOnly: true })}
-              onStaggeredReload={() => handleRemoteReloadAll({ staggerSeconds: 3 })}
-              canOperateReloads={canOperateTakeovers}
-              canManageDisplays={canManageDisplays}
-              busy={Boolean(takeoverBusy) || Boolean(updatingDeviceId)}
-            />
-          )}
-
-          {devices.length > 0 && (
-            <div
+            <details open={devices.length > 1 || hasActiveDeviceFilter}
               data-testid="tv-fleet-toolbar"
-              className="mb-3 rounded-xl border border-[#445E77]/80 bg-[#0A1829] p-3 space-y-2.5"
+              className="cmd-hub-group mb-3 rounded-xl border border-[#445E77]/80 bg-[#0A1829] p-3 space-y-2.5"
             >
+              <summary className="cursor-pointer text-sm font-semibold">Search, Filter &amp; Sort</summary>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="relative flex-1 min-w-[200px] max-w-sm">
                   <Search className="w-3.5 h-3.5 text-[#9FB3C8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
@@ -2754,7 +2803,7 @@ export default function DisplayManagement() {
                   )}
                 </div>
               </div>
-            </div>
+            </details>
           )}
 
           {loading && devices.length === 0 ? (

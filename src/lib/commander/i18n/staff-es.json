@@ -17768,5 +17768,16 @@
   "NLH, PLO, Big O, Mixed": "NLH, PLO, Big O, Mixto",
   "Cash Stakes": "Límites De Cash",
   "Fix": "Corregir",
-  "Directory Listing Completeness": "Completitud Del Listado En Directorio"
+  "Directory Listing Completeness": "Completitud Del Listado En Directorio",
+  "Device": "Dispositivo",
+  "Find A TV": "Buscar TV",
+  "Enter TV Code": "Ingresar Código De TV",
+  "Status Unknown": "Estado Desconocido",
+  "Search, Filter & Sort": "Buscar, Filtrar Y Ordenar",
+  "Wall Previews & Device Tools": "Vistas Previas Y Herramientas De Dispositivos",
+  "Open Commander TV On Each Fire Stick. Use Its Own Code To Add A Separate TV.": "Abre Commander TV En Cada Fire Stick. Usa Su Propio Código Para Agregar Otra TV.",
+  "Only Remove Retired Devices. Removal Erases Settings And Requires Pairing Again. For A Missing TV, Reopen Commander TV On The Stick First.": "Elimina Solo Dispositivos Retirados. Se Borrará Su Configuración Y Tendrás Que Vincularlos De Nuevo. Si Falta Una TV, Primero Vuelve A Abrir Commander TV En El Fire Stick.",
+  "Removal Unconfirmed. Refresh Devices Before Trying Again.": "Eliminación Sin Confirmar. Actualiza Los Dispositivos Antes De Volver A Intentarlo.",
+  "Device Status Changed Or Recently Active. Refresh And Review Offline Devices.": "El Estado Cambió O Hubo Actividad Reciente. Actualiza Y Revisa Los Dispositivos Sin Conexión.",
+  "Recently Active Or Changed Devices Kept": "Se Conservaron Los Dispositivos Con Cambios O Actividad Reciente"
 }
