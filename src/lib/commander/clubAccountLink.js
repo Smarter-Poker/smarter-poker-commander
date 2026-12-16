@@ -652,9 +652,27 @@ export async function mirrorVenueProfileToSocialPage(supabase, venueId, patch = 
   if (patch.city !== undefined) spPatch.location_city = typeof patch.city === 'string' ? patch.city.trim() || null : patch.city;
   if (patch.state !== undefined) spPatch.location_state = typeof patch.state === 'string' ? patch.state.trim() || null : patch.state;
   if (patch.about !== undefined || patch.tagline !== undefined) {
-    const desc = (typeof patch.about === 'string' && patch.about.trim())
-      ? patch.about.trim()
-      : (typeof patch.tagline === 'string' && patch.tagline.trim() ? patch.tagline.trim() : null);
+    let resolvedAbout = patch.about;
+    let resolvedTagline = patch.tagline;
+    // Defense-in-depth: if caller passed a partial patch with only one of
+    // about/tagline, read the other field from poker_venues so updating/clearing
+    // tagline alone never wipes a populated about bio (and vice versa).
+    if (resolvedAbout === undefined || resolvedTagline === undefined) {
+      const { data: currentDescRow, error: descReadErr } = await supabase
+        .from('poker_venues')
+        .select('about, tagline')
+        .eq('id', venueNum)
+        .maybeSingle();
+      if (descReadErr) {
+        console.warn('[clubAccountLink] mirrorVenueProfileToSocialPage description lookup warning:', descReadErr.message || descReadErr);
+      } else if (currentDescRow) {
+        if (resolvedAbout === undefined) resolvedAbout = currentDescRow.about ?? null;
+        if (resolvedTagline === undefined) resolvedTagline = currentDescRow.tagline ?? null;
+      }
+    }
+    const desc = (typeof resolvedAbout === 'string' && resolvedAbout.trim())
+      ? resolvedAbout.trim()
+      : (typeof resolvedTagline === 'string' && resolvedTagline.trim() ? resolvedTagline.trim() : null);
     spPatch.description = desc;
   }
   if (patch.avatar_url !== undefined) {

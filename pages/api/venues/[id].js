@@ -155,6 +155,12 @@ async function handleGet(req, res, venueId) {
     const venue = venueRead.data;
     const outcome = lookupOutcome({ error: venueRead.error, record: venue, noun: 'Venue' });
     if (sendLookupFailure(res, outcome)) return;
+    if (venue.is_active === false || venue.is_suppressed === true || venue.canonical_venue_id != null) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Venue Not Found' }
+      });
+    }
 
     const freshCutoffMs = Date.now() - 24 * 60 * 60 * 1000;
     const currentGames = (gamesRead.data || []).filter((g) => {
@@ -336,7 +342,12 @@ async function handlePatch(req, res, venueId, staff) {
       });
     }
 
-    await mirrorVenueProfileToSocialPage(getSupabase(), venueId, updates).catch(() => {});
+    await mirrorVenueProfileToSocialPage(getSupabase(), venueId, {
+      ...updates,
+      ...(updates.about !== undefined || updates.tagline !== undefined
+        ? { about: data?.about ?? null, tagline: data?.tagline ?? null }
+        : {}),
+    }).catch(() => {});
 
     return res.status(200).json({
       success: true,

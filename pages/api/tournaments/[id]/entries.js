@@ -61,6 +61,8 @@ export default async function handler(req, res) {
   try {
     if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
     }
 
     res.setHeader('Cache-Control', 'private, no-store');
@@ -132,7 +134,7 @@ async function listEntries(req, res, tournamentId) {
 
     const { data: tournament, error: tErr } = await getSupabase()
       .from('commander_tournaments')
-      .select('id, venue_id')
+      .select('id, venue_id, broadcast_to_smarter, settings, poker_venues (id, is_active, is_suppressed, canonical_venue_id)')
       .eq('id', tournamentId)
       .maybeSingle();
 
@@ -146,6 +148,17 @@ async function listEntries(req, res, tournamentId) {
     const isStaff = !staffResult.error && Boolean(staffResult.staff);
     if (isStaff) {
       if (denyCrossVenue(res, staffResult.staff, tournament)) return;
+    } else if (
+      tournament.broadcast_to_smarter === false
+      || tournament.settings?.test_batch != null
+      || tournament.settings?.is_test_data === true
+      || (tournament.poker_venues && (
+        tournament.poker_venues.is_active === false
+        || tournament.poker_venues.is_suppressed === true
+        || tournament.poker_venues.canonical_venue_id != null
+      ))
+    ) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
     }
 
     const { rows: rawEntries } = await readAllPages(
@@ -242,7 +255,7 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
     // Get tournament details
     const { data: tournament, error: tournamentError } = await getSupabase()
       .from('commander_tournaments')
-      .select('*')
+      .select('*, poker_venues (id, is_active, is_suppressed, canonical_venue_id)')
       .eq('id', tournamentId)
       .maybeSingle();
 
@@ -255,22 +268,44 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
     // venue to compare - their eligibility is decided by the checks below,
     // not by which room they are standing in. A STAFF session, though, must
     // not reach another room's event. See src/lib/commander/venueScope.js.
-    if (auth.staff && denyCrossVenue(res, auth.staff, tournament)) return;
+    if (auth.staff) {
+      if (denyCrossVenue(res, auth.staff, tournament)) return;
+    } else if (
+      tournament.broadcast_to_smarter === false
+      || tournament.settings?.test_batch != null
+      || tournament.settings?.is_test_data === true
+      || (tournament.poker_venues && (
+        tournament.poker_venues.is_active === false
+        || tournament.poker_venues.is_suppressed === true
+        || tournament.poker_venues.canonical_venue_id != null
+      ))
+    ) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+    }
 
     // Check if registration is allowed
     // 'registration' is the value commander_tournaments_status_check actually
     // allows; 'registering' is not and never matched a row, so a tournament
     // whose registration had been OPENED was the one state in which nobody
     // could register. Same fix as register.js:210 - this copy was missed.
-    if (!['scheduled', 'registration', 'registering', 'running'].includes(tournament.status)) {
+    if (!['scheduled', 'registration', 'registering', 'running', 'paused', 'break'].includes(tournament.status)) {
       return res.status(400).json({ success: false, error: { code: 'REGISTRATION_CLOSED', message: 'Registration Is Closed For This Tournament' } });
     }
 
-    // Check late registration using display play-level number (skipping is_break rows)
-    if (tournament.status === 'running' && tournament.late_registration_levels != null) {
-      const playLevel = displayPlayLevelNumber(tournament.blind_structure, tournament.current_level);
-      if (playLevel > Number(tournament.late_registration_levels)) {
+    const isInProgressStatus = ['running', 'paused', 'break'].includes(tournament.status);
+    // Check late registration flag and display play-level number (skipping is_break rows)
+    if (isInProgressStatus) {
+      if (
+        tournament.late_reg_open === false
+        || (['paused', 'break'].includes(tournament.status) && tournament.late_reg_open !== true)
+      ) {
         return res.status(400).json({ success: false, error: { code: 'LATE_REG_CLOSED', message: 'Late Registration Period Has Ended' } });
+      }
+      if (tournament.late_registration_levels != null) {
+        const playLevel = displayPlayLevelNumber(tournament.blind_structure, tournament.current_level);
+        if (playLevel > Number(tournament.late_registration_levels)) {
+          return res.status(400).json({ success: false, error: { code: 'LATE_REG_CLOSED', message: 'Late Registration Period Has Ended' } });
+        }
       }
     }
 
@@ -415,13 +450,14 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
 
     const initialStatus = registerAsAlternate
       ? 'alternate'
-      : (tournament.status === 'running' ? 'active' : 'registered');
+      : (isInProgressStatus ? 'active' : 'registered');
 
     // Phase 6: Apply active paid-plan tournament house-fee discount (NEVER reduces buyin_amount / prize pool).
+    // Security: only staff callers may supply an explicit member_id; self-registering players always resolve via their own playerId.
     const feeDiscount = await resolveMemberTournamentDiscount(getSupabase(), {
       venueId: tournament.venue_id,
       playerId: effectivePlayerId,
-      memberId: req.body?.member_id || null,
+      memberId: isStaffCaller ? (req.body?.member_id || null) : null,
       buyinFee: tournament.buyin_fee,
     });
 
@@ -469,7 +505,7 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
     // is running and no seat was given, seat the player at a random open seat
     // on the least-occupied table (matching the staff register route).
     let seatAssignment = null;
-    if (!registerAsAlternate && tournament.status === 'running' && entry && !entry.table_number) {
+    if (!registerAsAlternate && isInProgressStatus && entry && !entry.table_number) {
       try {
         // Atomic claim so a self-registering late entry cannot be handed the
         // same seat as a concurrent alternate promotion.

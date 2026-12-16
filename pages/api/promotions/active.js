@@ -71,7 +71,7 @@ export default async function handler(req, res) {
           image_url,
           terms_conditions,
           venue_id,
-          poker_venues:venue_id (id, name, city, state, timezone)
+          poker_venues:venue_id (id, name, city, state, timezone, is_active, is_suppressed, canonical_venue_id)
         `)
         .eq('venue_id', venue_id)
         .eq('status', 'active')
@@ -86,16 +86,28 @@ export default async function handler(req, res) {
       const { data: promotions, error } = await query;
       if (error) throw error;
 
-      // Filter by venue calendar date window (start_date through end_date inclusive)
+      // Filter by public venue visibility and venue calendar date window (start_date through end_date inclusive)
+      const hasHiddenVenue = (promotions || []).some((p) => (
+        p.poker_venues && (
+          p.poker_venues.is_active === false
+          || p.poker_venues.is_suppressed === true
+          || p.poker_venues.canonical_venue_id != null
+        )
+      ));
       const active = (promotions || []).filter(p => {
         if (p.is_active === false) return false;
+        if (p.poker_venues && (
+          p.poker_venues.is_active === false
+          || p.poker_venues.is_suppressed === true
+          || p.poker_venues.canonical_venue_id != null
+        )) return false;
         const today = businessDateKey(now, venueTimeZone(p.poker_venues));
         if (p.start_date && String(p.start_date).slice(0, 10) > today) return false;
         if (p.end_date && String(p.end_date).slice(0, 10) < today) return false;
         return true;
       });
 
-      res.setHeader('Cache-Control', 'public, s-maxage=30, stale-while-revalidate=120');
+      res.setHeader('Cache-Control', hasHiddenVenue ? 'private, no-store' : 'public, s-maxage=30, stale-while-revalidate=120');
       return res.status(200).json({
         success: true,
         // running_now / window: whether its hours and weekdays are open now
