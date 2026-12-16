@@ -3103,6 +3103,20 @@
         "p_note"
       ]
     },
+    "commander_home_announce": {
+      "params": [
+        "p_group_id",
+        "p_caller_user_id",
+        "p_title",
+        "p_body",
+        "p_include_members",
+        "p_include_followers",
+        "p_link_path",
+        "p_request_key",
+        "p_push"
+      ],
+      "sourceMigration": "20261216182648_commander_home_announce.sql"
+    },
     "broadcast_to_home_group_roster": {
       "params": [
         "p_group_id",
