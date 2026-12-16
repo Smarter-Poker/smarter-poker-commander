@@ -94,3 +94,21 @@ describe('/api/home-games/recurring needs an approved membership', () => {
     expect(res.statusCode).toBe(200);
   });
 });
+
+describe('Home Game night transitions', () => {
+  const start = () => call(eventRoute, { method:'PUT', query:{id:GAME}, headers:auth('tok-host'), body:{action:'start'} });
+  it('starts once', async () => {
+    expect((await start()).statusCode).toBe(200);
+    expect((await start()).statusCode).toBe(409);
+  });
+  it.each(['completed','cancelled'])('never reopens a %s game', async status => {
+    harness.db.tables.commander_home_games[0].status = status;
+    expect((await start()).statusCode).toBe(409);
+    expect(harness.db.tables.commander_home_games[0].status).toBe(status);
+  });
+  it('denies a removed manager before reading the host dashboard', async () => {
+    const { default: summary } = await import('../../pages/api/home-games/host-summary');
+    const res = await call(summary, {method:'GET',query:{group_id:GROUP},headers:auth('tok-gone')});
+    expect(res.statusCode).toBe(403);
+  });
+});

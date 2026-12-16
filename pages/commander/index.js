@@ -48,7 +48,7 @@ const PRICING = [
       'Free Member Cards',
       'Basic Analytics',
       'Social Hub Page',
-      'SMS Notifications (100/Mo)',
+      'Poker Near Me Listing', 'Player Invitations & Announcements',
     ],
     cta: 'Launch Home Game',
     highlighted: false,

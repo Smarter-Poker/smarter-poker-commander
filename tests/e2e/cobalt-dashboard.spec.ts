@@ -3022,3 +3022,39 @@ test('both staff hamburger menus open personal two-factor setup without granting
     await expect(dialog).toHaveCount(0);
   }
 });
+
+test.describe('Personal Home Game Host', () => {
+  test.use({staffTier:'home_game',staffUserId:'host-fixture',staffRole:'owner'});
+  test('personal hosts see their lineup, QR invitation and schedule without room operations', async ({page,dashboard},info) => {
+    expect(dashboard).toBeDefined();
+    await page.addInitScript(() => {
+      const staff=JSON.parse(localStorage.getItem('commander_staff') || '{}');
+      localStorage.setItem('commander_staff',JSON.stringify({...staff,auth_type:'account',pin_verified:false}));
+      localStorage.setItem('smarter-poker-auth',JSON.stringify({
+        access_token:'local-host-only',refresh_token:'local-test-only',
+        expires_at:Math.floor(Date.now()/1000)+86400,user:{id:'host-fixture'}
+      }));
+    });
+    const group={id:'host-group',name:'Friday Night Poker',city:'Austin'};
+    await page.route('**/api/commander/my-commander-accounts',route=>route.fulfill({json:{home_groups:[group]}}));
+    await page.route('**/api/commander/home-games/host-summary?*',route=>route.fulfill({json:{
+      ...group,owner:true,members:48,followers:126,listing:'Listed',pending:3,slug:'friday-night',zone:'America/Chicago',
+      events:[{id:'event',title:'Friday Night Holdem',scheduled_date:'2026-12-18',start_time:'19:00',game_type:'nlhe',
+        status:'scheduled',max_players:9,min_players:6,reserved:7,confirmed:6,pending:1,open:2,waiting:3}]
+    }}));
+    await page.goto('/commander/dashboard');
+    await expect(page.getByText('Friday Night Holdem')).toBeVisible();
+    await expect(page.getByText('Live Room Pulse')).toHaveCount(0);
+    await expect(page.getByRole('link',{name:'View Lineup'})).toHaveAttribute('href','https://smarter.poker/hub/home-games/friday-night#lineup');
+    for (const width of [360,390,1440]) {
+      await page.setViewportSize({width,height:850});
+      await expect(page.getByRole('navigation',{name:'Home Game'})).toBeInViewport();
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.screenshot({path:info.outputPath('home-host-'+width+'.png')});
+    }
+    await page.getByRole('button',{name:'Invite Players'}).click();
+    await expect(page.getByAltText('Scan To View The Home Game')).toBeVisible();
+    await page.getByRole('navigation',{name:'Home Game'}).getByText('Inbox').click();
+    await expect(page.getByRole('link',{name:'Message My Players'})).toHaveAttribute('href',/host-group\/manage\?tab=settings&action=announce/);
+  });
+});

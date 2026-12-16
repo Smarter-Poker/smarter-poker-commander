@@ -1,0 +1,195 @@
+import { useEffect, useState, useRef } from 'react';
+import { CalendarPlus, Users, Send, Share2, Video, MapPin, RefreshCw } from 'lucide-react';
+import { supabase } from '../../../lib/supabase';
+import { canRoleAccessRoute } from '../../../lib/commander/roleAccess';
+import { canAccessRoute } from '../../../lib/commander/tierConfig';
+import { SatinButton, SatinPanel } from '../shared/Satin';
+import { useConfirmAction } from '../shared/ConfirmModal';
+import styles from './HomeHost.module.css';
+
+const hub = 'https://smarter.poker';
+const groupsPath = hub + '/hub/commander/home-games';
+const tools = [
+  ['Tournament Director','tournaments'], ['Blind Clocks','tournament-clocks'],
+  ['Leagues','leagues'], ['Tables','tables'], ['Waitlist','waitlist/desk'], ['Settings','settings']
+];
+
+async function request(userId, path, options) {
+  const {data} = await supabase.auth.getSession();
+  if (!data.session || data.session.user.id !== userId) throw new Error('Sign In Again To Manage This Account');
+  const response = await fetch('/api/commander/' + path, {
+    ...options, cache:'no-store', headers:{Authorization:'Bearer ' + data.session.access_token,'Content-Type':'application/json'}
+  });
+  if (!response.ok) throw new Error(response.status === 403 ? 'Host Access Required' : 'Could Not Verify Game Details');
+  return response.json();
+}
+
+function LinkKey({href, children, primary}) {
+  return <a href={href} className="cmd-satin-btn" data-size="lg" data-variant={primary ? 'primary' : 'secondary'}>{children}</a>;
+}
+
+function Invite({url, name}) {
+  const [qr,setQr] = useState('');
+  const [notice,setNotice] = useState('');
+  useEffect(() => {
+    let active = true;
+    import('qrcode').then(q => q.default.toDataURL(url,{width:240,margin:4})).then(src => {
+      if (active) setQr(src);
+    }).catch(() => { if (active) setNotice('QR Unavailable. Share The Link Below.'); });
+    return () => { active = false; };
+  }, [url]);
+  async function share() {
+    try {
+      if (navigator.share) await navigator.share({title:name,url});
+      else { await navigator.clipboard.writeText(url); setNotice('Invitation Link Copied'); }
+    } catch (error) { if (error.name !== 'AbortError') setNotice('Select The Link Below To Copy It.'); }
+  }
+  return <SatinPanel className={styles.panel}>
+    <h2>Invite Players</h2>
+    {qr && <img src={qr} width={176} height={176} alt="Scan To View The Home Game" />}
+    <p>This Link Opens The Game Page. Membership And Seat Approval Still Apply.</p>
+    <input aria-label="Share Link" value={url} readOnly onFocus={e=>e.target.select()} />
+    <SatinButton size="lg" onClick={share}>Share Or Copy Link</SatinButton>
+    <p role="status">{notice}</p>
+  </SatinPanel>;
+}
+
+function GameCard({game, board, manage, userId, reload, zone}) {
+  const {requestConfirm,ConfirmDialog} = useConfirmAction();
+  const running = game.status === 'in_progress';
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState('');
+  const busyRef = useRef(false);
+  async function change() {
+    if (busyRef.current || !await requestConfirm({title:running ? 'End Game?' : 'Start Game?',message:game.title,confirmLabel:running ? 'End Game' : 'Start Game'})) return;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      const result = await request(userId,'home-games/events/' + encodeURIComponent(game.id), {
+        method:'PUT',body:JSON.stringify({action:running ? 'complete' : 'start'})
+      });
+      if (result.event?.status !== (running ? 'completed' : 'in_progress')) throw new Error();
+      reload();
+    } catch {
+      setError('Change Unverified. Refresh The Schedule To Check The Game Before Trying Again.');
+    }
+  }
+  return <SatinPanel as="article" className={styles.panel}>
+    <strong>{running ? 'Game In Progress' : 'Upcoming Game'}</strong>
+    <h2>{game.title}</h2>
+    <p>{game.scheduled_date} · {game.start_time?.slice(0,5)} {zone}</p>
+    <p>{[game.game_type?.toUpperCase(),game.stakes].filter(Boolean).join(' · ')}</p>
+    <div className={styles.counts}>
+      {[[game.reserved,'Reserved'],[game.open ?? 'N/A','Open'],[game.waiting,'Waiting']].map(([n,label]) =>
+        <div key={label}><b>{n}</b>{label}</div>)}
+    </div>
+    <p>{game.confirmed} Confirmed{game.min_players > game.confirmed && !running ? ' · ' + (game.min_players-game.confirmed) + ' More Needed' : ''}</p>
+    {game.pending > 0 && <a href={manage+'?tab=events'}>{game.pending} Pending RSVP Requests</a>}
+    <div className={styles.grid}>
+      {board && <LinkKey primary href={board+'#lineup'}>View Lineup</LinkKey>}
+      <SatinButton size="lg" disabled={busy} onClick={change}>{running ? 'End Game' : 'Start Game'}</SatinButton>
+    </div>
+    <ConfirmDialog />
+    {error && <div role="alert">{error} <SatinButton onClick={reload}>Refresh</SatinButton></div>}
+  </SatinPanel>;
+}
+
+function Workspace({group, userId, role, reload}) {
+  const [tab,setTab] = useState('Home');
+  const [sharing,setSharing] = useState(false);
+  const id = encodeURIComponent(group.id);
+  const manage = groupsPath+'/'+id+'/manage';
+  const board = group.slug ? hub+'/hub/home-games/'+encodeURIComponent(group.slug) :
+    group.code ? hub+'/home-game/'+encodeURIComponent(group.code) : null;
+  const announce = manage+'?tab=settings&action=announce';
+  const create = manage+'?tab=events&action=schedule';
+  const members = manage+'?tab=members';
+  return <>
+    <SatinPanel className={styles.panel}>
+      <h1>{group.name}</h1>
+      <p>{group.members} Members {group.followers != null && ' · '+group.followers+' Followers'}</p>
+      <p>Poker Near Me · {group.listing}</p>
+      {group.approval && <p>Membership Approval Required</p>}
+      {group.pending > 0 && <LinkKey href={members}>{group.pending} Membership Requests</LinkKey>}
+    </SatinPanel>
+    {(tab === 'Home' || tab === 'Games') && <>
+      {group.events.length === 0 && <SatinPanel className={styles.panel}><h2>No Games Scheduled</h2><p>Choose A Date And Invite Your Players.</p></SatinPanel>}
+      {group.events.slice(0,tab==='Home' ? 1 : undefined).map(game =>
+        <GameCard key={game.id} {...{game,board,manage,userId,reload}} zone={group.zone}/>)}
+      <div className={styles.grid}>
+        <LinkKey primary href={create}><CalendarPlus/>Create Game</LinkKey>
+        <LinkKey href={announce}><Send/>Send Message</LinkKey>
+        <LinkKey href={members}><Users/>My Players</LinkKey>
+        {board && <SatinButton size="lg" aria-expanded={sharing} onClick={()=>setSharing(!sharing)}><Share2/>Invite Players</SatinButton>}
+        <LinkKey href={manage+'?tab=settings'}><MapPin/>My Listing</LinkKey>
+        {group.owner && <LinkKey href={hub+'/room-live?group='+id}><Video/>Stream The Room</LinkKey>}
+      </div>
+      {sharing && board && <Invite url={board} name={group.name}/>}
+      {board && <LinkKey href={board}>View My Page</LinkKey>}
+      <LinkKey href={manage+'?tab=events'}>Manage Schedule And RSVPs</LinkKey>
+    </>}
+    {tab === 'Players' && <>
+      <LinkKey href={members}>Review Members And Requests</LinkKey>
+      <LinkKey href={groupsPath+'/'+id+'/roster'}>Player Roster</LinkKey>
+      {board && <Invite url={board} name={group.name}/>}
+    </>}
+    {tab === 'Inbox' && <>
+      <LinkKey primary href={announce}>Message My Players</LinkKey>
+      <LinkKey href={hub+'/hub/messenger'}>Open Messenger</LinkKey>
+    </>}
+    {tab === 'More' && <>
+      {tools.map(([label,path]) => {
+        const href = '/commander/'+path;
+        return canRoleAccessRoute(role,href) && canAccessRoute('home_game',href) && <LinkKey key={path} href={href}>{label}</LinkKey>;
+      })}
+      <LinkKey href={groupsPath+'/create'}>Create Another Home Game</LinkKey>
+      <LinkKey href="/commander/choose-club?settings=1">Switch Account</LinkKey>
+    </>}
+    <SatinPanel as="nav" aria-label="Home Game" className={styles.nav}>
+      {['Home','Games','Players','Inbox','More'].map(label =>
+        <SatinButton key={label} size="lg" pressed={tab===label} onClick={()=>{setTab(label);setSharing(false);window.scrollTo(0,0);}}>{label}</SatinButton>)}
+    </SatinPanel>
+  </>;
+}
+
+export default function HomeHost({staff}) {
+  const [groups,setGroups] = useState(null);
+  const [selected,setSelected] = useState('');
+  const [summary,setSummary] = useState(null);
+  const [error,setError] = useState('');
+  const [revision,setRevision] = useState(0);
+  const reload = () => setRevision(r=>r+1);
+  const userId = staff.user_id;
+  useEffect(() => {
+    const controller = new AbortController();
+    const {signal} = controller;
+    setError('');
+    setSummary(null);
+    async function load() {
+      const {home_groups:list} = await request(userId,'my-commander-accounts',{signal});
+      if (!Array.isArray(list)) throw new Error('Unable To Read Your Home Games');
+      if (signal.aborted) return;
+      setGroups(list);
+      const id = list.find(item=>item.id===selected)?.id || list[0]?.id;
+      if (!id) return;
+      const data = await request(userId,'home-games/host-summary?group_id='+encodeURIComponent(id),{signal});
+      if (data.id !== id || !Array.isArray(data.events)) throw new Error('Unable To Verify Your Home Game');
+      if (!signal.aborted) setSummary(data);
+    }
+    load().catch(e=>{if (!signal.aborted) setError(e.message || 'Unable To Load Games');});
+    return ()=>controller.abort();
+  }, [userId,selected,revision]);
+  return <main className={styles.root}>
+    <div className={styles.heading}><strong>Home Game</strong><SatinButton aria-label="Refresh Games" onClick={reload}><RefreshCw size={17}/></SatinButton></div>
+    {groups?.length>1 && <select aria-label="Select Home Game" value={summary?.id || selected || groups[0].id}
+      onChange={e=>{setSummary(null);setSelected(e.target.value);}}>
+      {groups.map(g=><option key={g.id} value={g.id}>{g.name} · {g.city}</option>)}
+    </select>}
+    {error ? <div role="alert">{error} <SatinButton onClick={reload}>Retry</SatinButton></div> :
+      groups?.length===0 ? <SatinPanel className={styles.panel}><h1>Host Your First Game</h1><p>Choose Your City, Set Membership Approval And Invite Players.</p>
+        <LinkKey primary href={groupsPath+'/create'}>Create My Home Game</LinkKey>
+        <LinkKey href={groupsPath+'/join'}>Join With A Code</LinkKey></SatinPanel> :
+      summary ? <Workspace key={summary.id} group={summary} userId={userId} role={staff.role} reload={reload}/> :
+      <p role="status">Loading Your Games...</p>}
+  </main>;
+}

@@ -91,6 +91,8 @@ describe('GET /api/home-games/events (list)', () => {
   it('unchanged: the list carries the caller\'s own reply and not the RSVP list', async () => {
     const e = fromList(await list('yes'), 'ev-rsvp');
     expect(e.my_rsvp).toBe('yes');
+    expect(e.my_confirmed).toBe(false);
+    expect(fromList(await list('confirmed'), 'ev-approved').my_confirmed).toBe(true);
     expect(e.commander_home_rsvps).toBeUndefined();
     expect(e.neighborhood).toBe('North Side');
   });
