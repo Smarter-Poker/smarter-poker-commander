@@ -1,5 +1,7 @@
 /**
  * Phase 39: 2-Day Forensic Bug Audit, QR Deep-Link Wiring & UI Polish Tests
+ * Covers settings dirty-tab tracking, website URL scheme validation, claim reset,
+ * home-game bounds, DistributionHealthCard QR links, and venue-timezone promos.
  */
 import { describe, it, expect } from 'vitest';
 import fs from 'fs';
