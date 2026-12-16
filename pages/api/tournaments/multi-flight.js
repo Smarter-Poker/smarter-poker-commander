@@ -228,7 +228,10 @@ export default async function handler(req, res) {
 
     if (broadcast_to_smarter !== false) {
       try {
-        await sb.from('poker_venues').update({ has_tournaments: true }).eq('id', venue_id).neq('has_tournaments', true);
+        const { error: venueFlagErr } = await sb.from('poker_venues').update({ has_tournaments: true }).eq('id', venue_id).neq('has_tournaments', true);
+        if (venueFlagErr) {
+          console.warn('[tournaments/multi-flight] has_tournaments sync warning:', venueFlagErr.message || venueFlagErr);
+        }
       } catch (venueFlagErr) {
         console.warn('[tournaments/multi-flight] has_tournaments sync warning:', venueFlagErr?.message || venueFlagErr);
       }

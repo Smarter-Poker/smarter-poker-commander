@@ -996,7 +996,10 @@ async function createTournament(req, res, staff) {
       const created = Array.isArray(createdRows) ? createdRows : [];
       if (broadcast_to_smarter !== false) {
         try {
-          await getSupabase().from('poker_venues').update({ has_tournaments: true }).eq('id', venue_id).neq('has_tournaments', true);
+          const { error: venueFlagErr } = await getSupabase().from('poker_venues').update({ has_tournaments: true }).eq('id', venue_id).neq('has_tournaments', true);
+          if (venueFlagErr) {
+            console.warn('[tournaments/index] has_tournaments sync warning:', venueFlagErr.message || venueFlagErr);
+          }
         } catch (venueFlagErr) {
           console.warn('[tournaments/index] has_tournaments sync warning:', venueFlagErr?.message || venueFlagErr);
         }
@@ -1067,7 +1070,10 @@ async function createTournament(req, res, staff) {
 
     if (broadcast_to_smarter !== false) {
       try {
-        await getSupabase().from('poker_venues').update({ has_tournaments: true }).eq('id', venue_id).neq('has_tournaments', true);
+        const { error: venueFlagErr } = await getSupabase().from('poker_venues').update({ has_tournaments: true }).eq('id', venue_id).neq('has_tournaments', true);
+        if (venueFlagErr) {
+          console.warn('[tournaments/index] has_tournaments sync warning:', venueFlagErr.message || venueFlagErr);
+        }
       } catch (venueFlagErr) {
         console.warn('[tournaments/index] has_tournaments sync warning:', venueFlagErr?.message || venueFlagErr);
       }
