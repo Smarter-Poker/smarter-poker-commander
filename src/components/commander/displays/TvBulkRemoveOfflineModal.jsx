@@ -26,22 +26,24 @@ export default function TvBulkRemoveOfflineModal({
     [devices]
   );
 
-  const [selectedIds, setSelectedIds] = useState([]);
+  const [choices, setSelectedIds] = useState([]);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
     if (!open) return;
     setErrorMsg('');
-    // Pre-select offline room TVs (leaving tablets unchecked by default unless opted in).
-    const defaultIds = offlineDevices
-      .filter((d) => ['tv', 'monitor', 'projector'].includes(String(d.device_type || '').toLowerCase()))
-      .map((d) => d.device_id);
-    setSelectedIds(defaultIds.length > 0 ? defaultIds : offlineDevices.map((d) => d.device_id));
-  }, [open, offlineDevices]);
+    setSelectedIds([]);
+  }, [open, venueId]);
+
+  useEffect(() => {
+    const offline = new Set(offlineDevices.map(d => d.device_id));
+    setSelectedIds(prev => prev.every(id => offline.has(id)) ? prev : prev.filter(id => offline.has(id)));
+  }, [offlineDevices]);
 
   if (!open) return null;
 
+  const selectedIds = choices.filter(id => offlineDevices.some(d => d.device_id === id));
   const selectedSet = new Set(selectedIds);
   const toggleOne = (id) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -69,14 +71,18 @@ export default function TvBulkRemoveOfflineModal({
         return;
       }
       const apiRemoved = asArray(apiData(json).removed_ids);
-      const removedIds = apiRemoved.length > 0 ? apiRemoved : selectedIds;
+      const removedIds = apiRemoved.filter(id => selectedIds.includes(id));
+      if (!removedIds.length) {
+        setErrorMsg('Removal Unconfirmed. Refresh Devices Before Trying Again.');
+        return;
+      }
       broadcastChange('displays');
       for (const did of removedIds) {
         broadcastTvSignal(venueId, 'config', { device_id: did, removed: true, unpaired: true });
       }
       onToast?.({
         type: 'success',
-        text: `${removedIds.length} ${removedIds.length === 1 ? 'Offline Device' : 'Offline Devices'} Removed`,
+        text: `${removedIds.length} ${removedIds.length === 1 ? 'Offline Device' : 'Offline Devices'} Removed${removedIds.length < selectedIds.length ? " · Recently Active Or Changed Devices Kept" : ""}`,
       });
       await onRemoved?.(removedIds);
       onClose?.();
@@ -105,7 +111,7 @@ export default function TvBulkRemoveOfflineModal({
               Remove Offline TVs &amp; Devices
             </h3>
             <p className="text-xs text-[#9FB3C8] mt-0.5">
-              Select Stale Or Retired Devices To Permanently Delete And Revoke Signed Access.
+              Only Remove Retired Devices. Removal Erases Settings And Requires Pairing Again. For A Missing TV, Reopen Commander TV On The Stick First.
             </p>
           </div>
           <SatinButton
@@ -197,7 +203,7 @@ export default function TvBulkRemoveOfflineModal({
                           </div>
                           <p className="text-[11px] text-[#9FB3C8] flex flex-wrap items-center gap-1.5 mt-0.5">
                             <WifiOff className="w-3 h-3 text-[#EF4444]" aria-hidden="true" />
-                            <span>{seenText ? `Offline Since ${seenText}` : 'Offline: Never Connected'}</span>
+                            <span>{seenText ? `Last Seen ${seenText}` : 'Offline: Never Connected'}</span>
                             <span>&middot;</span>
                             <span className="font-mono">{dev.device_id}</span>
                           </p>

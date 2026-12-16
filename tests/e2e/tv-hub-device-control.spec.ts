@@ -296,6 +296,7 @@ test('Remove TV button on paired TV card confirms, sends DELETE, and removes the
 test('Remove TV shows server errors honestly and keeps the TV when DELETE is refused', async ({ page, context, baseURL }) => {
   await fixtures(context, baseURL, { failDelete: true });
   await page.goto('/commander/displays#display-devices');
+  await page.getByTestId('tv-tools').locator('summary').click();
   const tileRemoveBtn = page.getByTestId('tv-wall-remove-btn-tv-rail');
   await expect(tileRemoveBtn).toBeVisible({ timeout: 60000 });
   await expect(tileRemoveBtn).toContainText('Remove TV');
@@ -328,11 +329,18 @@ test('Bulk Remove Offline TVs modal removes selected offline TVs in one batch', 
     ],
   });
   await page.goto('/commander/displays#display-devices');
+  await page.getByTestId('tv-tools').locator('summary').click();
+  const list = page.getByRole('list', { name: 'Paired TVs' });
+  await expect(list.getByRole('button')).toHaveCount(3);
+  await expect(list.getByRole('button', { name: /Bar TV/ })).toContainText('Offline');
   const openBtn = page.getByTestId('open-bulk-remove-offline-btn');
   await expect(openBtn).toContainText('Remove Offline TVs (2)', { timeout: 60000 });
   await openBtn.click();
   const modal = page.getByTestId('tv-bulk-remove-modal');
   await expect(modal).toBeVisible();
+  await expect(page.getByTestId('confirm-bulk-remove-btn')).toBeDisabled();
+  await page.getByTestId('bulk-remove-row-tv-bar').click();
+  await page.getByTestId('bulk-remove-row-tv-lobby-old').click();
   await page.getByTestId('confirm-bulk-remove-btn').click();
   await expect(page.locator('#tv-card-tv-bar')).toHaveCount(0);
   await expect(page.locator('#tv-card-tv-lobby-old')).toHaveCount(0);
@@ -352,6 +360,7 @@ test('Inline Rename, Location Note, Playlist Reorder, Wall Order, Search/Filters
   // Pre-Shift TV Wall Readiness banner visible
   await expect(page.getByTestId('tv-readiness-banner')).toBeVisible({ timeout: 60000 });
 
+  await page.getByTestId('tv-tools').locator('summary').click();
   // One-tap Identify All TVs & Capture All Proofs
   await page.getByTestId('identify-all-tvs-btn').click();
   await expect(page.getByText('Identify Flash Sent To 2 Room TVs')).toBeVisible();
@@ -402,6 +411,9 @@ test('Inline Rename, Location Note, Playlist Reorder, Wall Order, Search/Filters
   await page.getByTestId('clear-device-filters-btn').click();
 
   // Duplicate-free Quick-Pair: duplicate-name warning + Replace Offline TV selector
+  await expect(page.getByTestId('pair-tv-by-code-bar')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Pair TV Device', exact: true }).click();
+  await page.getByRole('button', { name: 'Enter TV Code', exact: true }).click();
   await page.locator('#claim-tv-name').fill('Bar TV');
   await expect(page.getByTestId('pair-duplicate-offline-warning')).toBeVisible();
   await page.getByTestId('pair-use-replace-btn').click();
@@ -421,6 +433,7 @@ test('brush role sees supervisor fleet actions disabled and manager bulk remove 
   await fixtures(context, baseURL, { role: 'brush' });
   await page.goto('/commander/displays#display-devices');
   await expect(page.getByTestId('remove-device-btn-tv-bar')).toBeEnabled({ timeout: 60000 });
+  await page.getByTestId('tv-tools').locator('summary').click();
   await expect(page.getByTestId('identify-all-tvs-btn')).toBeDisabled();
   await expect(page.getByTestId('capture-all-proofs-btn')).toBeDisabled();
   await expect(page.getByTestId('open-bulk-remove-offline-btn')).toHaveCount(0);

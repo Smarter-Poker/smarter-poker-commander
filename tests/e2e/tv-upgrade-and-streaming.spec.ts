@@ -190,6 +190,7 @@ test('Displays hub fleet telemetry, force reload, emergency override, portrait t
   await expect(page.getByRole('button', { name: 'Copy Website Embed Code' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Copy Public Promo Link' })).toBeVisible();
 
+  await page.getByTestId('tv-tools').locator('summary').click();
   // Batch Reload Outdated TVs (targets only tv-lounge)
   await page.getByRole('button', { name: /Reload Outdated TVs \(1\)/ }).click();
   await expect.poll(() => writes.some((w) => w.path === '/displays/tv-lounge/config' && (w.body as { force_reload?: boolean })?.force_reload === true)).toBe(true);

@@ -29,6 +29,7 @@ import { isInternalPairingRow } from '../../../src/lib/commander/tvPairing';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
+const TWO_MINUTES = 2 * 60 * 1000;
 let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
@@ -105,7 +106,7 @@ async function handleGet(req, res, staff) {
 
     if (error) throw error;
 
-    const TWO_MINUTES = 2 * 60 * 1000;
+
     const enriched = (displays || [])
       .filter((d) => !isInternalPairingRow(d))
       .map(d => ({
@@ -426,14 +427,17 @@ async function handleBulkDelete(req, res, staff) {
       .delete()
       .eq('venue_id', venue_id)
       .in('device_id', targetIds)
+      .in('id', validTargets.map(row => row.id))
+      // Recheck at DELETE time. A TV can reconnect while staff review the list.
+      .or(`last_heartbeat.is.null,last_heartbeat.lte.${new Date(Date.now() - TWO_MINUTES).toISOString()}`)
       .select('id, device_id');
 
     if (delErr) throw delErr;
     const removedIds = (Array.isArray(deletedRows) ? deletedRows : []).map((r) => r.device_id);
     if (removedIds.length === 0) {
-      return res.status(404).json({
+      return res.status(409).json({
         success: false,
-        error: { code: 'NOT_FOUND', message: 'No Matching Displays Found' }
+        error: { code: 'DISPLAY_STATUS_CHANGED', message: 'Device Status Changed Or Recently Active. Refresh And Review Offline Devices.' }
       });
     }
 
