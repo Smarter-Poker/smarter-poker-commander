@@ -21,6 +21,7 @@ export const SUPPORTED_SOCIAL_EVENTS = Object.freeze([
   'fill_table_blast',
   'weekly_recap',
   'league_recap',
+  'promotion_launched',
 ]);
 
 const EMAIL_RE = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
@@ -86,6 +87,8 @@ export function buildSocialEventKey(eventType, data = {}) {
       return `weekly_recap:${data.venue_id || 'v'}:${String(data.week_key || 'current').trim()}`;
     case 'league_recap':
       return `league_recap:${data.league_id || 'lg'}:w${Number(data.week || 0)}`;
+    case 'promotion_launched':
+      return `promotion_launched:${data.promotion_id || 'p'}`;
     default:
       return `${type}:${data.id || Date.now()}`;
   }
@@ -270,6 +273,37 @@ export function formatSocialEventPost(eventType, data = {}) {
         league_name: leagueName,
         week: weekNum,
         prize_pool: prizePool || null,
+        auto_published: true,
+        published_at: nowIso,
+      },
+    };
+  }
+
+  if (type === 'promotion_launched') {
+    const promoName = sanitizePublicNote(data.name || 'Room Promotion', 100);
+    const prizeText = data.prize_value
+      ? `$${Number(data.prize_value).toLocaleString()}`
+      : sanitizePublicNote(data.prize_description || '', 80);
+    const descText = sanitizePublicNote(data.description || '', 160);
+    const headline = prizeText
+      ? `NEW PROMOTION: ${promoName} (${prizeText})`
+      : `NEW PROMOTION: ${promoName}`;
+    const lines = [
+      headline,
+      descText || null,
+      venueName ? `Now Running At ${venueName} On Smarter.Poker.` : 'Now Running On Smarter.Poker.',
+    ].filter(Boolean);
+
+    return {
+      content: lines.join('\n'),
+      content_type: 'event',
+      metadata: {
+        commander_event_type: 'promotion_launched',
+        commander_event_key: eventKey,
+        promotion_id: data.promotion_id || null,
+        promotion_name: promoName,
+        promotion_type: data.promotion_type || null,
+        prize_value: Number.isFinite(Number(data.prize_value)) ? Number(data.prize_value) : null,
         auto_published: true,
         published_at: nowIso,
       },

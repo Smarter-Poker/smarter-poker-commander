@@ -215,4 +215,26 @@ describe('Club Commander <-> Poker Near Me Claim & Sync Bridge Laws', () => {
     expect(multiFlightSrc).toContain('has_tournaments: true');
     expect(highHandsSrc).toContain('publishVenueSocialEvent');
   });
+
+  it('Phase 33: auto-publishes launched promotions, filters expired promos & stale games publicly, syncs full profile on Sync Now, and keeps has_tournaments & hours_synced aligned', () => {
+    const socialAutoPostSrc = read('src/lib/commander/socialAutoPost.js');
+    const promosIndexSrc = read('pages/api/promotions/index.js');
+    const promosIdSrc = read('pages/api/promotions/[id].js');
+    const venueIdApiSrc = read('pages/api/venues/[id].js');
+    const distSyncSrc = read('pages/api/distribution/sync.js');
+    const distHealthSrc = read('pages/api/distribution/health.js');
+    const tourneyIdSrc = read('pages/api/tournaments/[id].js');
+    const copyDaySrc = read('pages/api/tournaments/copy-day.js');
+
+    expect(socialAutoPostSrc).toContain("'promotion_launched'");
+    expect(promosIndexSrc).toContain("eventType: 'promotion_launched'");
+    expect(promosIdSrc).toContain("eventType: 'promotion_launched'");
+    expect(venueIdApiSrc).toContain('p.is_active === false');
+    expect(venueIdApiSrc).toContain('freshCutoffMs');
+    expect(distSyncSrc).toContain('pageUpdates.avatar_url = resolvedLogoUrl');
+    expect(distSyncSrc).toContain('hasBroadcastTournaments');
+    expect(distHealthSrc).toContain('venue.hours_weekday');
+    expect(tourneyIdSrc).toContain('has_tournaments: true');
+    expect(copyDaySrc).toContain('has_tournaments: true');
+  });
 });

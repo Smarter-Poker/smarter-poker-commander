@@ -108,7 +108,7 @@ export default async function handler(req, res) {
 
     const { data: venue, error: venueErr } = await supabase
       .from('poker_venues')
-      .select('id, name, city, state, country, website, phone, logo_url, cover_photo_url, about, slug, commander_enabled, commander_activated_at, claimed_by, social_hub_page_id, social_hub_page_url')
+      .select('id, name, city, state, country, website, phone, logo_url, cover_photo_url, about, tagline, hours, has_tournaments, slug, commander_enabled, commander_activated_at, claimed_by, social_hub_page_id, social_hub_page_url')
       .eq('id', venueId)
       .maybeSingle();
 
@@ -130,6 +130,35 @@ export default async function handler(req, res) {
     }
 
     const nowIso = new Date().toISOString();
+    let resolvedLogoUrl = venue.logo_url || null;
+    if (!resolvedLogoUrl) {
+      const { data: settingsLogoRow, error: settingsLogoErr } = await supabase
+        .from('commander_venue_settings')
+        .select('club_logo_url')
+        .eq('venue_id', venueId)
+        .maybeSingle();
+      if (settingsLogoErr) {
+        console.warn('[distribution/sync] Settings logo lookup warning:', settingsLogoErr.message || settingsLogoErr);
+      } else if (settingsLogoRow?.club_logo_url) {
+        resolvedLogoUrl = settingsLogoRow.club_logo_url;
+      }
+    }
+    let hasBroadcastTournaments = Boolean(venue.has_tournaments);
+    if (!hasBroadcastTournaments) {
+      const { data: tourneyProbe, error: tourneyProbeErr } = await supabase
+        .from('commander_tournaments')
+        .select('id')
+        .eq('venue_id', venueId)
+        .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
+        .neq('status', 'cancelled')
+        .limit(1);
+      if (tourneyProbeErr) {
+        console.warn('[distribution/sync] Tournament probe warning:', tourneyProbeErr.message || tourneyProbeErr);
+      } else if (Array.isArray(tourneyProbe) && tourneyProbe.length > 0) {
+        hasBroadcastTournaments = true;
+      }
+    }
+    const resolvedDescription = (venue.about || venue.tagline || '').trim() || null;
     // Only ever pass a verified auth.users UUID (NEVER commander_staff.id -> FK 23503 crash)
     const candidateOwner = venue.claimed_by || staff.user_id || staff.linked_user_id || null;
     const resolvedOwnerId = candidateOwner && UUID_RE.test(String(candidateOwner).trim())
@@ -146,9 +175,9 @@ export default async function handler(req, res) {
       country: venue.country || 'US',
       phone: venue.phone || null,
       website: venue.website || null,
-      logoUrl: venue.logo_url || null,
+      logoUrl: resolvedLogoUrl,
       coverUrl: venue.cover_photo_url || null,
-      about: venue.about || null,
+      about: resolvedDescription,
     });
 
     if (!ensureRes?.ok && !ensureRes?.socialPage?.id) {
@@ -170,6 +199,13 @@ export default async function handler(req, res) {
         pageUpdates.is_public = true;
         hasPageUpdate = true;
       }
+      if (resolvedLogoUrl) { pageUpdates.avatar_url = resolvedLogoUrl; hasPageUpdate = true; }
+      if (venue.cover_photo_url) { pageUpdates.cover_url = venue.cover_photo_url; hasPageUpdate = true; }
+      if (resolvedDescription) { pageUpdates.description = resolvedDescription; hasPageUpdate = true; }
+      if (venue.phone) { pageUpdates.phone = venue.phone; hasPageUpdate = true; }
+      if (venue.website) { pageUpdates.website = venue.website; hasPageUpdate = true; }
+      if (venue.city) { pageUpdates.location_city = venue.city; hasPageUpdate = true; }
+      if (venue.state) { pageUpdates.location_state = venue.state; hasPageUpdate = true; }
 
       let nextSlug = null;
       if (forceSlugUpdate && requestedSlug && requestedSlug !== socialPage.slug) {
@@ -226,6 +262,8 @@ export default async function handler(req, res) {
       ...(socialPage?.id ? { social_hub_page_id: socialPage.id } : {}),
       ...(!venue.commander_activated_at ? { commander_activated_at: nowIso } : {}),
       ...((!venue.slug || isReservedOrUnsafeSocialSlug(venue.slug)) ? { slug: finalSlug } : {}),
+      ...(!venue.logo_url && resolvedLogoUrl ? { logo_url: resolvedLogoUrl } : {}),
+      ...(!venue.has_tournaments && hasBroadcastTournaments ? { has_tournaments: true } : {}),
     };
 
     const { data: updatedVenue, error: venueUpdErr } = await supabase

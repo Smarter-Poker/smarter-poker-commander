@@ -9,7 +9,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { publicVenueRow, publicGameRow } from '../../../src/lib/commander/publicVenue';
 import { lookupOutcome, sendLookupFailure } from '../../../src/lib/commander/publicLookup';
-import { businessDayStartISO, venueTimeZone } from '../../../src/lib/commander/businessDate';
+import { businessDayStartISO, businessDateKey, venueTimeZone } from '../../../src/lib/commander/businessDate';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { canVenueUseHardStop, maskHardStopFields } from '../../../src/lib/commander/hardStopAccess';
 import { validateVenueProfileHours } from '../../../vendor/commander-shared/src/lib/commander/pokerVenuesSchema';
@@ -134,7 +134,7 @@ async function handleGet(req, res, venueId) {
       // Active promotions (sanitized public fields only).
       supabase
         .from('commander_promotions')
-        .select('id, name, description, promotion_type, prize_type, prize_value, prize_description, start_date, end_date, days_of_week, start_time, end_time, is_recurring, image_url, is_featured, status')
+        .select('id, name, description, promotion_type, prize_type, prize_value, prize_description, start_date, end_date, days_of_week, start_time, end_time, is_recurring, image_url, is_featured, status, is_active')
         .eq('venue_id', venueId)
         .eq('status', 'active')
         .order('is_featured', { ascending: false })
@@ -150,17 +150,30 @@ async function handleGet(req, res, venueId) {
     const outcome = lookupOutcome({ error: venueRead.error, record: venue, noun: 'Venue' });
     if (sendLookupFailure(res, outcome)) return;
 
-    const currentGames = gamesRead.data;
+    const freshCutoffMs = Date.now() - 24 * 60 * 60 * 1000;
+    const currentGames = (gamesRead.data || []).filter((g) => {
+      if (!g?.created_at) return true;
+      const ms = Date.parse(g.created_at);
+      return !Number.isFinite(ms) || ms >= freshCutoffMs;
+    });
     const waitlists = waitlistRead.data;
     const rawSettings = settingsRead.data;
     const hardStopAllowed = canVenueUseHardStop(venue?.commander_tier);
     const settings = rawSettings
       ? (hardStopAllowed ? rawSettings : maskHardStopFields(rawSettings))
       : null;
-    const venueDayStart = Date.parse(businessDayStartISO(new Date(), venueTimeZone(venue)));
+    const tz = venueTimeZone(venue);
+    const nowDate = new Date();
+    const venueDayStart = Date.parse(businessDayStartISO(nowDate, tz));
+    const venueTodayKey = businessDateKey(nowDate, tz);
     const todaysTournaments = (tournamentsRead.data || [])
       .filter(t => !t.scheduled_start || Date.parse(t.scheduled_start) >= venueDayStart);
-    const activePromotions = promotionsRead.data;
+    const activePromotions = (promotionsRead.data || []).filter((p) => {
+      if (p.is_active === false) return false;
+      if (p.start_date && String(p.start_date).slice(0, 10) > venueTodayKey) return false;
+      if (p.end_date && String(p.end_date).slice(0, 10) < venueTodayKey) return false;
+      return true;
+    });
 
     // Group waitlists by game type and stakes
     const waitlistSummary = {};

@@ -22,6 +22,7 @@ import { announceBigWin, BIG_WIN_SETTING_PATH } from '../../../src/lib/commander
 import { setDeskKey } from '../../../src/lib/commander/deskCustomizationWrite';
 import { recordProgressiveEntry, combineWarnings, cageKeyNote } from '../../../src/lib/commander/progressiveJackpotLedger';
 import { toCents, fromCents } from '../../../src/lib/commander/dedicatedLedgerAdapter';
+import { publishVenueSocialEvent } from '../../../src/lib/commander/socialAutoPost';
 import {
   DUAL_CUSTODY_THRESHOLD_PATH,
   BIG_WIN_PLAYER_ALERTS_PATH,
@@ -1140,6 +1141,26 @@ async function createPromotion(req, res, staff) {
       getSupabase().removeChannel(channel);
     } catch (broadcastErr) {
       console.warn('Broadcast notification failed (non-critical):', broadcastErr?.message || broadcastErr);
+    }
+
+    if (promotion?.id && promotion?.status === 'active') {
+      try {
+        await publishVenueSocialEvent(getSupabase(), {
+          venueId: resolvedVenueId,
+          eventType: 'promotion_launched',
+          data: {
+            promotion_id: promotion.id,
+            name: promotion.name,
+            promotion_type: promotion.promotion_type,
+            prize_value: promotion.prize_value,
+            prize_description: promotion.prize_description,
+            description: promotion.description,
+            venue_name: promotion.poker_venues?.name || '',
+          },
+        });
+      } catch (spErr) {
+        console.warn('[promotions/index] social auto-post warning:', spErr?.message || spErr);
+      }
     }
 
     return res.status(201).json({
