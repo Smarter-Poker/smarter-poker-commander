@@ -62,6 +62,8 @@ export default async function handler(req, res) {
         .from('poker_venues')
         .select('*')
         .eq('is_active', true)
+        .or('is_suppressed.is.null,is_suppressed.eq.false')
+        .is('canonical_venue_id', null)
         .order('trust_score', { ascending: false })
         .limit(Math.min(parseInt(limit) || 50, 500));
 
@@ -89,24 +91,41 @@ export default async function handler(req, res) {
       }
 
       let venues = data || [];
+      const venueIds = venues.map((v) => v.id).filter((id) => id != null);
+      const liveFreshCutoffIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
-      // Fetch active games for all venues in one query
-      const { data: activeGames, error: activeGamesErr } = await getSupabase()
-        .from('commander_games')
-        .select('venue_id, game_type, stakes, status')
-        .in('status', ['running', 'waiting'])
-        .limit(100);
-      if (activeGamesErr) {
-        console.error('[venues] active games lookup error:', activeGamesErr.message || activeGamesErr);
+      // Fetch active games for matched venues in one scoped, freshness-bounded query
+      let activeGames = [];
+      if (venueIds.length > 0) {
+        const { data: gamesData, error: activeGamesErr } = await getSupabase()
+          .from('commander_games')
+          .select('venue_id, game_type, stakes, status')
+          .in('venue_id', venueIds)
+          .in('status', ['running', 'waiting'])
+          .gte('created_at', liveFreshCutoffIso)
+          .limit(1000);
+        if (activeGamesErr) {
+          console.error('[venues] active games lookup error:', activeGamesErr.message || activeGamesErr);
+        } else {
+          activeGames = gamesData || [];
+        }
       }
 
-      // Fetch waitlist counts in one query
-      const { data: waitlistEntries, error: waitlistErr } = await getSupabase()
-        .from('commander_waitlist')
-        .select('venue_id')
-        .eq('status', 'waiting');
-      if (waitlistErr) {
-        console.error('[venues] waitlist lookup error:', waitlistErr.message || waitlistErr);
+      // Fetch waitlist counts for matched venues in one scoped, freshness-bounded query
+      let waitlistEntries = [];
+      if (venueIds.length > 0) {
+        const { data: wlData, error: waitlistErr } = await getSupabase()
+          .from('commander_waitlist')
+          .select('venue_id')
+          .in('venue_id', venueIds)
+          .in('status', ['waiting', 'called'])
+          .gte('created_at', liveFreshCutoffIso)
+          .limit(1000);
+        if (waitlistErr) {
+          console.error('[venues] waitlist lookup error:', waitlistErr.message || waitlistErr);
+        } else {
+          waitlistEntries = wlData || [];
+        }
       }
 
       // Build lookup maps

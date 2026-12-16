@@ -133,6 +133,14 @@ async function getTournament(req, res, id) {
       return res.status(200).json({ success: true, data: { tournament, tool_switches: toolSwitches } });
     }
 
+    if (
+      tournament.broadcast_to_smarter === false
+      || tournament.settings?.test_batch != null
+      || tournament.settings?.is_test_data === true
+    ) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+    }
+
     // Sanitized public payload - strip created_by and reduce entries to a
     // privacy-safe alias with chip/finish summary (no player_id / full name).
     const publicEntries = (tournament.commander_tournament_entries || []).map(e => {

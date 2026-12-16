@@ -237,4 +237,34 @@ describe('Club Commander <-> Poker Near Me Claim & Sync Bridge Laws', () => {
     expect(tourneyIdSrc).toContain('has_tournaments: true');
     expect(copyDaySrc).toContain('has_tournaments: true');
   });
+
+  it('Phase 34: auto-mirrors venue profile & logo to social_pages, filters suppressed/merged venues & stale waitlists, blocks private/test tournaments publicly, and preserves claimed PNM metadata', () => {
+    const clubLinkSrc = read('src/lib/commander/clubAccountLink.js');
+    const settingsApiSrc = read('pages/api/settings.js');
+    const logoApiSrc = read('pages/api/settings/logo.js');
+    const venuesIndexSrc = read('pages/api/venues/index.js');
+    const venueIdApiSrc = read('pages/api/venues/[id].js');
+    const gamesLiveSrc = read('pages/api/games/live.js');
+    const tourneyIdSrc = read('pages/api/tournaments/[id].js');
+    const clockApiSrc = read('pages/api/tournaments/[id]/clock.js');
+    const tourneyIndexSrc = read('pages/api/tournaments/index.js');
+    const createSubSrc = read('pages/api/create-subscription.js');
+
+    expect(clubLinkSrc).toContain('export async function mirrorVenueProfileToSocialPage');
+    expect(clubLinkSrc).toContain('if (!existingPage.owner_id && validOwnerId)');
+    expect(settingsApiSrc).toContain('mirrorVenueProfileToSocialPage');
+    expect(logoApiSrc).toContain('profile_photo_url: null');
+    expect(logoApiSrc).toContain('mirrorVenueProfileToSocialPage');
+    expect(venuesIndexSrc).toContain('is_suppressed.is.null,is_suppressed.eq.false');
+    expect(venuesIndexSrc).toContain('liveFreshCutoffIso');
+    expect(venueIdApiSrc).toContain("in('status', ['waiting', 'called'])");
+    expect(venueIdApiSrc).toContain('mirrorVenueProfileToSocialPage');
+    expect(gamesLiveSrc).toContain('g.poker_venues?.is_suppressed !== true');
+    expect(tourneyIdSrc).toContain('tournament.broadcast_to_smarter === false');
+    expect(clockApiSrc).toContain("'broadcast_to_smarter'");
+    expect(clockApiSrc).toContain('!fullNamesResolved');
+    expect(tourneyIndexSrc).toContain('poker_venues!inner (id, name, city, state, is_active, is_suppressed, canonical_venue_id)');
+    expect(createSubSrc).toContain('!existingVenue.commander_activated_at');
+    expect(createSubSrc).toContain('commander_activated_at: null');
+  });
 });

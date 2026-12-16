@@ -13,6 +13,7 @@ import { businessDayStartISO, businessDateKey, venueTimeZone } from '../../../sr
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { canVenueUseHardStop, maskHardStopFields } from '../../../src/lib/commander/hardStopAccess';
 import { validateVenueProfileHours } from '../../../vendor/commander-shared/src/lib/commander/pokerVenuesSchema';
+import { mirrorVenueProfileToSocialPage } from '../../../src/lib/commander/clubAccountLink';
 
 let _supabase = null;
 function getSupabase() {
@@ -110,9 +111,9 @@ async function handleGet(req, res, venueId) {
       // Waitlist entries, summarised by game type and stakes below
       supabase
         .from('commander_waitlist')
-        .select('game_type, stakes, id')
+        .select('game_type, stakes, id, created_at')
         .eq('venue_id', venueId)
-        .eq('status', 'waiting'),
+        .in('status', ['waiting', 'called']),
       // Public venue settings (comp rate, room open, house rules, display prefs).
       // commander_venue_settings SELECT is public.
       supabase
@@ -156,7 +157,11 @@ async function handleGet(req, res, venueId) {
       const ms = Date.parse(g.created_at);
       return !Number.isFinite(ms) || ms >= freshCutoffMs;
     });
-    const waitlists = waitlistRead.data;
+    const waitlists = (waitlistRead.data || []).filter((w) => {
+      if (!w?.created_at) return true;
+      const ms = Date.parse(w.created_at);
+      return !Number.isFinite(ms) || ms >= freshCutoffMs;
+    });
     const rawSettings = settingsRead.data;
     const hardStopAllowed = canVenueUseHardStop(venue?.commander_tier);
     const settings = rawSettings
@@ -320,6 +325,8 @@ async function handlePatch(req, res, venueId, staff) {
         error: { code: 'DATABASE_ERROR', message: 'Failed To Update Venue' }
       });
     }
+
+    await mirrorVenueProfileToSocialPage(getSupabase(), venueId, updates).catch(() => {});
 
     return res.status(200).json({
       success: true,

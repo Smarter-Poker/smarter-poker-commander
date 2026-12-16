@@ -559,19 +559,38 @@ async function resolveVenueSocialPage(supabase, venueNum, warnings) {
   return socialPage;
 }
 
-async function syncExistingSocialPageMirrors(supabase, venueNum, venueStr, venueRow, existingPage) {
+async function syncExistingSocialPageMirrors(supabase, venueNum, venueStr, venueRow, existingPage, ownerUserId = null) {
   const existingSlug = existingPage.slug || null;
   const expectedUrl = buildCanonicalSocialPagePath(existingPage);
+  const validOwnerId = ownerUserId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(ownerUserId).trim())
+    ? String(ownerUserId).trim()
+    : null;
 
-  if (!existingPage.linked_venue_id) {
+  const spBackfill = {};
+  if (!existingPage.linked_venue_id) spBackfill.linked_venue_id = venueStr;
+  if (!existingPage.owner_id && validOwnerId) spBackfill.owner_id = validOwnerId;
+
+  if (Object.keys(spBackfill).length > 0) {
     const { error: spBackfillErr } = await supabase
       .from('social_pages')
-      .update({ linked_venue_id: venueStr })
+      .update(spBackfill)
       .eq('id', existingPage.id);
     if (spBackfillErr) {
-      console.warn('[clubAccountLink] social_pages linked_venue_id backfill warning:', spBackfillErr.message || spBackfillErr);
+      console.warn('[clubAccountLink] social_pages backfill warning:', spBackfillErr.message || spBackfillErr);
     } else {
-      existingPage = { ...existingPage, linked_venue_id: venueStr };
+      existingPage = { ...existingPage, ...spBackfill };
+    }
+  }
+
+  if (validOwnerId && existingPage.id) {
+    const { error: ownerFollowErr } = await supabase
+      .from('social_page_followers')
+      .upsert(
+        { page_id: existingPage.id, user_id: validOwnerId, role: 'owner', status: 'approved' },
+        { onConflict: 'page_id,user_id', ignoreDuplicates: true }
+      );
+    if (ownerFollowErr) {
+      console.warn('[clubAccountLink] social_page_followers owner upsert warning:', ownerFollowErr.message || ownerFollowErr);
     }
   }
 
@@ -605,6 +624,59 @@ async function syncExistingSocialPageMirrors(supabase, venueNum, venueStr, venue
     socialPage: existingPage,
     socialHubUrl: expectedUrl || venueRow?.social_hub_page_url || null,
   };
+}
+
+/**
+ * Best-effort mirror of updated `poker_venues` directory/logo fields onto the
+ * venue's linked `social_pages` row so Club Social Page and Poker Near Me stay
+ * in lockstep immediately on save without requiring a manual "Sync Now".
+ */
+export async function mirrorVenueProfileToSocialPage(supabase, venueId, patch = {}) {
+  const venueNum = Number(venueId);
+  if (!Number.isInteger(venueNum) || venueNum <= 0 || !patch || typeof patch !== 'object') {
+    return { ok: false, skipped: true };
+  }
+  const { socialPage, error: findErr } = await findLinkedSocialPage(supabase, venueNum, {});
+  if (findErr) {
+    console.warn('[clubAccountLink] mirrorVenueProfileToSocialPage lookup warning:', findErr.message || findErr);
+    return { ok: false, error: findErr };
+  }
+  if (!socialPage?.id) {
+    return { ok: true, skipped: true };
+  }
+
+  const spPatch = {};
+  if (typeof patch.name === 'string' && patch.name.trim()) spPatch.name = patch.name.trim();
+  if (patch.phone !== undefined) spPatch.phone = typeof patch.phone === 'string' ? patch.phone.trim() || null : patch.phone;
+  if (patch.website !== undefined) spPatch.website = typeof patch.website === 'string' ? patch.website.trim() || null : patch.website;
+  if (patch.city !== undefined) spPatch.location_city = typeof patch.city === 'string' ? patch.city.trim() || null : patch.city;
+  if (patch.state !== undefined) spPatch.location_state = typeof patch.state === 'string' ? patch.state.trim() || null : patch.state;
+  if (patch.about !== undefined || patch.tagline !== undefined) {
+    const desc = (typeof patch.about === 'string' && patch.about.trim())
+      ? patch.about.trim()
+      : (typeof patch.tagline === 'string' && patch.tagline.trim() ? patch.tagline.trim() : null);
+    if (desc !== null) spPatch.description = desc;
+  }
+  if (patch.avatar_url !== undefined) {
+    spPatch.avatar_url = patch.avatar_url;
+  } else if (patch.logo_url !== undefined) {
+    spPatch.avatar_url = patch.logo_url;
+  }
+
+  if (Object.keys(spPatch).length === 0) {
+    return { ok: true, skipped: true };
+  }
+  spPatch.updated_at = new Date().toISOString();
+
+  const { error: updErr } = await supabase
+    .from('social_pages')
+    .update(spPatch)
+    .eq('id', socialPage.id);
+  if (updErr) {
+    console.warn('[clubAccountLink] mirrorVenueProfileToSocialPage update warning:', updErr.message || updErr);
+    return { ok: false, error: updErr };
+  }
+  return { ok: true, updated: true, pageId: socialPage.id };
 }
 
 /**
@@ -663,7 +735,7 @@ export async function ensureVenueSocialPage(supabase, {
   }
 
   if (existingPage?.id) {
-    return syncExistingSocialPageMirrors(supabase, venueNum, venueStr, venueRow, existingPage);
+    return syncExistingSocialPageMirrors(supabase, venueNum, venueStr, venueRow, existingPage, ownerUserId);
   }
 
   const resolvedName = String(venueName || venueRow?.name || `Poker Club ${venueStr}`).trim();
