@@ -57,6 +57,9 @@ function Invite({url, name}) {
 function GameCard({game, board, manage, userId, reload, zone}) {
   const {requestConfirm,ConfirmDialog} = useConfirmAction();
   const running = game.status === 'in_progress';
+  const start = new Date(game.scheduled_date + 'T' + game.start_time + 'Z');
+  const localTime = Number.isNaN(start.valueOf()) ? game.scheduled_date :
+    start.toLocaleString('en-US', {weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZone:'UTC'});
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState('');
   const busyRef = useRef(false);
@@ -77,14 +80,14 @@ function GameCard({game, board, manage, userId, reload, zone}) {
   return <SatinPanel as="article" className={styles.panel}>
     <strong>{running ? 'Game In Progress' : 'Upcoming Game'}</strong>
     <h2>{game.title}</h2>
-    <p>{game.scheduled_date} · {game.start_time?.slice(0,5)} {zone}</p>
+    <p>{localTime} · {zone?.split('/').pop()?.replaceAll('_',' ')}</p>
     <p>{[game.game_type?.toUpperCase(),game.stakes].filter(Boolean).join(' · ')}</p>
     <div className={styles.counts}>
       {[[game.reserved,'Reserved'],[game.open ?? 'N/A','Open'],[game.waiting,'Waiting']].map(([n,label]) =>
         <div key={label}><b>{n}</b>{label}</div>)}
     </div>
     <p>{game.confirmed} Confirmed{game.min_players > game.confirmed && !running ? ' · ' + (game.min_players-game.confirmed) + ' More Needed' : ''}</p>
-    {game.pending > 0 && <a href={manage+'?tab=events'}>{game.pending} Pending RSVP Requests</a>}
+    {game.pending > 0 && <a href={manage+'?tab=events'}>{game.pending} {game.pending === 1 ? 'Pending RSVP Request' : 'Pending RSVP Requests'}</a>}
     <div className={styles.grid}>
       {board && <LinkKey primary href={board+'#lineup'}>View Lineup</LinkKey>}
       <SatinButton size="lg" disabled={busy} onClick={change}>{running ? 'End Game' : 'Start Game'}</SatinButton>
@@ -110,7 +113,7 @@ function Workspace({group, userId, role, reload}) {
       <p>{group.members} Members {group.followers != null && ' · '+group.followers+' Followers'}</p>
       <p>Poker Near Me · {group.listing}</p>
       {group.approval && <p>Membership Approval Required</p>}
-      {group.pending > 0 && <LinkKey href={members}>{group.pending} Membership Requests</LinkKey>}
+      {group.pending > 0 && <LinkKey href={members}>{group.pending} {group.pending === 1 ? 'Membership Request' : 'Membership Requests'}</LinkKey>}
     </SatinPanel>
     {(tab === 'Home' || tab === 'Games') && <>
       {group.events.length === 0 && <SatinPanel className={styles.panel}><h2>No Games Scheduled</h2><p>Choose A Date And Invite Your Players.</p></SatinPanel>}
@@ -158,13 +161,18 @@ export default function HomeHost({staff}) {
   const [summary,setSummary] = useState(null);
   const [error,setError] = useState('');
   const [revision,setRevision] = useState(0);
-  const reload = () => setRevision(r=>r+1);
+  const [refresh,setRefresh] = useState(0);
+  useEffect(() => {
+    const resume = () => setRefresh(n=>n+1);
+    window.addEventListener('focus',resume);
+    return ()=>window.removeEventListener('focus',resume);
+  },[]);
+  const reload = () => { setSummary(null); setRevision(r=>r+1); };
   const userId = staff.user_id;
   useEffect(() => {
     const controller = new AbortController();
     const {signal} = controller;
     setError('');
-    setSummary(null);
     async function load() {
       const {home_groups:list} = await request(userId,'my-commander-accounts',{signal});
       if (!Array.isArray(list)) throw new Error('Unable To Read Your Home Games');
@@ -176,11 +184,11 @@ export default function HomeHost({staff}) {
       if (data.id !== id || !Array.isArray(data.events)) throw new Error('Unable To Verify Your Home Game');
       if (!signal.aborted) setSummary(data);
     }
-    load().catch(e=>{if (!signal.aborted) setError(e.message || 'Unable To Load Games');});
+    load().catch(e=>{if (!signal.aborted) { setSummary(null); setError(e.message || 'Unable To Load Games'); }});
     return ()=>controller.abort();
-  }, [userId,selected,revision]);
+  }, [userId,selected,revision,refresh]);
   return <main className={styles.root}>
-    <div className={styles.heading}><strong>Home Game</strong><SatinButton aria-label="Refresh Games" onClick={reload}><RefreshCw size={17}/></SatinButton></div>
+    <div className={styles.heading}><strong>Home Game</strong><SatinButton size="lg" className={styles.refresh} aria-label="Refresh Games" onClick={reload}><RefreshCw size={17}/></SatinButton></div>
     {groups?.length>1 && <select aria-label="Select Home Game" value={summary?.id || selected || groups[0].id}
       onChange={e=>{setSummary(null);setSelected(e.target.value);}}>
       {groups.map(g=><option key={g.id} value={g.id}>{g.name} · {g.city}</option>)}
