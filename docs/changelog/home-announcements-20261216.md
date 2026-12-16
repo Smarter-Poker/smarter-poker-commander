@@ -1,0 +1,1 @@
+Home Game broadcasts accept the existing composer payload and new audience controls. Authenticated hosts receive exact in-app insert counts. A transaction reuses receipts for duplicate requests, checks active staff and notification preferences, and offers push through the existing notification outbox.

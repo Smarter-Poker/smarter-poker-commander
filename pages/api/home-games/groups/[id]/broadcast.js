@@ -3,8 +3,8 @@
  * POST /api/commander/home-games/groups/[id]/broadcast
  *
  * Fan-out an announcement to a home group's members and/or followers.
- * Calls `broadcast_to_home_group_roster(p_group_id, p_caller_user_id,
- *        p_title, p_body, p_include_members, p_include_followers, p_link_path)`.
+ * Calls `commander_home_announce(p_group_id, p_caller_user_id,
+ *        p_title, p_body, p_include_members, p_include_followers, p_link_path, p_request_key, p_push)`.
  *
  * Security Hardening (Round 2A):
  *  - Rejects protocol-relative `//` and backslash `\` paths in `link_path`
@@ -48,13 +48,19 @@ export default async function handler(req, res) {
     }
 
     const {
-      title,
-      body,
+      message_text,
+      title = typeof message_text === 'string' ? 'Announcement' : undefined,
+      body = message_text,
+      push = false,
       include_members = true,
       include_followers = true,
       link_path = null,
     } = req.body || {};
 
+    const requestKey = req.headers?.['x-idempotency-key'];
+    if (typeof requestKey !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/.test(requestKey) || typeof push !== 'boolean') {
+      return res.status(400).json({ success: false, error: 'Invalid Request Key Or Push Option' });
+    }
     if (typeof title !== 'string' || typeof body !== 'string') {
       return res.status(400).json({ success: false, error: 'Title And Body Are Required' });
     }
@@ -87,7 +93,7 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'Link Path Must Be A Relative Path' });
     }
 
-    const { data: result, error } = await getSupabase().rpc('broadcast_to_home_group_roster', {
+    const { data: result, error } = await getSupabase().rpc('commander_home_announce', {
       p_group_id: groupId,
       p_caller_user_id: user.id,
       p_title: trimmedTitle,
@@ -95,6 +101,8 @@ export default async function handler(req, res) {
       p_include_members: include_members,
       p_include_followers: include_followers,
       p_link_path: link_path,
+      p_request_key: requestKey,
+      p_push: push,
     });
 
     if (error) {
@@ -105,6 +113,8 @@ export default async function handler(req, res) {
     if (result && result.success === false) {
       const code = result.error || 'UNKNOWN';
       const status =
+        code === 'REQUEST_CONFLICT' ? 409 :
+        code === 'RATE_LIMIT_EXCEEDED' ? 429 :
         code === 'AUTH_MISMATCH' ? 401 :
         code === 'NOT_GROUP_STAFF' ? 403 :
         code === 'GROUP_NOT_FOUND' ? 404 :
@@ -114,12 +124,14 @@ export default async function handler(req, res) {
       return res.status(status).json({ success: false, error: code });
     }
 
-    return res.status(200).json({
-      success: true,
-      members_notified: result?.members_notified ?? 0,
-      followers_notified: result?.followers_notified ?? 0,
-      total: result?.total ?? 0,
-    });
+    if (result?.success !== true ||
+        ![result.members_notified, result.followers_notified, result.total].every(n => Number.isSafeInteger(n) && n >= 0) ||
+        result.members_notified + result.followers_notified !== result.total) {
+      return res.status(502).json({ success: false, error: 'Announcement Receipt Unavailable' });
+    }
+    const { members_notified, followers_notified, total } = result;
+    const receipt = { success: true, members_notified, followers_notified, total };
+    return res.status(200).json({ ...receipt, result: receipt });
   } catch (err) {
     try { reportApiError(err, req); } catch (_e) { console.warn('[App] Handled exception:', _e?.message || _e); }
     console.warn('[broadcast]', err?.message || err);
