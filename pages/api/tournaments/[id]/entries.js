@@ -16,6 +16,7 @@ import { claimOpenSeat, promoteNextAlternate } from '../../../../src/lib/command
 import { seatConflictResponse, isUniqueViolation, conflictError } from '../../../../src/lib/commander/dbErrors';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { businessDayStartISO } from '../../../../src/lib/commander/businessDate';
+import { isPublicTournamentRow } from '../../../../src/lib/commander/publicVisibility';
 import { fetchVenueBusinessContext } from '../../../../src/lib/commander/venueTimeZone';
 import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../../src/lib/commander/selfExclusionGuard';
 import { displayPlayLevelNumber } from '../../../../src/lib/parseBlindStructure';
@@ -148,16 +149,7 @@ async function listEntries(req, res, tournamentId) {
     const isStaff = !staffResult.error && Boolean(staffResult.staff);
     if (isStaff) {
       if (denyCrossVenue(res, staffResult.staff, tournament)) return;
-    } else if (
-      tournament.broadcast_to_smarter === false
-      || tournament.settings?.test_batch != null
-      || tournament.settings?.is_test_data === true
-      || (tournament.poker_venues && (
-        tournament.poker_venues.is_active === false
-        || tournament.poker_venues.is_suppressed === true
-        || tournament.poker_venues.canonical_venue_id != null
-      ))
-    ) {
+    } else if (!isPublicTournamentRow(tournament)) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
     }
 
@@ -270,16 +262,7 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
     // not reach another room's event. See src/lib/commander/venueScope.js.
     if (auth.staff) {
       if (denyCrossVenue(res, auth.staff, tournament)) return;
-    } else if (
-      tournament.broadcast_to_smarter === false
-      || tournament.settings?.test_batch != null
-      || tournament.settings?.is_test_data === true
-      || (tournament.poker_venues && (
-        tournament.poker_venues.is_active === false
-        || tournament.poker_venues.is_suppressed === true
-        || tournament.poker_venues.canonical_venue_id != null
-      ))
-    ) {
+    } else if (!isPublicTournamentRow(tournament)) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
     }
 

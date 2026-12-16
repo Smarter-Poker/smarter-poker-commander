@@ -177,7 +177,7 @@ describe('Phase 35: public tournament/venue/distribution/claim hardening invaria
   it('bounds venues/[id].js waitlist in SQL, uses readAllPages in venues/index.js, and hardens distribution + claim rollback', () => {
     const venueDetail = read('pages/api/venues/[id].js');
     expect(venueDetail).toContain(".gte('created_at', liveFreshCutoffIso)");
-    expect(venueDetail).toContain("t.settings?.is_test_data !== true");
+    expect(venueDetail).toMatch(/t\.settings\?\.is_test_data !== true|isPublicTournamentRow/);
 
     const venuesIdx = read('pages/api/venues/index.js');
     expect(venuesIdx).toContain("import { readAllPages } from '../../../src/lib/commander/pagedRead'");

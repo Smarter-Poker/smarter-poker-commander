@@ -16,6 +16,7 @@ import { mergeLiveTablesWithGames } from '../../../src/lib/commander/liveFloorSo
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { comparableHandScore, stripPaidTag } from '../../../src/lib/commander/handScore';
 import { businessDateKey, venueTimeZone } from '../../../src/lib/commander/businessDate';
+import { isPublicVenueRow, isPublicTournamentRow, stripTournamentInternalFields, liveFreshCutoffIso } from '../../../src/lib/commander/publicVisibility';
 
 const RANK_CODE_NAMES = {
   10: 'Royal Flush',
@@ -425,7 +426,7 @@ export default async function handler(req, res) {
     }
 
     const supabase = getSupabase();
-    const lookbackIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const lookbackIso = liveFreshCutoffIso();
 
     const [
       venueRes,
@@ -534,7 +535,7 @@ export default async function handler(req, res) {
 
     const outcome = lookupOutcome({ error: venueError, record: venue, noun: 'Venue' });
     if (sendLookupFailure(res, outcome)) return;
-    if (venue.is_active === false || venue.is_suppressed === true || venue.canonical_venue_id != null) {
+    if (!isPublicVenueRow(venue)) {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Venue Not Found' },
@@ -559,8 +560,8 @@ export default async function handler(req, res) {
 
     const tournamentById = new Map();
     for (const t of [...(liveTournaments || []), ...(upcomingTournaments || [])]) {
-      if (!t || t.settings?.is_test_data === true || t.settings?.test_batch != null) continue;
-      const { settings: _s, ...pubTournament } = t;
+      if (!isPublicTournamentRow(t)) continue;
+      const pubTournament = stripTournamentInternalFields(t);
       const key = pubTournament.id != null ? String(pubTournament.id) : `${pubTournament.name || ''}:${pubTournament.scheduled_start || ''}`;
       if (!tournamentById.has(key)) tournamentById.set(key, pubTournament);
     }

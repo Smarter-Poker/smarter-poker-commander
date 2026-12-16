@@ -12,6 +12,7 @@
 // Auth: PUBLIC - Opt-in Poker Near Me and public venue offerings feed (zero PII).
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { isPublicVenueRow } from '../../../src/lib/commander/publicVisibility';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { normalizeSdColor } from '../../../src/lib/commander/sdPalette';
@@ -91,7 +92,7 @@ export default async function handler(req, res) {
     if (plansRes.error) throw plansRes.error;
     const freerollsRes = { data: freerollRows };
 
-    if (!venueRowActive(venueRes.data) || venueRes.data?.is_suppressed === true || venueRes.data?.canonical_venue_id != null) {
+    if (!venueRowActive(venueRes.data) || !isPublicVenueRow(venueRes.data)) {
       return res.status(404).json({ success: false, error: 'Venue Not Found' });
     }
 

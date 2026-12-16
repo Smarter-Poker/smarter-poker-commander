@@ -11,6 +11,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { lookupOutcome, sendLookupFailure } from '../../../src/lib/commander/publicLookup';
+import { isPublicVenueRow, isPublicTournamentRow, stripTournamentInternalFields, liveFreshCutoffIso } from '../../../src/lib/commander/publicVisibility';
 import { mergeLiveTablesWithGames } from '../../../src/lib/commander/liveFloorSource';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
@@ -171,7 +172,7 @@ export default async function handler(req, res) {
     }
 
     const supabase = getSupabase();
-    const lookbackIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const lookbackIso = liveFreshCutoffIso();
 
     const [venueRes, gamesRes, waitlistRes, tournamentsRes, tablesRes, sessionsRes] = await Promise.all([
       supabase
@@ -226,7 +227,7 @@ export default async function handler(req, res) {
 
     const outcome = lookupOutcome({ error: venueError, record: venue, noun: 'Venue' });
     if (sendLookupFailure(res, outcome)) return;
-    if (venue.is_active === false || venue.is_suppressed === true || venue.canonical_venue_id != null) {
+    if (!isPublicVenueRow(venue)) {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Venue Not Found' },
@@ -250,8 +251,8 @@ export default async function handler(req, res) {
     }
 
     const publicTournaments = (tournaments || [])
-      .filter((t) => t?.settings?.is_test_data !== true && t?.settings?.test_batch == null)
-      .map(({ settings: _s, ...pub }) => pub);
+      .filter(isPublicTournamentRow)
+      .map(stripTournamentInternalFields);
     const liveGames = mergeLiveTablesWithGames(activeTables || [], activeSessions || [], games || []);
     const snapshot = buildVenueLiveSnapshot({
       venue,
