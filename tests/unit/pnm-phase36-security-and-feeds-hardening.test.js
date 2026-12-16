@@ -100,23 +100,23 @@ describe('Phase 36: tournament entries security & public PNM feed hardening', ()
     expect(entriesSrc).toContain("if (!applyRateLimit(req, res, LIMITS.read)) return;");
     expect(entriesSrc).toContain("['scheduled', 'registration', 'registering', 'running', 'paused', 'break']");
     expect(entriesSrc).toContain('tournament.late_reg_open === false');
-    expect(entriesSrc).toContain("tournament.settings?.is_test_data === true");
-    expect(entriesSrc).toContain('tournament.poker_venues.is_suppressed === true');
+    expect(entriesSrc).toMatch(/tournament\.settings\?\.is_test_data === true|isPublicTournamentRow/);
+    expect(entriesSrc).toMatch(/tournament\.poker_venues\.is_suppressed === true|isPublicTournamentRow/);
   });
 
   it('hardens venues/[id], promotions/active, venue-live-snapshot, embed-feed, and venue-offerings', () => {
     const venueDetail = read('pages/api/venues/[id].js');
-    expect(venueDetail).toContain('venue.is_active === false || venue.is_suppressed === true || venue.canonical_venue_id != null');
+    expect(venueDetail).toMatch(/isPublicVenueRow\(venue\)|venue\.is_suppressed === true/);
 
     const activePromos = read('pages/api/promotions/active.js');
     expect(activePromos).toContain('poker_venues:venue_id (id, name, city, state, timezone, is_active, is_suppressed, canonical_venue_id)');
-    expect(activePromos).toContain('p.poker_venues.is_suppressed === true');
+    expect(activePromos).toMatch(/isPublicVenueRow\(p\.poker_venues\)|p\.poker_venues\.is_suppressed === true/);
 
     const snapshot = read('pages/api/public/venue-live-snapshot.js');
     expect(snapshot).toContain('is_active, is_suppressed, canonical_venue_id');
     expect(snapshot).toContain(".gte('created_at', lookbackIso)");
     expect(snapshot).toContain(".or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')");
-    expect(snapshot).toContain("t?.settings?.is_test_data !== true");
+    expect(snapshot).toMatch(/isPublicTournamentRow|t\?\.settings\?\.is_test_data !== true/);
 
     const embedFeed = read('pages/api/public/embed-feed.js');
     expect(embedFeed).toContain('is_active, is_suppressed, canonical_venue_id');
@@ -126,6 +126,6 @@ describe('Phase 36: tournament entries security & public PNM feed hardening', ()
 
     const offerings = read('pages/api/public/venue-offerings.js');
     expect(offerings).toContain('is_active, is_suppressed, canonical_venue_id');
-    expect(offerings).toContain('venueRes.data?.is_suppressed === true || venueRes.data?.canonical_venue_id != null');
+    expect(offerings).toMatch(/isPublicVenueRow\(venueRes\.data\)|venueRes\.data\?\.is_suppressed === true/);
   });
 });

@@ -14,6 +14,7 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { canVenueUseHardStop, maskHardStopFields } from '../../../src/lib/commander/hardStopAccess';
 import { validateVenueProfileHours } from '../../../vendor/commander-shared/src/lib/commander/pokerVenuesSchema';
 import { mirrorVenueProfileToSocialPage } from '../../../src/lib/commander/clubAccountLink';
+import { isPublicVenueRow, isPublicTournamentRow, stripTournamentInternalFields, liveFreshCutoffIso as buildLiveFreshCutoffIso } from '../../../src/lib/commander/publicVisibility';
 
 let _supabase = null;
 function getSupabase() {
@@ -30,6 +31,8 @@ export default async function handler(req, res) {
   try {
     if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
     }
 
     const { id } = req.query;
@@ -94,7 +97,7 @@ async function handleGet(req, res, venueId) {
     // midnight: UTC on Vercel, 6 PM the previous evening in Central).
     const coarseStart = new Date(Date.now() - 36 * 60 * 60 * 1000);
 
-    const liveFreshCutoffIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const liveFreshCutoffIso = buildLiveFreshCutoffIso();
     const [venueRead, gamesRead, waitlistRead, settingsRead, tournamentsRead, promotionsRead] = await Promise.all([
       supabase
         .from('poker_venues')
@@ -155,7 +158,7 @@ async function handleGet(req, res, venueId) {
     const venue = venueRead.data;
     const outcome = lookupOutcome({ error: venueRead.error, record: venue, noun: 'Venue' });
     if (sendLookupFailure(res, outcome)) return;
-    if (venue.is_active === false || venue.is_suppressed === true || venue.canonical_venue_id != null) {
+    if (!isPublicVenueRow(venue)) {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Venue Not Found' }
@@ -184,11 +187,10 @@ async function handleGet(req, res, venueId) {
     const venueTodayKey = businessDateKey(nowDate, tz);
     const todaysTournaments = (tournamentsRead.data || [])
       .filter((t) => (
-        t.settings?.is_test_data !== true
-        && t.settings?.test_batch == null
+        isPublicTournamentRow(t)
         && (!t.scheduled_start || Date.parse(t.scheduled_start) >= venueDayStart)
       ))
-      .map(({ settings: _s, ...pub }) => pub);
+      .map(stripTournamentInternalFields);
     const activePromotions = (promotionsRead.data || []).filter((p) => {
       if (p.is_active === false) return false;
       if (p.start_date && String(p.start_date).slice(0, 10) > venueTodayKey) return false;

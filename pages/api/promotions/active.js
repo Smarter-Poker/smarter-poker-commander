@@ -5,6 +5,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { isPublicVenueRow } from '../../../src/lib/commander/publicVisibility';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, venueTimeZone } from '../../../src/lib/commander/businessDate';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -87,20 +88,10 @@ export default async function handler(req, res) {
       if (error) throw error;
 
       // Filter by public venue visibility and venue calendar date window (start_date through end_date inclusive)
-      const hasHiddenVenue = (promotions || []).some((p) => (
-        p.poker_venues && (
-          p.poker_venues.is_active === false
-          || p.poker_venues.is_suppressed === true
-          || p.poker_venues.canonical_venue_id != null
-        )
-      ));
+      const hasHiddenVenue = (promotions || []).some((p) => p.poker_venues && !isPublicVenueRow(p.poker_venues));
       const active = (promotions || []).filter(p => {
         if (p.is_active === false) return false;
-        if (p.poker_venues && (
-          p.poker_venues.is_active === false
-          || p.poker_venues.is_suppressed === true
-          || p.poker_venues.canonical_venue_id != null
-        )) return false;
+        if (p.poker_venues && !isPublicVenueRow(p.poker_venues)) return false;
         const today = businessDateKey(now, venueTimeZone(p.poker_venues));
         if (p.start_date && String(p.start_date).slice(0, 10) > today) return false;
         if (p.end_date && String(p.end_date).slice(0, 10) < today) return false;
