@@ -21,7 +21,9 @@ const PUBLIC_GAME_COLUMNS = `
     name,
     city,
     state,
-    is_active
+    is_active,
+    is_suppressed,
+    canonical_venue_id
   ),
   commander_tables!commander_games_table_id_fkey (
     id,
@@ -98,9 +100,12 @@ export default async function handler(req, res) {
       }
 
       const normStakesFilter = stakes ? normalizeStakes(stakes) : null;
+      const listedGames = (data || []).filter(
+        (g) => g.poker_venues?.is_suppressed !== true && g.poker_venues?.canonical_venue_id == null
+      );
       const matchedGames = normStakesFilter
-        ? (data || []).filter(g => normalizeStakes(g.stakes) === normStakesFilter)
-        : (data || []);
+        ? listedGames.filter(g => normalizeStakes(g.stakes) === normStakesFilter)
+        : listedGames;
 
       // Batch waitlist counts in one paged query across all matched venues
       // (eliminates unauthenticated N+1 query amplification).

@@ -119,7 +119,7 @@ export async function resolveVenueClaim(sb, { name, address, callerId, venueId =
   if (parsedVenueId != null && parsedVenueId > 0) {
     const byId = await sb
       .from('poker_venues')
-      .select('id, claimed_by, is_claimed, is_active, is_suppressed, canonical_venue_id')
+      .select('id, claimed_by, is_claimed, is_active, is_suppressed, canonical_venue_id, commander_activated_at, email')
       .eq('id', parsedVenueId)
       .limit(2);
     rows = byId.data;
@@ -128,7 +128,7 @@ export async function resolveVenueClaim(sb, { name, address, callerId, venueId =
     if (!address) return { venue: null };
     const byNameAddr = await sb
       .from('poker_venues')
-      .select('id, claimed_by, is_claimed, is_active, is_suppressed, canonical_venue_id')
+      .select('id, claimed_by, is_claimed, is_active, is_suppressed, canonical_venue_id, commander_activated_at, email')
       .eq('name', name)
       .eq('address', address)
       .limit(5);
@@ -328,6 +328,9 @@ export default async function handler(req, res) {
             is_claimed: false,
             commander_enabled: false,
             commander_tier: null,
+            commander_activated_at: null,
+            registration_completed_at: null,
+            onboarding_step: null,
           }).eq('id', venueId).eq('claimed_by', userId), 'create-subscription:poker_venues.unclaim');
         }
         if (createdUser && userId) {
@@ -519,8 +522,10 @@ export default async function handler(req, res) {
           is_claimed: true,
           commander_enabled: true,
           commander_tier: tier,
-          commander_activated_at: nowIso,
-          email: clubInfo.email || email,
+          ...(!existingVenue.commander_activated_at ? { commander_activated_at: nowIso } : {}),
+          ...(clubInfo.email && String(clubInfo.email).trim()
+            ? { email: String(clubInfo.email).trim() }
+            : (!existingVenue.email && email ? { email } : {})),
           registration_completed_at: nowIso,
           onboarding_step: 5,
           ...(clubInfo.phone && String(clubInfo.phone).trim() ? { phone: String(clubInfo.phone).trim() } : {}),
@@ -944,7 +949,9 @@ export default async function handler(req, res) {
           city: venueCity || null,
           state: venueState || null,
           country: 'US',
-          phone: clubInfo.phone || ownerInfo.phone || null,
+          phone: (clubInfo.phone && String(clubInfo.phone).trim())
+            ? String(clubInfo.phone).trim()
+            : (existingVenue ? null : (ownerInfo.phone || null)),
           website: clubInfo.website || null,
         });
         if (socialRes?.socialPage?.id) {

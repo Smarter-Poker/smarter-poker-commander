@@ -10,6 +10,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
+import { mirrorVenueProfileToSocialPage } from '../../../src/lib/commander/clubAccountLink';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -144,9 +145,10 @@ export default async function handler(req, res) {
               if (error) return res.status(500).json({ success: false, error: 'Internal Server Error' });
               const { error: pvLogoClearErr } = await getSupabase()
                 .from('poker_venues')
-                .update({ logo_url: null })
+                .update({ logo_url: null, profile_photo_url: null })
                 .eq('id', staff.venue_id);
               if (pvLogoClearErr) console.warn('Logo poker_venues clear warning:', pvLogoClearErr?.message || pvLogoClearErr);
+              await mirrorVenueProfileToSocialPage(getSupabase(), staff.venue_id, { avatar_url: null }).catch(() => {});
               await recordStaffAction({
                   staff, req, category: 'settings', action: 'logo_remove',
                   targetType: 'commander_venue_settings', targetId: staff.venue_id, targetName: 'Club Logo',
@@ -243,6 +245,7 @@ export default async function handler(req, res) {
                 .update({ logo_url: logoUrl, profile_photo_url: logoUrl })
                 .eq('id', staff.venue_id);
               if (pvLogoSyncErr) console.warn('Logo poker_venues sync warning:', pvLogoSyncErr?.message || pvLogoSyncErr);
+              await mirrorVenueProfileToSocialPage(getSupabase(), staff.venue_id, { avatar_url: logoUrl }).catch(() => {});
 
               await recordStaffAction({
                   staff, req, category: 'settings', action: 'logo_upload',

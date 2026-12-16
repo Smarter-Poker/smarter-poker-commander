@@ -33,6 +33,7 @@ import {
 import { validateDeskStations, normalizeDeskStations } from '../../src/lib/commander/deskStationProfiles';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { DESK_CONFLICT_BODY, setDeskKey, patchDeskKeyIfUnchanged } from '../../src/lib/commander/deskCustomizationWrite';
+import { mirrorVenueProfileToSocialPage } from '../../src/lib/commander/clubAccountLink';
 import { hasPublicWaitlist } from '../../src/lib/commander/publicWaitlistAccess';
 import { restrictSettingsRoomOpening } from '../../src/lib/commander/roomOpening';
 import {
@@ -2057,6 +2058,7 @@ export default async function handler(req, res) {
               return res.status(500).json({ success: false, error: 'Failed To Update Venue Profile' });
             }
             updatedVenue = venueProfileForDesk(vData, staff.venue_id);
+            await mirrorVenueProfileToSocialPage(supabase, staff.venue_id, venuePatch).catch(() => {});
             if (venuePatch.timezone) {
               clearVenueTimeZoneCache();
             }

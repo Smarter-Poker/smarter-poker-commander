@@ -539,6 +539,7 @@ const CLOCK_TOURNAMENT_COLUMNS = [
   'variant', 'is_multi_day', 'total_days', 'current_day', 'flight_label',
   'resume_time', 'late_registration_levels', 'late_reg_open', 'starting_chips',
   'allows_rebuys', 'actual_start', 'scheduled_start', 'tables_remaining',
+  'broadcast_to_smarter',
   'poker_venues(id,name,logo_url)'
 ].join(', ');
 
@@ -855,6 +856,20 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
     // Resolve caller privilege ONCE unconditionally so authenticated staff & paired
     // tablets are never wrongly redacted when ?include=chips is omitted.
     const fullNamesResolved = await clockCallerSeesFullNames(req, getSupabase(), tournament.venue_id);
+
+    if (
+      !fullNamesResolved
+      && (
+        tournament.broadcast_to_smarter === false
+        || tournament.settings?.test_batch != null
+        || tournament.settings?.is_test_data === true
+      )
+    ) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Tournament Not Found' }
+      });
+    }
 
     const blindStructure = parseBlindStructure(tournament.blind_structure);
     const currentLevel = tournament.current_level || 0;

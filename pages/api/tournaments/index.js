@@ -112,8 +112,9 @@ async function listTournaments(req, res) {
         .select(`
           id, venue_id, name, tournament_type, buyin_amount, guaranteed_pool,
           scheduled_start, status, current_entries, max_entries,
-          poker_venues (id, name, city, state)
+          poker_venues!inner (id, name, city, state, is_active, is_suppressed, canonical_venue_id)
         `)
+        .eq('poker_venues.is_active', true)
         .eq('broadcast_to_smarter', true)
         .is('settings->>test_batch', null)
         .in('status', ['scheduled', 'registration', 'running', 'paused', 'final_table'])
@@ -123,7 +124,9 @@ async function listTournaments(req, res) {
 
       if (error) throw error;
 
-      const crossRows = data || [];
+      const crossRows = (data || []).filter(
+        (t) => t.poker_venues?.is_suppressed !== true && t.poker_venues?.canonical_venue_id == null
+      );
       if (wantsIcs) {
         const ics = buildTournamentSeriesIcsFeed({
           venueName: 'Club Commander Poker Room',
