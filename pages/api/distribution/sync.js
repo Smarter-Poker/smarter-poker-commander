@@ -132,25 +132,29 @@ export default async function handler(req, res) {
     const nowIso = new Date().toISOString();
     let resolvedLogoUrl = venue.logo_url || null;
     if (!resolvedLogoUrl) {
-      const { data: settingsLogoRow } = await supabase
+      const { data: settingsLogoRow, error: settingsLogoErr } = await supabase
         .from('commander_venue_settings')
         .select('club_logo_url')
         .eq('venue_id', venueId)
         .maybeSingle();
-      if (settingsLogoRow?.club_logo_url) {
+      if (settingsLogoErr) {
+        console.warn('[distribution/sync] Settings logo lookup warning:', settingsLogoErr.message || settingsLogoErr);
+      } else if (settingsLogoRow?.club_logo_url) {
         resolvedLogoUrl = settingsLogoRow.club_logo_url;
       }
     }
     let hasBroadcastTournaments = Boolean(venue.has_tournaments);
     if (!hasBroadcastTournaments) {
-      const { data: tourneyProbe } = await supabase
+      const { data: tourneyProbe, error: tourneyProbeErr } = await supabase
         .from('commander_tournaments')
         .select('id')
         .eq('venue_id', venueId)
         .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
         .neq('status', 'cancelled')
         .limit(1);
-      if (Array.isArray(tourneyProbe) && tourneyProbe.length > 0) {
+      if (tourneyProbeErr) {
+        console.warn('[distribution/sync] Tournament probe warning:', tourneyProbeErr.message || tourneyProbeErr);
+      } else if (Array.isArray(tourneyProbe) && tourneyProbe.length > 0) {
         hasBroadcastTournaments = true;
       }
     }

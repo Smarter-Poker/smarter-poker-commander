@@ -41,7 +41,7 @@ const PUBLIC = {
 beforeEach(() => {
   harness.reset({
     poker_venues: [{ ...PUBLIC, ...PRIVATE }],
-    commander_games: [{ id: 'g1', venue_id: 12, game_type: 'NLH', stakes: '1/3', status: 'running', current_players: 6, max_players: 9, dealer_staff_id: 'staff-uuid', settings: { internal: true }, created_at: '2026-12-08T00:00:00Z' }],
+    commander_games: [{ id: 'g1', venue_id: 12, game_type: 'NLH', stakes: '1/3', status: 'running', current_players: 6, max_players: 9, dealer_staff_id: 'staff-uuid', settings: { internal: true }, created_at: new Date().toISOString() }],
     commander_waitlist: [],
     commander_venue_settings: [],
     commander_tournaments: [],
