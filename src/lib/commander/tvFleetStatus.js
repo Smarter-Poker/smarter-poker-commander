@@ -1,4 +1,4 @@
-import { effectiveDisplay } from './tvSchedule';
+import { effectiveDisplay, TV_OFFLINE_AFTER_MS } from './tvSchedule';
 
 // Connectivity and a rendered screen are independent observations.
 export function fleetStatus(dev, unavailable, timeZone, now = Date.now()) {
@@ -7,9 +7,10 @@ export function fleetStatus(dev, unavailable, timeZone, now = Date.now()) {
   const reported = dev.reported_screen;
   const result = { expected, reported, current: false };
   if (unavailable) return { ...result, state: 'Status Unknown' };
-  if (!dev.is_online) return { ...result, state: 'Offline' };
+  const heartbeatAge = now - Date.parse(dev.last_heartbeat);
+  if (!dev.is_online || !(heartbeatAge >= -5000 && heartbeatAge < TV_OFFLINE_AFTER_MS)) return { ...result, state: 'Offline' };
   if (dev.config?.telemetry?.screen_ready === false) return { ...result, state: 'Online', warning: 'Waiting For Screen Report' };
-  if (!reported || !(age >= -5000 && age < 120000)) {
+  if (!reported || !(age >= -5000 && age < TV_OFFLINE_AFTER_MS)) {
     return { ...result, state: 'Online', warning: reported ? 'Screen Report Is Stale' : 'Waiting For Screen Report' };
   }
   const targets = expected.display_mode === 'rotation' ? expected.rotation_screens || [] : [expected.display_mode];

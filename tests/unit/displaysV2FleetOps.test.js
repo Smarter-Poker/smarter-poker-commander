@@ -162,11 +162,13 @@ describe('Displays v2 Fleet Operations APIs & Lifecycle Hardening', () => {
 
   it('separates assignment, recent events, outdated reports and failed status reads', () => {
     const now = Date.now();
-    const row = { id: 'rail', assignment_version: 0, is_online: true, display_mode: 'clock',
+    const row = { id: 'rail', assignment_version: 0, is_online: true, last_heartbeat: new Date(now).toISOString(), display_mode: 'clock',
       clock_tournament_id: 'A', reported_tournament_id: 'B', reported_screen: 'clock', reported_at: new Date(now).toISOString() };
     expect(fleetStatus(row, true, 'UTC', now).state).toBe('Status Unknown');
     expect(fleetStatus(row, false, 'UTC', now).warning).toBe('Different Event Reported');
-    expect(fleetStatus(row, false, 'UTC', now + 120000).current).toBe(false);
+    expect(fleetStatus(row, false, 'UTC', now + 120000).state).toBe('Offline');
+    expect(fleetStatus({ ...row, config: { telemetry: { screen_ready: false } } }, false, 'UTC', now).current).toBe(false);
+    expect(fleetStatus({ ...row, reported_at: new Date(now - 120000).toISOString() }, false, 'UTC', now).warning).toBe('Screen Report Is Stale');
     expect(fleetStatus({ ...row, display_mode: 'live_clock' }, false, 'UTC', now).warning).toBe('');
     expect(fleetStatus({ ...row, display_mode: 'waitlist' }, false, 'UTC', now).warning).toBe('Different Screen Reported');
     expect(canSwapTv(row)).toBe(true);
@@ -194,10 +196,21 @@ describe('Displays v2 Fleet Operations APIs & Lifecycle Hardening', () => {
   it('locks assignment across direct and zone changes while allowing brightness after a full photo', async () => {
     const edit = async (staff, body) => call(configHandler, { method: 'PATCH', query: { deviceId: 'tv-main-1' }, headers: await staffHeader(staff), body });
     const row = harness.db.tables.commander_table_displays[0];
+    row.assignment_version = 3;
+    row.config.wall_zone = 'Main Wall';
+    expect((await edit(managerA, { assignment_locked: true, expected_assignment_version: 2 })).statusCode).toBe(409);
     row.config.last_proof = { thumbnail_data_url: 'data:image/jpeg;base64,' + 'A'.repeat(32000) };
     expect((await edit(floorA, { assignment_locked: true })).statusCode).toBe(403);
     expect((await edit(managerA, { assignment_locked: true })).statusCode).toBe(200);
     expect((await edit(floorA, { display_mode: 'waitlist' })).statusCode).toBe(409);
+    expect((await call(zonesHandler, { method: 'POST', headers: await staffHeader(managerA),
+      body: { action: 'apply_zone_preset', wall_zone: 'Main Wall', preset: 'cash_night' } })).statusCode).toBe(409);
+    const tableId = '30000000-0000-0000-0000-000000000003';
+    harness.db.tables.commander_tables = [{ id: tableId, venue_id: 88 }];
+    expect((await edit(floorA, { floor_table_id: tableId })).statusCode).toBe(400);
+    harness.db.tables.commander_tables[0].venue_id = 77;
+    expect((await edit(floorA, { floor_table_id: tableId })).statusCode).toBe(200);
+    expect(harness.db.tables.commander_table_displays[0].config.floor_table_id).toBe(tableId);
     expect((await edit(managerA, { assignment_locked: false, display_mode: 'waitlist' })).statusCode).toBe(409);
     expect((await edit(floorA, { ambient_mode: 'invalid' })).statusCode).toBe(400);
     expect((await edit(floorA, { ambient_mode: 'night' })).statusCode).toBe(200);

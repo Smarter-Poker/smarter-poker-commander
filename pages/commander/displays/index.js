@@ -31,7 +31,7 @@ import { buildScreenUrl } from '../../../src/hooks/useDisplayHeartbeat';
 import { tableDisplayName } from '../../../src/lib/commander/tableLabel';
 import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
 import { takeoverMsLeft } from '../../../src/lib/commander/takeoverExpiry';
-import TvFleetCards from '../../../src/components/commander/displays/TvFleetCards';
+import TvFleetCards, { TvFloorPlan } from '../../../src/components/commander/displays/TvFleetCards';
 import { SendToTvControl, modeLabel } from '../../../src/components/commander/displays/TvDeviceControls';
 import { isTvDevice } from '../../../src/lib/commander/tvSchedule';
 import useVenueTimeZone from '../../../src/hooks/useVenueTimeZone';
@@ -963,6 +963,8 @@ export default function DisplayManagement() {
     deviceInFlight.current = true;
     setUpdatingDeviceId(deviceId);
     const matchedDev = devices.find((d) => d.device_id === deviceId);
+    const versioned = Number.isInteger(matchedDev?.assignment_version)
+      && (updates.assignment_locked !== undefined || updates.display_mode !== undefined);
     const payload = matchedDev?.updated_at && !Object.prototype.hasOwnProperty.call(updates, 'expected_updated_at')
       ? { ...updates, expected_updated_at: matchedDev.updated_at }
       : updates;
@@ -970,7 +972,7 @@ export default function DisplayManagement() {
       const res = await commanderFetch(`/api/commander/displays/${encodeURIComponent(deviceId)}/config`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(versioned ? { ...payload, expected_assignment_version: matchedDev.assignment_version } : payload),
       });
       const json = await res.json().catch(() => null);
       if (isConcurrentConflict(res, json)) {
@@ -1815,7 +1817,9 @@ export default function DisplayManagement() {
           {!loading && !screenFeed.unavailable && tvList.length < 2 && (
             <p className="text-sm mb-3 text-[#BDD0E2]">Missing A TV? A Standalone Clock Link Does Not Pair A Fire Stick. Open Commander TV Or commander.smarter.poker/tv On That Stick And Pair Its Own Code.</p>
           )}
-          <div id="display-settings" className="scroll-mt-24" />
+          <div id="display-settings" className="scroll-mt-24">
+            <TvFloorPlan devices={tvList} tables={tables} focus={focusDeviceCard} />
+          </div>
           <details className="cmd-hub-group mb-3" data-testid="tv-tools">
             <summary className="cursor-pointer py-2 font-semibold text-sm">Wall Previews &amp; Device Tools</summary>
             <div className="flex flex-wrap items-center gap-2">

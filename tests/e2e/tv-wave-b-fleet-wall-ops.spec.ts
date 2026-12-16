@@ -241,7 +241,9 @@ test('Displays Hub runs Wall Zones preset, Distance Legibility Simulator, Sponso
   await page.locator('#sponsor-ad-title').fill('Weekend High Hand Series');
   await page.locator('#sponsor-ad-brand').fill('Club Lounge');
   await page.getByTestId('save-sponsor-ad-btn').click();
-  await expect(page.getByText('Weekend High Hand Series')).toBeVisible({ timeout: 10_000 });
+  for (const panel of [page.getByTestId('tv-sponsor-manager-panel'), page.getByLabel('TV Ad And Flyer Slides')]) {
+    await expect(panel.getByText('Weekend High Hand Series')).toBeVisible({ timeout: 10_000 });
+  }
 });
 
 test('Floor Map opens lazy-loaded TV Remote Drawer and sends Next Slide & Identify TV', async ({ page, context, baseURL }) => {

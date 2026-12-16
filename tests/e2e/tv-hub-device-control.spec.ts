@@ -16,6 +16,7 @@ async function fixtures(
     failSend?: boolean;
     failDelete?: boolean;
     extraDevices?: Dev[];
+    tables?: Dev[];
     activity?: Dev[];
   } = {}
 ) {
@@ -100,6 +101,7 @@ async function fixtures(
       }
       data = { displays: devices };
     }
+    if (path === '/tables') data = { tables: opts.tables || [] };
     if (path === '/displays/status') data = devices;
     if (path === '/displays/activity') data = { activity: activityLog };
     if (path === '/displays/pair' && req.method() === 'POST') {
@@ -166,6 +168,7 @@ async function fixtures(
         const b = body as Record<string, unknown>;
         const nextCfg = { ...(dev.config as Record<string, unknown>) };
         let cfgTouched = false;
+        if (b.floor_table_id !== undefined) { nextCfg.floor_table_id = b.floor_table_id; cfgTouched = true; }
         if (b.tv_schedule !== undefined) { nextCfg.tv_schedule = b.tv_schedule; cfgTouched = true; }
         if (b.location_note !== undefined) { nextCfg.location_note = b.location_note; cfgTouched = true; }
         if (b.sort_order !== undefined) { nextCfg.sort_order = b.sort_order; cfgTouched = true; }
@@ -464,4 +467,19 @@ test('two paired receivers show independent reports and a manager can swap and l
   await rail.getByLabel('Change Screen For Rail TV').selectOption('live_clock');
   await expect(rail).toContainText('Different Screen Reported');
   await expect(rail).toContainText('Assigned · Live Tournament Clock');
+});
+
+test('map follows nearest table without changing table assignments and floor staff cannot swap or lock', async ({ context, page, baseURL }) => {
+  const id = '30000000-0000-0000-0000-000000000003';
+  const { writes } = await fixtures(context, baseURL, { role: 'floor', tables: [{ id, table_number: 7, position_x: 260, position_y: 120 }] });
+  await page.goto('/commander/displays');
+  const rail = page.getByTestId('fleet-tv-rail');
+  await rail.locator('summary').click();
+  await expect(rail.getByRole('button', { name: 'Lock Screen' })).toHaveCount(0);
+  await expect(rail.getByLabel('Swap Screens With Rail TV')).toHaveCount(0);
+  await rail.getByLabel('Nearest Table').selectOption(id);
+  await expect(rail).toContainText('Table 7');
+  expect(writes.find(w => w.method === 'PATCH' && w.path === '/displays/tv-rail/config')?.body).toEqual({ floor_table_id: id });
+  await page.locator('summary', { hasText: 'TV Floor Map' }).click();
+  await expect(page.getByRole('img', { name: 'TV Locations By Table' })).toContainText('TV 1');
 });

@@ -978,7 +978,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         deviceConfig={deviceConfig}
         queryOrientation={router.query.orientation}
         queryAmbient={router.query.ambient}
-        staleLabel={fetchError === ACCESS_LOST ? '' : offlineSnapLabel || staleLabel}
+        staleLabel={fetchError === ACCESS_LOST ? '' : offlineSnapLabel}
         isPreview={isPreview}
       >
       <main

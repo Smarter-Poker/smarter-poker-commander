@@ -29,7 +29,7 @@ try {
       VALUES (${uuid(1)},7,'clock',${uuid(8)},'{"zone":"A"}'), (${uuid(2)},7,'waitlist',null,'{"zone":"B"}'),
              (${uuid(3)},8,'clock',null,'{}');`);
   await sql("update commander_table_displays set device_id='wall' where config->>'zone'='A'");
-  const migration='supabase/migrations/20261216195200_commander_tv_assignment.sql';
+  const migration='supabase/migrations/20261216200310_commander_tv_assignment.sql';
   await file(migration);
   await file(migration);
   const swap = (a=1,b=2,v=0) => sql(`SET ROLE service_role; select commander_swap_tv_screens(7,${uuid(a)},${uuid(b)},${v},${v})`);

@@ -34,6 +34,8 @@ export const CLONEABLE_KEYS = [
   'stream_overlay',
   'custom_slides',
   'clock_view',
+  'ambient_mode',
+  'floor_table_id',
   'location_note',
   'sort_order',
 ];

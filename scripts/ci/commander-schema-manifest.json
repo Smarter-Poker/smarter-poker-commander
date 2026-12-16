@@ -3107,11 +3107,11 @@
     },
     "commander_update_tv_observations": {
       "params": ["p_venue_id", "p_device_id", "p_expected", "p_next"],
-      "sourceMigration": "20261216195200_commander_tv_assignment.sql"
+      "sourceMigration": "20261216200310_commander_tv_assignment.sql"
     },
     "commander_swap_tv_screens": {
       "params": ["p_venue_id", "p_first", "p_second", "p_first_version", "p_second_version"],
-      "sourceMigration": "20261216195200_commander_tv_assignment.sql"
+      "sourceMigration": "20261216200310_commander_tv_assignment.sql"
     },
     "commander_home_announce": {
       "params": [

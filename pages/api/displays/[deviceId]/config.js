@@ -321,7 +321,9 @@ async function handlePatch(req, res, deviceId, staff) {
     if (denyCrossVenue(res, staff, existing, 'Display')) return;
 
     const expectedUpdatedAt = readExpectedUpdatedAt(body, req.headers);
-    if (expectedUpdatedAt && !timestampsMatch(existing.updated_at, expectedUpdatedAt)) {
+    const expectedVersion = body.expected_assignment_version;
+    if ((expectedVersion !== undefined && expectedVersion !== existing.assignment_version)
+      || (expectedUpdatedAt && !timestampsMatch(existing.updated_at, expectedUpdatedAt))) {
       return sendConcurrentModification(res, existing.updated_at || null);
     }
 
@@ -859,6 +861,7 @@ async function handlePatch(req, res, deviceId, staff) {
       .update(updates)
       .eq('device_id', deviceId)
       .eq('venue_id', existing.venue_id);
+    if (expectedVersion !== undefined) updateQuery = updateQuery.eq('assignment_version', expectedVersion);
     if (expectedUpdatedAt) {
       updateQuery = updateQuery.eq('updated_at', existing.updated_at);
     }
@@ -876,7 +879,7 @@ async function handlePatch(req, res, deviceId, staff) {
     }
 
     if (!display) {
-      if (expectedUpdatedAt) {
+      if (expectedUpdatedAt || expectedVersion !== undefined) {
         const { data: freshRow, error: freshErr } = await getSupabase()
           .from('commander_table_displays')
           .select('updated_at')

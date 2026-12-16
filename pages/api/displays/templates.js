@@ -241,6 +241,26 @@ export default async function handler(req, res) {
         });
       }
 
+      const { data: targetRows, error: loadTargetErr } = await supabase
+        .from('commander_table_displays')
+        .select('id, device_id, device_name, device_type, display_mode, rotation_screens, rotation_interval, assignment_locked, clock_tournament_id, config')
+        .eq('venue_id', targetVenueId)
+        .limit(200);
+
+      if (loadTargetErr) {
+        console.warn('[displays/templates] load target TVs error:', loadTargetErr.message || loadTargetErr);
+        return res.status(500).json({ success: false, error: 'Failed To Load Target Venue Displays' });
+      }
+
+      const targetTvs = (Array.isArray(targetRows) ? targetRows : [])
+        .filter((d) => ['tv', 'monitor', 'projector', 'kiosk'].includes(String(d.device_type || '').toLowerCase()))
+        .sort((a, b) => String(a.device_name || a.device_id).localeCompare(String(b.device_name || b.device_id)));
+
+      const affected = targetTvs.slice(0, tpl.slots.length);
+      if (affected.some(d => d.assignment_locked)) {
+        return res.status(409).json({ success: false, error: 'Unlock Target TVs Before Applying This Template' });
+      }
+
       // Apply room-level settings (bilingual mode, theme colors, slides when included)
       if (tpl.room_settings?.bilingual_tv_mode) {
         const { error: biErr } = await setDeskKey(supabase, {
@@ -279,26 +299,7 @@ export default async function handler(req, res) {
         }
       }
 
-      const { data: targetRows, error: loadTargetErr } = await supabase
-        .from('commander_table_displays')
-        .select('id, device_id, device_name, device_type, display_mode, rotation_screens, rotation_interval, assignment_locked, clock_tournament_id, config')
-        .eq('venue_id', targetVenueId)
-        .limit(200);
-
-      if (loadTargetErr) {
-        console.warn('[displays/templates] load target TVs error:', loadTargetErr.message || loadTargetErr);
-        return res.status(500).json({ success: false, error: 'Failed To Load Target Venue Displays' });
-      }
-
-      const targetTvs = (Array.isArray(targetRows) ? targetRows : [])
-        .filter((d) => ['tv', 'monitor', 'projector', 'kiosk'].includes(String(d.device_type || '').toLowerCase()))
-        .sort((a, b) => String(a.device_name || a.device_id).localeCompare(String(b.device_name || b.device_id)));
-
-      if (targetTvs.length > 0 && tpl.slots.length > 0) {
-        const affected = targetTvs.slice(0, tpl.slots.length);
-        if (affected.some(d => d.assignment_locked)) {
-          return res.status(409).json({ success: false, error: 'Unlock Target TVs Before Applying This Template' });
-        }
+      if (affected.length) {
         const preApplySnap = {
           id: crypto.randomUUID(),
           label: `Apply Wall Blueprint: ${tpl.name}`.slice(0, 80),

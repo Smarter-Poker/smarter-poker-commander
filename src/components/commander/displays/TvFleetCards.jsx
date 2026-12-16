@@ -6,10 +6,47 @@ import { MAX_PROOF_THUMBNAIL_CHARS } from '../../../lib/commander/tvLiveProof';
 import { TV_AMBIENT_MODES } from '../../../lib/commander/tvAmbientTheme';
 
 const field = 'block w-full min-w-0 max-w-full text-sm p-2 min-h-[44px] rounded-lg bg-[#0A1829] text-white';
+// The existing floor layout is the single source for table coordinates.
+// List unmapped devices without inventing a room position.
+export function TvFloorPlan({ devices, tables, focus }) {
+  if (!devices.length || !tables.length) return null;
+  const placed = tables.filter(t => t.position_x != null && t.position_y != null
+    && Number.isFinite(Number(t.position_x)) && Number.isFinite(Number(t.position_y)));
+  const minX = Math.min(...placed.map(t => Number(t.position_x)));
+  const minY = Math.min(...placed.map(t => Number(t.position_y)));
+  const width = Math.max(...placed.map(t => Number(t.position_x))) - minX + 160;
+  const height = Math.max(...placed.map(t => Number(t.position_y))) - minY + 110;
+  return (
+    <details className="mb-3 text-sm">
+      <summary className="cursor-pointer py-2 px-3 font-semibold">TV Floor Map</summary>
+      <p className="py-2">Choose The Nearest Table In Screen Options. Numbers Beside Each Table Match The TVs Below.</p>
+      {placed.length > 0 && <svg role="img" aria-label="TV Locations By Table" className="w-full max-h-80"
+        viewBox={`0 0 ${width} ${height}`}>
+        {placed.map(table => {
+          const indexes = devices.flatMap((d, i) => d.config?.floor_table_id === table.id ? [i + 1] : []);
+          return <g key={table.id} transform={`translate(${Number(table.position_x) - minX + 80} ${Number(table.position_y) - minY + 54})`}>
+            <rect x="-70" y="-44" width="140" height="88" rx="30" stroke="#BDD0E2" fill={indexes.length ? '#1054AE' : '#0A1829'} />
+            <text textAnchor="middle" y="-2" fill="white" fontSize="19">Table {table.table_number || table.number}</text>
+            {!!indexes.length && <text textAnchor="middle" y="23" fontSize="16" fill="white">TV {indexes.slice(0, 4).join(', ')}{indexes.length > 4 && '…'}</text>}
+          </g>;
+        })}
+      </svg>}
+      <div className="flex flex-wrap gap-2 py-2">
+        {devices.map((d, i) => {
+          const table = tables.find(t => t.id === d.config?.floor_table_id);
+          return <SatinButton className="px-3" key={d.device_id} onClick={() => focus(d.device_id)}>
+            {i + 1} · {d.device_name || d.device_id} · {table ? `Table ${table.table_number || table.number}` : 'No Table'}
+          </SatinButton>;
+        })}
+      </div>
+    </details>
+  );
+}
+
 export default function TvFleetCards({ devices, tournaments, active, timeZone, unavailable, busy,
   manager, editable, formatSeen, focus, identify, diagnose, capture, update, swap, tables }) {
   return (
-    <ul aria-label="Paired TVs" className="grid gap-3 mb-3 lg:grid-cols-2 2xl:grid-cols-3 items-start">
+    <ul aria-label="Paired TVs" className="grid gap-3 mb-3 min-[740px]:grid-cols-2 2xl:grid-cols-3 items-start">
       {devices.map(dev => {
         const name = dev.device_name || dev.device_id;
         const cfg = dev.config || {};
@@ -58,16 +95,16 @@ export default function TvFleetCards({ devices, tournaments, active, timeZone, u
               {DISPLAY_MODE_OPTIONS.filter(m => m.value !== 'clock').map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
               {active.map(t => <option key={t.id} value={`clock:${t.id}`}>Clock · {t.name}</option>)}
             </select>}
-            <div className="flex flex-wrap gap-2">
-              {dev.is_online && editable && <>
-                <SatinButton size="sm" disabled={disabled} onClick={() => identify(dev)}>Identify</SatinButton>
-                <SatinButton size="sm" disabled={disabled} onClick={() => capture(dev)}>Capture Screen</SatinButton>
+            <div className="grid grid-cols-2 gap-2 xl:flex xl:flex-wrap">
+              {state === 'Online' && editable && <>
+                <SatinButton size="md" className="px-3 text-sm" disabled={disabled} onClick={() => identify(dev)}>Identify</SatinButton>
+                <SatinButton size="md" className="px-3 text-sm" disabled={disabled} onClick={() => capture(dev)}>Capture Screen</SatinButton>
               </>}
-              <SatinButton size="sm" onClick={() => diagnose(dev.device_id)}>{dev.is_online || unavailable ? 'Diagnostics' : 'Reconnect Help'}</SatinButton>
-              <SatinButton size="sm" onClick={() => focus(dev.device_id)}>Settings</SatinButton>
+              <SatinButton size="md" className="px-3 text-sm" onClick={() => diagnose(dev.device_id)}>{state !== 'Offline' ? 'Diagnostics' : 'Reconnect Help'}</SatinButton>
+              <SatinButton size="md" className="px-3 text-sm" onClick={() => focus(dev.device_id)}>Settings</SatinButton>
             </div>
             {editable && <details className="space-y-2">
-              <summary className="cursor-pointer py-2 font-semibold">Screen Options</summary>
+              <summary className="cursor-pointer px-3 py-2 font-semibold">Screen Options</summary>
               <label className="block">Brightness
                 <select className={field} value={cfg.ambient_mode || 'auto'} disabled={disabled}
                   onChange={e => update(dev.device_id, { ambient_mode: e.target.value })}>
@@ -81,7 +118,7 @@ export default function TvFleetCards({ devices, tournaments, active, timeZone, u
                   {tables.map(t => <option key={t.id} value={t.id}>Table {t.table_number || t.number}</option>)}
                 </select>
               </label>}
-              {manager && <SatinButton disabled={disabled} onClick={() => update(dev.device_id, { assignment_locked: !locked })}>{locked ? 'Unlock Screen' : 'Lock Screen'}</SatinButton>}
+              {manager && <SatinButton className="px-3" disabled={disabled} onClick={() => update(dev.device_id, { assignment_locked: !locked })}>{locked ? 'Unlock Screen' : 'Lock Screen'}</SatinButton>}
               {manager && devices.length > 1 && (canSwapTv(dev) && peers.length ? (
                 <select aria-label={`Swap Screens With ${name}`} value="" className={field} disabled={disabled}
                   onChange={e => swap(dev, peers.find(p => p.id === e.target.value))}>

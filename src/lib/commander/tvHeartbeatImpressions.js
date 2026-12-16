@@ -1,8 +1,7 @@
 import { fitsTvConfig } from './tvConfigBudget';
 import { mergeSlideImpressions, mergeDailySlideImpressions, localDateKey } from './tvSlides';
 
-// Compare JSON on the server, including concurrent proof captures and PA changes
-// that intentionally do not bump the staff edit timestamp.
+// Compare JSON on the server, including telemetry writes that leave the staff edit timestamp alone.
 export async function updateTvObservations(db, row, fields) {
   if (!row.venue_id || !row.device_id || !fitsTvConfig({ ...row.config, ...fields })) return false;
   const { data, error } = await db.rpc('commander_update_tv_observations', {
