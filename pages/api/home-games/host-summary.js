@@ -5,7 +5,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { businessDateKey, venueTimeZone } from '../../../src/lib/commander/businessDate';
 import { discoveryState, eventSummary } from '../../../src/lib/home-games/hostSummary';
 
-const fields = 'id,title,status,scheduled_date,start_time,game_type,stakes,max_players,min_players,commander_home_rsvps(response,is_confirmed,bringing_guests),commander_home_game_tables(status,commander_home_seat_reservations(status))';
+const fields = 'id,title,status,scheduled_date,start_time,game_type,stakes,max_players,min_players,commander_home_rsvps(user_id,response,is_confirmed,bringing_guests),commander_home_game_tables(max_seats,status,commander_home_seat_reservations(status))';
 const read = async query => {
   const { data, error } = await query;
   if (error) throw error;
@@ -43,17 +43,22 @@ export default async function handler(req, res) {
     };
     const socialPage = db.from('social_pages').select('slug,is_public,follower_count')
       .eq('linked_entity_type','home_group').eq('linked_entity_id',id).maybeSingle();
-    const [page, members, pending, active, next] = await Promise.all([
+    const [page, members, pending, active, next, accounts] = await Promise.all([
       read(socialPage),
       count('approved'), count('pending'),
       read(games().eq('status','in_progress')),
       read(games().in('status',['scheduled','confirmed']).gte('scheduled_date',today)),
+      db.from('commander_home_members').select('user_id',{count:'exact'}).eq('group_id',id)
+        .eq('status','approved').not('user_id','is',null),
     ]);
+    if (accounts.error) throw accounts.error;
+    // A capped roster must never produce an invented non-responder count.
+    const roster = accounts.data.length === accounts.count ? new Set(accounts.data.map(m=>m.user_id)) : null;
     return res.status(200).json({
       id, owner:group.owner_id === user.id, name:group.name, code:group.club_code, slug:page?.slug || null, zone,
       listing:discoveryState(group,page), approval:group.requires_approval !== false,
       followers:page?.follower_count ?? null, members, pending,
-      events:[...active,...next].map(eventSummary)
+      events:[...active,...next].map(event=>eventSummary(event, roster))
     });
   } catch (error) {
     console.warn('[home-games/host-summary]', error?.code || 'Read failed');
