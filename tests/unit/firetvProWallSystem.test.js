@@ -345,6 +345,29 @@ describe('Zero-Typing /api/displays/pair, Device-Credential Config GET & /api/di
       .toBe('/commander/displays/waitlist?device_id=tv-1&venue_id=42');
   });
 
+  it('only follows clocks available to public wall screens and never returns settings', async () => {
+    const rows = harness.db.tables.commander_tournaments;
+    for (const status of ['final_table', 'scheduled']) {
+      for (const props of [{ settings: { test_batch: 'qa' } }, { settings: { is_test_data: true } }, { broadcast_to_smarter: false }]) {
+        rows.unshift({ id: 'hidden', name: 'Private', venue_id: 42, status,
+          scheduled_start: new Date(Date.now() + 60000).toISOString(), ...props });
+      }
+    }
+    const event = rows.find(t => t.status === 'running');
+    event.settings = { internal: 'private notes' };
+    const resolve = () => call(liveClockHandler, { method: 'GET', query: { venue_id: '42' } });
+    const first = await resolve();
+    expect(first.body.data.active_tournament.name).toBe('4PM Bounty');
+    expect(first.body.data.active_tournament).not.toHaveProperty('settings');
+    expect(first.body.data.upcoming_tournaments.map(t => t.name)).toEqual(['7PM Deepstack']);
+    event.settings.test_batch = 'practice';
+    expect((await resolve()).body.data.active_tournament).toBeNull();
+    harness.db.tables.poker_venues[0].is_suppressed = true;
+    const hidden = await resolve();
+    expect(hidden.statusCode).toBe(404);
+    expect(hidden.headers['cache-control']).toBe('private, no-store');
+  });
+
   it('resolves a live event even behind a backlog of obsolete schedules and never follows a finished event', async () => {
     const rows = harness.db.tables.commander_tournaments;
     rows.unshift(...Array.from({length: 25}, (_, i) => ({
