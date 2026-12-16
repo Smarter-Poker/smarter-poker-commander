@@ -8,8 +8,15 @@ export function discoveryState(group, page, now = Date.now()) {
 }
 
 export function eventSummary(event) {
-  const { commander_home_rsvps: replies, ...details } = event;
+  const { commander_home_rsvps: replies, commander_home_game_tables: tables = [], ...details } = event;
   const summary = { ...details, reserved: 0, confirmed: 0, waiting: 0, pending: 0 };
+  const active = tables.filter(table=>['running','open_for_rsvp'].includes(table.status));
+  if (active.length) {
+    const seats = active.flatMap(table=>table.commander_home_seat_reservations);
+    summary.runningTables = active.filter(table=>table.status === 'running').length;
+    summary.playing = seats.filter(seat=>seat.status === 'seated').length;
+    summary.locked = seats.filter(seat=>seat.status === 'reserved').length;
+  }
   for (const reply of replies) {
     const seats = 1 + Math.max(0, Math.trunc(Number(reply.bringing_guests) || 0));
     if (reply.response === 'yes') {
@@ -23,6 +30,4 @@ export function eventSummary(event) {
   return summary;
 }
 
-export function homeHostEnabled(staff, known, tier) {
-  return Boolean(known && tier === 'home_game' && staff?.user_id && staff.auth_type !== 'pin' && !staff.pin_verified);
-}
+export { isPersonalHomeHost as homeHostEnabled } from '../commander/tierConfig';

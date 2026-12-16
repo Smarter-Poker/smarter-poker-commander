@@ -21,7 +21,7 @@ import { X, Users, Clock, Layout, Map, Bell, Trophy,
 import CommanderErrorBoundary from './CommanderErrorBoundary';
 import PageHeaderSlot from './PageHeaderSlot';
 const ThemeModeToggleLazy = lazy(() => import('./ThemeModeToggle'));
-import { canAccessRoute, getTierConfig, getMinimumTier, hasFeature, NAV_ROUTE_FEATURES } from '../../../lib/commander/tierConfig';
+import { isPersonalHomeHost, homeHostMenuItem, canAccessRoute, getTierConfig, getMinimumTier, hasFeature, NAV_ROUTE_FEATURES } from '../../../lib/commander/tierConfig';
 import { saveStaffOverride, readStaffOverride, clearStaffOverride } from '../../../lib/commander/staffOverride';
 import { canRoleAccessRoute, sensitiveRootFor } from '../../../lib/commander/roleAccess';
 import { resolveRouteGate, isPublicDocOrSetupRoute, SECURITY_GATE_STORAGE_KEY, SUBSCRIPTION_UPDATED_EVENT } from '../../../lib/commander/routeGate';
@@ -875,6 +875,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
 
   const venueName = staff?.venue_name || 'Poker Room';
   const currentTierConfig = getTierConfig(currentTier);
+  const homeHost = isPersonalHomeHost(staff, tierKnown, currentTier);
   const currentTierLabel = currentTierConfig?.name || 'Home Game';
   const { logoUrl: clubLogoUrl } = useClubBranding();
 
@@ -1537,6 +1538,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
               </button>
               <div className="cmd-menu-divider" />
               {NAV_ITEMS.map((item, idx) => {
+                if (homeHost && !homeHostMenuItem(item.href)) return null;
                 if (item.divider) return essentialsOnly ? null : <div key={`d-${idx}`} className="cmd-menu-divider" />;
                 const Icon = item.icon;
                 const isActive = router.asPath === item.href;
@@ -1545,7 +1547,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
                 const staffRole = staff?.role || 'dealer';
                 const isRoleBlocked = !canRoleAccessRoute(staffRole, item.href);
                 if (isRoleBlocked) return null; // Don't show in menu at all
-                if (essentialsOnly && !item.essential && !isActive) return null;
+                if (!homeHost) if (essentialsOnly && !item.essential && !isActive) return null;
                 return (
                   <button
                     key={item.href}
@@ -1566,16 +1568,16 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
                 closeMenu: () => setMenuOpen(false),
               })}
               <div className="cmd-menu-divider" />
-              <button type="button" className="cmd-menu-item" onClick={toggleEssentialsOnly}>
+              {!homeHost && <button type="button" className="cmd-menu-item" onClick={toggleEssentialsOnly}>
                 <Layout size={18} />
                 {essentialsOnly ? 'Show All Screens' : 'Show Essentials Only'}
-              </button>
+              </button>}
               <button type="button" className="cmd-menu-item" onClick={toggleStaffLang}>
                 <Globe size={18} />
                 <span data-no-translate="true">{staffLang === 'es' ? 'English' : 'Español'}</span>
               </button>
               {/* Dynamic Club Page Link */}
-              <button
+              {homeHost ? <a className="cmd-menu-item" href="https://smarter.poker/hub/commander/home-games"><Globe size={18} /> My Home Games</a> : <button
                 className="cmd-menu-item"
                 style={{ color: 'var(--sd-text, #F2F7FF)', fontWeight: 600 }}
                 onClick={() => {
@@ -1589,7 +1591,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
               >
                 {clubPageId ? <Globe size={18} /> : <FileText size={18} />}
                 {clubPageId ? 'My Club Page' : 'Create Club Page'}
-              </button>
+              </button>}
               <button className="cmd-menu-item danger" onClick={handleLogout}>
                 <LogOut size={18} /> Sign Out
               </button>
@@ -1611,7 +1613,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader, r
         )}
 
         {/* ── CLUB PAGE CREATION POPUP (#SMARTERDESIGN, 2026-11-27) ── */}
-        {showClubPagePopup && (
+        {showClubPagePopup && !homeHost && (
           <div className="cmd-clubpage" role="presentation">
             <div className="cmd-clubpage__scrim" onClick={dismissClubPagePopup} />
             <div className="sd-panel cmd-clubpage__card" role="dialog" aria-modal="true" aria-labelledby="cmd-clubpage-title">

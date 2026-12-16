@@ -5,6 +5,7 @@ import { canRoleAccessRoute } from '../../../lib/commander/roleAccess';
 import { canAccessRoute } from '../../../lib/commander/tierConfig';
 import { SatinButton, SatinPanel } from '../shared/Satin';
 import { useConfirmAction } from '../shared/ConfirmModal';
+import HomeSeries from './HomeSeries';
 import styles from './HomeHost.module.css';
 
 const hub = 'https://smarter.poker';
@@ -86,10 +87,11 @@ function GameCard({game, board, manage, userId, reload, zone}) {
       {[[game.reserved,'Reserved'],[game.open ?? 'N/A','Open'],[game.waiting,'Waiting']].map(([n,label]) =>
         <div key={label}><b>{n}</b>{label}</div>)}
     </div>
+    {game.playing != null && <p aria-live="polite">{game.playing} Playing · {game.locked} Locked · {game.runningTables} Tables Running</p>}
     <p>{game.confirmed} Confirmed{game.min_players > game.confirmed && !running ? ' · ' + (game.min_players-game.confirmed) + ' More Needed' : ''}</p>
     {game.pending > 0 && <a href={manage+'?tab=events'}>{game.pending} {game.pending === 1 ? 'Pending RSVP Request' : 'Pending RSVP Requests'}</a>}
     <div className={styles.grid}>
-      {board && <LinkKey primary href={board+'#lineup'}>View Lineup</LinkKey>}
+      {board && <LinkKey primary href={board+'?lineupEvent='+encodeURIComponent(game.id)+'#lineup'}>View Lineup</LinkKey>}
       <SatinButton size="lg" disabled={busy} onClick={change}>{running ? 'End Game' : 'Start Game'}</SatinButton>
     </div>
     <ConfirmDialog />
@@ -99,6 +101,7 @@ function GameCard({game, board, manage, userId, reload, zone}) {
 
 function Workspace({group, userId, role, reload}) {
   const [tab,setTab] = useState('Home');
+  const [series,setSeries] = useState(false);
   const [sharing,setSharing] = useState(false);
   const id = encodeURIComponent(group.id);
   const manage = groupsPath+'/'+id+'/manage';
@@ -116,6 +119,12 @@ function Workspace({group, userId, role, reload}) {
       {group.pending > 0 && <LinkKey href={members}>{group.pending} {group.pending === 1 ? 'Membership Request' : 'Membership Requests'}</LinkKey>}
     </SatinPanel>
     {(tab === 'Home' || tab === 'Games') && <>
+      {tab === 'Games' && <>
+        <SatinButton size="lg" aria-expanded={series} onClick={()=>setSeries(!series)}>Repeat A Game</SatinButton>
+        {series && <HomeSeries group={group} reload={reload} submit={draft=>request(userId,'home-games/recurring',{
+          method:'POST',body:JSON.stringify({...draft,action:'schedule_series',group_id:group.id})
+        })}/>}
+      </>}
       {group.events.length === 0 && <SatinPanel className={styles.panel}><h2>No Games Scheduled</h2><p>Choose A Date And Invite Your Players.</p></SatinPanel>}
       {group.events.slice(0,tab==='Home' ? 1 : undefined).map(game =>
         <GameCard key={game.id} {...{game,board,manage,userId,reload}} zone={group.zone}/>)}
@@ -167,6 +176,13 @@ export default function HomeHost({staff}) {
     window.addEventListener('focus',resume);
     return ()=>window.removeEventListener('focus',resume);
   },[]);
+  const groupId = summary?.id;
+  useEffect(() => {
+    if (!groupId) return;
+    const channel = supabase.channel('hg-board-'+groupId)
+      .on('broadcast',{event:'changed'},()=>setRefresh(n=>n+1)).subscribe();
+    return ()=>{supabase.removeChannel(channel);};
+  },[groupId]);
   const reload = () => { setSummary(null); setRevision(r=>r+1); };
   const userId = staff.user_id;
   useEffect(() => {

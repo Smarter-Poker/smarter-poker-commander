@@ -76,7 +76,7 @@
     "lib/commander/staffSession.js": "7844cdcc5ed1a95d56734f5d6737ca4e977e687b",
     "lib/commander/structureValidation.js": "2365a1c639b3f48d8af508444415aed979424aeb",
     "lib/commander/themeMode.js": "b89a0b1bff2b1d529c0754ed219bc47bfcc2081b",
-    "lib/commander/tierConfig.js": "15fc92e9398645567fb72e63e4fde2bebf0cad64",
+    "lib/commander/tierConfig.js": "5cc19e03fd6e03c8336ed42f2a8e39e9e233ff88",
     "lib/commander/tournamentAnalytics.js": "74706638696d0b92e60ad1c9b0526f8af687446d",
     "lib/commander/tournamentAutoBreak.js": "37e6fde872a4ce7b66f7461cb741335c32b1f663",
     "lib/commander/tournamentOperationsWave3.js": "3313e467cedf01cf66d6f28dbd55013470bd5c37",

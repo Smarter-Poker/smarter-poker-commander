@@ -342,3 +342,17 @@ export function getUpgradeTier(currentTier) {
     // User requested that the upgrade prompt strictly suggests the plan matching their venue type
     return normalizeTier(currentTier);
 }
+
+// PIN-only devices serve floor staff. Only personal Home Game sessions get
+// the compact host navigation. Permissions still apply to every route.
+export function isPersonalHomeHost(staff, known, tier) {
+    return Boolean(known && tier === 'home_game' && staff?.user_id && staff.auth_type !== 'pin' && !staff.pin_verified);
+}
+
+const HOME_HOST_MENU = new Set([
+    '/commander/dashboard', '/commander/tournaments', '/commander/tournament-controls',
+    '/commander/tables', '/commander/waitlist/desk', '/commander/settings',
+]);
+export function homeHostMenuItem(href) {
+    return HOME_HOST_MENU.has(href) && canAccessRoute('home_game', href);
+}

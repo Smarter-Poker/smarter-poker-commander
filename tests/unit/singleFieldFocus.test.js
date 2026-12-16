@@ -93,7 +93,10 @@ test('an already focused field gets the same treatment after hydration', () => {
 test('global app wiring opts in after installation and keeps one inset edge without layout shifts', () => {
     const css = readFileSync('styles/single-field-focus.css', 'utf8');
     const app = readFileSync('pages/_app.js', 'utf8');
-    assert.match(app, /useEffect\(\(\) => installSingleFieldFocus\(document\), \[\]\)/);
+    const bridge = readFileSync('src/components/commander/shared/FieldFocusBridge.jsx', 'utf8');
+    assert.match(app, /const FieldFocusBridge = dynamic\(\s*\(\) => import\('\.\.\/src\/components\/commander\/shared\/FieldFocusBridge'\),\s*\{ ssr: false \}/);
+    assert.match(app, /<FieldFocusBridge \/>/);
+    assert.match(bridge, /useEffect\(\(\) => installSingleFieldFocus\(document\), \[\]\)/);
     assert.match(css, /html:root\[data-sp-single-field-focus\] body/);
     assert.match(css, /outline-offset: -2px/);
     assert.match(css, /box-shadow: none !important/);

@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { render,screen,fireEvent,cleanup } from '@testing-library/react';
 import { discoveryState, eventSummary, homeHostEnabled } from '../../src/lib/home-games/hostSummary';
 import HomeHost from '../../src/components/commander/dashboard/HomeHost';
-vi.mock('../../src/lib/supabase',()=>({supabase:{auth:{getSession:async()=>({data:{session:{user:{id:'owner'},access_token:'fixture'}}})}}}));
+vi.mock('../../src/lib/supabase',()=>({supabase:{channel:()=>({on:()=>({subscribe:()=>({})})}),removeChannel:vi.fn(),auth:{getSession:async()=>({data:{session:{user:{id:'owner'},access_token:'fixture'}}})}}}));
 const staff = {user_id:'owner',role:'owner'};
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 it('selects only personal home game accounts',()=>{
@@ -32,9 +32,9 @@ it('connects schedule, invitation, board and messaging to the selected group onl
     response({home_groups:[{id:'a',name:'First'},{id:'b',name:'Second'}]}) :
     response({owner:true,id:url.slice(-1),slug:'group-'+url.slice(-1),events:[{id:'game',title:'Friday',status:'scheduled'}]})));
   render(createElement(HomeHost,{staff}));
-  expect((await screen.findByText('View Lineup')).getAttribute('href')).toMatch(/group-a#lineup$/);
+  expect((await screen.findByText('View Lineup')).getAttribute('href')).toMatch(/group-a\?lineupEvent=game#lineup$/);
   fireEvent.change(screen.getByLabelText('Select Home Game'),{target:{value:'b'}});
-  expect((await screen.findByText('View Lineup')).getAttribute('href')).toMatch(/group-b#lineup$/);
+  expect((await screen.findByText('View Lineup')).getAttribute('href')).toMatch(/group-b\?lineupEvent=game#lineup$/);
   expect(screen.getByText('Send Message').getAttribute('href')).toContain('/b/manage?tab=settings&action=announce');
   expect(screen.getByText('Create Game').getAttribute('href')).toContain('/b/manage?tab=events&action=schedule');
   expect(screen.getByText('Stream The Room').getAttribute('href')).toContain('?group=b');
@@ -46,4 +46,30 @@ it('shows failure before offering retry and distinguishes an empty account',asyn
   render(createElement(HomeHost,{staff}));
   fireEvent.click(await screen.findByText('Retry'));
   expect(await screen.findByText('Create My Home Game')).toBeTruthy();
+});
+it('previews repeat dates and reports existing games separately',async()=>{
+  vi.stubGlobal('scrollTo',vi.fn());
+  const send = vi.fn(async url=>url.includes('my-commander') ? response({home_groups:[{id:'a'}]}) :
+    url.endsWith('recurring') ? response({success:true,data:{created:[{id:'one'}],skipped_dates:['2099-05-08']}}) :
+    response({id:'a',name:'Friday',zone:'America/Chicago',events:[]}));
+  vi.stubGlobal('fetch',send);
+  render(createElement(HomeHost,{staff}));
+  fireEvent.click(await screen.findByText('Games'));
+  fireEvent.click(screen.getByText('Repeat A Game'));
+  fireEvent.change(screen.getByLabelText('First Date'),{target:{value:'2099-05-01'}});
+  fireEvent.change(screen.getByLabelText('Dates'),{target:{value:'2'}});
+  expect(screen.getByText('2099-05-01 · 2099-05-08')).toBeTruthy();
+  fireEvent.click(screen.getByText('Schedule Games'));
+  expect(await screen.findByText('Already Scheduled · 2099-05-08')).toBeTruthy();
+  expect(JSON.parse(send.mock.calls.at(-1)[1].body)).toMatchObject({action:'schedule_series',group_id:'a',count:2});
+});
+
+it('reports running and reserved seats separately and omits closed tables',()=>{
+  const result = eventSummary({commander_home_rsvps:[], commander_home_game_tables:[
+    {status:'running',commander_home_seat_reservations:[{status:'seated'},{status:'released'}]},
+    {status:'open_for_rsvp',commander_home_seat_reservations:[{status:'reserved'}]},
+    {status:'closed',commander_home_seat_reservations:[{status:'seated'}]},
+  ]});
+  expect(result).toMatchObject({playing:1,locked:1,runningTables:1});
+  expect(result).not.toHaveProperty('commander_home_game_tables');
 });

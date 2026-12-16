@@ -23,3 +23,5 @@
 .nav button {font-size:clamp(.78rem,3vw,1rem)}
 @media (max-width:480px) {.grid :is(a,button){flex-direction:column;font-size:.9rem}}
 .heading .refresh {min-width:44px;min-height:44px;justify-content:center}
+.series {display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.series label {display:grid;gap:6px;min-width:0}

@@ -15,11 +15,11 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
 import { sendWebPushToPlayer } from '../../../src/lib/commander/webPushSender';
 import {
-  generateRecurringOccurrences,
   selectNextWaitlistPromotion,
   computeAttendanceReliability,
-  MAX_SERIES_OCCURRENCES,
 } from '../../../src/lib/commander/recurringSeries';
+import { previewSeries } from '../../../src/lib/home-games/series';
+import { venueTimeZone } from '../../../src/lib/commander/businessDate';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -37,7 +37,7 @@ function getSupabase() {
 async function isAuthorizedHost(supabase, groupId, userId) {
   const { data: group, error: grpErr } = await supabase
     .from('commander_home_groups')
-    .select('id, owner_id, name, default_game_type, default_stakes, max_players, timezone')
+    .select('id, owner_id, name, default_game_type, default_stakes, max_players, timezone, state')
     .eq('id', groupId)
     .maybeSingle();
 
@@ -213,13 +213,7 @@ export default async function handler(req, res) {
 
       let occurrences;
       try {
-        occurrences = generateRecurringOccurrences({
-          startDate: body.start_date || body.startDate,
-          cadence: body.cadence || 'weekly',
-          count: Math.min(MAX_SERIES_OCCURRENCES, Number(body.count) || 4),
-          dayOfWeek: body.day_of_week ?? body.dayOfWeek ?? null,
-          startTime: body.start_time || body.startTime || '19:00',
-        });
+        occurrences = previewSeries(body, venueTimeZone(authCheck.group));
       } catch (valErr) {
         timer.flush();
         return res.status(400).json({
@@ -248,8 +242,8 @@ export default async function handler(req, res) {
       const existingDates = new Set((existingGames || []).map((g) => String(g.scheduled_date)));
       const toCreate = occurrences.filter((o) => !existingDates.has(o.scheduled_date));
 
-      const gameType = String(body.game_type || authCheck.group.default_game_type || 'nlh').toLowerCase();
-      const stakes = String(body.stakes || authCheck.group.default_stakes || '$1/$2');
+      const gameType = String(body.game_type || authCheck.group.default_game_type || 'nlhe').toLowerCase();
+      const stakes = String(body.stakes ?? authCheck.group.default_stakes ?? '').trim().slice(0, 60) || null;
       const maxPlayers = Math.max(2, Math.min(200, Number(body.max_players || authCheck.group.max_players) || 9));
       const baseTitle = String(body.title || `${authCheck.group.name || 'Home Game'} Series`).trim().slice(0, 120);
 
@@ -264,7 +258,7 @@ export default async function handler(req, res) {
           scheduled_date: occ.scheduled_date,
           start_time: occ.start_time,
           max_players: maxPlayers,
-          timezone: authCheck.group.timezone || 'America/Chicago',
+          timezone: venueTimeZone(authCheck.group),
           status: 'scheduled',
           settings: {
             recurring_series: true,
@@ -278,6 +272,10 @@ export default async function handler(req, res) {
           .insert(rowsToInsert)
           .select('id, group_id, title, game_type, stakes, scheduled_date, start_time, max_players, status');
 
+        if (insErr?.code === '23505') {
+          timer.flush();
+          return res.status(409).json({success:false,error:{code:'DATE_CONFLICT',message:'Schedule Changed. Review The Dates Again.'}});
+        }
         if (insErr) {
           console.error('[home-games/recurring] Series insert error:', insErr.message || insErr);
           timer.flush();
@@ -295,6 +293,7 @@ export default async function handler(req, res) {
         data: {
           created_count: createdRows.length,
           skipped_existing_count: occurrences.length - toCreate.length,
+          skipped_dates: targetDates.filter(date => existingDates.has(date)),
           created: createdRows,
           occurrences,
         },
