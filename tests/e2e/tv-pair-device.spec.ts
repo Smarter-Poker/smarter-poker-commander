@@ -714,6 +714,7 @@ test('Phase B fleet command: Wall-Grid Overview, Degraded Health warnings, Zones
   const page = await staffContext.newPage();
 
   await page.goto(`${origin}/commander/displays`);
+  await page.getByTestId('tv-tools').locator('summary').click();
   await expect(page.getByTestId('tv-wall-overview')).toBeVisible({ timeout: 30000 });
   await expect(page.getByTestId('tv-fleet-degraded-count')).toContainText('1 Degraded');
   await expect(page.getByTestId('tv-degraded-badge-tv-101-cash')).toBeVisible();

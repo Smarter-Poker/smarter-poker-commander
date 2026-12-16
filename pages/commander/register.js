@@ -341,7 +341,8 @@ export default function RegisterPage() {
       .then((data) => {
         if (cancelled) return;
         if (data?.hasAccess && queryReturn) {
-          router.replace(queryReturn);
+          if (isHomeGameFlow && queryReturn.startsWith('/hub/')) window.location.assign('https://smarter.poker' + queryReturn);
+          else router.replace(queryReturn);
           return;
         }
         setStep(2);
@@ -763,10 +764,11 @@ export default function RegisterPage() {
 
   const handleCompletionCta = () => {
     if (queryReturn) {
-      router.push(queryReturn);
+      if (isHomeGameFlow && queryReturn.startsWith('/hub/')) window.location.assign('https://smarter.poker' + queryReturn);
+      else router.push(queryReturn);
       return;
     }
-    window.location.href = '/commander/login';
+    window.location.href = isHomeGameFlow ? 'https://smarter.poker/hub/commander/home-games/create' : '/commander/login';
   };
 
   const inputClass =
@@ -1407,6 +1409,7 @@ export default function RegisterPage() {
                 </div>
               </div>
 
+              {!isHomeGameFlow && <>
               {/* Optional Earned Venue Rewards Program Setup */}
               <div className="pt-4 border-t border-[#445E77]/70 space-y-3">
                 <div>
@@ -1561,6 +1564,7 @@ export default function RegisterPage() {
                 )}
               </div>
 
+              </>}
               {/* Inline Terms + Plan Summary when ?tier= locks the plan (Step 3 skipped) */}
               {lockedTier && (
                 <div className="border-t border-[#445E77] pt-5 mt-5 space-y-4">

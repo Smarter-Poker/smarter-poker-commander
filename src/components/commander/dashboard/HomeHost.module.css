@@ -1,0 +1,27 @@
+.root {
+  margin: 0 auto;
+  width: min(100%, 760px);
+  padding: 16px clamp(10px, 3vw, 24px) calc(84px + env(safe-area-inset-bottom));
+  color: var(--sd-text);
+  display: grid;
+  gap: 14px;
+  overflow-wrap: anywhere;
+  grid-template-columns: minmax(0,1fr);
+}
+.heading {display:flex;justify-content:space-between;align-items:center}
+.root strong {color:var(--sd-ice);font-size:.84rem;text-transform:uppercase;letter-spacing:.1em}
+.root h1,.root h2 {font-size:clamp(1.35rem,4vw,2rem);font-weight:750;line-height:1.18}
+.root p {color:var(--sd-silver);font-size:.95rem}
+.root select,.root input {width:100%;min-width:0;padding:12px;color:var(--sd-text);background:var(--sd-ink);border:1px solid var(--sd-line);border-radius:10px}
+.panel {display:grid;gap:10px;padding:clamp(16px,3vw,24px);border-radius:16px}
+.counts,.grid,.nav {display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.counts {grid-template-columns:repeat(3,minmax(0,1fr));text-align:center;font-size:.9rem;margin:6px 0}
+.counts b {display:block;font-size:1.7rem;color:var(--sd-ice)}
+.grid :is(a,button),.nav button {white-space:normal;min-width:0;padding:10px 4px;line-height:1.25;text-align:center;gap:6px}
+.grid svg {width:20px;height:20px;flex-shrink:0}
+.nav {position:fixed;z-index:35;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,760px);grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;padding:8px 6px calc(8px + env(safe-area-inset-bottom));border-radius:14px 14px 0 0}
+.nav button {font-size:clamp(.78rem,3vw,1rem)}
+@media (max-width:480px) {.grid :is(a,button){flex-direction:column;font-size:.9rem}}
+.heading .refresh {min-width:44px;min-height:44px;justify-content:center}
+.series {display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.series label {display:grid;gap:6px;min-width:0}

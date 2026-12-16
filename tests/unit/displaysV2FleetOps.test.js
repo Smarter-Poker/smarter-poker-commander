@@ -158,6 +158,16 @@ describe('Displays v2 Fleet Operations APIs & Lifecycle Hardening', () => {
     });
   });
 
+  it('preserves a TV that came back online before offline removal', async () => {
+    const res = await call(displaysHandler, {
+      method: 'DELETE', headers: await staffHeader(managerA),
+      body: { venue_id: 77, device_ids: ['tv-main-1'] },
+    });
+    expect(res.statusCode).toBe(409);
+    expect(harness.db.tables.commander_table_displays).toHaveLength(3);
+    expect(logActionSpy.mock.calls.some(([act]) => act.action === 'tv_bulk_deleted')).toBe(false);
+  });
+
   it('DELETE /api/displays bulk-removes offline TVs for managers, cleans up sibling audio lock & fleet snapshot, and refuses floor/dealer/cross-venue', async () => {
     const floorDenied = await call(displaysHandler, {
       method: 'DELETE',

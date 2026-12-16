@@ -208,12 +208,14 @@ async function updateEvent(req, res, id) {
       const { data: updated, error } = await getSupabase()
         .from('commander_home_games')
         .update({ status: 'in_progress', updated_at: new Date().toISOString() })
+        .in('status', ['scheduled', 'confirmed'])
         .eq('id', id)
         .select()
         .maybeSingle();
 
       if (error) throw error;
 
+      if (!updated) return res.status(409).json({ success: false, error: 'Game Is No Longer Scheduled' });
       return res.status(200).json({ event: updated, message: 'Game Started' });
     }
 

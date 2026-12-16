@@ -18,7 +18,6 @@ import '../styles/commander-player-kiosk.css';
 import '../styles/commander-kiosk-outcomes.css';
 import '../styles/commander-light-mode.css';
 import '../styles/commander-print.css';
-import { installSingleFieldFocus } from '../src/lib/singleFieldFocus.mjs';
 import { useEffect } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
@@ -79,6 +78,11 @@ const StaffLanguageBridge = dynamic(
 // staff routes pay zero First-Load JS cost.
 const TvViewportFitController = dynamic(
   () => import('../src/components/commander/displays/TvViewportFitController'),
+  { ssr: false }
+);
+
+const FieldFocusBridge = dynamic(
+  () => import('../src/components/commander/shared/FieldFocusBridge'),
   { ssr: false }
 );
 
@@ -223,7 +227,6 @@ export function shouldShowPublicHeader(pathname) {
 }
 
 export default function CommanderApp({ Component, pageProps }) {
-  useEffect(() => installSingleFieldFocus(document), []);
   const router = useRouter();
   const isPublicScreen = isPublicScreenRoute(router.pathname);
   const needsAppHeader = COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT.has(router.pathname)
@@ -290,6 +293,7 @@ export default function CommanderApp({ Component, pageProps }) {
             <Component {...pageProps} />
           )}
           {shouldMountPowerHost(router.pathname) && <CommanderPowerHost />}
+          <FieldFocusBridge />
           <ThemeSyncBridge pathname={router.pathname} asPath={router.asPath} isOutputOnly={isOutputOnlyScreen(router.pathname, router.query)} isDisplayRoute={isDisplayRoute} />
           {shouldMountVenuePush(router.pathname) && <VenuePushBridge />}
           {shouldMountStaffLanguage(router.pathname) && <StaffLanguageBridge />}

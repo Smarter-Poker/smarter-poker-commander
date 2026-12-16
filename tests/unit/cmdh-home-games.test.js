@@ -94,3 +94,42 @@ describe('/api/home-games/recurring needs an approved membership', () => {
     expect(res.statusCode).toBe(200);
   });
 });
+
+describe('Home Game night transitions', () => {
+  const start = () => call(eventRoute, { method:'PUT', query:{id:GAME}, headers:auth('tok-host'), body:{action:'start'} });
+  it('starts once', async () => {
+    expect((await start()).statusCode).toBe(200);
+    expect((await start()).statusCode).toBe(409);
+  });
+  it.each(['completed','cancelled'])('never reopens a %s game', async status => {
+    harness.db.tables.commander_home_games[0].status = status;
+    expect((await start()).statusCode).toBe(409);
+    expect(harness.db.tables.commander_home_games[0].status).toBe(status);
+  });
+  it('denies a removed manager before reading the host dashboard', async () => {
+    const { default: summary } = await import('../../pages/api/home-games/host-summary');
+    const res = await call(summary, {method:'GET',query:{group_id:GROUP},headers:auth('tok-gone')});
+    expect(res.statusCode).toBe(403);
+  });
+});
+
+describe('Home Game series scheduling',()=>{
+  const schedule=(options={},token='tok-host')=>call(recurring,{method:'POST',headers:auth(token),body:{
+    group_id:GROUP,action:'schedule_series',start_date:'2096-01-31',start_time:'19:00',count:3,cadence:'monthly',...options
+  }});
+  it('keeps the monthly anchor, does not duplicate dates or invent stakes',async()=>{
+    const result=await schedule();
+    expect(result.statusCode).toBe(200);
+    expect(result.body.data.created.map(g=>g.scheduled_date)).toEqual(['2096-01-31','2096-02-29','2096-03-31']);
+    expect(result.body.data.created[0].stakes).toBeNull();
+    const again=await schedule();
+    expect(again.body.data.created_count).toBe(0);
+    expect(again.body.data.skipped_dates).toEqual(['2096-01-31','2096-02-29','2096-03-31']);
+  });
+  it('blocks removed admins, invalid times, past dates and excessive counts before writing',async()=>{
+    expect((await schedule({},'tok-gone')).statusCode).toBe(403);
+    for(const body of [{start_time:'25:00'},{start_date:'2020-01-01'},{count:13},{count:0},{count:1.2}])
+      expect((await schedule(body)).statusCode).toBe(400);
+    expect(harness.db.tables.commander_home_games).toHaveLength(1);
+  });
+});

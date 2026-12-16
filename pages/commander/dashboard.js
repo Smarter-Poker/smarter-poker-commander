@@ -10,6 +10,10 @@
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
+import { homeHostEnabled } from '../../src/lib/home-games/hostSummary';
+const HomeHost = dynamic(() => import('../../src/components/commander/dashboard/HomeHost'), {
+  ssr: false, loading: () => <p role="status">Loading Home Game...</p>
+});
 import { busEmit } from '../../src/engine/EventBus';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -569,6 +573,18 @@ export default function CommanderDashboard() {
       <PageHeaderSlotContext.Provider value={noImageHeader}>
         <CommanderLayout dashboardHelp={dashboardHelp} dashboardVenueName={venueName} title="Club Commander | Dashboard" backHref="/commander/dashboard" hideBack={true} dashboardCardIds={availableCardIds} dashboardOpenTools={openTools}>
           <div className={styles.loading} role="status">Loading Dashboard...</div>
+        </CommanderLayout>
+      </PageHeaderSlotContext.Provider>
+    );
+  }
+
+  if (homeHostEnabled(staff, tierKnown, currentTier)) {
+    return (
+      <PageHeaderSlotContext.Provider value={noImageHeader}>
+        <CommanderLayout homeHost dashboardVenueName={venueName} title="Home Game" hideBack
+          dashboardHelp={<PageHelp title="Home Game" embedded summary="Choose Your Group To Schedule Games, Share A Join Link And Review Reservations. Reserved Seats Include Guests. Open The Lineup To See Who Is Playing." />}>
+          <SEOHead title="Home Game | Club Commander" noindex={true} />
+          <HomeHost key={staff.user_id + '/' + activeVenueKey} staff={staff} />
         </CommanderLayout>
       </PageHeaderSlotContext.Provider>
     );

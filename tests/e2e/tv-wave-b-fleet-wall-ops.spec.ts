@@ -206,6 +206,7 @@ test('Displays Hub runs Wall Zones preset, Distance Legibility Simulator, Sponso
   await expect.poll(() => zonePosts.some((p) => p.action === 'apply_zone_preset' && p.preset === 'cash_night')).toBe(true);
 
   // 3. Distance Legibility Simulator (30 ft -> 50 ft)
+  await page.getByTestId('tv-tools').locator('summary').click();
   await page.getByTestId('open-distance-simulator-btn').click();
   await expect(page.getByTestId('sim-headline-score')).toBeVisible({ timeout: 10_000 });
   await page.getByTestId('sim-distance-50').click();
