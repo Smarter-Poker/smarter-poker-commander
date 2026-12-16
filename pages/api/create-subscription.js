@@ -556,6 +556,11 @@ export default async function handler(req, res) {
           claimedExistingVenue = true;
         }
       } else {
+        const resolvedVenueType = tier === 'charity'
+          ? 'charity'
+          : tier === 'home_game'
+            ? 'home_game'
+            : 'poker_room';
         const venueInsert = {
           name: clubInfo.name,
           phone: clubInfo.phone || ownerInfo.phone,
@@ -563,7 +568,7 @@ export default async function handler(req, res) {
           website: clubInfo.website || null,
           poker_tables: parseInt(clubInfo.tables) || null,
           games_offered: clubInfo.gamesOffered,
-          venue_type: 'poker_room',
+          venue_type: resolvedVenueType,
           is_active: true,
           is_claimed: true,
           claimed_by: userId,

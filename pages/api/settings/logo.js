@@ -142,6 +142,11 @@ export default async function handler(req, res) {
                   }, { onConflict: 'venue_id' });
 
               if (error) return res.status(500).json({ success: false, error: 'Internal Server Error' });
+              const { error: pvLogoClearErr } = await getSupabase()
+                .from('poker_venues')
+                .update({ logo_url: null })
+                .eq('id', staff.venue_id);
+              if (pvLogoClearErr) console.warn('Logo poker_venues clear warning:', pvLogoClearErr?.message || pvLogoClearErr);
               await recordStaffAction({
                   staff, req, category: 'settings', action: 'logo_remove',
                   targetType: 'commander_venue_settings', targetId: staff.venue_id, targetName: 'Club Logo',
@@ -231,6 +236,13 @@ export default async function handler(req, res) {
                   console.warn('Logo settings save error:', saveError);
                   return res.status(500).json({ success: false, error: 'Failed To Save Logo Settings' });
               }
+
+              // Mirror uploaded club logo onto poker_venues so Poker Near Me renders it immediately
+              const { error: pvLogoSyncErr } = await getSupabase()
+                .from('poker_venues')
+                .update({ logo_url: logoUrl, profile_photo_url: logoUrl })
+                .eq('id', staff.venue_id);
+              if (pvLogoSyncErr) console.warn('Logo poker_venues sync warning:', pvLogoSyncErr?.message || pvLogoSyncErr);
 
               await recordStaffAction({
                   staff, req, category: 'settings', action: 'logo_upload',

@@ -103,11 +103,11 @@ export default async function handler(req, res) {
 
     const supabase = getSupabase();
 
-    const [venueRes, socialRes, gamesRes, tablesRes, waitlistRes, tournamentsRes, promosRes] = await timer.time('db', () =>
+    const [venueRes, socialRes, gamesRes, tablesRes, waitlistRes, tournamentsRes, promosRes, highHandsRes, templatesRes] = await timer.time('db', () =>
       Promise.all([
         supabase
           .from('poker_venues')
-          .select('id, name, city, state, venue_type, commander_enabled, lat, latitude, lng, longitude, slug, follower_count, social_hub_page_id, social_hub_page_url')
+          .select('id, name, city, state, venue_type, commander_enabled, lat, latitude, lng, longitude, slug, logo_url, hours, follower_count, social_hub_page_id, social_hub_page_url')
           .eq('id', venueId)
           .maybeSingle(),
         supabase
@@ -146,6 +146,17 @@ export default async function handler(req, res) {
           .eq('venue_id', venueId)
           .eq('is_active', true)
           .limit(100),
+        supabase
+          .from('commander_high_hands')
+          .select('id, status')
+          .eq('venue_id', venueId)
+          .in('status', ['pending', 'verified'])
+          .limit(50),
+        supabase
+          .from('commander_tournament_templates')
+          .select('id')
+          .eq('venue_id', venueId)
+          .limit(100),
       ])
     );
 
@@ -172,6 +183,8 @@ export default async function handler(req, res) {
     if (waitlistRes.error) console.warn('[distribution/health] Waitlist lookup warning:', waitlistRes.error.message || waitlistRes.error);
     if (tournamentsRes.error) console.warn('[distribution/health] Tournaments lookup warning:', tournamentsRes.error.message || tournamentsRes.error);
     if (promosRes.error) console.warn('[distribution/health] Promotions lookup warning:', promosRes.error.message || promosRes.error);
+    if (highHandsRes?.error) console.warn('[distribution/health] High hands lookup warning:', highHandsRes.error.message || highHandsRes.error);
+    if (templatesRes?.error) console.warn('[distribution/health] Tournament templates lookup warning:', templatesRes.error.message || templatesRes.error);
 
     const venue = venueRes.data;
     const socialPage = Array.isArray(socialRes.data) ? (socialRes.data[0] || null) : null;
@@ -199,6 +212,13 @@ export default async function handler(req, res) {
       waitlistCount: activeWaitlist.length,
     });
 
+    const activeHighHands = Array.isArray(highHandsRes?.data) ? highHandsRes.data : [];
+    const tournamentTemplates = Array.isArray(templatesRes?.data) ? templatesRes.data : [];
+    const pnmWidgetSlug = health.canonical_slug || String(venue.id);
+    const pnmWidgetUrl = `https://smarter.poker/embed/poker-venue/${encodeURIComponent(pnmWidgetSlug)}`;
+    const safeVenueTitle = String(venue.name || 'Poker Room').replace(/["<>]/g, '');
+    const pnmWidgetHtml = `<iframe src="${pnmWidgetUrl}?theme=dark&view=both&limit=6" title="${safeVenueTitle} Live Games & Tournaments" width="100%" height="520" style="border:0;border-radius:12px;" loading="lazy"></iframe>`;
+
     timer.flush();
     return res.status(200).json({
       success: true,
@@ -213,6 +233,8 @@ export default async function handler(req, res) {
           latitude: venue.latitude ?? venue.lat ?? null,
           longitude: venue.longitude ?? venue.lng ?? null,
           slug: venue.slug || null,
+          logo_synced: Boolean(venue.logo_url),
+          hours_synced: Boolean(venue.hours),
           poker_near_me_url: health.poker_near_me_url,
         },
         social_page: socialPage
@@ -234,6 +256,8 @@ export default async function handler(req, res) {
           waitlist_count: activeWaitlist.length,
           tournaments_broadcast_count: broadcastTournaments.length,
           active_promotions_count: activePromotions.length,
+          active_high_hands_count: activeHighHands.length,
+          tournament_templates_count: tournamentTemplates.length,
           live: health.has_active_floor,
         },
         health: {
@@ -245,6 +269,8 @@ export default async function handler(req, res) {
           slug: health.canonical_slug,
           url: health.embed_url,
           html: health.embed_html,
+          pnm_widget_url: pnmWidgetUrl,
+          pnm_widget_html: pnmWidgetHtml,
           calendar_feed_url: `webcal://smarter.poker/api/poker/calendar-feed?venue_id=${encodeURIComponent(String(venue.id))}`,
         },
       },

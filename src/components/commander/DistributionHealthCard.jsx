@@ -22,6 +22,11 @@ export default function DistributionHealthCard() {
   const [syncing, setSyncing] = useState(false);
   const [copiedEmbed, setCopiedEmbed] = useState(false);
   const [copiedCalendar, setCopiedCalendar] = useState(false);
+  const [embedTheme, setEmbedTheme] = useState('dark');
+  const [embedView, setEmbedView] = useState('both');
+  const [embedLimit, setEmbedLimit] = useState(6);
+  const [showEmbedPreview, setShowEmbedPreview] = useState(false);
+  const [copiedPnmWidget, setCopiedPnmWidget] = useState(false);
   const [notice, setNotice] = useState(null);
 
   // Fill-This-Table quick composer
@@ -382,8 +387,131 @@ export default function DistributionHealthCard() {
               </div>
               <Megaphone className="w-4 h-4 text-[#F2F7FF]" />
             </div>
+
+            <div className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560] flex items-center justify-between">
+              <div>
+                <p className="text-xs font-semibold text-white">Active High Hands</p>
+                <p className="text-sm font-bold text-[#F2F7FF]">
+                  {(data.floor?.active_high_hands_count ?? 0).toLocaleString()}
+                </p>
+              </div>
+              <Globe className="w-4 h-4 text-[#F2F7FF]" />
+            </div>
+
+            <div className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560] flex items-center justify-between">
+              <div>
+                <p className="text-xs font-semibold text-white">Schedule Templates</p>
+                <p className="text-sm font-bold text-[#F2F7FF]">
+                  {(data.floor?.tournament_templates_count ?? 0).toLocaleString()}
+                </p>
+              </div>
+              <Calendar className="w-4 h-4 text-[#F2F7FF]" />
+            </div>
+
+            <a
+              href="/commander/register?existing=1"
+              className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560] hover:border-[#1054AE]/50 transition-colors flex items-center justify-between"
+            >
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-white">Add Another Room</p>
+                <p className="text-xs text-[#9FB3C8] truncate">Claim Or Register Venue</p>
+              </div>
+              <ExternalLink className="w-4 h-4 text-[#F2F7FF] shrink-0" />
+            </a>
           </div>
         )}
+
+        {/* Customizable Poker Near Me Embed Widget With Live Preview */}
+        {data?.embed?.pnm_widget_url && (() => {
+          const customSrc = `${data.embed.pnm_widget_url}?theme=${encodeURIComponent(embedTheme)}&view=${encodeURIComponent(embedView)}&limit=${encodeURIComponent(String(embedLimit))}`;
+          const safeTitle = String(data.venue?.name || 'Poker Room').replace(/["<>]/g, '');
+          const customHtml = `<iframe src="${customSrc}" title="${safeTitle} Live Games & Tournaments" width="100%" height="520" style="border:0;border-radius:12px;" loading="lazy"></iframe>`;
+          return (
+            <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3 space-y-2.5" data-testid="pnm-embed-customizer">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                  <Globe className="w-4 h-4 text-[#F2F7FF]" /> Poker Near Me Schedule Widget
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowEmbedPreview((v) => !v)}
+                    className="min-h-[44px] px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1054AE]/30 border border-[#445E77] text-xs font-semibold text-[#F2F7FF]"
+                  >
+                    {showEmbedPreview ? 'Hide Live Preview' : 'Preview Widget'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      try {
+                        navigator.clipboard.writeText(customHtml);
+                        setCopiedPnmWidget(true);
+                        setTimeout(() => setCopiedPnmWidget(false), 2000);
+                      } catch { /* clipboard unavailable */ }
+                    }}
+                    className="min-h-[44px] px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#1054AE] text-xs font-semibold text-white flex items-center gap-1.5"
+                  >
+                    {copiedPnmWidget ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedPnmWidget ? 'Copied' : 'Copy Widget HTML'}
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label htmlFor="pnm-embed-theme" className="block text-xs text-[#9FB3C8] mb-1">Theme</label>
+                  <select
+                    id="pnm-embed-theme"
+                    value={embedTheme}
+                    onChange={(e) => setEmbedTheme(e.target.value)}
+                    className="w-full px-2.5 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs text-white"
+                  >
+                    <option value="dark">Dark</option>
+                    <option value="light">Light</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="pnm-embed-view" className="block text-xs text-[#9FB3C8] mb-1">Sections</label>
+                  <select
+                    id="pnm-embed-view"
+                    value={embedView}
+                    onChange={(e) => setEmbedView(e.target.value)}
+                    className="w-full px-2.5 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs text-white"
+                  >
+                    <option value="both">Cash &amp; Tournaments</option>
+                    <option value="cash">Cash Games Only</option>
+                    <option value="tournaments">Tournaments Only</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="pnm-embed-limit" className="block text-xs text-[#9FB3C8] mb-1">Rows</label>
+                  <select
+                    id="pnm-embed-limit"
+                    value={embedLimit}
+                    onChange={(e) => setEmbedLimit(Number(e.target.value))}
+                    className="w-full px-2.5 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs text-white"
+                  >
+                    <option value={6}>6 Rows</option>
+                    <option value={10}>10 Rows</option>
+                    <option value={15}>15 Rows</option>
+                  </select>
+                </div>
+              </div>
+              <pre className="text-xs font-mono text-[#BDD0E2] overflow-x-auto whitespace-pre-wrap break-all bg-[#0A1829] p-2.5 rounded-lg border border-[#2A4560]">
+                {customHtml}
+              </pre>
+              {showEmbedPreview && (
+                <div className="rounded-xl overflow-hidden border border-[#445E77] bg-[#0A1829]">
+                  <iframe
+                    src={customSrc}
+                    title={`${safeTitle} Live Preview`}
+                    className="w-full h-[420px] border-0"
+                    loading="lazy"
+                  />
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Ready-To-Copy Website Embed Widget */}
         {data?.embed?.html && (

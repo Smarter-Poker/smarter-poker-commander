@@ -1748,10 +1748,22 @@ export default function RegisterPage() {
 
               {/* Post-Signup 5-Minute Room Setup Checklist */}
               {!isHomeGameFlow && (
-                <div className="bg-[#040D18] border border-[#445E77] rounded-xl p-4 text-left">
-                  <div className="flex items-center gap-2 mb-3">
-                    <ShieldCheck className="w-4 h-4 text-[#F2F7FF]" />
-                    <h3 className="text-sm font-semibold text-[#F2F7FF]">5-Minute Room Setup Checklist</h3>
+                <div className="bg-[#040D18] border border-[#445E77] rounded-xl p-4 text-left space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <ShieldCheck className="w-4 h-4 text-[#F2F7FF]" />
+                      <h3 className="text-sm font-semibold text-[#F2F7FF]">5-Minute Room Setup Checklist</h3>
+                    </div>
+                    {registrationResult?.venueId && (
+                      <a
+                        href={`https://smarter.poker/hub/venues/${encodeURIComponent(String(registrationResult.venueId))}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs font-semibold text-[#BDD0E2] hover:text-[#F2F7FF] underline"
+                      >
+                        Preview Poker Near Me Listing
+                      </a>
+                    )}
                   </div>
                   <ol className="space-y-2 text-xs text-[#BDD0E2]">
                     {SETUP_CHECKLIST.map((item, idx) => (
