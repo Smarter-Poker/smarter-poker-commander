@@ -173,6 +173,9 @@ async function createEvent(req, res) {
       title,
       description,
       game_type,
+      format,
+      starting_stack,
+      structure,
       stakes,
       buyin_min,
       buyin_max,
@@ -247,6 +250,11 @@ async function createEvent(req, res) {
         title: title || 'Home Game',
         description,
         game_type: game_type || group?.default_game_type || 'nlhe',
+        format: format === 'tournament' ? 'tournament' : 'cash',
+        ...(starting_stack !== undefined && starting_stack !== null && starting_stack !== '' && Number.isFinite(Number(starting_stack)) && Number(starting_stack) > 0
+          ? { starting_stack: Math.min(Math.floor(Number(starting_stack)), 10000000) }
+          : {}),
+        ...(typeof structure === 'string' && structure.trim() ? { structure: structure.trim().slice(0, 500) } : {}),
         stakes: stakes || group?.default_stakes,
         buyin_min,
         buyin_max,

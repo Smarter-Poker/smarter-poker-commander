@@ -226,7 +226,17 @@ async function handlePatch(req, res, venueId, staff) {
       'waitlist_settings',
       'tournament_settings',
       'auto_text_enabled',
-      'staff_pin_required'
+      'staff_pin_required',
+      'hours',
+      'hours_weekday',
+      'hours_weekend',
+      'about',
+      'tagline',
+      'phone',
+      'website',
+      'games_offered',
+      'stakes_cash',
+      'poker_tables',
     ];
 
     const updates = {};

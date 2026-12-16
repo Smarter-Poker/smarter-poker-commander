@@ -156,4 +156,31 @@ describe('Club Commander <-> Poker Near Me Claim & Sync Bridge Laws', () => {
     expect(settingsMoreSrc).toContain('DistributionHealthCard');
     expect(settingsMoreSrc).toContain('/commander/qr-code');
   });
+
+  it('Phase 31 laws: preserves charity/home_game venue_type, syncs logo & directory fields, accepts home-game format, attributes all QR modes, and exposes PNM widget customizer', () => {
+    const createSubSrc = read('pages/api/create-subscription.js');
+    const venueIdApiSrc = read('pages/api/venues/[id].js');
+    const logoApiSrc = read('pages/api/settings/logo.js');
+    const homeEventsSrc = read('pages/api/home-games/events/index.js');
+    const qrSrc = read('pages/commander/qr-code.js');
+    const distHealthSrc = read('pages/api/distribution/health.js');
+    const distCardSrc = read('src/components/commander/DistributionHealthCard.jsx');
+    const registerSrc = read('pages/commander/register.js');
+
+    expect(createSubSrc).toContain("tier === 'charity'");
+    expect(createSubSrc).toContain("venue_type: resolvedVenueType");
+    expect(venueIdApiSrc).toContain("'hours_weekday'");
+    expect(venueIdApiSrc).toContain("'games_offered'");
+    expect(logoApiSrc).toContain("from('poker_venues')");
+    expect(logoApiSrc).toContain('logo_url: logoUrl');
+    expect(homeEventsSrc).toContain("format: format === 'tournament' ? 'tournament' : 'cash'");
+    expect(qrSrc).toContain('/hub/commander/waitlist/${encodeURIComponent(String(vid))}?ref=qr_');
+    expect(qrSrc).toContain('/hub/commander/check-in/${encodeURIComponent(String(vid))}?ref=qr_');
+    expect(distHealthSrc).toContain('pnm_widget_url');
+    expect(distHealthSrc).toContain('active_high_hands_count');
+    expect(distHealthSrc).toContain('tournament_templates_count');
+    expect(distCardSrc).toContain('pnm-embed-customizer');
+    expect(distCardSrc).toContain('Add Another Room');
+    expect(registerSrc).toContain('Preview Poker Near Me Listing');
+  });
 });

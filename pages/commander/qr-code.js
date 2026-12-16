@@ -54,7 +54,7 @@ const QR_MODES = [
     headline: 'Scan To Check In',
     subtitle: 'Instant Player Check-In And Time Balance',
     icon: UserCheck,
-    buildUrl: (vid) => `https://smarter.poker/hub/commander/check-in/${vid}`,
+    buildUrl: (vid) => (vid ? `https://smarter.poker/hub/commander/check-in/${encodeURIComponent(String(vid))}?ref=qr_${encodeURIComponent(String(vid))}` : ''),
     fileSuffix: 'checkin-qr',
   },
   {
@@ -63,7 +63,7 @@ const QR_MODES = [
     headline: 'Scan To Join Waitlist',
     subtitle: 'Add Your Name To Live Cash Games From Your Phone',
     icon: Users,
-    buildUrl: (vid) => `https://smarter.poker/hub/commander/waitlist/${vid}`,
+    buildUrl: (vid) => (vid ? `https://smarter.poker/hub/commander/waitlist/${encodeURIComponent(String(vid))}?ref=qr_${encodeURIComponent(String(vid))}` : ''),
     fileSuffix: 'waitlist-qr',
   },
   {
@@ -72,7 +72,7 @@ const QR_MODES = [
     headline: 'Scan For Live Games',
     subtitle: 'View Running Tables, Open Seats, And Tournament Clocks',
     icon: Monitor,
-    buildUrl: (vid) => `https://smarter.poker/hub/commander/lobby/${vid}`,
+    buildUrl: (vid) => (vid ? `https://smarter.poker/hub/commander/lobby/${encodeURIComponent(String(vid))}?ref=qr_${encodeURIComponent(String(vid))}` : ''),
     fileSuffix: 'lobby-qr',
   },
   {
@@ -104,7 +104,7 @@ const QR_MODES = [
     headline: 'Subscribe To Schedule',
     subtitle: 'Sync Live Daily Tournaments Directly To Apple, Google Or Outlook Calendar',
     icon: Calendar,
-    buildUrl: (vid) => (vid ? `https://smarter.poker/api/poker/calendar-feed?venue_id=${encodeURIComponent(String(vid))}` : ''),
+    buildUrl: (vid) => (vid ? `https://smarter.poker/api/poker/calendar-feed?venue_id=${encodeURIComponent(String(vid))}&ref=qr_${encodeURIComponent(String(vid))}` : ''),
     fileSuffix: 'calendar-feed-qr',
   },
   {
