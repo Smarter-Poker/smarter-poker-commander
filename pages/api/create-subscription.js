@@ -119,7 +119,7 @@ export async function resolveVenueClaim(sb, { name, address, callerId, venueId =
   if (parsedVenueId != null && parsedVenueId > 0) {
     const byId = await sb
       .from('poker_venues')
-      .select('id, claimed_by, is_claimed, is_active, is_suppressed, canonical_venue_id, commander_activated_at, email')
+      .select('id, claimed_by, is_claimed, is_active, is_suppressed, canonical_venue_id, commander_activated_at, email, phone, website, poker_tables, games_offered, address, city, state, zip')
       .eq('id', parsedVenueId)
       .limit(2);
     rows = byId.data;
@@ -128,7 +128,7 @@ export async function resolveVenueClaim(sb, { name, address, callerId, venueId =
     if (!address) return { venue: null };
     const byNameAddr = await sb
       .from('poker_venues')
-      .select('id, claimed_by, is_claimed, is_active, is_suppressed, canonical_venue_id, commander_activated_at, email')
+      .select('id, claimed_by, is_claimed, is_active, is_suppressed, canonical_venue_id, commander_activated_at, email, phone, website, poker_tables, games_offered, address, city, state, zip')
       .eq('name', name)
       .eq('address', address)
       .limit(5);
@@ -314,6 +314,7 @@ export default async function handler(req, res) {
     let createdUser = false;
     let createdVenue = false;
     let claimedExistingVenue = false;
+    let existingVenueRollbackSnapshot = null;
 
     const doRollback = async () => {
       try {
@@ -328,9 +329,20 @@ export default async function handler(req, res) {
             is_claimed: false,
             commander_enabled: false,
             commander_tier: null,
-            commander_activated_at: null,
+            commander_activated_at: existingVenueRollbackSnapshot?.commander_activated_at ?? null,
             registration_completed_at: null,
             onboarding_step: null,
+            ...(existingVenueRollbackSnapshot ? {
+              email: existingVenueRollbackSnapshot.email ?? null,
+              phone: existingVenueRollbackSnapshot.phone ?? null,
+              website: existingVenueRollbackSnapshot.website ?? null,
+              poker_tables: existingVenueRollbackSnapshot.poker_tables ?? null,
+              games_offered: existingVenueRollbackSnapshot.games_offered ?? null,
+              address: existingVenueRollbackSnapshot.address ?? null,
+              city: existingVenueRollbackSnapshot.city ?? null,
+              state: existingVenueRollbackSnapshot.state ?? null,
+              zip: existingVenueRollbackSnapshot.zip ?? null,
+            } : {}),
           }).eq('id', venueId).eq('claimed_by', userId), 'create-subscription:poker_venues.unclaim');
         }
         if (createdUser && userId) {
@@ -515,6 +527,18 @@ export default async function handler(req, res) {
       // existingVenue was resolved, and its ownership decided, above.
       if (existingVenue) {
         venueId = existingVenue.id;
+        existingVenueRollbackSnapshot = {
+          commander_activated_at: existingVenue.commander_activated_at ?? null,
+          email: existingVenue.email ?? null,
+          phone: existingVenue.phone ?? null,
+          website: existingVenue.website ?? null,
+          poker_tables: existingVenue.poker_tables ?? null,
+          games_offered: existingVenue.games_offered ?? null,
+          address: existingVenue.address ?? null,
+          city: existingVenue.city ?? null,
+          state: existingVenue.state ?? null,
+          zip: existingVenue.zip ?? null,
+        };
         const nowIso = new Date().toISOString();
         const parsedTables = Number.parseInt(clubInfo.tables, 10);
         // Never overwrite existing PNM directory metadata with empty/null form values.

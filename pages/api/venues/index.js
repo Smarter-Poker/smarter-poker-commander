@@ -8,6 +8,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { publicVenueRow } from '../../../src/lib/commander/publicVenue';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
 function getSupabase() {
@@ -94,37 +95,41 @@ export default async function handler(req, res) {
       const venueIds = venues.map((v) => v.id).filter((id) => id != null);
       const liveFreshCutoffIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
-      // Fetch active games for matched venues in one scoped, freshness-bounded query
+      // Fetch active games for matched venues via paged read so >1,000 rows never truncate venues
       let activeGames = [];
       if (venueIds.length > 0) {
-        const { data: gamesData, error: activeGamesErr } = await getSupabase()
-          .from('commander_games')
-          .select('venue_id, game_type, stakes, status')
-          .in('venue_id', venueIds)
-          .in('status', ['running', 'waiting'])
-          .gte('created_at', liveFreshCutoffIso)
-          .limit(1000);
-        if (activeGamesErr) {
-          console.error('[venues] active games lookup error:', activeGamesErr.message || activeGamesErr);
-        } else {
+        try {
+          const { rows: gamesData } = await readAllPages(
+            () => getSupabase()
+              .from('commander_games')
+              .select('id, venue_id, game_type, stakes, status')
+              .in('venue_id', venueIds)
+              .in('status', ['running', 'waiting'])
+              .gte('created_at', liveFreshCutoffIso),
+            { maxRows: 50000 }
+          );
           activeGames = gamesData || [];
+        } catch (activeGamesErr) {
+          console.error('[venues] active games lookup error:', activeGamesErr?.message || activeGamesErr);
         }
       }
 
-      // Fetch waitlist counts for matched venues in one scoped, freshness-bounded query
+      // Fetch waitlist counts for matched venues via paged read so >1,000 rows never truncate venues
       let waitlistEntries = [];
       if (venueIds.length > 0) {
-        const { data: wlData, error: waitlistErr } = await getSupabase()
-          .from('commander_waitlist')
-          .select('venue_id')
-          .in('venue_id', venueIds)
-          .in('status', ['waiting', 'called'])
-          .gte('created_at', liveFreshCutoffIso)
-          .limit(1000);
-        if (waitlistErr) {
-          console.error('[venues] waitlist lookup error:', waitlistErr.message || waitlistErr);
-        } else {
+        try {
+          const { rows: wlData } = await readAllPages(
+            () => getSupabase()
+              .from('commander_waitlist')
+              .select('id, venue_id')
+              .in('venue_id', venueIds)
+              .in('status', ['waiting', 'called'])
+              .gte('created_at', liveFreshCutoffIso),
+            { maxRows: 50000 }
+          );
           waitlistEntries = wlData || [];
+        } catch (waitlistErr) {
+          console.error('[venues] waitlist lookup error:', waitlistErr?.message || waitlistErr);
         }
       }
 

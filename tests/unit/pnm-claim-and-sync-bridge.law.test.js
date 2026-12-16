@@ -265,6 +265,6 @@ describe('Club Commander <-> Poker Near Me Claim & Sync Bridge Laws', () => {
     expect(clockApiSrc).toContain('!fullNamesResolved');
     expect(tourneyIndexSrc).toContain('poker_venues!inner (id, name, city, state, is_active, is_suppressed, canonical_venue_id)');
     expect(createSubSrc).toContain('!existingVenue.commander_activated_at');
-    expect(createSubSrc).toContain('commander_activated_at: null');
+    expect(createSubSrc).toContain('commander_activated_at: existingVenueRollbackSnapshot?.commander_activated_at ?? null');
   });
 });

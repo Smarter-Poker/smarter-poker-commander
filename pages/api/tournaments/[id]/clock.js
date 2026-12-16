@@ -540,7 +540,7 @@ const CLOCK_TOURNAMENT_COLUMNS = [
   'resume_time', 'late_registration_levels', 'late_reg_open', 'starting_chips',
   'allows_rebuys', 'actual_start', 'scheduled_start', 'tables_remaining',
   'broadcast_to_smarter',
-  'poker_venues(id,name,logo_url)'
+  'poker_venues(id,name,logo_url,is_active,is_suppressed,canonical_venue_id)'
 ].join(', ');
 
 // See floor-view.js: the same clock_state backfill used to fire from this
@@ -863,6 +863,11 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         tournament.broadcast_to_smarter === false
         || tournament.settings?.test_batch != null
         || tournament.settings?.is_test_data === true
+        || (tournament.poker_venues && (
+          tournament.poker_venues.is_active === false
+          || tournament.poker_venues.is_suppressed === true
+          || tournament.poker_venues.canonical_venue_id != null
+        ))
       )
     ) {
       return res.status(404).json({

@@ -111,11 +111,11 @@ async function listTournaments(req, res) {
         .from('commander_tournaments')
         .select(`
           id, venue_id, name, tournament_type, buyin_amount, guaranteed_pool,
-          scheduled_start, status, current_entries, max_entries,
+          scheduled_start, status, current_entries, max_entries, settings,
           poker_venues!inner (id, name, city, state, is_active, is_suppressed, canonical_venue_id)
         `)
         .eq('poker_venues.is_active', true)
-        .eq('broadcast_to_smarter', true)
+        .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
         .is('settings->>test_batch', null)
         .in('status', ['scheduled', 'registration', 'running', 'paused', 'final_table'])
         .gte('scheduled_start', since)
@@ -124,9 +124,14 @@ async function listTournaments(req, res) {
 
       if (error) throw error;
 
-      const crossRows = (data || []).filter(
-        (t) => t.poker_venues?.is_suppressed !== true && t.poker_venues?.canonical_venue_id == null
-      );
+      const crossRows = (data || [])
+        .filter((t) => (
+          t.settings?.is_test_data !== true
+          && t.settings?.test_batch == null
+          && t.poker_venues?.is_suppressed !== true
+          && t.poker_venues?.canonical_venue_id == null
+        ))
+        .map(({ settings: _s, ...pub }) => pub);
       if (wantsIcs) {
         const ics = buildTournamentSeriesIcsFeed({
           venueName: 'Club Commander Poker Room',
@@ -186,7 +191,8 @@ async function listTournaments(req, res) {
         total_chips_in_play, average_stack, tables_remaining,
         actual_start, ended_at, series_id, leaderboard_id,
         is_multi_day, total_days, current_day, flight_label, resume_time, parent_tournament_id,
-        poker_venues (id, name, city, state)
+        settings,
+        poker_venues!inner (id, name, city, state, is_active, is_suppressed, canonical_venue_id)
       `;
 
     const sortDescending = sort === 'desc';
@@ -214,7 +220,12 @@ async function listTournaments(req, res) {
       query = query.order('scheduled_start', { ascending: !sortDescending }).limit(limit);
     }
 
-    if (!isVenueStaff) query = query.eq('broadcast_to_smarter', true).is('settings->>test_batch', null);
+    if (!isVenueStaff) {
+      query = query
+        .eq('poker_venues.is_active', true)
+        .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
+        .is('settings->>test_batch', null);
+    }
     if (isVenueStaff) query = filterBatchQuery(query, 'settings->>test_batch', req.query.test_data);
     if (status && typeof status === 'string') {
       // Support comma-separated compound filters like 'upcoming,active'
@@ -265,9 +276,20 @@ async function listTournaments(req, res) {
       }
     }
 
-    const { data, error } = await query;
+    const { data: rawData, error } = await query;
 
     if (error) throw error;
+
+    const data = isVenueStaff
+      ? (rawData || [])
+      : (rawData || [])
+        .filter((t) => (
+          t.settings?.is_test_data !== true
+          && t.settings?.test_batch == null
+          && t.poker_venues?.is_suppressed !== true
+          && t.poker_venues?.canonical_venue_id == null
+        ))
+        .map(({ settings: _s, ...pub }) => pub);
 
     if (wantsIcs) {
       const venueRows = data || [];

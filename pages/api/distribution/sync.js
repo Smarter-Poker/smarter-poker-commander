@@ -147,14 +147,15 @@ export default async function handler(req, res) {
     if (!hasBroadcastTournaments) {
       const { data: tourneyProbe, error: tourneyProbeErr } = await supabase
         .from('commander_tournaments')
-        .select('id')
+        .select('id, settings')
         .eq('venue_id', venueId)
         .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
+        .is('settings->>test_batch', null)
         .neq('status', 'cancelled')
-        .limit(1);
+        .limit(20);
       if (tourneyProbeErr) {
         console.warn('[distribution/sync] Tournament probe warning:', tourneyProbeErr.message || tourneyProbeErr);
-      } else if (Array.isArray(tourneyProbe) && tourneyProbe.length > 0) {
+      } else if (Array.isArray(tourneyProbe) && tourneyProbe.some((t) => t?.settings?.is_test_data !== true && t?.settings?.test_batch == null)) {
         hasBroadcastTournaments = true;
       }
     }
@@ -197,6 +198,10 @@ export default async function handler(req, res) {
       let hasPageUpdate = false;
       if (!socialPage.is_public) {
         pageUpdates.is_public = true;
+        hasPageUpdate = true;
+      }
+      if (typeof venue.name === 'string' && venue.name.trim() && venue.name.trim() !== socialPage.name) {
+        pageUpdates.name = venue.name.trim();
         hasPageUpdate = true;
       }
       if (resolvedLogoUrl) { pageUpdates.avatar_url = resolvedLogoUrl; hasPageUpdate = true; }
@@ -262,7 +267,7 @@ export default async function handler(req, res) {
       ...(socialPage?.id ? { social_hub_page_id: socialPage.id } : {}),
       ...(!venue.commander_activated_at ? { commander_activated_at: nowIso } : {}),
       ...((!venue.slug || isReservedOrUnsafeSocialSlug(venue.slug)) ? { slug: finalSlug } : {}),
-      ...(!venue.logo_url && resolvedLogoUrl ? { logo_url: resolvedLogoUrl } : {}),
+      ...(!venue.logo_url && resolvedLogoUrl ? { logo_url: resolvedLogoUrl, profile_photo_url: resolvedLogoUrl } : {}),
       ...(!venue.has_tournaments && hasBroadcastTournaments ? { has_tournaments: true } : {}),
     };
 
