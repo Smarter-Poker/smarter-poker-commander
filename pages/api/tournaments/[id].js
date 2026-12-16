@@ -28,6 +28,7 @@ import { isPreStart, refundTournamentMoney } from '../../../src/lib/commander/to
 const ACTIVE_TOURNAMENT_STATUSES = ['running', 'paused', 'final_table'];
 const CANCEL_PRE_START_ROLES = [...MANAGER_ROLES, 'dualrate'];
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { isPublicTournamentRow } from '../../../src/lib/commander/publicVisibility';
 
 let _supabase = null;
 function getSupabase() {
@@ -56,6 +57,8 @@ export default async function handler(req, res) {
   try {
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
     }
 
     const _g = await guardWriteStaff(req, res); if (!_g) return;
@@ -133,16 +136,7 @@ async function getTournament(req, res, id) {
       return res.status(200).json({ success: true, data: { tournament, tool_switches: toolSwitches } });
     }
 
-    if (
-      tournament.broadcast_to_smarter === false
-      || tournament.settings?.test_batch != null
-      || tournament.settings?.is_test_data === true
-      || (tournament.poker_venues && (
-        tournament.poker_venues.is_active === false
-        || tournament.poker_venues.is_suppressed === true
-        || tournament.poker_venues.canonical_venue_id != null
-      ))
-    ) {
+    if (!isPublicTournamentRow(tournament)) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
     }
 

@@ -43,6 +43,7 @@ import { resolveFloorCaller } from '../../../../src/lib/commander/deviceCredenti
 import { publicAlias } from '../../../../src/lib/commander/publicAlias';
 import { CLOCK_SCREEN_MAIN_ID, cleanClockPortraits, cleanClockScreens, normalizeClockLayout } from '../../../../src/lib/commander/clockLayout';
 import { cleanClockMoments } from '../../../../src/lib/commander/clockMoments';
+import { isPublicTournamentRow } from '../../../../src/lib/commander/publicVisibility';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import {
   getActiveMixedGame,
@@ -857,19 +858,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
     // tablets are never wrongly redacted when ?include=chips is omitted.
     const fullNamesResolved = await clockCallerSeesFullNames(req, getSupabase(), tournament.venue_id);
 
-    if (
-      !fullNamesResolved
-      && (
-        tournament.broadcast_to_smarter === false
-        || tournament.settings?.test_batch != null
-        || tournament.settings?.is_test_data === true
-        || (tournament.poker_venues && (
-          tournament.poker_venues.is_active === false
-          || tournament.poker_venues.is_suppressed === true
-          || tournament.poker_venues.canonical_venue_id != null
-        ))
-      )
-    ) {
+    if (!fullNamesResolved && !isPublicTournamentRow(tournament)) {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Tournament Not Found' }

@@ -162,16 +162,16 @@ describe('Phase 35: public tournament/venue/distribution/claim hardening invaria
   it('enforces is_test_data, broadcast_to_smarter null-as-true, venue suppression, and timezone in tournament APIs', () => {
     const idx = read('pages/api/tournaments/index.js');
     expect(idx).toContain(".or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')");
-    expect(idx).toContain("t.settings?.is_test_data !== true");
+    expect(idx).toMatch(/t\.settings\?\.is_test_data !== true|isPublicTournamentRow/);
     expect(idx).toContain('poker_venues!inner (id, name, city, state, is_active, is_suppressed, canonical_venue_id)');
 
     const detail = read('pages/api/tournaments/[id].js');
     expect(detail).toContain('poker_venues (id, name, address, city, state, timezone, is_active, is_suppressed, canonical_venue_id)');
-    expect(detail).toContain('tournament.poker_venues.is_suppressed === true');
+    expect(detail).toMatch(/tournament\.poker_venues\.is_suppressed === true|isPublicTournamentRow/);
 
     const clock = read('pages/api/tournaments/[id]/clock.js');
     expect(clock).toContain('poker_venues(id,name,logo_url,is_active,is_suppressed,canonical_venue_id)');
-    expect(clock).toContain('tournament.poker_venues.is_suppressed === true');
+    expect(clock).toMatch(/tournament\.poker_venues\.is_suppressed === true|isPublicTournamentRow/);
   });
 
   it('bounds venues/[id].js waitlist in SQL, uses readAllPages in venues/index.js, and hardens distribution + claim rollback', () => {
@@ -184,13 +184,13 @@ describe('Phase 35: public tournament/venue/distribution/claim hardening invaria
 
     const sync = read('pages/api/distribution/sync.js');
     expect(sync).toContain(".is('settings->>test_batch', null)");
-    expect(sync).toContain("t?.settings?.is_test_data !== true");
+    expect(sync).toMatch(/t\?\.settings\?\.is_test_data !== true|isPublicTournamentRow/);
     expect(sync).toContain('pageUpdates.name = venue.name.trim()');
     expect(sync).toContain('profile_photo_url: resolvedLogoUrl');
 
     const health = read('pages/api/distribution/health.js');
     expect(health).toContain(".gte('created_at', liveFreshCutoffIso)");
-    expect(health).toContain("t?.settings?.is_test_data === true");
+    expect(health).toMatch(/t\?\.settings\?\.is_test_data === true|isPublicTournamentRow/);
 
     const sub = read('pages/api/create-subscription.js');
     expect(sub).toContain('existingVenueRollbackSnapshot');

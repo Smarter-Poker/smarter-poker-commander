@@ -35,6 +35,11 @@ import { loadVenueSettings } from '../../../src/lib/commander/venueSettings';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import {
+  isPublicTournamentRow,
+  stripTournamentInternalFields,
+  liveFreshCutoffIso,
+} from '../../../src/lib/commander/publicVisibility';
+import {
   buildTournamentSeriesIcsFeed,
   buildClubScheduleEmbedSnippet,
 } from '../../../src/lib/commander/tournamentOperationsWave6';
@@ -62,6 +67,8 @@ export default async function handler(req, res) {
   try {
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
     }
 
     const _g = await guardWriteStaff(req, res); if (!_g) return;
@@ -102,7 +109,7 @@ async function listTournaments(req, res) {
     // venue_id is absent, return upcoming/active tournaments across venues
     // (public fields only) instead of a 400.
     if (!venue_id) {
-      const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+      const since = liveFreshCutoffIso();
       // 2026-08-20 audit fix: 'registering' is NOT a value the
       // commander_tournaments_status_check constraint allows - the real value is
       // 'registration'. Every tournament with open registration was invisible on
@@ -125,13 +132,8 @@ async function listTournaments(req, res) {
       if (error) throw error;
 
       const crossRows = (data || [])
-        .filter((t) => (
-          t.settings?.is_test_data !== true
-          && t.settings?.test_batch == null
-          && t.poker_venues?.is_suppressed !== true
-          && t.poker_venues?.canonical_venue_id == null
-        ))
-        .map(({ settings: _s, ...pub }) => pub);
+        .filter((t) => isPublicTournamentRow(t))
+        .map((t) => stripTournamentInternalFields(t));
       if (wantsIcs) {
         const ics = buildTournamentSeriesIcsFeed({
           venueName: 'Club Commander Poker Room',
@@ -283,13 +285,8 @@ async function listTournaments(req, res) {
     const data = isVenueStaff
       ? (rawData || [])
       : (rawData || [])
-        .filter((t) => (
-          t.settings?.is_test_data !== true
-          && t.settings?.test_batch == null
-          && t.poker_venues?.is_suppressed !== true
-          && t.poker_venues?.canonical_venue_id == null
-        ))
-        .map(({ settings: _s, ...pub }) => pub);
+        .filter((t) => isPublicTournamentRow(t))
+        .map((t) => stripTournamentInternalFields(t));
 
     if (wantsIcs) {
       const venueRows = data || [];
