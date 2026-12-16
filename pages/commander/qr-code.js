@@ -16,6 +16,11 @@ import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import useClubBranding from '../../src/lib/commander/useClubBranding';
 import { qrImageUrl } from '../../src/lib/commander/qrSymbol';
+import {
+  buildPnmVenueUrl,
+  buildPnmWaitlistUrl,
+  buildPnmCalendarFeedUrl,
+} from '../../src/lib/commander/publicEmbedUrls';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
@@ -63,7 +68,7 @@ const QR_MODES = [
     headline: 'Scan To Join Waitlist',
     subtitle: 'Add Your Name To Live Cash Games From Your Phone',
     icon: Users,
-    buildUrl: (vid) => (vid ? `https://smarter.poker/hub/commander/waitlist/${encodeURIComponent(String(vid))}?ref=qr_${encodeURIComponent(String(vid))}` : ''),
+    buildUrl: (vid) => (vid ? (buildPnmWaitlistUrl(vid, { ref: `qr_${vid}` }) || '') : ''),
     fileSuffix: 'waitlist-qr',
   },
   {
@@ -95,7 +100,7 @@ const QR_MODES = [
     headline: 'Scan For Room Profile',
     subtitle: 'View Hours, Reviews, Live Games And Tournaments On Poker Near Me',
     icon: Globe,
-    buildUrl: (vid) => (vid ? `https://smarter.poker/hub/venues/${encodeURIComponent(String(vid))}?ref=qr_${encodeURIComponent(String(vid))}` : ''),
+    buildUrl: (vid) => (vid ? (buildPnmVenueUrl(vid, { ref: `qr_${vid}` }) || '') : ''),
     fileSuffix: 'poker-near-me-qr',
   },
   {
@@ -104,7 +109,11 @@ const QR_MODES = [
     headline: 'Subscribe To Schedule',
     subtitle: 'Sync Live Daily Tournaments Directly To Apple, Google Or Outlook Calendar',
     icon: Calendar,
-    buildUrl: (vid) => (vid ? `https://smarter.poker/api/poker/calendar-feed?venue_id=${encodeURIComponent(String(vid))}&ref=qr_${encodeURIComponent(String(vid))}` : ''),
+    buildUrl: (vid) => {
+      if (!vid) return '';
+      const base = buildPnmCalendarFeedUrl(vid);
+      return base ? `${base}&ref=qr_${encodeURIComponent(String(vid))}` : '';
+    },
     fileSuffix: 'calendar-feed-qr',
   },
   {
@@ -150,6 +159,15 @@ export default function VenueQRCodePage() {
   const [venue, setVenue] = useState(null);
   const [venueId, setVenueId] = useState(null);
   const [modeId, setModeId] = useState('checkin');
+
+  // Honor deep links such as /commander/qr-code?mode=waitlist or ?mode=pnm_listing
+  useEffect(() => {
+    if (!router.isReady) return;
+    const rawMode = Array.isArray(router.query?.mode) ? router.query.mode[0] : router.query?.mode;
+    if (rawMode && QR_MODES.some((m) => m.id === rawMode)) {
+      setModeId(rawMode);
+    }
+  }, [router.isReady, router.query?.mode]);
   const [plaqueTableNum, setPlaqueTableNum] = useState('1');
   const [plaqueSeatNum, setPlaqueSeatNum] = useState('1');
   const [fullscreen, setFullscreen] = useState(false);

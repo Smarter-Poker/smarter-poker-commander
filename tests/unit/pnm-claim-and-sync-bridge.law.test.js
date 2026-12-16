@@ -173,8 +173,8 @@ describe('Club Commander <-> Poker Near Me Claim & Sync Bridge Laws', () => {
     expect(venueIdApiSrc).toContain("'games_offered'");
     expect(logoApiSrc).toContain("from('poker_venues')");
     expect(logoApiSrc).toContain('logo_url: logoUrl');
-    expect(homeEventsSrc).toContain("format: format === 'tournament' ? 'tournament' : 'cash'");
-    expect(qrSrc).toContain('/hub/commander/waitlist/${encodeURIComponent(String(vid))}?ref=qr_');
+    expect(homeEventsSrc).toMatch(/format:\s*(?:format === 'tournament'|String\(format \|\| 'cash'\)\.trim\(\)\.toLowerCase\(\) === 'tournament')/);
+    expect(qrSrc).toMatch(/\/hub\/commander\/waitlist\/\$\{encodeURIComponent\(String\(vid\)\)\}\?ref=qr_|buildPnmWaitlistUrl\(vid,\s*\{\s*ref:\s*`qr_\$\{vid\}`\s*\}\)/);
     expect(qrSrc).toContain('/hub/commander/check-in/${encodeURIComponent(String(vid))}?ref=qr_');
     expect(distHealthSrc).toContain('pnm_widget_url');
     expect(distHealthSrc).toContain('active_high_hands_count');

@@ -251,7 +251,7 @@ async function createEvent(req, res) {
         title: title || 'Home Game',
         description,
         game_type: game_type || group?.default_game_type || 'nlhe',
-        format: format === 'tournament' ? 'tournament' : 'cash',
+        format: String(format || 'cash').trim().toLowerCase() === 'tournament' ? 'tournament' : 'cash',
         ...(starting_stack !== undefined && starting_stack !== null && starting_stack !== '' && Number.isFinite(Number(starting_stack)) && Number(starting_stack) > 0
           ? { starting_stack: Math.min(Math.floor(Number(starting_stack)), 10000000) }
           : {}),
