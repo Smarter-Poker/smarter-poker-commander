@@ -57,6 +57,8 @@ import {
   isSilentAutoPrintEnabled,
   setSilentAutoPrintEnabled,
   connectThermalPrinter,
+  discoverBluetoothPrinters,
+  connectBluetoothPrinter,
   discoverLanPrinters,
   connectLanPrinter,
   getSavedLanPrinter,
@@ -744,8 +746,10 @@ export default function PrintStation() {
     const livePrinters = [];
     if (thermalConnected && printerInfo) {
       livePrinters.push({
-        id: printerInfo.host ? `lan-${printerInfo.host}` : (printerInfo.name || 'thermal-primary'),
-        name: printerInfo.name || (printerInfo.host ? `LAN ${printerInfo.host}` : 'Thermal Printer'),
+        id: printerInfo.host
+          ? `lan-${printerInfo.host}`
+          : (printerInfo.queueName ? `bt-${printerInfo.queueName}` : (printerInfo.name || 'thermal-primary')),
+        name: printerInfo.name || (printerInfo.host ? `LAN ${printerInfo.host}` : (printerInfo.queueName || 'Thermal Printer')),
         role: inferRole(printerInfo.name || station?.name),
         online: true,
         paper_out: false,
@@ -1595,6 +1599,26 @@ export default function PrintStation() {
     setLanScanning(true);
     setLanScanNote('');
     try {
+      const btRes = await discoverBluetoothPrinters().catch(() => ({ ok: false, printers: [] }));
+      const btMatch = Array.isArray(btRes?.printers)
+        ? (btRes.printers.find((p) => p.online && p.isStarTsp100 && p.isThermalReceiptPrinter !== false)
+          || btRes.printers.find((p) => p.online && p.isThermalReceiptPrinter !== false))
+        : null;
+      if (btMatch) {
+        const btConn = await connectBluetoothPrinter({
+          queueName: btMatch.queueName,
+          protocol: btMatch.protocol,
+          name: btMatch.name,
+        });
+        if (btConn.connected) {
+          setToast({
+            type: 'success',
+            text: `${btConn.printer?.name || 'Star TSP100III'} Connected Over Bluetooth${btMatch.address ? ` (${btMatch.address})` : ''}.`,
+          });
+          setLanScanNote(`Bluetooth Star TSP100III Ready (${btMatch.queueName}).`);
+          return;
+        }
+      }
       const extraSubnets = lanHost.trim() ? [lanHost.trim()] : [];
       const res = await discoverLanPrinters(extraSubnets.length > 0 ? { extraSubnets } : undefined);
       const found = Array.isArray(res?.printers) ? res.printers : [];
