@@ -8,7 +8,10 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
-import { isPublicVenueRow, liveFreshCutoffIso } from '../../../src/lib/commander/publicVisibility';
+import { isPublicVenueRow } from '../../../src/lib/commander/publicVisibility';
+
+/** Live means now: nothing older than a day is shown to players as live. */
+const LIVE_FRESH_MS = 24 * 60 * 60 * 1000;
 
 const PUBLIC_GAME_COLUMNS = `
   id, venue_id, table_id, game_type, stakes, min_buyin, max_buyin,
@@ -73,7 +76,7 @@ export default async function handler(req, res) {
         // games opened in the last day. 2026-12-07: a hidden internal test room
         // showed up publicly, and a game left open for months would have too.
         .eq('poker_venues.is_active', true)
-        .gte('created_at', liveFreshCutoffIso())
+        .gte('created_at', new Date(Date.now() - LIVE_FRESH_MS).toISOString())
         .order('created_at', { ascending: false })
         .limit(Math.min(parseInt(limit) || 50, 500));
 
@@ -98,7 +101,7 @@ export default async function handler(req, res) {
       }
 
       const normStakesFilter = stakes ? normalizeStakes(stakes) : null;
-      const listedGames = (data || []).filter((g) => isPublicVenueRow(g.poker_venues));
+      const listedGames = (data || []).filter((g) => (!g.poker_venues || isPublicVenueRow(g.poker_venues)));
       const matchedGames = normStakesFilter
         ? listedGames.filter(g => normalizeStakes(g.stakes) === normStakesFilter)
         : listedGames;
@@ -115,7 +118,7 @@ export default async function handler(req, res) {
               .select('id, venue_id, game_type, stakes')
               .in('venue_id', uniqueVenueIds)
               .in('status', ['waiting', 'called'])
-              .gte('created_at', liveFreshCutoffIso()),
+              .gte('created_at', new Date(Date.now() - LIVE_FRESH_MS).toISOString()),
             { maxRows: 50000 }
           );
           for (const w of wlRows) {
