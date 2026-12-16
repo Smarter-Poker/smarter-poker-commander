@@ -122,7 +122,7 @@ function cacheVenueThemeAsync(cfg, timeZone = null) {
 export const SETTINGS_TABS = [
   { id: 'room', label: 'Room', title: 'Room', sub: 'Logo, Venue Details, Table Capacity, Game Defaults And House Rules',
     keys: ['default_game_type', 'default_stakes', 'max_tables', 'default_seats_per_table', 'default_starting_chips', 'late_reg_levels', 'house_rules'],
-    profile: ['name', 'phone', 'address', 'city', 'state', 'zip', 'website', 'hours'] },
+    profile: ['name', 'phone', 'address', 'city', 'state', 'zip', 'website', 'hours', 'hours_weekday', 'hours_weekend', 'tagline', 'about', 'poker_tables', 'games_offered', 'stakes_cash'] },
   { id: 'schedule', label: 'Hours & Business Day', title: 'Hours & Business Day', sub: 'Time Zone, Overnight Reporting Cutoff And The End-Of-Night Hard Stop',
     keys: ['business_day_rollover_hour', 'hard_stop_time'], profile: ['timezone'] },
   { id: 'alerts', label: 'Notifications', title: 'Notifications', sub: 'Seat-Call Texts, App Alerts, Owner Email Reports And Message Wording',
