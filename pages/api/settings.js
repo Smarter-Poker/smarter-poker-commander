@@ -2058,7 +2058,12 @@ export default async function handler(req, res) {
               return res.status(500).json({ success: false, error: 'Failed To Update Venue Profile' });
             }
             updatedVenue = venueProfileForDesk(vData, staff.venue_id);
-            await mirrorVenueProfileToSocialPage(supabase, staff.venue_id, venuePatch).catch(() => {});
+            await mirrorVenueProfileToSocialPage(supabase, staff.venue_id, {
+              ...venuePatch,
+              ...(venuePatch.about !== undefined || venuePatch.tagline !== undefined
+                ? { about: vData?.about ?? null, tagline: vData?.tagline ?? null }
+                : {}),
+            }).catch(() => {});
             if (venuePatch.timezone) {
               clearVenueTimeZoneCache();
             }
