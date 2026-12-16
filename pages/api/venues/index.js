@@ -103,7 +103,7 @@ export default async function handler(req, res) {
           .in('venue_id', venueIds)
           .in('status', ['running', 'waiting'])
           .gte('created_at', liveFreshCutoffIso)
-          .limit(2000);
+          .limit(1000);
         if (activeGamesErr) {
           console.error('[venues] active games lookup error:', activeGamesErr.message || activeGamesErr);
         } else {
@@ -120,7 +120,7 @@ export default async function handler(req, res) {
           .in('venue_id', venueIds)
           .in('status', ['waiting', 'called'])
           .gte('created_at', liveFreshCutoffIso)
-          .limit(5000);
+          .limit(1000);
         if (waitlistErr) {
           console.error('[venues] waitlist lookup error:', waitlistErr.message || waitlistErr);
         } else {
