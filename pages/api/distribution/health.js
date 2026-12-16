@@ -264,7 +264,11 @@ export default async function handler(req, res) {
           longitude: venue.longitude ?? venue.lng ?? null,
           slug: venue.slug || null,
           logo_synced: Boolean(venue.logo_url),
-          hours_synced: Boolean(venue.hours),
+          hours_synced: Boolean(
+            (typeof venue.hours === 'string' && venue.hours.trim())
+            || (typeof venue.hours_weekday === 'string' && venue.hours_weekday.trim())
+            || (typeof venue.hours_weekend === 'string' && venue.hours_weekend.trim())
+          ),
           poker_near_me_url: health.poker_near_me_url,
         },
         social_page: socialPage

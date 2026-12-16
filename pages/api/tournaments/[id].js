@@ -423,6 +423,21 @@ async function updateTournament(req, res, id, staff) {
       return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'The Tournament Changed. Reload Its Settings And Try Again' } });
     }
 
+    if (updates.broadcast_to_smarter === true && tournament?.status !== 'cancelled') {
+      try {
+        const { error: venueFlagErr } = await getSupabase()
+          .from('poker_venues')
+          .update({ has_tournaments: true })
+          .eq('id', existing.venue_id)
+          .neq('has_tournaments', true);
+        if (venueFlagErr) {
+          console.warn('[tournaments/[id]] has_tournaments sync warning:', venueFlagErr.message || venueFlagErr);
+        }
+      } catch (venueFlagErr) {
+        console.warn('[tournaments/[id]] has_tournaments sync warning:', venueFlagErr?.message || venueFlagErr);
+      }
+    }
+
     // Audit log (guard: .maybeSingle() can return null even without error)
     await logAction({ action: isCancelling ? 'cancel_tournament' : 'update_tournament', category: 'tournament' }, {
       venueId: existing.venue_id,

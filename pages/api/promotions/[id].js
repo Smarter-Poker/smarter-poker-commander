@@ -13,6 +13,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { normalizePromotionFields } from '../../../src/lib/commander/promotionFields';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { canDo } from '../../../src/lib/commander/promotionRoles';
+import { publishVenueSocialEvent } from '../../../src/lib/commander/socialAutoPost';
 import {
   readExpectedUpdatedAt,
   timestampsMatch,
@@ -211,6 +212,26 @@ async function updatePromotion(req, res, id, staff) {
         .maybeSingle();
       if (freshErr) console.warn('[promotions/[id]] CAS readback failed:', freshErr.message || freshErr);
       return sendConcurrentModification(res, freshRow?.updated_at || null);
+    }
+
+    if (existing.status !== 'active' && promotion?.status === 'active' && promotion?.id) {
+      try {
+        await publishVenueSocialEvent(getSupabase(), {
+          venueId: existing.venue_id,
+          eventType: 'promotion_launched',
+          data: {
+            promotion_id: promotion.id,
+            name: promotion.name,
+            promotion_type: promotion.promotion_type,
+            prize_value: promotion.prize_value,
+            prize_description: promotion.prize_description,
+            description: promotion.description,
+            venue_name: promotion.poker_venues?.name || '',
+          },
+        });
+      } catch (spErr) {
+        console.warn('[promotions/[id]] social auto-post warning:', spErr?.message || spErr);
+      }
     }
 
     return res.status(200).json({
