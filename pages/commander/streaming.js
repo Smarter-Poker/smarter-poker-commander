@@ -524,6 +524,16 @@ export default function StreamingPage() {
         </PageBar>
 
         <main className={`${cobaltStyles.content} space-y-6`}>
+          {venueId && ['owner', 'manager', 'admin'].includes(staff.role) && (
+            <section aria-label="Room Camera" className="space-y-2">
+              <h2 className="text-lg font-bold text-white">Stream The Room</h2>
+              <p className="text-sm text-[#BDD0E2]">Preview A Camera On Smarter.Poker Before Sharing Video With Signed-In Viewers.</p>
+              <SatinButton variant="primary" size="lg" className="px-4"
+                onClick={() => window.location.assign(`https://smarter.poker/room-live?venue=${encodeURIComponent(venueId)}`)}>
+                Open Room Camera
+              </SatinButton>
+            </section>
+          )}
           <div className="space-y-1">
             <h2 className="text-lg font-bold text-white">Feature Table Tracker</h2>
             <p data-stream-honesty className="text-sm text-[#BDD0E2]">

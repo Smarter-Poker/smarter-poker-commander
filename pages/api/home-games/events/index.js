@@ -114,7 +114,7 @@ async function listEvents(req, res) {
     if (upcoming === 'true') {
       // Coarse SQL bound (a day of slack either side of every US zone), then
       // the exact per-game cut below, in the game's own calendar.
-      query = query.gte('scheduled_date', addDaysToKey(businessDateKey(new Date(), 'UTC'), -1));
+      query = query.in('status', ['scheduled','confirmed','in_progress']).gte('scheduled_date', addDaysToKey(businessDateKey(new Date(), 'UTC'), -1));
     }
 
     if (host_id) {
@@ -143,6 +143,7 @@ async function listEvents(req, res) {
       return {
         ...homeGameForViewer(rest, user.id, myRsvp, { mayEdit: adminGroupIds.has(String(event.group_id)) }),
         my_rsvp: myRsvp?.response || null,
+        my_confirmed: myRsvp?.response === 'yes' && myRsvp.is_confirmed === true,
       };
     });
 

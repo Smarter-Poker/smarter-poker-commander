@@ -13,7 +13,7 @@ const HostAlertsBar = dynamic(() => import('./HostAlertsBar'), { ssr: false });
 
 
 
-export default function CommanderLayout({ dashboardCardIds: _unusedIds, dashboardOpenTools: _unusedOpen, dashboardVenueName, dashboardHelp, ...props }) {
+export default function CommanderLayout({ dashboardCardIds: _unusedIds, dashboardOpenTools: _unusedOpen, dashboardVenueName, dashboardHelp, homeHost = false, ...props }) {
   const [openRequest, setOpenRequest] = useState(0);
   const renderAccountMenu = ({ closeMenu }) => (
     <>
@@ -31,8 +31,8 @@ export default function CommanderLayout({ dashboardCardIds: _unusedIds, dashboar
   );
   return (
     <>
-      <GlobalFloorCallOverlay positionMode="sticky" />
-      <HostAlertsBar />
+      {!homeHost && <GlobalFloorCallOverlay positionMode="sticky" />}
+      {!homeHost && <HostAlertsBar />}
       <SharedCommanderLayout {...props} renderGlobalHeader={headerProps => <GlobalHeader {...headerProps} dashboardVenueName={dashboardVenueName} dashboardHelp={dashboardHelp} />} renderAccountMenu={renderAccountMenu} />
       <StaffTwoFactorPrompt openRequest={openRequest} />
     </>
