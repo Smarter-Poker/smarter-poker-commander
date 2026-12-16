@@ -338,7 +338,9 @@ async function updateEvent(req, res, id) {
           updates.starting_stack = null;
         } else {
           const parsedStack = Number.parseInt(String(body.starting_stack), 10);
-          updates.starting_stack = Number.isFinite(parsedStack) && parsedStack > 0 ? parsedStack : null;
+          updates.starting_stack = Number.isFinite(parsedStack) && parsedStack > 0
+            ? Math.min(parsedStack, 10000000)
+            : null;
         }
       } else if (key === 'structure') {
         updates.structure = typeof body.structure === 'string' ? body.structure.trim().slice(0, 500) || null : null;

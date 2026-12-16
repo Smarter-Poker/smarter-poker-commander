@@ -24,6 +24,7 @@ import {
   buildPnmWaitlistUrl,
   buildPnmCalendarFeedUrl,
 } from '../../../src/lib/commander/publicEmbedUrls';
+import { businessDateKey, venueTimeZone } from '../../../src/lib/commander/businessDate';
 
 let _supabase = null;
 function getSupabase() {
@@ -147,7 +148,7 @@ export default async function handler(req, res) {
       Promise.all([
         supabase
           .from('poker_venues')
-          .select('id, name, city, state, venue_type, commander_enabled, lat, latitude, lng, longitude, slug, logo_url, hours, hours_weekday, hours_weekend, about, tagline, phone, website, games_offered, stakes_cash, poker_tables, has_tournaments, follower_count, social_hub_page_id, social_hub_page_url')
+          .select('id, name, city, state, timezone, venue_type, commander_enabled, lat, latitude, lng, longitude, slug, logo_url, hours, hours_weekday, hours_weekend, about, tagline, phone, website, games_offered, stakes_cash, poker_tables, has_tournaments, follower_count, social_hub_page_id, social_hub_page_url')
           .eq('id', venueId)
           .maybeSingle(),
         supabase
@@ -184,7 +185,7 @@ export default async function handler(req, res) {
           .limit(200),
         supabase
           .from('commander_promotions')
-          .select('id, status, end_date')
+          .select('id, status, start_date, end_date')
           .eq('venue_id', venueId)
           .eq('is_active', true)
           .limit(100),
@@ -241,10 +242,11 @@ export default async function handler(req, res) {
       const ms = Date.parse(t.scheduled_start);
       return !Number.isFinite(ms) || ms >= staleCutoffMs;
     });
-    const nowIso = new Date().toISOString();
+    const venueToday = businessDateKey(new Date(), venueTimeZone(venue));
     const activePromotions = (Array.isArray(promosRes?.data) ? promosRes.data : []).filter((p) => {
       if (p.status && p.status !== 'active') return false;
-      if (p.end_date && String(p.end_date) < nowIso.slice(0, 10)) return false;
+      if (p.start_date && String(p.start_date).slice(0, 10) > venueToday) return false;
+      if (p.end_date && String(p.end_date).slice(0, 10) < venueToday) return false;
       return true;
     });
 

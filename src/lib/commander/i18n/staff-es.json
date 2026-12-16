@@ -17816,5 +17816,10 @@
   "Only Remove Retired Devices. Removal Erases Settings And Requires Pairing Again. For A Missing TV, Reopen Commander TV On The Stick First.": "Elimina Solo Dispositivos Retirados. Se Borrará Su Configuración Y Tendrás Que Vincularlos De Nuevo. Si Falta Una TV, Primero Vuelve A Abrir Commander TV En El Fire Stick.",
   "Removal Unconfirmed. Refresh Devices Before Trying Again.": "Eliminación Sin Confirmar. Actualiza Los Dispositivos Antes De Volver A Intentarlo.",
   "Device Status Changed Or Recently Active. Refresh And Review Offline Devices.": "El Estado Cambió O Hubo Actividad Reciente. Actualiza Y Revisa Los Dispositivos Sin Conexión.",
-  "Recently Active Or Changed Devices Kept": "Se Conservaron Los Dispositivos Con Cambios O Actividad Reciente"
+  "Recently Active Or Changed Devices Kept": "Se Conservaron Los Dispositivos Con Cambios O Actividad Reciente",
+  "Quick Share & QR Links": "Compartir Rápido Y Enlaces QR",
+  "Open Room QR Poster": "Abrir Póster QR De Sala",
+  "Open Waitlist QR Poster": "Abrir Póster QR De Lista De Espera",
+  "Poker Near Me QR URL": "URL QR De Poker Near Me",
+  "Live Waitlist QR URL": "URL QR De Lista De Espera"
 }

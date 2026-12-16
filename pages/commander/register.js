@@ -1141,6 +1141,17 @@ export default function RegisterPage() {
                           onClick={() => {
                             setLinkedVenueId(null);
                             setLinkedVenueMeta(null);
+                            setClubInfo((prev) => ({
+                              ...prev,
+                              name: '',
+                              address: '',
+                              city: '',
+                              state: '',
+                              zip: '',
+                              phone: '',
+                              website: '',
+                              tables: '',
+                            }));
                           }}
                           className="min-h-[44px] px-3 text-xs font-semibold"
                         >

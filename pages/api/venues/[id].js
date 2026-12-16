@@ -136,7 +136,7 @@ async function handleGet(req, res, venueId) {
         .eq('venue_id', venueId)
         .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
         .is('settings->>test_batch', null)
-        .in('status', ['scheduled', 'registration', 'running'])
+        .in('status', ['scheduled', 'registration', 'running', 'paused', 'final_table'])
         .gte('scheduled_start', coarseStart.toISOString())
         .order('scheduled_start', { ascending: true })
         .limit(50),
@@ -312,10 +312,23 @@ async function handlePatch(req, res, venueId, staff) {
           updates[field] = [];
         }
       } else if (field === 'tagline') {
-        updates[field] = typeof val === 'string' ? val.trim().slice(0, 160) : val;
+        updates[field] = typeof val === 'string' ? (val.trim().slice(0, 160) || null) : null;
       } else if (field === 'about') {
-        updates[field] = typeof val === 'string' ? val.trim().slice(0, 2000) : val;
-      } else if (typeof val === 'string' && ['hours', 'hours_weekday', 'hours_weekend', 'phone', 'website'].includes(field)) {
+        updates[field] = typeof val === 'string' ? (val.trim().slice(0, 2000) || null) : null;
+      } else if (field === 'website') {
+        if (val === null || val === '') {
+          updates.website = '';
+        } else if (typeof val === 'string') {
+          const trimmedUrl = val.trim();
+          if (trimmedUrl && !/^https?:\/\//i.test(trimmedUrl)) {
+            return res.status(400).json({
+              success: false,
+              error: { code: 'VALIDATION_ERROR', message: 'Website Must Start With http:// Or https://' }
+            });
+          }
+          updates.website = trimmedUrl;
+        }
+      } else if (typeof val === 'string' && ['hours', 'hours_weekday', 'hours_weekend', 'phone'].includes(field)) {
         updates[field] = val.trim();
       } else {
         updates[field] = val;

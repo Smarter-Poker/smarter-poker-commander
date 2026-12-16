@@ -66,10 +66,10 @@ export function buildExtendedVenueProfilePatch(venueProfile) {
   const patch = normalizeVenueProfilePatch(venueProfile);
   if (!venueProfile || typeof venueProfile !== 'object') return patch;
   if (venueProfile.tagline !== undefined) {
-    patch.tagline = typeof venueProfile.tagline === 'string' ? venueProfile.tagline.trim().slice(0, 160) : venueProfile.tagline;
+    patch.tagline = typeof venueProfile.tagline === 'string' ? (venueProfile.tagline.trim().slice(0, 160) || null) : null;
   }
   if (venueProfile.about !== undefined) {
-    patch.about = typeof venueProfile.about === 'string' ? venueProfile.about.trim().slice(0, 2000) : venueProfile.about;
+    patch.about = typeof venueProfile.about === 'string' ? (venueProfile.about.trim().slice(0, 2000) || null) : null;
   }
   if (venueProfile.poker_tables !== undefined) {
     const raw = venueProfile.poker_tables;

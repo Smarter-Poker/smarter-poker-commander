@@ -6,7 +6,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import {
   Globe, CheckCircle2, AlertTriangle, RefreshCw, Copy, Check, ExternalLink,
-  Megaphone, Loader2, Code, Users, Bell, Calendar, FlaskConical,
+  Megaphone, Loader2, Code, Users, Bell, Calendar, FlaskConical, QrCode,
 } from 'lucide-react';
 import { commanderFetch } from '../../lib/commander/commanderFetch';
 import { apiData, readJson } from '../../lib/commander/apiShape';
@@ -22,6 +22,8 @@ export default function DistributionHealthCard() {
   const [syncing, setSyncing] = useState(false);
   const [copiedEmbed, setCopiedEmbed] = useState(false);
   const [copiedCalendar, setCopiedCalendar] = useState(false);
+  const [copiedPnmPublic, setCopiedPnmPublic] = useState(false);
+  const [copiedWaitlistQr, setCopiedWaitlistQr] = useState(false);
   const [embedTheme, setEmbedTheme] = useState('dark');
   const [embedView, setEmbedView] = useState('both');
   const [embedLimit, setEmbedLimit] = useState(6);
@@ -371,7 +373,7 @@ export default function DistributionHealthCard() {
 
         {/* Canonical Links & Follower Stats */}
         {data && (
-          <div className="grid sm:grid-cols-3 gap-2.5">
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
             {data.venue?.poker_near_me_url ? (
               <a
                 href={data.venue.poker_near_me_url}
@@ -506,9 +508,10 @@ export default function DistributionHealthCard() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={async () => {
+                      if (!navigator?.clipboard?.writeText) return;
                       try {
-                        navigator.clipboard.writeText(customHtml);
+                        await navigator.clipboard.writeText(customHtml);
                         setCopiedPnmWidget(true);
                         setTimeout(() => setCopiedPnmWidget(false), 2000);
                       } catch { /* clipboard unavailable */ }
@@ -599,6 +602,79 @@ export default function DistributionHealthCard() {
           </div>
         )}
 
+        {/* Quick Share & QR Links (Phase 38/39) */}
+        {(data?.embed?.pnm_public_url || data?.embed?.waitlist_qr_url) && (
+          <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                <QrCode className="w-4 h-4 text-[#F2F7FF]" /> Quick Share &amp; QR Links
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href="/commander/qr-code?mode=pnm_listing"
+                  className="px-2.5 py-1 rounded-lg bg-[#132A42] hover:bg-[#1054AE]/30 border border-[#445E77] text-xs font-semibold text-[#F2F7FF]"
+                >
+                  Open Room QR Poster
+                </a>
+                <a
+                  href="/commander/qr-code?mode=waitlist"
+                  className="px-2.5 py-1 rounded-lg bg-[#132A42] hover:bg-[#1054AE]/30 border border-[#445E77] text-xs font-semibold text-[#F2F7FF]"
+                >
+                  Open Waitlist QR Poster
+                </a>
+              </div>
+            </div>
+            <div className="grid sm:grid-cols-2 gap-2">
+              {data.embed.pnm_public_url && (
+                <div className="p-2.5 rounded-lg bg-[#0A1829] border border-[#2A4560] space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-[#BDD0E2]">Poker Near Me QR URL</span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!navigator?.clipboard?.writeText) return;
+                        try {
+                          await navigator.clipboard.writeText(data.embed.pnm_public_url);
+                          setCopiedPnmPublic(true);
+                          setTimeout(() => setCopiedPnmPublic(false), 2000);
+                        } catch { /* clipboard unavailable */ }
+                      }}
+                      className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#132A42] hover:bg-[#1054AE]/30 border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1"
+                    >
+                      {copiedPnmPublic ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedPnmPublic ? 'Copied' : 'Copy Link'}
+                    </button>
+                  </div>
+                  <p className="text-[11px] font-mono text-[#9FB3C8] truncate">{data.embed.pnm_public_url}</p>
+                </div>
+              )}
+              {data.embed.waitlist_qr_url && (
+                <div className="p-2.5 rounded-lg bg-[#0A1829] border border-[#2A4560] space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-[#BDD0E2]">Live Waitlist QR URL</span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!navigator?.clipboard?.writeText) return;
+                        try {
+                          await navigator.clipboard.writeText(data.embed.waitlist_qr_url);
+                          setCopiedWaitlistQr(true);
+                          setTimeout(() => setCopiedWaitlistQr(false), 2000);
+                        } catch { /* clipboard unavailable */ }
+                      }}
+                      className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#132A42] hover:bg-[#1054AE]/30 border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1"
+                    >
+                      {copiedWaitlistQr ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedWaitlistQr ? 'Copied' : 'Copy Link'}
+                    </button>
+                  </div>
+                  <p className="text-[11px] font-mono text-[#9FB3C8] truncate">{data.embed.waitlist_qr_url}</p>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Subscribeable Tournament Calendar Feed */}
         {data?.embed?.calendar_feed_url && (
           <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3 space-y-2">
@@ -608,9 +684,10 @@ export default function DistributionHealthCard() {
               </span>
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
+                  if (!navigator?.clipboard?.writeText) return;
                   try {
-                    navigator.clipboard.writeText(data.embed.calendar_feed_url);
+                    await navigator.clipboard.writeText(data.embed.calendar_feed_url);
                     setCopiedCalendar(true);
                     setTimeout(() => setCopiedCalendar(false), 2000);
                   } catch { /* clipboard unavailable */ }
