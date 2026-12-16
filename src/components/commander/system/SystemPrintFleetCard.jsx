@@ -59,11 +59,12 @@ export default function SystemPrintFleetCard() {
       const p = getConnectedPrinterInfo();
       setBridge(b);
       setPrinter(p);
-      setRoll(getPaperRollStatus(p?.host));
+      const targetKey = p?.host || p?.queueName;
+      setRoll(getPaperRollStatus(targetKey));
       setOfflineAuditCount(getOfflinePrintAuditQueue().length);
 
       const [st, sp, rel] = await Promise.all([
-        p?.host ? getLanPrinterStatus(p.host, p.port || 9100).catch(() => null) : Promise.resolve(null),
+        targetKey ? getLanPrinterStatus(p?.host, p?.port || 9100).catch(() => null) : Promise.resolve(null),
         getDesktopPrintSpool().catch(() => null),
         fetch('/api/commander/desktop-release').then((r) => (r.ok ? r.json() : null)).catch(() => null),
       ]);
