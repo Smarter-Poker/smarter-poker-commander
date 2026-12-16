@@ -133,6 +133,7 @@ export default async function handler(req, res) {
 
     const supabase = getSupabase();
 
+    const liveFreshCutoffIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
     const [venueRes, socialRes, gamesRes, tablesRes, waitlistRes, tournamentsRes, promosRes, highHandsRes, templatesRes] = await timer.time('db', () =>
       Promise.all([
         supabase
@@ -150,6 +151,7 @@ export default async function handler(req, res) {
           .select('id, game_type, stakes, current_players, max_players, status')
           .eq('venue_id', venueId)
           .in('status', ['running', 'waiting'])
+          .gte('created_at', liveFreshCutoffIso)
           .limit(100),
         supabase
           .from('commander_tables')
@@ -161,10 +163,11 @@ export default async function handler(req, res) {
           .select('id, status')
           .eq('venue_id', venueId)
           .in('status', ['waiting', 'called'])
+          .gte('created_at', liveFreshCutoffIso)
           .limit(500),
         supabase
           .from('commander_tournaments')
-          .select('id, status, scheduled_start')
+          .select('id, status, scheduled_start, settings')
           .eq('venue_id', venueId)
           .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
           .is('settings->>test_batch', null)
@@ -223,6 +226,7 @@ export default async function handler(req, res) {
     const activeWaitlist = Array.isArray(waitlistRes.data) ? waitlistRes.data : [];
     const staleCutoffMs = Date.now() - 24 * 60 * 60 * 1000;
     const broadcastTournaments = (Array.isArray(tournamentsRes?.data) ? tournamentsRes.data : []).filter((t) => {
+      if (t?.settings?.is_test_data === true || t?.settings?.test_batch != null) return false;
       if (t.status === 'running' || t.status === 'paused' || t.status === 'final_table') return true;
       if (!t.scheduled_start) return true;
       const ms = Date.parse(t.scheduled_start);

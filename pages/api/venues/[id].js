@@ -94,6 +94,7 @@ async function handleGet(req, res, venueId) {
     // midnight: UTC on Vercel, 6 PM the previous evening in Central).
     const coarseStart = new Date(Date.now() - 36 * 60 * 60 * 1000);
 
+    const liveFreshCutoffIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
     const [venueRead, gamesRead, waitlistRead, settingsRead, tournamentsRead, promotionsRead] = await Promise.all([
       supabase
         .from('poker_venues')
@@ -106,6 +107,7 @@ async function handleGet(req, res, venueId) {
         .select('*')
         .eq('venue_id', venueId)
         .in('status', ['waiting', 'running'])
+        .gte('created_at', liveFreshCutoffIso)
         .order('created_at', { ascending: false })
         .limit(100),
       // Waitlist entries, summarised by game type and stakes below
@@ -113,7 +115,10 @@ async function handleGet(req, res, venueId) {
         .from('commander_waitlist')
         .select('game_type, stakes, id, created_at')
         .eq('venue_id', venueId)
-        .in('status', ['waiting', 'called']),
+        .in('status', ['waiting', 'called'])
+        .gte('created_at', liveFreshCutoffIso)
+        .order('created_at', { ascending: false })
+        .limit(1000),
       // Public venue settings (comp rate, room open, house rules, display prefs).
       // commander_venue_settings SELECT is public.
       supabase
@@ -124,7 +129,7 @@ async function handleGet(req, res, venueId) {
       // Today's + upcoming tournaments (sanitized public fields only).
       supabase
         .from('commander_tournaments')
-        .select('id, name, description, tournament_type, variant, buyin_amount, buyin_fee, starting_chips, scheduled_start, registration_opens, late_registration_levels, guaranteed_pool, max_entries, current_entries, players_remaining, status')
+        .select('id, name, description, tournament_type, variant, buyin_amount, buyin_fee, starting_chips, scheduled_start, registration_opens, late_registration_levels, guaranteed_pool, max_entries, current_entries, players_remaining, status, settings')
         .eq('venue_id', venueId)
         .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
         .is('settings->>test_batch', null)
@@ -172,7 +177,12 @@ async function handleGet(req, res, venueId) {
     const venueDayStart = Date.parse(businessDayStartISO(nowDate, tz));
     const venueTodayKey = businessDateKey(nowDate, tz);
     const todaysTournaments = (tournamentsRead.data || [])
-      .filter(t => !t.scheduled_start || Date.parse(t.scheduled_start) >= venueDayStart);
+      .filter((t) => (
+        t.settings?.is_test_data !== true
+        && t.settings?.test_batch == null
+        && (!t.scheduled_start || Date.parse(t.scheduled_start) >= venueDayStart)
+      ))
+      .map(({ settings: _s, ...pub }) => pub);
     const activePromotions = (promotionsRead.data || []).filter((p) => {
       if (p.is_active === false) return false;
       if (p.start_date && String(p.start_date).slice(0, 10) > venueTodayKey) return false;

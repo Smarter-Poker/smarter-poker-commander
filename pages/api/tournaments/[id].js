@@ -98,7 +98,7 @@ async function getTournament(req, res, id) {
       .from('commander_tournaments')
       .select(`
         *,
-        poker_venues (id, name, address, city, state),
+        poker_venues (id, name, address, city, state, timezone, is_active, is_suppressed, canonical_venue_id),
         commander_tournament_entries (
           id,
           player_id,
@@ -137,6 +137,11 @@ async function getTournament(req, res, id) {
       tournament.broadcast_to_smarter === false
       || tournament.settings?.test_batch != null
       || tournament.settings?.is_test_data === true
+      || (tournament.poker_venues && (
+        tournament.poker_venues.is_active === false
+        || tournament.poker_venues.is_suppressed === true
+        || tournament.poker_venues.canonical_venue_id != null
+      ))
     ) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
     }
