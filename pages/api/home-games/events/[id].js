@@ -311,6 +311,9 @@ async function updateEvent(req, res, id) {
       'special_rules',
       'settings',
       'rsvp_closes_at',
+      'format',
+      'starting_stack',
+      'structure',
     ];
     const body = req.body || {};
     // 2026-12-10 (security leftovers): editable values were stored at any size.
@@ -324,7 +327,20 @@ async function updateEvent(req, res, id) {
     }
     const updates = { updated_at: new Date().toISOString() };
     for (const key of EDITABLE) {
-      if (Object.prototype.hasOwnProperty.call(body, key)) {
+      if (!Object.prototype.hasOwnProperty.call(body, key)) continue;
+      if (key === 'format') {
+        const normalizedFormat = String(body.format || 'cash').trim().toLowerCase();
+        updates.format = ['cash', 'tournament'].includes(normalizedFormat) ? normalizedFormat : 'cash';
+      } else if (key === 'starting_stack') {
+        if (body.starting_stack === null || body.starting_stack === '') {
+          updates.starting_stack = null;
+        } else {
+          const parsedStack = Number.parseInt(String(body.starting_stack), 10);
+          updates.starting_stack = Number.isFinite(parsedStack) && parsedStack > 0 ? parsedStack : null;
+        }
+      } else if (key === 'structure') {
+        updates.structure = typeof body.structure === 'string' ? body.structure.trim().slice(0, 500) || null : null;
+      } else {
         updates[key] = body[key];
       }
     }

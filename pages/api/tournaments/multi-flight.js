@@ -226,6 +226,14 @@ export default async function handler(req, res) {
       return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Create Multi-Flight Schedule' } });
     }
 
+    if (broadcast_to_smarter !== false) {
+      try {
+        await sb.from('poker_venues').update({ has_tournaments: true }).eq('id', venue_id).neq('has_tournaments', true);
+      } catch (venueFlagErr) {
+        console.warn('[tournaments/multi-flight] has_tournaments sync warning:', venueFlagErr?.message || venueFlagErr);
+      }
+    }
+
     await logAction({ action: 'create_multi_flight_series', category: 'tournament' }, {
       venueId: venue_id,
       staffId: staff.id,

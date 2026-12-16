@@ -298,10 +298,74 @@ export default function DistributionHealthCard() {
                 {c.passed ? (
                   <CheckCircle2 className="w-4 h-4 text-[#F2F7FF] shrink-0" />
                 ) : (
-                  <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0" />
+                  <div className="flex items-center gap-2 shrink-0">
+                    {c.action_url ? (
+                      <a
+                        href={c.action_url}
+                        className="text-[11px] font-semibold text-[#7DD3FC] hover:underline"
+                      >
+                        {c.action_label || 'Fix'}
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleSync}
+                        disabled={syncing}
+                        className="text-[11px] font-semibold text-[#7DD3FC] hover:underline disabled:opacity-50"
+                      >
+                        {c.action_label || 'Sync Now'}
+                      </button>
+                    )}
+                    <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0" />
+                  </div>
                 )}
               </div>
             ))}
+          </div>
+        )}
+
+        {/* Poker Near Me Directory Completeness */}
+        {data?.health?.directory_completeness && (
+          <div
+            className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3 space-y-2.5"
+            data-testid="pnm-directory-completeness"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-white">
+                Directory Listing Completeness
+              </span>
+              <span className="text-xs font-semibold text-[#7DD3FC]">
+                {data.health.directory_completeness.score}% ({data.health.directory_completeness.filled}/{data.health.directory_completeness.total})
+              </span>
+            </div>
+            <div className="h-2 rounded-full bg-[#132A42] overflow-hidden">
+              <div
+                className="h-full rounded-full bg-[#0C55C0] transition-all"
+                style={{ width: `${Math.min(100, Math.max(0, Number(data.health.directory_completeness.score) || 0))}%` }}
+              />
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {(data.health.directory_completeness.items || []).map((item) => (
+                item.filled ? (
+                  <span
+                    key={item.key}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0C55C0]/15 border border-[#1054AE]/40 text-[11px] font-medium text-[#F2F7FF]"
+                  >
+                    <CheckCircle2 className="w-3 h-3 text-[#7DD3FC]" />
+                    {item.label}
+                  </span>
+                ) : (
+                  <a
+                    key={item.key}
+                    href={item.action_url || '/commander/settings#room-profile'}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#2A0A0A] border border-[#EF4444]/40 text-[11px] font-medium text-[#FCA5A5] hover:border-[#7DD3FC]"
+                  >
+                    <AlertTriangle className="w-3 h-3 text-[#EF4444]" />
+                    {item.label}
+                  </a>
+                )
+              ))}
+            </div>
           </div>
         )}
 

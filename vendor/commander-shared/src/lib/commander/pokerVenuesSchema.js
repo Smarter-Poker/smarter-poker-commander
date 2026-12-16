@@ -112,7 +112,7 @@ export const KNOWN_PHANTOM_POKER_VENUES_COLUMNS = Object.freeze([
 ]);
 
 export const VENUE_PROFILE_SELECT =
-  'id, name, address, city, state, zip, phone, website, timezone, hours, hours_weekday, hours_weekend';
+  'id, name, address, city, state, zip, phone, website, timezone, hours, hours_weekday, hours_weekend, about, tagline, games_offered, stakes_cash, poker_tables';
 
 export const ALLOWED_VENUE_PROFILE_FIELDS = Object.freeze([
   'name',
@@ -126,6 +126,11 @@ export const ALLOWED_VENUE_PROFILE_FIELDS = Object.freeze([
   'hours',
   'hours_weekday',
   'hours_weekend',
+  'about',
+  'tagline',
+  'games_offered',
+  'stakes_cash',
+  'poker_tables',
 ]);
 
 // Matches DB VARCHAR(50) limits on hours_weekday / hours_weekend and
@@ -187,6 +192,35 @@ export function normalizeVenueProfilePatch(venueProfile) {
   for (const field of ALLOWED_VENUE_PROFILE_FIELDS) {
     if (venueProfile[field] === undefined) continue;
     const val = venueProfile[field];
+    if (field === 'poker_tables') {
+      if (val === null || val === '') {
+        patch[field] = null;
+      } else {
+        const parsed = parseInt(String(val), 10);
+        if (Number.isInteger(parsed) && parsed >= 0 && parsed <= 500) {
+          patch[field] = parsed;
+        }
+      }
+      continue;
+    }
+    if (field === 'games_offered' || field === 'stakes_cash') {
+      if (Array.isArray(val)) {
+        patch[field] = val.map((item) => String(item || '').trim()).filter(Boolean).slice(0, 30);
+      } else if (typeof val === 'string') {
+        patch[field] = val.split(',').map((item) => item.trim()).filter(Boolean).slice(0, 30);
+      } else if (val === null) {
+        patch[field] = [];
+      }
+      continue;
+    }
+    if (field === 'tagline') {
+      patch[field] = typeof val === 'string' ? val.trim().slice(0, 160) : val;
+      continue;
+    }
+    if (field === 'about') {
+      patch[field] = typeof val === 'string' ? val.trim().slice(0, 2000) : val;
+      continue;
+    }
     patch[field] = typeof val === 'string' ? val.trim() : val;
   }
 

@@ -183,4 +183,42 @@ describe('Club Commander <-> Poker Near Me Claim & Sync Bridge Laws', () => {
     expect(distCardSrc).toContain('Add Another Room');
     expect(registerSrc).toContain('Preview Poker Near Me Listing');
   });
+
+  it('Phase 32: exposes PNM directory editing, completeness score, home-game format PATCH/UI, broadcast filters, and auto-verified high-hand social publish', () => {
+    const schemaSrc = read('vendor/commander-shared/src/lib/commander/pokerVenuesSchema.js');
+    const settingsPageSrc = read('pages/commander/settings.js');
+    const venueIdApiSrc = read('pages/api/venues/[id].js');
+    const distHealthSrc = read('pages/api/distribution/health.js');
+    const distCardSrc = read('src/components/commander/DistributionHealthCard.jsx');
+    const homeEventIdSrc = read('pages/api/home-games/events/[id].js');
+    const createGameFormSrc = read('vendor/commander-shared/src/components/commander/home-games/CreateGameForm.jsx');
+    const eventCardSrc = read('vendor/commander-shared/src/components/commander/home-games/EventCard.jsx');
+    const tournamentsSrc = read('pages/api/tournaments/index.js');
+    const multiFlightSrc = read('pages/api/tournaments/multi-flight.js');
+    const highHandsSrc = read('pages/api/high-hands/index.js');
+
+    expect(schemaSrc).toContain("'about'");
+    expect(schemaSrc).toContain("'tagline'");
+    expect(schemaSrc).toContain("'games_offered'");
+    expect(schemaSrc).toContain("'stakes_cash'");
+    expect(schemaSrc).toContain("'poker_tables'");
+    expect(settingsPageSrc).toContain('venue-hours-weekday');
+    expect(settingsPageSrc).toContain('venue-hours-weekend');
+    expect(settingsPageSrc).toContain('venue-tagline');
+    expect(settingsPageSrc).toContain('venue-about');
+    expect(venueIdApiSrc).toContain('validateVenueProfileHours');
+    expect(venueIdApiSrc).toContain("broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true");
+    expect(venueIdApiSrc).toContain("settings->>test_batch");
+    expect(distHealthSrc).toContain('directory_completeness');
+    expect(distCardSrc).toContain('pnm-directory-completeness');
+    expect(homeEventIdSrc).toContain("'format'");
+    expect(homeEventIdSrc).toContain("'starting_stack'");
+    expect(homeEventIdSrc).toContain("'structure'");
+    expect(createGameFormSrc).toContain("format === 'tournament'");
+    expect(createGameFormSrc).toContain("'starting_stack'");
+    expect(eventCardSrc).toContain("event.format === 'tournament'");
+    expect(tournamentsSrc).toContain('has_tournaments: true');
+    expect(multiFlightSrc).toContain('has_tournaments: true');
+    expect(highHandsSrc).toContain('publishVenueSocialEvent');
+  });
 });

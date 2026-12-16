@@ -98,13 +98,23 @@ export default function EventCard({
         </div>
 
         {/* Game info */}
-        <div className="flex items-center gap-3 mt-3">
+        <div className="flex flex-wrap items-center gap-3 mt-3">
+          {event.format === 'tournament' && (
+            <span className="px-2 py-1 bg-[#0C55C0]/30 border border-[#38BDF8]/40 rounded text-xs font-semibold text-[#E0F2FE]">
+              Tournament
+            </span>
+          )}
           <span className="px-2 py-1 bg-[#0D192E] rounded text-xs font-medium text-white">
             {event.game_type?.toUpperCase() || 'NLHE'}
           </span>
           {event.stakes && (
             <span className="px-2 py-1 bg-[#1054AE]/10 rounded text-xs font-medium text-[#F2F7FF]">
               {event.stakes}
+            </span>
+          )}
+          {event.format === 'tournament' && Number(event.starting_stack) > 0 && (
+            <span className="text-xs text-[#9FB3C8]">
+              {Number(event.starting_stack).toLocaleString()} Chips
             </span>
           )}
           {(event.buyin_min || event.buyin_max) && (

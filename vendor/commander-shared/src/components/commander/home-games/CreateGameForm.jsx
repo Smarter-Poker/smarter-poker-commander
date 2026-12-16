@@ -34,8 +34,11 @@ export default function CreateGameForm({
   const [formData, setFormData] = useState({
     title: initialData.title || '',
     description: initialData.description || '',
+    format: initialData.format === 'tournament' ? 'tournament' : 'cash',
     game_type: initialData.game_type || 'nlhe',
     stakes: initialData.stakes || '',
+    starting_stack: initialData.starting_stack || '',
+    structure: initialData.structure || '',
     buy_in_min: initialData.buy_in_min || '',
     buy_in_max: initialData.buy_in_max || '',
     max_players: initialData.max_players || 9,
@@ -65,7 +68,7 @@ export default function CreateGameForm({
     const newErrors = {};
     if (!formData.title.trim()) newErrors.title = 'Title Is Required';
     if (!formData.game_type) newErrors.game_type = 'Game Type Is Required';
-    if (!formData.stakes.trim()) newErrors.stakes = 'Stakes Are Required';
+    if (formData.format !== 'tournament' && !formData.stakes.trim()) newErrors.stakes = 'Stakes Are Required';
     if (!formData.event_date) newErrors.event_date = 'Date Is Required';
     if (!formData.start_time) newErrors.start_time = 'Start Time Is Required';
     if (!formData.address.trim()) newErrors.address = 'Address Is Required';
@@ -83,6 +86,13 @@ export default function CreateGameForm({
     onSubmit?.({
       ...formData,
       group_id: groupId,
+      format: formData.format === 'tournament' ? 'tournament' : 'cash',
+      starting_stack: formData.format === 'tournament' && formData.starting_stack
+        ? parseInt(formData.starting_stack, 10)
+        : null,
+      structure: formData.format === 'tournament' && formData.structure
+        ? String(formData.structure).trim().slice(0, 500)
+        : null,
       buy_in_min: formData.buy_in_min ? parseFloat(formData.buy_in_min) : null,
       buy_in_max: formData.buy_in_max ? parseFloat(formData.buy_in_max) : null,
       max_players: parseInt(formData.max_players)
@@ -136,10 +146,26 @@ export default function CreateGameForm({
         <div className="space-y-4">
           {renderField('Title', 'title', 'text', { placeholder: 'Friday Night Poker', required: true })}
           {renderField('Description', 'description', 'textarea', { placeholder: 'Casual Cash Game, All Levels Welcome...' })}
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-3 gap-4">
+            {renderField('Format', 'format', 'select', {
+              options: [
+                { value: 'cash', label: 'Cash Game' },
+                { value: 'tournament', label: 'Tournament' },
+              ],
+              required: true,
+            })}
             {renderField('Game Type', 'game_type', 'select', { options: GAME_TYPES, required: true })}
-            {renderField('Stakes', 'stakes', 'text', { placeholder: '1/2 NL', required: true })}
+            {renderField(formData.format === 'tournament' ? 'Stakes / Blinds (Optional)' : 'Stakes', 'stakes', 'text', {
+              placeholder: formData.format === 'tournament' ? '100/200 Start' : '1/2 NL',
+              required: formData.format !== 'tournament',
+            })}
           </div>
+          {formData.format === 'tournament' && (
+            <div className="grid grid-cols-2 gap-4">
+              {renderField('Starting Stack', 'starting_stack', 'number', { placeholder: '20000', min: 100 })}
+              {renderField('Structure / Blinds', 'structure', 'text', { placeholder: '20 Min Levels, Re-Entry Thru Lvl 6', maxLength: 500 })}
+            </div>
+          )}
           <div className="grid grid-cols-3 gap-4">
             {renderField('Min Buy-In ($)', 'buy_in_min', 'number', { placeholder: '100', min: 0 })}
             {renderField('Max Buy-In ($)', 'buy_in_max', 'number', { placeholder: '500', min: 0 })}

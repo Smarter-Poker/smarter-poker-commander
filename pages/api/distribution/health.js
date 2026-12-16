@@ -45,12 +45,41 @@ export function evaluateDistributionHealth({ venue, socialPage, activeGamesCount
   const hasActiveFloor = activeGamesCount > 0 || waitlistCount > 0;
 
   const checks = [
-    { key: 'commander_enabled', label: 'Commander Enabled On Poker Near Me', passed: commanderEnabled, weight: 30 },
-    { key: 'has_coordinates', label: 'GPS Coordinates Verified', passed: hasCoordinates, weight: 20 },
-    { key: 'has_social_page', label: 'Club Social Page Provisioned', passed: hasSocialPage, weight: 25 },
-    { key: 'social_page_public', label: 'Club Social Page Public', passed: hasSocialPage && socialPagePublic, weight: 15 },
-    { key: 'has_canonical_slug', label: 'Canonical Club Page URL Slug', passed: hasCanonicalSlug, weight: 10 },
+    { key: 'commander_enabled', label: 'Commander Enabled On Poker Near Me', passed: commanderEnabled, weight: 30, action_url: '/commander/settings#room-profile', action_label: 'Review Settings' },
+    { key: 'has_coordinates', label: 'GPS Coordinates Verified', passed: hasCoordinates, weight: 20, action_url: '/commander/settings#room-profile', action_label: 'Add Address' },
+    { key: 'has_social_page', label: 'Club Social Page Provisioned', passed: hasSocialPage, weight: 25, action_url: null, action_label: 'Sync Now' },
+    { key: 'social_page_public', label: 'Club Social Page Public', passed: hasSocialPage && socialPagePublic, weight: 15, action_url: null, action_label: 'Sync Now' },
+    { key: 'has_canonical_slug', label: 'Canonical Club Page URL Slug', passed: hasCanonicalSlug, weight: 10, action_url: null, action_label: 'Sync Now' },
   ];
+
+  const hasHours = Boolean(
+    (typeof venue?.hours === 'string' && venue.hours.trim())
+    || (typeof venue?.hours_weekday === 'string' && venue.hours_weekday.trim())
+    || (typeof venue?.hours_weekend === 'string' && venue.hours_weekend.trim())
+  );
+  const hasAbout = Boolean(
+    (typeof venue?.about === 'string' && venue.about.trim())
+    || (typeof venue?.tagline === 'string' && venue.tagline.trim())
+  );
+  const hasGamesOrStakes = Boolean(
+    (Array.isArray(venue?.games_offered) && venue.games_offered.length > 0)
+    || (Array.isArray(venue?.stakes_cash) && venue.stakes_cash.length > 0)
+  );
+  const completenessItems = [
+    { key: 'logo', label: 'Room Logo', filled: Boolean(venue?.logo_url), action_url: '/commander/settings#room-profile' },
+    { key: 'hours', label: 'Operating Hours', filled: hasHours, action_url: '/commander/settings#room-profile' },
+    { key: 'about', label: 'Room Bio / Tagline', filled: hasAbout, action_url: '/commander/settings#room-profile' },
+    { key: 'phone', label: 'Room Phone', filled: Boolean(typeof venue?.phone === 'string' && venue.phone.trim()), action_url: '/commander/settings#room-profile' },
+    { key: 'website', label: 'Room Website', filled: Boolean(typeof venue?.website === 'string' && venue.website.trim()), action_url: '/commander/settings#room-profile' },
+    { key: 'games', label: 'Games & Stakes', filled: hasGamesOrStakes, action_url: '/commander/settings#room-profile' },
+  ];
+  const filledCount = completenessItems.filter((item) => item.filled).length;
+  const directoryCompleteness = {
+    score: Math.round((filledCount / completenessItems.length) * 100),
+    filled: filledCount,
+    total: completenessItems.length,
+    items: completenessItems,
+  };
 
   const score = checks.reduce((sum, c) => sum + (c.passed ? c.weight : 0), 0);
   const status = score >= 90 ? 'healthy' : score >= 50 ? 'needs_attention' : 'not_synced';
@@ -59,6 +88,7 @@ export function evaluateDistributionHealth({ venue, socialPage, activeGamesCount
     score,
     status,
     checks,
+    directory_completeness: directoryCompleteness,
     has_coordinates: hasCoordinates,
     has_active_floor: hasActiveFloor,
     canonical_slug: socialSlug || null,
@@ -107,7 +137,7 @@ export default async function handler(req, res) {
       Promise.all([
         supabase
           .from('poker_venues')
-          .select('id, name, city, state, venue_type, commander_enabled, lat, latitude, lng, longitude, slug, logo_url, hours, follower_count, social_hub_page_id, social_hub_page_url')
+          .select('id, name, city, state, venue_type, commander_enabled, lat, latitude, lng, longitude, slug, logo_url, hours, hours_weekday, hours_weekend, about, tagline, phone, website, games_offered, stakes_cash, poker_tables, has_tournaments, follower_count, social_hub_page_id, social_hub_page_url')
           .eq('id', venueId)
           .maybeSingle(),
         supabase
@@ -264,6 +294,7 @@ export default async function handler(req, res) {
           score: health.score,
           status: health.status,
           checks: health.checks,
+          directory_completeness: health.directory_completeness,
         },
         embed: {
           slug: health.canonical_slug,

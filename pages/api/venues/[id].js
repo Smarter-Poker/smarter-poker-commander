@@ -12,6 +12,7 @@ import { lookupOutcome, sendLookupFailure } from '../../../src/lib/commander/pub
 import { businessDayStartISO, venueTimeZone } from '../../../src/lib/commander/businessDate';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { canVenueUseHardStop, maskHardStopFields } from '../../../src/lib/commander/hardStopAccess';
+import { validateVenueProfileHours } from '../../../vendor/commander-shared/src/lib/commander/pokerVenuesSchema';
 
 let _supabase = null;
 function getSupabase() {
@@ -124,6 +125,8 @@ async function handleGet(req, res, venueId) {
         .from('commander_tournaments')
         .select('id, name, description, tournament_type, variant, buyin_amount, buyin_fee, starting_chips, scheduled_start, registration_opens, late_registration_levels, guaranteed_pool, max_entries, current_entries, players_remaining, status')
         .eq('venue_id', venueId)
+        .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
+        .is('settings->>test_batch', null)
         .in('status', ['scheduled', 'registration', 'running'])
         .gte('scheduled_start', coarseStart.toISOString())
         .order('scheduled_start', { ascending: true })
@@ -239,10 +242,47 @@ async function handlePatch(req, res, venueId, staff) {
       'poker_tables',
     ];
 
+    const hoursErr = validateVenueProfileHours(req.body);
+    if (hoursErr) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: hoursErr }
+      });
+    }
+
     const updates = {};
     for (const field of allowedFields) {
-      if (req.body[field] !== undefined) {
-        updates[field] = req.body[field];
+      if (req.body[field] === undefined) continue;
+      const val = req.body[field];
+      if (field === 'poker_tables') {
+        if (val === null || val === '') {
+          updates[field] = null;
+        } else {
+          const parsed = parseInt(String(val), 10);
+          if (!Number.isInteger(parsed) || parsed < 0 || parsed > 500) {
+            return res.status(400).json({
+              success: false,
+              error: { code: 'VALIDATION_ERROR', message: 'Poker Tables Must Be Between 0 And 500' }
+            });
+          }
+          updates[field] = parsed;
+        }
+      } else if (field === 'games_offered' || field === 'stakes_cash') {
+        if (Array.isArray(val)) {
+          updates[field] = val.map((item) => String(item || '').trim()).filter(Boolean).slice(0, 30);
+        } else if (typeof val === 'string') {
+          updates[field] = val.split(',').map((item) => item.trim()).filter(Boolean).slice(0, 30);
+        } else if (val === null) {
+          updates[field] = [];
+        }
+      } else if (field === 'tagline') {
+        updates[field] = typeof val === 'string' ? val.trim().slice(0, 160) : val;
+      } else if (field === 'about') {
+        updates[field] = typeof val === 'string' ? val.trim().slice(0, 2000) : val;
+      } else if (typeof val === 'string' && ['hours', 'hours_weekday', 'hours_weekend', 'phone', 'website'].includes(field)) {
+        updates[field] = val.trim();
+      } else {
+        updates[field] = val;
       }
     }
 
