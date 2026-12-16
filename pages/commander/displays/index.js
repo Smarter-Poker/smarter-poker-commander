@@ -1663,7 +1663,7 @@ export default function DisplayManagement() {
               ['display-clocks', 'Tournament Clocks', Timer],
               ['display-combined', 'Combined Screens', LayoutGrid],
             ].map(([id, label, Icon]) => (
-              <a key={id} href={`#${id}`} className="cmd-satin-btn flex items-center justify-center gap-1.5 text-center text-xs font-semibold min-h-[44px]">
+              <a key={id} href={`#${id}`} data-variant="secondary" className="cmd-satin-btn flex items-center justify-center gap-1.5 text-center text-xs font-semibold min-h-[44px] px-1">
                 <Icon size={16} aria-hidden="true" />{label}
               </a>
             ))}
@@ -2392,7 +2392,7 @@ export default function DisplayManagement() {
               {tvList.map(dev => (
                 <li key={dev.device_id} className="min-w-0">
                   <SatinButton variant="card" onClick={() => focusDeviceCard(dev.device_id)}
-                    className="w-full !h-auto !whitespace-normal !justify-between gap-3 p-3 text-left">
+                    className="flex w-full items-center justify-between gap-3 p-3 text-left">
                     <span className="min-w-0 break-words">
                       <strong className="block">{dev.device_name || dev.device_id}</strong>
                       <span className="text-xs text-[#BDD0E2]">
@@ -2400,8 +2400,10 @@ export default function DisplayManagement() {
                         {dev.is_online && !screenFeed.unavailable && dev.reported_screen ? 'Reported' : 'Assigned'} · {String((dev.is_online && !screenFeed.unavailable && dev.reported_screen) || dev.display_mode || 'Unknown').replaceAll('_', ' ')}
                       </span>
                     </span>
-                    <span className="text-xs text-right">
-                      {screenFeed.unavailable ? 'Status Unknown' : dev.is_online ? 'Online' : 'Offline'}
+                    <span className="shrink-0 text-xs text-right">
+                      <strong className={dev.is_online || screenFeed.unavailable ? 'text-[#BDD0E2]' : 'text-[#FFAAAA]'}>
+                        {screenFeed.unavailable ? 'Status Unknown' : dev.is_online ? 'Online' : 'Offline'}
+                      </strong>
                       <span className="block text-[#BDD0E2]">{formatSeen(dev.last_heartbeat) || 'Never Seen'}</span>
                     </span>
                   </SatinButton>
@@ -2693,7 +2695,7 @@ export default function DisplayManagement() {
           {devices.length > 0 && (
             <details open={devices.length > 1 || hasActiveDeviceFilter}
               data-testid="tv-fleet-toolbar"
-              className="mb-3 rounded-xl border border-[#445E77]/80 bg-[#0A1829] p-3 space-y-2.5"
+              className="cmd-hub-group mb-3 rounded-xl border border-[#445E77]/80 bg-[#0A1829] p-3 space-y-2.5"
             >
               <summary className="cursor-pointer text-sm font-semibold">Search, Filter &amp; Sort</summary>
               <div className="flex flex-wrap items-center justify-between gap-2">
