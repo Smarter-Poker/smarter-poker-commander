@@ -5,6 +5,8 @@ import { canRoleAccessRoute } from '../../../lib/commander/roleAccess';
 import { canAccessRoute } from '../../../lib/commander/tierConfig';
 import { SatinButton, SatinPanel } from '../shared/Satin';
 import { useConfirmAction } from '../shared/ConfirmModal';
+import { HomePractice, HomeKit } from './HomePractice';
+import { stage } from '../../../lib/home-games/practice';
 import HomeSeries from './HomeSeries';
 import styles from './HomeHost.module.css';
 
@@ -33,12 +35,35 @@ function Invite({url, name}) {
   const [qr,setQr] = useState('');
   const [notice,setNotice] = useState('');
   useEffect(() => {
+    setQr('');
     let active = true;
     import('qrcode').then(q => q.default.toDataURL(url,{width:240,margin:4})).then(src => {
       if (active) setQr(src);
     }).catch(() => { if (active) setNotice('QR Unavailable. Share The Link Below.'); });
     return () => { active = false; };
   }, [url]);
+  async function flyer() {
+    try {
+      const image=new Image();
+      image.src=qr;
+      await image.decode();
+      const canvas=document.createElement('canvas');
+      canvas.width=1080;canvas.height=1350;
+      const ctx=canvas.getContext('2d');
+      const gradient=ctx.createLinearGradient(0,0,0,1350);
+      gradient.addColorStop(0,'#173b68');gradient.addColorStop(1,'#041124');
+      ctx.fillStyle=gradient;ctx.fillRect(0,0,1080,1350);
+      ctx.strokeStyle='#9fbad8';ctx.lineWidth=6;ctx.strokeRect(30,30,1020,1290);
+      ctx.textAlign='center';ctx.fillStyle='#b9e4ff';ctx.font='bold 44px sans-serif';
+      ctx.fillText('SMARTER.POKER',540,160);
+      ctx.fillStyle='#fff';ctx.font='bold 76px sans-serif';
+      ctx.fillText(name,540,320,910);
+      ctx.imageSmoothingEnabled=false;ctx.drawImage(image,180,405,720,720);
+      ctx.font='bold 42px sans-serif';ctx.fillText('Scan To View Game Details',540,1240);
+      const link=document.createElement('a');
+      link.download='poker-night.png';link.href=canvas.toDataURL('image/png');link.click();
+    } catch { setNotice('Flyer Unavailable. Share The Link Instead.'); }
+  }
   async function share() {
     try {
       if (navigator.share) await navigator.share({title:name,url});
@@ -51,6 +76,7 @@ function Invite({url, name}) {
     <p>This Link Opens The Game Page. Membership And Seat Approval Still Apply.</p>
     <input aria-label="Share Link" value={url} readOnly onFocus={e=>e.target.select()} />
     <SatinButton size="lg" onClick={share}>Share Or Copy Link</SatinButton>
+    {qr && <SatinButton onClick={flyer}>Download QR Flyer</SatinButton>}
     <p role="status">{notice}</p>
   </SatinPanel>;
 }
@@ -81,6 +107,9 @@ function GameCard({game, board, manage, userId, reload, zone}) {
   return <SatinPanel as="article" className={styles.panel}>
     <strong>{running ? 'Game In Progress' : 'Upcoming Game'}</strong>
     <h2>{game.title}</h2>
+    <p>{stage(game,zone)}{game.waiting>=4 && game.open===0?' · Consider Another Table':''}</p>
+    {game.open>0 && !running && <LinkKey href={manage+'?tab=settings&action=announce'}>{game.open===1?'Fill Last Seat':'Fill My Table'}</LinkKey>}
+    {running && board && <LinkKey primary href={board+'?lineupEvent='+encodeURIComponent(game.id)+'#lineup'}>Game Night Controls</LinkKey>}
     <p>{localTime} · {zone?.split('/').pop()?.replaceAll('_',' ')}</p>
     <p>{[game.game_type?.toUpperCase(),game.stakes].filter(Boolean).join(' · ')}</p>
     <div className={styles.counts}>
@@ -102,6 +131,14 @@ function GameCard({game, board, manage, userId, reload, zone}) {
 
 function Workspace({group, userId, role, reload}) {
   const [tab,setTab] = useState('Dashboard');
+  const pref='home-view-'+userId+'-'+group.id;
+  const [view,setView]=useState('Standard');
+  useEffect(()=>{
+    try {
+      const saved=localStorage.getItem(pref);
+      if (['Simple','Standard','Advanced'].includes(saved)) setView(saved);
+    } catch { /* Preferences are optional. */ }
+  },[pref]);
   const [series,setSeries] = useState(false);
   const [sharing,setSharing] = useState(false);
   const id = encodeURIComponent(group.id);
@@ -111,6 +148,14 @@ function Workspace({group, userId, role, reload}) {
   const announce = manage+'?tab=settings&action=announce';
   const create = manage+'?tab=events&action=schedule';
   const members = manage+'?tab=members';
+  const checks=[
+    ['Review Membership Policy',typeof group.approval==='boolean',manage+'?tab=settings'],
+    ['Review Listing And Privacy', ['Listed','Private','Unlisted'].includes(group.listing),manage+'?tab=settings'],
+    ['Schedule A Game',group.events.length>0,create],
+    ['Build Your Roster',group.members>1,members],
+    ['Preview Player Page',!!board,board || manage+'?tab=settings']
+  ];
+  const percent=checks.filter(([,ok])=>ok).length*20;
   return <>
     <SatinPanel className={styles.panel}>
       <h1>{group.name}</h1>
@@ -119,6 +164,15 @@ function Workspace({group, userId, role, reload}) {
       {group.approval && <p>Membership Approval Required</p>}
       {group.pending > 0 && <LinkKey href={members}>{group.pending} {group.pending === 1 ? 'Membership Request' : 'Membership Requests'}</LinkKey>}
     </SatinPanel>
+    {(tab==='More'||(tab==='Dashboard'&&percent<100&&view!=='Simple')) && <details className={styles.fold}>
+      <summary>Host Readiness · {percent}%</summary>
+      <progress value={percent} max={100} aria-label="Host Readiness"/>
+      <p>Optional Setup Guide · Private Games Can Stay Private.</p>
+      {checks.map(([label,ok,url])=><p key={label}><a href={url}>{ok?'Ready':'Next'} · {label}</a></p>)}
+      <p>Missing A Player? Review Membership Requests, Then Check RSVP Approval And Table Capacity.</p>
+      <p>Missing An Alert? Open The Group Page On The Player’s Device And Check My Game Alerts, Device Permission And Quiet Hours.</p>
+      <p>Missing From Search? Check Listing Visibility And Recent Activity. Private Games Are Hidden.</p>
+    </details>}
     {(tab === 'Dashboard' || tab === 'My Games') && <>
       {tab === 'My Games' && <>
         <SatinButton size="lg" aria-expanded={series} onClick={()=>setSeries(!series)}>Repeat A Game</SatinButton>
@@ -127,7 +181,7 @@ function Workspace({group, userId, role, reload}) {
         })}/>}
       </>}
       {group.events.length === 0 && <SatinPanel className={styles.panel}><h2>No Games Scheduled</h2><p>Choose A Date And Invite Your Players.</p></SatinPanel>}
-      {group.events.slice(0,tab==='Dashboard' ? 1 : undefined).map(game =>
+      {group.events.slice(0,tab==='Dashboard' && view!=='Advanced' ? 1 : undefined).map(game =>
         <GameCard key={game.id} {...{game,board,manage,userId,reload}} zone={group.zone}/>)}
       <div className={styles.grid}>
         <LinkKey primary href={create}><CalendarPlus/>Create Game</LinkKey>
@@ -139,7 +193,8 @@ function Workspace({group, userId, role, reload}) {
       </div>
       {sharing && board && <Invite url={group.events.length ? board+'?lineupEvent='+encodeURIComponent(group.events[0].id)+'#lineup' : board} name={group.name}/>}
       {board && <LinkKey href={board}>View My Page</LinkKey>}
-      <LinkKey href={manage+'?tab=events'}>Manage Schedule And RSVPs</LinkKey>
+      {(tab==='My Games'||view!=='Simple') && <LinkKey href={manage+'?tab=events'}>Manage Schedule And RSVPs</LinkKey>}
+      {tab==='Dashboard' && view==='Advanced' && <HomeKit/>}
     </>}
     {tab === 'Players' && <>
       <LinkKey href={members}>Review Members And Requests</LinkKey>
@@ -161,6 +216,13 @@ function Workspace({group, userId, role, reload}) {
       <LinkKey href={manage+'?tab=events'}>Review RSVPs</LinkKey>
     </>}
     {tab === 'More' && <>
+      <label>Dashboard View<select value={view} onChange={e=>{
+        const value=e.target.value;setView(value);
+        try { localStorage.setItem(pref,value); } catch { /* Session only. */ }
+      }}><option>Simple</option><option>Standard</option><option>Advanced</option></select></label>
+      <p>Simple Focuses On The Next Game. Standard Adds Setup Guidance. Advanced Shows All Upcoming Games And Tools. More Always Contains Every Available Tool.</p>
+      <HomePractice/>
+      <HomeKit/>
       {board && <LinkKey href={board}>Social Page</LinkKey>}
       <LinkKey href={manage+'?tab=settings'}>Poker Near Me Listing</LinkKey>
       <LinkKey href={manage+'?tab=tournaments'}>Home Tournaments</LinkKey>
@@ -187,15 +249,19 @@ export default function HomeHost({staff}) {
   const [refresh,setRefresh] = useState(0);
   useEffect(() => {
     const resume = () => setRefresh(n=>n+1);
+    window.addEventListener('online',resume);
     window.addEventListener('focus',resume);
-    return ()=>window.removeEventListener('focus',resume);
+    return ()=>{window.removeEventListener('focus',resume);window.removeEventListener('online',resume);};
   },[]);
   const groupId = summary?.id;
   useEffect(() => {
     if (!groupId) return;
+    let timer;
     const channel = supabase.channel('hg-board-'+groupId)
-      .on('broadcast',{event:'changed'},()=>setRefresh(n=>n+1)).subscribe();
-    return ()=>{supabase.removeChannel(channel);};
+      .on('broadcast',{event:'changed'},()=>{
+        if (!timer) timer=setTimeout(()=>{timer=null;setRefresh(n=>n+1);},250);
+      }).subscribe();
+    return ()=>{clearTimeout(timer);supabase.removeChannel(channel);};
   },[groupId]);
   const reload = () => { setSummary(null); setRevision(r=>r+1); };
   const userId = staff.user_id;
@@ -209,7 +275,7 @@ export default function HomeHost({staff}) {
       if (signal.aborted) return;
       setGroups(list);
       const id = list.find(item=>item.id===selected)?.id || list[0]?.id;
-      if (!id) return;
+      if (!id) {setSummary(null);return;}
       const data = await request(userId,'home-games/host-summary?group_id='+encodeURIComponent(id),{signal});
       if (data.id !== id || !Array.isArray(data.events)) throw new Error('Unable To Verify Your Home Game');
       if (!signal.aborted) setSummary(data);
@@ -225,6 +291,7 @@ export default function HomeHost({staff}) {
     </select>}
     {error ? <div role="alert">{error} <SatinButton onClick={reload}>Retry</SatinButton></div> :
       groups?.length===0 ? <SatinPanel className={styles.panel}><h1>Host Your First Game</h1><p>Choose Your City, Set Membership Approval And Invite Players.</p>
+        <HomePractice/>
         <LinkKey primary href={groupsPath+'/create'}>Create My Home Game</LinkKey>
         <LinkKey href={groupsPath+'/join'}>Join With A Code</LinkKey></SatinPanel> :
       summary ? <Workspace key={summary.id} group={summary} userId={userId} role={staff.role} reload={reload}/> :
