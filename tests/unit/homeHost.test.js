@@ -24,7 +24,7 @@ it('keeps privacy ahead of discovery freshness',()=>{
 it('counts guest seats, separates approvals and withholds raw responses',()=>{
   expect(eventSummary({max_players:5,commander_home_rsvps:[
     {response:'yes',is_confirmed:true,bringing_guests:2},{response:'yes'}, {response:'waitlist'}, {response:'no'}
-  ]})).toEqual({max_players:5,reserved:4,confirmed:3,pending:1,waiting:1,open:1});
+  ]})).toEqual({max_players:5,reserved:4,confirmed:3,pending:1,waiting:1,open:1,maybe:0,declined:1,awaiting:null});
 });
 const response = data=>({ok:true,json:async()=>data});
 it('connects schedule, invitation, board and messaging to the selected group only',async()=>{
@@ -39,7 +39,7 @@ it('connects schedule, invitation, board and messaging to the selected group onl
   expect(screen.getByText('Create Game').getAttribute('href')).toContain('/b/manage?tab=events&action=schedule');
   expect(screen.getByText('Stream The Room').getAttribute('href')).toContain('?group=b');
   fireEvent.click(screen.getByText('Invite Players'));
-  expect(screen.getByLabelText('Share Link').value).toBe('https://smarter.poker/hub/home-games/group-b');
+  expect(screen.getByLabelText('Share Link').value).toBe('https://smarter.poker/hub/home-games/group-b?lineupEvent=game#lineup');
 });
 it('shows failure before offering retry and distinguishes an empty account',async()=>{
   vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce({ok:false}).mockResolvedValueOnce(response({home_groups:[]})));
@@ -54,7 +54,7 @@ it('previews repeat dates and reports existing games separately',async()=>{
     response({id:'a',name:'Friday',zone:'America/Chicago',events:[]}));
   vi.stubGlobal('fetch',send);
   render(createElement(HomeHost,{staff}));
-  fireEvent.click(await screen.findByText('Games'));
+  fireEvent.click(await screen.findByText('My Games'));
   fireEvent.click(screen.getByText('Repeat A Game'));
   fireEvent.change(screen.getByLabelText('First Date'),{target:{value:'2099-05-01'}});
   fireEvent.change(screen.getByLabelText('Dates'),{target:{value:'2'}});
@@ -72,4 +72,18 @@ it('reports running and reserved seats separately and omits closed tables',()=>{
   ]});
   expect(result).toMatchObject({playing:1,locked:1,runningTables:1});
   expect(result).not.toHaveProperty('commander_home_game_tables');
+});
+
+it('counts current players once each, guests only against capacity, and never returns contact IDs',()=>{
+ const event={max_players:10,commander_home_rsvps:[
+  {user_id:'former',response:'no'},{user_id:'maybe',response:'maybe'},
+  {user_id:'attending',response:'yes',bringing_guests:2,is_confirmed:true}
+ ],commander_home_game_tables:[{status:'running',max_seats:4,commander_home_seat_reservations:[
+  {status:'seated'},{status:'reserved'},{status:'released'}]}]};
+ const roster=new Set(['attending','maybe','absent']);
+ const result=eventSummary(event,roster);
+ expect(result).toMatchObject({maybe:1,declined:1,confirmed:3,awaiting:1,playing:1,locked:1,runningTables:1,open:2});
+ expect(roster.size).toBe(3);
+ expect(JSON.stringify(result)).not.toContain('user_id');
+ expect(eventSummary(event,null).awaiting).toBeNull();
 });

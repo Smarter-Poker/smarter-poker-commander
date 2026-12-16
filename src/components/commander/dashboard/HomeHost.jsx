@@ -84,11 +84,12 @@ function GameCard({game, board, manage, userId, reload, zone}) {
     <p>{localTime} · {zone?.split('/').pop()?.replaceAll('_',' ')}</p>
     <p>{[game.game_type?.toUpperCase(),game.stakes].filter(Boolean).join(' · ')}</p>
     <div className={styles.counts}>
-      {[[game.reserved,'Reserved'],[game.open ?? 'N/A','Open'],[game.waiting,'Waiting']].map(([n,label]) =>
-        <div key={label}><b>{n}</b>{label}</div>)}
+      {[[game.confirmed,'Confirmed'],[game.maybe,'Maybe'],[game.declined,'Declined'],
+        [game.awaiting,'No Reply'],[game.playing ?? 0,'Playing'],[game.locked ?? 0,'Locked'],
+        [game.open,'Open'],[game.waiting,'Waiting'],[game.runningTables ?? 0,'Live Tables']].map(([n,label]) =>
+        <div key={label}><b>{n ?? 'N/A'}</b>{label}</div>)}
     </div>
-    {game.playing != null && <p aria-live="polite">{game.playing} Playing · {game.locked} Locked · {game.runningTables} Tables Running</p>}
-    <p>{game.confirmed} Confirmed{game.min_players > game.confirmed && !running ? ' · ' + (game.min_players-game.confirmed) + ' More Needed' : ''}</p>
+    <p aria-live="polite">{game.reserved} RSVP Seats Including Guests{game.min_players > game.confirmed && !running ? ' · ' + (game.min_players-game.confirmed) + ' More Needed' : ''}</p>
     {game.pending > 0 && <a href={manage+'?tab=events'}>{game.pending} {game.pending === 1 ? 'Pending RSVP Request' : 'Pending RSVP Requests'}</a>}
     <div className={styles.grid}>
       {board && <LinkKey primary href={board+'?lineupEvent='+encodeURIComponent(game.id)+'#lineup'}>View Lineup</LinkKey>}
@@ -100,7 +101,7 @@ function GameCard({game, board, manage, userId, reload, zone}) {
 }
 
 function Workspace({group, userId, role, reload}) {
-  const [tab,setTab] = useState('Home');
+  const [tab,setTab] = useState('Dashboard');
   const [series,setSeries] = useState(false);
   const [sharing,setSharing] = useState(false);
   const id = encodeURIComponent(group.id);
@@ -118,15 +119,15 @@ function Workspace({group, userId, role, reload}) {
       {group.approval && <p>Membership Approval Required</p>}
       {group.pending > 0 && <LinkKey href={members}>{group.pending} {group.pending === 1 ? 'Membership Request' : 'Membership Requests'}</LinkKey>}
     </SatinPanel>
-    {(tab === 'Home' || tab === 'Games') && <>
-      {tab === 'Games' && <>
+    {(tab === 'Dashboard' || tab === 'My Games') && <>
+      {tab === 'My Games' && <>
         <SatinButton size="lg" aria-expanded={series} onClick={()=>setSeries(!series)}>Repeat A Game</SatinButton>
         {series && <HomeSeries group={group} reload={reload} submit={draft=>request(userId,'home-games/recurring',{
           method:'POST',body:JSON.stringify({...draft,action:'schedule_series',group_id:group.id})
         })}/>}
       </>}
       {group.events.length === 0 && <SatinPanel className={styles.panel}><h2>No Games Scheduled</h2><p>Choose A Date And Invite Your Players.</p></SatinPanel>}
-      {group.events.slice(0,tab==='Home' ? 1 : undefined).map(game =>
+      {group.events.slice(0,tab==='Dashboard' ? 1 : undefined).map(game =>
         <GameCard key={game.id} {...{game,board,manage,userId,reload}} zone={group.zone}/>)}
       <div className={styles.grid}>
         <LinkKey primary href={create}><CalendarPlus/>Create Game</LinkKey>
@@ -136,7 +137,7 @@ function Workspace({group, userId, role, reload}) {
         <LinkKey href={manage+'?tab=settings'}><MapPin/>My Listing</LinkKey>
         {group.owner && <LinkKey href={hub+'/room-live?group='+id}><Video/>Stream The Room</LinkKey>}
       </div>
-      {sharing && board && <Invite url={board} name={group.name}/>}
+      {sharing && board && <Invite url={group.events.length ? board+'?lineupEvent='+encodeURIComponent(group.events[0].id)+'#lineup' : board} name={group.name}/>}
       {board && <LinkKey href={board}>View My Page</LinkKey>}
       <LinkKey href={manage+'?tab=events'}>Manage Schedule And RSVPs</LinkKey>
     </>}
@@ -145,11 +146,24 @@ function Workspace({group, userId, role, reload}) {
       <LinkKey href={groupsPath+'/'+id+'/roster'}>Player Roster</LinkKey>
       {board && <Invite url={board} name={group.name}/>}
     </>}
-    {tab === 'Inbox' && <>
+    {tab === 'Messages' && <>
       <LinkKey primary href={announce}>Message My Players</LinkKey>
       <LinkKey href={hub+'/hub/messenger'}>Open Messenger</LinkKey>
     </>}
+    {tab === 'Live Room' && <>
+      {group.owner && <LinkKey primary href={hub+'/room-live?group='+id}><Video/>Stream The Room</LinkKey>}
+      {!group.events.length && <LinkKey href={create}>Schedule A Game</LinkKey>}
+      {board && group.events.map(e=><SatinPanel key={e.id} className={styles.panel}>
+        <h2>{e.title}</h2>
+        <p>{e.scheduled_date} · {e.playing ?? 0} Playing · {e.waiting} Waiting</p>
+        <LinkKey primary href={board+'?lineupEvent='+encodeURIComponent(e.id)+'#lineup'}>Manage Seats</LinkKey>
+      </SatinPanel>)}
+      <LinkKey href={manage+'?tab=events'}>Review RSVPs</LinkKey>
+    </>}
     {tab === 'More' && <>
+      {board && <LinkKey href={board}>Social Page</LinkKey>}
+      <LinkKey href={manage+'?tab=settings'}>Poker Near Me Listing</LinkKey>
+      <LinkKey href={manage+'?tab=tournaments'}>Home Tournaments</LinkKey>
       {tools.map(([label,path]) => {
         const href = '/commander/'+path;
         return canRoleAccessRoute(role,href) && canAccessRoute('home_game',href) && <LinkKey key={path} href={href}>{label}</LinkKey>;
@@ -158,7 +172,7 @@ function Workspace({group, userId, role, reload}) {
       <LinkKey href="/commander/choose-club?settings=1">Switch Account</LinkKey>
     </>}
     <SatinPanel as="nav" aria-label="Home Game" className={styles.nav}>
-      {['Home','Games','Players','Inbox','More'].map(label =>
+      {['Dashboard','My Games','Players','Messages','Live Room','More'].map(label =>
         <SatinButton key={label} size="lg" pressed={tab===label} onClick={()=>{setTab(label);setSharing(false);window.scrollTo(0,0);}}>{label}</SatinButton>)}
     </SatinPanel>
   </>;

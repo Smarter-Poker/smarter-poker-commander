@@ -3054,7 +3054,11 @@ test.describe('Personal Home Game Host', () => {
     }
     await page.getByRole('button',{name:'Invite Players'}).click();
     await expect(page.getByAltText('Scan To View The Home Game')).toBeVisible();
-    await page.getByRole('navigation',{name:'Home Game'}).getByText('Inbox').click();
+    const homeNav = page.getByRole('navigation',{name:'Home Game'});
+    await expect(homeNav.getByRole('button')).toHaveCount(6);
+    await homeNav.getByText('Live Room').click();
+    await expect(page.getByRole('link',{name:'Manage Seats'})).toHaveAttribute('href',/lineupEvent=event#lineup$/);
+    await homeNav.getByText('Messages').click();
     await expect(page.getByRole('link',{name:'Message My Players'})).toHaveAttribute('href',/host-group\/manage\?tab=settings&action=announce/);
     await page.getByRole('button',{name:'Open Menu',exact:true}).click();
     await expect(page.getByRole('link',{name:'My Home Games'})).toBeVisible();
