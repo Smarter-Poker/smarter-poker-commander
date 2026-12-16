@@ -532,7 +532,7 @@ export function TablesWave3OpsDeck({
 
       {/* Lazy-Loaded Floor TV Remote Drawer */}
       {Boolean(showTvRemote && venueId) && (
-        <LazyFloorTvRemoteDrawer
+        <LazyFloorTvRemoteDrawer tables={tables}
           open={true}
           venueId={venueId}
           onClose={() => setShowTvRemote(false)}

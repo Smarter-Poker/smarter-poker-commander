@@ -194,9 +194,13 @@ test('every builder control is reachable by Tab and a layout can be built with t
   await page.keyboard.press('Enter');
   const rule = builder.getByLabel('Show Bounty When');
   await rule.focus();
-  // Always, Registration Open, Near The Bubble: two steps down on the closed picker.
-  await page.keyboard.press('ArrowDown');
-  await page.keyboard.press('ArrowDown');
+  // macOS opens a native popup on ArrowDown. Use keyboard typeahead on
+  // that platform and keep the closed-picker walk on Linux and Windows.
+  if (process.platform === 'darwin') await page.keyboard.press('n');
+  else {
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+  }
   await expect(rule).toHaveValue('near_bubble');
   await expect(builder.locator('[data-rule-cue="near_bubble"]')).toContainText('Near The Bubble');
   await expect(builder.locator('[data-rule-cue="near_bubble"] [data-cue-shape="target"]')).toHaveCount(1);

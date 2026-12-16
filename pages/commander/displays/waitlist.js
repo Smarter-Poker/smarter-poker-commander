@@ -41,6 +41,7 @@ import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import FloorStatusStrip from '../../../src/components/commander/displays/FloorStatusStrip';
 import WaitlistAnnouncementTicker from '../../../src/components/commander/displays/WaitlistAnnouncementTicker';
 import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
+import { getSyncedServerNowMs } from '../../../src/lib/commander/tvClockSync';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import {
   requestElementFullscreen,
@@ -59,7 +60,7 @@ import useDisplayHeartbeat, { buildScreenUrl } from '../../../src/hooks/useDispl
 import { stripPaidTag } from '../../../src/lib/commander/handScore';
 import { entrySource } from '../../../src/lib/commander/remoteHold';
 import { displayPlayerName, displayRefreshMs } from '../../../src/lib/commander/displayPrivacy';
-import { groupWaitMinutes, normalizeWaitStakes } from '../../../src/lib/commander/waitEstimate';
+import { groupWaitMinutes, normalizeWaitStakes } from '../../../src/lib/commander/waitEstimateClient';
 import {
   saveTvBoardSnapshot,
   loadTvBoardSnapshot,
@@ -272,7 +273,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   const [now] = useClientNow({ intervalMs: 30000 });
   useWakeLock();
   const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'waitlist' });
-  const { loaded: boardLoaded, markGood } = useTvScreen();
+  const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
   const bilingual = useVenueBilingualMode(venueId, router.query.bilingual || router.query.lang);
   const tr = bilingual.tr;
   const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
@@ -772,7 +773,10 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
     !isPreview
     && !loading
     && boardLoaded
-    && allGameEntries.length === 0
+    && !fetchError
+    && !offlineSnapLabel
+    && !staleLabel
+    && !cashBoard.waitlist.some(entry => entry.status === 'called')
     && totalWaiting === 0
     && fallbackScreen
     && fallbackScreen !== 'waitlist'
@@ -908,7 +912,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
     }
   };
 
-  const nowMs = now ? now.getTime() : 0;
+  const nowMs = now ? getSyncedServerNowMs(now.getTime()) : 0;
   const activeCalls = cashBoard.waitlist.filter(entry => entry.status === 'called')
     .sort((a, b) => String(b.last_called_at || '').localeCompare(String(a.last_called_at || '')));
   const callIndex = useSlideIndex(activeCalls.length);
@@ -1048,7 +1052,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
           ) : gameEntries.length === 0 && <div className={styles.empty}><Users size={36} />
             <p>{fetchError && !boardLoaded ? 'Waiting For Live Connection' : tr('No Games Currently Running')}</p>
           </div>}
-          {visibleGames.map(([label, entries]) => {
+          {!fallbackUrl && visibleGames.map(([label, entries]) => {
             const waiting = entries.filter(e => e.status === 'waiting');
             const estWaitMin = groupWaitMinutes(waiting);
             const tableNums = getTableNums(label);

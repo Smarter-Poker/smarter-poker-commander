@@ -37,7 +37,10 @@ const SAFE_DATA_IMAGE_RE = /^data:image\/(png|jpeg|jpg|webp|gif);base64,([A-Za-z
 export function estimateDataUrlBytes(dataUrl) {
   const m = SAFE_DATA_IMAGE_RE.exec(String(dataUrl || '').trim());
   if (!m) return Infinity;
-  const b64 = m[2];
+  return base64Bytes(m[2]);
+}
+
+function base64Bytes(b64) {
   const padding = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0;
   return Math.floor((b64.length * 3) / 4) - padding;
 }
@@ -82,11 +85,31 @@ export function validateSlideImageUrl(raw) {
   }
 }
 
+// Mirror the existing media-src policy; never proxy arbitrary URLs through Commander.
+export function safeSlideVideoUrl(value) {
+  if (typeof value !== 'string') return '';
+  if (value.startsWith('data:')) {
+    if (value.length > 4 * Math.ceil(MAX_SLIDE_DATA_URL_BYTES / 3) + 32) return '';
+    const match = /^data:video\/(mp4|webm);base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
+    if (!match || match[2].length < 16 || match[2].length % 4 || base64Bytes(match[2]) > MAX_SLIDE_DATA_URL_BYTES) return '';
+    const header = atob(match[2].slice(0, 16));
+    const valid = match[1] === 'mp4' ? header.slice(4, 8) === 'ftyp' : header.startsWith('\x1a\x45\xdf\xa3');
+    return valid ? value : '';
+  }
+  if (value.length > 2000) return '';
+  try {
+    const url = new URL(value);
+    if (!['https://smarter.poker', 'https://commander.smarter.poker'].includes(url.origin)
+      || url.username || url.password || !/\.(mp4|webm)$/i.test(url.pathname)) return '';
+    return url.href;
+  } catch { return ''; }
+}
+
 function cleanDateField(raw) {
   if (raw === undefined || raw === null || raw === '') return { ok: true, value: '' };
-  const s = String(raw).trim().slice(0, 10);
+  const s = String(raw).trim();
   if (!s) return { ok: true, value: '' };
-  if (!ISO_DATE_RE.test(s)) return { ok: false, value: '', error: 'Dates Must Use YYYY-MM-DD Format' };
+  if (!ISO_DATE_RE.test(s) || !Number.isFinite(Date.parse(s)) || new Date(s).getUTCDate() !== Number(s.substring(8))) return { ok: false, value: '', error: 'Dates Must Use YYYY-MM-DD Format' };
   return { ok: true, value: s };
 }
 
@@ -135,6 +158,11 @@ export function sanitizeDisplaySlide(raw, index = 0) {
   const imgCheck = validateSlideImageUrl(raw.image_url);
   if (!imgCheck.ok) return { ok: false, slide: null, error: imgCheck.error };
 
+  const video = safeSlideVideoUrl(raw.video_url);
+  if (raw.video_url && !video) return { ok: false, error: 'Upload An MP4 Or WebM Or Use An HTTPS Link On smarter.poker Or commander.smarter.poker' };
+  const transition = raw.transition || 'slide';
+  if (!['slide', 'fade', 'cut'].includes(transition)) return { ok: false, error: 'Invalid Slide Transition' };
+
   const startCheck = cleanDateField(raw.start_date);
   if (!startCheck.ok) return { ok: false, slide: null, error: startCheck.error };
   const endCheck = cleanDateField(raw.end_date);
@@ -152,7 +180,8 @@ export function sanitizeDisplaySlide(raw, index = 0) {
   }
 
   const rawSchedMode = String(raw.schedule_mode || 'always').trim().toLowerCase();
-  const scheduleMode = VALID_SCHEDULE_MODES.has(rawSchedMode) ? rawSchedMode : 'always';
+  if (!VALID_SCHEDULE_MODES.has(rawSchedMode)) return { ok: false, error: 'Invalid Slide Schedule' };
+  const scheduleMode = rawSchedMode;
 
   const sponsorName = typeof raw.sponsor_name === 'string'
     ? raw.sponsor_name.replace(/\s+/g, ' ').trim().slice(0, 80)
@@ -178,7 +207,10 @@ export function sanitizeDisplaySlide(raw, index = 0) {
   if (!windowsCheck.ok) return { ok: false, slide: null, error: windowsCheck.error };
   const weight = cleanSponsorWeight(raw.weight);
 
-  const rawId = typeof raw.id === 'string' ? raw.id.trim().slice(0, 64) : '';
+  const rawId = typeof raw.id === 'string' ? raw.id.trim() : '';
+  if (rawId && (!SLIDE_ID_RE.test(rawId) || Object.prototype.hasOwnProperty.call(Object.prototype, rawId))) {
+    return { ok: false, error: 'Invalid Slide ID' };
+  }
   const id = rawId || `slide-${index + 1}-${Date.now().toString(36)}`;
 
   return {
@@ -190,6 +222,8 @@ export function sanitizeDisplaySlide(raw, index = 0) {
       subtitle,
       category,
       image_url: imgCheck.value,
+      ...(video ? { video_url: video } : {}),
+      ...(transition !== 'slide' ? { transition } : {}),
       start_date: startCheck.value,
       end_date: endCheck.value,
       duration_seconds: durationSeconds,
@@ -218,6 +252,7 @@ export function sanitizeDisplaySlides(list) {
   for (let i = 0; i < list.length; i += 1) {
     const res = sanitizeDisplaySlide(list[i], i);
     if (!res.ok) return { ok: false, slides: [], error: res.error };
+    if (slides.some(item => item.id === res.slide.id)) return { ok: false, slides: [], error: 'Duplicate Slide ID' };
     slides.push(res.slide);
   }
   return { ok: true, slides, error: '' };
@@ -284,6 +319,31 @@ export function filterEligibleSponsorSlides(
     if (mode === 'idle_only') return Boolean(isIdle);
     return true;
   });
+}
+
+// Schedule only the next real change, including during a Wi-Fi outage.
+export function nextSlideBoundary(slides, now = new Date()) {
+  let next = Infinity;
+  const consider = ms => { if (ms > now.getTime()) next = Math.min(next, ms); };
+  for (const slide of slides || []) {
+    if (!slide || slide.active === false) continue;
+    if (slide.starts_at) consider(Date.parse(slide.starts_at));
+    if (slide.ends_at) consider(Date.parse(slide.ends_at) + 1);
+    if (slide.start_date) consider(Date.parse(slide.start_date + 'T00:00:00'));
+    if (slide.end_date) {
+      const after = new Date(slide.end_date + 'T00:00:00');
+      consider(after.setDate(after.getDate() + 1));
+    }
+    for (const window of Array.isArray(slide.time_windows) ? slide.time_windows : []) {
+      for (const time of [window?.start, window?.end]) {
+        if (!/^\d{2}:\d{2}$/.test(time)) continue;
+        const boundary = new Date(localDateKey(now) + 'T' + time + ':00');
+        if (boundary <= now) boundary.setDate(boundary.getDate() + 1);
+        consider(boundary.getTime());
+      }
+    }
+  }
+  return next;
 }
 
 export function slideCategoryLabel(category) {

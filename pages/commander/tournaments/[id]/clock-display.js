@@ -1,3 +1,4 @@
+import { tvClockUrl, clockEnded, clockOnBreak } from '../../../../src/lib/commander/tvClockHandoff';
 import { clockMysteryInventory } from '../../../../src/lib/commander/clockMysteryInventory';
 import { venueDisplayBrand } from '../../../../src/lib/commander/venueDisplayBrand';
 import { isToolOn } from '../../../../src/lib/commander/tournamentToolSwitches';
@@ -397,6 +398,8 @@ export default function ClockDisplay() {
   const presetQueryParam = typeof router.query.preset === 'string' ? router.query.preset : null;
 
   const [data, setData] = useState(null);
+  const followsRoom = !previewParam && router.query.auto_follow === '1';
+  const ended = clockEnded(data?.tournament?.status);
   // Room switches for Wave 3 tools (2026-12-14): read from the public tournament
   // details on load and every 5 minutes; every tool stays on until read.
   const [tvToolSwitches, setTvToolSwitches] = useState({});
@@ -462,14 +465,14 @@ export default function ClockDisplay() {
   const roomBrand = useVenueDisplayBrand(resolvedVenueId);
   const { deviceId, deviceConfig } = useDisplayHeartbeat({
     venueId: resolvedVenueId,
-    currentScreen: 'clock',
+    currentScreen: followsRoom ? 'live_clock' : 'clock',
     tournamentId: id,
     disabled: previewParam,
     screenReady: Boolean(data?.tournament?.id === id && !loadError),
   });
   // Sponsor screen time (Phase 5): a paired room TV only, never a preview or a rehearsal.
   useSponsorAirtime({ venueId: resolvedVenueId, deviceId, enabled: !previewParam && !rehearsalScene });
-  const { staleLabel } = useTvScreen();
+  const { staleLabel, markGood, markError } = useTvScreen();
   const deviceConfigRef = useRef(deviceConfig);
   deviceConfigRef.current = deviceConfig;
   // This TV's own clock choice from its device settings (clockTvView.js). A preview,
@@ -828,18 +831,15 @@ export default function ClockDisplay() {
   // Hydrate immediately from reboot-resilient offline snapshot during brief Wi-Fi drops.
   useEffect(() => {
     if (!router.isReady || !id || rehearsalScene || previewParam) return;
-    const cached = loadTvBoardSnapshot(`clock_display_${id}`, venueId || 'default');
-    if (cached?.payload && cached.payload.tournament?.id === id && cached.payload.clock?.clock_state) {
-      setData((prev) => prev || cached.payload);
-      if (cached.payload.tournament?.venue_id) {
-        setVenueId((prev) => prev || cached.payload.tournament.venue_id);
-      }
-      const rem = Number(cached.payload.clock?.clock_state?.remaining_seconds);
-      if (Number.isFinite(rem) && rem >= 0) {
-        setSeconds((prev) => (prev === null ? rem : prev));
-      }
+    const snapshotVenue = router.query.venue_id || router.query.venue;
+    if (!snapshotVenue) return;
+    const cached = loadTvBoardSnapshot(`clock_display_${id}`, snapshotVenue);
+    // A recovered snapshot is never live data or a source of clock actions.
+    const saved = cached?.payload;
+    if (saved?.eventId === id && Number.isFinite(saved.confirmedAt) && Number.isFinite(saved.seconds)) {
+      setConfirmed(saved);
     }
-  }, [router.isReady, id, venueId, rehearsalScene, previewParam]);
+  }, [router.isReady, id, router.query.venue_id, router.query.venue, rehearsalScene, previewParam]);
 
   // Fetch floor-view data with unauthenticated public TV fallback on 401/403
   const fetchData = useCallback(async (signal) => {
@@ -877,6 +877,7 @@ export default function ClockDisplay() {
       let reqEndMs = Date.now();
       let payload = null;
       let publicFallbackUsed = false;
+      let missingEvent = res.status === 404;
 
       if (res.ok && json?.success) {
         payload = apiData(json);
@@ -885,7 +886,10 @@ export default function ClockDisplay() {
         const fallbackStartMs = Date.now();
         const [tRes, cRes] = await Promise.all([
           fetch(`/api/commander/tournaments/${id}`, fetchOpts).then(r => r.json()).catch(() => null),
-          fetch(`/api/commander/tournaments/${id}/clock?include=chips,payouts,preset${tvPresetRef.current ? `&tv_preset=${encodeURIComponent(tvPresetRef.current)}` : ''}`, fetchOpts).then(r => r.json()).catch(() => null),
+          fetch(`/api/commander/tournaments/${id}/clock?include=chips,payouts,preset${tvPresetRef.current ? `&tv_preset=${encodeURIComponent(tvPresetRef.current)}` : ''}`, fetchOpts).then(r => {
+            missingEvent = r.status === 404;
+            return r.json();
+          }).catch(() => null),
         ]);
         reqEndMs = Date.now();
         const tData = apiData(tRes);
@@ -1001,6 +1005,10 @@ export default function ClockDisplay() {
         const errMsg = typeof json?.error === 'string'
           ? json.error
           : (json?.error?.message || `Unable To Load Tournament Clock (${res.status})`);
+        // A confirmed removal invalidates a previous snapshot. A temporary
+        // network outage must keep the last known clock instead.
+        if (missingEvent) setData(null);
+        if (!previewParam) markError(missingEvent ? 'EVENT_UNAVAILABLE' : 'CLOCK_UNAVAILABLE');
         setLoadError(errMsg);
         return;
       }
@@ -1015,17 +1023,24 @@ export default function ClockDisplay() {
       } else if (!publicFallbackUsed && presetQueryParam && presetRef.current?.id !== presetQueryParam && loadingPresetRef.current?.id !== presetQueryParam) {
         fetchPreset(presetQueryParam);
       }
+      if (!previewParam) markGood();
       rememberClock(payload, reqEndMs);
       setData(payload);
       setLoadError(null);
       if (!rehearsalScene && !previewParam && payload?.tournament?.id === id) {
-        saveTvBoardSnapshot(`clock_display_${id}`, payload.tournament?.venue_id || venueId || 'default', payload);
+        const saved = confirmedClock(payload, id, reqEndMs);
+        if (saved) saveTvBoardSnapshot(`clock_display_${id}`, payload.tournament.venue_id, saved);
       }
 
       const tourney = asObject(payload.tournament);
       const clockObj = asObject(payload.clock);
       const alertsObj = asObject(payload.alerts);
       if (tourney.venue_id) setVenueId(tourney.venue_id);
+      if (clockEnded(tourney.status)) {
+        isRunningRef.current = false;
+        clockAnchorRef.current = null;
+        return;
+      }
 
       const cs = asObject(clockObj.clock_state);
       const effectiveReqStart = payload._fallbackStartMs || reqStartMs;
@@ -1080,7 +1095,7 @@ export default function ClockDisplay() {
       const soundPack = displayOpts.sound_pack || 'classic';
       const blindRows = parseBlinds(tourney.blind_structure);
       const currentRowObj = blindRows[currentLevel] || null;
-      const onBreakNow = Boolean(alertsObj.on_break) || tourney.status === 'break' || Boolean(currentRowObj?.is_break);
+      const onBreakNow = clockOnBreak(payload, currentRowObj);
       const breakKey = buildBreakAlertKey(currentLevel, onBreakNow);
       const isFinalTableNow = Boolean(alertsObj.final_table) || tourney.status === 'final_table';
       const isH4hNow = Boolean(alertsObj.hand_for_hand) || tourney.status === 'hand_for_hand';
@@ -1352,10 +1367,11 @@ export default function ClockDisplay() {
       if (!signal?.aborted && readNumber >= appliedRead.current && err.name !== 'AbortError') {
         appliedRead.current = readNumber;
         console.warn(err);
+        if (!previewParam) markError('CLOCK_DISCONNECTED');
         setLoadError('Connection Error Loading Tournament Clock.');
       }
     }
-  }, [id, rehearsalScene, presetQueryParam, applyPreset, fetchPreset, playAlert, rememberClock]);
+  }, [id, rehearsalScene, presetQueryParam, applyPreset, fetchPreset, playAlert, rememberClock, previewParam, markGood, markError]);
 
   // Initial fetch
   useEffect(() => {
@@ -1370,6 +1386,7 @@ export default function ClockDisplay() {
     fetchData(controller.signal);
     const disconnected = () => {
       appliedRead.current = ++nextRead.current;
+      if (!previewParam) markError('CLOCK_DISCONNECTED');
       setLoadError('Clock Connection Lost.');
     };
     window.addEventListener('offline', disconnected);
@@ -1389,7 +1406,7 @@ export default function ClockDisplay() {
         document.removeEventListener('visibilitychange', onVisibilityWake);
       }
     };
-  }, [router.isReady, id, previewParam, fetchData]);
+  }, [router.isReady, id, previewParam, fetchData, markError]);
 
   // Primary PA TV: poll Room PA Scheduler every 20s and enqueue due announcements at PROMO priority
   useEffect(() => {
@@ -1482,7 +1499,7 @@ export default function ClockDisplay() {
   useEffect(() => {
     if (timerRef.current) clearTimeout(timerRef.current);
     let cancelled = false;
-    const status = data?.clock?.clock_state?.status;
+    const status = ended ? null : data?.clock?.clock_state?.status;
     isRunningRef.current = status === 'running';
     if (!loadError && status === 'running') {
       const scheduleNext = () => {
@@ -1555,7 +1572,7 @@ export default function ClockDisplay() {
       cancelled = true;
       if (timerRef.current) clearTimeout(timerRef.current);
     };
-  }, [data?.clock?.clock_state?.status, loadError]);
+  }, [data?.clock?.clock_state?.status, loadError, ended]);
 
   // Keep Fire TV remote navigation. The approved board scrolls payouts by
   // default; a remote page selection lets the viewer inspect a six-place group.
@@ -1626,24 +1643,22 @@ export default function ClockDisplay() {
   // Auto-follow return: when launched from /commander/displays/live-clock (?auto_follow=1),
   // hand back cleanly to live-clock once this tournament completes, is cancelled,
   // or becomes unavailable (e.g. deleted) so the TV picks up the next event.
+  const returnUrl = tvClockUrl({ venueId: resolvedVenueId, deviceId: deviceId || router.query.device_id, query: router.query });
   useEffect(() => {
-    if (previewParam || router.query.auto_follow !== '1') return undefined;
-    const status = String(data?.tournament?.status || '').toLowerCase();
-    const shouldReturn = status === 'completed' || status === 'cancelled' || (Boolean(loadError) && !data?.tournament?.id);
+    if (!followsRoom || !resolvedVenueId) return undefined;
+    const shouldReturn = (ended && data?.tournament?.id === id) || (Boolean(loadError) && !data?.tournament?.id);
     if (!shouldReturn) return undefined;
-    const timer = setTimeout(() => {
-      const params = new URLSearchParams();
-      if (router.query.device_id) params.set('device_id', String(router.query.device_id));
-      if (resolvedVenueId) params.set('venue_id', String(resolvedVenueId));
-      if (router.query.orientation) params.set('orientation', String(router.query.orientation));
-      router.replace(`/commander/displays/live-clock?${params.toString()}`).catch(() => {});
+    let active = true;
+    const timer = setTimeout(async () => {
+      const opened = await router.replace(returnUrl).catch(() => false);
+      if (!opened && active) window.location.replace(returnUrl);
     }, 15000);
-    return () => clearTimeout(timer);
-  }, [previewParam, router, data?.tournament?.status, data?.tournament?.id, loadError, resolvedVenueId]);
+    return () => { active = false; clearTimeout(timer); };
+  }, [followsRoom, router, ended, id, data?.tournament?.id, loadError, resolvedVenueId, returnUrl]);
 
   // Auto-advance level when timer hits 0 (suppressed in ?preview=1 iframe mode or public read-only TV mode)
   useEffect(() => {
-    if (previewParam || isPublicMode || loadError || router.query.device_id || data?.tournament?.id !== id) return;
+    if (ended || followsRoom || previewParam || isPublicMode || loadError || router.query.device_id || data?.tournament?.id !== id) return;
     if (seconds === 0 && isRunningRef.current && !actionLoading && data?.clock?.clock_state?.status === 'running') {
       const blindStructure = parseBlinds(data?.tournament?.blind_structure);
       const currentLevelIdx = data?.clock?.current_level ?? 0;
@@ -1668,7 +1683,7 @@ export default function ClockDisplay() {
         }
       });
     }
-  }, [previewParam, isPublicMode, loadError, router.query.device_id, seconds, actionLoading, data?.clock?.clock_state?.status]);
+  }, [ended, followsRoom, previewParam, isPublicMode, loadError, router.query.device_id, seconds, actionLoading, data?.clock?.clock_state?.status]);
 
   // Hand timer tick
   useEffect(() => {
@@ -1745,7 +1760,7 @@ export default function ClockDisplay() {
 
   // Clock action handler - returns true on success/409, false on failure
   const clockAction = async (action, skipSecondsOverride = false, extraBody = {}) => {
-    if (!id || actionLoading || previewParam || isPublicMode || router.query.device_id || loadError || data?.tournament?.id !== id) return false;
+    if (ended || followsRoom || !id || actionLoading || previewParam || isPublicMode || router.query.device_id || loadError || data?.tournament?.id !== id) return false;
     setActionLoading(true);
     setActionError(null);
     try {
@@ -1848,12 +1863,16 @@ export default function ClockDisplay() {
   };
 
   // Room records for the tiles a saved layout places; nothing is read for a layout without them.
+  const blindStructure = parseBlinds(data?.tournament?.blind_structure);
+  const currentLevelIdx = data?.clock?.current_level || 0;
+  const currentRow = blindStructure[currentLevelIdx] || null;
+  const isBreak = clockOnBreak(data, currentRow);
   const tileFeeds = useClockTileFeeds({
     tournamentId: id && data?.tournament?.id === id ? id : null,
     venueId: data?.tournament?.venue_id ?? venueId,
     layout: preset?.display_options?.layout,
     screens: preset?.display_options?.screens,
-    onBreak: Boolean(data?.alerts?.on_break),
+    onBreak: isBreak,
     refreshKey: `${data?.stats?.players_remaining ?? ''}.${data?.stats?.total_entries ?? ''}`,
   });
 
@@ -1984,19 +2003,15 @@ export default function ClockDisplay() {
   };
   const msgStyle = messageStyleMap[currentMessage?.type] || messageStyleMap.announcement;
 
-  const isBreak = Boolean(alerts.on_break) || t.status === 'break';
   // B-30 (2026-12-07): a manual break shows its own countdown instead of the
   // frozen level timer, so the room can see when play resumes.
   const manualBreakEndsMs = isBreak && alerts.break_ends_at ? new Date(alerts.break_ends_at).getTime() : NaN;
   const manualBreakSeconds = Number.isFinite(manualBreakEndsMs) && effectiveNowMs
-    ? Math.max(0, Math.floor((manualBreakEndsMs - effectiveNowMs) / 1000))
+    ? Math.max(0, Math.ceil((manualBreakEndsMs - effectiveNowMs) / 1000))
     : null;
   const liveSeconds = manualBreakSeconds ?? seconds ?? clockState.remaining_seconds ?? 0;
   const displaySeconds = loadError && lastConfirmed ? lastConfirmed.seconds : liveSeconds;
   const isH4H = Boolean(alerts.hand_for_hand) || t.status === 'hand_for_hand';
-  const blindStructure = parseBlinds(t.blind_structure);
-  const currentLevelIdx = clock.current_level || 0;
-  const currentRow = blindStructure[currentLevelIdx] || null;
   const currentLevel = clock.display_level ?? (blindStructure.length
     ? blindStructure.slice(0, currentLevelIdx + 1).filter(l => !l.is_break).length
     : currentLevelIdx + 1);
@@ -2032,7 +2047,7 @@ export default function ClockDisplay() {
   const playAction = resolveClockPlayAction(t.status, clockState.status);
   const playLabel = playAction === 'pause' ? 'Pause' : playAction === 'start' ? 'Start Clock' : 'Resume';
   const headerPlayLabel = playAction === 'pause' ? 'Pause Clock' : playAction === 'start' ? 'Start Clock' : 'Resume Clock';
-  const showDirectClockActions = !previewParam && !isPublicMode && !router.query.device_id && canDirectClock && !['completed', 'cancelled'].includes(t.status);
+  const showDirectClockActions = !followsRoom && !previewParam && !isPublicMode && !router.query.device_id && canDirectClock && !['completed', 'cancelled'].includes(t.status);
 
   const chipDenoms = asArray(displayOpts.chip_denominations);
 
@@ -2212,6 +2227,48 @@ export default function ClockDisplay() {
       : `${(nextBlinds.small_blind || 0).toLocaleString()} / ${(nextBlinds.big_blind || 0).toLocaleString()}`;
   }
 
+  if (ended) {
+    const completed = t.status === 'completed';
+    return (
+      <>
+        <SEOHead title="Commander - Tournament Results" noindex={true} />
+        <TvDisplayShell
+          screenName="Tournament Clock"
+          venueId={resolvedVenueId}
+          deviceId={deviceId}
+          deviceConfig={deviceConfig}
+          queryOrientation={router.query.orientation}
+          staleLabel={staleLabel}
+          isPreview={previewParam}
+          skipOverlays={previewParam || Boolean(rehearsalScene)}
+        >
+          <main data-clock-result={t.status} style={{
+            height: 'var(--commander-public-viewport, 100vh)', padding: '4vmin', boxSizing: 'border-box', textAlign: 'center',
+            display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center',
+            gap: '2.5vmin', background: 'radial-gradient(ellipse at top, #143c6a, #040d18 75%)',
+            color: '#fff', fontSize: '3.5vmin', fontWeight: 700, overflowWrap: 'anywhere',
+          }}>
+            <div style={{ color: '#BDD0E2' }}>{t.name}</div>
+            <h1 style={{ margin: 0, fontSize: '8vmin', lineHeight: 1.1 }}>
+              {completed ? tr('Tournament Complete') : tr('Tournament Cancelled')}
+            </h1>
+            {completed && totalEntries > 0 && <div>{totalEntries} {tr('Entries')}</div>}
+            {completed && showQr && !previewParam && publicPageUrl && (
+              <a className={clockStyles.resultLink} href={publicPageUrl} style={{ color: '#fff', display: 'grid', gap: '1vmin', justifyItems: 'center' }}>
+                <ClockQr target={publicPageUrl} minModulePixels={3} label="Tournament Results QR Code" />
+                {tr('View Tournament Results')}
+              </a>
+            )}
+            {followsRoom ? <div role="status">{tr('Checking For The Next Tournament')}</div>
+              : !previewParam && resolvedVenueId && !deviceId && !router.query.device_id
+                ? <a href={returnUrl} style={{ color: '#BDD0E2' }}>{tr('Follow Live Tournaments')}</a>
+                : null}
+          </main>
+        </TvDisplayShell>
+      </>
+    );
+  }
+
   if (dealerView) {
     const levelSeconds = (currentRow?.duration || currentRow?.duration_minutes || 0) * 60;
     const nextKnown = Object.keys(nextBlinds).length > 0;
@@ -2359,7 +2416,7 @@ export default function ClockDisplay() {
         )}
 
         {/* ===== MANAGEMENT & TV KIOSK CONTROLS ===== */}
-        {showControls && canDirectClock && !previewParam && !isPublicMode && !router.query.device_id && (
+        {showControls && !followsRoom && canDirectClock && !previewParam && !isPublicMode && !router.query.device_id && (
           <div style={S.controlBar} onClick={e => e.stopPropagation()}>
             <SatinButton variant="danger"
               type="button"

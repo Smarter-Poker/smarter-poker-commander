@@ -1,3 +1,5 @@
+import { updateTvObservations } from '../../../../src/lib/commander/tvHeartbeatImpressions';
+import { fitsTvConfig } from '../../../../src/lib/commander/tvConfigBudget';
 /**
  * Display Config API
  * GET /api/commander/displays/:deviceId/config - Get display config
@@ -12,7 +14,7 @@ import {
   revokeSingleDeviceCredential,
 } from '../../../../src/lib/commander/deviceCredential';
 import { isInternalPairingRow } from '../../../../src/lib/commander/tvPairing';
-import { denyUnlessRole, DISPLAY_ROLES } from '../../../../src/lib/commander/roleGuard';
+import { denyUnlessRole, DISPLAY_ROLES, MANAGER_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { cleanDeviceType, cleanDisplayMode, cleanRotationScreens, cleanDeviceName } from '../../../../src/lib/commander/displayRegistration';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
@@ -30,6 +32,7 @@ import { TV_ROTATIONS, TV_TEXT_SCALE_PCTS, normalizeOverscanPct, normalizeTvText
 import { sanitizeDisplaySlides } from '../../../../src/lib/commander/tvSlides';
 import { sanitizeWallZoneName, normalizeStaggerIndex } from '../../../../src/lib/commander/tvWallZones';
 import { normalizeTvZone } from '../../../../src/lib/commander/tvZones';
+import { TV_AMBIENT_MODES } from '../../../../src/lib/commander/tvAmbientTheme';
 import { logAction } from '../../../../src/lib/commander/audit';
 import { cleanTvClockView } from '../../../../src/lib/commander/clockTvView';
 import {
@@ -175,16 +178,9 @@ async function handleGet(req, res, deviceId, staff) {
         }
         const changed = Object.entries(telemetryPatch).some(([k, v]) => curCfg[k] !== v);
         if (changed) {
-          const mergedCfg = { ...curCfg, ...telemetryPatch };
-          const { error: telErr } = await getSupabase()
-            .from('commander_table_displays')
-            .update({ config: mergedCfg, last_heartbeat: new Date().toISOString(), is_online: true })
-            .eq('device_id', display.device_id)
-            .eq('venue_id', display.venue_id);
-          if (telErr) {
-            console.warn('[displays/config] TV PA telemetry update warning:', telErr.message || telErr);
-          } else {
-            display.config = mergedCfg;
+          // Reading PA settings cannot mark a TV online or overwrite a newer room edit.
+          if (await updateTvObservations(getSupabase(), display, telemetryPatch)) {
+            display.config = { ...curCfg, ...telemetryPatch };
           }
         }
       }
@@ -304,7 +300,7 @@ async function handlePatch(req, res, deviceId, staff) {
     // venue - a valid session at any venue could previously edit any display.
     const { data: existing, error: loadError } = await getSupabase()
       .from('commander_table_displays')
-      .select('id, venue_id, device_id, device_name, device_type, config, display_mode, rotation_screens, rotation_interval, clock_tournament_id, updated_at')
+      .select('id, venue_id, device_id, device_name, device_type, config, display_mode, rotation_screens, rotation_interval, clock_tournament_id, assignment_locked, assignment_version, updated_at')
       .eq('device_id', deviceId)
       .maybeSingle();
 
@@ -325,7 +321,9 @@ async function handlePatch(req, res, deviceId, staff) {
     if (denyCrossVenue(res, staff, existing, 'Display')) return;
 
     const expectedUpdatedAt = readExpectedUpdatedAt(body, req.headers);
-    if (expectedUpdatedAt && !timestampsMatch(existing.updated_at, expectedUpdatedAt)) {
+    const expectedVersion = body.expected_assignment_version;
+    if ((expectedVersion !== undefined && expectedVersion !== existing.assignment_version)
+      || (expectedUpdatedAt && !timestampsMatch(existing.updated_at, expectedUpdatedAt))) {
       return sendConcurrentModification(res, existing.updated_at || null);
     }
 
@@ -361,6 +359,11 @@ async function handlePatch(req, res, deviceId, staff) {
     // display_mode, so only the known device types, modes and screens are
     // stored (the same lists POST /api/displays applies).
     const bad = (message) => res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message } });
+    if (body.assignment_locked !== undefined) {
+      if (denyUnlessRole(res, staff, MANAGER_ROLES, 'Locking TV Assignments')) return;
+      if (typeof body.assignment_locked !== 'boolean') return bad('Invalid Assignment Lock');
+      updates.assignment_locked = body.assignment_locked;
+    }
     if (body.clock_tournament_id !== undefined) {
       const eventId = body.clock_tournament_id;
       if (eventId !== null) {
@@ -408,6 +411,22 @@ async function handlePatch(req, res, deviceId, staff) {
       ? (updates.config || {})
       : (existing.config && typeof existing.config === 'object' && !Array.isArray(existing.config) ? existing.config : {});
     let nextConfig = null;
+    if (body.floor_table_id !== undefined) {
+      nextConfig = { ...baseConfig };
+      if (body.floor_table_id === null) delete nextConfig.floor_table_id;
+      else {
+        if (typeof body.floor_table_id !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(body.floor_table_id)) return bad('Invalid Table');
+        const { data: table, error } = await getSupabase().from('commander_tables')
+          .select('id').eq('id', body.floor_table_id).eq('venue_id', existing.venue_id).maybeSingle();
+        if (error) throw error;
+        if (!table) return bad('Table Unavailable In This Venue');
+        nextConfig.floor_table_id = table.id;
+      }
+    }
+    if (body.ambient_mode !== undefined) {
+      if (!TV_AMBIENT_MODES.includes(body.ambient_mode)) return bad('Invalid Ambient Mode');
+      nextConfig = { ...(nextConfig || baseConfig), ambient_mode: body.ambient_mode };
+    }
     if (body.tv_schedule !== undefined) {
       const cleaned = cleanTvSchedule(body.tv_schedule);
       if (cleaned.error) return bad(cleaned.error);
@@ -818,7 +837,7 @@ async function handlePatch(req, res, deviceId, staff) {
       nextConfig = { ...(nextConfig || baseConfig), schedule_hold_at: new Date().toISOString() };
     }
     if (nextConfig) {
-      if (JSON.stringify(nextConfig).length > 8000) return bad('Invalid Display Config');
+      if (!fitsTvConfig(nextConfig)) return bad('Invalid Display Config');
       updates.config = nextConfig;
     }
 
@@ -829,6 +848,12 @@ async function handlePatch(req, res, deviceId, staff) {
       });
     }
 
+    const assignmentChanged = ['display_mode', 'clock_tournament_id', 'rotation_interval', 'rotation_screens']
+      .some(key => key in updates && JSON.stringify(updates[key]) !== JSON.stringify(existing[key]))
+      || (updates.config && JSON.stringify(updates.config.tv_schedule) !== JSON.stringify(existing.config?.tv_schedule));
+    const locked = () => res.status(409).json({ success: false, error: {
+      code: 'TV_LOCKED', message: 'A Manager Must Unlock This TV Before Changing Its Screen' } });
+    if (assignmentChanged && existing.assignment_locked) return locked();
     updates.updated_at = nextUpdatedAt(existing.updated_at);
 
     let updateQuery = getSupabase()
@@ -836,6 +861,7 @@ async function handlePatch(req, res, deviceId, staff) {
       .update(updates)
       .eq('device_id', deviceId)
       .eq('venue_id', existing.venue_id);
+    if (expectedVersion !== undefined) updateQuery = updateQuery.eq('assignment_version', expectedVersion);
     if (expectedUpdatedAt) {
       updateQuery = updateQuery.eq('updated_at', existing.updated_at);
     }
@@ -844,6 +870,7 @@ async function handlePatch(req, res, deviceId, staff) {
       .maybeSingle();
 
     if (error) {
+      if (error.code === 'PT409') return locked();
       console.warn('Update config DB error:', error.message || error);
       return res.status(500).json({
         success: false,
@@ -852,7 +879,7 @@ async function handlePatch(req, res, deviceId, staff) {
     }
 
     if (!display) {
-      if (expectedUpdatedAt) {
+      if (expectedUpdatedAt || expectedVersion !== undefined) {
         const { data: freshRow, error: freshErr } = await getSupabase()
           .from('commander_table_displays')
           .select('updated_at')
@@ -1007,6 +1034,17 @@ async function handlePatch(req, res, deviceId, staff) {
           }
         );
       } catch { /* non-fatal audit warning */ }
+    }
+    if (assignmentChanged || (updates.assignment_locked !== undefined && updates.assignment_locked !== existing.assignment_locked)) {
+      const action = updates.assignment_locked === undefined ? 'tv_assignment_changed'
+        : updates.assignment_locked ? 'tv_assignment_locked' : 'tv_assignment_unlocked';
+      try {
+        await logAction({ action, category: 'settings' }, {
+          venueId: existing.venue_id, staffId: staff?.id || null, targetType: 'commander_device',
+          targetId: display.device_id, targetName: display.device_name || display.device_id, req,
+          metadata: { previous_mode: existing.display_mode, display_mode: display.display_mode, tournament_id: display.clock_tournament_id },
+        });
+      } catch (err) { console.warn('[displays/config] assignment audit failed', err?.message); }
     }
     if (updates.device_name !== undefined && updates.device_name !== existing.device_name) {
       try {

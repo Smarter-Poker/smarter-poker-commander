@@ -77,7 +77,7 @@ function CustomImageField({ value, slides, venueId, onPick, onSlides, label = 'I
         // Saved switched off so it is a clock image only and never joins the TV slide rotation.
         const next = [...asArray(apiData(currentJson).slides), { id, title, category: 'flyer', image_url: check.value, active: false }];
         const saved = await commanderFetch('/api/commander/displays/slides', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ venue_id: venueId, slides: next }) });
+          body: JSON.stringify({ venue_id: venueId, revision: apiData(currentJson).revision, slides: next }) });
         const json = await saved.json().catch(() => null);
         if (!saved.ok || !json?.success) throw new Error(typeof json?.error === 'string' ? json.error : json?.error?.message || 'Could Not Save The Image');
         onSlides(asArray(apiData(json).slides));

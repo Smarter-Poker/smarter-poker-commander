@@ -1,3 +1,4 @@
+import { fitsTvConfig } from '../../../src/lib/commander/tvConfigBudget';
 /**
  * Multi-TV Wall Zones & Staggered Playlists API
  * GET  /api/commander/displays/zones?venue_id=...
@@ -9,8 +10,9 @@
  * Auth: STAFF (`guardStaff` + `DISPLAY_ROLES` + `denyCrossVenue`)
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
+import { logAction } from '../../../src/lib/commander/audit';
 import { guardStaff } from '../../../src/lib/commander/auth';
-import { denyUnlessRole, DISPLAY_ROLES } from '../../../src/lib/commander/roleGuard';
+import { denyUnlessRole, DISPLAY_ROLES, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -66,7 +68,7 @@ export default async function handler(req, res) {
     if (req.method === 'GET') {
       const { data: rows, error: listErr } = await supabase
         .from('commander_table_displays')
-        .select('id, device_id, device_name, device_type, display_mode, rotation_screens, rotation_interval, is_online, config')
+        .select('id, device_id, device_name, device_type, assignment_locked, display_mode, rotation_screens, rotation_interval, is_online, config')
         .eq('venue_id', venueId)
         .limit(200);
       if (listErr) {
@@ -90,6 +92,29 @@ export default async function handler(req, res) {
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const action = String(body.action || '').trim().toLowerCase();
+
+    if (action === 'swap_screens') {
+      if (denyUnlessRole(res, staff, MANAGER_ROLES, 'Swapping TV Screens')) return;
+      const { first, second, first_version, second_version } = body;
+      if (![first, second].every(id => typeof id === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))
+        || first.toLowerCase() === second.toLowerCase()
+        || ![first_version, second_version].every(n => Number.isInteger(n) && n >= 0 && n <= 2147483647)) {
+        return res.status(400).json({ success: false, error: 'Select Two Different TVs And Refresh Their Settings' });
+      }
+      const { data, error } = await supabase.rpc('commander_swap_tv_screens', {
+        p_venue_id: venueId, p_first: first, p_second: second,
+        p_first_version: first_version, p_second_version: second_version,
+      });
+      if (error) throw error;
+      if (data !== true) return res.status(409).json({ success: false, error: 'TVs Changed, Locked Or Scheduled. Refresh Before Swapping.' });
+      try {
+        await logAction({ action: 'tv_screens_swapped', category: 'settings' }, {
+          venueId, staffId: staff.id, targetType: 'commander_device', targetId: first,
+          targetName: 'Two TVs', metadata: { first, second, first_version, second_version }, req,
+        });
+      } catch (err) { console.warn('[displays/zones] swap audit failed', err?.message); }
+      return res.status(200).json({ success: true, data: { updated_count: 2 } });
+    }
 
     if (action === 'assign_zone') {
       const deviceId = typeof body.device_id === 'string' ? body.device_id.trim().slice(0, 128) : '';
@@ -126,7 +151,7 @@ export default async function handler(req, res) {
         delete baseCfg.stagger_pre_rotated;
       }
 
-      if (JSON.stringify(baseCfg).length > 4000) {
+      if (!fitsTvConfig(baseCfg)) {
         return res.status(400).json({ success: false, error: 'Display Config Size Limit Exceeded' });
       }
 
@@ -161,7 +186,7 @@ export default async function handler(req, res) {
 
       const { data: rows, error: loadErr } = await supabase
         .from('commander_table_displays')
-        .select('id, venue_id, device_id, device_name, device_type, display_mode, rotation_screens, rotation_interval, config')
+        .select('id, venue_id, device_id, device_name, device_type, assignment_locked, display_mode, rotation_screens, rotation_interval, config')
         .eq('venue_id', venueId)
         .limit(200);
 
@@ -179,6 +204,9 @@ export default async function handler(req, res) {
       }
 
       const rowById = new Map((rows || []).map((r) => [r.device_id, r]));
+      if (assignments.some(item => rowById.get(item.device_id)?.assignment_locked)) {
+        return res.status(409).json({ success: false, error: 'Unlock TVs In This Zone First' });
+      }
       const results = [];
       for (const item of assignments) {
         const cur = rowById.get(item.device_id);
@@ -192,7 +220,7 @@ export default async function handler(req, res) {
           stagger_pre_rotated: true,
           zone_preset: preset.id,
         };
-        if (JSON.stringify(nextCfg).length > 4000) {
+        if (!fitsTvConfig(nextCfg)) {
           return res.status(400).json({ success: false, error: 'Display Config Size Limit Exceeded' });
         }
         const staggeredScreens = staggerPlaylistScreens(preset.rotation_screens, item.stagger_index);
@@ -236,7 +264,7 @@ export default async function handler(req, res) {
       const wallZone = sanitizeWallZoneName(body.wall_zone || 'Main Wall');
       const { data: rows, error: loadErr } = await supabase
         .from('commander_table_displays')
-        .select('id, venue_id, device_id, device_name, device_type, display_mode, rotation_screens, config')
+        .select('id, venue_id, device_id, device_name, device_type, assignment_locked, display_mode, rotation_screens, config')
         .eq('venue_id', venueId)
         .limit(200);
 
@@ -257,6 +285,9 @@ export default async function handler(req, res) {
       }
 
       const rowById = new Map(rotationRows.map((r) => [r.device_id, r]));
+      if (assignments.some(item => rowById.get(item.device_id)?.assignment_locked)) {
+        return res.status(409).json({ success: false, error: 'Unlock TVs In This Zone First' });
+      }
       const results = [];
       for (const item of assignments) {
         const cur = rowById.get(item.device_id);
@@ -264,7 +295,7 @@ export default async function handler(req, res) {
           ? { ...cur.config }
           : {};
         const nextCfg = { ...baseCfg, stagger_index: item.stagger_index, stagger_pre_rotated: true };
-        if (JSON.stringify(nextCfg).length > 4000) {
+        if (!fitsTvConfig(nextCfg)) {
           return res.status(400).json({ success: false, error: 'Display Config Size Limit Exceeded' });
         }
         const screens = Array.isArray(cur?.rotation_screens) && cur.rotation_screens.length > 1

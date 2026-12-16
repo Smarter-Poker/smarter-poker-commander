@@ -12,6 +12,10 @@ import { commanderFetchJSON } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
 
 const ACTION_LABELS = {
+  tv_assignment_locked: 'Locked Screen',
+  tv_assignment_unlocked: 'Unlocked Screen',
+  tv_assignment_changed: 'Changed Screen',
+  tv_screens_swapped: 'Swapped Screens',
   tv_deleted: 'Removed TV',
   tv_bulk_deleted: 'Bulk Removed TVs',
   tv_unpaired_keep_settings: 'Unpaired Stick',

@@ -92,7 +92,7 @@ async function handleGet(req, res, staff) {
       .from('commander_table_displays')
       .select(`
         *,
-        assigned_event:commander_tournaments!commander_table_displays_clock_tournament_id_fkey(name),
+        assigned_event:commander_tournaments!commander_table_displays_clock_tournament_id_fkey(name,status),
         reported_event:commander_tournaments!commander_table_displays_reported_tournament_id_fkey(name),
         commander_tables (
           id,

@@ -349,6 +349,59 @@ describe('5. Custom Venue Flyer & Sponsor Ad Slides', () => {
     expect(active.map((s) => s.id)).toEqual(['s1']);
   });
 
+  it('retains approved video and transitions, refusing broken windows and ambiguous slide IDs', () => {
+    const ad = { id: 'video-1', title: 'Club Tour', transition: 'fade', video_url: 'https://smarter.poker/media/club.mp4' };
+    expect(sanitizeDisplaySlides([ad]).slides[0]).toMatchObject(ad);
+    for (const change of [{ start_date: '2026-02-30' }, { id: 'constructor' }, { id: 'a'.repeat(65) }, { video_url: 'https://fake.smarter.poker/a.mp4' },
+      { video_url: 'javascript:alert(1)' }, { transition: 'unknown' }, { schedule_mode: 'bad' }]) {
+      expect(sanitizeDisplaySlides([{ ...ad, ...change }]).ok).toBe(false);
+    }
+    expect(sanitizeDisplaySlides([ad, ad]).ok).toBe(false);
+  });
+
+  it('preserves impression counters across edits and rejects stale slide replacements', async () => {
+    resetCmdg({ commander_staff: [OWNER], commander_venue_settings: [{
+      id: 'vs-1', venue_id: 12, updated_at: new Date().toISOString(),
+      desk_customization: { display_slides: [{ id: 'a', title: 'First', impressions: 8 }] },
+    }] });
+    const headers = await staffHeader(OWNER);
+    const get = await call(slidesHandler, { method: 'GET', query: { venue_id: '12' }, headers });
+    const revision = get.body.data.revision;
+    expect(revision).toMatch(/^[a-f0-9]{64}$/);
+    const put = () => call(slidesHandler, { method: 'PUT', headers, body: {
+      venue_id: 12, revision, slides: [{ id: 'a', title: 'Edited', impressions: 0 }],
+    } });
+    const saved = await put();
+    expect(saved.statusCode).toBe(200);
+    expect(saved.body.data.slides[0].impressions).toBe(8);
+    expect((await put()).statusCode).toBe(409);
+    const blind = await call(slidesHandler, { method: 'PUT', headers, body: { venue_id: 12, slides: [] } });
+    expect(blind.statusCode).toBe(409);
+  });
+
+  it('round-trips a full-budget video through the venue library and TV takeover feed', async () => {
+    resetCmdg({
+      commander_staff: [OWNER],
+      commander_venue_settings: [{ id: 'vs-1', venue_id: 12, desk_customization: {} }],
+    });
+    const headers = await staffHeader(OWNER);
+    const bytes = Buffer.alloc(300 * 1024);
+    bytes.write('ftypisom', 4);
+    const clip = { id: 'clip', title: 'Club', video_url: 'data:video/mp4;base64,' + bytes.toString('base64'), transition: 'fade' };
+    const put = await call(slidesHandler, { method: 'PUT', headers, body: { venue_id: 12, slides: [clip] } });
+    expect(put.statusCode).toBe(200);
+    const read = { method: 'GET', query: { venue_id: '12' }, headers };
+    const library = await call(slidesHandler, read);
+    expect(library.body.data.slides[0]).toMatchObject(clip);
+    const feed = await call(takeoverHandler, read);
+    expect(feed.body.data.display_slides[0]).toMatchObject(clip);
+    const cleared = await call(slidesHandler, { method: 'PUT', headers, body: {
+      venue_id: 12, revision: library.body.data.revision, slides: [],
+    } });
+    expect(cleared.statusCode).toBe(200);
+    expect((await call(takeoverHandler, read)).body.data.display_slides).toEqual([]);
+  });
+
   it('PUT and GET /api/displays/slides persists validated slides in venue desk settings', async () => {
     resetCmdg({
       commander_staff: [OWNER],

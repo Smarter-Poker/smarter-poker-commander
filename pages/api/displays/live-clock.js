@@ -5,7 +5,7 @@ import { venueDisplayBrand, venueLogoUrl } from '../../../src/lib/commander/venu
  * GET /api/commander/displays/live-clock?venue_id=<id>
  *
  * Returns the venue's currently active tournament (priority: final_table >
- * running > break > registering) plus upcoming scheduled events so a wall TV
+ * running > paused > registration) plus upcoming scheduled events so a wall TV
  * set to "Live Tournament Clock (Auto-Follow)" automatically displays whatever
  * tournament is live without staff ever changing a TV URL.
  */
@@ -49,7 +49,7 @@ export function pickActiveLiveTournament(rows = []) {
     if (pa !== pb) return pa - pb;
     const ta = Date.parse(a?.scheduled_start || '') || 0;
     const tb = Date.parse(b?.scheduled_start || '') || 0;
-    return ta - tb;
+    return ta - tb || String(a.id).localeCompare(String(b.id));
   })[0];
 }
 
@@ -91,14 +91,16 @@ export default async function handler(req, res) {
       });
     }
 
-    const [{ data: tournaments, error: tErr }, { data: venue, error: venueErr }, { data: roomSettings, error: settingsErr }] = await Promise.all([
-      getSupabase()
-        .from('commander_tournaments')
-        .select('id, venue_id, name, status, tournament_type, buyin_amount, buyin_fee, starting_chips, guaranteed_pool, scheduled_start, current_level')
-        .eq('venue_id', venueId)
-        .in('status', ['running', 'final_table', 'paused', 'registration', 'scheduled'])
-        .order('scheduled_start', { ascending: true })
-        .limit(20),
+    // Never apply a mixed schedule limit before choosing the active clock.
+    // Old scheduled rows could otherwise hide every running event in the room.
+    const roomEvents = () => getSupabase()
+      .from('commander_tournaments')
+      .select('id, venue_id, name, status, tournament_type, buyin_amount, buyin_fee, starting_chips, guaranteed_pool, scheduled_start, current_level')
+      .eq('venue_id', venueId);
+    const [{ data: tournaments, error: tErr }, { data: schedule, error: scheduleErr }, { data: venue, error: venueErr }, { data: roomSettings, error: settingsErr }] = await Promise.all([
+      roomEvents().in('status', LIVE_CLOCK_ACTIVE_STATUSES).order('scheduled_start', { ascending: true }),
+      roomEvents().eq('status', 'scheduled').gte('scheduled_start', new Date().toISOString())
+        .order('scheduled_start', { ascending: true }).limit(6),
       getSupabase()
         .from('poker_venues')
         .select('id, name, logo_url')
@@ -108,14 +110,14 @@ export default async function handler(req, res) {
     ]);
 
     if (tErr) throw tErr;
+    if (scheduleErr) throw scheduleErr;
     if (venueErr) console.warn('[displays/live-clock] Venue lookup warning:', venueErr.message || venueErr);
     if (settingsErr) console.warn('[displays/live-clock] Venue branding fallback read warning:', settingsErr.message || settingsErr);
 
     const list = Array.isArray(tournaments) ? tournaments : [];
     const activeTournament = pickActiveLiveTournament(list);
-    const upcomingTournaments = list
-      .filter((t) => t.id !== activeTournament?.id)
-      .slice(0, 6);
+    const activeIds = new Set(list.map(event => event.id));
+    const upcomingTournaments = (schedule || []).filter(event => !activeIds.has(event.id));
 
     // Only cache publicly when the response is 200 OK AND venue_id came strictly
     // from the URL query parameter (never from x-staff-session / x-device-credential).

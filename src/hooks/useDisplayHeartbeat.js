@@ -9,6 +9,7 @@
  * changes, and subscribes to venue Realtime signals so config and force-reload
  * commands take effect in <1s without waiting for the next 45s poll.
  */
+import { readReceiver, impressionBatch, acknowledgeImpressions } from '../lib/commander/tvReceiver';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import { commanderFetch } from '../lib/commander/commanderFetch';
@@ -433,7 +434,7 @@ export default function useDisplayHeartbeat({
     } catch { /* ignore */ }
   }, [lowBandwidthMode]);
 
-  // 45s heartbeat + remote /config polling (135s in Low-Bandwidth / Cellular Failover mode)
+  // 45s heartbeat + remote /config polling (90s in Low Bandwidth mode, below the 120s offline threshold)
   useEffect(() => {
     if (disabled || isPreview || !deviceId) return undefined;
 
@@ -499,7 +500,7 @@ export default function useDisplayHeartbeat({
       };
 
       // 1. Send heartbeat with live fleet telemetry (rendered_screen, build_sha, viewport, orientation, Fire TV state)
-      if (effectiveVenueId && screenReady) {
+      if (effectiveVenueId) {
         try {
           const buildSha = await resolveAppVersion(controller.signal);
           const viewport = typeof window !== 'undefined' && window.innerWidth > 0 && window.innerHeight > 0
@@ -533,11 +534,8 @@ export default function useDisplayHeartbeat({
               nativeInfo = window.__commanderNativeInfo;
             }
           }
-          const pendingImpressions = typeof window !== 'undefined'
-            && window.__commanderSlideImpressions
-            && typeof window.__commanderSlideImpressions === 'object'
-            && Object.keys(window.__commanderSlideImpressions).length > 0
-            ? { ...window.__commanderSlideImpressions }
+          const batch = window.__commanderSlideDeviceId === String(deviceId)
+            ? impressionBatch(deviceId, window.__commanderSlideImpressions)
             : null;
           const dataAgeSec = feedHealth && Number.isFinite(Number(feedHealth.last_good_at)) && Number(feedHealth.last_good_at) > 0
             ? Math.max(0, Math.round((Date.now() - Number(feedHealth.last_good_at)) / 1000))
@@ -549,10 +547,15 @@ export default function useDisplayHeartbeat({
             body: JSON.stringify({
               device_id: deviceId,
               venue_id: effectiveVenueId,
-              screen: currentScreen || undefined,
-              rendered_screen: renderedScreen,
-              tournament_id: tournamentId,
+              // Connectivity is not proof the loaded screen or tournament is visible.
+              screen_ready: Boolean(screenReady),
+              ...(screenReady ? {
+                screen: currentScreen || undefined,
+                rendered_screen: renderedScreen,
+                tournament_id: tournamentId,
+              } : {}),
               ...(buildSha ? { app_version: buildSha, build_sha: buildSha } : {}),
+              receiver: readReceiver(nativeInfo),
               ...(viewport ? { viewport } : {}),
               orientation,
               ...(tvTele && typeof tvTele.is_fullscreen === 'boolean' ? { is_fullscreen: tvTele.is_fullscreen } : {}),
@@ -581,27 +584,22 @@ export default function useDisplayHeartbeat({
               ...(feedHealth && feedHealth.last_error_code ? { last_error_code: feedHealth.last_error_code } : {}),
               ...(feedHealth && feedHealth.last_error_at ? { last_error_at: feedHealth.last_error_at } : {}),
               ...(nativeInfo && nativeInfo.lan_ip ? { lan_ip: nativeInfo.lan_ip } : {}),
-              ...(nativeInfo && Number.isFinite(Number(nativeInfo.wifi_rssi)) ? { wifi_rssi: Number(nativeInfo.wifi_rssi) } : {}),
+              ...(nativeInfo && nativeInfo.wifi_rssi != null && Number.isFinite(Number(nativeInfo.wifi_rssi)) ? { wifi_rssi: Number(nativeInfo.wifi_rssi) } : {}),
               ...(nativeInfo && nativeInfo.app_version ? { native_app_version: nativeInfo.app_version } : {}),
               ...(nativeInfo && typeof nativeInfo.hdmi_connected === 'boolean' ? { hdmi_connected: nativeInfo.hdmi_connected } : {}),
               ...(nativeInfo && Number.isFinite(Number(nativeInfo.render_crashes)) ? { render_crashes: Number(nativeInfo.render_crashes) } : {}),
               clock_drift_ms: getServerClockOffsetMs(),
-              ...(pendingImpressions ? { slide_impressions: pendingImpressions } : {}),
+              ...(batch ? { slide_impressions: batch.delta, impression_batch: batch.id } : {}),
             }),
             signal: controller.signal,
           });
           if (await clearIfCredentialRevoked(hbRes)) return;
           if (hbRes?.ok && !cancelled) {
-            if (pendingImpressions && typeof window !== 'undefined' && window.__commanderSlideImpressions) {
-              for (const [sid, sentVal] of Object.entries(pendingImpressions)) {
-                const cur = Number(window.__commanderSlideImpressions[sid]) || 0;
-                const rem = cur - (Number(sentVal) || 0);
-                if (rem <= 0) delete window.__commanderSlideImpressions[sid];
-                else window.__commanderSlideImpressions[sid] = rem;
-              }
-            }
             const hbEndMs = Date.now();
             const hbJson = await hbRes.json().catch(() => null);
+            if (hbJson?.impressions_saved === true && window.__commanderSlideDeviceId === String(deviceId)) {
+              acknowledgeImpressions(batch, window.__commanderSlideImpressions);
+            }
             acceptTvCredentialRenewal(deviceId, resolvedVenue, credHeaders[DEVICE_CREDENTIAL_HEADER], hbJson?.credential_renewal);
             credHeaders = tvCredentialHeaders(deviceId, resolvedVenue);
             if (hbJson && Number.isFinite(Number(hbJson.server_now_ms))) {
@@ -742,7 +740,7 @@ export default function useDisplayHeartbeat({
 
     syncNowRef.current = syncDevice;
     syncDevice();
-    const intervalMs = lowBandwidthMode ? HEARTBEAT_INTERVAL_MS * 3 : HEARTBEAT_INTERVAL_MS;
+    const intervalMs = lowBandwidthMode ? HEARTBEAT_INTERVAL_MS * 2 : HEARTBEAT_INTERVAL_MS;
     const timer = setInterval(syncDevice, intervalMs);
 
     return () => {

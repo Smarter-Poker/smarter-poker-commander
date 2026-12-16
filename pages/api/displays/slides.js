@@ -11,7 +11,8 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { setDeskKey } from '../../../src/lib/commander/deskCustomizationWrite';
+import { createHash } from 'node:crypto';
+import { DESK_VERSION_COLUMNS, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
 import {
   sanitizeDisplaySlides,
   filterActiveSlides,
@@ -21,6 +22,22 @@ import {
 } from '../../../src/lib/commander/tvSlides';
 import { isInternalPairingRow } from '../../../src/lib/commander/tvPairing';
 import { deviceZoneOf } from '../../../src/lib/commander/tvZones';
+
+function library(desk) {
+  return Array.isArray(desk?.display_slides) ? desk.display_slides
+    : (Array.isArray(desk?.tc_config?.sponsor_slides) ? desk.tc_config.sponsor_slides : []);
+}
+
+// Proof-of-play updates are independent of staff edits. Ignore counters and
+// canonicalize object key order since jsonb returns a different order than PUT.
+function revisionOf(slides) {
+  const content = JSON.stringify(slides, (key, value) => {
+    if (key === 'impressions' || key === 'last_impression_at') return undefined;
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.keys(value).sort().map(field => [field, value[field]]));
+  });
+  return createHash('sha256').update(content).digest('hex');
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -75,9 +92,7 @@ export default async function handler(req, res) {
       const desk = settingsRow?.desk_customization && typeof settingsRow.desk_customization === 'object'
         ? settingsRow.desk_customization
         : {};
-      const rawSlides = Array.isArray(desk.display_slides)
-        ? desk.display_slides
-        : (Array.isArray(desk.tc_config?.sponsor_slides) ? desk.tc_config.sponsor_slides : []);
+      const rawSlides = library(desk);
 
       // Aggregate verified Proof-of-Play impressions (totals + rolling 60d daily + by zone) across all venue TVs.
       const impressionsBySlide = {};
@@ -131,6 +146,7 @@ export default async function handler(req, res) {
         success: true,
         data: {
           slides: rawSlides,
+          revision: revisionOf(rawSlides),
           active_slides: filterActiveSlides(rawSlides),
           impressions_by_slide: impressionsBySlide,
           impressions_by_zone: impressionsByZone,
@@ -149,23 +165,30 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: cleaned.error });
     }
 
-    const { error: saveErr } = await setDeskKey(supabase, {
-      venueId,
-      path: ['display_slides'],
-      value: cleaned.slides,
-      updatedBy: staff.id || null,
-    });
-    if (saveErr) {
-      console.warn('[displays/slides] PUT error:', saveErr.message || saveErr);
-      return res.status(500).json({ success: false, error: 'Failed To Save Display Slides' });
-    }
+    const { data: readRow, error: readError } = await supabase.from('commander_venue_settings')
+      .select(DESK_VERSION_COLUMNS).eq('venue_id', venueId).maybeSingle();
+    if (readError) throw readError;
+    const previous = library(readRow?.desk_customization);
+    const stale = () => res.status(409).json({ success: false, error: 'Slide Library Changed. Reload Before Editing.' });
+    // Older clients may still create the first slide. Never let a blind write
+    // replace an existing library, including one explicitly cleared by staff.
+    const initialized = previous.length || Array.isArray(readRow?.desk_customization?.display_slides);
+    if ((initialized || body.revision !== undefined) && body.revision !== revisionOf(previous)) return stale();
 
+    const slides = cleaned.slides.map(({ impressions: ignored, ...slide }) => {
+      const live = previous.find(item => item?.id === slide.id);
+      if (live?.impressions !== undefined) slide.impressions = live.impressions;
+      if (live?.last_impression_at) slide.last_impression_at = live.last_impression_at;
+      return slide;
+    });
+    const saved = await patchDeskKeyIfUnchanged(supabase, {
+      venueId, readRow, path: ['display_slides'], value: slides, updatedBy: staff.id || null,
+    });
+    if (saved.conflict) return stale();
+    if (saved.error) throw saved.error;
     return res.status(200).json({
       success: true,
-      data: {
-        slides: cleaned.slides,
-        active_slides: filterActiveSlides(cleaned.slides),
-      },
+      data: { slides, revision: revisionOf(slides), active_slides: filterActiveSlides(slides) },
     });
   } catch (err) {
     try {

@@ -544,7 +544,7 @@ function CombinedPanels() {
                 case 'tables':
                   return <TablesPanel key="tables" tables={tables} tr={tr} />;
                 case 'promotions':
-                  return <PromotionsPanel key="promotions" promotions={promotions} customSlides={customSlides} rewardsLadder={rewardsLadder} venueId={venueId} isPreview={isPreview} tr={tr} />;
+                  return <PromotionsPanel key="promotions" promotions={promotions} customSlides={customSlides} rewardsLadder={rewardsLadder} deviceId={deviceId} venueId={venueId} isPreview={isPreview} tr={tr} />;
                 case 'high_hand':
                   return <HighHandPanel key="high_hand" highHand={highHand} recent={recentHighHands} tr={tr} />;
                 default:
@@ -817,7 +817,7 @@ function TablesPanel({ tables, tr = (s) => s }) {
   );
 }
 
-function PromotionsPanel({ promotions, customSlides = [], rewardsLadder = null, venueId = null, isPreview = false, tr = (s) => s }) {
+function PromotionsPanel({ promotions, customSlides = [], rewardsLadder = null, deviceId = null, venueId = null, isPreview = false, tr = (s) => s }) {
   const deck = useMemo(() => {
     const items = asArray(promotions).map((promo, i) => ({
       kind: 'promo',
@@ -863,7 +863,7 @@ function PromotionsPanel({ promotions, customSlides = [], rewardsLadder = null, 
   if (activeItem?.kind === 'custom_slide') {
     return (
       <div className="cmd-tv-panel p-4 flex flex-col items-center justify-center overflow-hidden text-center">
-        <TvSlideRotation slide={activeItem.slide} compact venueId={venueId} isPreview={isPreview} />
+        <TvSlideRotation key={activeItem.id} slide={activeItem.slide} compact deviceId={deviceId} venueId={venueId} isPreview={isPreview} />
       </div>
     );
   }
