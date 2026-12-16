@@ -17,7 +17,7 @@ const state = { started: [], venue: { id: 3109, name: 'Grand Victoria Casino' },
 
 function query(table) {
   const q = {
-    select: () => q, eq: () => q, in: () => q, gte: () => q, order: () => q, limit: () => q,
+    select: () => q, eq: () => q, in: () => q, or: () => q, is: () => q, gte: () => q, order: () => q, limit: () => q,
     maybeSingle: () => q,
     then(resolve, reject) {
       state.started.push({ table, at: Date.now() });

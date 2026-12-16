@@ -183,4 +183,36 @@ describe('Club Commander <-> Poker Near Me Claim & Sync Bridge Laws', () => {
     expect(distCardSrc).toContain('Add Another Room');
     expect(registerSrc).toContain('Preview Poker Near Me Listing');
   });
+
+  it('Phase 32: exposes PNM directory editing, completeness score, home-game format PATCH, broadcast filters, and auto-verified high-hand social publish', () => {
+    const settingsApiSrc = read('pages/api/settings.js');
+    const settingsPageSrc = read('pages/commander/settings.js');
+    const pnmDirFieldsSrc = read('src/components/commander/settings/PnmDirectoryFieldsSection.jsx');
+    const venueIdApiSrc = read('pages/api/venues/[id].js');
+    const distHealthSrc = read('pages/api/distribution/health.js');
+    const distCardSrc = read('src/components/commander/DistributionHealthCard.jsx');
+    const homeEventIdSrc = read('pages/api/home-games/events/[id].js');
+    const tournamentsSrc = read('pages/api/tournaments/index.js');
+    const multiFlightSrc = read('pages/api/tournaments/multi-flight.js');
+    const highHandsSrc = read('pages/api/high-hands/index.js');
+
+    expect(settingsApiSrc).toContain('buildExtendedVenueProfilePatch');
+    expect(settingsApiSrc).toContain('about, tagline, games_offered, stakes_cash, poker_tables');
+    expect(settingsPageSrc).toContain('PnmDirectoryFieldsSection');
+    expect(pnmDirFieldsSrc).toContain('venue-hours-weekday');
+    expect(pnmDirFieldsSrc).toContain('venue-hours-weekend');
+    expect(pnmDirFieldsSrc).toContain('venue-tagline');
+    expect(pnmDirFieldsSrc).toContain('venue-about');
+    expect(venueIdApiSrc).toContain('validateVenueProfileHours');
+    expect(venueIdApiSrc).toContain("broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true");
+    expect(venueIdApiSrc).toContain("settings->>test_batch");
+    expect(distHealthSrc).toContain('directory_completeness');
+    expect(distCardSrc).toContain('pnm-directory-completeness');
+    expect(homeEventIdSrc).toContain("'format'");
+    expect(homeEventIdSrc).toContain("'starting_stack'");
+    expect(homeEventIdSrc).toContain("'structure'");
+    expect(tournamentsSrc).toContain('has_tournaments: true');
+    expect(multiFlightSrc).toContain('has_tournaments: true');
+    expect(highHandsSrc).toContain('publishVenueSocialEvent');
+  });
 });

@@ -37,6 +37,10 @@ const LoadError = dynamic(
   () => import('../../src/components/commander/shared/LoadError'),
   { ssr: false }
 );
+const PnmDirectoryFieldsSection = dynamic(
+  () => import('../../src/components/commander/settings/PnmDirectoryFieldsSection'),
+  { ssr: false }
+);
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import { broadcastChange, useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
@@ -387,6 +391,13 @@ const DEFAULT_PROFILE = {
   website: '',
   timezone: 'America/Chicago',
   hours: '',
+  hours_weekday: '',
+  hours_weekend: '',
+  tagline: '',
+  about: '',
+  poker_tables: '',
+  games_offered: '',
+  stakes_cash: '',
 };
 
 function safeWriteSecurityGate(enabled) {
@@ -632,6 +643,13 @@ export default function CommanderSettingsPage() {
       hours: typeof rawHours === 'string'
         ? rawHours
         : (rawHours ? JSON.stringify(rawHours) : ''),
+      hours_weekday: typeof vp.hours_weekday === 'string' ? vp.hours_weekday : '',
+      hours_weekend: typeof vp.hours_weekend === 'string' ? vp.hours_weekend : '',
+      tagline: typeof vp.tagline === 'string' ? vp.tagline : '',
+      about: typeof vp.about === 'string' ? vp.about : '',
+      poker_tables: vp.poker_tables != null ? String(vp.poker_tables) : '',
+      games_offered: Array.isArray(vp.games_offered) ? vp.games_offered.join(', ') : (typeof vp.games_offered === 'string' ? vp.games_offered : ''),
+      stakes_cash: Array.isArray(vp.stakes_cash) ? vp.stakes_cash.join(', ') : (typeof vp.stakes_cash === 'string' ? vp.stakes_cash : ''),
     };
     cacheVenueThemeAsync(nextSettings.theme_config, nextProfile.timezone);
 
@@ -1593,6 +1611,11 @@ export default function CommanderSettingsPage() {
                     className="cmd-input w-full text-sm disabled:opacity-50"
                   />
                 </div>
+                <PnmDirectoryFieldsSection
+                  venueProfile={venueProfile}
+                  handleProfileChange={handleProfileChange}
+                  controlsDisabled={controlsDisabled}
+                />
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[#445E77]">

@@ -59,7 +59,41 @@ import { sanitizePaSchedule } from '../../src/lib/commander/paScheduler';
 export { ALLOWED_VENUE_PROFILE_FIELDS };
 // The canonical venue type is read-only here. It controls the cashier's club
 // capabilities; commander_venue_settings.venue_type is the legacy billing mode.
-export const VENUE_PROFILE_SELECT = EDITABLE_PROFILE_SELECT + ', venue_type, is_active, is_suppressed, canonical_venue_id, commander_tier';
+export const VENUE_PROFILE_SELECT = EDITABLE_PROFILE_SELECT + ', about, tagline, games_offered, stakes_cash, poker_tables, venue_type, is_active, is_suppressed, canonical_venue_id, commander_tier';
+
+export function buildExtendedVenueProfilePatch(venueProfile) {
+  const patch = normalizeVenueProfilePatch(venueProfile);
+  if (!venueProfile || typeof venueProfile !== 'object') return patch;
+  if (venueProfile.tagline !== undefined) {
+    patch.tagline = typeof venueProfile.tagline === 'string' ? venueProfile.tagline.trim().slice(0, 160) : venueProfile.tagline;
+  }
+  if (venueProfile.about !== undefined) {
+    patch.about = typeof venueProfile.about === 'string' ? venueProfile.about.trim().slice(0, 2000) : venueProfile.about;
+  }
+  if (venueProfile.poker_tables !== undefined) {
+    const raw = venueProfile.poker_tables;
+    if (raw === null || raw === '') {
+      patch.poker_tables = null;
+    } else {
+      const parsed = parseInt(String(raw), 10);
+      if (Number.isInteger(parsed) && parsed >= 0 && parsed <= 500) {
+        patch.poker_tables = parsed;
+      }
+    }
+  }
+  for (const listField of ['games_offered', 'stakes_cash']) {
+    if (venueProfile[listField] === undefined) continue;
+    const raw = venueProfile[listField];
+    if (Array.isArray(raw)) {
+      patch[listField] = raw.map((item) => String(item || '').trim()).filter(Boolean).slice(0, 30);
+    } else if (typeof raw === 'string') {
+      patch[listField] = raw.split(',').map((item) => item.trim()).filter(Boolean).slice(0, 30);
+    } else if (raw === null) {
+      patch[listField] = [];
+    }
+  }
+  return patch;
+}
 
 function venueProfileForDesk(row, venueId) {
   const { is_active, is_suppressed, canonical_venue_id, commander_tier: _commanderTier, ...profile } = row || {};
@@ -1854,7 +1888,7 @@ export default async function handler(req, res) {
 
         const venueProfileRequested = Boolean(
           updates.venue_profile && typeof updates.venue_profile === 'object'
-          && Object.keys(normalizeVenueProfilePatch(updates.venue_profile)).length > 0
+          && Object.keys(buildExtendedVenueProfilePatch(updates.venue_profile)).length > 0
         );
         if (existingRow && !venueProfileRequested && changedSettingsKeys(existingRow, filtered).length === 0) {
           markNoVenueChange(res);
@@ -2010,7 +2044,7 @@ export default async function handler(req, res) {
         // Optional venue profile update (scoped strictly to staff.venue_id)
         let updatedVenue = null;
         if (updates.venue_profile && typeof updates.venue_profile === 'object') {
-          const venuePatch = normalizeVenueProfilePatch(updates.venue_profile);
+          const venuePatch = buildExtendedVenueProfilePatch(updates.venue_profile);
           if (Object.keys(venuePatch).length > 0) {
             const { data: vData, error: vErr } = await supabase
               .from('poker_venues')
