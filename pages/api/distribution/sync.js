@@ -16,6 +16,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { logAction } from '../../../src/lib/commander/audit';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { isPublicTournamentRow } from '../../../src/lib/commander/publicVisibility';
 import {
   ensureVenueSocialPage,
   isReservedOrUnsafeSocialSlug,
@@ -155,7 +156,7 @@ export default async function handler(req, res) {
         .limit(20);
       if (tourneyProbeErr) {
         console.warn('[distribution/sync] Tournament probe warning:', tourneyProbeErr.message || tourneyProbeErr);
-      } else if (Array.isArray(tourneyProbe) && tourneyProbe.some((t) => t?.settings?.is_test_data !== true && t?.settings?.test_batch == null)) {
+      } else if (Array.isArray(tourneyProbe) && tourneyProbe.some((t) => isPublicTournamentRow(t))) {
         hasBroadcastTournaments = true;
       }
     }

@@ -15,6 +15,15 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import {
+  isPublicTournamentRow,
+  liveFreshCutoffIso as computeLiveFreshCutoffIso,
+} from '../../../src/lib/commander/publicVisibility';
+import {
+  buildPnmVenueUrl,
+  buildPnmWaitlistUrl,
+  buildPnmCalendarFeedUrl,
+} from '../../../src/lib/commander/publicEmbedUrls';
 
 let _supabase = null;
 function getSupabase() {
@@ -133,7 +142,7 @@ export default async function handler(req, res) {
 
     const supabase = getSupabase();
 
-    const liveFreshCutoffIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const liveFreshCutoffIso = computeLiveFreshCutoffIso();
     const [venueRes, socialRes, gamesRes, tablesRes, waitlistRes, tournamentsRes, promosRes, highHandsRes, templatesRes] = await timer.time('db', () =>
       Promise.all([
         supabase
@@ -224,9 +233,9 @@ export default async function handler(req, res) {
     const activeGames = Array.isArray(gamesRes.data) ? gamesRes.data : [];
     const tables = Array.isArray(tablesRes.data) ? tablesRes.data : [];
     const activeWaitlist = Array.isArray(waitlistRes.data) ? waitlistRes.data : [];
-    const staleCutoffMs = Date.now() - 24 * 60 * 60 * 1000;
+    const staleCutoffMs = Date.parse(liveFreshCutoffIso);
     const broadcastTournaments = (Array.isArray(tournamentsRes?.data) ? tournamentsRes.data : []).filter((t) => {
-      if (t?.settings?.is_test_data === true || t?.settings?.test_batch != null) return false;
+      if (!isPublicTournamentRow(t)) return false;
       if (t.status === 'running' || t.status === 'paused' || t.status === 'final_table') return true;
       if (!t.scheduled_start) return true;
       const ms = Date.parse(t.scheduled_start);
@@ -310,7 +319,9 @@ export default async function handler(req, res) {
           html: health.embed_html,
           pnm_widget_url: pnmWidgetUrl,
           pnm_widget_html: pnmWidgetHtml,
-          calendar_feed_url: `webcal://smarter.poker/api/poker/calendar-feed?venue_id=${encodeURIComponent(String(venue.id))}`,
+          pnm_public_url: buildPnmVenueUrl(venue.id, { ref: 'commander_qr' }),
+          waitlist_qr_url: buildPnmWaitlistUrl(venue.id, { ref: 'commander_qr' }),
+          calendar_feed_url: buildPnmCalendarFeedUrl(venue.id, { webcal: true }),
         },
       },
     });

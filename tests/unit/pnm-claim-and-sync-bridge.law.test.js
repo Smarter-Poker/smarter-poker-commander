@@ -259,8 +259,8 @@ describe('Club Commander <-> Poker Near Me Claim & Sync Bridge Laws', () => {
     expect(venuesIndexSrc).toContain('liveFreshCutoffIso');
     expect(venueIdApiSrc).toContain("in('status', ['waiting', 'called'])");
     expect(venueIdApiSrc).toContain('mirrorVenueProfileToSocialPage');
-    expect(gamesLiveSrc).toContain('g.poker_venues?.is_suppressed !== true');
-    expect(tourneyIdSrc).toContain('tournament.broadcast_to_smarter === false');
+    expect(gamesLiveSrc).toMatch(/g\.poker_venues\?\.is_suppressed !== true|isPublicVenueRow\(g\.poker_venues\)/);
+    expect(tourneyIdSrc).toMatch(/tournament\.broadcast_to_smarter === false|isPublicTournamentRow\(tournament\)/);
     expect(clockApiSrc).toContain("'broadcast_to_smarter'");
     expect(clockApiSrc).toContain('!fullNamesResolved');
     expect(tourneyIndexSrc).toContain('poker_venues!inner (id, name, city, state, is_active, is_suppressed, canonical_venue_id)');
