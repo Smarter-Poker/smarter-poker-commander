@@ -6,6 +6,7 @@
  * Push Notifications: Fires registration confirmation to player
  * Auto-Stories: Creates "Just registered" story
  */
+import { createHash } from 'crypto';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
@@ -123,6 +124,168 @@ const ENTRY_PAYMENT_METHODS = CASH_TX_PAYMENT_METHODS;
 // writing to `res`, so the same code path serves the HTTP route AND the
 // waitlist conversion route (which registers several players in one request).
 const _result = (status, body) => ({ status, body });
+
+// ── REGISTRATION OPERATION IDENTITY (2026-12-17) ─────────────────────────
+// `idempotency_key` (same body field rebuy and add-on accept) names ONE
+// registration attempt. The key is turned into the entry's primary key, so
+// the database itself refuses a second row for the same attempt - no schema
+// change, and it holds for a walk-up with no account and no member card.
+// The key and a fingerprint of who it was for are kept in entry.metadata, and
+// the buy-in row carries `tournament_register:<entry id>` in the existing
+// uniquely indexed commander_cash_transactions.idempotency_key, so the charge
+// can exist only once per entry. A repeat answers with the ORIGINAL entry
+// (200, replayed: true).
+const MAX_IDEMPOTENCY_KEY_LENGTH = 200;
+
+/** Deterministic v4-shaped UUID for (tournament, key). */
+export function registrationEntryIdForKey(tournamentId, idempotencyKey) {
+  const hex = createHash('sha256')
+    .update(`tournament_register:${tournamentId}:${idempotencyKey}`)
+    .digest('hex');
+  const variant = ((parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+/** Who the keyed attempt was for, so a key reused for someone else is refused. */
+function registrationFingerprint(body) {
+  const text = (v) => (typeof v === 'string' ? v.trim() : (v == null ? '' : String(v)));
+  return createHash('sha256').update(JSON.stringify([
+    text(body?.player_id),
+    text(body?.member_id),
+    text(body?.player_name).toLowerCase(),
+    text(body?.qr_code),
+    text(body?.reentry_of),
+  ])).digest('hex').slice(0, 32);
+}
+
+const buyInChargeKey = (entryId) => `tournament_register:${entryId}`;
+
+/**
+ * Write the buy-in row for an entry. With a charge key the row is claimed on
+ * the unique idempotency_key index: a second writer for the same entry is
+ * refused by the database and answers from the row that is already there.
+ */
+async function recordBuyInCharge({ tournament, tournamentId, entry, playerName, paymentMethod, staff, totalAmount, chargeKey = null }) {
+  const { error } = await getSupabase().from('commander_cash_transactions').insert({
+    venue_id: tournament.venue_id,
+    tournament_id: tournamentId,
+    player_name: playerName,
+    type: 'buy_in',
+    amount: totalAmount,
+    // Only forward a method this table's CHECK constraint accepts; otherwise
+    // keep the column's existing default behaviour.
+    // Case-insensitive and defaulting, so an unexpected value can never
+    // reject the whole drawer insert - but a LEGAL one is now stored as
+    // itself rather than being quietly relabelled 'cash'.
+    payment_method: normalizeCashTxPaymentMethod(paymentMethod),
+    // 2026-07-25 audit fix: _staff is out of scope here; use the staff param
+    processed_by: staff.id || null,
+    notes: `Tournament: ${tournament.name || 'Tournament'} (Buy-In: $${tournament.buyin_amount || 0}, Fee: $${tournament.buyin_fee || 0}) (ID: ${entry.id})`,
+    ...(chargeKey ? { idempotency_key: chargeKey } : {}),
+  });
+  if (error && chargeKey && isUniqueViolation(error)) {
+    const { data: recorded, error: lookupError } = await getSupabase()
+      .from('commander_cash_transactions')
+      .select('id')
+      .eq('idempotency_key', chargeKey)
+      .maybeSingle();
+    if (!lookupError && recorded?.id) return { error: null, alreadyRecorded: true };
+  }
+  return { error: error || null, alreadyRecorded: false };
+}
+
+/**
+ * Answer a repeated keyed registration from the entry it already created.
+ * Returns null when this key has not created an entry in this tournament.
+ * Never creates an entry. It completes the buy-in row only when the first
+ * attempt committed the entry and then failed before the charge was written.
+ */
+async function replayKeyedRegistration({ tournament, tournamentId, operation, staff, playerName }) {
+  if (!operation) return null;
+  const { data: saved, error: lookupError } = await getSupabase()
+    .from('commander_tournament_entries')
+    .select()
+    .eq('tournament_id', tournamentId)
+    .eq('id', operation.entryId)
+    .maybeSingle();
+  if (lookupError) {
+    console.error('[tournaments/register] idempotency lookup failed', {
+      tournamentId, entry_id: operation.entryId, code: lookupError.code, message: lookupError.message,
+    });
+    return _result(503, {
+      success: false,
+      error: { code: 'GATE_CHECK_FAILED', message: 'Registration Checks Could Not Be Completed. Please Try Again.' },
+    });
+  }
+  if (!saved) return null;
+  const savedMeta = (saved.metadata && typeof saved.metadata === 'object') ? saved.metadata : {};
+  // A row with this id that this key did not create (a ticket submitted
+  // without a key) keeps the existing ticket handling.
+  if (savedMeta.idempotency_key !== operation.key) return null;
+  if (savedMeta.idempotency_fingerprint && savedMeta.idempotency_fingerprint !== operation.fingerprint) {
+    return _result(409, {
+      success: false,
+      error: {
+        code: 'IDEMPOTENCY_KEY_REUSED',
+        message: 'This Registration Was Already Submitted For A Different Player. Start A New Registration.',
+      },
+    });
+  }
+  if (saved.status === 'cancelled') {
+    return _result(409, {
+      success: false,
+      error: {
+        code: 'REGISTRATION_CANCELLED',
+        message: 'This Registration Was Cancelled After It Was Submitted. Start A New Registration.',
+      },
+    });
+  }
+
+  const totalAmount = (tournament.buyin_amount || 0) + (tournament.buyin_fee || 0);
+  // A converted online entry committed its receipt inside the conversion RPC.
+  if (totalAmount > 0 && !savedMeta.converted_from_entry_id) {
+    const charge = await recordBuyInCharge({
+      tournament, tournamentId, entry: saved,
+      playerName: playerName || saved.player_name || 'Unknown Player',
+      paymentMethod: saved.payment_method,
+      staff, totalAmount, chargeKey: buyInChargeKey(saved.id),
+    });
+    if (charge.error) {
+      console.error('[tournaments/register] replay could not confirm the buy-in row', {
+        tournamentId, entry_id: saved.id, code: charge.error.code, message: charge.error.message,
+      });
+      return _result(500, { success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Register' } });
+    }
+    if (!charge.alreadyRecorded) {
+      console.warn('[tournaments/register] replay completed a buy-in row the first attempt did not write', {
+        tournamentId, entry_id: saved.id,
+      });
+    }
+  }
+
+  const isReentry = savedMeta.is_reentry === true;
+  const isAlternate = saved.status === 'alternate';
+  const seatAssignment = (saved.table_number != null && saved.seat_number != null)
+    ? { table_number: saved.table_number, seat_number: saved.seat_number }
+    : null;
+  const registeredWord = isReentry ? 'Re-Entered' : 'Registered';
+  return _result(200, {
+    success: true,
+    data: {
+      entry: saved,
+      replayed: true,
+      is_alternate: isAlternate || undefined,
+      seat_assignment: seatAssignment || undefined,
+      is_reentry: isReentry ? true : undefined,
+      reentry_of: isReentry ? (savedMeta.reentry_of || undefined) : undefined,
+      message: isAlternate
+        ? 'Field Is Full. Player Added To The Alternates List.'
+        : seatAssignment
+          ? `${registeredWord} And Seated At Table ${seatAssignment.table_number}, Seat ${seatAssignment.seat_number}.`
+          : `${registeredWord}.`
+    }
+  });
+}
 
 /**
  * Resolve the verified staff session to a real commander_staff.id.
@@ -334,6 +497,26 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(ticketId))) {
     return _result(400, { success: false, error: { code: 'INVALID_TICKET', message: 'Invalid Registration ID' } });
   }
+  // Optional operation identity for this registration attempt (see the
+  // REGISTRATION OPERATION IDENTITY note above). Read from the BODY only: the
+  // waitlist conversion registers several players in one request, so a
+  // request header could never name one registration.
+  const rawIdempotencyKey = body?.idempotency_key;
+  let operation = null;
+  if (rawIdempotencyKey !== undefined && rawIdempotencyKey !== null) {
+    const key = typeof rawIdempotencyKey === 'string' ? rawIdempotencyKey.trim() : '';
+    if (!key || key.length > MAX_IDEMPOTENCY_KEY_LENGTH) {
+      return _result(400, {
+        success: false,
+        error: { code: 'INVALID_IDEMPOTENCY_KEY', message: `idempotency_key Must Be A String Of 1 To ${MAX_IDEMPOTENCY_KEY_LENGTH} Characters` },
+      });
+    }
+    operation = {
+      key,
+      entryId: ticketId || registrationEntryIdForKey(tournamentId, key),
+      fingerprint: registrationFingerprint(body),
+    };
+  }
   const rawPlayerId = body?.player_id;
   let player_id = (typeof rawPlayerId === 'string' && rawPlayerId.trim()) ? rawPlayerId.trim() : null;
   let trimmedName = typeof body?.player_name === 'string' ? body.player_name.trim() : '';
@@ -409,6 +592,14 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         error: { code: 'WRONG_VENUE', message: 'Tournament Belongs To A Different Venue' }
       });
     }
+
+    // A repeated keyed attempt is answered from the entry it already created,
+    // before any gate: the first attempt passed them, and "Already Registered"
+    // or "Registration Is Closed" for a registration that DID go through reads
+    // as a failure and invites a second collection at the window.
+    const replayContext = { tournament, tournamentId, operation, staff, playerName: trimmedName };
+    const earlyReplay = await replayKeyedRegistration(replayContext);
+    if (earlyReplay) return earlyReplay;
 
     // Check if registration is open.
     // 2026-08-20 fix: 'registration' is the value
@@ -660,6 +851,9 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     // cash receipt. Anything else already live is a duplicate, as before.
     const convertingSelfRegistration = existing && isUnpaidSelfRegistration(existing) ? existing : null;
     if (existing && !convertingSelfRegistration) {
+      // The same keyed attempt, committed between the early lookup and here.
+      const racedReplay = await replayKeyedRegistration(replayContext);
+      if (racedReplay) return racedReplay;
       return _result(400, {
         success: false,
         error: { code: 'ALREADY_REGISTERED', message: 'Already Registered' }
@@ -721,6 +915,8 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         });
       }
       if (existingByMember?.some((row) => row.id !== convertingSelfRegistration?.id)) {
+        const racedReplay = await replayKeyedRegistration(replayContext);
+        if (racedReplay) return racedReplay;
         return _result(400, {
           success: false,
           error: { code: 'ALREADY_REGISTERED', message: 'Already Registered' },
@@ -1241,7 +1437,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
 
     // Create entry (total_invested is auto-calculated by DB trigger)
     const entryPayload = {
-        ...(ticketId ? { id: ticketId } : {}),
+        ...(operation ? { id: operation.entryId } : (ticketId ? { id: ticketId } : {})),
         tournament_id: tournamentId,
         player_id: player_id || null,
         ...(trimmedName ? { player_name: trimmedName } : {}),
@@ -1263,6 +1459,10 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         // Verify or scan the player's QR at the table to mark them 'active'.
         metadata: {
           cage_registered_at: new Date().toISOString(),
+          ...(operation ? {
+            idempotency_key: operation.key,
+            idempotency_fingerprint: operation.fingerprint,
+          } : {}),
           ...(convertingSelfRegistration ? { converted_from_entry_id: convertingSelfRegistration.id } : {}),
           ...(convertingSelfRegistration?.metadata?.alerts_off === true ? { alerts_off: true } : {}),
           ...(venueMemberId ? { member_id: venueMemberId } : {}),
@@ -1300,6 +1500,11 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         p_entry: entryPayload,
         p_cash: { venue_id: tournament.venue_id, tournament_id: tournamentId, amount: totalAmount, player_name: pName, processed_by: staff.id || null },
       });
+      if (conversionError && operation && (isUniqueViolation(conversionError)
+          || (conversionError.code === 'P0001' && conversionError.message === 'PREREGISTRATION_CHANGED'))) {
+        const racedReplay = await replayKeyedRegistration(replayContext);
+        if (racedReplay) return racedReplay;
+      }
       if (conversionError?.code === 'P0001' && conversionError.message === 'PREREGISTRATION_CHANGED') {
         return _result(400, { success: false, error: { code: 'ALREADY_REGISTERED', message: 'Already Registered' } });
       }
@@ -1314,6 +1519,12 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     if (!error && !entry) throw new Error('Registration Did Not Return An Entry');
 
     if (error) {
+      // The primary key refused a second row for this keyed attempt: the
+      // other request owns the entry, and this one answers from it.
+      if (operation && isUniqueViolation(error)) {
+        const racedReplay = await replayKeyedRegistration(replayContext);
+        if (racedReplay) return racedReplay;
+      }
       if (ticketId && isUniqueViolation(error)) {
         const { data: saved, error: lookupError } = await getSupabase().from('commander_tournament_entries')
           .select('id').eq('tournament_id', tournamentId).eq('id', ticketId).maybeSingle();
@@ -1395,21 +1606,12 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       // (commander_cash_transactions.tournament_id), and surface the insert
       // error - this write previously discarded it, so a rejected buy_in row
       // left the registration recorded with no matching cash liability.
-      const { error: cashTxError } = await getSupabase().from('commander_cash_transactions').insert({
-        venue_id: tournament.venue_id,
-        tournament_id: tournamentId,
-        player_name: pName,
-        type: 'buy_in',
-        amount: totalAmount,
-        // Only forward a method this table's CHECK constraint accepts; otherwise
-        // keep the column's existing default behaviour.
-        // Case-insensitive and defaulting, so an unexpected value can never
-        // reject the whole drawer insert - but a LEGAL one is now stored as
-        // itself rather than being quietly relabelled 'cash'.
-        payment_method: normalizeCashTxPaymentMethod(paymentMethod),
-        // 2026-07-25 audit fix: _staff is out of scope here; use the staff param
-        processed_by: staff.id || null,
-        notes: `Tournament: ${tournament.name || 'Tournament'} (Buy-In: $${tournament.buyin_amount || 0}, Fee: $${tournament.buyin_fee || 0}) (ID: ${entry.id})`
+      // A keyed attempt claims its charge on the unique idempotency_key index,
+      // so the entry can never carry two buy-in rows (a concurrent replay of
+      // the same key may already have written it).
+      const { error: cashTxError } = await recordBuyInCharge({
+        tournament, tournamentId, entry, playerName: pName, paymentMethod, staff, totalAmount,
+        chargeKey: operation ? buyInChargeKey(entry.id) : null,
       });
 
       if (cashTxError) {
