@@ -9,6 +9,7 @@ import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { getUser, guardUser } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import { homeGroupUpdateError } from '../../../../src/lib/commander/homeGameInput';
 import {
   determineGroupAccess,
   MEMBER_SELECT,
@@ -227,7 +228,7 @@ async function updateGroup(req, res, id) {
     // Check if user is owner or admin
     const { data: group, error: groupError } = await getSupabase()
       .from('commander_home_groups')
-      .select('owner_id')
+      .select('owner_id, cover_photo_url')
       .eq('id', id)
       .maybeSingle();
     if (groupError) throw groupError;
@@ -271,6 +272,13 @@ async function updateGroup(req, res, id) {
     const { updates, error: updateValidationError } = normalizeGroupUpdates(req.body);
     if (updateValidationError) {
       return res.status(400).json({ success: false, error: updateValidationError });
+    }
+    // Create bounded these fields and checked the cover; an edit did neither
+    // until 2026-12-17, so any address or any size could be stored afterwards.
+    const updateInputError = homeGroupUpdateError(updates, group, [user.id, group.owner_id],
+      process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co');
+    if (updateInputError) {
+      return res.status(400).json({ success: false, error: updateInputError, code: 'VALIDATION_ERROR' });
     }
 
     const { data: updated, error } = await getSupabase()

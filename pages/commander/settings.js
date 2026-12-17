@@ -10,7 +10,8 @@ import {
   Save, Loader2, ChevronRight, Package, Upload, RefreshCw, RotateCcw, X as XIcon,
 } from 'lucide-react';
 import { getEffectivePermissions } from '@smarter-poker/commander-shared/lib/commander/roleAccess';
-import { hasFeature } from '../../src/lib/commander/tierConfig';
+import { hasFeature, isPersonalHomeHost } from '../../src/lib/commander/tierConfig';
+import { homeHostSettingsTabs } from '../../src/lib/home-games/hostScope';
 import { SUBSCRIPTION_UPDATED_EVENT } from '../../src/lib/commander/routeGate';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import CobaltWorkspace from '../../src/components/commander/shared/CobaltWorkspace';
@@ -1196,7 +1197,8 @@ export default function CommanderSettingsPage() {
     effectivePerms.manage_settings === true &&
     ['owner', 'manager', 'admin'].includes(String(staff.role || '').toLowerCase());
   const controlsDisabled = !canManageSettings || !settingsLoaded;
-  const visibleTabs = SETTINGS_TABS.filter((t) => !t.ownerOnly || staff.role === 'owner');
+  const ownTabs = SETTINGS_TABS.filter((t) => !t.ownerOnly || staff.role === 'owner');
+  const visibleTabs = isPersonalHomeHost(staff, tierKnown, currentTier) ? homeHostSettingsTabs(ownTabs) : ownTabs;
   const currentTab = visibleTabs.find((t) => t.id === activeTab) || visibleTabs[0];
 
   // Keep data, permissions and save handlers here while deferring unopened tabs.
