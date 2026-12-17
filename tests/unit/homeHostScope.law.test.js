@@ -127,3 +127,30 @@ it('Start Game can be pressed again after a failed attempt', async () => {
   await pressStart();
   await waitFor(() => expect(puts).toBe(2));
 });
+
+it('offers Open Second Table only when a full game has four or more waiting, and lands on the seat controls', async () => {
+  const { default: HomeHost, secondTable } = await import('../../src/components/commander/dashboard/HomeHost');
+  expect(secondTable({ waiting: 4, open: 0 })).toBe(true);
+  expect(secondTable({ waiting: 3, open: 0 })).toBe(false);
+  expect(secondTable({ waiting: 9, open: 1 })).toBe(false);
+  const ok = (data) => ({ ok: true, json: async () => data });
+  vi.stubGlobal('fetch', vi.fn(async (url) => String(url).includes('my-commander')
+    ? ok({ home_groups: [{ id: 'a', name: 'First' }] })
+    : ok({ owner: true, id: 'a', slug: 'group-a', zone: 'America/Chicago', events: [{ id: 'game', title: 'Friday', status: 'scheduled', scheduled_date: '2026-12-18', start_time: '19:00:00', waiting: 5, open: 0 }] })));
+  render(createElement(HomeHost, { staff: { user_id: 'owner', role: 'owner' } }));
+  const link = await screen.findByText('Open Second Table');
+  expect(link.getAttribute('href')).toMatch(/\/a\/manage\?tab=night&lineupEvent=game#game-desk-seating$/);
+  expect(screen.getByText('View As Player').getAttribute('href')).toMatch(/\/hub\/home-games\/group-a$/);
+  for (const tab of ['Players', 'Messages', 'Live Room', 'More']) {
+    fireEvent.click(screen.getByRole('button', { name: tab }));
+    expect(screen.getByText('View As Player'), tab).toBeTruthy();
+  }
+});
+
+it('the flyer names the game time as the room wrote it, on a daylight saving date too', async () => {
+  const { flyerWhen } = await import('../../src/components/commander/dashboard/HomeHost');
+  expect(flyerWhen({ scheduled_date: '2026-12-18', start_time: '19:00:00' }, 'America/Chicago')).toBe('Fri, Dec 18, 7:00 PM · Chicago Time');
+  expect(flyerWhen({ scheduled_date: '2027-03-14', start_time: '02:30:00' }, 'America/Los_Angeles')).toBe('Sun, Mar 14, 2:30 AM · Los Angeles Time');
+  expect(flyerWhen({ scheduled_date: '2026-12-18', start_time: '19:00:00' })).toBe('Fri, Dec 18, 7:00 PM');
+  for (const game of [null, {}, { scheduled_date: '2026-12-18' }, { scheduled_date: 'soon', start_time: 'late' }]) expect(flyerWhen(game, 'America/Chicago')).toBe('');
+});
