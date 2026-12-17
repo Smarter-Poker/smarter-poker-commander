@@ -660,13 +660,13 @@ export default function Cashier() {
     { entities: ['members', 'tables', 'games', 'settings'] }
   );
 
-  // URL param handler (?action=addtime|buy_time|membership|cashout|register_tournament&member=...&member_id=UUID)
+  // URL param handler (?action=addtime|buy_time|membership|cashout|register_tournament&member_id=UUID).
+  // The link carries the member id only, never a name (browser history, server logs).
   useEffect(() => {
     if (!router.isReady || !venueId) return;
     // A link that names only the member (global search "Cashier") selects that player and opens nothing.
     const intent = parseCashierDeepLink(router.query);
     if (!intent) return;
-    const resolvedMember = Array.isArray(router.query.member) ? router.query.member[0] : router.query.member;
     const resolvedMemberId = intent.memberId;
     const needsClub = intent.needsClubFeatures;
     if (needsClub && (!venueConfiguration || venueConfiguration.venueId !== venueId || pricingLoading)) return;
@@ -687,7 +687,7 @@ export default function Cashier() {
           const payload = apiData(json);
           const m = payload.member || payload;
           if (m?.id) {
-            const name = `${m.first_name || ''} ${m.last_name || ''}`.trim() || resolvedMember;
+            const name = `${m.first_name || ''} ${m.last_name || ''}`.trim() || 'Member';
             setSelectedPlayer({
               id: m.id,
               member_id: m.id,
