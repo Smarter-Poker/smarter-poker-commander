@@ -29,6 +29,7 @@ vi.mock('../../src/lib/commander/scanFeedback', () => ({
 
 import CashierSeatAndTournamentModal from '../../src/components/commander/cashier/CashierSeatAndTournamentModal';
 import { HARDWARE_SCAN_EVENT } from '../../src/lib/commander/hardwareWedgeState';
+import * as flow from '../../src/lib/commander/cashierFlow';
 
 const json = (body, status = 200) => ({
   ok: status >= 200 && status < 300,
@@ -234,23 +235,29 @@ describe('Cashier page lookup return path (source contract)', () => {
   });
 
   it('every lookup exit returns to the flow it came from and clears the target', () => {
-    expect(page).toContain('const resumePendingFlow = () => {');
+    expect(page).toContain("const resumePendingFlow = (outcome = 'cancelled') => {");
     expect(page).toContain('onClosePlayerSearch={closePlayerSearch}');
     expect(page).toContain('onClick={cancelScan}');
-    // The lookup target is only ever written by the two helpers and the shortcut reset.
+    // The lookup target is written in three places only, and every one of them
+    // takes its value from src/lib/commander/cashierFlow.js (start, settle,
+    // club features switched off). The page never assigns a flow name itself.
     const writes = page.match(/pendingModalRef\.current = [^;]+;/g) || [];
     expect(writes.sort()).toEqual([
-      'pendingModalRef.current = null;',
-      'pendingModalRef.current = null;',
-      'pendingModalRef.current = null;',
-      'pendingModalRef.current = null;',
-      'pendingModalRef.current = returnTo;',
+      'pendingModalRef.current = settled.state;',
+      'pendingModalRef.current = startLookup(returnTo);',
+      'pendingModalRef.current = withoutClubOnlyTarget(pendingModalRef.current);',
     ].sort());
+    expect(page).toContain('const settled = settleLookup(pendingModalRef.current, outcome, { showClubFeatures });');
     expect(page).toContain("openPlayerSearch('addtime')");
-    expect(page).toContain("flow === 'register_tournament' || flow === 'seat_cash'");
+    // Tournament Registration and Seat In Cash Game are valid return targets (rule lives in the module).
+    expect(flow.startLookup('register_tournament').returnTo).toBe('register_tournament');
+    expect(flow.startLookup('seat_cash').returnTo).toBe('seat_cash');
+    expect(flow.flowSurface('seat_cash')).toEqual({ surface: 'seat_or_tournament', value: 'seat_cash' });
   });
 
   it('a card read started inside a flow returns to that flow before the station default applies', () => {
-    expect(page).toMatch(/const resumed = resumePendingFlow\(\);\s*if \(\s*!resumed\s*&& fromQrScan/);
+    expect(page).toMatch(/const resumed = resumePendingFlow\('selected'\);[\s\S]{0,260}const scanFlow = unpromptedScanFlow\(\{\s*fromQrScan,\s*resumed,/);
+    expect(flow.unpromptedScanFlow({ fromQrScan: true, resumed: true, anyFlowOpen: false, defaultScanMode: 'register_tournament' })).toBeNull();
+    expect(flow.unpromptedScanFlow({ fromQrScan: true, resumed: false, anyFlowOpen: false, defaultScanMode: 'register_tournament' })).toBe('register_tournament');
   });
 });

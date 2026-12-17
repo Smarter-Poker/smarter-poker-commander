@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { SPANISH_COVERED_FILES, missingSpanish } from '../../scripts/staff-spanish-coverage.mjs';
 import { qrImageUrl } from '../../vendor/commander-shared/src/lib/commander/qrSymbol.js';
+import { flowSurface, parseCashierDeepLink } from '../../src/lib/commander/cashierFlow';
 
 const ROOT = path.resolve(__dirname, '../..');
 const readRepo = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -315,12 +316,17 @@ describe('8. Forensic Hardening Contracts (C1-C3, H1-H6, M1-M4, L1)', () => {
     );
     expect(handoffBlock).not.toContain('onSubmit?.(');
 
-    expect(cashierSrc).toContain('const { action, member, member_id, memberId } = router.query;');
-    expect(cashierSrc).toContain('const resolvedMemberId = Array.isArray(member_id)');
-    expect(cashierSrc).toContain('(member_id || (Array.isArray(memberId) ? memberId[0] : memberId))');
-    expect(cashierSrc).toContain("if (resolvedAction === 'addtime' || resolvedAction === 'buy_time')");
-    expect(cashierSrc).toContain("else if (resolvedAction === 'register_tournament')");
-    expect(cashierSrc).toContain("setSeatOrTournMode('register_tournament');");
+    // 2026-12-17: the receiver parses the link in src/lib/commander/cashierFlow.js
+    // (parseCashierDeepLink) instead of open-coding it; the mapping is asserted
+    // against the module itself so it cannot drift from what the page runs.
+    expect(cashierSrc).toContain('const intent = parseCashierDeepLink(router.query);');
+    expect(cashierSrc).toContain('const resolvedMemberId = intent.memberId;');
+    expect(cashierSrc).toContain("if (intent.flow === 'addtime') setSelectedTime(null);");
+    expect(cashierSrc).toContain('if (intent.flow) openCashierFlow(intent.flow);');
+    expect(parseCashierDeepLink({ action: 'addtime', member_id: 'm-1' })).toMatchObject({ memberId: 'm-1', flow: 'addtime' });
+    expect(parseCashierDeepLink({ action: 'buy_time', memberId: ['m-2'] })).toMatchObject({ memberId: 'm-2', flow: 'addtime' });
+    expect(parseCashierDeepLink({ action: 'register_tournament', member_id: 'm-1' })).toMatchObject({ flow: 'register_tournament' });
+    expect(flowSurface('register_tournament')).toEqual({ surface: 'seat_or_tournament', value: 'register_tournament' });
 
     expect(deskSrc).toContain('const rawMemberId = router.query?.addMember ?? router.query?.member_id;');
     expect(deskSrc).toContain('const rawName = router.query?.name ?? router.query?.member;');
