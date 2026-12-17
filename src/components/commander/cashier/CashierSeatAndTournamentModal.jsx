@@ -3,11 +3,20 @@ import { cashierPlayerAlerts } from '../../../lib/commander/cashierVenueMode';
  * Cashier Seat In Cash Game & Tournament QR Registration Modal
  * Lazy-loaded via next/dynamic on /commander/cashier (zero First-Load JS impact).
  *
+ * One dialog, one job: it opens as Tournament Registration OR as Seat In Cash
+ * Game and stays that way. It never offers the other job as a tab and never
+ * switches on its own (it used to flip to cash seating when no tournament was
+ * open, so the Tournament Registration tile opened a cash game dialog). The
+ * only mode change left is a scanned satellite voucher, which is a tournament
+ * entry by definition.
+ *
+ * Scanning stays inside the dialog: the camera renders here and a USB or
+ * Bluetooth scanner is handled here, so a scan never closes the dialog.
+ *
  * Enhancements:
  *  - Member photo face-match avatar & compliance/time/comp alert chips
  *  - Live Title 31 / MTL ($3,000) / CTR ($10,000) / Structuring Review alert badge on scan
- *  - Smart default routing: auto-switches to Cash Game Seating if 0 open tournaments;
- *    highlights 1-tap Confirm when exactly 1 tournament is open
+ *  - Highlights 1-tap Confirm when exactly 1 tournament is open
  *  - Re-Entry (reentry_of), Add-On, and Rebuy detection for already-entered players
  *  - Optional 1-tap Auto-Print Seat Receipt via Star TSP100III / browser fallback
  */
@@ -15,7 +24,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import {
   X, QrCode, Loader2, Armchair, Trophy, CheckCircle2, AlertTriangle, ExternalLink,
-  Printer, ShieldAlert, RefreshCw, PlusCircle, Ticket,
+  Printer, ShieldAlert, RefreshCw, PlusCircle, Ticket, Search,
 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
@@ -39,6 +48,22 @@ import { SatinButton, SatinChip, SatinDialog } from '../shared/Satin';
 import { extractErrorMessage } from './cashierUtils';
 
 const OPEN_REG_STATUSES = new Set(['scheduled', 'registration', 'registering', 'running']);
+// Ask the API for open tournaments only. Unfiltered, it returns the venue's 50
+// OLDEST tournaments, so a room with a long history never saw today's event.
+const OPEN_REG_QUERY = 'status=scheduled,registration,running&limit=500';
+const STATUS_RANK = { running: 0, registration: 1, registering: 1, scheduled: 2 };
+
+/** Events taking entries now come first; scheduled ones follow, nearest start first. */
+function sortOpenTournaments(list, now = Date.now()) {
+  const startGap = (t) => {
+    const ts = Date.parse(t?.scheduled_start || '');
+    return Number.isFinite(ts) ? Math.abs(ts - now) : Number.MAX_SAFE_INTEGER;
+  };
+  return [...list].sort((a, b) => {
+    const rank = (STATUS_RANK[String(a.status || '').toLowerCase()] ?? 3) - (STATUS_RANK[String(b.status || '').toLowerCase()] ?? 3);
+    return rank !== 0 ? rank : startGap(a) - startGap(b);
+  });
+}
 
 function makeIdemKey(prefix, id) {
   return `${prefix}_${id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -61,27 +86,34 @@ export default function CashierSeatAndTournamentModal({
   onSelectPlayer,
   onClearPlayer,
   onMirrorDisplay,
-  onRequestScan,
+  onRequestSearch,
   onNotify,
   onClose,
 }) {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
-  const [autoSwitchNote, setAutoSwitchNote] = useState('');
   const [autoPrintSeatCard, setAutoPrintSeatCard] = useState(false);
   const userToggledSeatCardRef = useRef(false);
   const [rapidReg, setRapidReg] = useState(false);
   const [rapidRegCount, setRapidRegCount] = useState(0);
-  const manualModePickedRef = useRef(false);
 
   // Inline QR scan input fallback if no player is selected yet
   const [scanInput, setScanInput] = useState('');
   const [scanningCode, setScanningCode] = useState(false);
   const scanInputRef = useRef(null);
   const lastAutoScanRef = useRef('');
+  const lookupInFlightRef = useRef(false);
+
+  // Camera scanner rendered inside this dialog
+  const [cameraOn, setCameraOn] = useState(false);
+  // "Change Player" keeps the current player until another card replaces it
+  const [changingPlayer, setChangingPlayer] = useState(false);
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
 
   // Cash seating state
   const [tables, setTables] = useState([]);
@@ -114,41 +146,49 @@ export default function CashierSeatAndTournamentModal({
   const loadData = useCallback(async () => {
     if (!venueId) return;
     setLoading(true);
+    setLoadFailed(false);
     setErrorMsg('');
     try {
       if (mode === 'seat_cash') {
         const res = await commanderFetch(`/api/commander/tables?venue_id=${encodeURIComponent(venueId)}`);
         const json = await readJson(res);
+        if (!res.ok || json?.success === false) {
+          // A refused or failed load is an error, never "no tables".
+          setLoadFailed(true);
+          setErrorMsg(extractErrorMessage(json, 'Could Not Load Cash Tables'));
+          return;
+        }
         const list = asArray(apiData(json).tables).length > 0
           ? asArray(apiData(json).tables)
           : asArray(json?.data);
         const cashTables = list
-          .filter((t) => t && t.status !== 'maintenance' && t.mode !== 'tournament' && t.table_purpose !== 'tournament')
+          .filter((t) => t && t.status !== 'maintenance' && t.mode !== 'tournament' && t.table_purpose !== 'tournament' && !t.tournament_id)
           .sort((a, b) => Number(a.table_number || 0) - Number(b.table_number || 0));
         setTables(cashTables);
         if (cashTables.length > 0 && !selectedTableNum) {
           setSelectedTableNum(String(cashTables[0].table_number));
         }
       } else {
-        const res = await commanderFetch(`/api/commander/tournaments?venue_id=${encodeURIComponent(venueId)}`);
+        const res = await commanderFetch(`/api/commander/tournaments?venue_id=${encodeURIComponent(venueId)}&${OPEN_REG_QUERY}`);
         const json = await readJson(res);
+        if (!res.ok || json?.success === false) {
+          setLoadFailed(true);
+          setErrorMsg(extractErrorMessage(json, 'Could Not Load Tournaments'));
+          return;
+        }
         const list = asArray(apiData(json).tournaments).length > 0
           ? asArray(apiData(json).tournaments)
           : asArray(json?.data);
         const openList = list.filter((t) => t && OPEN_REG_STATUSES.has(String(t.status || '').toLowerCase()));
-        setTournaments(openList);
-        // Smart default: if 0 tournaments are open and staff did not explicitly pick Tournament tab (and no satellite voucher is active), switch to Cash Game Seating
-        if (openList.length === 0 && !manualModePickedRef.current && !initialVoucherToken && !voucherInfo && typeof onChangeMode === 'function') {
-          setAutoSwitchNote('No Open Tournaments Today - Switched To Cash Game Seating');
-          onChangeMode('seat_cash');
-        }
+        setTournaments(sortOpenTournaments(openList));
       }
     } catch {
+      setLoadFailed(true);
       setErrorMsg(mode === 'seat_cash' ? 'Could Not Load Cash Tables' : 'Could Not Load Tournaments');
     } finally {
       setLoading(false);
     }
-  }, [mode, venueId, selectedTableNum, onChangeMode]);
+  }, [mode, venueId, selectedTableNum]);
 
   useEffect(() => {
     loadData();
@@ -424,12 +464,16 @@ export default function CashierSeatAndTournamentModal({
 
   const lookupByCode = useCallback(async (rawCode) => {
     const trimmed = String(rawCode || '').trim();
-    if (!trimmed || !venueId || scanningCode) return;
+    if (!trimmed || !venueId || lookupInFlightRef.current) return;
     if (extractSatelliteVoucherToken(trimmed)) {
+      if (mode !== 'register_tournament' && typeof onChangeMode === 'function') {
+        onChangeMode('register_tournament');
+      }
       await lookupSatelliteVoucher(trimmed);
       setScanInput('');
       return;
     }
+    lookupInFlightRef.current = true;
     setScanningCode(true);
     setErrorMsg('');
     try {
@@ -447,16 +491,79 @@ export default function CashierSeatAndTournamentModal({
       const member = apiData(json).member;
       if (member) {
         playScanTone('success');
+        setChangingPlayer(false);
         onSelectPlayer?.(member);
         setScanInput('');
+      } else {
+        playScanTone('error');
+        setErrorMsg('Card Not Found At This Club');
       }
     } catch {
       playScanTone('error');
       setErrorMsg('Network Error Scanning Card');
     } finally {
+      lookupInFlightRef.current = false;
       setScanningCode(false);
     }
-  }, [venueId, scanningCode, onSelectPlayer]);
+  }, [venueId, mode, onChangeMode, onSelectPlayer, lookupSatelliteVoucher]);
+
+  const lookupByCodeRef = useRef(lookupByCode);
+  lookupByCodeRef.current = lookupByCode;
+
+  const stopCamera = useCallback(() => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setCameraOn(false);
+  }, []);
+
+  const startCamera = useCallback(async () => {
+    setErrorMsg('');
+    setCameraOn(true);
+    try {
+      const { startCardCamera, extractQrCodeValue } = await import('./cashierDeviceActions');
+      await startCardCamera({
+        streamRef,
+        videoRef,
+        handleScanResult: (raw) => {
+          stopCamera();
+          lookupByCodeRef.current?.(extractQrCodeValue(raw));
+        },
+      });
+    } catch {
+      stopCamera();
+      setErrorMsg('Camera Access Denied Or Unavailable');
+    }
+  }, [stopCamera]);
+
+  // Release the camera when the dialog closes
+  useEffect(() => () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+  }, []);
+
+  // A USB / Bluetooth scanner that fires while no text box has focus (for
+  // example with a player already selected) is handled here, so the scan
+  // replaces the player in place and the dialog stays open.
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const onMemberCardScan = (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!parsed || (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id')) return;
+      const code = parsed.code || parsed.raw;
+      if (!code || /^STAFF-/i.test(code)) return;
+      event.preventDefault();
+      stopCamera();
+      lookupByCodeRef.current?.(code);
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onMemberCardScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onMemberCardScan);
+  }, [venueId, stopCamera]);
 
   const handleManualCodeScan = async (e) => {
     e.preventDefault();
@@ -466,16 +573,20 @@ export default function CashierSeatAndTournamentModal({
 
   // Auto-focus scan input when no player is selected yet
   useEffect(() => {
-    if (selectedPlayer) return undefined;
+    if (selectedPlayer && !changingPlayer) return undefined;
     const t = setTimeout(() => {
       try { scanInputRef.current?.focus(); } catch { /* ignore */ }
     }, 40);
     return () => clearTimeout(t);
-  }, [selectedPlayer]);
+  }, [selectedPlayer, changingPlayer]);
+
+  useEffect(() => {
+    setChangingPlayer(false);
+  }, [selectedPlayer?.id]);
 
   // Auto-lookup structured QR codes typed without Enter suffix
   useEffect(() => {
-    if (selectedPlayer || scanningCode) return undefined;
+    if (scanningCode) return undefined;
     const trimmed = scanInput.trim();
     if (!trimmed) {
       lastAutoScanRef.current = '';
@@ -497,7 +608,7 @@ export default function CashierSeatAndTournamentModal({
       lookupByCode(parsed.code);
     }, 260);
     return () => clearTimeout(t);
-  }, [selectedPlayer, scanningCode, scanInput, lookupByCode]);
+  }, [scanningCode, scanInput, lookupByCode, lookupSatelliteVoucher]);
 
   const maybePrintBuyinReceipt = async (tournament, entryData, actionLabel) => {
     try {
@@ -776,7 +887,7 @@ export default function CashierSeatAndTournamentModal({
       }
       const label = kind === 'addon' ? 'Add-On Recorded' : 'Rebuy Recorded';
       const text = `${label} For ${playerDisplayName} In ${tournament.name || 'Tournament'}`;
-      const amt = kind === 'addon' ? Number(tournament.addon_cost || 0) : Number(tournament.rebuy_cost || 0);
+      const amt = kind === 'addon' ? Number(tournament.addon_amount || 0) : Number(tournament.rebuy_amount || 0);
       playScanTone('success');
       recordScanTelemetry({
         venueId,
@@ -813,6 +924,64 @@ export default function CashierSeatAndTournamentModal({
     title31Row && (title31Row.tier === 'ctr' || title31Row.tier === 'mtl' || title31Row.tier === 'watch' || title31Row.structuring_review)
   );
 
+  const scanPanel = (
+    <div className="space-y-2.5">
+      <p className="text-xs font-semibold text-[#BDD0E2]">
+        Scan A Member QR Card (Camera Or Bluetooth / USB Scanner) Or Enter Card Number
+      </p>
+      <form onSubmit={handleManualCodeScan} className="flex gap-2">
+        <input
+          ref={scanInputRef}
+          type="text"
+          value={scanInput}
+          onChange={(e) => setScanInput(e.target.value)}
+          placeholder="Scan QR Code Or Card Number..."
+          className="flex-1 bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] outline-none focus:border-[#1054AE]"
+        />
+        <SatinButton variant="primary" size="sm" type="submit" disabled={scanningCode || !scanInput.trim()}>
+          {scanningCode ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Lookup'}
+        </SatinButton>
+      </form>
+      {cameraOn && (
+        <div
+          data-testid="cashier-seat-tourn-camera"
+          className="relative rounded-xl overflow-hidden border-2 border-[#445E77] bg-black"
+        >
+          <video ref={videoRef} className="w-full aspect-[4/3] object-cover" playsInline muted />
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+            <div className="w-40 h-40 border-2 border-white/30 rounded-2xl" />
+          </div>
+        </div>
+      )}
+      <div className={typeof onRequestSearch === 'function' ? 'grid grid-cols-2 gap-2' : ''}>
+        <SatinButton
+          variant={cameraOn ? 'danger' : 'secondary'}
+          size="sm"
+          onClick={() => (cameraOn ? stopCamera() : startCamera())}
+          data-testid="cashier-seat-tourn-camera-toggle"
+          className="w-full inline-flex items-center justify-center gap-1.5 text-xs"
+        >
+          <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
+          {cameraOn ? 'Stop Camera' : 'Scan With Camera'}
+        </SatinButton>
+        {typeof onRequestSearch === 'function' && (
+          <SatinButton
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              stopCamera();
+              onRequestSearch();
+            }}
+            data-testid="cashier-seat-tourn-find-by-name"
+            className="w-full inline-flex items-center justify-center gap-1.5 text-xs"
+          >
+            <Search className="w-3.5 h-3.5" aria-hidden="true" /> Find By Name
+          </SatinButton>
+        )}
+      </div>
+    </div>
+  );
+
   return (
     <SatinDialog
       id="cashier-seat-and-tournament"
@@ -836,41 +1005,6 @@ export default function CashierSeatAndTournamentModal({
           <X className="w-5 h-5" />
         </button>
       </div>
-
-      {typeof onChangeMode === 'function' && (
-        <div className="grid grid-cols-2 gap-2 mb-4" role="tablist" aria-label="Cashier QR Action Mode">
-          <SatinButton
-            variant={mode === 'register_tournament' ? 'primary' : 'secondary'}
-            size="sm"
-            onClick={() => {
-              manualModePickedRef.current = true;
-              setAutoSwitchNote('');
-              onChangeMode('register_tournament');
-            }}
-            className="inline-flex items-center justify-center gap-1.5 text-xs"
-          >
-            <Trophy className="w-3.5 h-3.5" aria-hidden="true" /> Tournament Registration
-          </SatinButton>
-          <SatinButton
-            variant={mode === 'seat_cash' ? 'primary' : 'secondary'}
-            size="sm"
-            onClick={() => {
-              manualModePickedRef.current = true;
-              setAutoSwitchNote('');
-              onChangeMode('seat_cash');
-            }}
-            className="inline-flex items-center justify-center gap-1.5 text-xs"
-          >
-            <Armchair className="w-3.5 h-3.5" aria-hidden="true" /> Seat In Cash Game
-          </SatinButton>
-        </div>
-      )}
-
-      {autoSwitchNote && (
-        <div role="status" className="mb-3 px-3 py-2 rounded-xl bg-[#132A42] border border-[#2A4560] text-xs text-[#BDD0E2]">
-          {autoSwitchNote}
-        </div>
-      )}
 
       {/* Selected Player Banner with Face-Match Avatar, Compliance Alerts & Title 31 Badge */}
       <div className="bg-[#040D18] border border-[#445E77] rounded-xl p-3.5 mb-4 space-y-2.5">
@@ -901,10 +1035,15 @@ export default function CashierSeatAndTournamentModal({
               <SatinButton
                 variant="secondary"
                 size="sm"
-                onClick={() => onRequestScan?.()}
+                onClick={() => {
+                  stopCamera();
+                  setScanInput('');
+                  setChangingPlayer((prev) => !prev);
+                }}
+                data-testid="cashier-seat-tourn-change-player"
                 className="inline-flex items-center gap-1.5 shrink-0 text-xs"
               >
-                <QrCode className="w-3.5 h-3.5" /> Scan Different Card
+                <QrCode className="w-3.5 h-3.5" aria-hidden="true" /> {changingPlayer ? 'Keep Player' : 'Change Player'}
               </SatinButton>
             </div>
 
@@ -953,34 +1092,10 @@ export default function CashierSeatAndTournamentModal({
                 </div>
               </div>
             )}
+            {changingPlayer && scanPanel}
           </>
         ) : (
-          <div className="space-y-2.5">
-            <p className="text-xs font-semibold text-[#BDD0E2]">
-              Scan A Member QR Card (Camera Or Bluetooth / USB Scanner) Or Enter Card Number
-            </p>
-            <form onSubmit={handleManualCodeScan} className="flex gap-2">
-              <input
-                ref={scanInputRef}
-                type="text"
-                value={scanInput}
-                onChange={(e) => setScanInput(e.target.value)}
-                placeholder="Scan QR Code Or Card Number..."
-                className="flex-1 bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] outline-none focus:border-[#1054AE]"
-              />
-              <SatinButton variant="primary" size="sm" type="submit" disabled={scanningCode || !scanInput.trim()}>
-                {scanningCode ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Lookup'}
-              </SatinButton>
-            </form>
-            <SatinButton
-              variant="secondary"
-              size="sm"
-              onClick={() => onRequestScan?.()}
-              className="w-full inline-flex items-center justify-center gap-1.5 text-xs"
-            >
-              <QrCode className="w-3.5 h-3.5" /> Open Camera QR Scanner
-            </SatinButton>
-          </div>
+          scanPanel
         )}
       </div>
 
@@ -1105,6 +1220,12 @@ export default function CashierSeatAndTournamentModal({
       {loading ? (
         <div className="py-10 flex justify-center">
           <Loader2 className="w-6 h-6 animate-spin text-[#F2F7FF]" />
+        </div>
+      ) : loadFailed ? (
+        <div className="text-center py-6">
+          <SatinButton variant="secondary" onClick={loadData} data-testid="cashier-seat-tourn-retry">
+            <RefreshCw className="w-4 h-4 mr-1.5 inline" aria-hidden="true" /> Try Again
+          </SatinButton>
         </div>
       ) : mode === 'seat_cash' ? (
         <div className="space-y-4">

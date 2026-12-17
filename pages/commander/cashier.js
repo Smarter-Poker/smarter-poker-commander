@@ -165,6 +165,7 @@ export default function Cashier() {
   useEffect(() => { busEmit.sessionStart('commander-cashier'); }, []);
 
   const [transactions, setTransactions] = useState([]);
+  const [transactionTotal, setTransactionTotal] = useState(0);
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -426,11 +427,12 @@ export default function Cashier() {
           if (!pinVerifying) { setPinStep(false); setDualCustodyRequired(false); }
           return;
         }
+        if (scanning) { cancelScanRef.current?.(); return; }
         if (showComplianceDrawer) { setShowComplianceDrawer(false); return; }
         if (receiptPreviewTx) { setReceiptPreviewTx(null); return; }
         if (showPrintCard) { setShowPrintCard(false); return; }
         if (showPlayerHistory) { setShowPlayerHistory(false); return; }
-        if (showPlayerSearch) { setShowPlayerSearch(false); return; }
+        if (showPlayerSearch) { closePlayerSearchRef.current?.(); return; }
         if (cageOpMode) { setCageOpMode(null); return; }
         if (showBuyIn) { setShowBuyIn(false); return; }
         if (showAddTime) { setShowAddTime(false); return; }
@@ -442,11 +444,15 @@ export default function Cashier() {
       }
       const tag = String(e.target?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
-      const anyOpen = pinStep || showComplianceDrawer || receiptPreviewTx || showPrintCard || showPlayerHistory || showPlayerSearch || cageOpMode || showBuyIn || showAddTime || showMembership || seatOrTournMode || showTournamentCashOut;
+      const anyOpen = pinStep || showComplianceDrawer || receiptPreviewTx || showPrintCard || showPlayerHistory || showPlayerSearch || cageOpMode || showBuyIn || showAddTime || showMembership || seatOrTournMode || showTournamentCashOut
+        || scanning || voidDraft || showChipFillsDrawer || showVaultMarkersDrawer
+        // Any satin dialog (confirmations included) owns the keyboard while it is open.
+        || Boolean(document.querySelector('[data-satin-scrim]'));
       if (anyOpen || isHardwareWedgeBurstActive()) return;
       const k = String(e.key || '').toLowerCase();
       if (k === '/') {
         e.preventDefault();
+        pendingModalRef.current = null;
         setShowPlayerSearch(true);
       } else if (e.shiftKey || (e.key.length === 1 && e.key !== e.key.toLowerCase())) {
         return;
@@ -460,12 +466,13 @@ export default function Cashier() {
         setCageOpMode('cash_out');
       } else if (k === 't' && showClubFeatures) {
         e.preventDefault();
+        setSelectedTime(null);
         setShowAddTime(true);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pinStep, pinVerifying, showComplianceDrawer, receiptPreviewTx, showPrintCard, showPlayerHistory, showPlayerSearch, cageOpMode, showBuyIn, showAddTime, showMembership, seatOrTournMode, showTournamentCashOut, showClubFeatures]);
+  }, [pinStep, pinVerifying, showComplianceDrawer, receiptPreviewTx, showPrintCard, showPlayerHistory, showPlayerSearch, cageOpMode, showBuyIn, showAddTime, showMembership, seatOrTournMode, showTournamentCashOut, showClubFeatures, scanning, voidDraft, showChipFillsDrawer, showVaultMarkersDrawer]);
 
   const fetchData = useCallback(async () => {
     if (!venueId) return;
@@ -485,6 +492,7 @@ export default function Cashier() {
       setBusinessDate(today || '');
       setLoadError(null);
       setTransactions(asArray(txJson?.data));
+      setTransactionTotal(Number(txJson?.total_count) || 0);
       setSummary(asObject(txJson?.summary));
 
       // Non-blocking Title 31 active alert badge count
@@ -643,7 +651,8 @@ export default function Cashier() {
     const resolvedMemberId = Array.isArray(member_id)
       ? member_id[0]
       : (member_id || (Array.isArray(memberId) ? memberId[0] : memberId));
-    if (!resolvedAction || !resolvedMemberId) return;
+    // A link that names only the member (global search "Cashier") selects that player and opens nothing.
+    if (!resolvedMemberId) return;
     const needsClub = ['addtime', 'buy_time', 'membership'].includes(resolvedAction);
     if (needsClub && (!venueConfiguration || venueConfiguration.venueId !== venueId || pricingLoading)) return;
     if (needsClub && !showClubFeatures) {
@@ -680,6 +689,7 @@ export default function Cashier() {
               phone: m.phone,
             });
             if (resolvedAction === 'addtime' || resolvedAction === 'buy_time') {
+              setSelectedTime(null);
               setShowAddTime(true);
             } else if (resolvedAction === 'membership') {
               setSelectedTier(null);
@@ -689,10 +699,15 @@ export default function Cashier() {
             } else if (resolvedAction === 'register_tournament') {
               setSeatOrTournMode('register_tournament');
             }
+          } else {
+            setMessage({ type: 'error', text: 'Could Not Load That Member. Find The Player Here.' });
           }
+        } else if (!cancelled) {
+          setMessage({ type: 'error', text: extractErrorMessage(json, 'Could Not Load That Member. Find The Player Here.') });
         }
       } catch (err) {
         console.warn('[Cashier] Auto-load member error:', err);
+        if (!cancelled) setMessage({ type: 'error', text: 'Could Not Load That Member. Find The Player Here.' });
       }
       if (!cancelled) {
         router.replace('/commander/cashier', undefined, { shallow: true });
@@ -752,7 +767,7 @@ export default function Cashier() {
     } catch (err) {
       console.warn('Camera Error:', err);
       setMessage({ type: 'error', text: 'Camera Access Denied Or Unavailable' });
-      stopScan();
+      cancelScan();
     }
   };
 
@@ -767,13 +782,65 @@ export default function Cashier() {
     setScanning(false);
   };
 
+  /**
+   * The flow a player lookup was started from (Find Player inside Buy In, Add
+   * Time, Tournament Registration and so on) is held in pendingModalRef until
+   * the lookup ends. Every way a lookup can end goes through one of these two
+   * helpers, so a finished or abandoned lookup always returns to the flow it
+   * came from and can never leave a stale target behind to hijack a later,
+   * unrelated scan.
+   */
+  const openCashierFlow = (flow) => {
+    if (flow === 'buyin') setShowBuyIn(true);
+    else if (flow === 'cash_out' || flow === 'chip_fill' || flow === 'table_credit') setCageOpMode(flow);
+    else if (flow === 'addtime' && showClubFeatures) setShowAddTime(true);
+    else if (flow === 'membership' && showClubFeatures) {
+      setSelectedTier(null);
+      setShowMembership(true);
+    } else if (flow === 'register_tournament' || flow === 'seat_cash') setSeatOrTournMode(flow);
+    else return false;
+    return true;
+  };
+
+  const resumePendingFlow = () => {
+    const flow = pendingModalRef.current;
+    pendingModalRef.current = null;
+    return flow ? openCashierFlow(flow) : false;
+  };
+
+  const openPlayerSearch = (returnTo = null) => {
+    pendingModalRef.current = returnTo;
+    setShowPlayerSearch(true);
+  };
+
+  const closePlayerSearch = () => {
+    setShowPlayerSearch(false);
+    setSearchQuery('');
+    setSearchResults([]);
+    resumePendingFlow();
+  };
+  const closePlayerSearchRef = useRef(null);
+  closePlayerSearchRef.current = closePlayerSearch;
+
+  const cancelScan = () => {
+    stopScan();
+    resumePendingFlow();
+  };
+  const cancelScanRef = useRef(null);
+  cancelScanRef.current = cancelScan;
+
   const handleScanResult = async (qrData) => {
     stopScan();
     try {
       const { extractQrCodeValue } = await loadCashierDeviceActions();
       const code = extractQrCodeValue(qrData);
-      if (!code) return;
+      if (!code) {
+        resumePendingFlow();
+        return;
+      }
       if (/^SAT1\./i.test(code) || /^SAT-[A-Z0-9-]{4,}$/i.test(code)) {
+        pendingModalRef.current = null;
+        setShowPlayerSearch(false);
         setPendingVoucherToken(code);
         setSeatOrTournMode('register_tournament');
         return;
@@ -790,6 +857,8 @@ export default function Cashier() {
           type: 'error',
           text: extractErrorMessage(scanJson, 'Member Is Banned, Suspended, Or Self-Excluded'),
         });
+        setShowPlayerSearch(false);
+        resumePendingFlow();
         return;
       }
       if (scanRes.ok) {
@@ -804,12 +873,17 @@ export default function Cashier() {
           type: 'error',
           text: extractErrorMessage(scanJson, 'Unable To Verify Member Card'),
         });
+        setShowPlayerSearch(false);
+        resumePendingFlow();
         return;
       }
+      // Not found: keep the originating flow pending and let staff pick the member by hand.
       setMessage({ type: 'error', text: 'Card Not Found At This Club. Select The Member By Card Number.' });
       setShowPlayerSearch(true);
     } catch {
       setMessage({ type: 'error', text: 'Error Looking Up Player' });
+      setShowPlayerSearch(false);
+      resumePendingFlow();
     }
   };
 
@@ -898,14 +972,10 @@ export default function Cashier() {
     setSearchQuery('');
     setSearchResults([]);
 
-    if (pendingModalRef.current === 'buyin') setShowBuyIn(true);
-    else if (pendingModalRef.current === 'cash_out') setCageOpMode('cash_out');
-    else if (pendingModalRef.current === 'addtime' && showClubFeatures) setShowAddTime(true);
-    else if (pendingModalRef.current === 'membership' && showClubFeatures) {
-      setSelectedTier(null);
-      setShowMembership(true);
-    } else if (
-      fromQrScan
+    const resumed = resumePendingFlow();
+    if (
+      !resumed
+      && fromQrScan
       && !showBuyIn
       && !showAddTime
       && !showMembership
@@ -913,14 +983,14 @@ export default function Cashier() {
       && !seatOrTournMode
       && !showTournamentCashOut
     ) {
-      // QR scan on Cashier routes according to per-station default scan action (defaults to Tournament Registration)
+      // A scan that was not started from inside an action follows the per-station
+      // default scan action (Tournament Registration unless the station chose another).
       if (defaultScanMode === 'seat_cash') setSeatOrTournMode('seat_cash');
       else if (defaultScanMode === 'buy_in') setShowBuyIn(true);
       else if (defaultScanMode === 'cash_out') setCageOpMode('cash_out');
       else if (defaultScanMode === 'profile_only') { /* keep player account focused on cage strip */ }
       else setSeatOrTournMode('register_tournament');
     }
-    pendingModalRef.current = null;
   };
 
   const [defaultScanMode, setDefaultScanMode] = useState(() => {
@@ -1452,6 +1522,7 @@ export default function Cashier() {
       const timeLabel = hours > 0 ? `${hours}h ${remainMins > 0 ? `${remainMins}m` : ''}`.trim() : `${mins}m`;
       setSelectedPlayer(prev => prev ? { ...prev, time_balance_minutes: newBalance } : prev);
       setShowAddTime(false);
+      setSelectedTime(null);
       sessionStorage.removeItem(purchaseSlot);
       if (wasReplayed) {
         setMessage({ type: 'success', text: 'Purchase Already Recorded - Balance Confirmed' });
@@ -1832,9 +1903,18 @@ export default function Cashier() {
         {}
       );
       const json = await readJson(res);
-      setPlayerHistory(res.ok && json?.success ? asArray(json?.data) : []);
+      if (res.ok && json?.success) {
+        setPlayerHistory(asArray(json?.data));
+      } else {
+        // A failed load is an error, never "No Transactions Found".
+        setPlayerHistory([]);
+        setShowPlayerHistory(false);
+        setMessage({ type: 'error', text: extractErrorMessage(json, 'Could Not Load Player History') });
+      }
     } catch {
       setPlayerHistory([]);
+      setShowPlayerHistory(false);
+      setMessage({ type: 'error', text: 'Could Not Load Player History' });
     } finally {
       setPlayerHistoryLoading(false);
     }
@@ -1850,7 +1930,7 @@ export default function Cashier() {
   // NFC and thermal-printer actions load on first use (device hardware most
   // cages never touch), keeping them out of the page's first load.
   const handleNfcTap = () => loadCashierDeviceActions()
-    .then((m) => m.toggleNfcTap({ nfcListening, stopNfcRef, setNfcListening, setMessage, setShowPlayerSearch, handleScanResult }))
+    .then((m) => m.toggleNfcTap({ nfcListening, stopNfcRef, setNfcListening, setMessage, setShowPlayerSearch, handleScanResult: (value) => handleScanResultRef.current?.(value) }))
     .catch(() => setMessage({ type: 'error', text: 'Unable To Start NFC Reader' }));
 
   const handleThermalToolbarPrint = () => loadCashierDeviceActions()
@@ -1913,7 +1993,7 @@ export default function Cashier() {
 
         {/* Message Toast (C-P0-2: guaranteed string) */}
         {message && (
-          <div className={`mx-4 mt-3 px-4 py-3 rounded-xl flex items-center gap-2 text-sm font-medium ${toastClasses}`} role="status">
+          <div className={`fixed top-3 inset-x-4 z-[100000] mx-auto max-w-xl px-4 py-3 rounded-xl flex items-center gap-2 text-sm font-medium shadow-2xl backdrop-blur pointer-events-none ${toastClasses}`} role="status" data-testid="cashier-toast">
             {message.type === 'success'
               ? <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
               : <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />}
@@ -1932,7 +2012,7 @@ export default function Cashier() {
             <CobaltCashierActions
               showClubFeatures={showClubFeatures}
               scanning={scanning}
-              onScan={() => { if (scanning) stopScan(); else setShowPlayerSearch(true); }}
+              onScan={() => { if (scanning) cancelScan(); else openPlayerSearch(); }}
               onAction={openPriorityAction}
             >
               <SatinPanel as="section" depth="inset" className={cashierStyles.player} aria-label="Selected Player Status">
@@ -1956,7 +2036,7 @@ export default function Cashier() {
                     <div className={cashierStyles.playerActions}>
                       <SatinButton size="sm" onClick={loadPlayerHistory}><History size={15} /> History</SatinButton>
                       <SatinButton size="sm" onClick={() => openPrintCardFor(selectedPlayer)}><Printer size={15} /> Print Card</SatinButton>
-                      <SatinButton size="sm" onClick={() => setShowPlayerSearch(true)}>Switch Player</SatinButton>
+                      <SatinButton size="sm" onClick={() => openPlayerSearch()}>Switch Player</SatinButton>
                       <SatinButton variant="ghost" size="sm" aria-label="Clear Selected Player"
                         onClick={() => { setSelectedPlayer(null); emitCustomerDisplay({ clear: true }); }}><X size={17} /></SatinButton>
                     </div>
@@ -2004,7 +2084,7 @@ export default function Cashier() {
                 <SatinButton
                   variant="danger"
                   size="sm"
-                  onClick={stopScan}
+                  onClick={cancelScan}
                   className="absolute top-3 right-3 px-4 py-2 text-sm font-bold z-10"
                 >
                   Stop Scanning
@@ -2106,6 +2186,7 @@ export default function Cashier() {
               <CashierSecondaryModals
                 section="log"
                 transactions={transactions}
+                totalCount={transactionTotal}
                 formatCurrency={formatCurrency}
                 onPreviewReceipt={setReceiptPreviewTx}
                 onVoidTransaction={voidTransaction}
@@ -2117,15 +2198,13 @@ export default function Cashier() {
 
         {/* === CASH-OUT / CHIP FILL / TABLE CREDIT MODAL (Lazy-Loaded) === */}
         {cageOpMode && (
+          // Stays mounted while a player is looked up so the entered amount, table and notes survive.
+          <div hidden={scanning || undefined}>
           <CageOperationModal
             mode={cageOpMode}
             venueId={venueId}
             selectedPlayer={selectedPlayer}
-            onFindPlayer={() => {
-              pendingModalRef.current = cageOpMode;
-              setCageOpMode(null);
-              setShowPlayerSearch(true);
-            }}
+            onFindPlayer={() => openPlayerSearch(cageOpMode)}
             onClose={() => setCageOpMode(null)}
             onSubmit={payload => requestPinFor({ type: 'cage_op', payload })}
             actionLoading={actionLoading}
@@ -2133,6 +2212,7 @@ export default function Cashier() {
             verifiedStaff={verifiedStaff}
             onLockPin={lockPin}
           />
+          </div>
         )}
 
         {/* === LAZY-LOADED SECONDARY MODALS (Success, Search, Buy-In, Add Time, Membership & PIN Keypad) === */}
@@ -2147,7 +2227,7 @@ export default function Cashier() {
             searchResults={searchResults}
             searchLoading={searchLoading}
             searchLoadedOnce={searchLoadedOnce}
-            onClosePlayerSearch={() => { setShowPlayerSearch(false); setSearchQuery(''); setSearchResults([]); }}
+            onClosePlayerSearch={closePlayerSearch}
             onStartScan={() => { setShowPlayerSearch(false); startScan(); }}
             onScanResult={handleScanResult}
             onSelectMember={selectMember}
@@ -2160,7 +2240,7 @@ export default function Cashier() {
             setPayMethod={setPayMethod}
             formatCurrency={formatCurrency}
             onCloseBuyIn={() => setShowBuyIn(false)}
-            onFindPlayerForBuyIn={() => { setShowBuyIn(false); pendingModalRef.current = 'buyin'; setShowPlayerSearch(true); }}
+            onFindPlayerForBuyIn={() => { setShowBuyIn(false); openPlayerSearch('buyin'); }}
             showAddTime={showClubFeatures && showAddTime}
             timeOptions={TIME_OPTIONS}
             selectedTime={selectedTime}
@@ -2171,7 +2251,7 @@ export default function Cashier() {
             showRecentTime={showRecentTime}
             setShowRecentTime={setShowRecentTime}
             onCloseAddTime={() => setShowAddTime(false)}
-            onFindPlayerForAddTime={() => { setShowAddTime(false); pendingModalRef.current = 'addtime'; setShowPlayerSearch(true); }}
+            onFindPlayerForAddTime={() => { setShowAddTime(false); openPlayerSearch('addtime'); }}
             timeRateUnavailableLabel="Time Rate Unavailable"
             retryPricingLabel="Retry Pricing"
             showMembership={showClubFeatures && showMembership}
@@ -2193,7 +2273,7 @@ export default function Cashier() {
             showRecentMembership={showRecentMembership}
             setShowRecentMembership={setShowRecentMembership}
             onCloseMembership={() => setShowMembership(false)}
-            onFindPlayerForMembership={() => { setShowMembership(false); pendingModalRef.current = 'membership'; setShowPlayerSearch(true); }}
+            onFindPlayerForMembership={() => { setShowMembership(false); openPlayerSearch('membership'); }}
             onLoadHistory={loadPlayerHistory}
             onRetryPricing={loadPricing}
             onVoidTransaction={voidTransaction}
@@ -2242,7 +2322,7 @@ export default function Cashier() {
             venueId={venueId}
             venueName={venueName}
             businessDate={businessDate}
-            expectedBank={summary?.expected_cash_drawer || 0}
+            expectedBank={(Number(summary?.opening_bank) || 0) + (Number(summary?.expected_cash_drawer) || 0)}
             selectedPlayer={selectedPlayer}
             onClose={() => setShowComplianceDrawer(false)}
             onTitle31Summary={({ ctrCount = 0, mtlCount = 0 }) => {
@@ -2298,9 +2378,10 @@ export default function Cashier() {
             onSelectPlayer={selectMember}
             onClearPlayer={() => setSelectedPlayer(null)}
             onMirrorDisplay={emitCustomerDisplay}
-            onRequestScan={() => {
+            onRequestSearch={() => {
+              const returnTo = seatOrTournMode;
               setSeatOrTournMode(null);
-              startScan();
+              openPlayerSearch(returnTo);
             }}
             onNotify={setMessage}
             onClose={() => {

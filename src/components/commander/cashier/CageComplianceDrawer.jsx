@@ -7,7 +7,7 @@
  *   2. Denomination Counter (Chips $1-$5,000 + Cash Bills + Expected Bank Variance + Reset)
  *   3. Player Chip Vault (Safety Box Deposit, Withdraw, Close & Custody Receipt Print)
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   ShieldAlert, Calculator, Vault, X, RefreshCw, Download, RotateCcw,
   Plus, Minus, Printer, ArrowDownLeft, ArrowUpRight, Lock, CheckCircle2,
@@ -206,6 +206,11 @@ export default function CageComplianceDrawer({
     return () => clearTimeout(t);
   }, [notice]);
 
+  // The page passes a fresh callback on every render; holding it in a ref keeps
+  // the loaders stable so an open drawer does not refetch and flash spinners.
+  const onTitle31SummaryRef = useRef(onTitle31Summary);
+  onTitle31SummaryRef.current = onTitle31Summary;
+
   const loadTitle31 = useCallback(async () => {
     if (!venueId) return;
     setT31Loading(true);
@@ -226,15 +231,15 @@ export default function CageComplianceDrawer({
       setT31Players(list);
       setT31Date(data.business_date || businessDate || '');
       setT31Counts({ ctr, mtl, watch });
-      if (typeof onTitle31Summary === 'function') {
-        onTitle31Summary({ ctrCount: ctr, mtlCount: mtl, watchCount: watch });
+      if (typeof onTitle31SummaryRef.current === 'function') {
+        onTitle31SummaryRef.current({ ctrCount: ctr, mtlCount: mtl, watchCount: watch });
       }
     } catch {
       setT31Error('Failed To Load Title 31 Report');
     } finally {
       setT31Loading(false);
     }
-  }, [venueId, businessDate, onTitle31Summary]);
+  }, [venueId, businessDate]);
 
   const loadPlayerBoxes = useCallback(async () => {
     if (!venueId) return;

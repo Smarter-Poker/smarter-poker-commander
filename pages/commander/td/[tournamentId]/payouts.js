@@ -419,7 +419,7 @@ export default function TDPayouts() {
         .map(e => ({
             entry_id: e.id,
             player_id: e.player_id || null,
-            member_id: e.member_id || null,
+            member_id: e.member_id || e.metadata?.member_id || null,
             tournament_name: tournamentInfo?.name || 'Tournament',
             player_name: e.profiles?.display_name || e.player_name || 'Player',
             position: Number(e.payout_position) || Number(e.finish_position) || null,

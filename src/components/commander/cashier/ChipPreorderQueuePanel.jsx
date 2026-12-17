@@ -32,6 +32,8 @@ export default function ChipPreorderQueuePanel() {
         const d = apiData(json) || {};
         setOrders(Array.isArray(d.orders) ? d.orders : []);
         setSummary(d.summary || { requested_count: 0, racked_count: 0, total_value: 0 });
+      } else {
+        setNotice({ type: 'error', text: 'Could Not Load Chip Pre-Orders' });
       }
     } catch {
       setNotice({ type: 'error', text: 'Connection Error Loading Chip Pre-Orders' });

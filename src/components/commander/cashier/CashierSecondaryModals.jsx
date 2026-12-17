@@ -84,6 +84,7 @@ export function CashierSuccessOverlay({ successOverlay }) {
 
 export function CashierTransactionLogPanel({
   transactions = [],
+  totalCount = 0,
   formatCurrency,
   onPreviewReceipt,
   onVoidTransaction,
@@ -93,7 +94,9 @@ export function CashierTransactionLogPanel({
       {transactions.length > 0 && (
         <div className="flex items-center justify-between mb-2">
           <p className="text-xs text-[#BDD0E2] font-semibold">
-            {transactions.length} Transactions Today
+            {Number(totalCount) > transactions.length
+              ? `Latest ${transactions.length} Of ${Number(totalCount)} Transactions Today`
+              : `${transactions.length} Transactions Today`}
           </p>
           <button
             type="button"
@@ -980,6 +983,7 @@ export default function CashierSecondaryModals(props) {
     return (
       <CashierTransactionLogPanel
         transactions={props.transactions}
+        totalCount={props.totalCount}
         formatCurrency={props.formatCurrency}
         onPreviewReceipt={props.onPreviewReceipt}
         onVoidTransaction={props.onVoidTransaction}

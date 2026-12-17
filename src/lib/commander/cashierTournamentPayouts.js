@@ -8,7 +8,8 @@ export function cashierTournamentPayoutRows(tournament, entries) {
     .map(entry => ({
       entry_id: entry.id,
       player_id: entry.player_id || null,
-      member_id: entry.member_id || null,
+      // A walk-in member's card id is stored in metadata (register.js); there is no member_id column.
+      member_id: entry.member_id || entry.metadata?.member_id || null,
       tournament_name: tournament?.name || 'Tournament',
       player_name: entry.profiles?.display_name || entry.player_name || 'Player',
       position: Number(entry.payout_position) || Number(entry.finish_position) || null,
