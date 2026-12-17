@@ -31,6 +31,7 @@ import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { isUnpaidSelfRegistration } from '../../../../src/lib/commander/checkinCode';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { memberTagFor, normalizeMemberId } from '../../cashier/title31';
 import { awardTournamentEntryComp, voidTournamentEntryComp } from '../../../../src/lib/commander/compRateEarning';
 import { lookupVenueMemberByScan, checkMemberScanEligibility } from '../../../../src/lib/commander/memberQrLookup';
 import { emitBlockedScanSecurityAlert } from '../../../../src/lib/commander/blockedScanAlert';
@@ -165,7 +166,21 @@ const buyInChargeKey = (entryId) => `tournament_register:${entryId}`;
  * the unique idempotency_key index: a second writer for the same entry is
  * refused by the database and answers from the row that is already there.
  */
-async function recordBuyInCharge({ tournament, tournamentId, entry, playerName, paymentMethod, staff, totalAmount, chargeKey = null }) {
+/**
+ * The buy-in row's note. `memberId` is the VERIFIED venue member of the entry
+ * (never a request field): it is written as the ledger's own [MEMBER:<id>]
+ * tag, the one the cashier POST writes, so the buy-in is in the member's
+ * by-id Title 31 total and history (2026-12-17; it used to carry a name only).
+ * The tag leads the note because two readers anchor on its END:
+ * directorDesk.originalBuyIn and entries/[entryId]/receipt.js ("... (ID: <entry>)").
+ */
+export function buyInChargeNotes({ tournament, entry, memberId = null }) {
+  const linkedMemberId = normalizeMemberId(memberId == null ? '' : String(memberId));
+  const text = `Tournament: ${tournament.name || 'Tournament'} (Buy-In: $${tournament.buyin_amount || 0}, Fee: $${tournament.buyin_fee || 0}) (ID: ${entry.id})`;
+  return linkedMemberId ? `${memberTagFor(linkedMemberId)} ${text}` : text;
+}
+
+async function recordBuyInCharge({ tournament, tournamentId, entry, playerName, paymentMethod, staff, totalAmount, chargeKey = null, memberId = null }) {
   const { error } = await getSupabase().from('commander_cash_transactions').insert({
     venue_id: tournament.venue_id,
     tournament_id: tournamentId,
@@ -180,7 +195,7 @@ async function recordBuyInCharge({ tournament, tournamentId, entry, playerName, 
     payment_method: normalizeCashTxPaymentMethod(paymentMethod),
     // 2026-07-25 audit fix: _staff is out of scope here; use the staff param
     processed_by: staff.id || null,
-    notes: `Tournament: ${tournament.name || 'Tournament'} (Buy-In: $${tournament.buyin_amount || 0}, Fee: $${tournament.buyin_fee || 0}) (ID: ${entry.id})`,
+    notes: buyInChargeNotes({ tournament, entry, memberId }),
     ...(chargeKey ? { idempotency_key: chargeKey } : {}),
   });
   if (error && chargeKey && isUniqueViolation(error)) {
@@ -249,6 +264,8 @@ async function replayKeyedRegistration({ tournament, tournamentId, operation, st
       playerName: playerName || saved.player_name || 'Unknown Player',
       paymentMethod: saved.payment_method,
       staff, totalAmount, chargeKey: buyInChargeKey(saved.id),
+      // The member the first attempt verified and stored on the entry.
+      memberId: savedMeta.member_id || null,
     });
     if (charge.error) {
       console.error('[tournaments/register] replay could not confirm the buy-in row', {
@@ -1612,6 +1629,8 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       const { error: cashTxError } = await recordBuyInCharge({
         tournament, tournamentId, entry, playerName: pName, paymentMethod, staff, totalAmount,
         chargeKey: operation ? buyInChargeKey(entry.id) : null,
+        // Verified above against this venue's member records; never body.member_id.
+        memberId: venueMemberId,
       });
 
       if (cashTxError) {

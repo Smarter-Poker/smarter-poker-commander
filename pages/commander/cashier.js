@@ -1066,7 +1066,10 @@ export default function Cashier() {
   // The pickup banner. An order recorded for this member card (by id) is the
   // member's. An order recorded with no member at all that carries the same
   // name is only a possibility: it is labelled and cannot be dispensed until
-  // the cashier confirms who is at the window. No name is sent in a request.
+  // the cashier confirms who is at the window. No name is sent in a request:
+  // for a member the server finds the same-name orders from the member record
+  // (include_name_matches=1). A waitlist-only player has no member record, so
+  // the room queue the panel already loads is matched here instead.
   const preorderMemberId = realMemberId(selectedPlayer);
   const preorderPlayerName = selectedPlayer?.player_name || '';
   useEffect(() => {
@@ -1078,16 +1081,18 @@ export default function Cashier() {
     const read = (url) => commanderFetch(url)
       .then((res) => readJson(res).then((json) => (res.ok && json?.success ? asArray(apiData(json).orders) : null)))
       .catch(() => null);
-    Promise.all([
-      preorderMemberId ? read(`${base}&member_id=${encodeURIComponent(preorderMemberId)}`) : Promise.resolve([]),
-      read(base),
-    ]).then(([memberOrders, venueOrders]) => {
+    const lookup = preorderMemberId
+      ? read(`${base}&member_id=${encodeURIComponent(preorderMemberId)}&include_name_matches=1`)
+        .then((orders) => ({ forMember: orders || [], venueOrders: [] }))
+      : read(base).then((orders) => ({ forMember: [], venueOrders: orders || [] }));
+    lookup.then(({ forMember, venueOrders }) => {
       if (!active) return;
       setMatchedPreorder(matchChipPreorder({
         memberId: preorderMemberId,
         playerName: preorderPlayerName,
-        memberOrders: memberOrders || [],
-        venueOrders: venueOrders || [],
+        memberOrders: forMember.filter((order) => order?.matched_by !== 'name'),
+        nameMatchedOrders: forMember.filter((order) => order?.matched_by === 'name'),
+        venueOrders,
       }));
     });
     return () => { active = false; };
@@ -1969,16 +1974,19 @@ export default function Cashier() {
     setPlayerHistoryLoading(true);
     setShowPlayerHistory(true);
     try {
-      // A member's history is read by member id and no name is sent. The
-      // route's same-name opt-in takes the name in the address only, so it is
-      // not requested here. A player with no member card (a waitlist-only
-      // search result) can only be found by name; those rows are marked so
-      // the dialog lists them as unconfirmed and keeps them out of any total.
+      // A member's history is read by member id and no name is sent: the
+      // route finds same-name rows tied to no member from the member record
+      // (include_name_matches=1) and marks them, and the dialog lists them in
+      // their own unconfirmed section. A player with no member card (a
+      // waitlist-only search result) has no record to read, so that one case
+      // is still found by name; every such row is unconfirmed.
       const historyMemberId = realMemberId(selectedPlayer);
       const historyName = selectedPlayer.player_name;
       const qs = new URLSearchParams({ venue_id: String(venueId), limit: '100' });
-      if (historyMemberId) qs.set('member_id', historyMemberId);
-      else qs.set('player_name', historyName);
+      if (historyMemberId) {
+        qs.set('member_id', historyMemberId);
+        qs.set('include_name_matches', '1');
+      } else qs.set('player_name', historyName);
       const res = await commanderFetch(`/api/commander/cashier?${qs.toString()}`, {});
       const json = await readJson(res);
       if (res.ok && json?.success) {

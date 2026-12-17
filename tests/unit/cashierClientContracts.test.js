@@ -2,7 +2,9 @@
 /**
  * Cashier client wired to the 2026-12-17 server contracts: nothing on the
  * cashier decides who a person is by display name.
- *   1. Title 31 in the dialog by member id; same-name cash apart and labelled
+ *   1. Title 31 in the dialog by member id; the tier is the COMBINED total
+ *      (linked rows plus same-name rows linked to no card), labelled when
+ *      unlinked rows are in it: a compliance alert must never under-count
  *   2. Chip pre-order pickup by member id; a name-only order needs confirmation
  *   3. Player History by member id; same-name rows apart, outside the totals
  *   4. member_id on buy-in and cash-out writes
@@ -41,6 +43,7 @@ import { CashierTransactionLogPanel } from '../../src/components/commander/cashi
 import {
   matchChipPreorder, mergeLedgerPages, realMemberId, registrationRefusal,
   splitHistoryByMatch, splitTournamentsByStaleness, title31ForMember,
+  title31NeedsAlert, playerEntryIdBatches,
 } from '../../src/lib/commander/cashierFlow';
 
 const read = (file) => readFileSync(resolve(process.cwd(), file), 'utf8');
@@ -111,26 +114,99 @@ describe('1. Title 31 in the dialog', () => {
     expect(url.searchParams.get('member_id')).toBe(MEMBER_ID);
     expect(url.searchParams.get('date')).toBe('2026-12-17');
     expect(url.searchParams.get('venue_id')).toBe('venue-1');
+    // The same-name opt-in is asked for, and no name is in the address: the
+    // server reads it from the member record.
+    expect(url.searchParams.get('include_name_matches')).toBe('1');
+    expect(url.searchParams.has('player_name')).toBe(false);
+    expect(String(calls[0][0])).not.toMatch(/Ada|Lovelace/i);
+    // Linked rows only: nothing is said about unlinked activity.
+    expect(screen.queryByTestId('cashier-title31-includes-unlinked')).toBeNull();
   });
 
-  it('same-name cash is a separate labelled line and never raises the alert by itself', async () => {
-    routeFetch(t31({ member: null, name_match: row('ctr', 12000), combined: row('ctr', 12000) }));
+  // 2026-12-17 (identity gaps). These three replaced "same-name cash never
+  // raises the alert" and "the alert tier is the member row, not the combined
+  // row". Rows written before a buy-in carried a member link have no link, so
+  // a by-id total alone can be LOWER than the truth; for a cash-reporting
+  // alert that is the dangerous direction. The tier is the combined total and
+  // the alert says in plain words when unlinked same-name rows are in it.
+  it('linked rows only: the alert is the member total and claims nothing about unlinked activity', async () => {
+    routeFetch(t31({ member: row('mtl', 3200), name_match: null, combined: row('mtl', 3200) }));
     renderModal({ selectedPlayer: ADA });
-    const line = await screen.findByTestId('cashier-title31-unconfirmed');
-    expect(line.textContent).toContain('Unconfirmed: Same Name, Not Linked To This Card');
-    expect(line.textContent).toContain('12,000');
-    expect(line.textContent).toContain('Verify Identity');
-    expect(line.getAttribute('role')).toBe('note');
-    expect(screen.queryByTestId('cashier-title31-scan-alert')).toBeNull();
+    const alert = await screen.findByTestId('cashier-title31-scan-alert');
+    expect(alert.textContent).toContain('Title 31 MTL Threshold Reached');
+    expect(alert.textContent).toContain('3,200');
+    expect(alert.textContent).not.toContain('Same-Name');
+    expect(screen.queryByTestId('cashier-title31-includes-unlinked')).toBeNull();
+    expect(screen.queryByTestId('cashier-title31-unconfirmed')).toBeNull();
   });
 
-  it('the alert tier is the member row, not the combined row', async () => {
+  it('linked plus unlinked crossing a threshold: the tier is the combined total and the alert says what is in it', async () => {
     routeFetch(t31({ member: row('watch', 2100), name_match: row('mtl', 3000), combined: row('mtl', 5100) }));
     renderModal({ selectedPlayer: ADA });
     const alert = await screen.findByTestId('cashier-title31-scan-alert');
+    expect(alert.textContent).toContain('Title 31 MTL Threshold Reached');
+    expect(alert.textContent).not.toContain('Watch Level');
+    expect(alert.textContent).toContain('Today Cash In: $5,100');
+    expect(screen.getByTestId('cashier-title31-includes-unlinked').textContent)
+      .toBe('Includes $3,000 Of Same-Name Activity Not Linked To A Card - Verify ID');
+    expect(alert.getAttribute('role')).toBe('alert');
+  });
+
+  it('unlinked rows only crossing a threshold: the alert is raised, not left as a side note', async () => {
+    routeFetch(t31({ member: null, name_match: row('ctr', 12000), combined: row('ctr', 12000) }));
+    renderModal({ selectedPlayer: ADA });
+    const alert = await screen.findByTestId('cashier-title31-scan-alert');
+    expect(alert.textContent).toContain('Title 31 CTR Threshold Exceeded');
+    expect(alert.textContent).toContain('Today Cash In: $12,000');
+    expect(alert.textContent).toContain('Includes $12,000 Of Same-Name Activity Not Linked To A Card - Verify ID');
+  });
+
+  it('linked plus unlinked that stays under every threshold raises nothing', async () => {
+    routeFetch(t31({ member: row('standard', 500), name_match: row('standard', 900), combined: row('standard', 1400) }));
+    renderModal({ selectedPlayer: ADA });
+    await screen.findByText('Nightly');
+    await waitFor(() => expect(callsTo('/cashier/title31')).toHaveLength(1));
+    expect(screen.queryByTestId('cashier-title31-scan-alert')).toBeNull();
+  });
+
+  it('cash out counts in the unlinked figure the alert names', async () => {
+    routeFetch(t31({
+      member: row('standard', 500),
+      name_match: row('mtl', 1000, { cash_out: 3500.5 }),
+      combined: row('mtl', 1500, { cash_out: 3500.5 }),
+    }));
+    renderModal({ selectedPlayer: ADA });
+    expect((await screen.findByTestId('cashier-title31-includes-unlinked')).textContent).toContain('Includes $4,500.5 Of Same-Name Activity');
+  });
+
+  it('a namesake\'s linked rows never count: the server leaves them out of combined, and the client adds nothing of its own', async () => {
+    // The room list has a John-Smith-sized total under the same name (15,000,
+    // another member's card). The answer for THIS member carries only its own
+    // 2,100 in member and combined, and that is all the dialog may show.
+    routeFetch(t31({
+      member: row('watch', 2100), name_match: null, combined: row('watch', 2100),
+      players: [row('watch', 2100)], ctr_count: 1,
+    }));
+    renderModal({ selectedPlayer: ADA });
+    const alert = await screen.findByTestId('cashier-title31-scan-alert');
     expect(alert.textContent).toContain('Title 31 Watch Level');
-    expect(alert.textContent).not.toContain('MTL');
-    expect(screen.getByTestId('cashier-title31-unconfirmed').textContent).toContain('MTL Threshold');
+    expect(alert.textContent).not.toContain('CTR');
+    expect(alert.textContent).toContain('2,100');
+    expect(screen.queryByTestId('cashier-title31-includes-unlinked')).toBeNull();
+    // The view is built from member, name_match and combined only.
+    const view = title31ForMember({ member: row('watch', 2100), combined: row('watch', 2100), players: [row('ctr', 15000)], other_member: row('ctr', 15000) });
+    expect(view.alert).toEqual(row('watch', 2100));
+    expect(view.includesUnlinked).toBe(false);
+  });
+
+  it('an answer without the opt-in keeps same-name cash apart and uncounted', async () => {
+    routeFetch(t31({ member: row('watch', 2100), name_match: row('mtl', 3000) }));
+    renderModal({ selectedPlayer: ADA });
+    const alert = await screen.findByTestId('cashier-title31-scan-alert');
+    expect(alert.textContent).toContain('Title 31 Watch Level');
+    const line = screen.getByTestId('cashier-title31-unconfirmed');
+    expect(line.textContent).toContain('Unconfirmed: Same Name, Not Linked To This Card');
+    expect(line.getAttribute('role')).toBe('note');
   });
 
   it('an answer for a different member is ignored', async () => {
@@ -150,19 +226,39 @@ describe('1. Title 31 in the dialog', () => {
     expect(screen.queryByTestId('cashier-title31-unconfirmed')).toBeNull();
   });
 
-  it('title31ForMember reports what the day would reach without changing the member row', () => {
-    const view = title31ForMember({ member: row('standard', 500), name_match: row('mtl', 3000), combined: row('mtl', 3500) });
-    expect(view.member.tier).toBe('standard');
-    expect(view.wouldRaiseTo).toBe('mtl');
-    expect(title31ForMember({ member: row('mtl', 3000), name_match: row('standard', 10), combined: row('mtl', 3010) }).wouldRaiseTo).toBe('');
-    expect(title31ForMember({ member: row('mtl', 3000) })).toEqual({ member: row('mtl', 3000), unconfirmed: null, wouldRaiseTo: '' });
-    expect(title31ForMember(null)).toEqual({ member: null, unconfirmed: null, wouldRaiseTo: '' });
+  it('title31ForMember: the alert row is combined when present, else member', () => {
+    const raised = title31ForMember({ member: row('standard', 500), name_match: row('mtl', 3000), combined: row('mtl', 3500) });
+    expect(raised.alert.tier).toBe('mtl');
+    expect(raised.member.tier).toBe('standard');
+    expect(raised).toMatchObject({ includesUnlinked: true, raisedByUnlinked: true, unlinkedTotal: 3000, unconfirmed: null });
+    const same = title31ForMember({ member: row('mtl', 3000), name_match: row('standard', 10), combined: row('mtl', 3010) });
+    expect(same).toMatchObject({ includesUnlinked: true, raisedByUnlinked: false, unlinkedTotal: 10 });
+    expect(same.alert.cash_in).toBe(3010);
+    // Structuring review that only the combined rows show is a raise too.
+    expect(title31ForMember({
+      member: row('standard', 900), name_match: row('standard', 900), combined: row('standard', 1800, { structuring_review: true }),
+    }).raisedByUnlinked).toBe(true);
+    const unlinkedOnly = title31ForMember({ member: null, name_match: row('ctr', 12000), combined: row('ctr', 12000) });
+    expect(unlinkedOnly.alert.tier).toBe('ctr');
+    expect(unlinkedOnly).toMatchObject({ member: null, includesUnlinked: true, raisedByUnlinked: true, unlinkedTotal: 12000 });
+    expect(title31ForMember({ member: row('mtl', 3000) }))
+      .toEqual({ alert: row('mtl', 3000), member: row('mtl', 3000), includesUnlinked: false, raisedByUnlinked: false, unlinkedTotal: 0, unconfirmed: null });
+    expect(title31ForMember(null))
+      .toEqual({ alert: null, member: null, includesUnlinked: false, raisedByUnlinked: false, unlinkedTotal: 0, unconfirmed: null });
+    expect(title31NeedsAlert(row('standard', 100))).toBe(false);
+    expect(title31NeedsAlert(row('standard', 100, { structuring_review: true }))).toBe(true);
+    expect(['watch', 'mtl', 'ctr'].every((tier) => title31NeedsAlert(row(tier, 1)))).toBe(true);
+    expect(title31NeedsAlert(null)).toBe(false);
   });
 
   it('source: the dialog no longer finds the player in the room list by name', () => {
     const src = read('src/components/commander/cashier/CashierSeatAndTournamentModal.jsx');
     expect(src).not.toContain("String(p.player_name || '').trim().toLowerCase() === normName");
     expect(src).not.toContain('apiData(json).players');
+    // And it sends no name: the server reads it from the member record.
+    expect(src).toContain("const qs = new URLSearchParams({ venue_id: String(venueId), member_id: title31MemberId, include_name_matches: '1' });");
+    expect(src).not.toContain("qs.set('player_name'");
+    expect(src).toContain('setTitle31Row(view.alert);');
   });
 });
 
@@ -188,6 +284,19 @@ describe('2. Chip pre-order pickup', () => {
       .toEqual({ order: nameOnly, confirmed: false });
   });
 
+  it('an order the server matched to the member record\'s name is offered as unconfirmed, whatever name the screen shows', () => {
+    const named = order({ player_name: 'Augusta Ada Lovelace', matched_by: 'name' });
+    expect(matchChipPreorder({ memberId: MEMBER_ID, playerName: 'Ada L.', memberOrders: [], nameMatchedOrders: [named] }))
+      .toEqual({ order: named, confirmed: false });
+    // The member's own order wins, and a name match that carries a member id is never offered.
+    const own = order({ id: 'o-2', member_id: MEMBER_ID, matched_by: 'member' });
+    expect(matchChipPreorder({ memberId: MEMBER_ID, playerName: 'Ada L.', memberOrders: [own], nameMatchedOrders: [named] }))
+      .toEqual({ order: own, confirmed: true });
+    expect(matchChipPreorder({ memberId: MEMBER_ID, playerName: 'Ada L.', nameMatchedOrders: [order({ member_id: OTHER_ID, matched_by: 'name' })] })).toBeNull();
+    // With no member id the server answer is not used at all.
+    expect(matchChipPreorder({ memberId: '', playerName: 'Nobody', nameMatchedOrders: [named] })).toBeNull();
+  });
+
   it('delivered and cancelled orders are not waiting, and an empty name matches nothing', () => {
     expect(matchChipPreorder({ memberId: MEMBER_ID, playerName: 'Ada Lovelace', memberOrders: [order({ member_id: MEMBER_ID, stage: 'delivered' })] })).toBeNull();
     expect(matchChipPreorder({ memberId: '', playerName: '', venueOrders: [order({ player_name: '' })] })).toBeNull();
@@ -195,7 +304,10 @@ describe('2. Chip pre-order pickup', () => {
 
   it('source: the page asks by member_id, sends no name, and gates the name-only dispense', () => {
     const src = read('pages/commander/cashier.js');
-    expect(src).toContain('`${base}&member_id=${encodeURIComponent(preorderMemberId)}`');
+    // 2026-12-17 (identity gaps): the member lookup also asks for same-name
+    // orders, which the server finds from the member record. Still no name.
+    expect(src).toContain('`${base}&member_id=${encodeURIComponent(preorderMemberId)}&include_name_matches=1`');
+    expect(src).toContain("nameMatchedOrders: forMember.filter((order) => order?.matched_by === 'name'),");
     expect(src).toContain('if (!matchedPreorder.confirmed && !preorderIdentityConfirmed) return;');
     expect(src).toContain('disabled={dispensingPreorder || (!matchedPreorder.confirmed && !preorderIdentityConfirmed)}');
     expect(src).toContain('<ChipPreorderQueuePanel member={selectedPlayer} />');
@@ -241,8 +353,11 @@ describe('3. Player History', () => {
 
   it('source: a member is read by member_id and the name is not in that request', () => {
     const src = read('pages/commander/cashier.js');
-    expect(src).toContain("if (historyMemberId) qs.set('member_id', historyMemberId);");
-    expect(src).toContain("else qs.set('player_name', historyName);");
+    // 2026-12-17 (identity gaps): the member read also opts in to same-name
+    // rows, which the server finds from the member record. A waitlist-only
+    // player has no member record and is still found by name.
+    expect(src).toContain("qs.set('member_id', historyMemberId);\n        qs.set('include_name_matches', '1');\n      } else qs.set('player_name', historyName);");
+    expect(src.match(/qs\.set\('player_name'/g)).toHaveLength(1);
     expect(src).not.toContain('&player_name=${encodeURIComponent(selectedPlayer.player_name)}');
   });
 });
@@ -447,6 +562,28 @@ describe('8. Registration refusals and the retry key', () => {
     expect(registrationRefusal({ error: { code: 'REGISTRATION_CANCELLED' } }).resetKey).toBe(true);
     expect(registrationRefusal({ error: { code: 'IDEMPOTENCY_KEY_REUSED' } }).resetKey).toBe(true);
     expect(registrationRefusal({ error: { code: 'ALREADY_REGISTERED' } }).resetKey).toBe(false);
+  });
+
+  it('the entry lookup covers every listed tournament in batches of 100, and a failed batch fails the lookup', async () => {
+    const many = Array.from({ length: 250 }, (_, i) => ({ ...NIGHTLY, id: `tr-${i + 1}`, name: `Event ${i + 1}` }));
+    expect(playerEntryIdBatches(many).map((batch) => batch.length)).toEqual([100, 100, 50]);
+    expect(playerEntryIdBatches(Array.from({ length: 700 }, (_, i) => ({ id: `t${i}` }))).flat()).toHaveLength(500);
+    expect(playerEntryIdBatches([{ id: 'a' }, { id: 'a' }, null, {}])).toEqual([['a']]);
+    expect(playerEntryIdBatches(null)).toEqual([]);
+
+    routeFetch({
+      '/tournaments/player-entries': (path) => {
+        const ids = new URL(path, 'http://x').searchParams.get('tournament_ids').split(',');
+        return json({ success: true, data: { entries: ids.includes('tr-240') ? { 'tr-240': { entry_id: 'e-240', status: 'active' } } : {} } });
+      },
+    }, many);
+    renderModal({ selectedPlayer: ADA });
+    await waitFor(() => expect(callsTo('/tournaments/player-entries')).toHaveLength(3));
+    const asked = callsTo('/tournaments/player-entries')
+      .flatMap(([url]) => new URL(String(url), 'http://x').searchParams.get('tournament_ids').split(','));
+    expect(asked).toHaveLength(250);
+    expect(new Set(asked).size).toBe(250);
+    expect(callsTo('/tournaments/player-entries').every(([url]) => new URL(String(url), 'http://x').searchParams.get('member_id') === MEMBER_ID)).toBe(true);
   });
 
   it('the client and the server agree on where the key and the replay flag live (source contract)', () => {

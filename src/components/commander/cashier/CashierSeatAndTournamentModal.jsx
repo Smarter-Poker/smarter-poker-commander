@@ -56,6 +56,8 @@ import {
   registrationRefusal,
   splitTournamentsByStaleness,
   title31ForMember,
+  title31NeedsAlert,
+  playerEntryIdBatches,
 } from '../../../lib/commander/cashierFlow';
 
 const OPEN_REG_STATUSES = new Set(['scheduled', 'registration', 'registering', 'running']);
@@ -76,8 +78,6 @@ function sortOpenTournaments(list, now = Date.now()) {
   });
 }
 
-// The player-entries route accepts at most this many tournament ids per request.
-const PLAYER_ENTRY_LOOKUP_MAX = 100;
 const WALK_UP_NAME_MIN_CHARS = 2;
 const NAME_SEARCH_DEBOUNCE_MS = 300;
 const NAME_SEARCH_MIN_CHARS = 2;
@@ -219,7 +219,7 @@ export default function CashierSeatAndTournamentModal({
   const [title31Row, setTitle31Row] = useState(null);
   // Same-name cash tied to no member card: shown apart, never part of the alert.
   const [title31Unconfirmed, setTitle31Unconfirmed] = useState(null);
-  const [title31WouldRaiseTo, setTitle31WouldRaiseTo] = useState('');
+  const [title31UnlinkedTotal, setTitle31UnlinkedTotal] = useState(0);
   const [listTruncated, setListTruncated] = useState(false);
   const [showStaleTournaments, setShowStaleTournaments] = useState(false);
   const [voucherToken, setVoucherToken] = useState(initialVoucherToken || '');
@@ -369,24 +369,21 @@ export default function CashierSeatAndTournamentModal({
   }, [onNotify]);
 
   // Fetch authoritative Title 31 cumulative totals for the selected member,
-  // by member id. A walk-up or a waitlist-only row has no member id, so no
-  // Title 31 alert is derived for it: a name is not an identity.
+  // by member id. The alert is decided by the COMBINED total: rows linked to
+  // this card plus same-name rows linked to no card (the server reads the name
+  // from the member record, so none is sent here, and never includes a row
+  // linked to another member). A by-id total alone can under-count, which is
+  // the dangerous direction for a cash-reporting alert. A walk-up or a
+  // waitlist-only row has no member id, so no alert is derived for it.
   const title31MemberId = realMemberId(selectedPlayer);
   useEffect(() => {
     setTitle31Row(null);
     setTitle31Unconfirmed(null);
-    setTitle31WouldRaiseTo('');
+    setTitle31UnlinkedTotal(0);
     if (!venueId || !title31MemberId) return undefined;
     let active = true;
-    const qs = new URLSearchParams({ venue_id: String(venueId), member_id: title31MemberId });
+    const qs = new URLSearchParams({ venue_id: String(venueId), member_id: title31MemberId, include_name_matches: '1' });
     if (businessDate) qs.set('date', businessDate);
-    // Opt in to same-name cash tied to NO member card. The route reads the
-    // name from the query string only; it is shown apart and labelled.
-    const nameForMatches = playerDisplayName.trim();
-    if (nameForMatches && nameForMatches !== 'Member' && nameForMatches.length <= 120) {
-      qs.set('include_name_matches', '1');
-      qs.set('player_name', nameForMatches);
-    }
     commanderFetch(`/api/commander/cashier/title31?${qs.toString()}`)
       .then((res) => readJson(res).then((json) => ({ res, json })))
       .then(({ res, json }) => {
@@ -395,15 +392,15 @@ export default function CashierSeatAndTournamentModal({
         // The answer must be for the member asked about.
         if (String(data.member_id || '').toLowerCase() !== title31MemberId.toLowerCase()) return;
         const view = title31ForMember(data);
-        setTitle31Row(view.member);
+        setTitle31Row(view.alert);
         setTitle31Unconfirmed(view.unconfirmed);
-        setTitle31WouldRaiseTo(view.wouldRaiseTo);
+        setTitle31UnlinkedTotal(view.includesUnlinked ? view.unlinkedTotal : 0);
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [venueId, businessDate, title31MemberId, playerDisplayName]);
+  }, [venueId, businessDate, title31MemberId]);
 
   // Existing tournament entries for Re-Entry / Add-On / Rebuy: ONE request for
   // this player across the open tournaments, matched by identity on the server
@@ -414,7 +411,8 @@ export default function CashierSeatAndTournamentModal({
   const entryLookupUserId = selectedPlayer?.user_id && String(selectedPlayer.user_id) !== entryLookupMemberId
     ? String(selectedPlayer.user_id)
     : '';
-  const entryLookupTournamentIds = tournaments.slice(0, PLAYER_ENTRY_LOOKUP_MAX).map((t) => t.id).join(',');
+  // Every open tournament the dialog lists (up to 500), in batches of 100 ids.
+  const entryLookupTournamentIds = playerEntryIdBatches(tournaments).map((ids) => ids.join(',')).join(';');
   useEffect(() => {
     setEntryLookupFailed(false);
     if (mode !== 'register_tournament' || !venueId || !entryLookupTournamentIds || (!entryLookupMemberId && !entryLookupUserId)) {
@@ -422,20 +420,27 @@ export default function CashierSeatAndTournamentModal({
       return undefined;
     }
     let active = true;
-    const qs = new URLSearchParams({ venue_id: String(venueId), tournament_ids: entryLookupTournamentIds });
-    if (entryLookupMemberId) qs.set('member_id', entryLookupMemberId);
-    if (entryLookupUserId) qs.set('player_id', entryLookupUserId);
-    commanderFetch(`/api/commander/tournaments/player-entries?${qs.toString()}`)
-      .then((res) => readJson(res).then((json) => ({ res, json })))
-      .then(({ res, json }) => {
+    // One request per batch; any batch that fails fails the lookup, because a
+    // partial answer would offer a second registration to an entered player.
+    Promise.all(entryLookupTournamentIds.split(';').map((batch) => {
+      const qs = new URLSearchParams({ venue_id: String(venueId), tournament_ids: batch });
+      if (entryLookupMemberId) qs.set('member_id', entryLookupMemberId);
+      if (entryLookupUserId) qs.set('player_id', entryLookupUserId);
+      return commanderFetch(`/api/commander/tournaments/player-entries?${qs.toString()}`)
+        .then((res) => readJson(res).then((json) => {
+          if (!res.ok || !json?.success) return null;
+          const entries = apiData(json).entries;
+          return entries && typeof entries === 'object' && !Array.isArray(entries) ? entries : {};
+        }));
+    }))
+      .then((answers) => {
         if (!active) return;
-        if (!res.ok || !json?.success) {
+        if (answers.some((entries) => entries === null)) {
           setPlayerEntryByTournament({});
           setEntryLookupFailed(true);
           return;
         }
-        const entries = apiData(json).entries;
-        setPlayerEntryByTournament(entries && typeof entries === 'object' && !Array.isArray(entries) ? entries : {});
+        setPlayerEntryByTournament(Object.assign({}, ...answers));
       })
       .catch(() => {
         if (!active) return;
@@ -1147,9 +1152,7 @@ export default function CashierSeatAndTournamentModal({
   const currentTable = tables.find((t) => String(t.table_number) === String(selectedTableNum));
   const maxSeats = Number(currentTable?.max_seats) || 9;
   const photoUrl = selectedPlayer?.photo_url || selectedPlayer?.avatar_url || null;
-  const showTitle31Alert = Boolean(
-    title31Row && (title31Row.tier === 'ctr' || title31Row.tier === 'mtl' || title31Row.tier === 'watch' || title31Row.structuring_review)
-  );
+  const showTitle31Alert = title31NeedsAlert(title31Row);
 
   const scanPanel = (
     <div className="space-y-2.5">
@@ -1475,6 +1478,11 @@ export default function CashierSeatAndTournamentModal({
                   <p className="text-[11px] text-[#BDD0E2] mt-0.5">
                     Today Cash In: ${Number(title31Row.cash_in || 0).toLocaleString()} · Cash Out: ${Number(title31Row.cash_out || 0).toLocaleString()}
                   </p>
+                  {title31UnlinkedTotal > 0 && (
+                    <p className="text-[11px] font-semibold text-[#F2F7FF] mt-0.5" data-testid="cashier-title31-includes-unlinked">
+                      {`Includes $${title31UnlinkedTotal.toLocaleString()} Of Same-Name Activity Not Linked To A Card - Verify ID`}
+                    </p>
+                  )}
                 </div>
               </div>
             )}
@@ -1489,13 +1497,7 @@ export default function CashierSeatAndTournamentModal({
                   Today Cash In: ${Number(title31Unconfirmed.cash_in || 0).toLocaleString()} · Cash Out: ${Number(title31Unconfirmed.cash_out || 0).toLocaleString()}
                 </p>
                 <p className="text-[11px] text-[#BDD0E2] mt-0.5">
-                  {title31WouldRaiseTo === 'ctr'
-                    ? 'This May Be Another Person With The Same Name. It Is Not Counted In The Alert For This Member. If It Is The Same Person, Today Would Exceed The CTR Threshold. Verify Identity.'
-                    : title31WouldRaiseTo === 'mtl'
-                      ? 'This May Be Another Person With The Same Name. It Is Not Counted In The Alert For This Member. If It Is The Same Person, Today Would Reach The MTL Threshold. Verify Identity.'
-                      : title31WouldRaiseTo === 'watch'
-                        ? 'This May Be Another Person With The Same Name. It Is Not Counted In The Alert For This Member. If It Is The Same Person, Today Would Reach Watch Level. Verify Identity.'
-                        : 'This May Be Another Person With The Same Name. It Is Not Counted In The Alert For This Member.'}
+                  This May Be Another Person With The Same Name. It Is Not Counted In The Alert For This Member.
                 </p>
               </div>
             )}

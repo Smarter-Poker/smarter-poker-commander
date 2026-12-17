@@ -64,8 +64,56 @@ describe('tournaments/player-entries', () => {
     expect((await get({ venue_id: 12, member_id: M1 })).statusCode).toBe(400);
     expect((await get({ venue_id: 12, member_id: 'x,metadata->>a.eq.b', tournament_ids: T1 })).statusCode).toBe(400);
     expect((await get({ venue_id: 12, member_id: M1, tournament_ids: `${T1},bad id)` })).statusCode).toBe(400);
-    const tooMany = Array.from({ length: 101 }, (_, i) => `t${i}`).join(',');
-    expect((await get({ venue_id: 12, member_id: M1, tournament_ids: tooMany })).statusCode).toBe(400);
+    // 2026-12-17 (identity gaps): the cap was 100 while the dialog lists up
+    // to 500 open tournaments, so the 101st onward was refused.
+    const idList = (n) => Array.from({ length: n }, (_, i) => `t${i}`).join(',');
+    expect((await get({ venue_id: 12, member_id: M1, tournament_ids: idList(101) })).statusCode).toBe(200);
+    expect((await get({ venue_id: 12, member_id: M1, tournament_ids: idList(500) })).statusCode).toBe(200);
+    expect((await get({ venue_id: 12, member_id: M1, tournament_ids: idList(501) })).statusCode).toBe(400);
+  });
+
+  it('250 tournaments: every one is checked, and no single read carries more than 100 ids', async () => {
+    const hex = (i) => i.toString(16).padStart(12, '0');
+    const ids = Array.from({ length: 250 }, (_, i) => `e0000000-0000-4000-8000-${hex(i + 1)}`);
+    harness.reset({
+      commander_staff: [CASHIER, OTHER],
+      commander_tournaments: [
+        ...ids.map((id) => ({ id, venue_id: 12 })),
+        { id: T_OTHER, venue_id: 99 },
+      ],
+      commander_members: [{ id: M1, venue_id: 12, user_id: U1 }],
+      commander_tournament_entries: [
+        entry('first', ids[0], { metadata: { member_id: M1 }, status: 'active' }),
+        entry('middle', ids[149], { player_id: U1 }),
+        entry('last', ids[249], { metadata: { member_id: M1 }, status: 'eliminated' }),
+        entry('other-venue', T_OTHER, { metadata: { member_id: M1 } }),
+        entry('someone-else', ids[200], { metadata: { member_id: M2 } }),
+      ],
+    });
+    // Record the size of every id list a read carries.
+    const inLists = [];
+    const from = harness.db.client.from;
+    harness.db.client.from = (table) => {
+      const query = from(table);
+      const originalIn = query.in;
+      query.in = (column, values) => {
+        if (column === 'id' || column === 'tournament_id') inLists.push([table, column, values.length]);
+        return originalIn(column, values);
+      };
+      return query;
+    };
+    const res = await get({ venue_id: 12, member_id: M1, tournament_ids: [...ids, T_OTHER].join(',') });
+    expect(res.statusCode).toBe(200);
+    expect(Object.keys(res.body.data.entries).sort()).toEqual([ids[0], ids[149], ids[249]].sort());
+    expect(res.body.data.entries[ids[0]]).toMatchObject({ entry_id: 'first', status: 'active' });
+    expect(res.body.data.entries[ids[149]].entry_id).toBe('middle');
+    expect(res.body.data.entries[ids[249]]).toMatchObject({ entry_id: 'last', status: 'eliminated' });
+    expect(Math.max(...inLists.map(([, , size]) => size))).toBeLessThanOrEqual(100);
+    // 251 requested ids: three scope reads. 250 belong to this venue: three
+    // chunks, each read once by account and once by member card.
+    expect(inLists.filter(([table]) => table === 'commander_tournaments').map(([, , size]) => size)).toEqual([100, 100, 51]);
+    expect(inLists.filter(([table]) => table === 'commander_tournament_entries').map(([, , size]) => size).sort((x, y) => y - x))
+      .toEqual([100, 100, 100, 100, 50, 50]);
   });
 
   it('finds a member by the card id on the entry and by the linked account, keyed by tournament', async () => {

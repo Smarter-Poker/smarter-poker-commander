@@ -17932,5 +17932,6 @@
   "No Transactions Linked To This Player By Member Card": "No Hay Transacciones Vinculadas A Este Jugador Por Tarjeta De Miembro",
   "Past Start": "Inicio Pasado",
   "Past Start, Still Open": "Inicio Pasado, Aún Abierto",
-  "Dispensed Via Cashier QR Scan ({{1}}{{2}}": "Entregado Mediante Escaneo QR En Caja ({{1}}{{2}}"
+  "Dispensed Via Cashier QR Scan ({{1}}{{2}}": "Entregado Mediante Escaneo QR En Caja ({{1}}{{2}}",
+  "Includes ${{1}} Of Same-Name Activity Not Linked To A Card - Verify ID": "Incluye ${{1}} De Actividad Con El Mismo Nombre No Vinculada A Una Tarjeta - Verifique La Identificación"
 }

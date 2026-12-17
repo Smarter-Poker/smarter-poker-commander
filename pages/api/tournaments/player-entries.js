@@ -31,7 +31,16 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
-const MAX_TOURNAMENT_IDS = 100;
+// The dialog lists up to 500 open tournaments (2026-12-17: the cap was 100,
+// so the 101st onward was never checked). 500 ids in ONE PostgREST `in` list
+// is an 18 KB request address, so every read below goes in chunks of 100.
+export const MAX_TOURNAMENT_IDS = 500;
+const ID_CHUNK = 100;
+const chunksOf = (list) => {
+  const out = [];
+  for (let start = 0; start < list.length; start += ID_CHUNK) out.push(list.slice(start, start + ID_CHUNK));
+  return out;
+};
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NOT_AN_ENTRY = new Set(['cancelled', 'voided']);
@@ -112,17 +121,20 @@ export default async function handler(req, res) {
     const requestedIds = [...new Set(rawIds)];
 
     // Venue scope is decided by the database: only this venue's tournaments are read at all.
-    const { data: ownTournaments, error: tournamentsErr } = await getSupabase()
+    // Any chunk that fails fails the whole answer: a partial one would tell
+    // the cage a player is not entered when the read simply did not happen.
+    const scopeReads = await Promise.all(chunksOf(requestedIds).map((ids) => getSupabase()
       .from('commander_tournaments')
       .select('id')
       .eq('venue_id', venueId)
-      .in('id', requestedIds)
-      .limit(MAX_TOURNAMENT_IDS);
+      .in('id', ids)
+      .limit(ID_CHUNK)));
+    const tournamentsErr = scopeReads.find((read) => read.error)?.error;
     if (tournamentsErr) {
       console.error('[tournaments/player-entries] tournament scope read failed:', tournamentsErr.message || tournamentsErr);
       return dbError(res);
     }
-    const tournamentIds = (ownTournaments || []).map((row) => row.id);
+    const tournamentIds = scopeReads.flatMap((read) => (read.data || []).map((row) => row.id));
     if (tournamentIds.length === 0) return res.status(200).json({ success: true, data: { entries: {} } });
 
     // The member card must be this venue's. Its linked platform account is
@@ -148,25 +160,28 @@ export default async function handler(req, res) {
     }
     if (!venueMemberId && playerIds.size === 0) return res.status(200).json({ success: true, data: { entries: {} } });
 
-    const entryRead = () => getSupabase()
-      .from('commander_tournament_entries')
-      .select(ENTRY_COLUMNS)
-      .in('tournament_id', tournamentIds);
-    const [byPlayer, byMember] = await Promise.all([
-      playerIds.size > 0
-        ? entryRead().in('player_id', [...playerIds]).order('registered_at', { ascending: false }).limit(1000)
-        : Promise.resolve({ data: [], error: null }),
-      venueMemberId
-        ? entryRead().eq('metadata->>member_id', venueMemberId).order('registered_at', { ascending: false }).limit(1000)
-        : Promise.resolve({ data: [], error: null }),
-    ]);
-    if (byPlayer.error || byMember.error) {
-      console.error('[tournaments/player-entries] entry read failed:', (byPlayer.error || byMember.error).message || byPlayer.error || byMember.error);
+    const entryReads = await Promise.all(chunksOf(tournamentIds).flatMap((ids) => {
+      const entryRead = () => getSupabase()
+        .from('commander_tournament_entries')
+        .select(ENTRY_COLUMNS)
+        .in('tournament_id', ids);
+      return [
+        playerIds.size > 0
+          ? entryRead().in('player_id', [...playerIds]).order('registered_at', { ascending: false }).limit(1000)
+          : Promise.resolve({ data: [], error: null }),
+        venueMemberId
+          ? entryRead().eq('metadata->>member_id', venueMemberId).order('registered_at', { ascending: false }).limit(1000)
+          : Promise.resolve({ data: [], error: null }),
+      ];
+    }));
+    const entryErr = entryReads.find((read) => read.error)?.error;
+    if (entryErr) {
+      console.error('[tournaments/player-entries] entry read failed:', entryErr.message || entryErr);
       return dbError(res);
     }
 
     const seen = new Set();
-    const rows = [...(byPlayer.data || []), ...(byMember.data || [])].filter((row) => {
+    const rows = entryReads.flatMap((read) => read.data || []).filter((row) => {
       if (!row || seen.has(row.id)) return false;
       seen.add(row.id);
       return true;
