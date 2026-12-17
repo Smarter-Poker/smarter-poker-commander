@@ -31,7 +31,7 @@ function LinkKey({href, children, primary}) {
   return <a href={href} className="cmd-satin-btn" data-size="lg" data-variant={primary ? 'primary' : 'secondary'}>{children}</a>;
 }
 
-function Invite({url, name}) {
+function Invite({url, name, when=''}) {
   const [qr,setQr] = useState('');
   const [notice,setNotice] = useState('');
   useEffect(() => {
@@ -57,7 +57,8 @@ function Invite({url, name}) {
       ctx.textAlign='center';ctx.fillStyle='#b9e4ff';ctx.font='bold 44px sans-serif';
       ctx.fillText('SMARTER.POKER',540,160);
       ctx.fillStyle='#fff';ctx.font='bold 76px sans-serif';
-      ctx.fillText(name,540,320,910);
+      ctx.fillText(name,540,when?290:320,910);
+      if (when) { ctx.fillStyle='#b9e4ff';ctx.font='bold 40px sans-serif';ctx.fillText(when,540,360,910);ctx.fillStyle='#fff'; }
       ctx.imageSmoothingEnabled=false;ctx.drawImage(image,180,405,720,720);
       ctx.font='bold 42px sans-serif';ctx.fillText('Scan To View Game Details',540,1240);
       const link=document.createElement('a');
@@ -79,6 +80,24 @@ function Invite({url, name}) {
     {qr && <SatinButton onClick={flyer}>Download QR Flyer</SatinButton>}
     <p role="status">{notice}</p>
   </SatinPanel>;
+}
+
+// Four or more waiting with no open seat is enough interest for another table.
+export const secondTable = game => game.waiting>=4 && game.open===0;
+// "Fri, Dec 18, 7:00 PM" in the group's zone for the flyer; '' when unknown.
+export function flyerWhen(game, zone) {
+  if (!game?.scheduled_date || !game?.start_time) return '';
+  try {
+    const [y,m,d]=game.scheduled_date.split('-').map(Number);
+    const [hh,mm]=game.start_time.split(':').map(Number);
+    if (![y,m,d,hh,mm].every(Number.isFinite)) return '';
+    // The stored date and time are the room's wall clock, so format them as
+    // written and name the zone instead of converting.
+    const wall=new Date(Date.UTC(y,m-1,d,hh,mm));
+    const text=wall.toLocaleString('en-US',{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZone:'UTC'});
+    const place=zone?.split('/').pop()?.replaceAll('_',' ');
+    return place ? text+' · '+place+' Time' : text;
+  } catch { return ''; }
 }
 
 function GameCard({game, board, manage, userId, reload, zone}) {
@@ -113,7 +132,8 @@ function GameCard({game, board, manage, userId, reload, zone}) {
   return <SatinPanel as="article" className={styles.panel}>
     <strong>{running ? 'Game In Progress' : 'Upcoming Game'}</strong>
     <h2>{game.title}</h2>
-    <p>{stage(game,zone)}{game.waiting>=4 && game.open===0?' · Consider Another Table':''}</p>
+    <p>{stage(game,zone)}{secondTable(game)?' · Consider Another Table':''}</p>
+    {secondTable(game) && <LinkKey href={manage+'?tab=night&lineupEvent='+encodeURIComponent(game.id)+'#game-desk-seating'}>Open Second Table</LinkKey>}
     {game.open>0 && !running && <LinkKey href={manage+'?tab=settings&action=announce'}>{game.open===1?'Fill Last Seat':'Fill My Table'}</LinkKey>}
     {running && board && <LinkKey primary href={board+'?lineupEvent='+encodeURIComponent(game.id)+'#lineup'}>Game Night Controls</LinkKey>}
     <p>{localTime} · {zone?.split('/').pop()?.replaceAll('_',' ')}</p>
@@ -180,6 +200,7 @@ function Workspace({group, userId, role, reload}) {
       <p>Missing An Alert? Open The Group Page On The Player’s Device And Check My Game Alerts, Device Permission And Quiet Hours.</p>
       <p>Missing From Search? Check Listing Visibility And Recent Activity. Private Games Are Hidden.</p>
     </details>}
+    {board && <LinkKey href={board}>View As Player</LinkKey>}
     {(tab === 'Dashboard' || tab === 'My Games') && <>
       {tab === 'My Games' && <>
         <SatinButton size="lg" aria-expanded={series} onClick={()=>setSeries(!series)}>Repeat A Game</SatinButton>
@@ -198,19 +219,20 @@ function Workspace({group, userId, role, reload}) {
         <LinkKey href={manage+'?tab=settings'}><MapPin/>My Listing</LinkKey>
         {group.owner && <LinkKey href={hub+'/room-live?group='+id}><Video/>Stream The Room</LinkKey>}
       </div>
-      {sharing && board && <Invite url={group.events.length ? board+'?lineupEvent='+encodeURIComponent(group.events[0].id)+'#lineup' : board} name={group.name}/>}
+      {sharing && board && <Invite url={group.events.length ? board+'?lineupEvent='+encodeURIComponent(group.events[0].id)+'#lineup' : board} name={group.name} when={flyerWhen(group.events[0],group.zone)}/>}
       <LinkKey href={manage+'?tab=night'}>Recaps, Seasons And Analytics</LinkKey>
-      {board && <LinkKey href={board}>View My Page</LinkKey>}
       {(tab==='My Games'||view!=='Simple') && <LinkKey href={manage+'?tab=events'}>Manage Schedule And RSVPs</LinkKey>}
       {tab==='Dashboard' && view==='Advanced' && <HomeKit/>}
     </>}
     {tab === 'Players' && <>
       <LinkKey href={members}>Review Members And Requests</LinkKey>
       <LinkKey href={groupsPath+'/'+id+'/roster'}>Player Roster</LinkKey>
+      <LinkKey href={members}>Best Night And Attendance</LinkKey>
       {board && <Invite url={board} name={group.name}/>}
     </>}
     {tab === 'Messages' && <>
       <LinkKey primary href={announce}>Message My Players</LinkKey>
+      <LinkKey href={announce}>Message Reach And Delivery</LinkKey>
       <LinkKey href={hub+'/hub/messenger'}>Open Messenger</LinkKey>
     </>}
     {tab === 'Live Room' && <>
