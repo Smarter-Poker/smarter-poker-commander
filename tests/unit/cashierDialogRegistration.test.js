@@ -452,3 +452,60 @@ describe('Existing entries: one lookup, by id only', () => {
     expect(screen.getAllByTestId('cashier-seat-tourn-register')).toHaveLength(3);
   });
 });
+
+describe('Unprompted scan with no open tournament', () => {
+  const none = { '/api/commander/tournaments?': json({ success: true, data: { tournaments: [] } }) };
+  const adaSelected = { ...ADA, member_id: 'm-1', player_name: 'Ada Lovelace' };
+
+  it('hands the player back to the page once, after a successful load that found none', async () => {
+    routeFetch(none);
+    const { onNoOpenTournaments } = renderModal({ selectedPlayer: adaSelected, openedByUnpromptedScan: true });
+    await waitFor(() => expect(onNoOpenTournaments).toHaveBeenCalledTimes(1));
+  });
+
+  it('opened from the tile (or a deep link) it stays open and says there are none', async () => {
+    routeFetch(none);
+    const { onNoOpenTournaments, onClose } = renderModal({ selectedPlayer: adaSelected });
+    await screen.findByText('No Open Tournaments Available For Registration.');
+    expect(onNoOpenTournaments).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('a failed load never triggers it: the dialog keeps its error and retry', async () => {
+    routeFetch({ '/api/commander/tournaments?': json({ success: false, error: { message: 'Not Allowed' } }, 403) });
+    const { onNoOpenTournaments } = renderModal({ selectedPlayer: adaSelected, openedByUnpromptedScan: true });
+    await screen.findByTestId('cashier-seat-tourn-retry');
+    expect(onNoOpenTournaments).not.toHaveBeenCalled();
+    fetchMock.mockReset();
+    fetchMock.mockImplementation(async () => { throw new TypeError('offline'); });
+    fireEvent.click(screen.getByTestId('cashier-seat-tourn-retry'));
+    await screen.findByTestId('cashier-seat-tourn-retry');
+    expect(onNoOpenTournaments).not.toHaveBeenCalled();
+  });
+
+  it('with an open tournament the scan still lands on 1-tap registration', async () => {
+    routeFetch();
+    const { onNoOpenTournaments } = renderModal({ selectedPlayer: adaSelected, openedByUnpromptedScan: true });
+    await screen.findByText('Nightly');
+    expect(screen.getByTestId('cashier-seat-tourn-register').textContent).toContain('Confirm & Register (1-Tap)');
+    expect(onNoOpenTournaments).not.toHaveBeenCalled();
+  });
+
+  it('a voucher is a tournament entry in its own right: the dialog stays', async () => {
+    routeFetch(none);
+    const { onNoOpenTournaments } = renderModal({ openedByUnpromptedScan: true, initialVoucherToken: 'SAT-ABCD-1234' });
+    await screen.findByText('No Open Tournaments Available For Registration.');
+    expect(onNoOpenTournaments).not.toHaveBeenCalled();
+  });
+
+  it('the page arms it only for the station scan default and keeps that default (source contract)', () => {
+    const page = readFileSync(resolve(__dirname, '../../pages/commander/cashier.js'), 'utf8');
+    // Written true in exactly one place: the unprompted-scan branch of selectMember.
+    expect(page.match(/setScanOpenedDialog\((?!false)[^)]*\)/g)).toEqual(["setScanOpenedDialog(scanFlow === 'register_tournament')"]);
+    expect(page).toContain('useEffect(() => { if (!seatOrTournMode) setScanOpenedDialog(false); }, [seatOrTournMode]);');
+    expect(page).toContain("openedByUnpromptedScan={scanOpenedDialog && seatOrTournMode === 'register_tournament'}");
+    expect(page).toContain("setMessage({ type: 'success', text: 'No Open Tournaments - Player Pulled Up' });");
+    expect(page).toContain('<option value="register_tournament">Tournament Registration</option>');
+    expect(page).toContain('data-testid="cashier-station-scan-mode"');
+  });
+});

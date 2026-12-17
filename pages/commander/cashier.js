@@ -237,6 +237,9 @@ export default function Cashier() {
   const [showAddTime, setShowAddTime] = useState(false);
   const [showMembership, setShowMembership] = useState(false);
   const [seatOrTournMode, setSeatOrTournMode] = useState(null); // null | 'seat_cash' | 'register_tournament'
+  // True while Tournament Registration is open because of a card read nobody asked for.
+  const [scanOpenedDialog, setScanOpenedDialog] = useState(false);
+  useEffect(() => { if (!seatOrTournMode) setScanOpenedDialog(false); }, [seatOrTournMode]);
   const [showTournamentCashOut, setShowTournamentCashOut] = useState(false);
   const [showPlayerHistory, setShowPlayerHistory] = useState(false);
   const [showPrintCard, setShowPrintCard] = useState(false);
@@ -994,7 +997,10 @@ export default function Cashier() {
       anyFlowOpen: Boolean(showBuyIn || showAddTime || showMembership || cageOpMode || seatOrTournMode || showTournamentCashOut),
       defaultScanMode,
     });
-    if (scanFlow) openCashierFlow(scanFlow);
+    if (scanFlow) {
+      setScanOpenedDialog(scanFlow === 'register_tournament');
+      openCashierFlow(scanFlow);
+    }
   };
 
   const [defaultScanMode, setDefaultScanMode] = useState(() => {
@@ -2402,6 +2408,11 @@ export default function Cashier() {
             onClearPlayer={() => setSelectedPlayer(null)}
             onMirrorDisplay={emitCustomerDisplay}
             onNotify={setMessage}
+            openedByUnpromptedScan={scanOpenedDialog && seatOrTournMode === 'register_tournament'}
+            onNoOpenTournaments={() => {
+              setSeatOrTournMode(null);
+              setMessage({ type: 'success', text: 'No Open Tournaments - Player Pulled Up' });
+            }}
             onClose={() => {
               setPendingVoucherToken('');
               setSeatOrTournMode(null);

@@ -140,6 +140,10 @@ export default function CashierSeatAndTournamentModal({
   onMirrorDisplay,
   onNotify,
   onClose,
+  // True only when a card read nobody asked for opened this dialog (the station
+  // scan default), never for the tile, a deep link or a voucher.
+  openedByUnpromptedScan = false,
+  onNoOpenTournaments,
 }) {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
@@ -221,6 +225,13 @@ export default function CashierSeatAndTournamentModal({
     : null;
   const memberAlerts = cashierPlayerAlerts(selectedPlayer ? evaluateMemberScanAlerts(selectedPlayer) : [], showClubFeatures);
 
+  // An unprompted scan on a day with no open tournament is a dead end: hand the
+  // player back to the page instead of leaving an empty dialog open. Only after
+  // a load that SUCCEEDED and found none; a failed load keeps its retry.
+  const unpromptedExitRef = useRef({ armed: false, fired: false, notify: null });
+  unpromptedExitRef.current.armed = Boolean(openedByUnpromptedScan) && !initialVoucherToken && !voucherToken;
+  unpromptedExitRef.current.notify = onNoOpenTournaments;
+
   const loadData = useCallback(async () => {
     if (!venueId) return;
     setLoading(true);
@@ -259,6 +270,11 @@ export default function CashierSeatAndTournamentModal({
           : asArray(json?.data);
         const openList = list.filter((t) => t && OPEN_REG_STATUSES.has(String(t.status || '').toLowerCase()));
         setTournaments(sortOpenTournaments(openList));
+        const exit = unpromptedExitRef.current;
+        if (openList.length === 0 && exit.armed && !exit.fired && typeof exit.notify === 'function') {
+          exit.fired = true;
+          exit.notify();
+        }
       }
     } catch {
       setLoadFailed(true);
