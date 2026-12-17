@@ -17903,5 +17903,6 @@
   "Phone (Optional": "Teléfono (Opcional",
   "Already Registered - Entry Confirmed: {{1}} In {{2}}, Table {{3}}, Seat {{4}}": "Ya Registrado - Entrada Confirmada: {{1}} En {{2}}, Mesa {{3}}, Asiento {{4}}",
   "Already Registered - Entry Confirmed: {{1}} In {{2}}": "Ya Registrado - Entrada Confirmada: {{1}} En {{2}}",
-  "No Answer From The Server. The Entry May Have Been Recorded. Press Register Again To Confirm": "Sin Respuesta Del Servidor. Es Posible Que La Entrada Se Haya Registrado. Presiona Registrar De Nuevo Para Confirmar"
+  "No Answer From The Server. The Entry May Have Been Recorded. Press Register Again To Confirm": "Sin Respuesta Del Servidor. Es Posible Que La Entrada Se Haya Registrado. Presiona Registrar De Nuevo Para Confirmar",
+  "Could Not Check Existing Entries For This Player": "No Se Pudieron Verificar Las Entradas Existentes De Este Jugador"
 }

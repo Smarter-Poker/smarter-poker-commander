@@ -70,6 +70,8 @@ function sortOpenTournaments(list, now = Date.now()) {
   });
 }
 
+// The player-entries route accepts at most this many tournament ids per request.
+const PLAYER_ENTRY_LOOKUP_MAX = 100;
 const WALK_UP_NAME_MIN_CHARS = 2;
 const NAME_SEARCH_DEBOUNCE_MS = 300;
 const NAME_SEARCH_MIN_CHARS = 2;
@@ -193,6 +195,9 @@ export default function CashierSeatAndTournamentModal({
   // Tournament registration & existing entry state (re-entry / add-on / rebuy)
   const [tournaments, setTournaments] = useState([]);
   const [playerEntryByTournament, setPlayerEntryByTournament] = useState({});
+  const [entryLookupFailed, setEntryLookupFailed] = useState(false);
+  // Bumped after a registration, rebuy or add-on so the entry state is read again
+  const [entryLookupVersion, setEntryLookupVersion] = useState(0);
   const [payMethod, setPayMethod] = useState('cash');
   const [autoPrintSeatTicket, setAutoPrintSeatTicket] = useState(false);
   const [venueDisplayName, setVenueDisplayName] = useState('');
@@ -363,52 +368,47 @@ export default function CashierSeatAndTournamentModal({
     };
   }, [venueId, businessDate, selectedPlayer, playerDisplayName]);
 
-  // Detect existing tournament entries for Re-Entry / Add-On / Rebuy when tournaments & player are loaded
+  // Existing tournament entries for Re-Entry / Add-On / Rebuy: ONE request for
+  // this player across the open tournaments, matched by identity on the server
+  // (platform account or member card id). Never by name.
+  const entryLookupMemberId = selectedPlayer
+    ? [selectedPlayer.member_id, selectedPlayer.id].map((v) => String(v || '')).find((v) => v && !v.startsWith('wl-')) || ''
+    : '';
+  const entryLookupUserId = selectedPlayer?.user_id && String(selectedPlayer.user_id) !== entryLookupMemberId
+    ? String(selectedPlayer.user_id)
+    : '';
+  const entryLookupTournamentIds = tournaments.slice(0, PLAYER_ENTRY_LOOKUP_MAX).map((t) => t.id).join(',');
   useEffect(() => {
-    if (mode !== 'register_tournament' || !selectedPlayer || tournaments.length === 0) {
+    setEntryLookupFailed(false);
+    if (mode !== 'register_tournament' || !venueId || !entryLookupTournamentIds || (!entryLookupMemberId && !entryLookupUserId)) {
       setPlayerEntryByTournament({});
       return undefined;
     }
     let active = true;
-    const targetIds = new Set(
-      [selectedPlayer.id, selectedPlayer.user_id, selectedPlayer.player_id]
-        .filter(Boolean)
-        .map((v) => String(v))
-    );
-    const normName = playerDisplayName.trim().toLowerCase();
-
-    Promise.allSettled(
-      tournaments.map(async (t) => {
-        const res = await commanderFetch(`/api/commander/tournaments/${encodeURIComponent(t.id)}/floor-view`);
-        const json = await readJson(res);
-        if (!res.ok || !json?.success) return [t.id, null];
-        const d = apiData(json);
-        const entries = asArray(d.entries).length > 0 ? asArray(d.entries) : asArray(d.players);
-        const matching = entries.filter((ent) => {
-          const entUserId = ent.user_id || ent.player_id;
-          if (entUserId && targetIds.has(String(entUserId))) return true;
-          if (ent.member_id && targetIds.has(String(ent.member_id))) return true;
-          return normName && String(ent.player_name || '').trim().toLowerCase() === normName;
-        });
-        if (matching.length === 0) return [t.id, null];
-        // Prefer an active/seated entry over an eliminated prior entry
-        const activeEntry = matching.find((e) => !['eliminated', 'cancelled', 'voided'].includes(String(e.status || '').toLowerCase()));
-        return [t.id, activeEntry || matching[0]];
-      })
-    ).then((results) => {
-      if (!active) return;
-      const map = {};
-      for (const r of results) {
-        if (r.status === 'fulfilled' && r.value && r.value[1]) {
-          map[r.value[0]] = r.value[1];
+    const qs = new URLSearchParams({ venue_id: String(venueId), tournament_ids: entryLookupTournamentIds });
+    if (entryLookupMemberId) qs.set('member_id', entryLookupMemberId);
+    if (entryLookupUserId) qs.set('player_id', entryLookupUserId);
+    commanderFetch(`/api/commander/tournaments/player-entries?${qs.toString()}`)
+      .then((res) => readJson(res).then((json) => ({ res, json })))
+      .then(({ res, json }) => {
+        if (!active) return;
+        if (!res.ok || !json?.success) {
+          setPlayerEntryByTournament({});
+          setEntryLookupFailed(true);
+          return;
         }
-      }
-      setPlayerEntryByTournament(map);
-    });
+        const entries = apiData(json).entries;
+        setPlayerEntryByTournament(entries && typeof entries === 'object' && !Array.isArray(entries) ? entries : {});
+      })
+      .catch(() => {
+        if (!active) return;
+        setPlayerEntryByTournament({});
+        setEntryLookupFailed(true);
+      });
     return () => {
       active = false;
     };
-  }, [mode, selectedPlayer, tournaments, playerDisplayName]);
+  }, [mode, venueId, entryLookupMemberId, entryLookupUserId, entryLookupTournamentIds, entryLookupVersion]);
 
   const lookupSatelliteVoucher = useCallback(async (rawTok) => {
     const cleanTok = extractSatelliteVoucherToken(rawTok);
@@ -1020,6 +1020,7 @@ export default function CashierSeatAndTournamentModal({
       } else if (!replayed) {
         await maybePrintBuyinReceipt(tournament, d, actionLabel, entrantName);
       }
+      setEntryLookupVersion((v) => v + 1);
       if (isWalkUp) {
         setWalkUpName('');
         setWalkUpPhone('');
@@ -1088,6 +1089,7 @@ export default function CashierSeatAndTournamentModal({
       setSuccessMsg(text);
       onNotify?.({ type: 'success', text });
       broadcastChange('tournaments');
+      setEntryLookupVersion((v) => v + 1);
       setTimeout(() => onClose?.(), 1000);
     } catch {
       playScanTone('error');
@@ -1620,6 +1622,11 @@ export default function CashierSeatAndTournamentModal({
             </div>
           ) : (
             <div className="space-y-2.5">
+              {entryLookupFailed && (
+                <p role="status" data-testid="cashier-entry-lookup-failed" className="text-xs font-semibold text-[#BDD0E2]">
+                  Could Not Check Existing Entries For This Player.
+                </p>
+              )}
               {tournaments.map((t) => {
                 const totalBuyIn = (Number(t.buyin_amount) || 0) + (Number(t.buyin_fee) || 0);
                 const regHref = selectedPlayer?.id

@@ -372,3 +372,83 @@ describe('Double-submit protection (idempotency_key)', () => {
       .not.toBe(registrationAttemptSignature({ tournamentId: 't', walkUpName: 'Ada' }));
   });
 });
+
+describe('Existing entries: one lookup, by id only', () => {
+  const THREE = [
+    { id: 'tr-1', name: 'Nightly', status: 'registration', buyin_amount: 100, allows_rebuys: true, allows_addon: true },
+    { id: 'tr-2', name: 'Turbo', status: 'running', buyin_amount: 60 },
+    { id: 'tr-3', name: 'Deepstack', status: 'scheduled', buyin_amount: 200 },
+  ];
+  const withEntries = (entries, extra = {}) => ({
+    '/api/commander/tournaments?': json({ success: true, data: { tournaments: THREE } }),
+    '/tournaments/player-entries': json({ success: true, data: { entries } }),
+    ...extra,
+  });
+
+  it('asks once for all open tournaments and never calls floor-view', async () => {
+    routeFetch(withEntries({}));
+    renderModal({ selectedPlayer: { ...ADA, member_id: 'm-1', user_id: 'u-1', player_name: 'Ada Lovelace' } });
+    await screen.findByText('Deepstack');
+    await waitFor(() => expect(callsTo('/tournaments/player-entries')).toHaveLength(1));
+    const url = new URL(String(callsTo('/tournaments/player-entries')[0][0]), 'https://x.test');
+    expect(url.pathname).toBe('/api/commander/tournaments/player-entries');
+    expect(url.searchParams.get('venue_id')).toBe('venue-1');
+    expect(url.searchParams.get('member_id')).toBe('m-1');
+    expect(url.searchParams.get('player_id')).toBe('u-1');
+    expect(url.searchParams.get('tournament_ids').split(',').sort()).toEqual(['tr-1', 'tr-2', 'tr-3']);
+    expect([...url.searchParams.keys()].sort()).toEqual(['member_id', 'player_id', 'tournament_ids', 'venue_id']);
+    expect(url.search).not.toMatch(/Ada|Lovelace/i);
+    expect(callsTo('/floor-view')).toHaveLength(0);
+  });
+
+  it('offers rebuy and add-on where the player is live, re-entry where they busted, register elsewhere', async () => {
+    routeFetch(withEntries({
+      'tr-1': { entry_id: 'e-1', status: 'active', table_number: 4, seat_number: 7, addon_taken: false },
+      'tr-2': { entry_id: 'e-2', status: 'eliminated', table_number: null, seat_number: null, addon_taken: false },
+    }, { '/tr-2/register': json({ success: true, data: { entry: { id: 'e-3' } } }, 201) }));
+    renderModal({ selectedPlayer: { ...ADA, member_id: 'm-1', player_name: 'Ada Lovelace' } });
+    await screen.findByText('Already Entered (Table 4 Seat 7)');
+    expect(screen.getByText('Record Rebuy')).toBeTruthy();
+    expect(screen.getByText('Record Add-On')).toBeTruthy();
+    expect(screen.getByText('Prior Entry Eliminated - Eligible For Re-Entry')).toBeTruthy();
+    fireEvent.click(screen.getByText('Confirm Re-Entry'));
+    await waitFor(() => expect(callsTo('/tr-2/register')).toHaveLength(1));
+    expect(JSON.parse(callsTo('/tr-2/register')[0][1].body)).toMatchObject({ reentry_of: 'e-2', is_reentry: true });
+    // The entry state is read again after the registration.
+    await waitFor(() => expect(callsTo('/tournaments/player-entries')).toHaveLength(2));
+  });
+
+  it('a same-named stranger is not this player: nothing is matched by name', async () => {
+    // The server found no entry for this member id. Whatever names are in the
+    // field, the dialog must offer a normal registration.
+    routeFetch(withEntries({}));
+    renderModal({ selectedPlayer: { ...ADA, member_id: 'm-1', player_name: 'John Smith' } });
+    await screen.findByText('Deepstack');
+    await waitFor(() => expect(callsTo('/tournaments/player-entries')).toHaveLength(1));
+    expect(screen.queryByText(/Already Entered/)).toBeNull();
+    expect(screen.queryByText(/Eligible For Re-Entry/)).toBeNull();
+    const modal = readFileSync(resolve(__dirname, '../../src/components/commander/cashier/CashierSeatAndTournamentModal.jsx'), 'utf8');
+    expect(modal).not.toContain('/floor-view');
+    expect(modal).not.toMatch(/ent\.player_name/);
+  });
+
+  it('does not ask at all for a walk-up or a waitlist-only player with no account', async () => {
+    routeFetch(withEntries({}));
+    const first = renderModal();
+    await screen.findByText('Deepstack');
+    first.unmount();
+    renderModal({ selectedPlayer: { id: 'wl-77', member_id: 'wl-77', player_name: 'Wanda List' } });
+    await screen.findByText('Deepstack');
+    expect(callsTo('/tournaments/player-entries')).toHaveLength(0);
+  });
+
+  it('says so when the check fails and still lets the cashier register (the server refuses duplicates)', async () => {
+    routeFetch({
+      '/api/commander/tournaments?': json({ success: true, data: { tournaments: THREE } }),
+      '/tournaments/player-entries': json({ success: false, error: { message: 'Database Error' } }, 500),
+    });
+    renderModal({ selectedPlayer: { ...ADA, member_id: 'm-1', player_name: 'Ada Lovelace' } });
+    await screen.findByTestId('cashier-entry-lookup-failed');
+    expect(screen.getAllByTestId('cashier-seat-tourn-register')).toHaveLength(3);
+  });
+});
