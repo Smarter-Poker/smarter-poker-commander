@@ -57,7 +57,6 @@ function renderModal(props = {}) {
     onChangeMode: vi.fn(),
     onSelectPlayer: vi.fn(),
     onClearPlayer: vi.fn(),
-    onRequestSearch: vi.fn(),
     onNotify: vi.fn(),
     onClose: vi.fn(),
   };
@@ -150,9 +149,9 @@ describe('Cashier Tournament Registration dialog', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it('Change Player keeps the current player until another card is read, and Find By Name hands off to the page', async () => {
+  it('Change Player keeps the current player until another card is read, and Find By Name stays in the dialog', async () => {
     routeFetch({ tournaments: [] });
-    const { onClearPlayer, onRequestSearch } = renderModal({
+    const { onClearPlayer, onClose } = renderModal({
       selectedPlayer: { id: 'm-0', player_name: 'Grace Hopper', member_number: '0999', qr_code: 'CMD-0999' },
     });
     await screen.findByText('No Open Tournaments Available For Registration.');
@@ -161,8 +160,10 @@ describe('Cashier Tournament Registration dialog', () => {
     expect(screen.getByPlaceholderText('Scan QR Code Or Card Number...')).toBeTruthy();
     expect(screen.getByText('Grace Hopper')).toBeTruthy();
     expect(onClearPlayer).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByTestId('cashier-seat-tourn-find-by-name'));
-    expect(onRequestSearch).toHaveBeenCalledTimes(1);
+    // 2026-12-17: Find By Name is a search box in the same panel; it no longer
+    // hands off to the page search (which closed the dialog).
+    expect(screen.getByTestId('cashier-seat-tourn-name-search')).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
 
@@ -232,6 +233,9 @@ describe('Cashier page lookup return path (source contract)', () => {
     expect(modal).not.toContain('onRequestScan');
     expect(modal).toContain("import('./cashierDeviceActions')");
     expect(modal).not.toContain('Switched To Cash Game Seating');
+    // Nor does it close to search by name: the hand-off prop is gone on both sides.
+    expect(page).not.toContain('onRequestSearch');
+    expect(modal).not.toContain('onRequestSearch');
   });
 
   it('every lookup exit returns to the flow it came from and clears the target', () => {

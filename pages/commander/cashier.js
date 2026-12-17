@@ -2401,11 +2401,6 @@ export default function Cashier() {
             onSelectPlayer={selectMember}
             onClearPlayer={() => setSelectedPlayer(null)}
             onMirrorDisplay={emitCustomerDisplay}
-            onRequestSearch={() => {
-              const returnTo = seatOrTournMode;
-              setSeatOrTournMode(null);
-              openPlayerSearch(returnTo);
-            }}
             onNotify={setMessage}
             onClose={() => {
               setPendingVoucherToken('');

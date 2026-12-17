@@ -12,6 +12,10 @@ import { cashierPlayerAlerts } from '../../../lib/commander/cashierVenueMode';
  *
  * Scanning stays inside the dialog: the camera renders here and a USB or
  * Bluetooth scanner is handled here, so a scan never closes the dialog.
+ * Finding a player by name or phone stays inside it too (it used to close the
+ * dialog for the page search and reopen it, losing the payment method and
+ * Rapid Reg). A banned, suspended or self-excluded member is listed but cannot
+ * be picked, the same refusal a card read gets from the scan endpoint.
  *
  * Enhancements:
  *  - Member photo face-match avatar & compliance/time/comp alert chips
@@ -22,6 +26,7 @@ import { cashierPlayerAlerts } from '../../../lib/commander/cashierVenueMode';
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
+import useDebounce from '../../../hooks/useDebounce';
 import {
   X, QrCode, Loader2, Armchair, Trophy, CheckCircle2, AlertTriangle, ExternalLink,
   Printer, ShieldAlert, RefreshCw, PlusCircle, Ticket, Search,
@@ -65,6 +70,23 @@ function sortOpenTournaments(list, now = Date.now()) {
   });
 }
 
+const NAME_SEARCH_DEBOUNCE_MS = 300;
+const NAME_SEARCH_MIN_CHARS = 2;
+const NAME_SEARCH_LIMIT = 8;
+
+/**
+ * Why a search result cannot be picked, or '' when it can. The scan endpoint
+ * refuses these members with a 403; the name search must not be a way round it.
+ */
+export function memberSearchRefusal(member) {
+  if (!member) return '';
+  const status = String(member.membership_status || '').toLowerCase();
+  if (member.is_banned || status === 'banned') return 'Banned';
+  if (member.is_excluded || member.self_excluded || member.is_self_excluded) return 'Self-Excluded';
+  if (member.is_suspended || status === 'suspended') return 'Suspended';
+  return '';
+}
+
 function makeIdemKey(prefix, id) {
   return `${prefix}_${id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -86,7 +108,6 @@ export default function CashierSeatAndTournamentModal({
   onSelectPlayer,
   onClearPlayer,
   onMirrorDisplay,
-  onRequestSearch,
   onNotify,
   onClose,
 }) {
@@ -114,6 +135,15 @@ export default function CashierSeatAndTournamentModal({
   const [changingPlayer, setChangingPlayer] = useState(false);
   const videoRef = useRef(null);
   const streamRef = useRef(null);
+
+  // Find By Name: member search inside this dialog (same endpoint as the page search)
+  const [nameQuery, setNameQuery] = useState('');
+  const [nameResults, setNameResults] = useState([]);
+  const [nameLoading, setNameLoading] = useState(false);
+  const [nameError, setNameError] = useState('');
+  const [nameSearchedFor, setNameSearchedFor] = useState('');
+  const debouncedNameQuery = useDebounce(nameQuery, NAME_SEARCH_DEBOUNCE_MS);
+  const nameSearchSeqRef = useRef(0);
 
   // Cash seating state
   const [tables, setTables] = useState([]);
@@ -565,6 +595,64 @@ export default function CashierSeatAndTournamentModal({
     return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onMemberCardScan);
   }, [venueId, stopCamera]);
 
+  // Name or phone search, debounced, newest request wins
+  useEffect(() => {
+    const term = debouncedNameQuery.trim();
+    nameSearchSeqRef.current += 1;
+    const seq = nameSearchSeqRef.current;
+    if (!venueId || term.length < NAME_SEARCH_MIN_CHARS) {
+      setNameResults([]);
+      setNameError('');
+      setNameLoading(false);
+      setNameSearchedFor('');
+      return undefined;
+    }
+    setNameLoading(true);
+    setNameError('');
+    commanderFetch(`/api/commander/members/search?q=${encodeURIComponent(term)}&venue_id=${encodeURIComponent(venueId)}&limit=${NAME_SEARCH_LIMIT}`, {})
+      .then((res) => readJson(res).then((json) => ({ res, json })))
+      .then(({ res, json }) => {
+        if (seq !== nameSearchSeqRef.current) return;
+        if (!res.ok || json?.success === false) {
+          // A refused or failed search is an error, never "no players found".
+          setNameResults([]);
+          setNameError(extractErrorMessage(json, 'Could Not Search Members'));
+          return;
+        }
+        setNameResults(asArray(json?.data).slice(0, NAME_SEARCH_LIMIT));
+        setNameError(typeof json?.error_notice === 'string' ? json.error_notice : '');
+      })
+      .catch(() => {
+        if (seq !== nameSearchSeqRef.current) return;
+        setNameResults([]);
+        setNameError('Could Not Search Members');
+      })
+      .finally(() => {
+        if (seq !== nameSearchSeqRef.current) return;
+        setNameLoading(false);
+        setNameSearchedFor(term);
+      });
+    return undefined;
+  }, [debouncedNameQuery, venueId]);
+
+  const resetNameSearch = useCallback(() => {
+    nameSearchSeqRef.current += 1;
+    setNameQuery('');
+    setNameResults([]);
+    setNameError('');
+    setNameLoading(false);
+    setNameSearchedFor('');
+  }, []);
+
+  const handlePickSearchResult = (member) => {
+    if (!member || memberSearchRefusal(member)) return;
+    stopCamera();
+    setErrorMsg('');
+    setChangingPlayer(false);
+    resetNameSearch();
+    onSelectPlayer?.(member);
+  };
+
   const handleManualCodeScan = async (e) => {
     e.preventDefault();
     const liveVal = scanInputRef.current?.value ?? scanInput;
@@ -582,7 +670,8 @@ export default function CashierSeatAndTournamentModal({
 
   useEffect(() => {
     setChangingPlayer(false);
-  }, [selectedPlayer?.id]);
+    resetNameSearch();
+  }, [selectedPlayer?.id, resetNameSearch]);
 
   // Auto-lookup structured QR codes typed without Enter suffix
   useEffect(() => {
@@ -953,30 +1042,87 @@ export default function CashierSeatAndTournamentModal({
           </div>
         </div>
       )}
-      <div className={typeof onRequestSearch === 'function' ? 'grid grid-cols-2 gap-2' : ''}>
-        <SatinButton
-          variant={cameraOn ? 'danger' : 'secondary'}
-          size="sm"
-          onClick={() => (cameraOn ? stopCamera() : startCamera())}
-          data-testid="cashier-seat-tourn-camera-toggle"
-          className="w-full inline-flex items-center justify-center gap-1.5 text-xs"
-        >
-          <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
-          {cameraOn ? 'Stop Camera' : 'Scan With Camera'}
-        </SatinButton>
-        {typeof onRequestSearch === 'function' && (
-          <SatinButton
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              stopCamera();
-              onRequestSearch();
+      <SatinButton
+        variant={cameraOn ? 'danger' : 'secondary'}
+        size="sm"
+        onClick={() => (cameraOn ? stopCamera() : startCamera())}
+        data-testid="cashier-seat-tourn-camera-toggle"
+        className="w-full inline-flex items-center justify-center gap-1.5 text-xs"
+      >
+        <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
+        {cameraOn ? 'Stop Camera' : 'Scan With Camera'}
+      </SatinButton>
+      <div className="pt-1 space-y-2" data-testid="cashier-seat-tourn-find-by-name">
+        <label htmlFor="cashier-seat-tourn-name-search" className="block text-xs font-semibold text-[#BDD0E2]">
+          Find By Name Or Phone
+        </label>
+        <div className="relative">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#BDD0E2]" aria-hidden="true" />
+          <input
+            id="cashier-seat-tourn-name-search"
+            data-testid="cashier-seat-tourn-name-search"
+            type="search"
+            autoComplete="off"
+            value={nameQuery}
+            onChange={(e) => setNameQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter') return;
+              e.preventDefault();
+              // A card read that lands in this box is still a card read.
+              const typed = (e.currentTarget?.value ?? nameQuery).trim();
+              const parsed = classifyHardwareScan(typed);
+              if ((parsed.kind === 'member_card' || parsed.kind === 'satellite_voucher') && parsed.code) {
+                resetNameSearch();
+                lookupByCode(parsed.code);
+              }
             }}
-            data-testid="cashier-seat-tourn-find-by-name"
-            className="w-full inline-flex items-center justify-center gap-1.5 text-xs"
-          >
-            <Search className="w-3.5 h-3.5" aria-hidden="true" /> Find By Name
-          </SatinButton>
+            placeholder="Search By Name Or Phone..."
+            className="w-full bg-[#132A42] border border-[#5A7590] rounded-lg pl-9 pr-9 py-2 text-sm text-[#F2F7FF] outline-none focus:border-[#1054AE]"
+          />
+          {nameLoading && (
+            <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 animate-spin text-[#F2F7FF]" aria-hidden="true" />
+          )}
+        </div>
+        {nameError && (
+          <p role="alert" data-testid="cashier-seat-tourn-name-error" className="text-xs font-semibold text-[#EF4444]">{nameError}</p>
+        )}
+        {nameResults.length > 0 && (
+          <ul className="space-y-1.5" aria-label="Matching Members">
+            {nameResults.map((m) => {
+              const name = m.name || `${m.first_name || ''} ${m.last_name || ''}`.trim() || 'Unknown';
+              const refusal = memberSearchRefusal(m);
+              return (
+                <li key={m.id}>
+                  <button
+                    type="button"
+                    disabled={Boolean(refusal)}
+                    onClick={() => handlePickSearchResult(m)}
+                    data-testid="cashier-seat-tourn-name-result"
+                    className={`w-full rounded-lg border px-3 py-2 flex items-center justify-between gap-2 text-left ${
+                      refusal
+                        ? 'border-[#EF4444]/50 bg-[#EF4444]/10 cursor-not-allowed'
+                        : 'border-[#5A7590] bg-[#132A42]/60 hover:bg-[#1B3753] active:bg-[#1B3753]'
+                    }`}
+                  >
+                    <span className="min-w-0">
+                      <span className="block text-sm font-bold text-[#F2F7FF] truncate">{name}</span>
+                      <span className="block text-xs font-mono text-[#BDD0E2] truncate">
+                        {m.member_number ? `Card #${m.member_number}` : 'No Card Number'}
+                      </span>
+                    </span>
+                    {refusal && (
+                      <span className="shrink-0 px-2 py-0.5 rounded-full text-[11px] font-bold border border-[#EF4444] text-[#F2F7FF] bg-[#EF4444]/20">
+                        {refusal}
+                      </span>
+                    )}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {!nameLoading && !nameError && nameResults.length === 0 && nameSearchedFor && nameSearchedFor === nameQuery.trim() && (
+          <p className="text-xs text-[#BDD0E2]" data-testid="cashier-seat-tourn-name-empty">No Players Found</p>
         )}
       </div>
     </div>
