@@ -41,6 +41,12 @@ import cashierStyles from '../../src/components/commander/cashier/CobaltCashier.
 import { resolveCashierVenueMode } from '../../src/lib/commander/cashierVenueMode';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { extractErrorMessage as apiMessage, apiData, asArray, asObject, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
+import {
+  IDLE_LOOKUP, canOpenFlow, dismissCashierMessage, expireCashierMessages, flowSurface,
+  nextCashierMessageExpiry, normalizeScanMode, parseCashierDeepLink, pushCashierMessage,
+  settleLookup, startLookup, unpromptedScanFlow, withoutClubOnlyTarget,
+  matchChipPreorder, mergeLedgerPages, realMemberId,
+} from '../../src/lib/commander/cashierFlow';
 
 const loadResilientWrite = () => import('../../src/lib/commander/resilientWrite');
 
@@ -166,6 +172,9 @@ export default function Cashier() {
 
   const [transactions, setTransactions] = useState([]);
   const [transactionTotal, setTransactionTotal] = useState(0);
+  const [loadingMoreTransactions, setLoadingMoreTransactions] = useState(false);
+  // True once Load More has added older rows; a refresh then merges instead of replacing.
+  const olderPagesLoadedRef = useRef({ date: '', loaded: false });
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -181,7 +190,17 @@ export default function Cashier() {
   const showClubFeatures = venueMode.showClubFeatures;
   const receiptOptions = receiptBrand?.venueId === venueId ? receiptBrand : { venueName };
   const [businessDate, setBusinessDate] = useState('');
-  const [message, setMessage] = useState(null);
+  // Cashier messages, newest first. An error or warning stays until dismissed;
+  // a success clears itself and never removes an unread error.
+  const [messages, setMessages] = useState([]);
+  const messageSeqRef = useRef(0);
+  const setMessage = useCallback((next) => {
+    if (!next) return;
+    messageSeqRef.current += 1;
+    const id = `m${messageSeqRef.current}`;
+    setMessages((stack) => pushCashierMessage(stack, next, { id, now: Date.now() }));
+  }, []);
+  const dismissMessage = (id) => setMessages((stack) => dismissCashierMessage(stack, id));
   const [actionLoading, setActionLoading] = useState(false);
   const [voidDraft, setVoidDraft] = useState(null);
   const [voidReason, setVoidReason] = useState('');
@@ -213,7 +232,8 @@ export default function Cashier() {
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchLoadedOnce, setSearchLoadedOnce] = useState(false);
   const debouncedSearchQuery = useDebounce(searchQuery, 300);
-  const pendingModalRef = useRef(null);
+  // The flow a player lookup returns to. Owned by src/lib/commander/cashierFlow.js.
+  const pendingModalRef = useRef(IDLE_LOOKUP);
 
   // Modals
   const [showBuyIn, setShowBuyIn] = useState(false);
@@ -221,6 +241,9 @@ export default function Cashier() {
   const [showAddTime, setShowAddTime] = useState(false);
   const [showMembership, setShowMembership] = useState(false);
   const [seatOrTournMode, setSeatOrTournMode] = useState(null); // null | 'seat_cash' | 'register_tournament'
+  // True while Tournament Registration is open because of a card read nobody asked for.
+  const [scanOpenedDialog, setScanOpenedDialog] = useState(false);
+  useEffect(() => { if (!seatOrTournMode) setScanOpenedDialog(false); }, [seatOrTournMode]);
   const [showTournamentCashOut, setShowTournamentCashOut] = useState(false);
   const [showPlayerHistory, setShowPlayerHistory] = useState(false);
   const [showPrintCard, setShowPrintCard] = useState(false);
@@ -452,8 +475,7 @@ export default function Cashier() {
       const k = String(e.key || '').toLowerCase();
       if (k === '/') {
         e.preventDefault();
-        pendingModalRef.current = null;
-        setShowPlayerSearch(true);
+        openPlayerSearchRef.current?.();
       } else if (e.shiftKey || (e.key.length === 1 && e.key !== e.key.toLowerCase())) {
         return;
       } else if (k === 'b') {
@@ -491,7 +513,15 @@ export default function Cashier() {
       const today = txJson.business_date;
       setBusinessDate(today || '');
       setLoadError(null);
-      setTransactions(asArray(txJson?.data));
+      const firstPage = asArray(txJson?.data);
+      const older = olderPagesLoadedRef.current;
+      if (older.loaded && older.date === (today || '')) {
+        // Older pages are on screen: keep them, one row per id, newest first.
+        setTransactions(prev => mergeLedgerPages(prev, firstPage));
+      } else {
+        olderPagesLoadedRef.current = { date: today || '', loaded: false };
+        setTransactions(firstPage);
+      }
       setTransactionTotal(Number(txJson?.total_count) || 0);
       setSummary(asObject(txJson?.summary));
 
@@ -548,6 +578,38 @@ export default function Cashier() {
       setRefreshing(false);
     }
   }, [venueId]);
+
+  // Transaction Log paging: the next page of the same business day, after the
+  // rows already on screen (GET /cashier `offset`). Rows are merged by id.
+  const loadMoreTransactions = async () => {
+    if (!venueId || !businessDate || loadingMoreTransactions) return;
+    setLoadingMoreTransactions(true);
+    try {
+      const qs = new URLSearchParams({
+        venue_id: String(venueId), date: businessDate, limit: '200', offset: String(transactions.length),
+      });
+      const res = await commanderFetch(`/api/commander/cashier?${qs.toString()}`, {});
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setMessage({ type: 'error', text: apiError(res, json, 'Cashier') });
+        return;
+      }
+      if (json.business_date && json.business_date !== businessDate) {
+        // The business day rolled over while this screen was open.
+        olderPagesLoadedRef.current = { date: '', loaded: false };
+        fetchData();
+        return;
+      }
+      olderPagesLoadedRef.current = { date: businessDate, loaded: true };
+      setTransactions(prev => mergeLedgerPages(prev, asArray(json?.data)));
+      const total = Number(json?.page?.total ?? json?.total_count);
+      if (Number.isFinite(total)) setTransactionTotal(total);
+    } catch {
+      setMessage({ type: 'error', text: 'Could Not Load More Transactions' });
+    } finally {
+      setLoadingMoreTransactions(false);
+    }
+  };
 
   // Pricing and capability settings come from the active venue, never its subscription plan.
   const loadPricing = useCallback(async () => {
@@ -622,7 +684,7 @@ export default function Cashier() {
     setShowMembership(false);
     setSelectedTime(null);
     setSelectedTier(null);
-    if (['addtime', 'membership'].includes(pendingModalRef.current)) pendingModalRef.current = null;
+    pendingModalRef.current = withoutClubOnlyTarget(pendingModalRef.current);
     if (['addtime', 'membership'].includes(pendingAction)) {
       setPendingAction(null);
       setPinStep(false);
@@ -642,18 +704,15 @@ export default function Cashier() {
     { entities: ['members', 'tables', 'games', 'settings'] }
   );
 
-  // URL param handler (?action=addtime|buy_time|membership|cashout|register_tournament&member=...&member_id=UUID)
+  // URL param handler (?action=addtime|buy_time|membership|cashout|register_tournament&member_id=UUID).
+  // The link carries the member id only, never a name (browser history, server logs).
   useEffect(() => {
     if (!router.isReady || !venueId) return;
-    const { action, member, member_id, memberId } = router.query;
-    const resolvedAction = Array.isArray(action) ? action[0] : action;
-    const resolvedMember = Array.isArray(member) ? member[0] : member;
-    const resolvedMemberId = Array.isArray(member_id)
-      ? member_id[0]
-      : (member_id || (Array.isArray(memberId) ? memberId[0] : memberId));
     // A link that names only the member (global search "Cashier") selects that player and opens nothing.
-    if (!resolvedMemberId) return;
-    const needsClub = ['addtime', 'buy_time', 'membership'].includes(resolvedAction);
+    const intent = parseCashierDeepLink(router.query);
+    if (!intent) return;
+    const resolvedMemberId = intent.memberId;
+    const needsClub = intent.needsClubFeatures;
     if (needsClub && (!venueConfiguration || venueConfiguration.venueId !== venueId || pricingLoading)) return;
     if (needsClub && !showClubFeatures) {
       router.replace('/commander/cashier', undefined, { shallow: true });
@@ -672,7 +731,7 @@ export default function Cashier() {
           const payload = apiData(json);
           const m = payload.member || payload;
           if (m?.id) {
-            const name = `${m.first_name || ''} ${m.last_name || ''}`.trim() || resolvedMember;
+            const name = `${m.first_name || ''} ${m.last_name || ''}`.trim() || 'Member';
             setSelectedPlayer({
               id: m.id,
               member_id: m.id,
@@ -688,17 +747,8 @@ export default function Cashier() {
               member_number: m.member_number,
               phone: m.phone,
             });
-            if (resolvedAction === 'addtime' || resolvedAction === 'buy_time') {
-              setSelectedTime(null);
-              setShowAddTime(true);
-            } else if (resolvedAction === 'membership') {
-              setSelectedTier(null);
-              setShowMembership(true);
-            } else if (resolvedAction === 'cashout') {
-              setCageOpMode('cash_out');
-            } else if (resolvedAction === 'register_tournament') {
-              setSeatOrTournMode('register_tournament');
-            }
+            if (intent.flow === 'addtime') setSelectedTime(null);
+            if (intent.flow) openCashierFlow(intent.flow);
           } else {
             setMessage({ type: 'error', text: 'Could Not Load That Member. Find The Player Here.' });
           }
@@ -791,27 +841,37 @@ export default function Cashier() {
    * unrelated scan.
    */
   const openCashierFlow = (flow) => {
-    if (flow === 'buyin') setShowBuyIn(true);
-    else if (flow === 'cash_out' || flow === 'chip_fill' || flow === 'table_credit') setCageOpMode(flow);
-    else if (flow === 'addtime' && showClubFeatures) setShowAddTime(true);
-    else if (flow === 'membership' && showClubFeatures) {
+    if (!canOpenFlow(flow, { showClubFeatures })) return false;
+    const target = flowSurface(flow);
+    if (target.surface === 'buyin') setShowBuyIn(true);
+    else if (target.surface === 'cage_op') setCageOpMode(target.value);
+    else if (target.surface === 'addtime') setShowAddTime(true);
+    else if (target.surface === 'membership') {
       setSelectedTier(null);
       setShowMembership(true);
-    } else if (flow === 'register_tournament' || flow === 'seat_cash') setSeatOrTournMode(flow);
-    else return false;
+    } else setSeatOrTournMode(target.value);
     return true;
   };
 
-  const resumePendingFlow = () => {
-    const flow = pendingModalRef.current;
-    pendingModalRef.current = null;
+  // The one place a lookup is settled: the module decides the next state and
+  // what (if anything) to reopen; the target is cleared on every real exit.
+  const settlePendingLookup = (outcome) => {
+    const settled = settleLookup(pendingModalRef.current, outcome, { showClubFeatures });
+    pendingModalRef.current = settled.state;
+    return settled.resume;
+  };
+
+  const resumePendingFlow = (outcome = 'cancelled') => {
+    const flow = settlePendingLookup(outcome);
     return flow ? openCashierFlow(flow) : false;
   };
 
   const openPlayerSearch = (returnTo = null) => {
-    pendingModalRef.current = returnTo;
+    pendingModalRef.current = startLookup(returnTo);
     setShowPlayerSearch(true);
   };
+  const openPlayerSearchRef = useRef(null);
+  openPlayerSearchRef.current = openPlayerSearch;
 
   const closePlayerSearch = () => {
     setShowPlayerSearch(false);
@@ -839,10 +899,9 @@ export default function Cashier() {
         return;
       }
       if (/^SAT1\./i.test(code) || /^SAT-[A-Z0-9-]{4,}$/i.test(code)) {
-        pendingModalRef.current = null;
         setShowPlayerSearch(false);
         setPendingVoucherToken(code);
-        setSeatOrTournMode('register_tournament');
+        openCashierFlow(settlePendingLookup('voucher'));
         return;
       }
       const scanRes = await commanderFetch('/api/commander/members/scan', {
@@ -858,7 +917,7 @@ export default function Cashier() {
           text: extractErrorMessage(scanJson, 'Member Is Banned, Suspended, Or Self-Excluded'),
         });
         setShowPlayerSearch(false);
-        resumePendingFlow();
+        resumePendingFlow('failed');
         return;
       }
       if (scanRes.ok) {
@@ -874,16 +933,17 @@ export default function Cashier() {
           text: extractErrorMessage(scanJson, 'Unable To Verify Member Card'),
         });
         setShowPlayerSearch(false);
-        resumePendingFlow();
+        resumePendingFlow('failed');
         return;
       }
       // Not found: keep the originating flow pending and let staff pick the member by hand.
+      settlePendingLookup('card_not_found');
       setMessage({ type: 'error', text: 'Card Not Found At This Club. Select The Member By Card Number.' });
       setShowPlayerSearch(true);
     } catch {
       setMessage({ type: 'error', text: 'Error Looking Up Player' });
       setShowPlayerSearch(false);
-      resumePendingFlow();
+      resumePendingFlow('failed');
     }
   };
 
@@ -972,67 +1032,78 @@ export default function Cashier() {
     setSearchQuery('');
     setSearchResults([]);
 
-    const resumed = resumePendingFlow();
-    if (
-      !resumed
-      && fromQrScan
-      && !showBuyIn
-      && !showAddTime
-      && !showMembership
-      && !cageOpMode
-      && !seatOrTournMode
-      && !showTournamentCashOut
-    ) {
-      // A scan that was not started from inside an action follows the per-station
-      // default scan action (Tournament Registration unless the station chose another).
-      if (defaultScanMode === 'seat_cash') setSeatOrTournMode('seat_cash');
-      else if (defaultScanMode === 'buy_in') setShowBuyIn(true);
-      else if (defaultScanMode === 'cash_out') setCageOpMode('cash_out');
-      else if (defaultScanMode === 'profile_only') { /* keep player account focused on cage strip */ }
-      else setSeatOrTournMode('register_tournament');
+    const resumed = resumePendingFlow('selected');
+    // A scan that was not started from inside an action follows the per-station
+    // default scan action (Tournament Registration unless the station chose another).
+    const scanFlow = unpromptedScanFlow({
+      fromQrScan,
+      resumed,
+      anyFlowOpen: Boolean(showBuyIn || showAddTime || showMembership || cageOpMode || seatOrTournMode || showTournamentCashOut),
+      defaultScanMode,
+    });
+    if (scanFlow) {
+      setScanOpenedDialog(scanFlow === 'register_tournament');
+      openCashierFlow(scanFlow);
     }
   };
 
   const [defaultScanMode, setDefaultScanMode] = useState(() => {
-    if (typeof window === 'undefined') return 'register_tournament';
+    if (typeof window === 'undefined') return normalizeScanMode(null);
     try {
-      const saved = window.localStorage.getItem('commander_cashier_scan_mode_v1');
-      if (['register_tournament', 'seat_cash', 'buy_in', 'cash_out', 'profile_only'].includes(saved)) return saved;
+      return normalizeScanMode(window.localStorage.getItem('commander_cashier_scan_mode_v1'));
     } catch { /* ignore */ }
-    return 'register_tournament';
+    return normalizeScanMode(null);
   });
   const [matchedPreorder, setMatchedPreorder] = useState(null);
   const [dispensingPreorder, setDispensingPreorder] = useState(false);
+  const [preorderIdentityConfirmed, setPreorderIdentityConfirmed] = useState(false);
 
   const handleChangeScanMode = (nextMode) => {
     setDefaultScanMode(nextMode);
     try { window.localStorage.setItem('commander_cashier_scan_mode_v1', nextMode); } catch { /* ignore */ }
   };
 
+  // The pickup banner. An order recorded for this member card (by id) is the
+  // member's. An order recorded with no member at all that carries the same
+  // name is only a possibility: it is labelled and cannot be dispensed until
+  // the cashier confirms who is at the window. No name is sent in a request:
+  // for a member the server finds the same-name orders from the member record
+  // (include_name_matches=1). A waitlist-only player has no member record, so
+  // the room queue the panel already loads is matched here instead.
+  const preorderMemberId = realMemberId(selectedPlayer);
+  const preorderPlayerName = selectedPlayer?.player_name || '';
   useEffect(() => {
-    if (!venueId || !selectedPlayer?.player_name) {
-      setMatchedPreorder(null);
-      return undefined;
-    }
+    setMatchedPreorder(null);
+    setPreorderIdentityConfirmed(false);
+    if (!venueId || (!preorderMemberId && !preorderPlayerName)) return undefined;
     let active = true;
-    const norm = String(selectedPlayer.player_name || '').trim().toLowerCase();
-    commanderFetch(`/api/commander/cashier/chip-preorder?venue_id=${encodeURIComponent(venueId)}`)
-      .then((res) => readJson(res).then((json) => ({ res, json })))
-      .then(({ res, json }) => {
-        if (!active || !res.ok || !json?.success) return;
-        const orders = asArray(apiData(json).orders);
-        const match = orders.find((o) =>
-          ['requested', 'racked'].includes(String(o?.stage || '').toLowerCase()) &&
-          String(o?.player_name || '').trim().toLowerCase() === norm,
-        );
-        setMatchedPreorder(match || null);
-      })
-      .catch(() => { if (active) setMatchedPreorder(null); });
+    const base = `/api/commander/cashier/chip-preorder?venue_id=${encodeURIComponent(venueId)}`;
+    const read = (url) => commanderFetch(url)
+      .then((res) => readJson(res).then((json) => (res.ok && json?.success ? asArray(apiData(json).orders) : null)))
+      .catch(() => null);
+    const lookup = preorderMemberId
+      ? read(`${base}&member_id=${encodeURIComponent(preorderMemberId)}&include_name_matches=1`)
+        .then((orders) => ({ forMember: orders || [], venueOrders: [] }))
+      : read(base).then((orders) => ({ forMember: [], venueOrders: orders || [] }));
+    lookup.then(({ forMember, venueOrders }) => {
+      if (!active) return;
+      setMatchedPreorder(matchChipPreorder({
+        memberId: preorderMemberId,
+        playerName: preorderPlayerName,
+        memberOrders: forMember.filter((order) => order?.matched_by !== 'name'),
+        nameMatchedOrders: forMember.filter((order) => order?.matched_by === 'name'),
+        venueOrders,
+      }));
+    });
     return () => { active = false; };
-  }, [venueId, selectedPlayer?.player_name]);
+  }, [venueId, preorderMemberId, preorderPlayerName]);
 
   const handleDispensePreorder = async () => {
-    if (!matchedPreorder || dispensingPreorder || !venueId) return;
+    if (!matchedPreorder?.order || dispensingPreorder || !venueId) return;
+    // A same-name order tied to no member card needs the cashier's word first.
+    if (!matchedPreorder.confirmed && !preorderIdentityConfirmed) return;
+    const order = matchedPreorder.order;
+    const identityNote = matchedPreorder.confirmed ? '' : ', Name Only, Identity Confirmed By Cashier';
     setDispensingPreorder(true);
     try {
       const res = await commanderFetch('/api/commander/cashier/chip-preorder', {
@@ -1040,9 +1111,9 @@ export default function Cashier() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           venue_id: venueId,
-          id: matchedPreorder.id,
+          id: order.id,
           stage: 'delivered',
-          resolution: `Dispensed Via Cashier QR Scan (${selectedPlayer?.player_name || matchedPreorder.player_name})`,
+          resolution: `Dispensed Via Cashier QR Scan (${selectedPlayer?.player_name || order.player_name}${identityNote})`,
         }),
       });
       const json = await readJson(res);
@@ -1050,16 +1121,16 @@ export default function Cashier() {
         setMessage({ type: 'error', text: extractErrorMessage(json, 'Could Not Dispense Pre-Order') });
         return;
       }
-      const orderAmt = Number(matchedPreorder.total_amount || 0);
+      const orderAmt = Number(order.total_amount || 0);
       setMatchedPreorder(null);
-      setMessage({ type: 'success', text: `Dispensed $${orderAmt.toLocaleString()} Chip Pre-Order For ${selectedPlayer?.player_name || matchedPreorder.player_name}` });
+      setMessage({ type: 'success', text: `Dispensed $${orderAmt.toLocaleString()} Chip Pre-Order For ${selectedPlayer?.player_name || order.player_name}` });
       broadcastChange('floor_calls');
       broadcastChange('cashier');
       import('../../src/lib/commander/scanFeedback').then(({ recordScanTelemetry }) => {
         recordScanTelemetry({
           venueId,
           eventType: 'cashier_preorder_qr_dispense',
-          message: `Dispensed $${orderAmt} Chip Pre-Order: ${selectedPlayer?.player_name || matchedPreorder.player_name}`,
+          message: `Dispensed $${orderAmt} Chip Pre-Order: ${selectedPlayer?.player_name || order.player_name}`,
           memberId: selectedPlayer?.member_id || null,
         });
       }).catch(() => {});
@@ -1067,10 +1138,10 @@ export default function Cashier() {
         const receipt = {
           action_type: 'chip_preorder',
           venue_name: venueName || 'Club Commander',
-          player_name: selectedPlayer?.player_name || matchedPreorder.player_name,
+          player_name: selectedPlayer?.player_name || order.player_name,
           amount: orderAmt,
-          table_number: matchedPreorder.table_number || null,
-          seat_number: matchedPreorder.seat_number || null,
+          table_number: order.table_number || null,
+          seat_number: order.seat_number || null,
           timestamp: new Date().toISOString(),
         };
         const thermal = buildThermalReceiptsForJob({ job_type: 'custom', payload: { receipts: [receipt] } });
@@ -1326,6 +1397,9 @@ export default function Cashier() {
           body: {
             venue_id: venueId,
             player_name: playerName,
+            // The member card this buy-in is for, by id (the route verifies it
+            // belongs to this room and ties the ledger row to it).
+            ...(realMemberId(selectedPlayer) ? { member_id: realMemberId(selectedPlayer) } : {}),
             type: 'buy_in',
             amount: amt,
             payment_method: payMethod,
@@ -1402,6 +1476,8 @@ export default function Cashier() {
         body: JSON.stringify({
           venue_id: venueId,
           player_name: payload.player_name,
+          // Set by the dialog only for a player operation with a member card selected.
+          ...(payload.member_id ? { member_id: payload.member_id } : {}),
           table_number: payload.table_number || null,
           type: payload.type,
           amount: amt,
@@ -1898,13 +1974,27 @@ export default function Cashier() {
     setPlayerHistoryLoading(true);
     setShowPlayerHistory(true);
     try {
-      const res = await commanderFetch(
-        `/api/commander/cashier?venue_id=${venueId}&player_name=${encodeURIComponent(selectedPlayer.player_name)}&limit=100`,
-        {}
-      );
+      // A member's history is read by member id and no name is sent: the
+      // route finds same-name rows tied to no member from the member record
+      // (include_name_matches=1) and marks them, and the dialog lists them in
+      // their own unconfirmed section. A player with no member card (a
+      // waitlist-only search result) has no record to read, so that one case
+      // is still found by name; every such row is unconfirmed.
+      const historyMemberId = realMemberId(selectedPlayer);
+      const historyName = selectedPlayer.player_name;
+      const qs = new URLSearchParams({ venue_id: String(venueId), limit: '100' });
+      if (historyMemberId) {
+        qs.set('member_id', historyMemberId);
+        qs.set('include_name_matches', '1');
+      } else qs.set('player_name', historyName);
+      const res = await commanderFetch(`/api/commander/cashier?${qs.toString()}`, {});
       const json = await readJson(res);
       if (res.ok && json?.success) {
-        setPlayerHistory(asArray(json?.data));
+        setPlayerHistory(asArray(json?.data).map(row => ({
+          ...row,
+          player_name: row.player_name || historyName,
+          matched_by: row.matched_by || (historyMemberId ? 'member' : 'name'),
+        })));
       } else {
         // A failed load is an error, never "No Transactions Found".
         setPlayerHistory([]);
@@ -1920,11 +2010,13 @@ export default function Cashier() {
     }
   };
 
+  // One timer for the next success due to clear. Errors and warnings have no expiry.
   useEffect(() => {
-    if (!message) return;
-    const t = setTimeout(() => setMessage(null), 5000);
+    const due = nextCashierMessageExpiry(messages);
+    if (due === null) return undefined;
+    const t = setTimeout(() => setMessages((stack) => expireCashierMessages(stack, Date.now())), Math.max(0, due - Date.now()));
     return () => clearTimeout(t);
-  }, [message]);
+  }, [messages]);
 
   // 1-Tap Hardware Toolbar: Web NFC / RFID Tap & Direct ESC/POS Thermal Print
   // NFC and thermal-printer actions load on first use (device hardware most
@@ -1974,12 +2066,9 @@ export default function Cashier() {
     else if (action === 'tournament_cash_out') setShowTournamentCashOut(true);
   };
 
-  const toastClasses =
-    message?.type === 'success'
-      ? 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/30'
-      : message?.type === 'warning'
-        ? 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/30'
-        : 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/30';
+  const toastClassesFor = (type) => (type === 'error'
+    ? 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/30'
+    : 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/30');
 
   return (
     <CommanderLayout title="Cashier" backHref="/commander/dashboard">
@@ -1991,13 +2080,35 @@ export default function Cashier() {
           @keyframes scaleIn { from { transform: scale(0.8); opacity: 0; } to { transform: scale(1); opacity: 1; } }
         `} />
 
-        {/* Message Toast (C-P0-2: guaranteed string) */}
-        {message && (
-          <div className={`fixed top-3 inset-x-4 z-[100000] mx-auto max-w-xl px-4 py-3 rounded-xl flex items-center gap-2 text-sm font-medium shadow-2xl backdrop-blur pointer-events-none ${toastClasses}`} role="status" data-testid="cashier-toast">
-            {message.type === 'success'
-              ? <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-              : <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />}
-            <span>{typeof message.text === 'string' ? message.text : 'An Error Occurred'}</span>
+        {/* Message Toasts (C-P0-2: guaranteed string). The stack never blocks the page: only Dismiss takes the pointer. */}
+        {messages.length > 0 && (
+          <div className="fixed top-3 inset-x-4 z-[100000] mx-auto max-w-xl flex flex-col gap-2 pointer-events-none" data-testid="cashier-toast">
+            {messages.map((item) => (
+              <div
+                key={item.id}
+                className={`px-4 py-3 rounded-xl flex items-center gap-2 text-sm font-medium shadow-2xl backdrop-blur ${toastClassesFor(item.type)}`}
+                role={item.type === 'success' ? 'status' : 'alert'}
+                data-testid="cashier-toast-message"
+                data-message-type={item.type}
+              >
+                {item.type === 'success'
+                  ? <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  : <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />}
+                <span className="flex-1 min-w-0">{item.text}</span>
+                {item.type !== 'success' && (
+                  <SatinButton
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => dismissMessage(item.id)}
+                    aria-label="Dismiss Message"
+                    data-testid="cashier-toast-dismiss"
+                    className="pointer-events-auto shrink-0 inline-flex items-center gap-1 text-xs font-bold"
+                  >
+                    <X className="w-3.5 h-3.5" aria-hidden="true" /> Dismiss
+                  </SatinButton>
+                )}
+              </div>
+            ))}
           </div>
         )}
 
@@ -2045,28 +2156,42 @@ export default function Cashier() {
                   <div className={cashierStyles.playerEmpty}><Users size={20} aria-hidden="true" /><span>No Player Selected · Walk-Up Mode Available</span></div>
                 )}
               </SatinPanel>
-            {matchedPreorder && (
+            {matchedPreorder?.order && (
               <div
                 data-testid="cashier-preorder-pickup-banner"
+                data-identity={matchedPreorder.confirmed ? 'member' : 'name'}
                 role="status"
                 className="mx-2 mb-2 p-3 rounded-xl bg-[#1054AE]/20 border border-[#1054AE] flex flex-wrap items-center justify-between gap-2"
               >
                 <div className="min-w-0">
                   <p className="text-xs font-extrabold text-[#F2F7FF]">
-                    Pending Chip Pre-Order: ${Number(matchedPreorder.total_amount || 0).toLocaleString()}
+                    {matchedPreorder.confirmed ? 'Pending Chip Pre-Order' : 'Unconfirmed: Same Name, Not Linked To This Card'}: ${Number(matchedPreorder.order.total_amount || 0).toLocaleString()}
                   </p>
                   <p className="text-[11px] text-[#BDD0E2]">
-                    {matchedPreorder.player_name}
-                    {matchedPreorder.table_number ? ` · Table ${matchedPreorder.table_number}` : ''}
-                    {matchedPreorder.seat_number ? ` Seat ${matchedPreorder.seat_number}` : ''}
+                    {matchedPreorder.order.player_name}
+                    {matchedPreorder.order.table_number ? ` · Table ${matchedPreorder.order.table_number}` : ''}
+                    {matchedPreorder.order.seat_number ? ` Seat ${matchedPreorder.order.seat_number}` : ''}
                   </p>
+                  {!matchedPreorder.confirmed && (
+                    <label className="mt-1.5 flex items-start gap-2 text-[11px] font-semibold text-[#F2F7FF]">
+                      <input
+                        type="checkbox"
+                        data-testid="cashier-preorder-confirm-identity"
+                        checked={preorderIdentityConfirmed}
+                        onChange={(e) => setPreorderIdentityConfirmed(e.target.checked)}
+                        className="mt-0.5 w-4 h-4 accent-[#0C55C0]"
+                      />
+                      <span>This Order Was Placed By Name Only. I Confirmed It Belongs To This Player.</span>
+                    </label>
+                  )}
                 </div>
                 <SatinButton
                   type="button"
                   variant="primary"
                   size="sm"
-                  disabled={dispensingPreorder}
+                  disabled={dispensingPreorder || (!matchedPreorder.confirmed && !preorderIdentityConfirmed)}
                   onClick={handleDispensePreorder}
+                  data-testid="cashier-preorder-dispense"
                   className="text-xs font-bold"
                 >
                   {dispensingPreorder ? 'Dispensing...' : 'Dispense Pre-Order & Print Receipt'}
@@ -2156,7 +2281,7 @@ export default function Cashier() {
                   <option value="profile_only">Pull Account Only</option>
                 </select>
               </SatinPanel>
-              <ChipPreorderQueuePanel />
+              <ChipPreorderQueuePanel member={selectedPlayer} />
               <div className={cashierStyles.secondaryGrid}>
                 {[
                   { label: 'Table Chip Fill', Icon: Layers, onClick: () => setCageOpMode('chip_fill') },
@@ -2187,6 +2312,8 @@ export default function Cashier() {
                 section="log"
                 transactions={transactions}
                 totalCount={transactionTotal}
+                onLoadMore={loadMoreTransactions}
+                loadingMore={loadingMoreTransactions}
                 formatCurrency={formatCurrency}
                 onPreviewReceipt={setReceiptPreviewTx}
                 onVoidTransaction={voidTransaction}
@@ -2378,12 +2505,12 @@ export default function Cashier() {
             onSelectPlayer={selectMember}
             onClearPlayer={() => setSelectedPlayer(null)}
             onMirrorDisplay={emitCustomerDisplay}
-            onRequestSearch={() => {
-              const returnTo = seatOrTournMode;
-              setSeatOrTournMode(null);
-              openPlayerSearch(returnTo);
-            }}
             onNotify={setMessage}
+            openedByUnpromptedScan={scanOpenedDialog && seatOrTournMode === 'register_tournament'}
+            onNoOpenTournaments={() => {
+              setSeatOrTournMode(null);
+              setMessage({ type: 'success', text: 'No Open Tournaments - Player Pulled Up' });
+            }}
             onClose={() => {
               setPendingVoucherToken('');
               setSeatOrTournMode(null);

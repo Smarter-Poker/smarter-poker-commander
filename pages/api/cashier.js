@@ -31,6 +31,7 @@ import {
 import { broadcastTableSync } from '../../src/lib/commander/tableTabletAuth';
 import {
   MEMBER_HISTORY_COLUMNS, memberTagFor, normalizeMemberId, resolveLinkedMembers,
+  exactNamePattern, ledgerNameKey, memberNamesToMatch, readOptionalPlayerName,
 } from './cashier/title31';
 
 const { guardStaff, guardCageSecondFactor } = commanderAuth;
@@ -302,12 +303,25 @@ async function handleGet(req, res, staff) {
       // member's name are returned when the caller asks for them, and every
       // row then says how it was matched so the screen can label it.
       const includeNameMatches = req.query.include_name_matches === '1';
-      let nameToMatch = '';
+      // The names come from the member RECORD, read by id, so the screen does
+      // not put a name in the request address. A `player_name` an older client
+      // still sends is one more name to match, and is optional.
+      let wantedNames = { names: [], keys: new Set() };
       if (includeNameMatches) {
-        nameToMatch = typeof player_name === 'string' ? player_name.trim() : '';
-        if (!nameToMatch || nameToMatch.length > MAX_PLAYER_NAME_LENGTH) {
-          return res.status(400).json({ success: false, error: 'Player Name Required For Name Matches' });
+        const supplied = readOptionalPlayerName(player_name, MAX_PLAYER_NAME_LENGTH);
+        if (!supplied.ok) {
+          return res.status(400).json({ success: false, error: 'Invalid Player Name' });
         }
+        const { data: memberRecord, error: memberErr } = await getSupabase()
+          .from('commander_members')
+          .select('id, venue_id, first_name, last_name')
+          .eq('id', memberId)
+          .maybeSingle();
+        if (memberErr) throw memberErr;
+        if (!memberRecord || String(memberRecord.venue_id) !== String(venue_id)) {
+          return res.status(404).json({ success: false, error: 'Member Not Found For This Room' });
+        }
+        wantedNames = memberNamesToMatch(memberRecord, supplied.name);
       }
       const { data, error } = await getSupabase().rpc('commander_member_cashier_history', {
         p_venue: venue_id, p_member: memberId, p_limit: limit,
@@ -333,15 +347,24 @@ async function handleGet(req, res, staff) {
         return res.status(200).json({ success: true, data: memberRows.slice(0, limit).map(normalizeRow) });
       }
 
-      const { data: candidates, error: nameErr } = await getSupabase()
-        .from('commander_cash_transactions')
-        .select(`${MEMBER_HISTORY_COLUMNS}, session_id, prepaid_receipt_id, prepaid_void_receipt_id`)
-        .eq('venue_id', venue_id)
-        .eq('player_name', nameToMatch)
-        .order('created_at', { ascending: false })
-        .limit(limit);
-      if (nameErr) throw nameErr;
-      const unlinked = (candidates || []).filter((row) => row && !byId.has(row.id));
+      // One read per name (the record's own, plus an older client's if it
+      // sent a different one). Case-blind; the exact comparison is repeated
+      // here because PostgREST reads `*` in a pattern as a wildcard.
+      const candidates = new Map();
+      for (const name of wantedNames.names) {
+        const { data: named, error: nameErr } = await getSupabase()
+          .from('commander_cash_transactions')
+          .select(`${MEMBER_HISTORY_COLUMNS}, player_name, session_id, prepaid_receipt_id, prepaid_void_receipt_id`)
+          .eq('venue_id', venue_id)
+          .ilike('player_name', exactNamePattern(name))
+          .order('created_at', { ascending: false })
+          .limit(limit);
+        if (nameErr) throw nameErr;
+        for (const row of named || []) {
+          if (row && wantedNames.keys.has(ledgerNameKey(row.player_name)) && !candidates.has(row.id)) candidates.set(row.id, row);
+        }
+      }
+      const unlinked = [...candidates.values()].filter((row) => !byId.has(row.id));
       // A row tied to any member by id is never offered as a name match: it is
       // either this member's (already above) or provably someone else's.
       const linked = await resolveLinkedMembers(getSupabase(), venue_id, unlinked);

@@ -1261,9 +1261,8 @@ export default function MembersPage() {
 
   const handleScanCashier = useCallback((m) => {
     if (!m) return;
-    const memberName = `${m.first_name || ''} ${m.last_name || ''}`.trim();
     setShowScanModal(false);
-    router.push(`/commander/cashier?action=addtime&member=${encodeURIComponent(memberName)}&member_id=${m.id}`);
+    router.push(`/commander/cashier?action=addtime&member_id=${encodeURIComponent(m.id)}`);
   }, [router]);
 
   const handleMemberSynced = useCallback((member) => {

@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { SPANISH_COVERED_FILES, missingSpanish } from '../../scripts/staff-spanish-coverage.mjs';
 import { qrImageUrl } from '../../vendor/commander-shared/src/lib/commander/qrSymbol.js';
+import { flowSurface, parseCashierDeepLink } from '../../src/lib/commander/cashierFlow';
 
 const ROOT = path.resolve(__dirname, '../..');
 const readRepo = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -62,7 +63,8 @@ describe('1. AddMemberModal.jsx — Steps 1-4 ID Security, Cross-Check, Waiver &
     expect(src).toContain('Player Is Banned Or Self-Excluded - Cannot Enroll');
     expect(src).toContain('Renew Membership');
     expect(src).toContain('View Member Profile');
-    expect(src).toContain('/commander/cashier?action=membership&member=');
+    // 2026-12-17: cashier links carry the member id only, never a name.
+    expect(src).toContain('/commander/cashier?action=membership&member_id=');
     expect(src).toContain('onOpenExistingMember');
   });
 
@@ -106,8 +108,8 @@ describe('1. AddMemberModal.jsx — Steps 1-4 ID Security, Cross-Check, Waiver &
     expect(src).toContain('Buy Table Time');
     expect(src).toContain('Register For Tournament');
     expect(src).toContain('/commander/waitlist/desk?addMember=');
-    expect(src).toContain('/commander/cashier?action=addtime&member=');
-    expect(src).toContain('/commander/cashier?action=register_tournament&member=');
+    expect(src).toContain('/commander/cashier?action=addtime&member_id=');
+    expect(src).toContain('/commander/cashier?action=register_tournament&member_id=');
   });
 });
 
@@ -306,8 +308,9 @@ describe('8. Forensic Hardening Contracts (C1-C3, H1-H6, M1-M4, L1)', () => {
   const settingsSrc = readRepo('pages/commander/settings.js');
 
   it('C1: wires all 3 Step-4 handoff routes end-to-end across AddMemberModal, cashier.js, waitlist/desk.js, and AddPlayerModal', () => {
-    expect(modalSrc).toContain('`/commander/cashier?action=addtime&member=${fullName}&member_id=${memberId}`');
-    expect(modalSrc).toContain('`/commander/cashier?action=register_tournament&member=${fullName}&member_id=${memberId}`');
+    // 2026-12-17: id only. The name stayed in browser history and server logs.
+    expect(modalSrc).toContain('`/commander/cashier?action=addtime&member_id=${memberId}`');
+    expect(modalSrc).toContain('`/commander/cashier?action=register_tournament&member_id=${memberId}`');
     expect(modalSrc).toContain('`/commander/waitlist/desk?addMember=${memberId}&name=${fullName}`');
     const handoffBlock = modalSrc.slice(
       modalSrc.indexOf('const handleHandoffNavigation ='),
@@ -315,12 +318,17 @@ describe('8. Forensic Hardening Contracts (C1-C3, H1-H6, M1-M4, L1)', () => {
     );
     expect(handoffBlock).not.toContain('onSubmit?.(');
 
-    expect(cashierSrc).toContain('const { action, member, member_id, memberId } = router.query;');
-    expect(cashierSrc).toContain('const resolvedMemberId = Array.isArray(member_id)');
-    expect(cashierSrc).toContain('(member_id || (Array.isArray(memberId) ? memberId[0] : memberId))');
-    expect(cashierSrc).toContain("if (resolvedAction === 'addtime' || resolvedAction === 'buy_time')");
-    expect(cashierSrc).toContain("else if (resolvedAction === 'register_tournament')");
-    expect(cashierSrc).toContain("setSeatOrTournMode('register_tournament');");
+    // 2026-12-17: the receiver parses the link in src/lib/commander/cashierFlow.js
+    // (parseCashierDeepLink) instead of open-coding it; the mapping is asserted
+    // against the module itself so it cannot drift from what the page runs.
+    expect(cashierSrc).toContain('const intent = parseCashierDeepLink(router.query);');
+    expect(cashierSrc).toContain('const resolvedMemberId = intent.memberId;');
+    expect(cashierSrc).toContain("if (intent.flow === 'addtime') setSelectedTime(null);");
+    expect(cashierSrc).toContain('if (intent.flow) openCashierFlow(intent.flow);');
+    expect(parseCashierDeepLink({ action: 'addtime', member_id: 'm-1' })).toMatchObject({ memberId: 'm-1', flow: 'addtime' });
+    expect(parseCashierDeepLink({ action: 'buy_time', memberId: ['m-2'] })).toMatchObject({ memberId: 'm-2', flow: 'addtime' });
+    expect(parseCashierDeepLink({ action: 'register_tournament', member_id: 'm-1' })).toMatchObject({ flow: 'register_tournament' });
+    expect(flowSurface('register_tournament')).toEqual({ surface: 'seat_or_tournament', value: 'register_tournament' });
 
     expect(deskSrc).toContain('const rawMemberId = router.query?.addMember ?? router.query?.member_id;');
     expect(deskSrc).toContain('const rawName = router.query?.name ?? router.query?.member;');
@@ -383,7 +391,7 @@ describe('8. Forensic Hardening Contracts (C1-C3, H1-H6, M1-M4, L1)', () => {
     expect(modalSrc).toContain('function isDuplicateMemberExpiredOrInactive(existing)');
     expect(modalSrc).toContain('data-testid="open-existing-member-button"');
     expect(modalSrc).toContain('data-testid="view-existing-member-profile-button"');
-    expect(modalSrc).toContain('/commander/cashier?action=membership&member=');
+    expect(modalSrc).toContain('/commander/cashier?action=membership&member_id=');
   });
 
   it('H5: hardens Step 3 waiver signature canvas with dynamic DPR sizing, >= 24px stroke threshold, pointer capture, and O(1) incremental drawing', () => {
@@ -461,5 +469,48 @@ describe('8. Forensic Hardening Contracts (C1-C3, H1-H6, M1-M4, L1)', () => {
     expect(modalSrc).toContain('portraitQuality: initialIdData.portraitQuality || null');
     expect(membersSrc).toContain("if (next === 'unlinked') setLinkedFilter('all');");
     expect(membersSrc).toContain("if (complianceFilter === 'unlinked') setComplianceFilter('');");
+  });
+});
+
+describe('9. Cashier links carry the member id only (2026-12-17)', () => {
+  const ROOT = path.resolve(__dirname, '..', '..');
+  function walk(dir, out = []) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full, out);
+      else if (/\.(js|jsx|ts|tsx)$/.test(entry.name)) out.push(full);
+    }
+    return out;
+  }
+  const files = [...walk(path.join(ROOT, 'pages')), ...walk(path.join(ROOT, 'src'))];
+  // Any string or template that builds a /commander/cashier URL, up to its closing quote.
+  // Page links only: /api/commander/cashier is the transactions API, not a navigation.
+  const CASHIER_URL = /(?<!\/api)\/commander\/cashier\?[^'"`\n]*/g;
+
+  it('no sender in pages/ or src/ puts a name on a cashier URL', () => {
+    const offenders = [];
+    let senders = 0;
+    for (const file of files) {
+      const source = fs.readFileSync(file, 'utf8');
+      for (const match of source.match(CASHIER_URL) || []) {
+        senders += 1;
+        if (/[?&](member|name|player_name|member_name)=/.test(match)) offenders.push(`${path.relative(ROOT, file)}: ${match}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+    // The scan is looking at real senders (members, enrollment, scan, time desk, global search).
+    expect(senders).toBeGreaterThanOrEqual(8);
+    expect('/commander/cashier?action=addtime&member=Ada%20Lovelace&member_id=1'.match(CASHIER_URL)).toHaveLength(1);
+  });
+
+  it('the receiver does not read a name from the link', () => {
+    const cashier = fs.readFileSync(path.join(ROOT, 'pages/commander/cashier.js'), 'utf8');
+    expect(cashier).not.toMatch(/router\.query\.member\b(?!_id|Id)/);
+    expect(cashier).not.toContain('resolvedMember ');
+    expect(cashier).not.toContain('resolvedMember;');
+    expect(cashier).toContain("const name = `${m.first_name || ''} ${m.last_name || ''}`.trim() || 'Member';");
+    expect(parseCashierDeepLink({ action: 'addtime', member_id: 'm-1', member: 'Ada Lovelace' })).toEqual({
+      memberId: 'm-1', action: 'addtime', flow: 'addtime', needsClubFeatures: true,
+    });
   });
 });
