@@ -102,6 +102,12 @@ function GameCard({game, board, manage, userId, reload, zone}) {
       reload();
     } catch {
       setError('Change Unverified. Refresh The Schedule To Check The Game Before Trying Again.');
+    } finally {
+      // Give the control back. It used to stay disabled until the page was
+      // reloaded; the server starts and completes a game once however often
+      // it is asked.
+      busyRef.current = false;
+      setBusy(false);
     }
   }
   return <SatinPanel as="article" className={styles.panel}>

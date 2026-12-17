@@ -103,6 +103,7 @@ import {
   SANDBOX_MODE_EVENT,
 } from '../../../lib/commander/sandboxMode';
 import { splitUrgentCalls } from '../../../lib/commander/floorCallAlert';
+import { homeHostCanOpen, recordedHomeHost } from '../../../lib/home-games/hostScope';
 import { tableDisplayName } from '../../../lib/commander/tableLabel';
 
 export const COMMANDER_ROUTE_CATALOG = [
@@ -225,10 +226,11 @@ export function isTypingTarget(target) {
   return false;
 }
 
-export function filterRouteCatalog(catalog, query, staffRole) {
+export function filterRouteCatalog(catalog, query, staffRole, homeHost = false) {
   const q = String(query || '').trim().toLowerCase();
   return catalog.filter((item) => {
     if (staffRole && !canRoleAccessRoute(staffRole, item.href)) return false;
+    if (homeHost && !homeHostCanOpen(item.href)) return false;
     if (!q) return true;
     const hay = `${item.label} ${item.group} ${item.keywords || ''} ${item.href}`.toLowerCase();
     return q.split(/\s+/).every((tok) => hay.includes(tok));
@@ -602,6 +604,11 @@ export default function CommanderPowerHost() {
 
   const venueId = staff?.venue_id || null;
   const staffRole = staff?.role || 'staff';
+  // Re-read when the palette opens: the plan is recorded after sign-in.
+  const homeHost = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    try { return recordedHomeHost(staff, localStorage.getItem('commander_subscription')); } catch { return false; }
+  }, [staff, paletteOpen]);
   const canClaimCalls = Boolean(staff?.role && canRoleAccessRoute(staff.role, '/commander/floor-calls'));
   const onFloorCallsPage = router.pathname === '/commander/floor-calls';
 
@@ -1764,8 +1771,8 @@ export default function CommanderPowerHost() {
   }, { entities: ['floor_calls'] });
 
   const filteredRoutes = useMemo(
-    () => filterRouteCatalog(COMMANDER_ROUTE_CATALOG, query, staffRole).slice(0, 12),
-    [query, staffRole]
+    () => filterRouteCatalog(COMMANDER_ROUTE_CATALOG, query, staffRole, homeHost).slice(0, 12),
+    [query, staffRole, homeHost]
   );
 
   const filteredTables = useMemo(() => {
