@@ -41,6 +41,11 @@ import cashierStyles from '../../src/components/commander/cashier/CobaltCashier.
 import { resolveCashierVenueMode } from '../../src/lib/commander/cashierVenueMode';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { extractErrorMessage as apiMessage, apiData, asArray, asObject, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
+import {
+  IDLE_LOOKUP, canOpenFlow, dismissCashierMessage, expireCashierMessages, flowSurface,
+  nextCashierMessageExpiry, normalizeScanMode, parseCashierDeepLink, pushCashierMessage,
+  settleLookup, startLookup, unpromptedScanFlow, withoutClubOnlyTarget,
+} from '../../src/lib/commander/cashierFlow';
 
 const loadResilientWrite = () => import('../../src/lib/commander/resilientWrite');
 
@@ -181,7 +186,17 @@ export default function Cashier() {
   const showClubFeatures = venueMode.showClubFeatures;
   const receiptOptions = receiptBrand?.venueId === venueId ? receiptBrand : { venueName };
   const [businessDate, setBusinessDate] = useState('');
-  const [message, setMessage] = useState(null);
+  // Cashier messages, newest first. An error or warning stays until dismissed;
+  // a success clears itself and never removes an unread error.
+  const [messages, setMessages] = useState([]);
+  const messageSeqRef = useRef(0);
+  const setMessage = useCallback((next) => {
+    if (!next) return;
+    messageSeqRef.current += 1;
+    const id = `m${messageSeqRef.current}`;
+    setMessages((stack) => pushCashierMessage(stack, next, { id, now: Date.now() }));
+  }, []);
+  const dismissMessage = (id) => setMessages((stack) => dismissCashierMessage(stack, id));
   const [actionLoading, setActionLoading] = useState(false);
   const [voidDraft, setVoidDraft] = useState(null);
   const [voidReason, setVoidReason] = useState('');
@@ -213,7 +228,8 @@ export default function Cashier() {
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchLoadedOnce, setSearchLoadedOnce] = useState(false);
   const debouncedSearchQuery = useDebounce(searchQuery, 300);
-  const pendingModalRef = useRef(null);
+  // The flow a player lookup returns to. Owned by src/lib/commander/cashierFlow.js.
+  const pendingModalRef = useRef(IDLE_LOOKUP);
 
   // Modals
   const [showBuyIn, setShowBuyIn] = useState(false);
@@ -221,6 +237,9 @@ export default function Cashier() {
   const [showAddTime, setShowAddTime] = useState(false);
   const [showMembership, setShowMembership] = useState(false);
   const [seatOrTournMode, setSeatOrTournMode] = useState(null); // null | 'seat_cash' | 'register_tournament'
+  // True while Tournament Registration is open because of a card read nobody asked for.
+  const [scanOpenedDialog, setScanOpenedDialog] = useState(false);
+  useEffect(() => { if (!seatOrTournMode) setScanOpenedDialog(false); }, [seatOrTournMode]);
   const [showTournamentCashOut, setShowTournamentCashOut] = useState(false);
   const [showPlayerHistory, setShowPlayerHistory] = useState(false);
   const [showPrintCard, setShowPrintCard] = useState(false);
@@ -452,8 +471,7 @@ export default function Cashier() {
       const k = String(e.key || '').toLowerCase();
       if (k === '/') {
         e.preventDefault();
-        pendingModalRef.current = null;
-        setShowPlayerSearch(true);
+        openPlayerSearchRef.current?.();
       } else if (e.shiftKey || (e.key.length === 1 && e.key !== e.key.toLowerCase())) {
         return;
       } else if (k === 'b') {
@@ -622,7 +640,7 @@ export default function Cashier() {
     setShowMembership(false);
     setSelectedTime(null);
     setSelectedTier(null);
-    if (['addtime', 'membership'].includes(pendingModalRef.current)) pendingModalRef.current = null;
+    pendingModalRef.current = withoutClubOnlyTarget(pendingModalRef.current);
     if (['addtime', 'membership'].includes(pendingAction)) {
       setPendingAction(null);
       setPinStep(false);
@@ -642,18 +660,15 @@ export default function Cashier() {
     { entities: ['members', 'tables', 'games', 'settings'] }
   );
 
-  // URL param handler (?action=addtime|buy_time|membership|cashout|register_tournament&member=...&member_id=UUID)
+  // URL param handler (?action=addtime|buy_time|membership|cashout|register_tournament&member_id=UUID).
+  // The link carries the member id only, never a name (browser history, server logs).
   useEffect(() => {
     if (!router.isReady || !venueId) return;
-    const { action, member, member_id, memberId } = router.query;
-    const resolvedAction = Array.isArray(action) ? action[0] : action;
-    const resolvedMember = Array.isArray(member) ? member[0] : member;
-    const resolvedMemberId = Array.isArray(member_id)
-      ? member_id[0]
-      : (member_id || (Array.isArray(memberId) ? memberId[0] : memberId));
     // A link that names only the member (global search "Cashier") selects that player and opens nothing.
-    if (!resolvedMemberId) return;
-    const needsClub = ['addtime', 'buy_time', 'membership'].includes(resolvedAction);
+    const intent = parseCashierDeepLink(router.query);
+    if (!intent) return;
+    const resolvedMemberId = intent.memberId;
+    const needsClub = intent.needsClubFeatures;
     if (needsClub && (!venueConfiguration || venueConfiguration.venueId !== venueId || pricingLoading)) return;
     if (needsClub && !showClubFeatures) {
       router.replace('/commander/cashier', undefined, { shallow: true });
@@ -672,7 +687,7 @@ export default function Cashier() {
           const payload = apiData(json);
           const m = payload.member || payload;
           if (m?.id) {
-            const name = `${m.first_name || ''} ${m.last_name || ''}`.trim() || resolvedMember;
+            const name = `${m.first_name || ''} ${m.last_name || ''}`.trim() || 'Member';
             setSelectedPlayer({
               id: m.id,
               member_id: m.id,
@@ -688,17 +703,8 @@ export default function Cashier() {
               member_number: m.member_number,
               phone: m.phone,
             });
-            if (resolvedAction === 'addtime' || resolvedAction === 'buy_time') {
-              setSelectedTime(null);
-              setShowAddTime(true);
-            } else if (resolvedAction === 'membership') {
-              setSelectedTier(null);
-              setShowMembership(true);
-            } else if (resolvedAction === 'cashout') {
-              setCageOpMode('cash_out');
-            } else if (resolvedAction === 'register_tournament') {
-              setSeatOrTournMode('register_tournament');
-            }
+            if (intent.flow === 'addtime') setSelectedTime(null);
+            if (intent.flow) openCashierFlow(intent.flow);
           } else {
             setMessage({ type: 'error', text: 'Could Not Load That Member. Find The Player Here.' });
           }
@@ -791,27 +797,37 @@ export default function Cashier() {
    * unrelated scan.
    */
   const openCashierFlow = (flow) => {
-    if (flow === 'buyin') setShowBuyIn(true);
-    else if (flow === 'cash_out' || flow === 'chip_fill' || flow === 'table_credit') setCageOpMode(flow);
-    else if (flow === 'addtime' && showClubFeatures) setShowAddTime(true);
-    else if (flow === 'membership' && showClubFeatures) {
+    if (!canOpenFlow(flow, { showClubFeatures })) return false;
+    const target = flowSurface(flow);
+    if (target.surface === 'buyin') setShowBuyIn(true);
+    else if (target.surface === 'cage_op') setCageOpMode(target.value);
+    else if (target.surface === 'addtime') setShowAddTime(true);
+    else if (target.surface === 'membership') {
       setSelectedTier(null);
       setShowMembership(true);
-    } else if (flow === 'register_tournament' || flow === 'seat_cash') setSeatOrTournMode(flow);
-    else return false;
+    } else setSeatOrTournMode(target.value);
     return true;
   };
 
-  const resumePendingFlow = () => {
-    const flow = pendingModalRef.current;
-    pendingModalRef.current = null;
+  // The one place a lookup is settled: the module decides the next state and
+  // what (if anything) to reopen; the target is cleared on every real exit.
+  const settlePendingLookup = (outcome) => {
+    const settled = settleLookup(pendingModalRef.current, outcome, { showClubFeatures });
+    pendingModalRef.current = settled.state;
+    return settled.resume;
+  };
+
+  const resumePendingFlow = (outcome = 'cancelled') => {
+    const flow = settlePendingLookup(outcome);
     return flow ? openCashierFlow(flow) : false;
   };
 
   const openPlayerSearch = (returnTo = null) => {
-    pendingModalRef.current = returnTo;
+    pendingModalRef.current = startLookup(returnTo);
     setShowPlayerSearch(true);
   };
+  const openPlayerSearchRef = useRef(null);
+  openPlayerSearchRef.current = openPlayerSearch;
 
   const closePlayerSearch = () => {
     setShowPlayerSearch(false);
@@ -839,10 +855,9 @@ export default function Cashier() {
         return;
       }
       if (/^SAT1\./i.test(code) || /^SAT-[A-Z0-9-]{4,}$/i.test(code)) {
-        pendingModalRef.current = null;
         setShowPlayerSearch(false);
         setPendingVoucherToken(code);
-        setSeatOrTournMode('register_tournament');
+        openCashierFlow(settlePendingLookup('voucher'));
         return;
       }
       const scanRes = await commanderFetch('/api/commander/members/scan', {
@@ -858,7 +873,7 @@ export default function Cashier() {
           text: extractErrorMessage(scanJson, 'Member Is Banned, Suspended, Or Self-Excluded'),
         });
         setShowPlayerSearch(false);
-        resumePendingFlow();
+        resumePendingFlow('failed');
         return;
       }
       if (scanRes.ok) {
@@ -874,16 +889,17 @@ export default function Cashier() {
           text: extractErrorMessage(scanJson, 'Unable To Verify Member Card'),
         });
         setShowPlayerSearch(false);
-        resumePendingFlow();
+        resumePendingFlow('failed');
         return;
       }
       // Not found: keep the originating flow pending and let staff pick the member by hand.
+      settlePendingLookup('card_not_found');
       setMessage({ type: 'error', text: 'Card Not Found At This Club. Select The Member By Card Number.' });
       setShowPlayerSearch(true);
     } catch {
       setMessage({ type: 'error', text: 'Error Looking Up Player' });
       setShowPlayerSearch(false);
-      resumePendingFlow();
+      resumePendingFlow('failed');
     }
   };
 
@@ -972,34 +988,27 @@ export default function Cashier() {
     setSearchQuery('');
     setSearchResults([]);
 
-    const resumed = resumePendingFlow();
-    if (
-      !resumed
-      && fromQrScan
-      && !showBuyIn
-      && !showAddTime
-      && !showMembership
-      && !cageOpMode
-      && !seatOrTournMode
-      && !showTournamentCashOut
-    ) {
-      // A scan that was not started from inside an action follows the per-station
-      // default scan action (Tournament Registration unless the station chose another).
-      if (defaultScanMode === 'seat_cash') setSeatOrTournMode('seat_cash');
-      else if (defaultScanMode === 'buy_in') setShowBuyIn(true);
-      else if (defaultScanMode === 'cash_out') setCageOpMode('cash_out');
-      else if (defaultScanMode === 'profile_only') { /* keep player account focused on cage strip */ }
-      else setSeatOrTournMode('register_tournament');
+    const resumed = resumePendingFlow('selected');
+    // A scan that was not started from inside an action follows the per-station
+    // default scan action (Tournament Registration unless the station chose another).
+    const scanFlow = unpromptedScanFlow({
+      fromQrScan,
+      resumed,
+      anyFlowOpen: Boolean(showBuyIn || showAddTime || showMembership || cageOpMode || seatOrTournMode || showTournamentCashOut),
+      defaultScanMode,
+    });
+    if (scanFlow) {
+      setScanOpenedDialog(scanFlow === 'register_tournament');
+      openCashierFlow(scanFlow);
     }
   };
 
   const [defaultScanMode, setDefaultScanMode] = useState(() => {
-    if (typeof window === 'undefined') return 'register_tournament';
+    if (typeof window === 'undefined') return normalizeScanMode(null);
     try {
-      const saved = window.localStorage.getItem('commander_cashier_scan_mode_v1');
-      if (['register_tournament', 'seat_cash', 'buy_in', 'cash_out', 'profile_only'].includes(saved)) return saved;
+      return normalizeScanMode(window.localStorage.getItem('commander_cashier_scan_mode_v1'));
     } catch { /* ignore */ }
-    return 'register_tournament';
+    return normalizeScanMode(null);
   });
   const [matchedPreorder, setMatchedPreorder] = useState(null);
   const [dispensingPreorder, setDispensingPreorder] = useState(false);
@@ -1920,11 +1929,13 @@ export default function Cashier() {
     }
   };
 
+  // One timer for the next success due to clear. Errors and warnings have no expiry.
   useEffect(() => {
-    if (!message) return;
-    const t = setTimeout(() => setMessage(null), 5000);
+    const due = nextCashierMessageExpiry(messages);
+    if (due === null) return undefined;
+    const t = setTimeout(() => setMessages((stack) => expireCashierMessages(stack, Date.now())), Math.max(0, due - Date.now()));
     return () => clearTimeout(t);
-  }, [message]);
+  }, [messages]);
 
   // 1-Tap Hardware Toolbar: Web NFC / RFID Tap & Direct ESC/POS Thermal Print
   // NFC and thermal-printer actions load on first use (device hardware most
@@ -1974,12 +1985,9 @@ export default function Cashier() {
     else if (action === 'tournament_cash_out') setShowTournamentCashOut(true);
   };
 
-  const toastClasses =
-    message?.type === 'success'
-      ? 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/30'
-      : message?.type === 'warning'
-        ? 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/30'
-        : 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/30';
+  const toastClassesFor = (type) => (type === 'error'
+    ? 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/30'
+    : 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/30');
 
   return (
     <CommanderLayout title="Cashier" backHref="/commander/dashboard">
@@ -1991,13 +1999,35 @@ export default function Cashier() {
           @keyframes scaleIn { from { transform: scale(0.8); opacity: 0; } to { transform: scale(1); opacity: 1; } }
         `} />
 
-        {/* Message Toast (C-P0-2: guaranteed string) */}
-        {message && (
-          <div className={`fixed top-3 inset-x-4 z-[100000] mx-auto max-w-xl px-4 py-3 rounded-xl flex items-center gap-2 text-sm font-medium shadow-2xl backdrop-blur pointer-events-none ${toastClasses}`} role="status" data-testid="cashier-toast">
-            {message.type === 'success'
-              ? <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-              : <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />}
-            <span>{typeof message.text === 'string' ? message.text : 'An Error Occurred'}</span>
+        {/* Message Toasts (C-P0-2: guaranteed string). The stack never blocks the page: only Dismiss takes the pointer. */}
+        {messages.length > 0 && (
+          <div className="fixed top-3 inset-x-4 z-[100000] mx-auto max-w-xl flex flex-col gap-2 pointer-events-none" data-testid="cashier-toast">
+            {messages.map((item) => (
+              <div
+                key={item.id}
+                className={`px-4 py-3 rounded-xl flex items-center gap-2 text-sm font-medium shadow-2xl backdrop-blur ${toastClassesFor(item.type)}`}
+                role={item.type === 'success' ? 'status' : 'alert'}
+                data-testid="cashier-toast-message"
+                data-message-type={item.type}
+              >
+                {item.type === 'success'
+                  ? <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  : <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />}
+                <span className="flex-1 min-w-0">{item.text}</span>
+                {item.type !== 'success' && (
+                  <SatinButton
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => dismissMessage(item.id)}
+                    aria-label="Dismiss Message"
+                    data-testid="cashier-toast-dismiss"
+                    className="pointer-events-auto shrink-0 inline-flex items-center gap-1 text-xs font-bold"
+                  >
+                    <X className="w-3.5 h-3.5" aria-hidden="true" /> Dismiss
+                  </SatinButton>
+                )}
+              </div>
+            ))}
           </div>
         )}
 
@@ -2378,12 +2408,12 @@ export default function Cashier() {
             onSelectPlayer={selectMember}
             onClearPlayer={() => setSelectedPlayer(null)}
             onMirrorDisplay={emitCustomerDisplay}
-            onRequestSearch={() => {
-              const returnTo = seatOrTournMode;
-              setSeatOrTournMode(null);
-              openPlayerSearch(returnTo);
-            }}
             onNotify={setMessage}
+            openedByUnpromptedScan={scanOpenedDialog && seatOrTournMode === 'register_tournament'}
+            onNoOpenTournaments={() => {
+              setSeatOrTournMode(null);
+              setMessage({ type: 'success', text: 'No Open Tournaments - Player Pulled Up' });
+            }}
             onClose={() => {
               setPendingVoucherToken('');
               setSeatOrTournMode(null);

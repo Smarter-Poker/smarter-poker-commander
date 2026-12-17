@@ -2124,7 +2124,7 @@ function MemberProfileView({ id, staffSession }) {
                 </SatinButton>
                 <SatinButton variant="secondary"
                   type="button"
-                  onClick={() => router.push(`/commander/cashier?action=membership&member=${encodeURIComponent(memberName)}&member_id=${id}`)}
+                  onClick={() => router.push(`/commander/cashier?action=membership&member_id=${encodeURIComponent(id)}`)}
                   className="py-3 px-4 rounded-xl hover:bg-[#1B3753] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-1.5"
                 >
                   <CreditCard className="w-4 h-4" /> Cashier

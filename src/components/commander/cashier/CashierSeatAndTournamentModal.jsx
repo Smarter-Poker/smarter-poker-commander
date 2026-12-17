@@ -12,6 +12,10 @@ import { cashierPlayerAlerts } from '../../../lib/commander/cashierVenueMode';
  *
  * Scanning stays inside the dialog: the camera renders here and a USB or
  * Bluetooth scanner is handled here, so a scan never closes the dialog.
+ * Finding a player by name or phone stays inside it too (it used to close the
+ * dialog for the page search and reopen it, losing the payment method and
+ * Rapid Reg). A banned, suspended or self-excluded member is listed but cannot
+ * be picked, the same refusal a card read gets from the scan endpoint.
  *
  * Enhancements:
  *  - Member photo face-match avatar & compliance/time/comp alert chips
@@ -22,6 +26,7 @@ import { cashierPlayerAlerts } from '../../../lib/commander/cashierVenueMode';
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
+import useDebounce from '../../../hooks/useDebounce';
 import {
   X, QrCode, Loader2, Armchair, Trophy, CheckCircle2, AlertTriangle, ExternalLink,
   Printer, ShieldAlert, RefreshCw, PlusCircle, Ticket, Search,
@@ -65,6 +70,53 @@ function sortOpenTournaments(list, now = Date.now()) {
   });
 }
 
+// The player-entries route accepts at most this many tournament ids per request.
+const PLAYER_ENTRY_LOOKUP_MAX = 100;
+const WALK_UP_NAME_MIN_CHARS = 2;
+const NAME_SEARCH_DEBOUNCE_MS = 300;
+const NAME_SEARCH_MIN_CHARS = 2;
+const NAME_SEARCH_LIMIT = 8;
+
+/**
+ * Why a search result cannot be picked, or '' when it can. The scan endpoint
+ * refuses these members with a 403; the name search must not be a way round it.
+ */
+export function memberSearchRefusal(member) {
+  if (!member) return '';
+  const status = String(member.membership_status || '').toLowerCase();
+  if (member.is_banned || status === 'banned') return 'Banned';
+  if (member.is_excluded || member.self_excluded || member.is_self_excluded) return 'Self-Excluded';
+  if (member.is_suspended || status === 'suspended') return 'Suspended';
+  return '';
+}
+
+/** A v4 UUID for one registration attempt (the retry key the register route de-duplicates on). */
+function newRegistrationKey() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') crypto.getRandomValues(bytes);
+  else for (let i = 0; i < 16; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/**
+ * Which attempt a registration belongs to: the tournament, who is entering
+ * (member id, or the walk-up's name) and whether it is a re-entry. Payment
+ * method is deliberately not part of it: changing the tender and pressing
+ * again after a timeout is still the same entry.
+ */
+export function registrationAttemptSignature({ tournamentId, memberId, userId, walkUpName, reentryOf } = {}) {
+  const who = memberId
+    ? `member:${memberId}`
+    : userId
+      ? `user:${userId}`
+      : `walkup:${String(walkUpName || '').trim().replace(/\s+/g, ' ').toLowerCase()}`;
+  return [String(tournamentId || ''), who, reentryOf ? `reentry:${reentryOf}` : 'entry'].join('|');
+}
+
 function makeIdemKey(prefix, id) {
   return `${prefix}_${id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -86,9 +138,12 @@ export default function CashierSeatAndTournamentModal({
   onSelectPlayer,
   onClearPlayer,
   onMirrorDisplay,
-  onRequestSearch,
   onNotify,
   onClose,
+  // True only when a card read nobody asked for opened this dialog (the station
+  // scan default), never for the tile, a deep link or a voucher.
+  openedByUnpromptedScan = false,
+  onNoOpenTournaments,
 }) {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
@@ -115,6 +170,27 @@ export default function CashierSeatAndTournamentModal({
   const videoRef = useRef(null);
   const streamRef = useRef(null);
 
+  // Find By Name: member search inside this dialog (same endpoint as the page search)
+  const [nameQuery, setNameQuery] = useState('');
+  const [nameResults, setNameResults] = useState([]);
+  const [nameLoading, setNameLoading] = useState(false);
+  const [nameError, setNameError] = useState('');
+  const [nameSearchedFor, setNameSearchedFor] = useState('');
+  const debouncedNameQuery = useDebounce(nameQuery, NAME_SEARCH_DEBOUNCE_MS);
+  const nameSearchSeqRef = useRef(0);
+
+  // Walk-up: a tournament entry for someone with no member card (name required, phone optional)
+  const [walkUpName, setWalkUpName] = useState('');
+  const [walkUpPhone, setWalkUpPhone] = useState('');
+
+  // One retry key per registration attempt. It is REUSED when the cashier
+  // presses again after a network error or a timeout (the first request may
+  // have been recorded), and replaced only after a confirmed success or when
+  // the tournament, the player or the re-entry changes.
+  const registrationAttemptRef = useRef({ signature: '', key: '' });
+  // Blocks a second press that lands before React has disabled the button.
+  const registerInFlightRef = useRef(false);
+
   // Cash seating state
   const [tables, setTables] = useState([]);
   const [selectedTableNum, setSelectedTableNum] = useState('');
@@ -123,6 +199,9 @@ export default function CashierSeatAndTournamentModal({
   // Tournament registration & existing entry state (re-entry / add-on / rebuy)
   const [tournaments, setTournaments] = useState([]);
   const [playerEntryByTournament, setPlayerEntryByTournament] = useState({});
+  const [entryLookupFailed, setEntryLookupFailed] = useState(false);
+  // Bumped after a registration, rebuy or add-on so the entry state is read again
+  const [entryLookupVersion, setEntryLookupVersion] = useState(0);
   const [payMethod, setPayMethod] = useState('cash');
   const [autoPrintSeatTicket, setAutoPrintSeatTicket] = useState(false);
   const [venueDisplayName, setVenueDisplayName] = useState('');
@@ -141,7 +220,17 @@ export default function CashierSeatAndTournamentModal({
   const playerDisplayName = selectedPlayer
     ? (selectedPlayer.player_name || `${selectedPlayer.first_name || ''} ${selectedPlayer.last_name || ''}`.trim() || 'Member')
     : '';
+  const walkUp = mode === 'register_tournament' && !selectedPlayer && walkUpName.trim().length >= WALK_UP_NAME_MIN_CHARS
+    ? { name: walkUpName.trim().replace(/\s+/g, ' '), phone: walkUpPhone.trim() }
+    : null;
   const memberAlerts = cashierPlayerAlerts(selectedPlayer ? evaluateMemberScanAlerts(selectedPlayer) : [], showClubFeatures);
+
+  // An unprompted scan on a day with no open tournament is a dead end: hand the
+  // player back to the page instead of leaving an empty dialog open. Only after
+  // a load that SUCCEEDED and found none; a failed load keeps its retry.
+  const unpromptedExitRef = useRef({ armed: false, fired: false, notify: null });
+  unpromptedExitRef.current.armed = Boolean(openedByUnpromptedScan) && !initialVoucherToken && !voucherToken;
+  unpromptedExitRef.current.notify = onNoOpenTournaments;
 
   const loadData = useCallback(async () => {
     if (!venueId) return;
@@ -181,6 +270,11 @@ export default function CashierSeatAndTournamentModal({
           : asArray(json?.data);
         const openList = list.filter((t) => t && OPEN_REG_STATUSES.has(String(t.status || '').toLowerCase()));
         setTournaments(sortOpenTournaments(openList));
+        const exit = unpromptedExitRef.current;
+        if (openList.length === 0 && exit.armed && !exit.fired && typeof exit.notify === 'function') {
+          exit.fired = true;
+          exit.notify();
+        }
       }
     } catch {
       setLoadFailed(true);
@@ -290,52 +384,47 @@ export default function CashierSeatAndTournamentModal({
     };
   }, [venueId, businessDate, selectedPlayer, playerDisplayName]);
 
-  // Detect existing tournament entries for Re-Entry / Add-On / Rebuy when tournaments & player are loaded
+  // Existing tournament entries for Re-Entry / Add-On / Rebuy: ONE request for
+  // this player across the open tournaments, matched by identity on the server
+  // (platform account or member card id). Never by name.
+  const entryLookupMemberId = selectedPlayer
+    ? [selectedPlayer.member_id, selectedPlayer.id].map((v) => String(v || '')).find((v) => v && !v.startsWith('wl-')) || ''
+    : '';
+  const entryLookupUserId = selectedPlayer?.user_id && String(selectedPlayer.user_id) !== entryLookupMemberId
+    ? String(selectedPlayer.user_id)
+    : '';
+  const entryLookupTournamentIds = tournaments.slice(0, PLAYER_ENTRY_LOOKUP_MAX).map((t) => t.id).join(',');
   useEffect(() => {
-    if (mode !== 'register_tournament' || !selectedPlayer || tournaments.length === 0) {
+    setEntryLookupFailed(false);
+    if (mode !== 'register_tournament' || !venueId || !entryLookupTournamentIds || (!entryLookupMemberId && !entryLookupUserId)) {
       setPlayerEntryByTournament({});
       return undefined;
     }
     let active = true;
-    const targetIds = new Set(
-      [selectedPlayer.id, selectedPlayer.user_id, selectedPlayer.player_id]
-        .filter(Boolean)
-        .map((v) => String(v))
-    );
-    const normName = playerDisplayName.trim().toLowerCase();
-
-    Promise.allSettled(
-      tournaments.map(async (t) => {
-        const res = await commanderFetch(`/api/commander/tournaments/${encodeURIComponent(t.id)}/floor-view`);
-        const json = await readJson(res);
-        if (!res.ok || !json?.success) return [t.id, null];
-        const d = apiData(json);
-        const entries = asArray(d.entries).length > 0 ? asArray(d.entries) : asArray(d.players);
-        const matching = entries.filter((ent) => {
-          const entUserId = ent.user_id || ent.player_id;
-          if (entUserId && targetIds.has(String(entUserId))) return true;
-          if (ent.member_id && targetIds.has(String(ent.member_id))) return true;
-          return normName && String(ent.player_name || '').trim().toLowerCase() === normName;
-        });
-        if (matching.length === 0) return [t.id, null];
-        // Prefer an active/seated entry over an eliminated prior entry
-        const activeEntry = matching.find((e) => !['eliminated', 'cancelled', 'voided'].includes(String(e.status || '').toLowerCase()));
-        return [t.id, activeEntry || matching[0]];
-      })
-    ).then((results) => {
-      if (!active) return;
-      const map = {};
-      for (const r of results) {
-        if (r.status === 'fulfilled' && r.value && r.value[1]) {
-          map[r.value[0]] = r.value[1];
+    const qs = new URLSearchParams({ venue_id: String(venueId), tournament_ids: entryLookupTournamentIds });
+    if (entryLookupMemberId) qs.set('member_id', entryLookupMemberId);
+    if (entryLookupUserId) qs.set('player_id', entryLookupUserId);
+    commanderFetch(`/api/commander/tournaments/player-entries?${qs.toString()}`)
+      .then((res) => readJson(res).then((json) => ({ res, json })))
+      .then(({ res, json }) => {
+        if (!active) return;
+        if (!res.ok || !json?.success) {
+          setPlayerEntryByTournament({});
+          setEntryLookupFailed(true);
+          return;
         }
-      }
-      setPlayerEntryByTournament(map);
-    });
+        const entries = apiData(json).entries;
+        setPlayerEntryByTournament(entries && typeof entries === 'object' && !Array.isArray(entries) ? entries : {});
+      })
+      .catch(() => {
+        if (!active) return;
+        setPlayerEntryByTournament({});
+        setEntryLookupFailed(true);
+      });
     return () => {
       active = false;
     };
-  }, [mode, selectedPlayer, tournaments, playerDisplayName]);
+  }, [mode, venueId, entryLookupMemberId, entryLookupUserId, entryLookupTournamentIds, entryLookupVersion]);
 
   const lookupSatelliteVoucher = useCallback(async (rawTok) => {
     const cleanTok = extractSatelliteVoucherToken(rawTok);
@@ -565,6 +654,64 @@ export default function CashierSeatAndTournamentModal({
     return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onMemberCardScan);
   }, [venueId, stopCamera]);
 
+  // Name or phone search, debounced, newest request wins
+  useEffect(() => {
+    const term = debouncedNameQuery.trim();
+    nameSearchSeqRef.current += 1;
+    const seq = nameSearchSeqRef.current;
+    if (!venueId || term.length < NAME_SEARCH_MIN_CHARS) {
+      setNameResults([]);
+      setNameError('');
+      setNameLoading(false);
+      setNameSearchedFor('');
+      return undefined;
+    }
+    setNameLoading(true);
+    setNameError('');
+    commanderFetch(`/api/commander/members/search?q=${encodeURIComponent(term)}&venue_id=${encodeURIComponent(venueId)}&limit=${NAME_SEARCH_LIMIT}`, {})
+      .then((res) => readJson(res).then((json) => ({ res, json })))
+      .then(({ res, json }) => {
+        if (seq !== nameSearchSeqRef.current) return;
+        if (!res.ok || json?.success === false) {
+          // A refused or failed search is an error, never "no players found".
+          setNameResults([]);
+          setNameError(extractErrorMessage(json, 'Could Not Search Members'));
+          return;
+        }
+        setNameResults(asArray(json?.data).slice(0, NAME_SEARCH_LIMIT));
+        setNameError(typeof json?.error_notice === 'string' ? json.error_notice : '');
+      })
+      .catch(() => {
+        if (seq !== nameSearchSeqRef.current) return;
+        setNameResults([]);
+        setNameError('Could Not Search Members');
+      })
+      .finally(() => {
+        if (seq !== nameSearchSeqRef.current) return;
+        setNameLoading(false);
+        setNameSearchedFor(term);
+      });
+    return undefined;
+  }, [debouncedNameQuery, venueId]);
+
+  const resetNameSearch = useCallback(() => {
+    nameSearchSeqRef.current += 1;
+    setNameQuery('');
+    setNameResults([]);
+    setNameError('');
+    setNameLoading(false);
+    setNameSearchedFor('');
+  }, []);
+
+  const handlePickSearchResult = (member) => {
+    if (!member || memberSearchRefusal(member)) return;
+    stopCamera();
+    setErrorMsg('');
+    setChangingPlayer(false);
+    resetNameSearch();
+    onSelectPlayer?.(member);
+  };
+
   const handleManualCodeScan = async (e) => {
     e.preventDefault();
     const liveVal = scanInputRef.current?.value ?? scanInput;
@@ -582,7 +729,8 @@ export default function CashierSeatAndTournamentModal({
 
   useEffect(() => {
     setChangingPlayer(false);
-  }, [selectedPlayer?.id]);
+    resetNameSearch();
+  }, [selectedPlayer?.id, resetNameSearch]);
 
   // Auto-lookup structured QR codes typed without Enter suffix
   useEffect(() => {
@@ -610,7 +758,7 @@ export default function CashierSeatAndTournamentModal({
     return () => clearTimeout(t);
   }, [scanningCode, scanInput, lookupByCode, lookupSatelliteVoucher]);
 
-  const maybePrintBuyinReceipt = async (tournament, entryData, actionLabel) => {
+  const maybePrintBuyinReceipt = async (tournament, entryData, actionLabel, entrantName = playerDisplayName) => {
     try {
       const {
         autoPrintReceipt: dispatchAutoPrint,
@@ -636,8 +784,8 @@ export default function CashierSeatAndTournamentModal({
         flightName: tournament.flight_label || tournament.flight_name || '',
         scheduledStart: tournament.scheduled_start || null,
         startingChips: Number(tournament.starting_chips) || 0,
-        player_name: playerDisplayName,
-        playerName: playerDisplayName,
+        player_name: entrantName,
+        playerName: entrantName,
         player_id: selectedPlayer?.member_number || selectedPlayer?.id || '',
         playerId: selectedPlayer?.member_number || selectedPlayer?.id || '',
         table_number: seatAssign.table_number || entryData?.table_number || '',
@@ -663,11 +811,11 @@ export default function CashierSeatAndTournamentModal({
         return await dispatchAutoPrint({
           html,
           thermalReceipts,
-          title: `${actionLabel} - ${playerDisplayName}`,
+          title: `${actionLabel} - ${entrantName}`,
           role: 'cage',
           receiptKind: 'buyin',
           disableDualCopy: true,
-          playerName: playerDisplayName,
+          playerName: entrantName,
           dedupeKey: entryRow.id ? `cage-buyin:${entryRow.id}` : '',
         });
       }
@@ -741,66 +889,103 @@ export default function CashierSeatAndTournamentModal({
   };
 
   const handleQuickRegisterTournament = async (tournament, { reentryOf = null } = {}) => {
-    if (!selectedPlayer || (!qrPayload && !selectedPlayer.id && !playerDisplayName)) {
-      setErrorMsg('Scan Or Select A Member Card First');
+    // A member (card, QR or name search) or a walk-up (name typed here, no card).
+    const entrantName = selectedPlayer ? playerDisplayName : (walkUp?.name || '');
+    if (selectedPlayer ? (!qrPayload && !selectedPlayer.id && !playerDisplayName) : !walkUp) {
+      setErrorMsg('Scan Or Select A Member Card, Or Enter A Walk-Up Name First');
       return;
     }
+    const isWalkUp = !selectedPlayer;
+    if (registerInFlightRef.current) return;
+    registerInFlightRef.current = true;
     setSubmitting(true);
     setErrorMsg('');
     setSuccessMsg('');
     setLastSeatTicket(null);
     try {
-      // Only send Supabase auth user_id as player_id (never commander_members.id for walk-ins)
-      const memberId = selectedPlayer.member_id || selectedPlayer.id || null;
+      // Only send Supabase auth user_id as player_id (never commander_members.id for walk-ins).
+      // A waitlist-only search result (wl-...) has no member card, so it registers by name and phone.
+      const rawMemberId = isWalkUp ? null : (selectedPlayer.member_id || selectedPlayer.id || null);
+      const memberId = rawMemberId && !String(rawMemberId).startsWith('wl-') ? rawMemberId : null;
       const linkedUserId =
-        selectedPlayer.user_id && String(selectedPlayer.user_id) !== String(memberId || '')
+        !isWalkUp && selectedPlayer.user_id && String(selectedPlayer.user_id) !== String(memberId || '')
           ? selectedPlayer.user_id
           : null;
+      const phone = isWalkUp ? walkUp.phone : selectedPlayer.phone;
+      const signature = registrationAttemptSignature({
+        tournamentId: tournament.id,
+        memberId: rawMemberId,
+        userId: linkedUserId,
+        walkUpName: entrantName,
+        reentryOf,
+      });
+      if (registrationAttemptRef.current.signature !== signature || !registrationAttemptRef.current.key) {
+        registrationAttemptRef.current = { signature, key: newRegistrationKey() };
+      }
+      const idempotencyKey = registrationAttemptRef.current.key;
       const res = await commanderFetch(`/api/commander/tournaments/${encodeURIComponent(tournament.id)}/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ...(qrPayload ? { qr_code: qrPayload } : {}),
+          ...(!isWalkUp && qrPayload ? { qr_code: qrPayload } : {}),
           ...(linkedUserId ? { player_id: linkedUserId } : {}),
           ...(memberId ? { member_id: memberId } : {}),
-          player_name: playerDisplayName,
-          ...(selectedPlayer.phone ? { player_phone: selectedPlayer.phone } : {}),
+          player_name: entrantName,
+          ...(phone ? { player_phone: phone } : {}),
           ...(reentryOf ? { reentry_of: reentryOf, is_reentry: true } : {}),
           payment_method: payMethod,
+          idempotency_key: idempotencyKey,
         }),
       });
       const json = await readJson(res);
       if (!res.ok || !json?.success) {
+        // The key is kept: whether this was a refusal or an answer that never
+        // arrived, pressing again must not be able to create a second entry.
+        // A venue or event that refuses this entry says why; nothing is assumed registered.
         playScanTone('error');
-        setErrorMsg(extractErrorMessage(json, 'Tournament Registration Failed'));
+        setErrorMsg(extractErrorMessage(json, isWalkUp ? 'Walk-Up Registration Failed' : 'Tournament Registration Failed'));
         return;
       }
       const d = apiData(json);
+      // Confirmed. The next registration, even of the same player, is a new attempt.
+      if (registrationAttemptRef.current.key === idempotencyKey) registrationAttemptRef.current = { signature: '', key: '' };
+      // The server answered from the first request: the entry already exists and
+      // its receipt was already printed (or is reprinted by hand), so this is a
+      // confirmation, not a second registration.
+      const replayed = Boolean(json?.replayed || d?.replayed);
       const tName = tournament.name || 'Tournament';
       const assignedTable = d?.seat_assignment?.table_number ?? d?.entry?.table_number ?? d?.table_number;
       const assignedSeat = d?.seat_assignment?.seat_number ?? d?.entry?.seat_number ?? d?.seat_number;
       const hasAssignedSeat = Boolean(assignedTable && assignedSeat);
-      const verb = reentryOf ? 'Re-Entered' : 'Registered';
-      const text = hasAssignedSeat
-        ? `${verb} For ${tName} - Table ${assignedTable}, Seat ${assignedSeat} (Sent To Table Tablet For Dealer Verification)`
+      const verb = reentryOf ? 'Re-Entered' : (isWalkUp ? 'Registered Walk-Up' : 'Registered');
+      const text = replayed
+        ? (hasAssignedSeat
+          ? `Already Registered - Entry Confirmed: ${entrantName} In ${tName}, Table ${assignedTable}, Seat ${assignedSeat}`
+          : `Already Registered - Entry Confirmed: ${entrantName} In ${tName}`)
+        : hasAssignedSeat
+        ? (isWalkUp
+          ? `${verb} ${entrantName} For ${tName} - Table ${assignedTable}, Seat ${assignedSeat} (Sent To Table Tablet For Dealer Verification)`
+          : `${verb} For ${tName} - Table ${assignedTable}, Seat ${assignedSeat} (Sent To Table Tablet For Dealer Verification)`)
         : d?.is_alternate
-          ? `${verb} ${playerDisplayName} For ${tName} (Added To Alternates List)`
-          : `${verb} ${playerDisplayName} For ${tName}`;
+          ? `${verb} ${entrantName} For ${tName} (Added To Alternates List)`
+          : `${verb} ${entrantName} For ${tName}`;
       playScanTone('success');
-      recordScanTelemetry({
-        venueId,
-        eventType: reentryOf ? 'cashier_qr_reentry' : 'cashier_qr_register',
-        message: text,
-        memberId: selectedPlayer.id || null,
-        metadata: { tournament_id: tournament.id, payment_method: payMethod },
-      });
+      if (!replayed) {
+        recordScanTelemetry({
+          venueId,
+          eventType: reentryOf ? 'cashier_qr_reentry' : (isWalkUp ? 'cashier_walkup_register' : 'cashier_qr_register'),
+          message: text,
+          memberId: memberId || null,
+          metadata: { tournament_id: tournament.id, payment_method: payMethod, ...(isWalkUp ? { walk_up: true } : {}) },
+        });
+      }
       const totalBuyin = Number(tournament.buyin_amount || 0) + Number(tournament.buyin_fee || 0);
       onMirrorDisplay?.({
         title: reentryOf ? 'Tournament Re-Entry Confirmed' : 'Tournament Registration Confirmed',
-        playerName: playerDisplayName,
+        playerName: entrantName,
         total: totalBuyin > 0 ? totalBuyin : undefined,
-        compBalance: selectedPlayer.comp_balance || 0,
-        timeRemainingMinutes: showClubFeatures ? selectedPlayer.time_balance_minutes ?? null : null,
+        compBalance: selectedPlayer?.comp_balance || 0,
+        timeRemainingMinutes: showClubFeatures ? selectedPlayer?.time_balance_minutes ?? null : null,
         items: [
           {
             label: assignedTable && assignedSeat
@@ -822,17 +1007,19 @@ export default function CashierSeatAndTournamentModal({
           venueName: venueDisplayName || d?.venue_name || selectedPlayer?.venue_name || 'Poker Room',
           venueLogoUrl: venueReceiptLogo,
           tournamentName: tName,
-          playerName: d?.entry?.player_name || playerDisplayName,
+          playerName: d?.entry?.player_name || entrantName,
           tableNumber: assignedTable,
           seatNumber: assignedSeat,
           startingChips: d?.entry?.current_chips ?? tournament.starting_chips ?? null,
           buyinAmount: (Number(tournament.buyin_amount) || 0) + (Number(tournament.buyin_fee) || 0),
-          qrCode: qrPayload || d?.entry?.id || '',
+          qrCode: (!isWalkUp && qrPayload) || d?.entry?.id || '',
           registeredAt: d?.entry?.registered_at || new Date().toISOString(),
         };
+        // Kept for a manual reprint either way.
         setLastSeatTicket(ticketPayload);
+        // A replay prints nothing by itself: no second buy-in receipt, no second seat card.
         // Buy-in receipt prints independently of the Seat Card toggle.
-        const buyinPrintRes = await maybePrintBuyinReceipt(tournament, d, actionLabel);
+        const buyinPrintRes = replayed ? { printed: false, method: 'replay' } : await maybePrintBuyinReceipt(tournament, d, actionLabel, entrantName);
         // Seat ticket honors the cashier's Auto-Print Seat Card toggle (initialized from venue auto_print_seat_ticket).
         const venueAllowsSeatTicket = Boolean(
           autoPrintSeatTicket
@@ -843,23 +1030,33 @@ export default function CashierSeatAndTournamentModal({
         const shouldAutoPrintSeatCard = userToggledSeatCardRef.current
           ? autoPrintSeatCard
           : Boolean(autoPrintSeatCard || venueAllowsSeatTicket);
-        if (shouldAutoPrintSeatCard && buyinPrintRes?.method !== 'browser') {
+        if (!replayed && shouldAutoPrintSeatCard && buyinPrintRes?.method !== 'browser') {
           await handlePrintSeatTicket(ticketPayload, { silent: true }).catch(() => {});
         }
-      } else {
-        await maybePrintBuyinReceipt(tournament, d, actionLabel);
+      } else if (!replayed) {
+        await maybePrintBuyinReceipt(tournament, d, actionLabel, entrantName);
+      }
+      setEntryLookupVersion((v) => v + 1);
+      if (isWalkUp) {
+        setWalkUpName('');
+        setWalkUpPhone('');
       }
       if (rapidReg) {
         setRapidRegCount((c) => c + 1);
-        if (typeof onClearPlayer === 'function') onClearPlayer();
-        else onSelectPlayer?.(null);
+        if (!isWalkUp) {
+          if (typeof onClearPlayer === 'function') onClearPlayer();
+          else onSelectPlayer?.(null);
+        }
       } else if (!hasAssignedSeat) {
         setTimeout(() => onClose?.(), 1000);
       }
     } catch {
+      // No answer is not a failure: the entry may have been recorded. The key is
+      // kept so pressing again confirms that entry instead of making another.
       playScanTone('error');
-      setErrorMsg('Network Error Registering Player');
+      setErrorMsg('No Answer From The Server. The Entry May Have Been Recorded. Press Register Again To Confirm.');
     } finally {
+      registerInFlightRef.current = false;
       setSubmitting(false);
     }
   };
@@ -908,6 +1105,7 @@ export default function CashierSeatAndTournamentModal({
       setSuccessMsg(text);
       onNotify?.({ type: 'success', text });
       broadcastChange('tournaments');
+      setEntryLookupVersion((v) => v + 1);
       setTimeout(() => onClose?.(), 1000);
     } catch {
       playScanTone('error');
@@ -953,30 +1151,87 @@ export default function CashierSeatAndTournamentModal({
           </div>
         </div>
       )}
-      <div className={typeof onRequestSearch === 'function' ? 'grid grid-cols-2 gap-2' : ''}>
-        <SatinButton
-          variant={cameraOn ? 'danger' : 'secondary'}
-          size="sm"
-          onClick={() => (cameraOn ? stopCamera() : startCamera())}
-          data-testid="cashier-seat-tourn-camera-toggle"
-          className="w-full inline-flex items-center justify-center gap-1.5 text-xs"
-        >
-          <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
-          {cameraOn ? 'Stop Camera' : 'Scan With Camera'}
-        </SatinButton>
-        {typeof onRequestSearch === 'function' && (
-          <SatinButton
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              stopCamera();
-              onRequestSearch();
+      <SatinButton
+        variant={cameraOn ? 'danger' : 'secondary'}
+        size="sm"
+        onClick={() => (cameraOn ? stopCamera() : startCamera())}
+        data-testid="cashier-seat-tourn-camera-toggle"
+        className="w-full inline-flex items-center justify-center gap-1.5 text-xs"
+      >
+        <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
+        {cameraOn ? 'Stop Camera' : 'Scan With Camera'}
+      </SatinButton>
+      <div className="pt-1 space-y-2" data-testid="cashier-seat-tourn-find-by-name">
+        <label htmlFor="cashier-seat-tourn-name-search" className="block text-xs font-semibold text-[#BDD0E2]">
+          Find By Name Or Phone
+        </label>
+        <div className="relative">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#BDD0E2]" aria-hidden="true" />
+          <input
+            id="cashier-seat-tourn-name-search"
+            data-testid="cashier-seat-tourn-name-search"
+            type="search"
+            autoComplete="off"
+            value={nameQuery}
+            onChange={(e) => setNameQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter') return;
+              e.preventDefault();
+              // A card read that lands in this box is still a card read.
+              const typed = (e.currentTarget?.value ?? nameQuery).trim();
+              const parsed = classifyHardwareScan(typed);
+              if ((parsed.kind === 'member_card' || parsed.kind === 'satellite_voucher') && parsed.code) {
+                resetNameSearch();
+                lookupByCode(parsed.code);
+              }
             }}
-            data-testid="cashier-seat-tourn-find-by-name"
-            className="w-full inline-flex items-center justify-center gap-1.5 text-xs"
-          >
-            <Search className="w-3.5 h-3.5" aria-hidden="true" /> Find By Name
-          </SatinButton>
+            placeholder="Search By Name Or Phone..."
+            className="w-full bg-[#132A42] border border-[#5A7590] rounded-lg pl-9 pr-9 py-2 text-sm text-[#F2F7FF] outline-none focus:border-[#1054AE]"
+          />
+          {nameLoading && (
+            <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 animate-spin text-[#F2F7FF]" aria-hidden="true" />
+          )}
+        </div>
+        {nameError && (
+          <p role="alert" data-testid="cashier-seat-tourn-name-error" className="text-xs font-semibold text-[#EF4444]">{nameError}</p>
+        )}
+        {nameResults.length > 0 && (
+          <ul className="space-y-1.5" aria-label="Matching Members">
+            {nameResults.map((m) => {
+              const name = m.name || `${m.first_name || ''} ${m.last_name || ''}`.trim() || 'Unknown';
+              const refusal = memberSearchRefusal(m);
+              return (
+                <li key={m.id}>
+                  <button
+                    type="button"
+                    disabled={Boolean(refusal)}
+                    onClick={() => handlePickSearchResult(m)}
+                    data-testid="cashier-seat-tourn-name-result"
+                    className={`w-full rounded-lg border px-3 py-2 flex items-center justify-between gap-2 text-left ${
+                      refusal
+                        ? 'border-[#EF4444]/50 bg-[#EF4444]/10 cursor-not-allowed'
+                        : 'border-[#5A7590] bg-[#132A42]/60 hover:bg-[#1B3753] active:bg-[#1B3753]'
+                    }`}
+                  >
+                    <span className="min-w-0">
+                      <span className="block text-sm font-bold text-[#F2F7FF] truncate">{name}</span>
+                      <span className="block text-xs font-mono text-[#BDD0E2] truncate">
+                        {m.member_number ? `Card #${m.member_number}` : 'No Card Number'}
+                      </span>
+                    </span>
+                    {refusal && (
+                      <span className="shrink-0 px-2 py-0.5 rounded-full text-[11px] font-bold border border-[#EF4444] text-[#F2F7FF] bg-[#EF4444]/20">
+                        {refusal}
+                      </span>
+                    )}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {!nameLoading && !nameError && nameResults.length === 0 && nameSearchedFor && nameSearchedFor === nameQuery.trim() && (
+          <p className="text-xs text-[#BDD0E2]" data-testid="cashier-seat-tourn-name-empty">No Players Found</p>
         )}
       </div>
     </div>
@@ -1095,7 +1350,47 @@ export default function CashierSeatAndTournamentModal({
             {changingPlayer && scanPanel}
           </>
         ) : (
-          scanPanel
+          <>
+            {scanPanel}
+            {mode === 'register_tournament' && (
+              <div className="pt-3 mt-1 border-t border-[#445E77]/60 space-y-2" data-testid="cashier-walk-up-panel">
+                <p className="text-xs font-bold text-[#F2F7FF]">Walk-Up (No Member Card)</p>
+                <p className="text-[11px] text-[#BDD0E2]">
+                  Registers By Name Only. The Entry Is Not Linked To A Member Account.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label htmlFor="cashier-walk-up-name" className="block text-[11px] font-semibold text-[#BDD0E2] mb-1">Walk-Up Name (Required)</label>
+                    <input
+                      id="cashier-walk-up-name"
+                      data-testid="cashier-walk-up-name"
+                      type="text"
+                      autoComplete="off"
+                      maxLength={80}
+                      value={walkUpName}
+                      onChange={(e) => setWalkUpName(e.target.value)}
+                      placeholder="First And Last Name"
+                      className="w-full bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] outline-none focus:border-[#1054AE]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="cashier-walk-up-phone" className="block text-[11px] font-semibold text-[#BDD0E2] mb-1">Phone (Optional)</label>
+                    <input
+                      id="cashier-walk-up-phone"
+                      data-testid="cashier-walk-up-phone"
+                      type="tel"
+                      autoComplete="off"
+                      maxLength={32}
+                      value={walkUpPhone}
+                      onChange={(e) => setWalkUpPhone(e.target.value)}
+                      placeholder="Phone Number"
+                      className="w-full bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] outline-none focus:border-[#1054AE]"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
         )}
       </div>
 
@@ -1343,6 +1638,11 @@ export default function CashierSeatAndTournamentModal({
             </div>
           ) : (
             <div className="space-y-2.5">
+              {entryLookupFailed && (
+                <p role="status" data-testid="cashier-entry-lookup-failed" className="text-xs font-semibold text-[#BDD0E2]">
+                  Could Not Check Existing Entries For This Player.
+                </p>
+              )}
               {tournaments.map((t) => {
                 const totalBuyIn = (Number(t.buyin_amount) || 0) + (Number(t.buyin_fee) || 0);
                 const regHref = selectedPlayer?.id
@@ -1411,14 +1711,17 @@ export default function CashierSeatAndTournamentModal({
                         <SatinButton
                           variant="primary"
                           size="sm"
-                          disabled={submitting || !selectedPlayer}
+                          disabled={submitting || (!selectedPlayer && !walkUp)}
                           onClick={() => handleQuickRegisterTournament(t, { reentryOf: isEliminated ? (existingEntry?.entry_id || existingEntry?.id) : null })}
+                          data-testid="cashier-seat-tourn-register"
                           className="flex-1 inline-flex items-center justify-center gap-1.5 text-xs"
                         >
                           {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trophy className="w-3.5 h-3.5" />}
                           {isEliminated
                             ? 'Confirm Re-Entry'
-                            : isSingleQuick
+                            : !selectedPlayer && walkUp
+                              ? 'Register Walk-Up'
+                              : isSingleQuick
                               ? 'Confirm & Register (1-Tap)'
                               : (qrPayload ? 'Register By QR' : 'Register Player')}
                         </SatinButton>

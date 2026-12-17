@@ -17893,5 +17893,22 @@
   "Recorded At Open Day": "Registrado Al Abrir El Día",
   "Draft On This Device Only, Not Saved": "Borrador Solo En Este Dispositivo, No Guardado",
   "Recorded At Open Day:": "Registrado Al Abrir El Día:",
-  "Use Recorded Bank": "Usar El Fondo Registrado"
+  "Use Recorded Bank": "Usar El Fondo Registrado",
+  "Could Not Search Members": "No Se Pudo Buscar Miembros",
+  "Matching Members": "Miembros Coincidentes",
+  "No Card Number": "Sin Número De Tarjeta",
+  "Scan Or Select A Member Card, Or Enter A Walk-Up Name First": "Primero Escanea O Selecciona Una Tarjeta De Miembro, O Ingresa Un Nombre Sin Reserva",
+  "Registered Walk-Up": "Registrado Sin Reserva",
+  "{{1}} {{2}} For {{3}} - Table {{4}}, Seat {{5}} (Sent To Table Tablet For Dealer Verification": "{{1}} {{2}} Para {{3}} - Mesa {{4}}, Asiento {{5}} (Enviado A La Tableta De La Mesa Para Verificación Del Crupier",
+  "Register Walk-Up": "Registrar Sin Reserva",
+  "Walk-Up Registration Failed": "Falló El Registro Sin Reserva",
+  "Registers By Name Only. The Entry Is Not Linked To A Member Account": "Se Registra Solo Por Nombre. La Entrada No Está Vinculada A Una Cuenta De Miembro",
+  "Walk-Up (No Member Card": "Sin Reserva (Sin Tarjeta De Miembro",
+  "Walk-Up Name (Required": "Nombre Sin Reserva (Obligatorio",
+  "Phone (Optional": "Teléfono (Opcional",
+  "Already Registered - Entry Confirmed: {{1}} In {{2}}, Table {{3}}, Seat {{4}}": "Ya Registrado - Entrada Confirmada: {{1}} En {{2}}, Mesa {{3}}, Asiento {{4}}",
+  "Already Registered - Entry Confirmed: {{1}} In {{2}}": "Ya Registrado - Entrada Confirmada: {{1}} En {{2}}",
+  "No Answer From The Server. The Entry May Have Been Recorded. Press Register Again To Confirm": "Sin Respuesta Del Servidor. Es Posible Que La Entrada Se Haya Registrado. Presiona Registrar De Nuevo Para Confirmar",
+  "Could Not Check Existing Entries For This Player": "No Se Pudieron Verificar Las Entradas Existentes De Este Jugador",
+  "No Open Tournaments - Player Pulled Up": "No Hay Torneos Abiertos - Jugador Cargado"
 }
