@@ -309,3 +309,16 @@ describe('pure helpers', () => {
     expect(boardShowsSeat(null, GAME, 5, RES)).toBe(false);
   });
 });
+
+// 2026-12-17: the first live run had no probe secrets and filed an issue saying
+// join or Seat 5 "may be broken in production", although nothing in production
+// was touched. A run that never reached production must say so in its title.
+import { readFileSync } from 'node:fs';
+describe('incident title', () => {
+  const wf = readFileSync(new URL('../../.github/workflows/home-games-live-check.yml', import.meta.url), 'utf8');
+  it('names secret-missing and sign-in-refused as not run, not as production broken', () => {
+    expect(wf).toMatch(/notRun = \['secret-missing', 'sign-in-refused'\]\.includes\(outcome\)/);
+    expect(wf).toContain('CANNOT RUN (${outcome}) - production was not tested');
+    for (const o of ['secret-missing', 'sign-in-refused']) expect(OUTCOMES).toContain(o);
+  });
+});
