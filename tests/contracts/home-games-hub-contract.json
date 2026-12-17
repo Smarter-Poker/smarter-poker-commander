@@ -1,0 +1,650 @@
+{
+  "$comment": "What the World Hub sends to and reads from the Club Commander Home Games API through the smarter.poker /api/commander/* rewrite. One copy lives in each repo and the two must be byte-identical. Commander proves each route accepts these requests and answers these fields (tests/unit/homeGamesHubContract.test.js); the World Hub proves its call sites send and read nothing outside this file (__tests__/home-games-hub-contract.test.mjs). Change a field in both repos in the same pair of pull requests, Commander first. `payload_sources` names files that build a request body a caller sends as a variable.",
+  "version": 1,
+  "hub_prefix": "/api/commander/home-games",
+  "commander_prefix": "/api/home-games",
+  "hub_source_roots": [
+    "src",
+    "pages"
+  ],
+  "routes": [
+    {
+      "id": "groups-list-mine",
+      "method": "GET",
+      "hub_path": "/api/commander/home-games/groups",
+      "handler": "pages/api/home-games/groups/index.js",
+      "callers": [
+        "pages/hub/commander/home-games/index.js"
+      ],
+      "query": {
+        "my_groups": "true"
+      },
+      "body": {},
+      "response": [
+        "groups[].id"
+      ]
+    },
+    {
+      "id": "groups-create",
+      "method": "POST",
+      "hub_path": "/api/commander/home-games/groups",
+      "handler": "pages/api/home-games/groups/index.js",
+      "callers": [
+        "pages/hub/commander/home-games/create.js"
+      ],
+      "headers": [
+        "X-Idempotency-Key"
+      ],
+      "query": {},
+      "body": {
+        "name": "Contract Check Game",
+        "description": "Thursday Cash",
+        "is_private": true,
+        "requires_approval": true,
+        "city": "Chicago",
+        "state": "IL",
+        "zip_code": "60601",
+        "latitude": 41.88,
+        "longitude": -87.62,
+        "default_game_type": "nlhe",
+        "default_stakes": "1/2",
+        "typical_buyin_min": 100,
+        "typical_buyin_max": 300,
+        "max_players": 9,
+        "typical_day": "thursday",
+        "typical_time": "19:00",
+        "frequency": "weekly",
+        "profile_photo_url": "https://example.invalid/logo.png",
+        "settings": {
+          "schedule_summary": "Thursdays",
+          "tables_count": 1,
+          "schedules_tournaments": false
+        }
+      },
+      "response": [
+        "group.id"
+      ],
+      "response_optional": [
+        "group.social_page"
+      ]
+    },
+    {
+      "id": "group-read",
+      "method": "GET",
+      "hub_path": "/api/commander/home-games/groups/:id",
+      "handler": "pages/api/home-games/groups/[id].js",
+      "callers": [
+        "src/components/social/ClubPageDashboard.jsx",
+        "pages/hub/commander/home-games/[id].js",
+        "pages/hub/commander/home-games/[id]/manage.js",
+        "pages/hub/commander/home-games/[id]/roster.js",
+        "pages/hub/home-games/[slug]/dashboard.js"
+      ],
+      "query": {},
+      "body": {},
+      "response": [
+        "group.id",
+        "group.owner_id",
+        "group.name",
+        "group.contact_phone",
+        "group.website_url"
+      ]
+    },
+    {
+      "id": "group-update",
+      "method": "PATCH",
+      "hub_path": "/api/commander/home-games/groups/:id",
+      "handler": "pages/api/home-games/groups/[id].js",
+      "callers": [
+        "src/components/social/ClubPageDashboard.jsx",
+        "pages/hub/commander/home-games/[id]/manage.js"
+      ],
+      "query": {},
+      "body": {
+        "contact_phone": "+13125550100",
+        "website_url": "https://example.invalid",
+        "name": "Contract Check Game",
+        "description": "Thursday Cash",
+        "stakes": "1/2",
+        "max_players": 8,
+        "requires_approval": true,
+        "visibility": "private"
+      },
+      "response": [
+        "group.id"
+      ],
+      "response_absent": [
+        "error"
+      ]
+    },
+    {
+      "id": "group-delete",
+      "method": "DELETE",
+      "hub_path": "/api/commander/home-games/groups/:id",
+      "handler": "pages/api/home-games/groups/[id].js",
+      "callers": [
+        "pages/hub/commander/home-games/[id]/manage.js"
+      ],
+      "query": {},
+      "body": {},
+      "response": [
+        "success"
+      ]
+    },
+    {
+      "id": "members-list",
+      "method": "GET",
+      "hub_path": "/api/commander/home-games/groups/:id/members",
+      "handler": "pages/api/home-games/groups/[id]/members.js",
+      "callers": [
+        "pages/hub/commander/home-games/[id].js",
+        "pages/hub/commander/home-games/[id]/manage.js",
+        "pages/hub/home-games/[slug]/dashboard.js"
+      ],
+      "query": {
+        "limit": "100"
+      },
+      "body": {},
+      "response": [
+        "members[].user_id"
+      ]
+    },
+    {
+      "id": "members-join",
+      "method": "POST",
+      "hub_path": "/api/commander/home-games/groups/:id/members",
+      "handler": "pages/api/home-games/groups/[id]/members.js",
+      "callers": [
+        "pages/hub/commander/home-games/[id].js"
+      ],
+      "headers": [
+        "X-Idempotency-Key"
+      ],
+      "query": {},
+      "body": {},
+      "response": [],
+      "response_one_of": [
+        [
+          "status",
+          "membership.status",
+          "data.membership.status",
+          "data.status"
+        ]
+      ]
+    },
+    {
+      "id": "members-approve",
+      "method": "PUT",
+      "hub_path": "/api/commander/home-games/groups/:id/members",
+      "handler": "pages/api/home-games/groups/[id]/members.js",
+      "callers": [
+        "pages/hub/commander/home-games/[id]/manage.js"
+      ],
+      "query": {},
+      "body": {
+        "member_id": "$PENDING_MEMBER",
+        "action": "approve"
+      },
+      "response": []
+    },
+    {
+      "id": "members-remove",
+      "method": "DELETE",
+      "hub_path": "/api/commander/home-games/groups/:id/members",
+      "handler": "pages/api/home-games/groups/[id]/members.js",
+      "callers": [
+        "pages/hub/commander/home-games/[id]/manage.js",
+        "pages/hub/commander/home-games/[id]/roster.js"
+      ],
+      "query": {},
+      "body": {
+        "member_id": "$PLAYER_MEMBER"
+      },
+      "response": []
+    },
+    {
+      "id": "roster-read",
+      "method": "GET",
+      "hub_path": "/api/commander/home-games/groups/:id/roster",
+      "handler": "pages/api/home-games/groups/[id]/roster.js",
+      "callers": [
+        "pages/hub/commander/home-games/[id]/roster.js"
+      ],
+      "query": {},
+      "body": {},
+      "response": [
+        "success",
+        "roster[].role",
+        "roster[].status"
+      ]
+    },
+    {
+      "id": "dm-player",
+      "method": "POST",
+      "hub_path": "/api/commander/home-games/groups/:id/dm-player",
+      "handler": "pages/api/home-games/groups/[id]/dm-player.js",
+      "callers": [
+        "pages/hub/commander/home-games/[id].js",
+        "pages/hub/commander/home-games/[id]/manage.js",
+        "pages/hub/commander/home-games/[id]/roster.js"
+      ],
+      "headers": [
+        "X-Idempotency-Key"
+      ],
+      "query": {},
+      "body": {
+        "target_user_id": "$PLAYER"
+      },
+      "response": [
+        "success",
+        "dm_url"
+      ]
+    },
+    {
+      "id": "broadcast",
+      "method": "POST",
+      "hub_path": "/api/commander/home-games/groups/:id/broadcast",
+      "handler": "pages/api/home-games/groups/[id]/broadcast.js",
+      "callers": [
+        "src/components/home-games/sendAnnouncement.mjs"
+      ],
+      "headers": [
+        "X-Idempotency-Key"
+      ],
+      "query": {},
+      "body": {
+        "title": "Announcement",
+        "body": "Game On Tonight",
+        "push": false,
+        "include_members": true,
+        "include_followers": true
+      },
+      "response": [
+        "success",
+        "result.members_notified",
+        "result.followers_notified",
+        "result.total"
+      ]
+    },
+    {
+      "id": "events-list",
+      "method": "GET",
+      "hub_path": "/api/commander/home-games/events",
+      "handler": "pages/api/home-games/events/index.js",
+      "callers": [
+        "pages/hub/commander/home-games/[id].js",
+        "pages/hub/commander/home-games/[id]/manage.js",
+        "pages/hub/home-games/[slug]/dashboard.js"
+      ],
+      "query": {
+        "group_id": "$GROUP",
+        "limit": "5"
+      },
+      "body": {},
+      "response": [
+        "events[].id",
+        "events[].scheduled_date"
+      ],
+      "response_optional": [
+        "total",
+        "count"
+      ]
+    },
+    {
+      "id": "events-list-upcoming",
+      "method": "GET",
+      "hub_path": "/api/commander/home-games/events",
+      "handler": "pages/api/home-games/events/index.js",
+      "callers": [
+        "pages/hub/commander/home-games/index.js"
+      ],
+      "query": {
+        "upcoming": "true"
+      },
+      "body": {},
+      "response": [
+        "events[].id"
+      ]
+    },
+    {
+      "id": "events-create",
+      "method": "POST",
+      "hub_path": "/api/commander/home-games/events",
+      "handler": "pages/api/home-games/events/index.js",
+      "callers": [
+        "pages/hub/commander/home-games/[id]/manage.js",
+        "src/lib/home-games/tournamentPublication.mjs"
+      ],
+      "payload_sources": [
+        "pages/hub/commander/home-games/create.js"
+      ],
+      "headers": [
+        "X-Idempotency-Key"
+      ],
+      "query": {},
+      "body": {
+        "group_id": "$GROUP",
+        "scheduled_date": "$TOMORROW",
+        "start_time": "19:00",
+        "end_time": "23:00",
+        "title": "Thursday Cash",
+        "description": "Weekly Game",
+        "min_players": 4,
+        "max_players": 9,
+        "allow_guests": true,
+        "guest_limit": 1,
+        "food_drinks": "Pizza",
+        "stakes": "1/2",
+        "game_type": "nlhe",
+        "buyin_min": 100,
+        "buyin_max": 300,
+        "address": "1 Main St, Chicago, IL",
+        "special_rules": "No Rabbit Hunting"
+      },
+      "response": [
+        "event.id"
+      ]
+    },
+    {
+      "id": "event-start",
+      "method": "PUT",
+      "hub_path": "/api/commander/home-games/events/:id",
+      "handler": "pages/api/home-games/events/[id].js",
+      "callers": [
+        "src/components/home-games/GameDesk.jsx"
+      ],
+      "query": {},
+      "body": {
+        "action": "start"
+      },
+      "response": [
+        "event.status"
+      ],
+      "response_equals": {
+        "event.status": "in_progress"
+      }
+    },
+    {
+      "id": "event-complete",
+      "method": "PUT",
+      "hub_path": "/api/commander/home-games/events/:id",
+      "handler": "pages/api/home-games/events/[id].js",
+      "callers": [
+        "src/components/home-games/GameDesk.jsx"
+      ],
+      "query": {},
+      "body": {
+        "action": "complete"
+      },
+      "response": [
+        "event.status"
+      ],
+      "response_equals": {
+        "event.status": "completed"
+      }
+    },
+    {
+      "id": "event-delete",
+      "method": "DELETE",
+      "hub_path": "/api/commander/home-games/events/:id",
+      "handler": "pages/api/home-games/events/[id].js",
+      "callers": [
+        "pages/hub/commander/home-games/[id]/manage.js"
+      ],
+      "query": {},
+      "body": {},
+      "response": []
+    },
+    {
+      "id": "event-rsvps-read",
+      "method": "GET",
+      "hub_path": "/api/commander/home-games/events/:id/rsvp",
+      "handler": "pages/api/home-games/events/[id]/rsvp.js",
+      "callers": [
+        "src/components/home-games/GameDesk.jsx",
+        "pages/hub/commander/home-games/[id]/manage.js"
+      ],
+      "query": {},
+      "body": {},
+      "response": [
+        "rsvps[].id",
+        "rsvps[].game_id",
+        "rsvps[].status",
+        "rsvps[].response",
+        "rsvps[].is_confirmed",
+        "rsvps[].bringing_guests",
+        "rsvps[].profiles.display_name"
+      ]
+    },
+    {
+      "id": "event-rsvp-submit",
+      "method": "POST",
+      "hub_path": "/api/commander/home-games/events/:id/rsvp",
+      "handler": "pages/api/home-games/events/[id]/rsvp.js",
+      "callers": [
+        "pages/hub/commander/home-games/[id].js"
+      ],
+      "headers": [
+        "X-Idempotency-Key"
+      ],
+      "query": {},
+      "body": {
+        "response": "yes",
+        "bringing_guests": 0,
+        "guest_names": [],
+        "message": "See You There"
+      },
+      "response": [
+        "rsvp.response"
+      ],
+      "response_optional": [
+        "rsvp.waitlist_position"
+      ]
+    },
+    {
+      "id": "rsvp-approve",
+      "method": "PATCH",
+      "hub_path": "/api/commander/home-games/rsvps/:id",
+      "handler": "pages/api/home-games/rsvps/[id].js",
+      "callers": [
+        "src/components/home-games/GameDesk.jsx"
+      ],
+      "query": {},
+      "body": {
+        "action": "approve"
+      },
+      "response": [
+        "success",
+        "data.rsvp.id",
+        "data.rsvp.response",
+        "data.rsvp.is_confirmed"
+      ],
+      "response_equals": {
+        "data.rsvp.response": "yes",
+        "data.rsvp.is_confirmed": true
+      }
+    },
+    {
+      "id": "rsvp-status",
+      "method": "PATCH",
+      "hub_path": "/api/commander/home-games/rsvps/:id",
+      "handler": "pages/api/home-games/rsvps/[id].js",
+      "callers": [
+        "pages/hub/commander/home-games/[id]/manage.js"
+      ],
+      "query": {},
+      "body": {
+        "status": "yes"
+      },
+      "response": [],
+      "response_absent": [
+        "error"
+      ]
+    },
+    {
+      "id": "event-reviews-read",
+      "method": "GET",
+      "hub_path": "/api/commander/home-games/events/:id/reviews",
+      "handler": "pages/api/home-games/events/[id]/reviews.js",
+      "callers": [
+        "pages/hub/commander/home-games/[id].js"
+      ],
+      "query": {},
+      "body": {},
+      "response": [
+        "success",
+        "data.reviews",
+        "data.average_rating",
+        "data.total_reviews"
+      ]
+    },
+    {
+      "id": "event-review-submit",
+      "method": "POST",
+      "hub_path": "/api/commander/home-games/events/:id/reviews",
+      "handler": "pages/api/home-games/events/[id]/reviews.js",
+      "callers": [
+        "pages/hub/commander/home-games/[id].js"
+      ],
+      "payload_sources": [
+        "vendor/commander-shared/src/components/commander/home-games/PlayerRating.jsx"
+      ],
+      "headers": [
+        "X-Idempotency-Key"
+      ],
+      "query": {},
+      "body": {
+        "rating": 5,
+        "game_quality": 5,
+        "host_rating": 5,
+        "location_rating": 4,
+        "review_text": "Great Game"
+      },
+      "response": [
+        "success"
+      ]
+    },
+    {
+      "id": "join-by-code",
+      "method": "POST",
+      "hub_path": "/api/commander/home-games/join/:code",
+      "handler": "pages/api/home-games/join/[code].js",
+      "callers": [
+        "pages/hub/commander/home-games/index.js",
+        "pages/hub/commander/home-games/join.js",
+        "pages/hub/home-games/[slug].js"
+      ],
+      "headers": [
+        "X-Idempotency-Key"
+      ],
+      "query": {},
+      "body": {},
+      "response": [],
+      "response_one_of": [
+        [
+          "status",
+          "membership.status",
+          "data.membership.status",
+          "data.status"
+        ]
+      ],
+      "response_optional": [
+        "group.id",
+        "group.slug"
+      ]
+    },
+    {
+      "id": "group-post-create",
+      "method": "POST",
+      "hub_path": "/api/commander/home-games/:id/posts",
+      "handler": "pages/api/home-games/[id]/posts.js",
+      "callers": [
+        "pages/hub/commander/home-games/[id].js"
+      ],
+      "headers": [
+        "X-Idempotency-Key"
+      ],
+      "query": {},
+      "body": {
+        "content": "Seats Open Thursday"
+      },
+      "response": [],
+      "response_absent": [
+        "error"
+      ]
+    }
+  ],
+  "dynamic_calls": [
+    {
+      "file": "pages/hub/commander/home-games/index.js",
+      "path": "/api/commander/home-games/:param",
+      "method": "GET",
+      "routes": [
+        "groups-list-mine",
+        "events-list-upcoming"
+      ],
+      "why": "load(path, field) builds 'groups?my_groups=true' and 'events?upcoming=true' at the call."
+    }
+  ],
+  "hub_served": [
+    {
+      "hub_path": "/api/commander/home-games/:id/posts",
+      "method": "GET",
+      "why": "The World Hub's own pages/api/commander/home-games/[id]/posts.js answers GET itself; only POST is forwarded to Commander."
+    },
+    {
+      "hub_path": "/api/commander/home-games/groups/:id/posts",
+      "method": "*",
+      "why": "vercel.json rewrites this path to the World Hub's own /api/home-games/groups/:id/posts before the Commander rewrite; Commander has no such route."
+    }
+  ],
+  "not_called_by_hub": {
+    "pages/api/home-games/approve-rsvp.js": "No World Hub call site (scanned 2026-12-17). The World Hub approves through PATCH rsvps/:id.",
+    "pages/api/home-games/discover.js": "No World Hub call site (scanned 2026-12-17). The World Hub reads its own /api/public/home-games/discover.",
+    "pages/api/home-games/host-summary.js": "Read by Commander's own HomeHost dashboard (src/components/commander/dashboard/HomeHost.jsx); no World Hub call site (scanned 2026-12-17).",
+    "pages/api/home-games/matchmaker.js": "No World Hub call site (scanned 2026-12-17).",
+    "pages/api/home-games/recurring.js": "Called by Commander's own HomeHost dashboard (src/components/commander/dashboard/HomeHost.jsx); no World Hub call site (scanned 2026-12-17).",
+    "pages/api/home-games/groups/[id]/announcements.js": "No World Hub call site (scanned 2026-12-17). The World Hub announces through POST groups/:id/broadcast.",
+    "pages/api/home-games/groups/[id]/subscribe.js": "No World Hub call site (scanned 2026-12-17). The World Hub follows a group through /api/public/home-games/:slug/follow."
+  },
+  "error_codes": {
+    "$comment": "Database trust refusals (World Hub migration 20261217152914_home_game_trust_safety.sql) answered as client errors by src/lib/home-games/trustDbError.js. Body: success false, error is the code, details is the database DETAIL (the screened problem for LISTING_TEXT_NOT_ALLOWED, the allowance kind for RATE_LIMITED) or null, message is the database HINT in Title Case or null.",
+    "body": [
+      "success",
+      "error",
+      "details",
+      "message"
+    ],
+    "codes": {
+      "HOST_TERMS_REQUIRED": {
+        "status": 403,
+        "routes": [
+          "groups-create",
+          "group-update"
+        ]
+      },
+      "LISTING_TEXT_NOT_ALLOWED": {
+        "status": 400,
+        "routes": [
+          "groups-create",
+          "group-update"
+        ]
+      },
+      "AGE_CONFIRMATION_REQUIRED": {
+        "status": 403,
+        "routes": [
+          "members-join",
+          "join-by-code"
+        ]
+      },
+      "RATE_LIMITED": {
+        "status": 429,
+        "routes": [
+          "members-join",
+          "join-by-code",
+          "broadcast"
+        ]
+      }
+    }
+  }
+}

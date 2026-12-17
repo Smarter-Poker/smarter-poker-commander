@@ -13,6 +13,7 @@
 import { createClient } from '../../../../../src/lib/supabaseServerClient';
 import { guardUser } from '../../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
+import { respondToTrustDbError } from '../../../../../src/lib/home-games/trustDbError';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
@@ -106,6 +107,10 @@ export default async function handler(req, res) {
     });
 
     if (error) {
+      // The announcement quota trigger raises RATE_LIMITED inside the RPC
+      // (trust migration 20261217152914). As a 500 the World Hub composer said
+      // "Delivery unconfirmed" and invited a retry; it is a 429 refusal.
+      if (respondToTrustDbError(res, error)) return;
       console.warn('[broadcast] RPC error:', error.message);
       return res.status(500).json({ success: false, error: 'Internal Server Error' });
     }

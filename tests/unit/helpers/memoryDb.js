@@ -102,6 +102,8 @@ function evalPostgrestAtom(row, atom) {
   if (op === 'lt') return row[c] != null && row[c] < v;
   if (op === 'lte') return row[c] != null && row[c] <= v;
   if (op === 'is' && v === 'null') return row[c] === null || row[c] === undefined;
+  // `col.in.(a,b)` inside or(): PostgREST's list filter (2026-12-17, Home Games hub contract).
+  if (op === 'in') return row[c] != null && v.replace(/^\(|\)$/g, '').split(',').map((s) => s.trim().replace(/^"|"$/g, '')).includes(String(row[c]));
   return false;
 }
 
