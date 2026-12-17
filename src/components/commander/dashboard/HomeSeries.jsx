@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { previewSeries } from '../../../lib/home-games/series';
+import { holidayName, holidayDates } from '../../../lib/home-games/holidays';
 import { businessDateKey } from '../../../lib/commander/businessDate';
 import { SatinButton, SatinPanel } from '../shared/Satin';
 import styles from './HomeHost.module.css';
@@ -19,6 +20,8 @@ export default function HomeSeries({group, submit, reload}) {
     catch (err) { error = err.message; }
   }
   const selected=dates.filter(d=>!skip.includes(d.scheduled_date));
+  const holidays=holidayDates(dates.map(d=>d.scheduled_date));
+  const holidaysToSkip=holidays.filter(day=>!skip.includes(day));
   async function schedule(event) {
     event.preventDefault();
     if (locked.current || !selected.length || !draft.title.trim()) return;
@@ -53,7 +56,9 @@ export default function HomeSeries({group, submit, reload}) {
       </div>
       {dates.length>0 && <fieldset><legend>Uncheck Holidays And Other Dates To Skip</legend>
         {dates.map(({scheduled_date:day})=><label key={day}><input type="checkbox" checked={!skip.includes(day)}
-          onChange={e=>setSkip(e.target.checked?skip.filter(d=>d!==day):[...skip,day])}/>{day}</label>)}
+          onChange={e=>setSkip(e.target.checked?skip.filter(d=>d!==day):[...skip,day])}/>{day}{holidayName(day)?' · '+holidayName(day):''}</label>)}
+        {holidaysToSkip.length>0 && holidaysToSkip.length<selected.length &&
+          <SatinButton type="button" onClick={()=>setSkip([...skip,...holidaysToSkip])}>Skip {holidaysToSkip.length===1?'The Holiday':holidaysToSkip.length+' Holidays'}</SatinButton>}
       </fieldset>}
       <p aria-live="polite">{error || (dates.length ? selected.length+(selected.length===1?' Game Selected':' Games Selected') : 'Choose Your First Date')}</p>
       <SatinButton size="lg" type="submit" variant="primary" disabled={busy || !selected.length || !draft.title.trim()}>{busy ? 'Scheduling...' : 'Schedule Games'}</SatinButton>
