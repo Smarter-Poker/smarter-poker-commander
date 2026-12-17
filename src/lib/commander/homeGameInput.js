@@ -55,6 +55,28 @@ export function homeGroupInputError(body) {
   return fieldsError(body, HOME_GROUP_RULES);
 }
 
+// An edit carries only the fields it changes, so nothing is required, but a
+// name that is sent cannot be blank. `changed` is the normalised update the
+// route is about to write and `stored` the group's current row.
+const HOME_GROUP_UPDATE_RULES = Object.freeze(Object.fromEntries(
+  Object.entries(HOME_GROUP_RULES).map(([key, rule]) => [key, { ...rule, required: false }])
+));
+export function homeGroupUpdateError(changed, stored, editorIds, origin) {
+  const input = changed && typeof changed === 'object' ? changed : {};
+  if (Object.prototype.hasOwnProperty.call(input, 'name') &&
+    (typeof input.name !== 'string' || !input.name.trim())) return 'Group Name Is Required';
+  const bounds = fieldsError(input, HOME_GROUP_UPDATE_RULES);
+  if (bounds) return bounds;
+  // A cover that is already stored may be sent back unchanged; a new one must
+  // be an image the editor or the owner uploaded, exactly as on create.
+  if (Object.prototype.hasOwnProperty.call(input, 'cover_photo_url') &&
+    (input.cover_photo_url || null) !== (stored?.cover_photo_url || null) &&
+    !editorIds.filter(Boolean).some((id) => validHomeCover(input.cover_photo_url, id, origin))) {
+    return 'Upload Your Own Cover Image';
+  }
+  return null;
+}
+
 export function homeEventInputError(body) {
   return fieldsError(body, HOME_EVENT_RULES);
 }
