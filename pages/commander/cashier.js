@@ -42,7 +42,8 @@ import { resolveCashierVenueMode } from '../../src/lib/commander/cashierVenueMod
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { extractErrorMessage as apiMessage, apiData, asArray, asObject, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
 import {
-  IDLE_LOOKUP, canOpenFlow, flowSurface, normalizeScanMode, parseCashierDeepLink,
+  IDLE_LOOKUP, canOpenFlow, dismissCashierMessage, expireCashierMessages, flowSurface,
+  nextCashierMessageExpiry, normalizeScanMode, parseCashierDeepLink, pushCashierMessage,
   settleLookup, startLookup, unpromptedScanFlow, withoutClubOnlyTarget,
 } from '../../src/lib/commander/cashierFlow';
 
@@ -185,7 +186,17 @@ export default function Cashier() {
   const showClubFeatures = venueMode.showClubFeatures;
   const receiptOptions = receiptBrand?.venueId === venueId ? receiptBrand : { venueName };
   const [businessDate, setBusinessDate] = useState('');
-  const [message, setMessage] = useState(null);
+  // Cashier messages, newest first. An error or warning stays until dismissed;
+  // a success clears itself and never removes an unread error.
+  const [messages, setMessages] = useState([]);
+  const messageSeqRef = useRef(0);
+  const setMessage = useCallback((next) => {
+    if (!next) return;
+    messageSeqRef.current += 1;
+    const id = `m${messageSeqRef.current}`;
+    setMessages((stack) => pushCashierMessage(stack, next, { id, now: Date.now() }));
+  }, []);
+  const dismissMessage = (id) => setMessages((stack) => dismissCashierMessage(stack, id));
   const [actionLoading, setActionLoading] = useState(false);
   const [voidDraft, setVoidDraft] = useState(null);
   const [voidReason, setVoidReason] = useState('');
@@ -1912,11 +1923,13 @@ export default function Cashier() {
     }
   };
 
+  // One timer for the next success due to clear. Errors and warnings have no expiry.
   useEffect(() => {
-    if (!message) return;
-    const t = setTimeout(() => setMessage(null), 5000);
+    const due = nextCashierMessageExpiry(messages);
+    if (due === null) return undefined;
+    const t = setTimeout(() => setMessages((stack) => expireCashierMessages(stack, Date.now())), Math.max(0, due - Date.now()));
     return () => clearTimeout(t);
-  }, [message]);
+  }, [messages]);
 
   // 1-Tap Hardware Toolbar: Web NFC / RFID Tap & Direct ESC/POS Thermal Print
   // NFC and thermal-printer actions load on first use (device hardware most
@@ -1966,12 +1979,9 @@ export default function Cashier() {
     else if (action === 'tournament_cash_out') setShowTournamentCashOut(true);
   };
 
-  const toastClasses =
-    message?.type === 'success'
-      ? 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/30'
-      : message?.type === 'warning'
-        ? 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/30'
-        : 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/30';
+  const toastClassesFor = (type) => (type === 'error'
+    ? 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/30'
+    : 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/30');
 
   return (
     <CommanderLayout title="Cashier" backHref="/commander/dashboard">
@@ -1983,13 +1993,34 @@ export default function Cashier() {
           @keyframes scaleIn { from { transform: scale(0.8); opacity: 0; } to { transform: scale(1); opacity: 1; } }
         `} />
 
-        {/* Message Toast (C-P0-2: guaranteed string) */}
-        {message && (
-          <div className={`fixed top-3 inset-x-4 z-[100000] mx-auto max-w-xl px-4 py-3 rounded-xl flex items-center gap-2 text-sm font-medium shadow-2xl backdrop-blur pointer-events-none ${toastClasses}`} role="status" data-testid="cashier-toast">
-            {message.type === 'success'
-              ? <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-              : <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />}
-            <span>{typeof message.text === 'string' ? message.text : 'An Error Occurred'}</span>
+        {/* Message Toasts (C-P0-2: guaranteed string). The stack never blocks the page: only Dismiss takes the pointer. */}
+        {messages.length > 0 && (
+          <div className="fixed top-3 inset-x-4 z-[100000] mx-auto max-w-xl flex flex-col gap-2 pointer-events-none" data-testid="cashier-toast">
+            {messages.map((item) => (
+              <div
+                key={item.id}
+                className={`px-4 py-3 rounded-xl flex items-center gap-2 text-sm font-medium shadow-2xl backdrop-blur ${toastClassesFor(item.type)}`}
+                role={item.type === 'success' ? 'status' : 'alert'}
+                data-testid="cashier-toast-message"
+                data-message-type={item.type}
+              >
+                {item.type === 'success'
+                  ? <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  : <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />}
+                <span className="flex-1 min-w-0">{item.text}</span>
+                {item.type !== 'success' && (
+                  <button
+                    type="button"
+                    onClick={() => dismissMessage(item.id)}
+                    aria-label="Dismiss Message"
+                    data-testid="cashier-toast-dismiss"
+                    className="pointer-events-auto shrink-0 inline-flex items-center gap-1 rounded-lg border border-current px-2.5 py-1.5 text-xs font-bold"
+                  >
+                    <X className="w-3.5 h-3.5" aria-hidden="true" /> Dismiss
+                  </button>
+                )}
+              </div>
+            ))}
           </div>
         )}
 

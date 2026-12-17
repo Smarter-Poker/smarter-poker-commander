@@ -169,3 +169,69 @@ export function parseCashierDeepLink(query) {
     needsClubFeatures: flowNeedsClubFeatures(flow),
   });
 }
+
+/* ------------------------------------------------------------------ */
+/* (e) Cashier messages                                                */
+/* ------------------------------------------------------------------ */
+
+/** How long a success message stays before it clears itself. */
+export const SUCCESS_MESSAGE_MS = 5000;
+/** The most messages shown at once. */
+export const MESSAGE_STACK_CAP = 3;
+
+/** An error or a warning stays until the cashier dismisses it. */
+export function isStickyMessage(message) {
+  return Boolean(message) && message.type !== 'success';
+}
+
+/**
+ * Add a message to the stack, newest first.
+ *  - An error or warning has no expiry: it stays until dismissed, and a later
+ *    success never removes it.
+ *  - A success replaces the previous success and expires on its own.
+ *  - The same error raised again moves to the top instead of repeating.
+ *  - Over the cap, the oldest success goes first; only when every message is
+ *    an error or warning does the oldest of those go.
+ */
+export function pushCashierMessage(stack, message, { id, now = Date.now() } = {}) {
+  const current = Array.isArray(stack) ? stack : [];
+  if (!message || typeof message !== 'object') return current;
+  const type = message.type === 'success' || message.type === 'warning' ? message.type : 'error';
+  const text = typeof message.text === 'string' && message.text.trim() ? message.text : 'An Error Occurred';
+  const entry = Object.freeze({
+    id: id ?? `${now}-${current.length}`,
+    type,
+    text,
+    expiresAt: type === 'success' ? now + SUCCESS_MESSAGE_MS : null,
+  });
+  const kept = current.filter((item) => (type === 'success' ? item.type !== 'success' : !(item.type === type && item.text === text)));
+  const next = [entry, ...kept];
+  while (next.length > MESSAGE_STACK_CAP) {
+    let drop = -1;
+    for (let i = next.length - 1; i > 0; i -= 1) {
+      if (!isStickyMessage(next[i])) { drop = i; break; }
+    }
+    next.splice(drop === -1 ? next.length - 1 : drop, 1);
+  }
+  return next;
+}
+
+export function dismissCashierMessage(stack, id) {
+  return (Array.isArray(stack) ? stack : []).filter((item) => item.id !== id);
+}
+
+/** Drop the successes whose time is up. Errors and warnings are never expired. */
+export function expireCashierMessages(stack, now = Date.now()) {
+  const current = Array.isArray(stack) ? stack : [];
+  const next = current.filter((item) => item.expiresAt == null || item.expiresAt > now);
+  return next.length === current.length ? current : next;
+}
+
+/** When the next success clears, or null when nothing is waiting to clear. */
+export function nextCashierMessageExpiry(stack) {
+  let soonest = null;
+  for (const item of Array.isArray(stack) ? stack : []) {
+    if (item.expiresAt != null && (soonest === null || item.expiresAt < soonest)) soonest = item.expiresAt;
+  }
+  return soonest;
+}
