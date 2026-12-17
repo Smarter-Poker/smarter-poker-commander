@@ -579,7 +579,8 @@ export async function signCashierReceiptUrl(fetchFn, txId, venueId) {
     });
     if (!res.ok) return null;
     const json = await res.json().catch(() => null);
-    return json?.data?.verification_url || json?.verification_url || null;
+    // The signer returns { token, url, qr_payload, verification_qr_data_url }.
+    return json?.data?.url || json?.data?.verification_url || json?.verification_url || null;
   } catch {
     return null;
   }

@@ -201,3 +201,53 @@ test('a canonical venue type change closes a club-only dialog and removes stale 
   await expect(page.getByRole('heading', { name: 'Add Time', exact: true })).toHaveCount(0);
   await expect(page.locator('[data-cashier-action]')).toHaveCount(5);
 });
+
+for (const width of [1440, 390]) {
+  test(`tournament registration is tournament only and a card read stays inside it at ${width}px`, async ({ page, context, baseURL }, info) => {
+    await cashierRoom(context, baseURL, { type: 'club' });
+    await page.setViewportSize({ width, height: 1000 });
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto('/commander/cashier', { waitUntil: 'domcontentloaded' });
+    await settle(page);
+    await unlockIfGated(page);
+    await expect(page.locator('[data-cashier-action]')).toHaveCount(7, { timeout: 30_000 });
+
+    // A lookup abandoned inside Add Time must not claim a later card read.
+    await page.getByRole('button', { name: 'Add Time', exact: true }).click();
+    await page.getByRole('button', { name: 'Scan Or Search For Player', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Find Player', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Close Find Player' }).click();
+    await expect(page.getByRole('heading', { name: 'Add Time', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Close Add Time Modal' }).click();
+
+    await page.getByRole('button', { name: 'Tournament Registration', exact: true }).click();
+    const dialog = page.locator('[data-satin-dialog="cashier-seat-and-tournament"]');
+    await expect(dialog).toBeVisible();
+    // The fixture has no open tournament: the dialog stays what the tile said it was.
+    await expect(dialog.getByRole('heading', { name: 'Tournament Registration' })).toBeVisible();
+    await expect(dialog.getByText('No Open Tournaments Available For Registration.')).toBeVisible();
+    await expect(dialog.getByText('Seat In Cash Game')).toHaveCount(0);
+    await expect(dialog.getByText('Select Cash Table')).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath(`cashier-tournament-registration-${width}.png`) });
+
+    const card = dialog.getByPlaceholder('Scan QR Code Or Card Number...');
+    await card.fill('M1010');
+    await card.press('Enter');
+    await expect(dialog.getByText('Alex Rivera')).toBeVisible();
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('heading', { name: 'Tournament Registration' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Add Time', exact: true })).toHaveCount(0);
+    await dialog.getByTestId('cashier-seat-tourn-change-player').click();
+    await expect(dialog.getByPlaceholder('Scan QR Code Or Card Number...')).toBeVisible();
+    await expect(dialog.getByText('Alex Rivera')).toBeVisible();
+    await page.screenshot({ path: info.outputPath(`cashier-tournament-registration-player-${width}.png`) });
+
+    // Finding a player by name leaves and comes back to the same dialog.
+    await dialog.getByTestId('cashier-seat-tourn-find-by-name').click();
+    await expect(page.getByRole('heading', { name: 'Find Player', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Close Find Player' }).click();
+    await expect(dialog.getByRole('heading', { name: 'Tournament Registration' })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+}
