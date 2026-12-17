@@ -16,6 +16,7 @@ import {
   toStaffGroup,
 } from '../../../../src/lib/home-games/publicGroupBoundary';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { respondToTrustDbError } from '../../../../src/lib/home-games/trustDbError';
 
 let _supabase = null;
 function getSupabase() {
@@ -241,7 +242,12 @@ async function createGroup(req, res) {
       .select(STAFF_GROUP_SELECT)
       .maybeSingle();
 
-    if (error) throw error;
+    // Host terms and listing text are refused by the database; a refusal is
+    // the host's to fix, not a server failure (trustDbError.js).
+    if (error) {
+      if (respondToTrustDbError(res, error)) return;
+      throw error;
+    }
     const responseGroup = toStaffGroup(group);
 
     // Fetch the social_pages row the autocreate trigger just created.

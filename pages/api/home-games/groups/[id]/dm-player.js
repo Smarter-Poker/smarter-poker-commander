@@ -128,7 +128,25 @@ export default async function handler(req, res) {
             return res.status(status).json({ success: false, error: code, detail: result });
         }
 
-        return res.status(200).json({ success: true, ...result });
+        // Every World Hub caller (home-games/[id], [id]/manage, [id]/roster)
+        // opens the thread with router.push(data.dm_url) and shows "Failed To
+        // Start Message" when it is missing. Neither RPC returns a URL, only
+        // conversation_id, and this route passed the RPC result through as is,
+        // so every Message button failed after the conversation was created
+        // (found by the Home Games hub contract, 2026-12-17). The Messenger
+        // opens a thread from ?conversation=<id>. Pinned by
+        // tests/unit/homeGamesHubContract.test.js and homeGamesDmUrl.test.js.
+        const conversationId = typeof result?.conversation_id === 'string' && UUID_RE.test(result.conversation_id)
+            ? result.conversation_id
+            : null;
+        if (!conversationId) {
+            return res.status(502).json({ success: false, error: 'Conversation Could Not Be Confirmed' });
+        }
+        return res.status(200).json({
+            success: true,
+            ...result,
+            dm_url: `/hub/messenger?conversation=${encodeURIComponent(conversationId)}`,
+        });
     } catch (err) {
         try { reportApiError(err, req); } catch (_e) { console.warn('[App] Handled exception:', _e?.message || _e); }
         // eslint-disable-next-line no-console

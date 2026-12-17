@@ -22,6 +22,7 @@ import {
   toStaffGroup,
 } from '../../../../src/lib/home-games/publicGroupBoundary';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { respondToTrustDbError } from '../../../../src/lib/home-games/trustDbError';
 
 let _supabase = null;
 function getSupabase() {
@@ -288,7 +289,10 @@ async function updateGroup(req, res, id) {
       .select(STAFF_GROUP_SELECT)
       .maybeSingle();
 
-    if (error) throw error;
+    if (error) {
+      if (respondToTrustDbError(res, error)) return;
+      throw error;
+    }
     if (!updated) {
       return res.status(404).json({ success: false, error: 'Group Not Found' });
     }
