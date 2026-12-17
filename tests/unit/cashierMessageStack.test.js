@@ -98,7 +98,7 @@ describe('cashier page toast (source contract)', () => {
   it('the stack does not take the pointer; only the dismiss control does, and only on errors and warnings', () => {
     expect(toast).toContain('pointer-events-none" data-testid="cashier-toast"');
     expect(toast.match(/pointer-events-auto/g)).toHaveLength(1);
-    expect(toast).toMatch(/\{item\.type !== 'success' && \(\s*<button[\s\S]*?onClick=\{\(\) => dismissMessage\(item\.id\)\}[\s\S]*?aria-label="Dismiss Message"[\s\S]*?data-testid="cashier-toast-dismiss"[\s\S]*?pointer-events-auto/);
+    expect(toast).toMatch(/\{item\.type !== 'success' && \(\s*<SatinButton[\s\S]*?onClick=\{\(\) => dismissMessage\(item\.id\)\}[\s\S]*?aria-label="Dismiss Message"[\s\S]*?data-testid="cashier-toast-dismiss"[\s\S]*?pointer-events-auto/);
     expect(toast).toContain("role={item.type === 'success' ? 'status' : 'alert'}");
   });
 });

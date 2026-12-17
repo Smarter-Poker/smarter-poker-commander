@@ -2015,15 +2015,16 @@ export default function Cashier() {
                   : <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />}
                 <span className="flex-1 min-w-0">{item.text}</span>
                 {item.type !== 'success' && (
-                  <button
-                    type="button"
+                  <SatinButton
+                    variant="ghost"
+                    size="sm"
                     onClick={() => dismissMessage(item.id)}
                     aria-label="Dismiss Message"
                     data-testid="cashier-toast-dismiss"
-                    className="pointer-events-auto shrink-0 inline-flex items-center gap-1 rounded-lg border border-current px-2.5 py-1.5 text-xs font-bold"
+                    className="pointer-events-auto shrink-0 inline-flex items-center gap-1 text-xs font-bold"
                   >
                     <X className="w-3.5 h-3.5" aria-hidden="true" /> Dismiss
-                  </button>
+                  </SatinButton>
                 )}
               </div>
             ))}
