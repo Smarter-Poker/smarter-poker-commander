@@ -5,7 +5,7 @@
 import { Users, Loader2, Receipt } from 'lucide-react';
 import { cashTxPaymentMethodLabel } from '../../../lib/commander/paymentMethods';
 import { getTxDisplayMeta, resolveTxType, formatCurrency, displayTxNotes } from './cashierUtils';
-import { splitHistoryByMatch } from '../../../lib/commander/cashierFlow';
+import { splitHistoryByMatch } from '../../../lib/commander/cashierDialogRules';
 
 export default function PlayerHistoryModal({
   player,

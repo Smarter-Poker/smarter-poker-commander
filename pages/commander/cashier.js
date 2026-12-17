@@ -41,12 +41,7 @@ import cashierStyles from '../../src/components/commander/cashier/CobaltCashier.
 import { resolveCashierVenueMode } from '../../src/lib/commander/cashierVenueMode';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { extractErrorMessage as apiMessage, apiData, asArray, asObject, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
-import {
-  IDLE_LOOKUP, canOpenFlow, dismissCashierMessage, expireCashierMessages, flowSurface,
-  nextCashierMessageExpiry, normalizeScanMode, parseCashierDeepLink, pushCashierMessage,
-  settleLookup, startLookup, unpromptedScanFlow, withoutClubOnlyTarget,
-  matchChipPreorder, mergeLedgerPages, realMemberId,
-} from '../../src/lib/commander/cashierFlow';
+import { IDLE_LOOKUP, canOpenFlow, dismissCashierMessage, expireCashierMessages, flowSurface, nextCashierMessageExpiry, normalizeScanMode, parseCashierDeepLink, pushCashierMessage, settleLookup, startLookup, unpromptedScanFlow, withoutClubOnlyTarget, matchChipPreorder, mergeLedgerPages, realMemberId } from '../../src/lib/commander/cashierFlow';
 
 const loadResilientWrite = () => import('../../src/lib/commander/resilientWrite');
 
