@@ -58,3 +58,16 @@ export function homeGroupInputError(body) {
 export function homeEventInputError(body) {
   return fieldsError(body, HOME_EVENT_RULES);
 }
+
+// Shared public image uploader places each object under its authenticated owner.
+export function validHomeCover(value, ownerId, origin) {
+  if (value == null || value === '') return true;
+  if (typeof value !== 'string' || value.length>1024 || !ownerId) return false;
+  try {
+    const url=new URL(value);
+    const prefix='/storage/v1/object/public/social-media/social-pages/'+ownerId+'/';
+    return url.protocol==='https:' && url.origin===new URL(origin).origin && !url.username && !url.password &&
+      !url.search && !url.hash && url.pathname.startsWith(prefix) &&
+      /^[a-z0-9_.-]+\.(jpe?g|webp|gif|png)$/i.test(url.pathname.slice(prefix.length));
+  } catch { return false; }
+}

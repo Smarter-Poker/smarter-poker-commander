@@ -10,10 +10,13 @@ export function discoveryState(group, page, now = Date.now()) {
 export function eventSummary(event, roster) {
   const { commander_home_rsvps: replies, commander_home_game_tables: tables = [], ...details } = event;
   const summary = { ...details, reserved: 0, confirmed: 0, waiting: 0, pending: 0, maybe: 0, declined: 0 };
+  summary.checkedIn=replies.filter(r=>r.response==='yes' && r.checked_in_at).length;
+  summary.late=0;
   const awaiting = roster ? new Set(roster) : null;
   const active = tables.filter(table=>['running','open_for_rsvp'].includes(table.status));
   if (active.length) {
     const seats = active.flatMap(table=>table.commander_home_seat_reservations);
+    summary.late=seats.filter(s=>s.status==='reserved' && !s.arrival_at && Date.parse(s.late_until)>Date.now()).length;
     summary.capacity = active.reduce((total,t)=>total+t.max_seats,0);
     summary.runningTables = active.filter(table=>table.status === 'running').length;
     summary.playing = seats.filter(seat=>seat.status === 'seated').length;

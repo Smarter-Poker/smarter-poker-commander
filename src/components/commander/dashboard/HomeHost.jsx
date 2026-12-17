@@ -114,13 +114,14 @@ function GameCard({game, board, manage, userId, reload, zone}) {
     <p>{[game.game_type?.toUpperCase(),game.stakes].filter(Boolean).join(' · ')}</p>
     <div className={styles.counts}>
       {[[game.confirmed,'Confirmed'],[game.maybe,'Maybe'],[game.declined,'Declined'],
-        [game.awaiting,'No Reply'],[game.playing ?? 0,'Playing'],[game.locked ?? 0,'Locked'],
+        [game.checkedIn,'Checked In'],[game.late,'Running Late'],[game.awaiting,'No Reply'],[game.playing ?? 0,'Playing'],[game.locked ?? 0,'Locked'],
         [game.open,'Open'],[game.waiting,'Waiting'],[game.runningTables ?? 0,'Live Tables']].map(([n,label]) =>
         <div key={label}><b>{n ?? 'N/A'}</b>{label}</div>)}
     </div>
     <p aria-live="polite">{game.reserved} RSVP Seats Including Guests{game.min_players > game.confirmed && !running ? ' · ' + (game.min_players-game.confirmed) + ' More Needed' : ''}</p>
     {game.pending > 0 && <a href={manage+'?tab=events'}>{game.pending} {game.pending === 1 ? 'Pending RSVP Request' : 'Pending RSVP Requests'}</a>}
     <div className={styles.grid}>
+      <LinkKey primary href={manage+'?tab=night&lineupEvent='+encodeURIComponent(game.id)}>Game Night Mode</LinkKey>
       {board && <LinkKey primary href={board+'?lineupEvent='+encodeURIComponent(game.id)+'#lineup'}>View Lineup</LinkKey>}
       <SatinButton size="lg" disabled={busy} onClick={change}>{running ? 'End Game' : 'Start Game'}</SatinButton>
     </div>
@@ -192,6 +193,7 @@ function Workspace({group, userId, role, reload}) {
         {group.owner && <LinkKey href={hub+'/room-live?group='+id}><Video/>Stream The Room</LinkKey>}
       </div>
       {sharing && board && <Invite url={group.events.length ? board+'?lineupEvent='+encodeURIComponent(group.events[0].id)+'#lineup' : board} name={group.name}/>}
+      <LinkKey href={manage+'?tab=night'}>Recaps, Seasons And Analytics</LinkKey>
       {board && <LinkKey href={board}>View My Page</LinkKey>}
       {(tab==='My Games'||view!=='Simple') && <LinkKey href={manage+'?tab=events'}>Manage Schedule And RSVPs</LinkKey>}
       {tab==='Dashboard' && view==='Advanced' && <HomeKit/>}
