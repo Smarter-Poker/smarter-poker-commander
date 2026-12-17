@@ -1,0 +1,526 @@
+# Cashier repair, 2026-12-17: why each defect could happen, and what guards the class
+
+Owner report (2026-12-17): the Tournament Registration tile opened a cash-game
+dialog, and scanning threw the cashier out to Add Time. Owner order after the
+repair: "go back through each one, figure out why it broke and how, then harden
+each and every one so they can't break or regress again".
+
+This record covers every defect fixed by the repair, one entry each. Sources:
+the changelogs listed at the end, the tests they name, and the code before and
+after (`git show 58b165a^:<file>` is the page and dialog before the repair).
+
+How to read an entry:
+
+- **Saw**: what the person at the cage saw.
+- **How**: the mechanism, with the old code path.
+- **Why**: the class of mistake that let it happen. The classes are grouped in
+  section 2; they are what the new law tests guard.
+- **Since**: when it was introduced.
+- **Fix** and **Guard**: the repair and the test that pins it.
+
+**About "Since".** This clone is shallow. Its oldest commit is `3080aff`
+(2026-12-15). `git log -S` was run for three of the defective code paths
+(`pendingModalRef.current = 'addtime'`, `verification_url`, `addon_cost`); each
+is already present in `3080aff`. No cashier file was changed between `3080aff`
+and the first repair commit `58b165a`. So for every cashier entry below,
+"Since: before 2026-12-15, unknown" means: present in the oldest commit
+available, true origin not recoverable from this history. Entries with
+different evidence say so.
+
+Guards named `cashierHardening.law` and `cashierHardeningContracts.law` are the
+class guards added with this record (`tests/unit/cashierHardening.law.test.js`,
+`tests/unit/cashierHardeningContracts.law.test.js`). All other test names are
+the per-defect tests that shipped with the fixes.
+
+---
+
+## 1. The defects
+
+### A. Reported by the owner
+
+**1. Tournament Registration opened "Seat In Cash Game".**
+- Saw: pressed Tournament Registration, got the cash seating dialog.
+- How: `CashierSeatAndTournamentModal` loaded the tournament list and, when it
+  was empty, called `onChangeMode('seat_cash')` on its own (old line 141 to
+  143). It also rendered a two-tab `role="tablist"` offering the other mode.
+- Why: one dialog doing two jobs and choosing between them by itself (class
+  C4). The emptiness that triggered it was itself wrong (defects 2 and 3), so
+  two unrelated faults combined into one visible one.
+- Since: before 2026-12-15, unknown.
+- Fix: the dialog is single purpose. It opens in the mode the page names and
+  stays there. With no open tournament it says so and links to Tournament
+  Controls. The only mode call left is for a satellite voucher, which is a
+  tournament entry.
+- Guard: `cashierTournamentRegistrationScan` "stays on Tournament Registration
+  when no tournament is open and never offers cash seating"; class guard
+  `cashierHardening.law` 4.
+
+**2. The tournament list was empty when tournaments were open.**
+- Saw: "no tournaments" on a day with an open event.
+- How: the dialog asked `GET /api/commander/tournaments?venue_id=` with no
+  filter. `listTournaments` read `ORDER BY scheduled_start ASC LIMIT 50`: the
+  venue's 50 OLDEST events. Past 50 events of history, today's event was never
+  in the answer. Kiosk, lobby, dashboard pulse bar, print station, stream
+  overlay picker, the clock displays and the flight merge dialog read the same
+  window.
+- Why: a list endpoint whose default silently truncates, with nothing in the
+  response to say rows were left out (class C6).
+- Since: before 2026-12-15, unknown.
+- Fix: the dialog asks `status=scheduled,registration,running&limit=500`. The
+  server default is now anchored on now (running and upcoming first), and every
+  non-manager JSON answer carries `truncated` and `list_window`. If the
+  windowed read is refused the plain list is served and labelled
+  `plain_fallback`.
+- Guard: `tournamentListDefaultWindow` (19 cases);
+  `cashierTournamentRegistrationScan` "asks only for open tournaments";
+  class guard `cashierHardeningContracts.law` 6.
+
+**3. A failed tournament load read as "no tournaments".**
+- Saw: the same empty dialog, when the request had in fact been refused.
+- How: the loader set the list from whatever came back; a refusal produced an
+  empty array, which rendered the empty state (and fed the flip in defect 1).
+- Why: a failed request rendered as an empty state (class C5).
+- Since: before 2026-12-15, unknown.
+- Fix: a refused or failed load is an error with a retry.
+- Guard: `cashierTournamentRegistrationScan` "a refused tournament load is an
+  error with a retry"; class guard `cashierHardening.law` 5.
+
+**4. A scan threw the cashier out to Add Time.**
+- Saw: scanned a card and landed in Add Time.
+- How: the page kept `pendingModalRef`, a "return to this flow" target. It was
+  written at four call sites (`pendingModalRef.current = 'addtime'` and the
+  same for buy-in, membership and the cage operation, old lines 2125 to 2196)
+  and cleared in one place, after a successful selection (old line 923). Open
+  Add Time, press Find Player, close the search: the target stayed `addtime`.
+  The next card read anywhere resumed Add Time.
+- Why: state set in many places and cleared in one (class C3). Every exit that
+  was not the success path leaked the state.
+- Since: before 2026-12-15, unknown.
+- Fix: `src/lib/commander/cashierFlow.js` owns the lookup state machine
+  (`startLookup`, `settleLookup`). Every outcome except "card not found"
+  returns the idle state. The page writes the ref only with values the module
+  returns.
+- Guard: `cashierFlow` "the abandoned lookup: start from Add Time, cancel, then
+  an unrelated selection does NOT resume Add Time" and "no outcome other than
+  card_not_found can leave a target behind"; class guard
+  `cashierHardening.law` 3.
+
+**5. Scanning closed the dialog.**
+- Saw: "Open Camera QR Scanner" inside Tournament Registration closed it.
+- How: the dialog called `onRequestScan`, the page closed the dialog and
+  started the page camera, then routed the result through the leaking target
+  of defect 4. A USB or Bluetooth read was ignored once a player was selected.
+- Why: C4 again (the dialog handed part of its job to the page), meeting C3.
+- Since: before 2026-12-15, unknown.
+- Fix: the camera renders inside the dialog; a hardware read is handled by the
+  dialog, also with a player already selected.
+- Guard: `cashierTournamentRegistrationScan` "the dialog owns its scanner" and
+  "a hardware scanner replaces an already selected player in place".
+
+### B. Found by the audit, first change
+
+**6. Refusals were invisible while a dialog was open.**
+- Saw: nothing. Day closed, manager approval required, banned card: no message.
+- How: the message was an in-flow strip in the page, beneath the full-screen
+  dialogs that raised it.
+- Why: messages rendered beneath the surface that raised them (class C8).
+- Fix: the stack is `fixed`, above the Satin scrim.
+- Guard: `cashierMessageStack`; class guard `cashierHardening.law` 8.
+
+**7. Errors vanished or were overwritten.**
+- Saw: a refusal gone before it was read, or replaced by "Selected: ...".
+- How: one message slot; every message cleared itself after five seconds and
+  the next replaced it.
+- Why: one slot and one timer for two kinds of message. A variant of C3 (one
+  writer per event, one blanket clear).
+- Fix: errors and warnings stay until dismissed; a success expires and never
+  removes an error; at most three.
+- Guard: `cashierMessageStack` "a later success does not wipe an unread error".
+
+**8. Tournament Cash Out never matched a walk-in member.**
+- Saw: a member's payout not offered when their card was scanned.
+- How: the register route stores the card id in `metadata.member_id`. The
+  reader looked for `entry.member_id`, a column that does not exist. Same on
+  the TD payouts page.
+- Why: client and server disagreeing on a field name with no shared contract
+  (class C7).
+- Fix: both readers read `entry.metadata.member_id`.
+- Guard: `cashierTournamentRegistrationScan` "matches a tournament payout to a
+  walk-in member"; class guard `cashierHardeningContracts.law` 7.
+
+**9. The signed verification link was never on receipts.**
+- Saw: buy-in and cash-out receipts with no verification QR.
+- How: the client read `data.verification_url`; the signer returns `data.url`.
+- Why: C7.
+- Fix: `signCashierReceiptUrl` reads `data.url`.
+- Guard: `cashierTournamentRegistrationScan` "reads the signed receipt link
+  from the field the signer returns"; class guard
+  `cashierHardeningContracts.law` 7 (runs the real signer and the real reader).
+
+**10. Rebuy and add-on showed no amount on the customer display.**
+- How: the dialog read `tournament.addon_cost` / `rebuy_cost`. The columns are
+  `addon_amount` / `rebuy_amount`.
+- Why: C7.
+- Guard: class guard `cashierHardeningContracts.law` 7 (every money column the
+  dialogs read must exist in `scripts/ci/commander-schema-manifest.json`).
+  Before this record: none.
+
+**11. A tournament table was offered for cash seating.**
+- How: the client filtered on `mode` and `table_purpose` only. The server also
+  treats a table with a `tournament_id` as a tournament table.
+- Why: client and server holding two copies of one rule (C7, rule rather than
+  field).
+- Guard: `cashierTournamentRegistrationScan` "does not offer a table that is
+  linked to a tournament for cash seating". No class guard (see section 4).
+
+**12. Cash Out "Change Player" threw away the amount, table and notes.**
+- How: the page unmounted the dialog for the lookup; its local state went with
+  it.
+- Why: form state owned by a component that is destroyed mid-task. Related to
+  C4: the surface gave its work away and lost its state.
+- Fix: the dialog stays mounted during the lookup.
+- Guard: none specific. The e2e cases in `tests/e2e/cobalt-cashier.spec.ts`
+  cover the dialog; they were not run in this environment.
+
+**13. Add Time reopened with the previous package selected.**
+- How: selection state was not reset when the flow closed.
+- Why: C3 (set on use, never cleared on close).
+- Guard: none yet.
+
+**14. The global search "Cashier" link did nothing; a failed deep link was silent.**
+- How: `?member_id=` with no `action` was ignored by the page's query handling.
+- Why: deep-link parsing open-coded in the page, covering only the cases
+  someone had needed. A failed load showed nothing (C5).
+- Fix: `parseCashierDeepLink` in the flow module; a failure says so.
+- Guard: `cashierFlow` "a link that names only the member selects the player
+  and opens nothing".
+
+**15. The Cage Tools & Title 31 drawer refetched and flashed on every render.**
+- How: an unstable callback sat in the loader effect's dependencies.
+- Why: effect dependency identity. Not one of the classes below.
+- Guard: none yet.
+
+**16. The blind count showed a variance on a correct count.**
+- How: the expected amount left out the opening bank that the Daily Cage Drawer
+  figure includes.
+- Why: two formulas for one number.
+- Guard: none yet.
+
+**17. NFC Tap routed its read with stale state.**
+- How: the handler closed over the state captured when the button was pressed.
+- Why: stale closure. Close to C9 (asynchronous work acting on a snapshot).
+- Guard: none yet.
+
+**18. Player History and the Chip Pre-Order queue showed "nothing found" on a failed load.**
+- Why: C5.
+- Guard: class guard `cashierHardening.law` 5. Before this record: none for
+  these two lists.
+
+**19. The Transaction Log said "200 Transactions Today" on a day with more.**
+- How: the count shown was the number of rows loaded (capped at 200).
+- Why: C6 (a cap reported as the total).
+- Fix: "Showing N Of Total", then Load More (defect 31).
+- Guard: `cashierClientContracts` "shows Showing N Of Total with Load More".
+
+**20. Letter shortcuts opened a dialog beneath the camera or a confirmation.**
+- How: B, O, T and / were handled whatever was already open.
+- Why: a global handler that did not ask what owns the screen (C4 family: two
+  surfaces both believing they are in front).
+- Guard: none specific.
+
+### C. Second change: flow module and registration hardening
+
+**21. Find By Name closed the dialog and lost the payment method and Rapid Reg.**
+- Why: C4, same shape as defect 5.
+- Fix: a search box inside the dialog; `onRequestSearch` removed.
+- Guard: `cashierDialogRegistration` "searches the member endpoint after a
+  pause ... and selects without closing".
+
+**22. "Walk-Up Mode Available" could not register anyone.**
+- How: the dialog required a member. A waitlist-only result (`wl-...`) was sent
+  as a member id the register route rejects.
+- Why: a state the UI advertised with no path behind it; an id of one kind sent
+  where another is expected (identity family, C1).
+- Fix: Register Walk-Up by name and optional phone; no member id is sent.
+- Guard: `cashierDialogRegistration` "cannot register until a walk-up name is
+  entered, then registers by name only" and "a waitlist-only search result
+  registers by name and phone, not as a member id".
+
+**23. A retry or a double press could make two entries and two buy-ins.**
+- How: the register route had duplicate CHECKS (look for an entry, then
+  insert), not operation identity. Two requests at the same moment both passed
+  the check. A name-only walk-up had no check at all. A sequential repeat
+  answered `400 ALREADY_REGISTERED`, which read as a failure for a
+  registration that had gone through. The dialog sent no key.
+- Why: a look-then-insert check with no constraint, and no operation identity
+  (class C10).
+- Fix: `idempotency_key` becomes the entry's primary key; the buy-in row is
+  claimed on the existing unique index; a repeat answers `200 replayed: true`.
+  The dialog makes one key per attempt and reuses it on retry.
+- Guard: `tournamentRegisterIdempotency` (12 cases, including two simultaneous
+  requests); `cashierDialogRegistration` "a retry after a network error reuses
+  the key" and "a second press before the first answer sends one request".
+- Still open: two cashiers registering one player at the same moment use two
+  keys, and a request with no key has no identity. Closing that needs two
+  unique indexes (written out in
+  `2026-12-17-tournament-register-idempotency.md`), which is a schema change.
+
+**24. A refused registration repeated the same refusal forever.**
+- How: the dialog kept the retry key after every refusal, including ones the
+  server will never accept again (`IDEMPOTENCY_KEY_REUSED`,
+  `REGISTRATION_CANCELLED`, `INVALID_IDEMPOTENCY_KEY`).
+- Why: C3 (the key was set per attempt and cleared only on success).
+  Introduced by the fix for defect 23 and caught in the next change the same
+  day (`ca75981`).
+- Guard: `cashierClientContracts` four refusal cases; class guard
+  `cashierHardeningContracts.law` 7 (every code the dialog handles is one the
+  route sends).
+
+**25. One request per open tournament, with a fallback match by name.**
+- How: the dialog called `floor-view` once per tournament and searched the
+  field in the browser; when no id matched it matched `player_name`.
+- Why: a display name used as an identity (C1), and an N-request loop.
+- Fix: `GET /tournaments/player-entries`, by `player_id` or
+  `metadata.member_id` only.
+- Guard: `tournamentPlayerEntries.route` "never matches by name";
+  `cashierDialogRegistration` "a same-named stranger is not this player".
+
+**26. An unprompted scan on a day with no tournament opened an empty dialog.**
+- Why: a default applied without asking whether it had anything to show.
+- Fix: the dialog closes and the page says "No Open Tournaments - Player
+  Pulled Up". The tile, a deep link, a voucher and a failed load are unchanged.
+- Guard: `cashierDialogRegistration` "hands the player back to the page once"
+  and "a failed load never triggers it".
+
+**27. A person's name in the address.**
+- Saw: nothing; `&member=<full name>` sat in browser history and server logs.
+- Why: a name carried where an id was already present (C2).
+- Fix: every sender in `pages/` and `src/` sends `member_id` only; the page no
+  longer reads a name.
+- Guard: `member-id-security-frontend`; class guard `cashierHardening.law` 2.
+- Still open: see the reviewed list in section 3.
+
+### D. Member identity (server, then client)
+
+**28. Two members with one name saw each other's Title 31 total, pickup orders and receipts.**
+- How: the Title 31 alert, the pre-order pickup banner and Player History each
+  found the selected player by display name. `GET /cashier/title31` returned
+  `player_id: null` on every row, so the client's "match by id" branch could
+  never match and the name branch always decided. Pre-orders stored a name
+  only. Player History asked `?player_name=` although the handler already had
+  a `member_id` branch nothing used.
+- Why: C1. Also C11: the scanner specs' fixtures returned rows WITH a
+  `player_id` (and ids like `mem-cash-1` that are not uuids), a shape
+  production never had, so the id branch passed in tests while it was dead in
+  production. Corrected in `534bd65`.
+- Fix: each route answers for one member by id; same-name rows are opt-in,
+  marked `matched_by: 'name'`, shown apart, never merged; rows tied to another
+  member are never returned.
+- Guard: `cashierMemberIdentity`; `cashierClientContracts`; class guard
+  `cashierHardening.law` 1.
+
+**29. A walk-up buy-in or cash-out was tied to nobody.**
+- How: `commander_cash_transactions` has no member column. The cashier POST
+  wrote a name. A `[MEMBER:<uuid>]` tag typed into notes would have been taken
+  as a link.
+- Why: C1 at the write: identity not recorded at the moment it was known.
+- Fix: the POST accepts `member_id`, verifies it against the room, writes the
+  ledger's own tag, and removes a typed tag (the tag is an identity claim).
+- Guard: `cashierMemberIdentity`; class guard `cashierHardening.law` 10.
+
+**30. Tournament buy-ins were missing from the member's Title 31 total and history.**
+- How: `recordBuyInCharge` wrote the row with a name and no tag.
+- Why: C1 at the write, in a second writer the first fix did not reach.
+- Fix: `buyInChargeNotes` writes the tag for the member the route verified
+  (never `body.member_id`); the tag leads the note because two readers anchor
+  on its end.
+- Guard: `tournamentBuyInMemberLink`; class guard `cashierHardening.law` 10.
+
+**31. The by-member Title 31 total could be lower than the truth.**
+- How: after defect 28 the alert used linked rows only. Rows written before the
+  tag existed carry no link.
+- Why: a fix for over-matching that introduced under-matching, in the
+  direction that is dangerous for a cash-reporting alert. Caught the same day.
+- Fix: the alert tier is `combined` (linked rows plus same-name rows linked to
+  NO member), and says so when unlinked rows are in the figure.
+- Guard: `cashierClientContracts` Title 31 cases; `cashierMemberIdentity`.
+
+**32. The ledger returned its first page and no way to read the rest.**
+- Why: C6.
+- Fix: `offset` paging with `page.has_more` / `next_offset`; the client merges
+  pages by id.
+- Guard: `cashierMemberIdentity` "offset walks every row exactly once"; class
+  guard `cashierHardeningContracts.law` 6.
+
+**33. A typed opening bank silently replaced the recorded one, on that device only.**
+- Why: a device-local draft presented as the recorded value, unlabelled.
+- Fix: the bar labels a draft, shows the recorded bank beside it and offers it
+  back. No route saves a cashier's opening bank, so none was invented.
+- Guard: `cashierMemberIdentity` (opening bank draft label).
+
+**34. The League Escrow link `?league_id=` was ignored by the leagues page.**
+- Why: C7 between two pages (sender and receiver of a link).
+- Guard: `cashierMemberIdentity` (league deep link).
+
+**35. A schedule left "open" days after its start was listed like a live event.**
+- Saw: a stale tournament as the 1-tap target.
+- Why: status trusted without the date; a list with no notion of stale.
+- Fix: the list sends `is_stale_schedule`; the dialog collapses those rows at
+  the bottom and never makes one the 1-tap target.
+- Guard: `tournamentListDefaultWindow`; `cashierClientContracts` stale cases.
+
+**36. The entry lookup accepted 100 tournament ids; the dialog lists up to 500.**
+- Why: C7 on a limit: two numbers for one bound, with nothing tying them.
+- Fix: cap 500, read in chunks of 100 on both sides; a failed batch fails the
+  whole lookup.
+- Guard: `tournamentPlayerEntries.route` "250 tournaments";
+  `cashierClientContracts` "batches of 100".
+
+### E. Found while the repair was in CI
+
+**37. A tablet long press on a seat was sometimes cancelled unopened.**
+- Saw: the required `build` check failed once on the tablet PIN handoff test
+  and passed on rerun. On a tablet: a hold on a player, just after the table
+  loaded, that opened nothing.
+- How: `useTabletPlayerPress` cancelled the hold from the cleanup of a PASSIVE
+  effect keyed on the table scope. React runs passive cleanup after the
+  commit, as a separate task. The tablet page's scope includes `data.access`,
+  so the commit that first shows the seats also changes the scope. A press
+  landing between that commit and the deferred cleanup had its 500 ms timer
+  cleared.
+- Why: a passive-effect cleanup racing user input (class C9).
+- Since: the hook was last changed by `b7a19ac` (2026-12-15), which is the
+  oldest change to it in this history. Whether that commit introduced the
+  passive teardown or inherited it is unknown.
+- Fix: the teardown is a layout effect, inside the commit.
+- Guard: `tablet-countdown-and-press` "keeps a hold that begins on the new
+  table before the old table teardown has flushed"; class guard
+  `cashierHardening.law` 9 (source pin).
+
+### Earlier, related (not part of the 2026-12-17 repair)
+
+`cashier-complete-ledger-reads.md` (totals read 5,000 rows where the gateway
+returns 1,000) is class C6. `cashier-atomic-membership-settlement.md` (card
+written before the sale) is class C10. Both predate this repair and carry
+their own tests.
+
+---
+
+## 2. The classes
+
+| Class | The mistake | Defects |
+| --- | --- | --- |
+| C1 | A display name used as an identity (to select data, or by not recording the id at the write) | 22, 25, 28, 29, 30 (31 is its over-correction) |
+| C2 | A person's name carried in an address | 27 |
+| C3 | State set in many places and cleared in one | 4, 7, 13, 24 |
+| C4 | A surface doing two jobs, or handing its job to another surface mid-task | 1, 5, 12, 20, 21 |
+| C5 | A failed request rendered as an empty state | 3, 14, 18 |
+| C6 | A list that truncates without saying so | 2, 19, 32 |
+| C7 | Client and server (or two pages) using different names or limits for one thing, with no shared contract | 8, 9, 10, 11, 34, 36 |
+| C8 | A message rendered beneath the surface that raised it | 6 |
+| C9 | Asynchronous teardown or a stale snapshot racing user input | 37, 17 |
+| C10 | A look-then-insert check with no constraint; no operation identity | 23 |
+| C11 | A test fixture with a shape production never has | 28 (the dead id branch) |
+| none | One-off logic errors | 15, 16, 26, 33, 35 |
+
+---
+
+## 3. What the class guards still allow (reviewed lists, each only shrinks)
+
+Every list lives in the law test beside its detector, with file, fragment and
+reason, and a ceiling that must be lowered when an entry is removed. Entries
+marked KNOWN DEFECT are real instances of the class that this change was not
+allowed to fix (no product source was edited here).
+
+**C1, cashier screen** (`NAME_MATCH_CLIENT`)
+- `cashierFlow.js` `sameName(order.player_name, playerName)`: waitlist-only
+  and name-only pre-orders; always unconfirmed. By design.
+- `CashierSeatAndTournamentModal.jsx` walk-up retry-key scope. By design.
+- KNOWN DEFECT `CageComplianceDrawer.jsx`: a scanned member is matched to a
+  safe-deposit box by name when the box has no `member_id`.
+- KNOWN DEFECT `CageVaultMarkersDrawer.jsx` (three lines): outstanding markers
+  are totalled by typed name, and the member id sent with a new marker is
+  decided by comparing names.
+
+**C1, routes** (`NAME_MATCH_API`)
+- `pages/api/cashier.js`, `chip-preorder.js`, `title31.js`: the opt-in
+  `include_name_matches=1` reads. By design, marked and kept apart.
+- `pages/api/cashier.js` `.eq('player_name', ...)`: history for a
+  waitlist-only player. By design.
+- `pages/api/cashier.js` and `register.js`: idempotent replay comparison and
+  fingerprint. By design.
+- `register.js` duplicate-seat warning for a name-only walk-up. By design.
+- `fills.js`: legacy fill rows carry only the requester's name. By design.
+- KNOWN DEFECT `pages/api/cashier/vault-markers.js` (about twelve lines):
+  marker limits, member resolution and marker linking by name.
+- Not scanned: the venue-wide Title 31 list groups rows by name in
+  `src/lib/commander/complianceGuard.js`, outside the cashier surface.
+
+**C2** (`NAME_IN_ADDRESS`)
+- `pages/commander/cashier.js` history for a waitlist-only player. By design.
+- KNOWN DEFECT, outside the cashier: `pages/commander/members.js` and
+  `members/ScanMemberModal.jsx` (Waitlist Desk link `?member=`),
+  `members/AddMemberModal.jsx` (`&name=`), `kiosk/KioskAccountPanel.jsx` and
+  `leagues/MemberLeagueBadges.jsx` (`qs.set('name', ...)`).
+- Not scanned: `vendor/commander-shared` (`MemberDetailPanel.jsx`, vendored
+  `ScanMemberModal.jsx`); they go upstream first (CLAUDE.md 3.5).
+
+**C5** (`UNCHECKED_REQUESTS`)
+- KNOWN DEFECT `pages/commander/cashier.js` Find Player search: a failed
+  search renders "No Players Found".
+- KNOWN DEFECT `PrintMemberCardModal.jsx` member search: the same.
+- KNOWN DEFECT `pages/commander/cashier.js` membership quote: a failed quote
+  is stored as no quote with no error text. Effect on the sale not verified.
+- `PrintMemberCardModal.jsx` two preference saves and the print record:
+  fire-and-forget, nothing rendered from the answer.
+
+**C6** (`UNLABELLED_LIST_RESPONSES`)
+- KNOWN DEFECT `pages/api/tournaments/index.js` cross-venue list (no
+  `venue_id`, the player hub): `.limit(limit)` and no `truncated`.
+
+**C1 at the write** (`UNTAGGED_LEDGER_INSERTS`)
+- KNOWN DEFECT `pages/api/tournaments/[id]/entries/[entryId]/pay.js`: the
+  payout row; `entry.metadata.member_id` is in scope and not written.
+- `pages/api/leagues/[id]/season.js` dues: only a league `player_key` is in
+  scope.
+- Written inside SQL functions, not scannable from JS, a migration would be
+  needed: `commander_txn_tournament_rebuy`, `commander_txn_tournament_addon`,
+  `commander_convert_tournament_preregistration`,
+  `fn_commander_record_tournament_payouts`, `fn_commander_promo_payout_atomic`.
+  Until they carry a link, the `combined` Title 31 total (defect 31) is what
+  keeps their cash in the member's alert, by name.
+
+---
+
+## 4. Class, guard, and what the guard cannot catch
+
+No guard makes a regression impossible. Each detector was run against a
+hand-written copy of the mistake inside its own test, and against a temporary
+mutation of the real source (13 mutations, all caught, all reverted).
+
+| Class | Guard (file: test) | What it cannot catch |
+| --- | --- | --- |
+| C1 select by name | `cashierHardening.law`: "1. a name is not an identity" (screen and routes) | Line based. A comparison split across lines, a name held in a variable not called `*name*`, a helper with an unlisted name, or a match done in SQL. Files outside the cashier surface. It cannot tell a harmful match from a labelled one; that is what the reasons are for. |
+| C2 name in address | `cashierHardening.law`: "2. no name in an address" | A query key not in its list (`q`, `search` are allowed because a search box must send typed text), a URL assembled from parts, `vendor/`. |
+| C3 one writer | `cashierHardening.law`: "3. the lookup return target is written only through cashierFlow" | Only the lookup target. Other set-many-clear-one state (defects 7, 13, 24) is held by per-defect tests only. A return target kept under a name the detector does not know. |
+| C4 one job | `cashierHardening.law`: "4. the registration dialog never chooses its own job" | Only this dialog and `onChangeMode`. A new dialog with two jobs, or a mode switched through a different prop. |
+| C5 failed is not empty | `cashierHardening.law`: "5. a failed load is not an empty list" | It proves a success check exists in the same block as the request, not that the failure branch shows an error, nor that the check guards the right response when a block makes several requests. |
+| C6 truncation | `cashierHardeningContracts.law`: "6. truncation is never silent" (list, ledger) | The two handlers named. A new list endpoint. Whether a client shows the flag (only the dialog and the Transaction Log are pinned). The filters ran against a stand-in, not a database. |
+| C7 one name both sides | `cashierHardeningContracts.law`: "7. contract fields are the same word on both sides" | Only the pairs that were wrong before, plus tournament money columns. A new field pair has no guard until someone adds it. Two copies of a RULE (defect 11) are not covered. |
+| C8 message above | `cashierHardening.law`: "8. cashier messages sit above every cashier dialog" | Stacking contexts: a `transform` or `isolation` on an ancestor can put a higher z-index underneath. A dialog on another surface with a z-index above the toast. Only a browser test proves visibility. |
+| C9 teardown race | `cashierHardening.law`: "9. the tablet hold is torn down inside the commit" | This hook only. The same race in another hook. The behavioural test in `tablet-countdown-and-press` is the real proof; this is a source pin against reverting it. |
+| C1 at the write | `cashierHardening.law`: "10. a money row is tied to the member when the member is known" | Inserts through a variable table name, an RPC, or SQL (listed in section 3). It checks that a link is written, not that the id was verified; `tournamentBuyInMemberLink` holds that for the register route. |
+| C10 look-then-insert | none new. `tournamentRegisterIdempotency` | The open case in defect 23 needs a database constraint. A test cannot stand in for it. |
+| C11 fixture shape | none | Not automatable here. The fixtures were corrected (`534bd65`); nothing stops a new fixture from inventing a shape. |
+
+---
+
+## Sources
+
+`docs/changelog/`: `cashier-tournament-registration-and-scan-repair.md`,
+`cashier-flow-module-and-registration-hardening.md`,
+`2026-12-17-cashier-member-identity.md`,
+`2026-12-17-cashier-client-identity-contracts.md`,
+`2026-12-17-cashier-identity-gaps.md`,
+`2026-12-17-tournament-register-idempotency.md`,
+`tournament-list-default-window.md`, `tablet-hold-scope-teardown-race.md`.
