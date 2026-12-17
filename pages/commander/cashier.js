@@ -45,6 +45,7 @@ import {
   IDLE_LOOKUP, canOpenFlow, dismissCashierMessage, expireCashierMessages, flowSurface,
   nextCashierMessageExpiry, normalizeScanMode, parseCashierDeepLink, pushCashierMessage,
   settleLookup, startLookup, unpromptedScanFlow, withoutClubOnlyTarget,
+  matchChipPreorder, mergeLedgerPages, realMemberId,
 } from '../../src/lib/commander/cashierFlow';
 
 const loadResilientWrite = () => import('../../src/lib/commander/resilientWrite');
@@ -171,6 +172,9 @@ export default function Cashier() {
 
   const [transactions, setTransactions] = useState([]);
   const [transactionTotal, setTransactionTotal] = useState(0);
+  const [loadingMoreTransactions, setLoadingMoreTransactions] = useState(false);
+  // True once Load More has added older rows; a refresh then merges instead of replacing.
+  const olderPagesLoadedRef = useRef({ date: '', loaded: false });
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -509,7 +513,15 @@ export default function Cashier() {
       const today = txJson.business_date;
       setBusinessDate(today || '');
       setLoadError(null);
-      setTransactions(asArray(txJson?.data));
+      const firstPage = asArray(txJson?.data);
+      const older = olderPagesLoadedRef.current;
+      if (older.loaded && older.date === (today || '')) {
+        // Older pages are on screen: keep them, one row per id, newest first.
+        setTransactions(prev => mergeLedgerPages(prev, firstPage));
+      } else {
+        olderPagesLoadedRef.current = { date: today || '', loaded: false };
+        setTransactions(firstPage);
+      }
       setTransactionTotal(Number(txJson?.total_count) || 0);
       setSummary(asObject(txJson?.summary));
 
@@ -566,6 +578,38 @@ export default function Cashier() {
       setRefreshing(false);
     }
   }, [venueId]);
+
+  // Transaction Log paging: the next page of the same business day, after the
+  // rows already on screen (GET /cashier `offset`). Rows are merged by id.
+  const loadMoreTransactions = async () => {
+    if (!venueId || !businessDate || loadingMoreTransactions) return;
+    setLoadingMoreTransactions(true);
+    try {
+      const qs = new URLSearchParams({
+        venue_id: String(venueId), date: businessDate, limit: '200', offset: String(transactions.length),
+      });
+      const res = await commanderFetch(`/api/commander/cashier?${qs.toString()}`, {});
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setMessage({ type: 'error', text: apiError(res, json, 'Cashier') });
+        return;
+      }
+      if (json.business_date && json.business_date !== businessDate) {
+        // The business day rolled over while this screen was open.
+        olderPagesLoadedRef.current = { date: '', loaded: false };
+        fetchData();
+        return;
+      }
+      olderPagesLoadedRef.current = { date: businessDate, loaded: true };
+      setTransactions(prev => mergeLedgerPages(prev, asArray(json?.data)));
+      const total = Number(json?.page?.total ?? json?.total_count);
+      if (Number.isFinite(total)) setTransactionTotal(total);
+    } catch {
+      setMessage({ type: 'error', text: 'Could Not Load More Transactions' });
+    } finally {
+      setLoadingMoreTransactions(false);
+    }
+  };
 
   // Pricing and capability settings come from the active venue, never its subscription plan.
   const loadPricing = useCallback(async () => {
@@ -1012,36 +1056,49 @@ export default function Cashier() {
   });
   const [matchedPreorder, setMatchedPreorder] = useState(null);
   const [dispensingPreorder, setDispensingPreorder] = useState(false);
+  const [preorderIdentityConfirmed, setPreorderIdentityConfirmed] = useState(false);
 
   const handleChangeScanMode = (nextMode) => {
     setDefaultScanMode(nextMode);
     try { window.localStorage.setItem('commander_cashier_scan_mode_v1', nextMode); } catch { /* ignore */ }
   };
 
+  // The pickup banner. An order recorded for this member card (by id) is the
+  // member's. An order recorded with no member at all that carries the same
+  // name is only a possibility: it is labelled and cannot be dispensed until
+  // the cashier confirms who is at the window. No name is sent in a request.
+  const preorderMemberId = realMemberId(selectedPlayer);
+  const preorderPlayerName = selectedPlayer?.player_name || '';
   useEffect(() => {
-    if (!venueId || !selectedPlayer?.player_name) {
-      setMatchedPreorder(null);
-      return undefined;
-    }
+    setMatchedPreorder(null);
+    setPreorderIdentityConfirmed(false);
+    if (!venueId || (!preorderMemberId && !preorderPlayerName)) return undefined;
     let active = true;
-    const norm = String(selectedPlayer.player_name || '').trim().toLowerCase();
-    commanderFetch(`/api/commander/cashier/chip-preorder?venue_id=${encodeURIComponent(venueId)}`)
-      .then((res) => readJson(res).then((json) => ({ res, json })))
-      .then(({ res, json }) => {
-        if (!active || !res.ok || !json?.success) return;
-        const orders = asArray(apiData(json).orders);
-        const match = orders.find((o) =>
-          ['requested', 'racked'].includes(String(o?.stage || '').toLowerCase()) &&
-          String(o?.player_name || '').trim().toLowerCase() === norm,
-        );
-        setMatchedPreorder(match || null);
-      })
-      .catch(() => { if (active) setMatchedPreorder(null); });
+    const base = `/api/commander/cashier/chip-preorder?venue_id=${encodeURIComponent(venueId)}`;
+    const read = (url) => commanderFetch(url)
+      .then((res) => readJson(res).then((json) => (res.ok && json?.success ? asArray(apiData(json).orders) : null)))
+      .catch(() => null);
+    Promise.all([
+      preorderMemberId ? read(`${base}&member_id=${encodeURIComponent(preorderMemberId)}`) : Promise.resolve([]),
+      read(base),
+    ]).then(([memberOrders, venueOrders]) => {
+      if (!active) return;
+      setMatchedPreorder(matchChipPreorder({
+        memberId: preorderMemberId,
+        playerName: preorderPlayerName,
+        memberOrders: memberOrders || [],
+        venueOrders: venueOrders || [],
+      }));
+    });
     return () => { active = false; };
-  }, [venueId, selectedPlayer?.player_name]);
+  }, [venueId, preorderMemberId, preorderPlayerName]);
 
   const handleDispensePreorder = async () => {
-    if (!matchedPreorder || dispensingPreorder || !venueId) return;
+    if (!matchedPreorder?.order || dispensingPreorder || !venueId) return;
+    // A same-name order tied to no member card needs the cashier's word first.
+    if (!matchedPreorder.confirmed && !preorderIdentityConfirmed) return;
+    const order = matchedPreorder.order;
+    const identityNote = matchedPreorder.confirmed ? '' : ', Name Only, Identity Confirmed By Cashier';
     setDispensingPreorder(true);
     try {
       const res = await commanderFetch('/api/commander/cashier/chip-preorder', {
@@ -1049,9 +1106,9 @@ export default function Cashier() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           venue_id: venueId,
-          id: matchedPreorder.id,
+          id: order.id,
           stage: 'delivered',
-          resolution: `Dispensed Via Cashier QR Scan (${selectedPlayer?.player_name || matchedPreorder.player_name})`,
+          resolution: `Dispensed Via Cashier QR Scan (${selectedPlayer?.player_name || order.player_name}${identityNote})`,
         }),
       });
       const json = await readJson(res);
@@ -1059,16 +1116,16 @@ export default function Cashier() {
         setMessage({ type: 'error', text: extractErrorMessage(json, 'Could Not Dispense Pre-Order') });
         return;
       }
-      const orderAmt = Number(matchedPreorder.total_amount || 0);
+      const orderAmt = Number(order.total_amount || 0);
       setMatchedPreorder(null);
-      setMessage({ type: 'success', text: `Dispensed $${orderAmt.toLocaleString()} Chip Pre-Order For ${selectedPlayer?.player_name || matchedPreorder.player_name}` });
+      setMessage({ type: 'success', text: `Dispensed $${orderAmt.toLocaleString()} Chip Pre-Order For ${selectedPlayer?.player_name || order.player_name}` });
       broadcastChange('floor_calls');
       broadcastChange('cashier');
       import('../../src/lib/commander/scanFeedback').then(({ recordScanTelemetry }) => {
         recordScanTelemetry({
           venueId,
           eventType: 'cashier_preorder_qr_dispense',
-          message: `Dispensed $${orderAmt} Chip Pre-Order: ${selectedPlayer?.player_name || matchedPreorder.player_name}`,
+          message: `Dispensed $${orderAmt} Chip Pre-Order: ${selectedPlayer?.player_name || order.player_name}`,
           memberId: selectedPlayer?.member_id || null,
         });
       }).catch(() => {});
@@ -1076,10 +1133,10 @@ export default function Cashier() {
         const receipt = {
           action_type: 'chip_preorder',
           venue_name: venueName || 'Club Commander',
-          player_name: selectedPlayer?.player_name || matchedPreorder.player_name,
+          player_name: selectedPlayer?.player_name || order.player_name,
           amount: orderAmt,
-          table_number: matchedPreorder.table_number || null,
-          seat_number: matchedPreorder.seat_number || null,
+          table_number: order.table_number || null,
+          seat_number: order.seat_number || null,
           timestamp: new Date().toISOString(),
         };
         const thermal = buildThermalReceiptsForJob({ job_type: 'custom', payload: { receipts: [receipt] } });
@@ -1335,6 +1392,9 @@ export default function Cashier() {
           body: {
             venue_id: venueId,
             player_name: playerName,
+            // The member card this buy-in is for, by id (the route verifies it
+            // belongs to this room and ties the ledger row to it).
+            ...(realMemberId(selectedPlayer) ? { member_id: realMemberId(selectedPlayer) } : {}),
             type: 'buy_in',
             amount: amt,
             payment_method: payMethod,
@@ -1411,6 +1471,8 @@ export default function Cashier() {
         body: JSON.stringify({
           venue_id: venueId,
           player_name: payload.player_name,
+          // Set by the dialog only for a player operation with a member card selected.
+          ...(payload.member_id ? { member_id: payload.member_id } : {}),
           table_number: payload.table_number || null,
           type: payload.type,
           amount: amt,
@@ -1907,13 +1969,24 @@ export default function Cashier() {
     setPlayerHistoryLoading(true);
     setShowPlayerHistory(true);
     try {
-      const res = await commanderFetch(
-        `/api/commander/cashier?venue_id=${venueId}&player_name=${encodeURIComponent(selectedPlayer.player_name)}&limit=100`,
-        {}
-      );
+      // A member's history is read by member id and no name is sent. The
+      // route's same-name opt-in takes the name in the address only, so it is
+      // not requested here. A player with no member card (a waitlist-only
+      // search result) can only be found by name; those rows are marked so
+      // the dialog lists them as unconfirmed and keeps them out of any total.
+      const historyMemberId = realMemberId(selectedPlayer);
+      const historyName = selectedPlayer.player_name;
+      const qs = new URLSearchParams({ venue_id: String(venueId), limit: '100' });
+      if (historyMemberId) qs.set('member_id', historyMemberId);
+      else qs.set('player_name', historyName);
+      const res = await commanderFetch(`/api/commander/cashier?${qs.toString()}`, {});
       const json = await readJson(res);
       if (res.ok && json?.success) {
-        setPlayerHistory(asArray(json?.data));
+        setPlayerHistory(asArray(json?.data).map(row => ({
+          ...row,
+          player_name: row.player_name || historyName,
+          matched_by: row.matched_by || (historyMemberId ? 'member' : 'name'),
+        })));
       } else {
         // A failed load is an error, never "No Transactions Found".
         setPlayerHistory([]);
@@ -2075,28 +2148,42 @@ export default function Cashier() {
                   <div className={cashierStyles.playerEmpty}><Users size={20} aria-hidden="true" /><span>No Player Selected · Walk-Up Mode Available</span></div>
                 )}
               </SatinPanel>
-            {matchedPreorder && (
+            {matchedPreorder?.order && (
               <div
                 data-testid="cashier-preorder-pickup-banner"
+                data-identity={matchedPreorder.confirmed ? 'member' : 'name'}
                 role="status"
                 className="mx-2 mb-2 p-3 rounded-xl bg-[#1054AE]/20 border border-[#1054AE] flex flex-wrap items-center justify-between gap-2"
               >
                 <div className="min-w-0">
                   <p className="text-xs font-extrabold text-[#F2F7FF]">
-                    Pending Chip Pre-Order: ${Number(matchedPreorder.total_amount || 0).toLocaleString()}
+                    {matchedPreorder.confirmed ? 'Pending Chip Pre-Order' : 'Unconfirmed: Same Name, Not Linked To This Card'}: ${Number(matchedPreorder.order.total_amount || 0).toLocaleString()}
                   </p>
                   <p className="text-[11px] text-[#BDD0E2]">
-                    {matchedPreorder.player_name}
-                    {matchedPreorder.table_number ? ` · Table ${matchedPreorder.table_number}` : ''}
-                    {matchedPreorder.seat_number ? ` Seat ${matchedPreorder.seat_number}` : ''}
+                    {matchedPreorder.order.player_name}
+                    {matchedPreorder.order.table_number ? ` · Table ${matchedPreorder.order.table_number}` : ''}
+                    {matchedPreorder.order.seat_number ? ` Seat ${matchedPreorder.order.seat_number}` : ''}
                   </p>
+                  {!matchedPreorder.confirmed && (
+                    <label className="mt-1.5 flex items-start gap-2 text-[11px] font-semibold text-[#F2F7FF]">
+                      <input
+                        type="checkbox"
+                        data-testid="cashier-preorder-confirm-identity"
+                        checked={preorderIdentityConfirmed}
+                        onChange={(e) => setPreorderIdentityConfirmed(e.target.checked)}
+                        className="mt-0.5 w-4 h-4 accent-[#0C55C0]"
+                      />
+                      <span>This Order Was Placed By Name Only. I Confirmed It Belongs To This Player.</span>
+                    </label>
+                  )}
                 </div>
                 <SatinButton
                   type="button"
                   variant="primary"
                   size="sm"
-                  disabled={dispensingPreorder}
+                  disabled={dispensingPreorder || (!matchedPreorder.confirmed && !preorderIdentityConfirmed)}
                   onClick={handleDispensePreorder}
+                  data-testid="cashier-preorder-dispense"
                   className="text-xs font-bold"
                 >
                   {dispensingPreorder ? 'Dispensing...' : 'Dispense Pre-Order & Print Receipt'}
@@ -2186,7 +2273,7 @@ export default function Cashier() {
                   <option value="profile_only">Pull Account Only</option>
                 </select>
               </SatinPanel>
-              <ChipPreorderQueuePanel />
+              <ChipPreorderQueuePanel member={selectedPlayer} />
               <div className={cashierStyles.secondaryGrid}>
                 {[
                   { label: 'Table Chip Fill', Icon: Layers, onClick: () => setCageOpMode('chip_fill') },
@@ -2217,6 +2304,8 @@ export default function Cashier() {
                 section="log"
                 transactions={transactions}
                 totalCount={transactionTotal}
+                onLoadMore={loadMoreTransactions}
+                loadingMore={loadingMoreTransactions}
                 formatCurrency={formatCurrency}
                 onPreviewReceipt={setReceiptPreviewTx}
                 onVoidTransaction={voidTransaction}

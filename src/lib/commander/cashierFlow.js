@@ -235,3 +235,163 @@ export function nextCashierMessageExpiry(stack) {
   }
   return soonest;
 }
+
+// ── Identity and server contracts (2026-12-17) ───────────────────────────
+// A name is not an identity. Everything below lets the page and its dialogs
+// ask the server about ONE member by id, and keeps anything that only shares
+// a name apart and labelled.
+
+const MEMBER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The member card id of the selected player, or '' when the player is not a
+ * member record (a walk-up, or a waitlist-only `wl-` search result). Only this
+ * value may be sent as `member_id` to the cashier, Title 31 and pre-order routes.
+ */
+export function realMemberId(player) {
+  if (!player || typeof player !== 'object') return '';
+  for (const candidate of [player.member_id, player.id]) {
+    const text = typeof candidate === 'string' ? candidate.trim() : '';
+    if (text && MEMBER_UUID_RE.test(text)) return text;
+  }
+  return '';
+}
+
+const sameName = (a, b) => {
+  const left = String(a || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  return Boolean(left) && left === String(b || '').trim().replace(/\s+/g, ' ').toLowerCase();
+};
+
+const PICKUP_STAGES = new Set(['requested', 'racked']);
+const awaitingPickup = (order) => Boolean(order) && PICKUP_STAGES.has(String(order.stage || '').toLowerCase());
+
+/**
+ * The chip pre-order waiting for the selected player.
+ * `memberOrders` is the answer to `?member_id=` (the server already filtered
+ * by id; the id is checked again here). `venueOrders` is the room's queue and
+ * is used ONLY for orders recorded with no member at all whose name is the
+ * same: those are returned with `confirmed: false` and may never be dispensed
+ * without the cashier confirming who is at the window. An order recorded for
+ * a different member is never returned.
+ */
+export function matchChipPreorder({ memberId = '', playerName = '', memberOrders = [], venueOrders = [] } = {}) {
+  const wanted = String(memberId || '').toLowerCase();
+  if (wanted) {
+    const own = (memberOrders || []).find((order) => awaitingPickup(order)
+      && String(order.member_id || '').toLowerCase() === wanted);
+    if (own) return { order: own, confirmed: true };
+  }
+  const byName = (venueOrders || []).find((order) => awaitingPickup(order)
+    && !order.member_id && sameName(order.player_name, playerName));
+  return byName ? { order: byName, confirmed: false } : null;
+}
+
+/**
+ * Player History rows split by how the server tied them to the player. Rows
+ * marked `matched_by: 'name'` only share a name; they are listed apart and are
+ * never part of the member's totals.
+ */
+export function splitHistoryByMatch(rows) {
+  const confirmed = [];
+  const unconfirmed = [];
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (!row) continue;
+    (row.matched_by === 'name' ? unconfirmed : confirmed).push(row);
+  }
+  return { confirmed, unconfirmed };
+}
+
+const TITLE31_TIER_RANK = { standard: 0, watch: 1, mtl: 2, ctr: 3 };
+
+/**
+ * What the dialog shows from GET /cashier/title31?member_id=. The alert is
+ * decided by `member` alone (rows tied to this card by id). `name_match` (rows
+ * that only share the name) is reported apart; `wouldRaiseTo` names the tier
+ * the day would reach if they were the same person, for the cashier to verify,
+ * and never changes the alert.
+ */
+export function title31ForMember(data) {
+  const row = (value) => (value && typeof value === 'object' ? value : null);
+  const member = row(data?.member);
+  const unconfirmed = row(data?.name_match);
+  const combined = row(data?.combined);
+  const rank = (r) => TITLE31_TIER_RANK[String(r?.tier || 'standard')] ?? 0;
+  const wouldRaiseTo = unconfirmed && combined && rank(combined) > rank(member) ? String(combined.tier) : '';
+  return { member, unconfirmed, wouldRaiseTo };
+}
+
+/**
+ * Tournament list rows split by `is_stale_schedule` (the list marks a row left
+ * in scheduled or registration more than a day after its start). Stale rows
+ * are never the 1-tap target and do not count as an open tournament.
+ */
+export function splitTournamentsByStaleness(list) {
+  const open = [];
+  const stale = [];
+  for (const row of Array.isArray(list) ? list : []) {
+    if (!row) continue;
+    (row.is_stale_schedule === true ? stale : open).push(row);
+  }
+  return { open, stale };
+}
+
+/**
+ * Merge ledger pages: one row per id (the newer read wins), newest first.
+ * Used by Load More and by a refresh after older pages were loaded, so a new
+ * row at the top never opens a gap or shows a row twice.
+ */
+export function mergeLedgerPages(existing, incoming) {
+  const byId = new Map();
+  for (const row of [...(Array.isArray(existing) ? existing : []), ...(Array.isArray(incoming) ? incoming : [])]) {
+    if (row && row.id !== undefined && row.id !== null) byId.set(String(row.id), row);
+  }
+  return [...byId.values()].sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''))
+    || String(a.id).localeCompare(String(b.id)));
+}
+
+/**
+ * How the dialog answers a refused tournament registration
+ * (POST /tournaments/[id]/register). `resetKey` says whether the retry key is
+ * finished: a key the server will never accept again must be dropped, while a
+ * refusal that leaves the outcome open keeps it so a repeat cannot make a
+ * second entry. `refreshEntries` re-reads the player's entries.
+ */
+export function registrationRefusal(payload, fallback = 'Tournament Registration Failed') {
+  const err = payload && typeof payload === 'object' ? payload.error : null;
+  const code = err && typeof err === 'object' && typeof err.code === 'string' ? err.code : '';
+  const serverMessage = typeof err === 'string' ? err.trim()
+    : (err && typeof err.message === 'string' ? err.message.trim() : '');
+  if (code === 'ALREADY_REGISTERED') {
+    return {
+      code,
+      message: 'Already Registered In This Tournament. No Second Entry Or Buy-In Was Recorded.',
+      resetKey: false,
+      refreshEntries: true,
+    };
+  }
+  if (code === 'IDEMPOTENCY_KEY_REUSED') {
+    return {
+      code,
+      message: 'This Registration Was Already Submitted For A Different Player. Nothing New Was Recorded. Check The Player, Then Press Register Again.',
+      resetKey: true,
+      refreshEntries: true,
+    };
+  }
+  if (code === 'REGISTRATION_CANCELLED') {
+    return {
+      code,
+      message: 'This Registration Was Cancelled After It Was Submitted. Press Register Again To Make A New Entry.',
+      resetKey: true,
+      refreshEntries: true,
+    };
+  }
+  if (code === 'INVALID_IDEMPOTENCY_KEY') {
+    return {
+      code,
+      message: 'This Registration Could Not Be Sent. Nothing Was Recorded. Press Register Again.',
+      resetKey: true,
+      refreshEntries: false,
+    };
+  }
+  return { code, message: serverMessage || fallback, resetKey: false, refreshEntries: false };
+}

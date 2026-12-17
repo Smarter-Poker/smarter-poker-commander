@@ -51,6 +51,12 @@ import {
 } from '../../../lib/commander/scanFeedback';
 import { SatinButton, SatinChip, SatinDialog } from '../shared/Satin';
 import { extractErrorMessage } from './cashierUtils';
+import {
+  realMemberId,
+  registrationRefusal,
+  splitTournamentsByStaleness,
+  title31ForMember,
+} from '../../../lib/commander/cashierFlow';
 
 const OPEN_REG_STATUSES = new Set(['scheduled', 'registration', 'registering', 'running']);
 // Ask the API for open tournaments only. Unfiltered, it returns the venue's 50
@@ -211,6 +217,11 @@ export default function CashierSeatAndTournamentModal({
 
   // Title 31 cumulative player status for the scanned member
   const [title31Row, setTitle31Row] = useState(null);
+  // Same-name cash tied to no member card: shown apart, never part of the alert.
+  const [title31Unconfirmed, setTitle31Unconfirmed] = useState(null);
+  const [title31WouldRaiseTo, setTitle31WouldRaiseTo] = useState('');
+  const [listTruncated, setListTruncated] = useState(false);
+  const [showStaleTournaments, setShowStaleTournaments] = useState(false);
   const [voucherToken, setVoucherToken] = useState(initialVoucherToken || '');
   const [voucherInfo, setVoucherInfo] = useState(null);
   const [voucherLoading, setVoucherLoading] = useState(false);
@@ -269,9 +280,13 @@ export default function CashierSeatAndTournamentModal({
           ? asArray(apiData(json).tournaments)
           : asArray(json?.data);
         const openList = list.filter((t) => t && OPEN_REG_STATUSES.has(String(t.status || '').toLowerCase()));
-        setTournaments(sortOpenTournaments(openList));
+        // Rows the list marks is_stale_schedule (still "open" more than a day
+        // after their start) go last and are never an open tournament.
+        const split = splitTournamentsByStaleness(sortOpenTournaments(openList));
+        setTournaments([...split.open, ...split.stale]);
+        setListTruncated(apiData(json).truncated === true);
         const exit = unpromptedExitRef.current;
-        if (openList.length === 0 && exit.armed && !exit.fired && typeof exit.notify === 'function') {
+        if (split.open.length === 0 && exit.armed && !exit.fired && typeof exit.notify === 'function') {
           exit.fired = true;
           exit.notify();
         }
@@ -353,36 +368,42 @@ export default function CashierSeatAndTournamentModal({
     }
   }, [onNotify]);
 
-  // Fetch authoritative Title 31 cumulative totals for the selected member
+  // Fetch authoritative Title 31 cumulative totals for the selected member,
+  // by member id. A walk-up or a waitlist-only row has no member id, so no
+  // Title 31 alert is derived for it: a name is not an identity.
+  const title31MemberId = realMemberId(selectedPlayer);
   useEffect(() => {
-    if (!venueId || !selectedPlayer) {
-      setTitle31Row(null);
-      return undefined;
-    }
+    setTitle31Row(null);
+    setTitle31Unconfirmed(null);
+    setTitle31WouldRaiseTo('');
+    if (!venueId || !title31MemberId) return undefined;
     let active = true;
-    const dateParam = businessDate ? `&date=${encodeURIComponent(businessDate)}` : '';
-    commanderFetch(`/api/commander/cashier/title31?venue_id=${encodeURIComponent(venueId)}${dateParam}`)
+    const qs = new URLSearchParams({ venue_id: String(venueId), member_id: title31MemberId });
+    if (businessDate) qs.set('date', businessDate);
+    // Opt in to same-name cash tied to NO member card. The route reads the
+    // name from the query string only; it is shown apart and labelled.
+    const nameForMatches = playerDisplayName.trim();
+    if (nameForMatches && nameForMatches !== 'Member' && nameForMatches.length <= 120) {
+      qs.set('include_name_matches', '1');
+      qs.set('player_name', nameForMatches);
+    }
+    commanderFetch(`/api/commander/cashier/title31?${qs.toString()}`)
       .then((res) => readJson(res).then((json) => ({ res, json })))
       .then(({ res, json }) => {
         if (!active || !res.ok || !json?.success) return;
-        const players = asArray(apiData(json).players);
-        const targetIds = new Set(
-          [selectedPlayer.id, selectedPlayer.user_id, selectedPlayer.player_id]
-            .filter(Boolean)
-            .map((v) => String(v))
-        );
-        const normName = playerDisplayName.trim().toLowerCase();
-        const found = players.find((p) => {
-          if (p.player_id && targetIds.has(String(p.player_id))) return true;
-          return normName && String(p.player_name || '').trim().toLowerCase() === normName;
-        });
-        setTitle31Row(found || null);
+        const data = apiData(json);
+        // The answer must be for the member asked about.
+        if (String(data.member_id || '').toLowerCase() !== title31MemberId.toLowerCase()) return;
+        const view = title31ForMember(data);
+        setTitle31Row(view.member);
+        setTitle31Unconfirmed(view.unconfirmed);
+        setTitle31WouldRaiseTo(view.wouldRaiseTo);
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [venueId, businessDate, selectedPlayer, playerDisplayName]);
+  }, [venueId, businessDate, title31MemberId, playerDisplayName]);
 
   // Existing tournament entries for Re-Entry / Add-On / Rebuy: ONE request for
   // this player across the open tournaments, matched by identity on the server
@@ -508,7 +529,7 @@ export default function CashierSeatAndTournamentModal({
           venue_id: venueId,
           target_tournament_id: targetId,
           ...(selectedPlayer?.user_id ? { player_id: selectedPlayer.user_id } : {}),
-          ...(selectedPlayer?.id ? { member_id: selectedPlayer.id } : {}),
+          ...(selectedPlayer?.id && !String(selectedPlayer.id).startsWith('wl-') ? { member_id: selectedPlayer.id } : {}),
           player_name: playerDisplayName || voucherInfo.ticket.player_name,
         }),
       });
@@ -942,8 +963,16 @@ export default function CashierSeatAndTournamentModal({
         // The key is kept: whether this was a refusal or an answer that never
         // arrived, pressing again must not be able to create a second entry.
         // A venue or event that refuses this entry says why; nothing is assumed registered.
+        // The exceptions are keys the server will never accept again (used for
+        // someone else, cancelled since, or malformed): those are dropped so
+        // the next press is a new attempt instead of the same refusal forever.
+        const refusal = registrationRefusal(json, isWalkUp ? 'Walk-Up Registration Failed' : 'Tournament Registration Failed');
+        if (refusal.resetKey && registrationAttemptRef.current.key === idempotencyKey) {
+          registrationAttemptRef.current = { signature: '', key: '' };
+        }
+        if (refusal.refreshEntries) setEntryLookupVersion((v) => v + 1);
         playScanTone('error');
-        setErrorMsg(extractErrorMessage(json, isWalkUp ? 'Walk-Up Registration Failed' : 'Tournament Registration Failed'));
+        setErrorMsg(refusal.message);
         return;
       }
       const d = apiData(json);
@@ -1237,6 +1266,108 @@ export default function CashierSeatAndTournamentModal({
     </div>
   );
 
+  const { open: openTournaments, stale: staleTournaments } = splitTournamentsByStaleness(tournaments);
+  const renderTournamentCard = (t, stale) => {
+    const totalBuyIn = (Number(t.buyin_amount) || 0) + (Number(t.buyin_fee) || 0);
+    const regHref = selectedPlayer?.id
+      ? `/commander/td/${encodeURIComponent(t.id)}/register?member_id=${encodeURIComponent(selectedPlayer.id)}`
+      : `/commander/td/${encodeURIComponent(t.id)}/register`;
+    const existingEntry = playerEntryByTournament[t.id] || null;
+    const entryStatus = String(existingEntry?.status || '').toLowerCase();
+    const isEliminated = entryStatus === 'eliminated';
+    const isAlreadyActive = Boolean(existingEntry && !isEliminated && entryStatus !== 'cancelled');
+    const isSingleQuick = !stale && openTournaments.length === 1 && !isAlreadyActive;
+
+    return (
+      <div
+        key={t.id}
+        data-testid={stale ? 'cashier-seat-tourn-stale-card' : 'cashier-seat-tourn-card'}
+        className="bg-[#040D18] border rounded-xl p-3.5 space-y-2.5"
+        style={{ borderColor: isSingleQuick ? '#1054AE' : '#445E77' }}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-sm font-bold text-[#F2F7FF] truncate">{t.name || 'Tournament'}</p>
+            <p className="text-xs text-[#BDD0E2]">
+              Buy-In ${totalBuyIn.toLocaleString()} · {String(t.status || 'open').replace(/_/g, ' ').toUpperCase()}
+              {isSingleQuick ? ' · 1-Tap Ready' : ''}
+              {stale ? ' · Past Start' : ''}
+            </p>
+            {isAlreadyActive && (
+              <p className="text-xs font-semibold text-[#F2F7FF] mt-1">
+                Already Entered{existingEntry.table_number && existingEntry.seat_number
+                  ? ` (Table ${existingEntry.table_number} Seat ${existingEntry.seat_number})`
+                  : ''}
+              </p>
+            )}
+            {isEliminated && (
+              <p className="text-xs font-semibold text-[#BDD0E2] mt-1">
+                Prior Entry Eliminated - Eligible For Re-Entry
+              </p>
+            )}
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {isAlreadyActive ? (
+            <>
+              {t.allows_rebuys && (
+                <SatinButton
+                  variant="primary"
+                  size="sm"
+                  disabled={submitting}
+                  onClick={() => handleEntryRebuyOrAddon(t, existingEntry, 'rebuy')}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 text-xs"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" /> Record Rebuy
+                </SatinButton>
+              )}
+              {t.allows_addon && !existingEntry.addon_taken && (
+                <SatinButton
+                  variant="primary"
+                  size="sm"
+                  disabled={submitting}
+                  onClick={() => handleEntryRebuyOrAddon(t, existingEntry, 'addon')}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 text-xs"
+                >
+                  <PlusCircle className="w-3.5 h-3.5" /> Record Add-On
+                </SatinButton>
+              )}
+            </>
+          ) : (
+            <SatinButton
+              variant="primary"
+              size="sm"
+              disabled={submitting || (!selectedPlayer && !walkUp)}
+              onClick={() => handleQuickRegisterTournament(t, { reentryOf: isEliminated ? (existingEntry?.entry_id || existingEntry?.id) : null })}
+              data-testid="cashier-seat-tourn-register"
+              className="flex-1 inline-flex items-center justify-center gap-1.5 text-xs"
+            >
+              {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trophy className="w-3.5 h-3.5" />}
+              {isEliminated
+                ? 'Confirm Re-Entry'
+                : !selectedPlayer && walkUp
+                  ? 'Register Walk-Up'
+                  : isSingleQuick
+                  ? 'Confirm & Register (1-Tap)'
+                  : (qrPayload ? 'Register By QR' : 'Register Player')}
+            </SatinButton>
+          )}
+          <SatinButton
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              onClose?.();
+              router.push(regHref);
+            }}
+            className="inline-flex items-center justify-center gap-1.5 text-xs"
+          >
+            <ExternalLink className="w-3.5 h-3.5" /> Full Registration
+          </SatinButton>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <SatinDialog
       id="cashier-seat-and-tournament"
@@ -1345,6 +1476,27 @@ export default function CashierSeatAndTournamentModal({
                     Today Cash In: ${Number(title31Row.cash_in || 0).toLocaleString()} · Cash Out: ${Number(title31Row.cash_out || 0).toLocaleString()}
                   </p>
                 </div>
+              </div>
+            )}
+            {title31Unconfirmed && (
+              <div
+                role="note"
+                data-testid="cashier-title31-unconfirmed"
+                className="rounded-lg border border-dashed border-[#5A7590] bg-[#132A42]/50 px-3 py-2 text-xs"
+              >
+                <p className="font-bold text-[#F2F7FF]">Unconfirmed: Same Name, Not Linked To This Card</p>
+                <p className="text-[11px] text-[#BDD0E2] mt-0.5">
+                  Today Cash In: ${Number(title31Unconfirmed.cash_in || 0).toLocaleString()} · Cash Out: ${Number(title31Unconfirmed.cash_out || 0).toLocaleString()}
+                </p>
+                <p className="text-[11px] text-[#BDD0E2] mt-0.5">
+                  {title31WouldRaiseTo === 'ctr'
+                    ? 'This May Be Another Person With The Same Name. It Is Not Counted In The Alert For This Member. If It Is The Same Person, Today Would Exceed The CTR Threshold. Verify Identity.'
+                    : title31WouldRaiseTo === 'mtl'
+                      ? 'This May Be Another Person With The Same Name. It Is Not Counted In The Alert For This Member. If It Is The Same Person, Today Would Reach The MTL Threshold. Verify Identity.'
+                      : title31WouldRaiseTo === 'watch'
+                        ? 'This May Be Another Person With The Same Name. It Is Not Counted In The Alert For This Member. If It Is The Same Person, Today Would Reach Watch Level. Verify Identity.'
+                        : 'This May Be Another Person With The Same Name. It Is Not Counted In The Alert For This Member.'}
+                </p>
               </div>
             )}
             {changingPlayer && scanPanel}
@@ -1643,104 +1795,35 @@ export default function CashierSeatAndTournamentModal({
                   Could Not Check Existing Entries For This Player.
                 </p>
               )}
-              {tournaments.map((t) => {
-                const totalBuyIn = (Number(t.buyin_amount) || 0) + (Number(t.buyin_fee) || 0);
-                const regHref = selectedPlayer?.id
-                  ? `/commander/td/${encodeURIComponent(t.id)}/register?member_id=${encodeURIComponent(selectedPlayer.id)}`
-                  : `/commander/td/${encodeURIComponent(t.id)}/register`;
-                const existingEntry = playerEntryByTournament[t.id] || null;
-                const entryStatus = String(existingEntry?.status || '').toLowerCase();
-                const isEliminated = entryStatus === 'eliminated';
-                const isAlreadyActive = Boolean(existingEntry && !isEliminated && entryStatus !== 'cancelled');
-                const isSingleQuick = tournaments.length === 1 && !isAlreadyActive;
-
-                return (
-                  <div
-                    key={t.id}
-                    className="bg-[#040D18] border rounded-xl p-3.5 space-y-2.5"
-                    style={{ borderColor: isSingleQuick ? '#1054AE' : '#445E77' }}
+              {openTournaments.length === 0 && (
+                <p className="text-sm text-[#BDD0E2] text-center py-3" data-testid="cashier-seat-tourn-none-open">
+                  No Open Tournaments Available For Registration.
+                </p>
+              )}
+              {openTournaments.map((t) => renderTournamentCard(t, false))}
+              {staleTournaments.length > 0 && (
+                <div className="rounded-xl border border-[#445E77] bg-[#132A42]/40 p-3 space-y-2.5" data-testid="cashier-seat-tourn-stale-group">
+                  <button
+                    type="button"
+                    aria-expanded={showStaleTournaments}
+                    onClick={() => setShowStaleTournaments((prev) => !prev)}
+                    data-testid="cashier-seat-tourn-stale-toggle"
+                    className="w-full flex items-center justify-between gap-2 text-left text-xs font-bold text-[#F2F7FF]"
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold text-[#F2F7FF] truncate">{t.name || 'Tournament'}</p>
-                        <p className="text-xs text-[#BDD0E2]">
-                          Buy-In ${totalBuyIn.toLocaleString()} · {String(t.status || 'open').replace(/_/g, ' ').toUpperCase()}
-                          {isSingleQuick ? ' · 1-Tap Ready' : ''}
-                        </p>
-                        {isAlreadyActive && (
-                          <p className="text-xs font-semibold text-[#F2F7FF] mt-1">
-                            Already Entered{existingEntry.table_number && existingEntry.seat_number
-                              ? ` (Table ${existingEntry.table_number} Seat ${existingEntry.seat_number})`
-                              : ''}
-                          </p>
-                        )}
-                        {isEliminated && (
-                          <p className="text-xs font-semibold text-[#BDD0E2] mt-1">
-                            Prior Entry Eliminated - Eligible For Re-Entry
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      {isAlreadyActive ? (
-                        <>
-                          {t.allows_rebuys && (
-                            <SatinButton
-                              variant="primary"
-                              size="sm"
-                              disabled={submitting}
-                              onClick={() => handleEntryRebuyOrAddon(t, existingEntry, 'rebuy')}
-                              className="flex-1 inline-flex items-center justify-center gap-1.5 text-xs"
-                            >
-                              <RefreshCw className="w-3.5 h-3.5" /> Record Rebuy
-                            </SatinButton>
-                          )}
-                          {t.allows_addon && !existingEntry.addon_taken && (
-                            <SatinButton
-                              variant="primary"
-                              size="sm"
-                              disabled={submitting}
-                              onClick={() => handleEntryRebuyOrAddon(t, existingEntry, 'addon')}
-                              className="flex-1 inline-flex items-center justify-center gap-1.5 text-xs"
-                            >
-                              <PlusCircle className="w-3.5 h-3.5" /> Record Add-On
-                            </SatinButton>
-                          )}
-                        </>
-                      ) : (
-                        <SatinButton
-                          variant="primary"
-                          size="sm"
-                          disabled={submitting || (!selectedPlayer && !walkUp)}
-                          onClick={() => handleQuickRegisterTournament(t, { reentryOf: isEliminated ? (existingEntry?.entry_id || existingEntry?.id) : null })}
-                          data-testid="cashier-seat-tourn-register"
-                          className="flex-1 inline-flex items-center justify-center gap-1.5 text-xs"
-                        >
-                          {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trophy className="w-3.5 h-3.5" />}
-                          {isEliminated
-                            ? 'Confirm Re-Entry'
-                            : !selectedPlayer && walkUp
-                              ? 'Register Walk-Up'
-                              : isSingleQuick
-                              ? 'Confirm & Register (1-Tap)'
-                              : (qrPayload ? 'Register By QR' : 'Register Player')}
-                        </SatinButton>
-                      )}
-                      <SatinButton
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => {
-                          onClose?.();
-                          router.push(regHref);
-                        }}
-                        className="inline-flex items-center justify-center gap-1.5 text-xs"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" /> Full Registration
-                      </SatinButton>
-                    </div>
-                  </div>
-                );
-              })}
+                    <span>Past Start, Still Open ({staleTournaments.length})</span>
+                    <span className="text-[#BDD0E2] font-semibold">{showStaleTournaments ? 'Hide' : 'Show'}</span>
+                  </button>
+                  <p className="text-[11px] text-[#BDD0E2]">
+                    These Events Are More Than A Day Past Their Scheduled Start And Were Never Run Or Closed. Confirm With The Tournament Director Before Registering Anyone.
+                  </p>
+                  {showStaleTournaments && staleTournaments.map((t) => renderTournamentCard(t, true))}
+                </div>
+              )}
+              {listTruncated && (
+                <p role="status" data-testid="cashier-seat-tourn-truncated" className="text-xs font-semibold text-[#BDD0E2]">
+                  Not Every Tournament Is Listed Here. Open Tournament Controls To Find One That Is Missing.
+                </p>
+              )}
               <div className="pt-2 border-t border-[#445E77]/60 flex justify-end">
                 <SatinButton
                   variant="secondary"
