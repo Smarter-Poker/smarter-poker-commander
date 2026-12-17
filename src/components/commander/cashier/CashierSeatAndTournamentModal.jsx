@@ -88,6 +88,33 @@ export function memberSearchRefusal(member) {
   return '';
 }
 
+/** A v4 UUID for one registration attempt (the retry key the register route de-duplicates on). */
+function newRegistrationKey() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') crypto.getRandomValues(bytes);
+  else for (let i = 0; i < 16; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/**
+ * Which attempt a registration belongs to: the tournament, who is entering
+ * (member id, or the walk-up's name) and whether it is a re-entry. Payment
+ * method is deliberately not part of it: changing the tender and pressing
+ * again after a timeout is still the same entry.
+ */
+export function registrationAttemptSignature({ tournamentId, memberId, userId, walkUpName, reentryOf } = {}) {
+  const who = memberId
+    ? `member:${memberId}`
+    : userId
+      ? `user:${userId}`
+      : `walkup:${String(walkUpName || '').trim().replace(/\s+/g, ' ').toLowerCase()}`;
+  return [String(tournamentId || ''), who, reentryOf ? `reentry:${reentryOf}` : 'entry'].join('|');
+}
+
 function makeIdemKey(prefix, id) {
   return `${prefix}_${id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -149,6 +176,14 @@ export default function CashierSeatAndTournamentModal({
   // Walk-up: a tournament entry for someone with no member card (name required, phone optional)
   const [walkUpName, setWalkUpName] = useState('');
   const [walkUpPhone, setWalkUpPhone] = useState('');
+
+  // One retry key per registration attempt. It is REUSED when the cashier
+  // presses again after a network error or a timeout (the first request may
+  // have been recorded), and replaced only after a confirmed success or when
+  // the tournament, the player or the re-entry changes.
+  const registrationAttemptRef = useRef({ signature: '', key: '' });
+  // Blocks a second press that lands before React has disabled the button.
+  const registerInFlightRef = useRef(false);
 
   // Cash seating state
   const [tables, setTables] = useState([]);
@@ -845,6 +880,8 @@ export default function CashierSeatAndTournamentModal({
       return;
     }
     const isWalkUp = !selectedPlayer;
+    if (registerInFlightRef.current) return;
+    registerInFlightRef.current = true;
     setSubmitting(true);
     setErrorMsg('');
     setSuccessMsg('');
@@ -859,6 +896,17 @@ export default function CashierSeatAndTournamentModal({
           ? selectedPlayer.user_id
           : null;
       const phone = isWalkUp ? walkUp.phone : selectedPlayer.phone;
+      const signature = registrationAttemptSignature({
+        tournamentId: tournament.id,
+        memberId: rawMemberId,
+        userId: linkedUserId,
+        walkUpName: entrantName,
+        reentryOf,
+      });
+      if (registrationAttemptRef.current.signature !== signature || !registrationAttemptRef.current.key) {
+        registrationAttemptRef.current = { signature, key: newRegistrationKey() };
+      }
+      const idempotencyKey = registrationAttemptRef.current.key;
       const res = await commanderFetch(`/api/commander/tournaments/${encodeURIComponent(tournament.id)}/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -870,22 +918,35 @@ export default function CashierSeatAndTournamentModal({
           ...(phone ? { player_phone: phone } : {}),
           ...(reentryOf ? { reentry_of: reentryOf, is_reentry: true } : {}),
           payment_method: payMethod,
+          idempotency_key: idempotencyKey,
         }),
       });
       const json = await readJson(res);
       if (!res.ok || !json?.success) {
+        // The key is kept: whether this was a refusal or an answer that never
+        // arrived, pressing again must not be able to create a second entry.
         // A venue or event that refuses this entry says why; nothing is assumed registered.
         playScanTone('error');
         setErrorMsg(extractErrorMessage(json, isWalkUp ? 'Walk-Up Registration Failed' : 'Tournament Registration Failed'));
         return;
       }
       const d = apiData(json);
+      // Confirmed. The next registration, even of the same player, is a new attempt.
+      if (registrationAttemptRef.current.key === idempotencyKey) registrationAttemptRef.current = { signature: '', key: '' };
+      // The server answered from the first request: the entry already exists and
+      // its receipt was already printed (or is reprinted by hand), so this is a
+      // confirmation, not a second registration.
+      const replayed = Boolean(json?.replayed || d?.replayed);
       const tName = tournament.name || 'Tournament';
       const assignedTable = d?.seat_assignment?.table_number ?? d?.entry?.table_number ?? d?.table_number;
       const assignedSeat = d?.seat_assignment?.seat_number ?? d?.entry?.seat_number ?? d?.seat_number;
       const hasAssignedSeat = Boolean(assignedTable && assignedSeat);
       const verb = reentryOf ? 'Re-Entered' : (isWalkUp ? 'Registered Walk-Up' : 'Registered');
-      const text = hasAssignedSeat
+      const text = replayed
+        ? (hasAssignedSeat
+          ? `Already Registered - Entry Confirmed: ${entrantName} In ${tName}, Table ${assignedTable}, Seat ${assignedSeat}`
+          : `Already Registered - Entry Confirmed: ${entrantName} In ${tName}`)
+        : hasAssignedSeat
         ? (isWalkUp
           ? `${verb} ${entrantName} For ${tName} - Table ${assignedTable}, Seat ${assignedSeat} (Sent To Table Tablet For Dealer Verification)`
           : `${verb} For ${tName} - Table ${assignedTable}, Seat ${assignedSeat} (Sent To Table Tablet For Dealer Verification)`)
@@ -893,13 +954,15 @@ export default function CashierSeatAndTournamentModal({
           ? `${verb} ${entrantName} For ${tName} (Added To Alternates List)`
           : `${verb} ${entrantName} For ${tName}`;
       playScanTone('success');
-      recordScanTelemetry({
-        venueId,
-        eventType: reentryOf ? 'cashier_qr_reentry' : (isWalkUp ? 'cashier_walkup_register' : 'cashier_qr_register'),
-        message: text,
-        memberId: memberId || null,
-        metadata: { tournament_id: tournament.id, payment_method: payMethod, ...(isWalkUp ? { walk_up: true } : {}) },
-      });
+      if (!replayed) {
+        recordScanTelemetry({
+          venueId,
+          eventType: reentryOf ? 'cashier_qr_reentry' : (isWalkUp ? 'cashier_walkup_register' : 'cashier_qr_register'),
+          message: text,
+          memberId: memberId || null,
+          metadata: { tournament_id: tournament.id, payment_method: payMethod, ...(isWalkUp ? { walk_up: true } : {}) },
+        });
+      }
       const totalBuyin = Number(tournament.buyin_amount || 0) + Number(tournament.buyin_fee || 0);
       onMirrorDisplay?.({
         title: reentryOf ? 'Tournament Re-Entry Confirmed' : 'Tournament Registration Confirmed',
@@ -936,9 +999,11 @@ export default function CashierSeatAndTournamentModal({
           qrCode: (!isWalkUp && qrPayload) || d?.entry?.id || '',
           registeredAt: d?.entry?.registered_at || new Date().toISOString(),
         };
+        // Kept for a manual reprint either way.
         setLastSeatTicket(ticketPayload);
+        // A replay prints nothing by itself: no second buy-in receipt, no second seat card.
         // Buy-in receipt prints independently of the Seat Card toggle.
-        const buyinPrintRes = await maybePrintBuyinReceipt(tournament, d, actionLabel, entrantName);
+        const buyinPrintRes = replayed ? { printed: false, method: 'replay' } : await maybePrintBuyinReceipt(tournament, d, actionLabel, entrantName);
         // Seat ticket honors the cashier's Auto-Print Seat Card toggle (initialized from venue auto_print_seat_ticket).
         const venueAllowsSeatTicket = Boolean(
           autoPrintSeatTicket
@@ -949,10 +1014,10 @@ export default function CashierSeatAndTournamentModal({
         const shouldAutoPrintSeatCard = userToggledSeatCardRef.current
           ? autoPrintSeatCard
           : Boolean(autoPrintSeatCard || venueAllowsSeatTicket);
-        if (shouldAutoPrintSeatCard && buyinPrintRes?.method !== 'browser') {
+        if (!replayed && shouldAutoPrintSeatCard && buyinPrintRes?.method !== 'browser') {
           await handlePrintSeatTicket(ticketPayload, { silent: true }).catch(() => {});
         }
-      } else {
+      } else if (!replayed) {
         await maybePrintBuyinReceipt(tournament, d, actionLabel, entrantName);
       }
       if (isWalkUp) {
@@ -969,9 +1034,12 @@ export default function CashierSeatAndTournamentModal({
         setTimeout(() => onClose?.(), 1000);
       }
     } catch {
+      // No answer is not a failure: the entry may have been recorded. The key is
+      // kept so pressing again confirms that entry instead of making another.
       playScanTone('error');
-      setErrorMsg('Network Error Registering Player');
+      setErrorMsg('No Answer From The Server. The Entry May Have Been Recorded. Press Register Again To Confirm.');
     } finally {
+      registerInFlightRef.current = false;
       setSubmitting(false);
     }
   };

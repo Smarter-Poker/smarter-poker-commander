@@ -28,7 +28,7 @@ vi.mock('../../src/lib/commander/receiptTemplates', () => ({
   buildBuyinThermalPayload: (receipt) => receipt,
 }));
 
-import CashierSeatAndTournamentModal, { memberSearchRefusal } from '../../src/components/commander/cashier/CashierSeatAndTournamentModal';
+import CashierSeatAndTournamentModal, { memberSearchRefusal, registrationAttemptSignature } from '../../src/components/commander/cashier/CashierSeatAndTournamentModal';
 
 const json = (body, status = 200) => ({
   ok: status >= 200 && status < 300,
@@ -244,5 +244,131 @@ describe('Walk-up tournament registration', () => {
     const body = registerBody();
     expect(body).not.toHaveProperty('member_id');
     expect(body).toMatchObject({ player_name: 'Wanda List', player_phone: '555-0111' });
+  });
+});
+
+describe('Double-submit protection (idempotency_key)', () => {
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  const keys = (fragment = '/register') => callsTo(fragment).map(([, init]) => JSON.parse(init.body).idempotency_key);
+  const adaSelected = { ...ADA, member_id: 'm-1', player_name: 'Ada Lovelace' };
+  const ok = (extra = {}) => json({ success: true, data: { entry: { id: 'e-1' }, ...extra } }, 201);
+
+  it('a retry after a network error reuses the key; the next attempt after success gets a new one', async () => {
+    let attempt = 0;
+    routeFetch({ '/tr-1/register': () => {
+      attempt += 1;
+      if (attempt === 1) throw new TypeError('Failed to fetch');
+      return ok();
+    } });
+    renderModal({ selectedPlayer: adaSelected });
+    await screen.findByText('Nightly');
+    fireEvent.click(screen.getByTestId('cashier-seat-tourn-register'));
+    expect((await screen.findByRole('alert')).textContent).toContain('The Entry May Have Been Recorded');
+    fireEvent.click(screen.getByTestId('cashier-seat-tourn-register'));
+    await screen.findByText('Registered Ada Lovelace For Nightly');
+    const [first, second] = keys();
+    expect(first).toMatch(UUID);
+    expect(second).toBe(first);
+    // Same player again (a deliberate second entry after the confirmed one): a new attempt.
+    await waitFor(() => expect(screen.getByTestId('cashier-seat-tourn-register').disabled).toBe(false));
+    fireEvent.click(screen.getByTestId('cashier-seat-tourn-register'));
+    await waitFor(() => expect(keys()).toHaveLength(3));
+    expect(keys()[2]).toMatch(UUID);
+    expect(keys()[2]).not.toBe(first);
+  });
+
+  it('a retry after a server error or timeout status reuses the key', async () => {
+    let attempt = 0;
+    routeFetch({ '/tr-1/register': () => {
+      attempt += 1;
+      return attempt === 1 ? json({ success: false, error: { message: 'Gateway Timeout' } }, 504) : ok();
+    } });
+    renderModal({ selectedPlayer: adaSelected });
+    await screen.findByText('Nightly');
+    fireEvent.click(screen.getByTestId('cashier-seat-tourn-register'));
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByTestId('cashier-seat-tourn-register'));
+    await screen.findByText('Registered Ada Lovelace For Nightly');
+    expect(keys()[1]).toBe(keys()[0]);
+  });
+
+  it('changing the player replaces the key; changing only the payment method does not', async () => {
+    routeFetch({ '/register': json({ success: false, error: { message: 'Try Again' } }, 503) });
+    const view = renderModal({ selectedPlayer: adaSelected });
+    await screen.findByText('Nightly');
+    fireEvent.click(screen.getByTestId('cashier-seat-tourn-register'));
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByText('Card'));
+    fireEvent.click(screen.getByTestId('cashier-seat-tourn-register'));
+    await waitFor(() => expect(keys()).toHaveLength(2));
+    expect(keys()[1]).toBe(keys()[0]);
+    expect(JSON.parse(callsTo('/register')[1][1].body).payment_method).toBe('card');
+    view.rerender(h(CashierSeatAndTournamentModal, {
+      mode: 'register_tournament', venueId: 'venue-1', onNotify: vi.fn(), onClose: vi.fn(), onSelectPlayer: vi.fn(),
+      selectedPlayer: { id: 'm-2', member_id: 'm-2', player_name: 'Grace Hopper', member_number: '1002', qr_code: 'CMD-1002' },
+    }));
+    fireEvent.click(screen.getByTestId('cashier-seat-tourn-register'));
+    await waitFor(() => expect(keys()).toHaveLength(3));
+    expect(keys()[2]).not.toBe(keys()[0]);
+  });
+
+  it('a second press before the first answer sends one request', async () => {
+    let release;
+    routeFetch({ '/tr-1/register': () => new Promise((done) => { release = () => done(ok()); }) });
+    renderModal({ selectedPlayer: adaSelected });
+    await screen.findByText('Nightly');
+    const button = screen.getByTestId('cashier-seat-tourn-register');
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => expect(release).toBeTypeOf('function'));
+    expect(callsTo('/tr-1/register')).toHaveLength(1);
+    release();
+    await screen.findByText('Registered Ada Lovelace For Nightly');
+  });
+
+  it('a replayed answer is a confirmation: no second receipt, no second seat card', async () => {
+    routeFetch({
+      '/tr-1/register': json({ success: true, replayed: true, data: { entry: { id: 'e-1' }, seat_assignment: { table_number: 4, seat_number: 7 } } }),
+      '/api/commander/settings': json({ success: true, data: { desk_customization: { tablet_ops: { auto_print_seat_ticket: true } } } }),
+    });
+    const { onNotify } = renderModal({ selectedPlayer: adaSelected });
+    await screen.findByText('Nightly');
+    fireEvent.click(screen.getByTestId('cashier-seat-tourn-register'));
+    const text = 'Already Registered - Entry Confirmed: Ada Lovelace In Nightly, Table 4, Seat 7';
+    await screen.findByText(text);
+    expect(onNotify).toHaveBeenCalledWith({ type: 'success', text });
+    expect(screen.queryByText(/^Registered /)).toBeNull();
+    expect(autoPrintReceipt).not.toHaveBeenCalled();
+    // The cashier can still reprint the seat ticket by hand.
+    expect(screen.getByTestId('cashier-print-seat-ticket-btn')).toBeTruthy();
+  });
+
+  it('reads replayed from the data envelope too, and a first-time answer still prints', async () => {
+    routeFetch({ '/tr-1/register': json({ success: true, data: { replayed: true, entry: { id: 'e-1' } } }) });
+    const first = renderModal({ selectedPlayer: adaSelected });
+    await screen.findByText('Nightly');
+    fireEvent.click(screen.getByTestId('cashier-seat-tourn-register'));
+    await screen.findByText('Already Registered - Entry Confirmed: Ada Lovelace In Nightly');
+    expect(autoPrintReceipt).not.toHaveBeenCalled();
+    first.unmount();
+    fetchMock.mockReset();
+    routeFetch({ '/tr-1/register': ok() });
+    renderModal({ selectedPlayer: adaSelected });
+    await screen.findByText('Nightly');
+    fireEvent.click(screen.getByTestId('cashier-seat-tourn-register'));
+    await screen.findByText('Registered Ada Lovelace For Nightly');
+    await waitFor(() => expect(autoPrintReceipt).toHaveBeenCalledTimes(1));
+  });
+
+  it('the attempt is the tournament, the entrant and the re-entry, nothing else', () => {
+    const base = { tournamentId: 't', memberId: 'm' };
+    expect(registrationAttemptSignature(base)).toBe(registrationAttemptSignature({ ...base, userId: 'u', walkUpName: 'Ada' }));
+    expect(registrationAttemptSignature(base)).not.toBe(registrationAttemptSignature({ ...base, tournamentId: 't2' }));
+    expect(registrationAttemptSignature(base)).not.toBe(registrationAttemptSignature({ ...base, memberId: 'm2' }));
+    expect(registrationAttemptSignature(base)).not.toBe(registrationAttemptSignature({ ...base, reentryOf: 'e-1' }));
+    expect(registrationAttemptSignature({ tournamentId: 't', walkUpName: ' Grace   HOPPER ' }))
+      .toBe(registrationAttemptSignature({ tournamentId: 't', walkUpName: 'grace hopper' }));
+    expect(registrationAttemptSignature({ tournamentId: 't', walkUpName: 'Grace' }))
+      .not.toBe(registrationAttemptSignature({ tournamentId: 't', walkUpName: 'Ada' }));
   });
 });
