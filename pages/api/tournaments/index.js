@@ -50,6 +50,71 @@ import {
   cloneTournamentSeriesWithOffset,
 } from '../../../src/lib/commander/tournamentOperationsWave8';
 
+/**
+ * A tournament still marked scheduled or registration more than this long
+ * after its scheduled start never ran: the status was simply left behind.
+ */
+export const STALE_SCHEDULE_MS = 24 * 60 * 60 * 1000;
+const STALE_SCHEDULE_STATUSES = ['scheduled', 'registration'];
+const LIVE_STATUSES = ['running', 'paused', 'break', 'final_table', 'hand_for_hand'];
+
+/**
+ * Read-only flag for staff list rows. True when the status is scheduled or
+ * registration and scheduled_start is more than 24 hours in the past. Nothing
+ * is written: the row keeps its status, the caller decides to flag or hide it.
+ */
+export function isStaleSchedule(row, nowMs = Date.now()) {
+  if (!row || !STALE_SCHEDULE_STATUSES.includes(row.status)) return false;
+  const start = Date.parse(row.scheduled_start);
+  return Number.isFinite(start) && start < nowMs - STALE_SCHEDULE_MS;
+}
+
+/**
+ * The window a caller gets when it names no sort, status or date range.
+ *
+ * It used to be the first `limit` rows by scheduled_start ascending, i.e. the
+ * venue's OLDEST tournaments: past 50 events every caller that then looked for
+ * open or running statuses found none (the Cashier's Tournament Registration
+ * dialog listed nothing to register for). The window is anchored on now:
+ * running events and events starting from 24 hours ago onward, soonest first,
+ * then everything else (finished, cancelled, left-behind schedules), most
+ * recent first. The two reads are disjoint and together cover the venue.
+ */
+async function readCurrentFirstWindow(scopedQuery, limit, nowMs = Date.now()) {
+  const cutoff = new Date(nowMs - STALE_SCHEDULE_MS).toISOString();
+  const live = LIVE_STATUSES.join(',');
+  const [current, rest] = await Promise.all([
+    scopedQuery()
+      .not('status', 'in', '("completed","cancelled")')
+      .or(`status.in.(${live}),scheduled_start.gte.${cutoff}`)
+      .order('scheduled_start', { ascending: true })
+      .order('id', { ascending: true })
+      .limit(limit),
+    scopedQuery()
+      .or(`status.in.(completed,cancelled),and(status.not.in.(${live}),or(scheduled_start.lt.${cutoff},scheduled_start.is.null))`)
+      .order('scheduled_start', { ascending: false })
+      .order('id', { ascending: true })
+      .limit(limit),
+  ]);
+  if (current.error) throw current.error;
+  if (rest.error) throw rest.error;
+  const currentRows = current.data || [];
+  const seen = new Set(currentRows.map((t) => t.id));
+  const restRows = (rest.data || [])
+    .filter((t) => !seen.has(t.id))
+    .slice(0, Math.max(0, limit - currentRows.length));
+  const rows = [...currentRows, ...restRows];
+  const counted = Number.isFinite(current.count) && Number.isFinite(rest.count);
+  return {
+    rows,
+    totalCount: counted ? current.count + rest.count : null,
+    // Without a count, either read coming back full means more may exist.
+    truncated: counted
+      ? current.count + rest.count > rows.length
+      : currentRows.length >= limit || (rest.data || []).length >= limit,
+  };
+}
+
 let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
@@ -198,10 +263,15 @@ async function listTournaments(req, res) {
       `;
 
     const sortDescending = sort === 'desc';
+    const selectColumns = isVenueStaff ? `*, poker_venues (id, name, city, state)` : PUBLIC_COLUMNS;
+
+    // No sort, status or date range named: the caller wants "the venue's
+    // tournaments", which is the current ones, never the oldest history.
+    const currentFirst = !manager && !sort && !status && !from_date && !to_date;
 
     let query = getSupabase()
       .from('commander_tournaments')
-      .select(isVenueStaff ? `*, poker_venues (id, name, city, state)` : PUBLIC_COLUMNS)
+      .select(selectColumns, manager ? undefined : { count: 'exact' })
       .eq('venue_id', venue_id);
 
     // Only the staff manager walks the full schedule. A stable id cursor avoids
@@ -278,12 +348,60 @@ async function listTournaments(req, res) {
       }
     }
 
-    const { data: rawData, error } = await query;
+    let rawData;
+    // Truncation is never silent: every non-manager JSON response says whether
+    // rows were left out (the manager view pages by next_cursor instead).
+    let listMeta = null;
+    let windowFallback = false;
+    if (currentFirst) {
+      const scopedQuery = () => {
+        let scoped = getSupabase()
+          .from('commander_tournaments')
+          .select(selectColumns, { count: 'exact' })
+          .eq('venue_id', venue_id);
+        if (!isVenueStaff) {
+          scoped = scoped
+            .eq('poker_venues.is_active', true)
+            .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
+            .is('settings->>test_batch', null);
+        }
+        if (isVenueStaff) scoped = filterBatchQuery(scoped, 'settings->>test_batch', req.query.test_data);
+        return scoped;
+      };
+      try {
+        const page = await readCurrentFirstWindow(scopedQuery, limit);
+        rawData = page.rows;
+        listMeta = {
+          list_window: 'current_first',
+          truncated: page.truncated,
+          ...(isVenueStaff ? { total_count: page.totalCount } : {}),
+        };
+      } catch (windowError) {
+        // Kiosk, lobby and every TV read this list. If the windowed read is
+        // refused, answer with the plain read below and SAY SO in the response
+        // (list_window: 'plain_fallback') and the server log; never a 500 here.
+        console.error('[tournaments] current-first window failed; plain list served', windowError?.code || '', windowError?.message || windowError);
+        windowFallback = true;
+      }
+    }
+    if (!currentFirst || windowFallback) {
+      const { data: queryData, error, count } = await query;
+      if (error) throw error;
+      rawData = queryData;
+      if (!manager) {
+        const returned = (rawData || []).length;
+        const counted = Number.isFinite(count);
+        listMeta = {
+          list_window: windowFallback ? 'plain_fallback' : 'requested',
+          truncated: counted ? count > returned : returned >= limit,
+          ...(isVenueStaff ? { total_count: counted ? count : null } : {}),
+        };
+      }
+    }
 
-    if (error) throw error;
-
+    const nowMs = Date.now();
     const data = isVenueStaff
-      ? (rawData || [])
+      ? (rawData || []).map((t) => ({ ...t, is_stale_schedule: isStaleSchedule(t, nowMs) }))
       : (rawData || [])
         .filter((t) => isPublicTournamentRow(t))
         .map((t) => stripTournamentInternalFields(t));
@@ -328,6 +446,7 @@ async function listTournaments(req, res) {
         success: true,
         data: {
           tournaments: hydratedVenueRows,
+          ...(listMeta || {}),
           ...(venueFestival || {}),
           ...(venueEmbed || {}),
         },
@@ -338,6 +457,7 @@ async function listTournaments(req, res) {
         success: true,
         data: {
           tournaments: await withPrizePools(data || []),
+          ...(listMeta || {}),
           ...(venueEmbed || {}),
         },
       });
@@ -346,6 +466,7 @@ async function listTournaments(req, res) {
       success: true,
       data: {
         tournaments: await withPrizePools(data || []),
+        ...(listMeta || {}),
       },
     });
   } catch (error) {

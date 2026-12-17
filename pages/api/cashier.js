@@ -29,6 +29,9 @@ import {
   refuseWithoutDualCustody as sharedRefuseWithoutDualCustody,
 } from '../../src/lib/commander/dualCustody';
 import { broadcastTableSync } from '../../src/lib/commander/tableTabletAuth';
+import {
+  MEMBER_HISTORY_COLUMNS, memberTagFor, normalizeMemberId, resolveLinkedMembers,
+} from './cashier/title31';
 
 const { guardStaff, guardCageSecondFactor } = commanderAuth;
 
@@ -277,15 +280,84 @@ async function handleGet(req, res, staff) {
 
     const limit = Math.min(Math.max(parseInt(rawLimit, 10) || 100, 1), 500);
 
+    // Paging (2026-12-17): `offset` pages the ledger the way the tournament
+    // floor view does. A caller that sends no offset gets the response it
+    // always got.
+    const pagingRequested = req.query?.offset !== undefined;
+    let offset = 0;
+    if (pagingRequested) {
+      const rawOffset = req.query.offset;
+      if (typeof rawOffset !== 'string' || !/^[0-9]{1,7}$/.test(rawOffset.trim())) {
+        return res.status(400).json({ success: false, error: 'Invalid Offset' });
+      }
+      offset = parseInt(rawOffset.trim(), 10);
+    }
+
     if (req.query.member_id !== undefined) {
-      if (typeof req.query.member_id !== 'string' || !UUID_PATTERN.test(req.query.member_id)) {
+      const memberId = normalizeMemberId(req.query.member_id);
+      if (!memberId) {
         return res.status(400).json({ success: false, error: 'Invalid Member ID' });
       }
+      // A name is not an identity (2026-12-17). Rows that only share the
+      // member's name are returned when the caller asks for them, and every
+      // row then says how it was matched so the screen can label it.
+      const includeNameMatches = req.query.include_name_matches === '1';
+      let nameToMatch = '';
+      if (includeNameMatches) {
+        nameToMatch = typeof player_name === 'string' ? player_name.trim() : '';
+        if (!nameToMatch || nameToMatch.length > MAX_PLAYER_NAME_LENGTH) {
+          return res.status(400).json({ success: false, error: 'Player Name Required For Name Matches' });
+        }
+      }
       const { data, error } = await getSupabase().rpc('commander_member_cashier_history', {
-        p_venue: venue_id, p_member: req.query.member_id, p_limit: limit,
+        p_venue: venue_id, p_member: memberId, p_limit: limit,
       });
       if (error) throw error;
-      return res.status(200).json({ success: true, data: data.map(normalizeRow) });
+      // Cage rows written with the member selected carry [MEMBER:<id>] in notes.
+      const { data: tagged, error: taggedErr } = await getSupabase()
+        .from('commander_cash_transactions')
+        .select(MEMBER_HISTORY_COLUMNS)
+        .eq('venue_id', venue_id)
+        .like('notes', `%${memberTagFor(memberId)}%`)
+        .order('created_at', { ascending: false })
+        .limit(limit);
+      if (taggedErr) throw taggedErr;
+      const byId = new Map();
+      for (const row of [...(data || []), ...(tagged || [])]) {
+        if (row && !byId.has(row.id)) byId.set(row.id, row);
+      }
+      const newestFirst = (a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''))
+        || String(a.id).localeCompare(String(b.id));
+      const memberRows = [...byId.values()].sort(newestFirst);
+      if (!includeNameMatches) {
+        return res.status(200).json({ success: true, data: memberRows.slice(0, limit).map(normalizeRow) });
+      }
+
+      const { data: candidates, error: nameErr } = await getSupabase()
+        .from('commander_cash_transactions')
+        .select(`${MEMBER_HISTORY_COLUMNS}, session_id, prepaid_receipt_id, prepaid_void_receipt_id`)
+        .eq('venue_id', venue_id)
+        .eq('player_name', nameToMatch)
+        .order('created_at', { ascending: false })
+        .limit(limit);
+      if (nameErr) throw nameErr;
+      const unlinked = (candidates || []).filter((row) => row && !byId.has(row.id));
+      // A row tied to any member by id is never offered as a name match: it is
+      // either this member's (already above) or provably someone else's.
+      const linked = await resolveLinkedMembers(getSupabase(), venue_id, unlinked);
+      const nameRows = unlinked
+        .filter((row) => linked.get(row.id) === null)
+        .map(({ session_id: _s, prepaid_receipt_id: _p, prepaid_void_receipt_id: _v, ...row }) => row);
+      const merged = [
+        ...memberRows.map((row) => ({ ...normalizeRow(row), matched_by: 'member' })),
+        ...nameRows.map((row) => ({ ...normalizeRow(row), matched_by: 'name' })),
+      ].sort(newestFirst).slice(0, limit);
+      return res.status(200).json({
+        success: true,
+        data: merged,
+        member_matched_count: merged.filter((row) => row.matched_by === 'member').length,
+        name_matched_count: merged.filter((row) => row.matched_by === 'name').length,
+      });
     }
 
     let dayKey = null;
@@ -330,7 +402,7 @@ async function handleGet(req, res, staff) {
     const summary = buildDailySummary(allTransactions);
     // The shift report filters and exports the complete date window in the browser.
     const reportRead = req.query?.report === 'daily' && Boolean(day);
-    let transactions = reportRead ? allTransactions : allTransactions.slice(0, limit);
+    let transactions = reportRead ? allTransactions : allTransactions.slice(offset, offset + limit);
     if (reportRead) {
       const tenderById = await readCashierTenderDetails(getSupabase(), venue_id, transactions);
       transactions = transactions.map((tx) => ({ ...tx, ...tenderById.get(tx.id) }));
@@ -357,6 +429,16 @@ async function handleGet(req, res, staff) {
       business_date: dayKey,
       business_today: todayKey,
       summary,
+      ...(pagingRequested && !reportRead ? {
+        page: {
+          limit,
+          offset,
+          returned: transactions.length,
+          total: allTransactions.length,
+          has_more: offset + transactions.length < allTransactions.length,
+          next_offset: offset + transactions.length < allTransactions.length ? offset + transactions.length : null,
+        },
+      } : {}),
     });
   } catch (err) {
     console.warn('Cashier GET error:', err);
@@ -381,6 +463,7 @@ export async function handlePost(req, res, staff, operation) {
       payment_method,
       notes: rawNotes,
     } = req.body || {};
+    const suppliedMemberId = req.body?.member_id;
 
     const resolvedActor = await resolveVerifiedActor(req, staff);
     if (resolvedActor.error) {
@@ -492,6 +575,45 @@ export async function handlePost(req, res, staff, operation) {
       const prefix = '[TABLE CREDIT]';
       if (!notes) notes = `${prefix} Table #${parsedTableNumber}`;
       else if (!notes.startsWith(prefix)) notes = `${prefix} Table #${parsedTableNumber} - ${notes}`;
+    }
+
+    // 2026-12-17: the member the cashier selected is recorded on the row as
+    // the ledger's existing [MEMBER:<id>] note tag (the tag membership and
+    // prepaid sales already write and member merge already rewrites), so the
+    // row is this member's by id and not by a shared name. Membership and
+    // prepaid sales bind the member inside their own settlement functions.
+    let linkedMemberId = null;
+    const memberLinkOffered = suppliedMemberId !== undefined && suppliedMemberId !== null && suppliedMemberId !== '';
+    if (memberLinkOffered && !membershipSale && !req.body?.prepaid_card && !isTableChipOp) {
+      linkedMemberId = normalizeMemberId(suppliedMemberId);
+      if (!linkedMemberId) {
+        return res.status(400).json({ success: false, code: 'INVALID_MEMBER', error: 'Invalid Member ID' });
+      }
+      const { data: memberRow, error: memberErr } = await getSupabase()
+        .from('commander_members')
+        .select('id, venue_id')
+        .eq('id', linkedMemberId)
+        .maybeSingle();
+      if (memberErr) {
+        console.error('[cashier] member lookup error:', memberErr.message || memberErr);
+        return res.status(503).json({ success: false, code: 'MEMBER_CHECK_UNAVAILABLE', error: 'Could Not Verify The Member, Try Again' });
+      }
+      if (!memberRow || memberRow.venue_id === null || memberRow.venue_id === undefined
+        || String(memberRow.venue_id) !== String(venue_id)) {
+        return res.status(404).json({ success: false, code: 'MEMBER_NOT_FOUND', error: 'Member Not Found For This Room' });
+      }
+      const tag = memberTagFor(linkedMemberId);
+      const withoutTags = String(notes || '').replace(/\s*\[MEMBER:[^\]]*\]/gi, '').trim();
+      if (withoutTags.length + tag.length + 1 > MAX_NOTES_LENGTH) {
+        return res.status(400).json({
+          success: false,
+          error: `Notes Must Be ${MAX_NOTES_LENGTH - tag.length - 1} Characters Or Fewer When A Member Is Selected`,
+        });
+      }
+      notes = withoutTags ? `${withoutTags} ${tag}` : tag;
+    } else if (notes && !membershipSale && !req.body?.prepaid_card) {
+      // The tag is an identity claim. Only the verified branch above writes it.
+      notes = notes.replace(/\s*\[MEMBER:[^\]]*\]/gi, '').trim() || null;
     }
 
     const parsedSeatNumber = seat_number !== undefined && seat_number !== null && seat_number !== ''
@@ -634,6 +756,7 @@ export async function handlePost(req, res, staff, operation) {
         amount: roundMoney(parsedAmount),
         method: normalizedMethod,
         table_number: baseRow.table_number,
+        ...(linkedMemberId ? { member_id: linkedMemberId } : {}),
       },
       req,
     });

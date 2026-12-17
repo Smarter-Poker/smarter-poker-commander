@@ -363,6 +363,33 @@ export default function LeaguesManagementPage() {
     return () => standingsRequest.current?.abort();
   }, [leagueExpandedId, fetchStandings]);
 
+  // A link that names a league (?league_id=<id>, e.g. the cashier's League
+  // Escrow panel) opens that league: the status filter is cleared so the row
+  // is listed, the row is expanded through the same state a click sets, and
+  // it is scrolled into view. Applied once per linked id, after the list has
+  // loaded, so later clicks are never overridden.
+  const linkedLeagueId = router.isReady
+    ? String((Array.isArray(router.query.league_id) ? router.query.league_id[0] : router.query.league_id) || '').trim()
+    : '';
+  const appliedLeagueLink = useRef(null);
+  useEffect(() => {
+    if (!linkedLeagueId || leaguesLoading || leaguesError) return;
+    if (appliedLeagueLink.current === linkedLeagueId) return;
+    appliedLeagueLink.current = linkedLeagueId;
+    const linked = leagues.find((l) => String(l.id) === linkedLeagueId);
+    if (!linked) {
+      showToast('error', 'The Linked League Was Not Found In This Room');
+      return;
+    }
+    setLeagueStatusFilter('all');
+    setLeagueExpandedId(linked.id);
+  }, [linkedLeagueId, leagues, leaguesLoading, leaguesError, showToast]);
+  useEffect(() => {
+    if (!linkedLeagueId || String(leagueExpandedId || '') !== linkedLeagueId) return;
+    if (typeof document === 'undefined') return;
+    document.getElementById(`league-row-${linkedLeagueId}`)?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+  }, [linkedLeagueId, leagueExpandedId]);
+
   useCommanderSync(staff?.venue_id || '', () => {
     fetchLeagues();
     if (leagueExpandedId) fetchStandings(leagueExpandedId);
@@ -829,7 +856,7 @@ export default function LeaguesManagementPage() {
                 const eventsScored = summary?.total_events ?? league.events_count ?? 0;
 
                 return (
-                  <div key={league.id} className="cmd-panel overflow-hidden">
+                  <div key={league.id} id={`league-row-${league.id}`} className="cmd-panel overflow-hidden">
                     <button
                       aria-expanded={isExpanded}
                       onClick={() => handleLeagueExpand(league.id)}

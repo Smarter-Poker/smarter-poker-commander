@@ -45,6 +45,101 @@ function roundMoney(value) {
   return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MEMBER_TAG_PATTERN = /\[MEMBER:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]/i;
+const MAX_PLAYER_NAME_LENGTH = 120;
+const MEMBER_HISTORY_LIMIT = 500;
+
+/** The receipt fields commander_member_cashier_history returns. */
+export const MEMBER_HISTORY_COLUMNS = 'id, type, amount, notes, created_at, voided_at, payment_method';
+
+/** A member id as the ledger stores it (lower case), or null when it is not one. */
+export function normalizeMemberId(value) {
+  return typeof value === 'string' && UUID_PATTERN.test(value.trim()) ? value.trim().toLowerCase() : null;
+}
+
+/** The ledger's note tag for a member (cageTags.js: internal, hidden from staff). */
+export function memberTagFor(memberId) {
+  return `[MEMBER:${memberId}]`;
+}
+
+/** The member a ledger note is tagged with, or null. */
+export function memberTagOf(notes) {
+  const match = String(notes || '').match(MEMBER_TAG_PATTERN);
+  return match ? match[1].toLowerCase() : null;
+}
+
+/** Marks a row that is tied to a member this lookup cannot name. */
+export const LINKED_TO_ANOTHER_RECORD = 'linked';
+
+/**
+ * Who each ledger row belongs to BY ID (2026-12-17). A name is not an
+ * identity: two members can share one. A row is tied to a member by its
+ * [MEMBER:<id>] note tag or by the member on its table session. Membership and
+ * prepaid card sales are always settled for one member, so one of those with
+ * no readable tag is reported as LINKED_TO_ANOTHER_RECORD, never as unlinked.
+ * Returns Map(row id -> member id | LINKED_TO_ANOTHER_RECORD | null).
+ * Rows need: id, notes, session_id, type, prepaid_receipt_id, prepaid_void_receipt_id.
+ */
+export async function resolveLinkedMembers(supabase, venueId, rows) {
+  const result = new Map();
+  const bySession = new Map();
+  for (const row of rows || []) {
+    if (!row) continue;
+    const tagged = memberTagOf(row.notes);
+    if (tagged) {
+      result.set(row.id, tagged);
+    } else if (row.session_id) {
+      if (!bySession.has(row.session_id)) bySession.set(row.session_id, []);
+      bySession.get(row.session_id).push(row);
+    } else if (row.type === 'membership' || row.prepaid_receipt_id || row.prepaid_void_receipt_id) {
+      result.set(row.id, LINKED_TO_ANOTHER_RECORD);
+    } else {
+      result.set(row.id, null);
+    }
+  }
+  const sessionIds = [...bySession.keys()];
+  for (let start = 0; start < sessionIds.length; start += 100) {
+    const chunk = sessionIds.slice(start, start + 100);
+    const { data, error } = await supabase
+      .from('commander_table_sessions')
+      .select('id, member_id')
+      .eq('venue_id', venueId)
+      .in('id', chunk);
+    if (error) throw error;
+    const memberBySession = new Map((data || []).map((s) => [s.id, s.member_id ? String(s.member_id).toLowerCase() : null]));
+    for (const sessionId of chunk) {
+      const owner = memberBySession.has(sessionId) ? memberBySession.get(sessionId) : null;
+      for (const row of bySession.get(sessionId)) result.set(row.id, owner);
+    }
+  }
+  return result;
+}
+
+function cageRow(p, extra = {}) {
+  return {
+    player_key: p.player_key,
+    player_id: null,
+    player_name: p.player_name,
+    cash_in: p.cash_in_usd,
+    cash_out: p.cash_out_usd,
+    total_cash: roundMoney(p.cash_in_usd + p.cash_out_usd),
+    transaction_count: p.transaction_count,
+    last_transaction_at: p.last_transaction_at,
+    structuring_review: p.structuring_review,
+    tier: cageTitle31Tier(p, p.cash_in_usd, p.cash_out_usd),
+    ...extra,
+  };
+}
+
+/** One person's Title 31 row from the rows given, or null when none count. */
+function aggregateAsOnePlayer(rows, memberId, playerName, matchedBy) {
+  if (!rows.length) return null;
+  const day = evaluateTitle31DailyCash(rows.map((row) => ({ ...row, player_id: memberId, player_name: playerName })));
+  const p = day.players[0];
+  return p ? cageRow(p, { player_id: memberId, matched_by: matchedBy }) : null;
+}
+
 /**
  * The cage's tier for one player's day: the shared Title 31 flags
  * (complianceGuard.classifyTitle31Flags) plus the cage-only Watch tier.
@@ -79,6 +174,22 @@ export default async function handler(req, res) {
 
     if (denyCrossVenue(res, staff, { venue_id }, 'Title 31 Compliance')) return;
 
+    // One member by id (2026-12-17). The cage used to download the room's
+    // list and pick the selected player out of it by name.
+    const memberRequested = req.query?.member_id !== undefined;
+    const memberId = memberRequested ? normalizeMemberId(req.query.member_id) : null;
+    if (memberRequested && !memberId) {
+      return res.status(400).json({ success: false, error: 'Invalid Member ID' });
+    }
+    const includeNameMatches = memberRequested && req.query?.include_name_matches === '1';
+    let nameToMatch = '';
+    if (includeNameMatches) {
+      nameToMatch = typeof req.query?.player_name === 'string' ? req.query.player_name.trim() : '';
+      if (!nameToMatch || nameToMatch.length > MAX_PLAYER_NAME_LENGTH) {
+        return res.status(400).json({ success: false, error: 'Player Name Required For Name Matches' });
+      }
+    }
+
     const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venue_id);
     const suppliedDate = req.query?.date;
     const rawDate = typeof suppliedDate === 'string' ? suppliedDate.trim() : '';
@@ -100,7 +211,7 @@ export default async function handler(req, res) {
 
     const txRows = await readSnapshotRows(() => getSupabase()
       .from('commander_cash_transactions')
-      .select('id, session_id, player_name, type, amount, payment_method, notes, voided_at, created_at')
+      .select('id, session_id, player_name, type, amount, payment_method, notes, voided_at, created_at, prepaid_receipt_id, prepaid_void_receipt_id')
       .eq('venue_id', venue_id)
       .is('voided_at', null)
       .gte('created_at', bounds.start)
@@ -113,18 +224,7 @@ export default async function handler(req, res) {
     // structuring review.
     const day = evaluateTitle31DailyCash(txRows);
     const players = day.players
-      .map((p) => ({
-        player_key: p.player_key,
-        player_id: null,
-        player_name: p.player_name,
-        cash_in: p.cash_in_usd,
-        cash_out: p.cash_out_usd,
-        total_cash: roundMoney(p.cash_in_usd + p.cash_out_usd),
-        transaction_count: p.transaction_count,
-        last_transaction_at: p.last_transaction_at,
-        structuring_review: p.structuring_review,
-        tier: cageTitle31Tier(p, p.cash_in_usd, p.cash_out_usd),
-      }))
+      .map((p) => cageRow(p))
       .sort((a, b) => b.total_cash - a.total_cash);
 
     const ctr_count = players.filter((p) => p.tier === 'ctr').length;
@@ -132,21 +232,60 @@ export default async function handler(req, res) {
     const watch_count = players.filter((p) => p.tier === 'watch').length;
     const structuring_count = day.structuring_alert_count;
 
-    return res.status(200).json({
-      success: true,
-      data: {
-        business_date: businessDate,
-        timezone: timeZone,
-        watch_threshold: WATCH_THRESHOLD,
-        mtl_threshold: MTL_THRESHOLD,
-        ctr_threshold: CTR_THRESHOLD,
-        ctr_count,
-        mtl_count,
-        watch_count,
-        structuring_count,
-        players,
-      },
-    });
+    const base = {
+      business_date: businessDate,
+      timezone: timeZone,
+      watch_threshold: WATCH_THRESHOLD,
+      mtl_threshold: MTL_THRESHOLD,
+      ctr_threshold: CTR_THRESHOLD,
+      ctr_count,
+      mtl_count,
+      watch_count,
+      structuring_count,
+    };
+
+    if (!memberRequested) {
+      return res.status(200).json({ success: true, data: { ...base, players } });
+    }
+
+    const { data: memberRecord, error: memberErr } = await getSupabase()
+      .from('commander_members')
+      .select('id, venue_id, first_name, last_name')
+      .eq('id', memberId)
+      .maybeSingle();
+    if (memberErr) throw memberErr;
+    if (!memberRecord || String(memberRecord.venue_id) !== String(venue_id)) {
+      return res.status(404).json({ success: false, error: 'Member Not Found For This Room' });
+    }
+    const memberName = `${memberRecord.first_name || ''} ${memberRecord.last_name || ''}`.trim() || 'Member';
+
+    // Membership and prepaid card receipts are tied to the member through
+    // private settlement links only this function reads. Newest first, so a
+    // business day is covered unless one member has more than 500 receipts.
+    const { data: linkedReceipts, error: linkedErr } = await getSupabase()
+      .rpc('commander_member_cashier_history', { p_venue: venue_id, p_member: memberId, p_limit: MEMBER_HISTORY_LIMIT });
+    if (linkedErr) throw linkedErr;
+    const settledForMember = new Set((linkedReceipts || []).map((row) => row.id));
+    const linked = await resolveLinkedMembers(getSupabase(), venue_id, txRows);
+    const ownerOf = (row) => (settledForMember.has(row.id) ? memberId : linked.get(row.id) ?? null);
+
+    const memberRows = txRows.filter((row) => ownerOf(row) === memberId);
+    const member = aggregateAsOnePlayer(memberRows, memberId, memberName, 'member');
+    const data = { ...base, member_id: memberId, member, players: member ? [member] : [] };
+
+    if (includeNameMatches) {
+      // Opt in: same-name rows tied to NO member by id. They may be this
+      // member's walk-up cash or a namesake's, so they are reported apart and
+      // marked; rows tied to a different member are never included.
+      const wanted = nameToMatch.toLowerCase();
+      const nameRows = txRows.filter((row) => ownerOf(row) === null
+        && String(row.player_name || '').trim().toLowerCase() === wanted);
+      data.name_match = aggregateAsOnePlayer(nameRows, null, nameToMatch, 'name');
+      data.combined = aggregateAsOnePlayer([...memberRows, ...nameRows], memberId, memberName,
+        nameRows.length ? 'member+name' : 'member');
+    }
+
+    return res.status(200).json({ success: true, data });
   } catch (err) {
     try {
       reportApiError(err, req);

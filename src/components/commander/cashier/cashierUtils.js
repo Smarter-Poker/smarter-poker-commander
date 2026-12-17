@@ -187,6 +187,28 @@ export function formatCurrency(amount) {
 }
 
 /**
+ * Which opening bank the cage drawer bar is showing, and whether it is the one
+ * on record. The bank recorded at Open Day (summary.opening_bank from
+ * GET /api/commander/cashier) is what Close Day, Shift Handoff and the Daily
+ * Summary reconcile against. A value typed at the cashier is a draft held on
+ * that device only: nothing saves it, so the bar must say so whenever the
+ * draft is what it is adding up.
+ *   source: 'recorded' (showing the recorded bank), 'draft' (showing a typed
+ *   value that is not the recorded bank) or 'none' (nothing recorded, nothing typed)
+ */
+export function resolveOpeningBank(recordedBank, draftValue) {
+  const recordedNumber = recordedBank === null || recordedBank === undefined || recordedBank === ''
+    ? NaN
+    : Number(recordedBank);
+  const recorded = Number.isFinite(recordedNumber) && recordedNumber >= 0 ? roundMoney(recordedNumber) : null;
+  const typed = parseFloat(draftValue);
+  const amount = roundMoney(Math.max(0, Number.isFinite(typed) ? typed : 0));
+  if (recorded !== null && amount === recorded) return { amount, recorded, source: 'recorded' };
+  if (recorded === null && amount === 0) return { amount, recorded, source: 'none' };
+  return { amount, recorded, source: 'draft' };
+}
+
+/**
  * Compute Live Daily Cage Drawer Reconciliation from server summary + transactions list.
  * Prefers server summary fields when provided, while guaranteeing clean numeric defaults
  * even if the API returns partial data or an empty array.
