@@ -2066,10 +2066,6 @@ export default function Cashier() {
     else if (action === 'tournament_cash_out') setShowTournamentCashOut(true);
   };
 
-  const toastClassesFor = (type) => (type === 'error'
-    ? 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/30'
-    : 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/30');
-
   return (
     <CommanderLayout title="Cashier" backHref="/commander/dashboard">
       <SEOHead title="Commander - Cashier" description="Club Commander Poker Room Management Tool." noindex={true} />
@@ -2084,17 +2080,19 @@ export default function Cashier() {
         {messages.length > 0 && (
           <div className="fixed top-3 inset-x-4 z-[100000] mx-auto max-w-xl flex flex-col gap-2 pointer-events-none" data-testid="cashier-toast">
             {messages.map((item) => (
-              <div
+              <SatinPanel
                 key={item.id}
-                className={`px-4 py-3 rounded-xl flex items-center gap-2 text-sm font-medium shadow-2xl backdrop-blur ${toastClassesFor(item.type)}`}
+                className={cashierStyles.toast}
                 role={item.type === 'success' ? 'status' : 'alert'}
                 data-testid="cashier-toast-message"
                 data-message-type={item.type}
               >
-                {item.type === 'success'
-                  ? <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  : <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />}
-                <span className="flex-1 min-w-0">{item.text}</span>
+                <span className={cashierStyles.toastIcon} aria-hidden="true">
+                  {item.type === 'success'
+                    ? <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                    : <AlertTriangle className="w-4 h-4" aria-hidden="true" />}
+                </span>
+                <span className={cashierStyles.toastText}>{item.text}</span>
                 {item.type !== 'success' && (
                   <SatinButton
                     variant="ghost"
@@ -2102,12 +2100,12 @@ export default function Cashier() {
                     onClick={() => dismissMessage(item.id)}
                     aria-label="Dismiss Message"
                     data-testid="cashier-toast-dismiss"
-                    className="pointer-events-auto shrink-0 inline-flex items-center gap-1 text-xs font-bold"
+                    className={`pointer-events-auto ${cashierStyles.toastDismiss}`}
                   >
                     <X className="w-3.5 h-3.5" aria-hidden="true" /> Dismiss
                   </SatinButton>
                 )}
-              </div>
+              </SatinPanel>
             ))}
           </div>
         )}

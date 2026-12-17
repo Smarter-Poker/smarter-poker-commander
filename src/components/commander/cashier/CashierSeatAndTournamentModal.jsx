@@ -49,7 +49,9 @@ import {
   playScanTone,
   recordScanTelemetry,
 } from '../../../lib/commander/scanFeedback';
-import { SatinButton, SatinChip, SatinDialog } from '../shared/Satin';
+import { SatinButton, SatinChip, SatinDialog, SatinPanel } from '../shared/Satin';
+import { SatinInput, SatinSelect } from '../shared/SatinForms';
+import dlg from './CashierDialogs.module.css';
 import { extractErrorMessage } from './cashierUtils';
 import {
   realMemberId,
@@ -1155,51 +1157,50 @@ export default function CashierSeatAndTournamentModal({
   const showTitle31Alert = title31NeedsAlert(title31Row);
 
   const scanPanel = (
-    <div className="space-y-2.5">
-      <p className="text-xs font-semibold text-[#BDD0E2]">
+    <div className={dlg.panelStack}>
+      <p className={dlg.labelPlain}>
         Scan A Member QR Card (Camera Or Bluetooth / USB Scanner) Or Enter Card Number
       </p>
-      <form onSubmit={handleManualCodeScan} className="flex gap-2">
-        <input
+      <form onSubmit={handleManualCodeScan} className={dlg.fieldRow}>
+        <SatinInput
           ref={scanInputRef}
           type="text"
           value={scanInput}
           onChange={(e) => setScanInput(e.target.value)}
           placeholder="Scan QR Code Or Card Number..."
-          className="flex-1 bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] outline-none focus:border-[#1054AE]"
+          className={dlg.field}
         />
-        <SatinButton variant="primary" size="sm" type="submit" disabled={scanningCode || !scanInput.trim()}>
+        <SatinButton variant="primary" type="submit" disabled={scanningCode || !scanInput.trim()} className={dlg.touch}>
           {scanningCode ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Lookup'}
         </SatinButton>
       </form>
       {cameraOn && (
         <div
           data-testid="cashier-seat-tourn-camera"
-          className="relative rounded-xl overflow-hidden border-2 border-[#445E77] bg-black"
+          className={dlg.camera}
         >
-          <video ref={videoRef} className="w-full aspect-[4/3] object-cover" playsInline muted />
-          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-            <div className="w-40 h-40 border-2 border-white/30 rounded-2xl" />
+          <video ref={videoRef} playsInline muted />
+          <div className={dlg.cameraAim}>
+            <div />
           </div>
         </div>
       )}
       <SatinButton
         variant={cameraOn ? 'danger' : 'secondary'}
-        size="sm"
         onClick={() => (cameraOn ? stopCamera() : startCamera())}
         data-testid="cashier-seat-tourn-camera-toggle"
-        className="w-full inline-flex items-center justify-center gap-1.5 text-xs"
+        className={`${dlg.touch} ${dlg.block}`}
       >
-        <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
+        <QrCode className="w-4 h-4" aria-hidden="true" />
         {cameraOn ? 'Stop Camera' : 'Scan With Camera'}
       </SatinButton>
-      <div className="pt-1 space-y-2" data-testid="cashier-seat-tourn-find-by-name">
-        <label htmlFor="cashier-seat-tourn-name-search" className="block text-xs font-semibold text-[#BDD0E2]">
+      <div className={dlg.group} data-testid="cashier-seat-tourn-find-by-name">
+        <label htmlFor="cashier-seat-tourn-name-search" className={dlg.labelPlain}>
           Find By Name Or Phone
         </label>
-        <div className="relative">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#BDD0E2]" aria-hidden="true" />
-          <input
+        <div className={dlg.fieldIcon}>
+          <Search className="w-4 h-4" aria-hidden="true" />
+          <SatinInput
             id="cashier-seat-tourn-name-search"
             data-testid="cashier-seat-tourn-name-search"
             type="search"
@@ -1218,52 +1219,48 @@ export default function CashierSeatAndTournamentModal({
               }
             }}
             placeholder="Search By Name Or Phone..."
-            className="w-full bg-[#132A42] border border-[#5A7590] rounded-lg pl-9 pr-9 py-2 text-sm text-[#F2F7FF] outline-none focus:border-[#1054AE]"
+            className={dlg.field}
           />
           {nameLoading && (
-            <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 animate-spin text-[#F2F7FF]" aria-hidden="true" />
+            <Loader2 className={`w-4 h-4 animate-spin ${dlg.fieldBusy}`} aria-hidden="true" />
           )}
         </div>
         {nameError && (
-          <p role="alert" data-testid="cashier-seat-tourn-name-error" className="text-xs font-semibold text-[#EF4444]">{nameError}</p>
+          <p role="alert" data-testid="cashier-seat-tourn-name-error" className={dlg.alertText}>{nameError}</p>
         )}
         {nameResults.length > 0 && (
-          <ul className="space-y-1.5" aria-label="Matching Members">
+          <ul className={dlg.list} aria-label="Matching Members">
             {nameResults.map((m) => {
               const name = m.name || `${m.first_name || ''} ${m.last_name || ''}`.trim() || 'Unknown';
               const refusal = memberSearchRefusal(m);
               return (
                 <li key={m.id}>
-                  <button
-                    type="button"
+                  <SatinButton
+                    variant="card"
                     disabled={Boolean(refusal)}
                     onClick={() => handlePickSearchResult(m)}
                     data-testid="cashier-seat-tourn-name-result"
-                    className={`w-full rounded-lg border px-3 py-2 flex items-center justify-between gap-2 text-left ${
-                      refusal
-                        ? 'border-[#EF4444]/50 bg-[#EF4444]/10 cursor-not-allowed'
-                        : 'border-[#5A7590] bg-[#132A42]/60 hover:bg-[#1B3753] active:bg-[#1B3753]'
-                    }`}
+                    className={`${dlg.result} ${refusal ? dlg.resultRefused : ''}`}
                   >
-                    <span className="min-w-0">
-                      <span className="block text-sm font-bold text-[#F2F7FF] truncate">{name}</span>
-                      <span className="block text-xs font-mono text-[#BDD0E2] truncate">
+                    <span className={dlg.rowCopy}>
+                      <span className={dlg.playerName}>{name}</span>
+                      <span className={`${dlg.playerMeta} ${dlg.mono}`}>
                         {m.member_number ? `Card #${m.member_number}` : 'No Card Number'}
                       </span>
                     </span>
                     {refusal && (
-                      <span className="shrink-0 px-2 py-0.5 rounded-full text-[11px] font-bold border border-[#EF4444] text-[#F2F7FF] bg-[#EF4444]/20">
+                      <span className={`${dlg.badge} ${dlg.badgeDanger}`}>
                         {refusal}
                       </span>
                     )}
-                  </button>
+                  </SatinButton>
                 </li>
               );
             })}
           </ul>
         )}
         {!nameLoading && !nameError && nameResults.length === 0 && nameSearchedFor && nameSearchedFor === nameQuery.trim() && (
-          <p className="text-xs text-[#BDD0E2]" data-testid="cashier-seat-tourn-name-empty">No Players Found</p>
+          <p className={dlg.hint} data-testid="cashier-seat-tourn-name-empty">No Players Found</p>
         )}
       </div>
     </div>
@@ -1282,44 +1279,43 @@ export default function CashierSeatAndTournamentModal({
     const isSingleQuick = !stale && openTournaments.length === 1 && !isAlreadyActive;
 
     return (
-      <div
+      <SatinPanel
         key={t.id}
+        depth="inset"
         data-testid={stale ? 'cashier-seat-tourn-stale-card' : 'cashier-seat-tourn-card'}
-        className="bg-[#040D18] border rounded-xl p-3.5 space-y-2.5"
-        style={{ borderColor: isSingleQuick ? '#1054AE' : '#445E77' }}
+        className={`${dlg.event} ${isSingleQuick ? dlg.eventLead : ''}`}
       >
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <p className="text-sm font-bold text-[#F2F7FF] truncate">{t.name || 'Tournament'}</p>
-            <p className="text-xs text-[#BDD0E2]">
+        <div>
+          <div>
+            <p className={dlg.eventName}>{t.name || 'Tournament'}</p>
+            <p className={dlg.eventMeta}>
               Buy-In ${totalBuyIn.toLocaleString()} · {String(t.status || 'open').replace(/_/g, ' ').toUpperCase()}
               {isSingleQuick ? ' · 1-Tap Ready' : ''}
               {stale ? ' · Past Start' : ''}
             </p>
             {isAlreadyActive && (
-              <p className="text-xs font-semibold text-[#F2F7FF] mt-1">
+              <p className={dlg.eventNote}>
                 Already Entered{existingEntry.table_number && existingEntry.seat_number
                   ? ` (Table ${existingEntry.table_number} Seat ${existingEntry.seat_number})`
                   : ''}
               </p>
             )}
             {isEliminated && (
-              <p className="text-xs font-semibold text-[#BDD0E2] mt-1">
+              <p className={dlg.eventNote}>
                 Prior Entry Eliminated - Eligible For Re-Entry
               </p>
             )}
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className={dlg.eventActions}>
           {isAlreadyActive ? (
             <>
               {t.allows_rebuys && (
                 <SatinButton
                   variant="primary"
-                  size="sm"
                   disabled={submitting}
                   onClick={() => handleEntryRebuyOrAddon(t, existingEntry, 'rebuy')}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 text-xs"
+                  className={dlg.eventPrimary}
                 >
                   <RefreshCw className="w-3.5 h-3.5" /> Record Rebuy
                 </SatinButton>
@@ -1327,10 +1323,9 @@ export default function CashierSeatAndTournamentModal({
               {t.allows_addon && !existingEntry.addon_taken && (
                 <SatinButton
                   variant="primary"
-                  size="sm"
                   disabled={submitting}
                   onClick={() => handleEntryRebuyOrAddon(t, existingEntry, 'addon')}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 text-xs"
+                  className={dlg.eventPrimary}
                 >
                   <PlusCircle className="w-3.5 h-3.5" /> Record Add-On
                 </SatinButton>
@@ -1339,11 +1334,10 @@ export default function CashierSeatAndTournamentModal({
           ) : (
             <SatinButton
               variant="primary"
-              size="sm"
               disabled={submitting || (!selectedPlayer && !walkUp)}
               onClick={() => handleQuickRegisterTournament(t, { reentryOf: isEliminated ? (existingEntry?.entry_id || existingEntry?.id) : null })}
               data-testid="cashier-seat-tourn-register"
-              className="flex-1 inline-flex items-center justify-center gap-1.5 text-xs"
+              className={dlg.eventPrimary}
             >
               {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trophy className="w-3.5 h-3.5" />}
               {isEliminated
@@ -1357,17 +1351,16 @@ export default function CashierSeatAndTournamentModal({
           )}
           <SatinButton
             variant="secondary"
-            size="sm"
             onClick={() => {
               onClose?.();
               router.push(regHref);
             }}
-            className="inline-flex items-center justify-center gap-1.5 text-xs"
+            className={dlg.eventSecondary}
           >
             <ExternalLink className="w-3.5 h-3.5" /> Full Registration
           </SatinButton>
         </div>
-      </div>
+      </SatinPanel>
     );
   };
 
@@ -1377,40 +1370,42 @@ export default function CashierSeatAndTournamentModal({
       open={true}
       onDismiss={onClose}
       label={mode === 'seat_cash' ? 'Seat In Cash Game' : 'Tournament Registration'}
-      sheetClassName="bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-lg max-h-[88vh] overflow-y-auto p-5 shadow-2xl text-[#F2F7FF]"
+      sheetClassName={`${dlg.sheet} ${dlg.sheetWide}`}
     >
-      <div className="flex items-center justify-between mb-3">
-        <h3 className="text-lg font-bold flex items-center gap-2">
+      <div className={dlg.head}>
+        <h3 className={dlg.title}>
           {mode === 'seat_cash'
-            ? <><Armchair className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" /> Seat In Cash Game</>
-            : <><Trophy className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" /> Tournament Registration</>}
+            ? <><span className={dlg.headIcon}><Armchair className="w-5 h-5" aria-hidden="true" /></span> Seat In Cash Game</>
+            : <><span className={dlg.headIcon}><Trophy className="w-5 h-5" aria-hidden="true" /></span> Tournament Registration</>}
         </h3>
-        <button
-          type="button"
+        <SatinButton
+          variant="secondary"
+          size="lg"
           onClick={onClose}
           aria-label="Close Modal"
-          className="p-1.5 rounded-lg text-[#BDD0E2] hover:bg-[#132A42]"
+          className={dlg.close}
         >
           <X className="w-5 h-5" />
-        </button>
+        </SatinButton>
       </div>
 
+      <div className={`${dlg.body} ${dlg.tGrid}`}>
       {/* Selected Player Banner with Face-Match Avatar, Compliance Alerts & Title 31 Badge */}
-      <div className="bg-[#040D18] border border-[#445E77] rounded-xl p-3.5 mb-4 space-y-2.5">
+      <SatinPanel depth="inset" className={`${dlg.panel} ${dlg.panelStack} ${dlg.tLead}`}>
         {selectedPlayer ? (
           <>
-            <div className="flex items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-11 h-11 rounded-xl border border-[#2A4560] bg-[#132A42] overflow-hidden shrink-0 flex items-center justify-center">
+            <div className={`${dlg.noticeRow} ${dlg.noticeBetween}`}>
+              <div className={dlg.noticeRow}>
+                <div className={dlg.avatar}>
                   {photoUrl ? (
-                    <img src={photoUrl} alt={playerDisplayName} className="w-full h-full object-cover" />
+                    <img src={photoUrl} alt={playerDisplayName} />
                   ) : (
-                    <span className="text-xs font-extrabold text-[#F2F7FF]">{initialsFor(playerDisplayName)}</span>
+                    <span>{initialsFor(playerDisplayName)}</span>
                   )}
                 </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-bold text-[#F2F7FF] truncate">{playerDisplayName}</p>
-                  <p className="text-xs font-mono text-[#BDD0E2] truncate">
+                <div className={dlg.playerCopy}>
+                  <p className={dlg.playerName}>{playerDisplayName}</p>
+                  <p className={`${dlg.playerMeta} ${dlg.mono}`}>
                     {selectedPlayer.member_number || qrPayload || 'No Card Code'}
                     {showClubFeatures && typeof selectedPlayer.time_balance_minutes === 'number'
                       ? ` · ${Math.floor(selectedPlayer.time_balance_minutes / 60)}h ${selectedPlayer.time_balance_minutes % 60}m Time`
@@ -1423,30 +1418,24 @@ export default function CashierSeatAndTournamentModal({
               </div>
               <SatinButton
                 variant="secondary"
-                size="sm"
                 onClick={() => {
                   stopCamera();
                   setScanInput('');
                   setChangingPlayer((prev) => !prev);
                 }}
                 data-testid="cashier-seat-tourn-change-player"
-                className="inline-flex items-center gap-1.5 shrink-0 text-xs"
+                className={dlg.touch}
               >
-                <QrCode className="w-3.5 h-3.5" aria-hidden="true" /> {changingPlayer ? 'Keep Player' : 'Change Player'}
+                <QrCode className="w-4 h-4" aria-hidden="true" /> {changingPlayer ? 'Keep Player' : 'Change Player'}
               </SatinButton>
             </div>
 
             {memberAlerts.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
+              <div className={dlg.badges}>
                 {memberAlerts.map((al) => (
                   <span
                     key={al.code}
-                    className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border"
-                    style={
-                      al.severity === 'danger'
-                        ? { backgroundColor: 'rgba(239, 68, 68, 0.18)', borderColor: '#EF4444', color: '#F2F7FF' }
-                        : { backgroundColor: '#132A42', borderColor: '#1054AE', color: '#F2F7FF' }
-                    }
+                    className={`${dlg.badge} ${al.severity === 'danger' ? dlg.badgeDanger : ''}`}
                   >
                     {al.label}
                   </span>
@@ -1458,15 +1447,11 @@ export default function CashierSeatAndTournamentModal({
               <div
                 role="alert"
                 data-testid="cashier-title31-scan-alert"
-                className="rounded-lg border px-3 py-2 flex items-start gap-2 text-xs"
-                style={{
-                  backgroundColor: title31Row.tier === 'ctr' ? 'rgba(239, 68, 68, 0.16)' : 'rgba(16, 84, 174, 0.2)',
-                  borderColor: title31Row.tier === 'ctr' ? '#EF4444' : '#1054AE',
-                }}
+                className={`${dlg.notice} ${title31Row.tier === 'ctr' ? dlg.noticeDanger : ''}`}
               >
-                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-[#F2F7FF]" />
-                <div className="min-w-0">
-                  <p className="font-bold text-[#F2F7FF]">
+                <ShieldAlert className="w-4 h-4" />
+                <div>
+                  <p className={dlg.noticeTitle}>
                     {title31Row.tier === 'ctr'
                       ? 'Title 31 CTR Threshold Exceeded ($10,000+)'
                       : title31Row.tier === 'mtl'
@@ -1475,11 +1460,11 @@ export default function CashierSeatAndTournamentModal({
                           ? 'Title 31 Structuring Review Flag'
                           : 'Title 31 Watch Level ($2,000+)'}
                   </p>
-                  <p className="text-[11px] text-[#BDD0E2] mt-0.5">
+                  <p className={dlg.noticeCopy}>
                     Today Cash In: ${Number(title31Row.cash_in || 0).toLocaleString()} · Cash Out: ${Number(title31Row.cash_out || 0).toLocaleString()}
                   </p>
                   {title31UnlinkedTotal > 0 && (
-                    <p className="text-[11px] font-semibold text-[#F2F7FF] mt-0.5" data-testid="cashier-title31-includes-unlinked">
+                    <p className={`${dlg.noticeCopy} ${dlg.strong}`} data-testid="cashier-title31-includes-unlinked">
                       {`Includes $${title31UnlinkedTotal.toLocaleString()} Of Same-Name Activity Not Linked To A Card - Verify ID`}
                     </p>
                   )}
@@ -1490,13 +1475,13 @@ export default function CashierSeatAndTournamentModal({
               <div
                 role="note"
                 data-testid="cashier-title31-unconfirmed"
-                className="rounded-lg border border-dashed border-[#5A7590] bg-[#132A42]/50 px-3 py-2 text-xs"
+                className={`${dlg.notice} ${dlg.noticeDashed} ${dlg.noticeColumn}`}
               >
-                <p className="font-bold text-[#F2F7FF]">Unconfirmed: Same Name, Not Linked To This Card</p>
-                <p className="text-[11px] text-[#BDD0E2] mt-0.5">
+                <p className={dlg.noticeTitle}>Unconfirmed: Same Name, Not Linked To This Card</p>
+                <p className={dlg.noticeCopy}>
                   Today Cash In: ${Number(title31Unconfirmed.cash_in || 0).toLocaleString()} · Cash Out: ${Number(title31Unconfirmed.cash_out || 0).toLocaleString()}
                 </p>
-                <p className="text-[11px] text-[#BDD0E2] mt-0.5">
+                <p className={dlg.noticeCopy}>
                   This May Be Another Person With The Same Name. It Is Not Counted In The Alert For This Member.
                 </p>
               </div>
@@ -1507,15 +1492,15 @@ export default function CashierSeatAndTournamentModal({
           <>
             {scanPanel}
             {mode === 'register_tournament' && (
-              <div className="pt-3 mt-1 border-t border-[#445E77]/60 space-y-2" data-testid="cashier-walk-up-panel">
-                <p className="text-xs font-bold text-[#F2F7FF]">Walk-Up (No Member Card)</p>
-                <p className="text-[11px] text-[#BDD0E2]">
+              <div className={dlg.walkUp} data-testid="cashier-walk-up-panel">
+                <p className={dlg.noticeTitle}>Walk-Up (No Member Card)</p>
+                <p className={dlg.hint}>
                   Registers By Name Only. The Entry Is Not Linked To A Member Account.
                 </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <div>
-                    <label htmlFor="cashier-walk-up-name" className="block text-[11px] font-semibold text-[#BDD0E2] mb-1">Walk-Up Name (Required)</label>
-                    <input
+                <div className={dlg.fieldPair}>
+                  <div className={dlg.fieldLabel}>
+                    <label htmlFor="cashier-walk-up-name" className={dlg.labelPlain}>Walk-Up Name (Required)</label>
+                    <SatinInput
                       id="cashier-walk-up-name"
                       data-testid="cashier-walk-up-name"
                       type="text"
@@ -1524,12 +1509,12 @@ export default function CashierSeatAndTournamentModal({
                       value={walkUpName}
                       onChange={(e) => setWalkUpName(e.target.value)}
                       placeholder="First And Last Name"
-                      className="w-full bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] outline-none focus:border-[#1054AE]"
+                      className={dlg.field}
                     />
                   </div>
-                  <div>
-                    <label htmlFor="cashier-walk-up-phone" className="block text-[11px] font-semibold text-[#BDD0E2] mb-1">Phone (Optional)</label>
-                    <input
+                  <div className={dlg.fieldLabel}>
+                    <label htmlFor="cashier-walk-up-phone" className={dlg.labelPlain}>Phone (Optional)</label>
+                    <SatinInput
                       id="cashier-walk-up-phone"
                       data-testid="cashier-walk-up-phone"
                       type="tel"
@@ -1538,7 +1523,7 @@ export default function CashierSeatAndTournamentModal({
                       value={walkUpPhone}
                       onChange={(e) => setWalkUpPhone(e.target.value)}
                       placeholder="Phone Number"
-                      className="w-full bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] outline-none focus:border-[#1054AE]"
+                      className={dlg.field}
                     />
                   </div>
                 </div>
@@ -1546,65 +1531,66 @@ export default function CashierSeatAndTournamentModal({
             )}
           </>
         )}
-      </div>
+      </SatinPanel>
 
       {errorMsg && (
-        <div role="alert" className="mb-3 p-3 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/50 text-xs font-semibold text-[#EF4444] flex items-center gap-2">
-          <AlertTriangle className="w-4 h-4 shrink-0" />
-          <span>{errorMsg}</span>
+        <div role="alert" className={`${dlg.notice} ${dlg.noticeDanger} ${dlg.tErr}`}>
+          <AlertTriangle className="w-4 h-4" />
+          <span className={dlg.noticeDangerText}>{errorMsg}</span>
         </div>
       )}
 
       {(voucherLoading || voucherInfo?.ticket) && (
         <div
           data-testid="cashier-satellite-voucher-banner"
-          className="mb-4 p-3.5 rounded-xl bg-[#132A42] border border-[#1054AE] space-y-2.5 text-xs"
+          className={`${dlg.notice} ${dlg.noticeColumn} ${dlg.tVoucher}`}
         >
           {voucherLoading ? (
-            <div className="flex items-center gap-2 text-[#BDD0E2]">
-              <Loader2 className="w-4 h-4 animate-spin text-[#F2F7FF]" />
+            <div className={dlg.noticeRow}>
+              <Loader2 className="w-4 h-4 animate-spin" />
               <span>Verifying Satellite Seat Voucher...</span>
             </div>
           ) : (
             <>
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="font-bold text-sm text-[#F2F7FF] flex items-center gap-1.5">
-                    <Ticket className="w-4 h-4 shrink-0 text-[#F2F7FF]" />
+              <div className={`${dlg.noticeRow} ${dlg.noticeBetween}`}>
+                <div>
+                  <p className={`${dlg.noticeTitle} ${dlg.noticeRow}`}>
+                    <Ticket className="w-4 h-4 shrink-0" />
                     <span>{voucherInfo.ticket.voucher_code}</span>
                     {voucherInfo.signatureVerified && (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] bg-[#0C55C0] text-white">
+                      <span className={`${dlg.badge} ${dlg.badgeSolid}`}>
                         Signed QR
                       </span>
                     )}
                   </p>
-                  <p className="text-[#BDD0E2] mt-0.5">
-                    Holder: <strong className="text-[#F2F7FF]">{voucherInfo.ticket.player_name || 'Unassigned'}</strong>
-                    {' · '}Seat Value: <strong className="text-[#F2F7FF]">${Number(voucherInfo.ticket.buyin_value || 0).toLocaleString()}</strong>
-                    {' · '}Status: <strong className="text-[#F2F7FF] uppercase">{voucherInfo.ticket.status || 'issued'}</strong>
+                  <p className={dlg.noticeCopy}>
+                    Holder: <strong className={dlg.strong}>{voucherInfo.ticket.player_name || 'Unassigned'}</strong>
+                    {' · '}Seat Value: <strong className={dlg.strong}>${Number(voucherInfo.ticket.buyin_value || 0).toLocaleString()}</strong>
+                    {' · '}Status: <strong className={`${dlg.strong} uppercase`}>{voucherInfo.ticket.status || 'issued'}</strong>
                   </p>
                 </div>
-                <button
-                  type="button"
+                <SatinButton
+                  variant="ghost"
+                  size="lg"
                   onClick={() => {
                     setVoucherInfo(null);
                     setVoucherToken('');
                     onClearVoucher?.();
                   }}
                   aria-label="Clear Satellite Voucher"
-                  className="p-1 rounded-lg text-[#BDD0E2] hover:bg-[#0A1829]"
+                  className={dlg.iconKey}
                 >
                   <X className="w-4 h-4" />
-                </button>
+                </SatinButton>
               </div>
               {String(voucherInfo.ticket.status || '').toLowerCase() !== 'redeemed' && (
-                <div className="space-y-2 pt-1">
+                <div className={dlg.group}>
                   {((voucherInfo.eligibleTournaments?.length > 0 ? voucherInfo.eligibleTournaments : tournaments).length > 1) && !voucherInfo.ticket.target_tournament_id && (
-                    <select
+                    <SatinSelect
                       aria-label="Target Tournament For Satellite Voucher"
                       value={voucherTargetId}
                       onChange={(e) => setVoucherTargetId(e.target.value)}
-                      className="w-full bg-[#040D18] border border-[#445E77] rounded-lg px-2.5 py-1.5 text-xs text-[#F2F7FF]"
+                      className={dlg.field}
                     >
                       <option value="">Select Target Tournament...</option>
                       {(voucherInfo.eligibleTournaments?.length > 0 ? voucherInfo.eligibleTournaments : tournaments).map((t) => (
@@ -1612,16 +1598,16 @@ export default function CashierSeatAndTournamentModal({
                           {t.name} (${Number(t.buyin_amount || 0).toLocaleString()})
                         </option>
                       ))}
-                    </select>
+                    </SatinSelect>
                   )}
                   <SatinButton
                     type="button"
                     variant="primary"
-                    size="sm"
+                    size="lg"
                     disabled={submitting}
                     onClick={handleRedeemSatelliteVoucher}
                     data-testid="cashier-redeem-satellite-voucher-btn"
-                    className="w-full justify-center"
+                    className={dlg.block}
                   >
                     {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Redeem Satellite Voucher & Register'}
                   </SatinButton>
@@ -1633,20 +1619,19 @@ export default function CashierSeatAndTournamentModal({
       )}
 
       {successMsg && (
-        <div role="status" className="mb-3 p-3 rounded-xl bg-[#1054AE]/25 border border-[#1054AE] text-xs font-semibold text-[#F2F7FF] space-y-2">
-          <div className="flex items-center gap-2">
+        <div role="status" className={`${dlg.notice} ${dlg.noticeColumn} ${dlg.tOk}`}>
+          <div className={dlg.noticeRow}>
             <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>{successMsg}</span>
+            <span className={dlg.strong}>{successMsg}</span>
           </div>
           {lastSeatTicket && (
-            <div className="flex flex-wrap items-center gap-2 pt-1">
+            <div className={dlg.noticeActions}>
               <SatinButton
                 variant="secondary"
-                size="sm"
                 disabled={printingSeatTicket}
                 onClick={() => handlePrintSeatTicket(lastSeatTicket)}
                 data-testid="cashier-print-seat-ticket-btn"
-                className="inline-flex items-center gap-1.5 text-xs"
+                className={dlg.touch}
               >
                 {printingSeatTicket
                   ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
@@ -1655,9 +1640,8 @@ export default function CashierSeatAndTournamentModal({
               </SatinButton>
               <SatinButton
                 variant="ghost"
-                size="sm"
                 onClick={() => onClose?.()}
-                className="text-xs"
+                className={dlg.touch}
               >
                 Done
               </SatinButton>
@@ -1667,26 +1651,26 @@ export default function CashierSeatAndTournamentModal({
       )}
 
       {loading ? (
-        <div className="py-10 flex justify-center">
-          <Loader2 className="w-6 h-6 animate-spin text-[#F2F7FF]" />
+        <div className={`${dlg.status} ${dlg.tMain}`}>
+          <Loader2 className="w-6 h-6 animate-spin" />
         </div>
       ) : loadFailed ? (
-        <div className="text-center py-6">
-          <SatinButton variant="secondary" onClick={loadData} data-testid="cashier-seat-tourn-retry">
+        <div className={`${dlg.status} ${dlg.tMain}`}>
+          <SatinButton variant="secondary" size="lg" onClick={loadData} data-testid="cashier-seat-tourn-retry">
             <RefreshCw className="w-4 h-4 mr-1.5 inline" aria-hidden="true" /> Try Again
           </SatinButton>
         </div>
       ) : mode === 'seat_cash' ? (
-        <div className="space-y-4">
+        <div className={`${dlg.stack} ${dlg.tMain}`}>
           {tables.length === 0 ? (
-            <p className="text-sm text-[#BDD0E2] text-center py-6">
+            <p className={dlg.empty}>
               No Active Cash Tables Found At This Club.
             </p>
           ) : (
             <>
-              <div>
-                <label className="block text-xs font-semibold text-[#BDD0E2] mb-1.5">Select Cash Table</label>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              <div className={dlg.group}>
+                <label className={dlg.label}>Select Cash Table</label>
+                <div className={`${dlg.tiles} ${dlg.tilesTwo}`}>
                   {tables.map((t) => {
                     const active = String(t.table_number) === String(selectedTableNum);
                     return (
@@ -1697,7 +1681,7 @@ export default function CashierSeatAndTournamentModal({
                           setSelectedTableNum(String(t.table_number));
                           setSelectedSeatNum('');
                         }}
-                        className="w-full justify-center py-2 text-xs"
+                        className={`${dlg.chip} ${dlg.block}`}
                       >
                         Table {t.table_number}
                         {t.stakes ? ` (${t.stakes})` : ''}
@@ -1707,12 +1691,12 @@ export default function CashierSeatAndTournamentModal({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-[#BDD0E2] mb-1.5">
+              <div className={dlg.group}>
+                <label className={dlg.label}>
                   Seat Number (Optional - Leave Auto For First Open Seat)
                 </label>
-                <div className="flex flex-wrap gap-1.5">
-                  <SatinChip selected={selectedSeatNum === ''} onClick={() => setSelectedSeatNum('')}>
+                <div className={dlg.chipRow}>
+                  <SatinChip selected={selectedSeatNum === ''} onClick={() => setSelectedSeatNum('')} className={dlg.chip}>
                     Auto Seat
                   </SatinChip>
                   {Array.from({ length: maxSeats }, (_, idx) => String(idx + 1)).map((seat) => (
@@ -1720,6 +1704,7 @@ export default function CashierSeatAndTournamentModal({
                       key={seat}
                       selected={selectedSeatNum === seat}
                       onClick={() => setSelectedSeatNum(seat)}
+                      className={dlg.chip}
                     >
                       Seat {seat}
                     </SatinChip>
@@ -1729,9 +1714,10 @@ export default function CashierSeatAndTournamentModal({
 
               <SatinButton
                 variant="primary"
+                size="lg"
                 onClick={handleSeatInCashGame}
                 disabled={submitting || !selectedPlayer || !qrPayload || !selectedTableNum}
-                className="w-full py-3 flex items-center justify-center gap-2 font-bold"
+                className={dlg.submit}
               >
                 {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Armchair className="w-4 h-4" />}
                 {submitting ? 'Seating Player...' : 'Seat Player In Cash Game'}
@@ -1740,14 +1726,15 @@ export default function CashierSeatAndTournamentModal({
           )}
         </div>
       ) : (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="block text-xs font-semibold text-[#BDD0E2]">Payment Method</label>
-            <div className="flex flex-wrap items-center gap-1.5">
+        <div className={`${dlg.stack} ${dlg.tSpread}`}>
+          <div className={dlg.tPay}>
+            <label className={`${dlg.label} ${dlg.tLabel}`}>Payment Method</label>
+            <div className={`${dlg.toggles} ${dlg.tToggles}`}>
               <SatinChip
                 selected={rapidReg}
                 onClick={() => setRapidReg((prev) => !prev)}
                 data-testid="cashier-rapid-reg-toggle"
+                className={dlg.toggle}
               >
                 {rapidReg
                   ? `Rapid Reg: On${rapidRegCount > 0 ? ` (${rapidRegCount})` : ''}`
@@ -1759,18 +1746,20 @@ export default function CashierSeatAndTournamentModal({
                   userToggledSeatCardRef.current = true;
                   setAutoPrintSeatCard((prev) => !prev);
                 }}
+                className={dlg.toggle}
               >
-                <Printer className="w-3 h-3 mr-1 inline" />
+                <Printer className="w-3.5 h-3.5 shrink-0" />
                 {autoPrintSeatCard ? 'Auto-Print Seat Card: On' : 'Auto-Print Seat Card: Off'}
               </SatinChip>
             </div>
           </div>
-          <div className="flex flex-wrap gap-1.5">
+          <div className={`${dlg.methods} ${dlg.tMethods}`}>
             {CASH_TX_PAYMENT_METHOD_OPTIONS.map((pm) => (
               <SatinChip
                 key={pm.value}
                 selected={payMethod === pm.value}
                 onClick={() => setPayMethod(pm.value)}
+                className={dlg.method}
               >
                 {pm.label}
               </SatinChip>
@@ -1778,10 +1767,11 @@ export default function CashierSeatAndTournamentModal({
           </div>
 
           {tournaments.length === 0 ? (
-            <div className="text-center py-6 space-y-3">
-              <p className="text-sm text-[#BDD0E2]">No Open Tournaments Available For Registration.</p>
+            <div className={`${dlg.status} ${dlg.statusColumn} ${dlg.tList}`}>
+              <p>No Open Tournaments Available For Registration.</p>
               <SatinButton
                 variant="secondary"
+                size="lg"
                 onClick={() => {
                   onClose?.();
                   router.push('/commander/tournament-controls');
@@ -1791,50 +1781,49 @@ export default function CashierSeatAndTournamentModal({
               </SatinButton>
             </div>
           ) : (
-            <div className="space-y-2.5">
+            <div className={`${dlg.panelStack} ${dlg.tList}`}>
               {entryLookupFailed && (
-                <p role="status" data-testid="cashier-entry-lookup-failed" className="text-xs font-semibold text-[#BDD0E2]">
+                <p role="status" data-testid="cashier-entry-lookup-failed" className={dlg.hint}>
                   Could Not Check Existing Entries For This Player.
                 </p>
               )}
               {openTournaments.length === 0 && (
-                <p className="text-sm text-[#BDD0E2] text-center py-3" data-testid="cashier-seat-tourn-none-open">
+                <p className={dlg.empty} data-testid="cashier-seat-tourn-none-open">
                   No Open Tournaments Available For Registration.
                 </p>
               )}
               {openTournaments.map((t) => renderTournamentCard(t, false))}
               {staleTournaments.length > 0 && (
-                <div className="rounded-xl border border-[#445E77] bg-[#132A42]/40 p-3 space-y-2.5" data-testid="cashier-seat-tourn-stale-group">
-                  <button
-                    type="button"
+                <div className={`${dlg.notice} ${dlg.noticeDashed} ${dlg.noticeColumn}`} data-testid="cashier-seat-tourn-stale-group">
+                  <SatinButton
+                    variant="ghost"
                     aria-expanded={showStaleTournaments}
                     onClick={() => setShowStaleTournaments((prev) => !prev)}
                     data-testid="cashier-seat-tourn-stale-toggle"
-                    className="w-full flex items-center justify-between gap-2 text-left text-xs font-bold text-[#F2F7FF]"
+                    className={dlg.disclosure}
                   >
                     <span>Past Start, Still Open ({staleTournaments.length})</span>
-                    <span className="text-[#BDD0E2] font-semibold">{showStaleTournaments ? 'Hide' : 'Show'}</span>
-                  </button>
-                  <p className="text-[11px] text-[#BDD0E2]">
+                    <span>{showStaleTournaments ? 'Hide' : 'Show'}</span>
+                  </SatinButton>
+                  <p className={dlg.hint}>
                     These Events Are More Than A Day Past Their Scheduled Start And Were Never Run Or Closed. Confirm With The Tournament Director Before Registering Anyone.
                   </p>
                   {showStaleTournaments && staleTournaments.map((t) => renderTournamentCard(t, true))}
                 </div>
               )}
               {listTruncated && (
-                <p role="status" data-testid="cashier-seat-tourn-truncated" className="text-xs font-semibold text-[#BDD0E2]">
+                <p role="status" data-testid="cashier-seat-tourn-truncated" className={dlg.hint}>
                   Not Every Tournament Is Listed Here. Open Tournament Controls To Find One That Is Missing.
                 </p>
               )}
-              <div className="pt-2 border-t border-[#445E77]/60 flex justify-end">
+              <div className={dlg.footRow}>
                 <SatinButton
                   variant="secondary"
-                  size="sm"
                   onClick={() => {
                     onClose?.();
                     router.push('/commander/tournament-controls');
                   }}
-                  className="text-xs"
+                  className={dlg.touch}
                 >
                   Open Tournament Controls
                 </SatinButton>
@@ -1843,6 +1832,7 @@ export default function CashierSeatAndTournamentModal({
           )}
         </div>
       )}
+      </div>
     </SatinDialog>
   );
 }

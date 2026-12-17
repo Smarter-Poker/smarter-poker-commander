@@ -1,5 +1,7 @@
 import { useConfirmationClub } from '../../../lib/commander/clubConfirmation';
-import { SatinButton } from '../shared/Satin';
+import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
+import { SatinInput } from '../shared/SatinForms';
+import dlg from './CashierDialogs.module.css';
 /**
  * Lazy-Loaded Secondary Modals & Panels for /commander/cashier
  *
@@ -10,10 +12,46 @@ import { SatinButton } from '../shared/Satin';
 import {
   Lock, Loader2, Delete, QrCode, Search, ChevronDown, Users,
   DollarSign, Banknote, CreditCard, CheckCircle2, AlertTriangle, Printer,
-  RefreshCw, Receipt,
+  RefreshCw, Receipt, X, Clock, Crown, ChevronRight,
 } from 'lucide-react';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS, cashTxPaymentMethodLabel } from '../../../lib/commander/paymentMethods';
 import { resolveTxType, getTxDisplayMeta, displayTxNotes } from './cashierUtils';
+
+
+/** Shared satin chrome for the cashier dialogs. The scrim keeps the legacy
+ *  `fixed inset-0 z-50` layer and click-to-close; the sheet is the satin face. */
+function DialogHead({ title, closeLabel, onClose, Icon }) {
+  return (
+    <div className={dlg.head}>
+      <div className={dlg.headText}>
+        {Icon && <span className={dlg.headIcon} aria-hidden="true"><Icon size={21} /></span>}
+        <h3 className={dlg.title}>{title}</h3>
+      </div>
+      <SatinButton variant="secondary" size="lg" aria-label={closeLabel} onClick={onClose} className={dlg.close}>
+        <X size={20} aria-hidden="true" />
+      </SatinButton>
+    </div>
+  );
+}
+
+function PaymentMethodGrid({ value, onChange, withIcons = false }) {
+  return (
+    <div className={dlg.methods}>
+      {CASH_TX_PAYMENT_METHOD_OPTIONS.map((opt) => (
+        <SatinChip
+          key={opt.value}
+          selected={value === opt.value}
+          onClick={() => onChange(opt.value)}
+          className={dlg.method}
+        >
+          {withIcons && opt.value === 'cash' && <Banknote className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+          {withIcons && opt.value === 'card' && <CreditCard className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+          {opt.label}
+        </SatinChip>
+      ))}
+    </div>
+  );
+}
 
 export function CashierPinSubmitButton({
   action,
@@ -28,55 +66,57 @@ export function CashierPinSubmitButton({
 }) {
   const club = useConfirmationClub();
   return (
-    <>
-      <p className="normal-case">{club.name}</p>
+    <div className={dlg.submitBlock}>
+      <p className={`normal-case ${dlg.clubLine}`}>{club.name}</p>
       {pinCached && (
-        <div className="flex items-center justify-between p-2 rounded-lg bg-[#0C55C0]/10 mb-2">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
-            <span className="text-xs text-[#F2F7FF] font-medium">
+        <SatinPanel depth="row" className={dlg.verified}>
+          <div>
+            <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>
               Verified As {verifiedStaff?.display_name || 'Staff'}
             </span>
           </div>
-          <button type="button" onClick={onLockPin} className="text-xs text-[#BDD0E2] flex items-center gap-1">
-            <Lock className="w-3 h-3" aria-hidden="true" /> Lock
-          </button>
-        </div>
+          <SatinButton variant="ghost" size="sm" onClick={onLockPin} className={dlg.touch}>
+            <Lock className="w-3.5 h-3.5" aria-hidden="true" /> Lock
+          </SatinButton>
+        </SatinPanel>
       )}
-      <button
-        type="button"
+      <SatinButton
+        variant={/^#ef4444$/i.test(String(color)) ? 'danger' : 'primary'}
+        size="lg"
         onClick={() => onRequestPin(action)}
         disabled={actionLoading || disabled}
-        className="w-full py-3.5 rounded-xl text-base font-bold flex items-center justify-center gap-2 text-white active:opacity-80 disabled:opacity-50"
-        style={{ backgroundColor: color }}
+        className={dlg.submit}
       >
         {actionLoading ? (
           <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
         ) : (
-          !pinCached && <Lock className="w-4 h-4 mr-1" aria-hidden="true" />
+          !pinCached && <Lock className="w-4 h-4" aria-hidden="true" />
         )}
         {label}
-      </button>
-    </>
+      </SatinButton>
+    </div>
   );
 }
 
 export function CashierSuccessOverlay({ successOverlay }) {
   if (!successOverlay) return null;
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/90" style={{ animation: 'fadeIn 0.2s ease-out' }}>
-      <div className="bg-[#0A1829] rounded-2xl px-10 py-8 text-center border border-[#445E77] shadow-2xl" style={{ animation: 'scaleIn 0.3s ease-out', minWidth: '320px' }}>
-        <div className="w-24 h-24 rounded-full bg-[#0C55C0]/20 flex items-center justify-center mx-auto mb-5">
-          <CheckCircle2 className="w-14 h-14 text-[#F2F7FF]" aria-hidden="true" />
+    <div className={`fixed inset-0 z-[60] ${dlg.scrim} ${dlg.scrimKeypad}`} style={{ animation: 'fadeIn 0.2s ease-out' }}>
+      <div className={`cmd-satin-sheet ${dlg.sheet} ${dlg.sheetNarrow}`} style={{ animation: 'scaleIn 0.3s ease-out' }}>
+        <div className={dlg.success}>
+          <div className={dlg.successIcon}>
+            <CheckCircle2 className="w-12 h-12" aria-hidden="true" />
+          </div>
+          <h2 className={dlg.successTitle}>{successOverlay.title}</h2>
+          <p className={dlg.successAmount}>{successOverlay.amount}</p>
+          <p className={dlg.successDetail}>{successOverlay.detail}</p>
+          {successOverlay.balance && (
+            <SatinPanel as="p" depth="row" className={dlg.successBalance}>
+              {successOverlay.balance}
+            </SatinPanel>
+          )}
         </div>
-        <h2 className="text-2xl font-bold text-[#F2F7FF] mb-2">{successOverlay.title}</h2>
-        <p className="text-4xl font-black text-[#F2F7FF] mb-3">{successOverlay.amount}</p>
-        <p className="text-base text-[#BDD0E2] mb-1">{successOverlay.detail}</p>
-        {successOverlay.balance && (
-          <p className="text-sm font-semibold text-[#F2F7FF] mt-2 bg-[#0C55C0]/10 px-4 py-2 rounded-xl inline-block">
-            {successOverlay.balance}
-          </p>
-        )}
       </div>
     </div>
   );
@@ -248,165 +288,152 @@ export function CashierAddTimeModal({
   const timePrice = selectedOpt?.price || 0;
 
   return (
-    <div className="fixed inset-0 bg-black/90 z-50 flex flex-col" onClick={onClose}>
-      <div className="bg-[#0A1829] w-full h-full overflow-y-auto p-5" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-bold text-[#F2F7FF]">Add Time</h3>
-          <button type="button" aria-label="Close Add Time Modal" onClick={onClose} className="text-[#BDD0E2] text-2xl leading-none">&times;</button>
-        </div>
-        {selectedPlayer ? (
-          <div className="bg-[#0C55C0]/10 border border-[#1054AE]/30 rounded-xl p-3 mb-4 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Users className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
-              <span className="text-sm text-[#F2F7FF] font-medium">{selectedPlayer.player_name}</span>
-            </div>
-            <span className="text-xs text-[#F2F7FF] font-medium">
-              Balance: {Math.floor((selectedPlayer.time_balance_minutes || 0) / 60)}h {(selectedPlayer.time_balance_minutes || 0) % 60}m
-            </span>
-          </div>
-        ) : (
-          <div className="mb-4">
-            <p className="text-xs text-[#EF4444] font-semibold mb-2">Select A Player First</p>
-            <button
-              type="button"
-              onClick={onFindPlayer}
-              className="w-full bg-[#0C55C0] text-white py-3.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2"
-            >
-              <Search className="w-4 h-4" aria-hidden="true" /> Scan Or Search For Player
-            </button>
-          </div>
-        )}
+    <div className={`fixed inset-0 z-50 ${dlg.scrim}`} onClick={onClose}>
+      <div className={`cmd-satin-sheet ${dlg.sheet} ${dlg.sheetWide}`} onClick={(e) => e.stopPropagation()}>
+        <DialogHead title="Add Time" closeLabel="Close Add Time Modal" onClose={onClose} Icon={Clock} />
+        <div className={`${dlg.body} ${dlg.split}`}>
+          <div className={`${dlg.stack} ${dlg.splitLead}`}>
+            {selectedPlayer ? (
+              <SatinPanel depth="inset" className={dlg.player}>
+                <span className={dlg.avatar} aria-hidden="true"><Users className="w-5 h-5" /></span>
+                <div className={dlg.playerCopy}>
+                  <span className={dlg.playerName}>{selectedPlayer.player_name}</span>
+                </div>
+                <span className={dlg.playerAside}>
+                  Balance: {Math.floor((selectedPlayer.time_balance_minutes || 0) / 60)}h {(selectedPlayer.time_balance_minutes || 0) % 60}m
+                </span>
+              </SatinPanel>
+            ) : (
+              <div className={dlg.group}>
+                <p className={dlg.alertText}>Select A Player First</p>
+                <SatinButton variant="primary" size="lg" onClick={onFindPlayer} className={dlg.block}>
+                  <Search className="w-4 h-4" aria-hidden="true" /> Scan Or Search For Player
+                </SatinButton>
+              </div>
+            )}
 
-        {timePricingUnavailable ? (
-          <div className="mb-4 p-4 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/35">
-            <div className="flex items-center gap-2 mb-2">
-              <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0" aria-hidden="true" />
-              <span className="text-sm text-[#EF4444] font-bold">{timeRateUnavailableLabel}</span>
-            </div>
-            <p className="text-xs text-[#BDD0E2] mb-3">
-              Unable To Load Hourly Time Rate Or Packages. Time Sales Are Blocked To Prevent Free Grants.
-            </p>
-            <button
-              type="button"
-              onClick={onRetryPricing}
-              disabled={pricingLoading}
-              className="px-3.5 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${pricingLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
-              {retryPricingLabel}
-            </button>
-          </div>
-        ) : (
-          <>
-            <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">Select Time Package</p>
-            <div className="grid grid-cols-2 gap-2 mb-4">
-              {timeOptions.map((opt) => (
-                <button
-                  key={opt.key}
-                  type="button"
-                  onClick={() => setSelectedTime(opt.key)}
-                  className={`py-3 px-2 rounded-xl text-left ${selectedTime === opt.key ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#F2F7FF] active:bg-[#1B3753]'}`}
-                >
-                  <span className="text-sm font-bold block">{opt.label}</span>
-                  <span className={`text-xs font-semibold ${selectedTime === opt.key ? 'text-white/80' : 'text-[#F2F7FF]'}`}>
-                    {formatCurrency(opt.price)}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </>
-        )}
-
-        {selectedTime && !timePricingUnavailable && (
-          <div className="bg-[#0C55C0]/10 border border-[#1054AE]/30 rounded-xl p-4 mb-4 flex items-center justify-between">
-            <span className="text-sm font-semibold text-[#F2F7FF]">Total Due</span>
-            <span className="text-2xl font-black text-[#F2F7FF]">{formatCurrency(timePrice)}</span>
-          </div>
-        )}
-
-        <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">Payment Method</p>
-        <div className="grid grid-cols-4 gap-1.5 mb-4">
-          {CASH_TX_PAYMENT_METHOD_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              onClick={() => setTimePayMethod(opt.value)}
-              className={`py-2.5 px-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1 ${
-                timePayMethod === opt.value ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
-
-        <CashierPinSubmitButton
-          action="addtime"
-          color="#0C55C0"
-          label={
-            timePricingUnavailable
-              ? timeRateUnavailableLabel
-              : `Collect ${formatCurrency(timePrice)} - ${selectedOpt?.label || 'Time'}`
-          }
-          disabled={timePricingUnavailable || !selectedTime || !selectedPlayer?.id || timePrice <= 0}
-          pinCached={pinCached}
-          verifiedStaff={verifiedStaff}
-          actionLoading={actionLoading}
-          onLockPin={onLockPin}
-          onRequestPin={onRequestPin}
-        />
-
-        {(!selectedPlayer?.id || !selectedTime) && !timePricingUnavailable && (
-          <p className="text-xs text-center text-[#BDD0E2] mt-2">
-            {!selectedPlayer?.id ? 'Select A Player Above To Continue' : 'Choose A Time Package Above'}
-          </p>
-        )}
-
-        {recentTimeTxs.length > 0 && (
-          <div className="mt-4">
-            <button
-              type="button"
-              onClick={() => setShowRecentTime(!showRecentTime)}
-              className="w-full flex items-center justify-between py-2 px-3 rounded-lg bg-[#132A42]/30 text-[#BDD0E2] text-xs font-semibold uppercase tracking-wider"
-            >
-              <span>Recent Time Sales (Void If Mistake)</span>
-              <ChevronDown className={`w-4 h-4 transition-transform ${showRecentTime ? 'rotate-180' : ''}`} aria-hidden="true" />
-            </button>
-            {showRecentTime && (
-              <div className="space-y-1 mt-2">
-                {recentTimeTxs.slice(0, 5).map((tx) => {
-                  const minsMatch = (tx.notes || '').match(/Time Purchase:\s*(\d+)\s*minutes/);
-                  const mins = minsMatch ? parseInt(minsMatch[1], 10) : 0;
-                  return (
-                    <div key={tx.id} className="bg-[#040D18] rounded-lg p-2.5 flex items-center justify-between">
-                      <div>
-                        <p className="text-xs font-semibold text-[#F2F7FF]">{tx.player_name}</p>
-                        <p className="text-[10px] text-[#BDD0E2]">
-                          {displayTxNotes(tx.notes)} • {formatCurrency(parseFloat(tx.amount) || 0)} • {new Date(tx.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onVoidTransaction(tx.id, 'time', {
-                          member_id: tx.member_id, session_id: tx.session_id, prepaid_receipt_id: tx.prepaid_receipt_id,
-                          player_name: tx.player_name,
-                          amount: parseFloat(tx.amount) || 0,
-                          payment_method: tx.payment_method,
-                          notes: tx.notes,
-                          minutes: mins,
-                          created_at: tx.created_at,
-                        })}
-                        className="px-2 py-1 rounded-lg bg-[#EF4444]/15 text-[#EF4444] text-[10px] font-bold"
-                      >
-                        VOID
-                      </button>
-                    </div>
-                  );
-                })}
+            {timePricingUnavailable ? (
+              <div className={`${dlg.notice} ${dlg.noticeDanger} ${dlg.noticeColumn}`}>
+                <div className={dlg.noticeRow}>
+                  <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0" aria-hidden="true" />
+                  <span className={dlg.noticeDangerText}>{timeRateUnavailableLabel}</span>
+                </div>
+                <p className={dlg.noticeCopy}>
+                  Unable To Load Hourly Time Rate Or Packages. Time Sales Are Blocked To Prevent Free Grants.
+                </p>
+                <div>
+                  <SatinButton variant="primary" onClick={onRetryPricing} disabled={pricingLoading} className={dlg.touch}>
+                    <RefreshCw className={`w-3.5 h-3.5 ${pricingLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                    {retryPricingLabel}
+                  </SatinButton>
+                </div>
+              </div>
+            ) : (
+              <div className={dlg.group}>
+                <p className={dlg.label}>Select Time Package</p>
+                <div className={`${dlg.tiles} ${dlg.tilesTwo}`}>
+                  {timeOptions.map((opt) => (
+                    <SatinButton
+                      key={opt.key}
+                      variant="secondary"
+                      size="lg"
+                      pressed={selectedTime === opt.key}
+                      onClick={() => setSelectedTime(opt.key)}
+                      className={dlg.tileStack}
+                    >
+                      <span>{opt.label}</span>
+                      <span>
+                        {formatCurrency(opt.price)}
+                      </span>
+                    </SatinButton>
+                  ))}
+                </div>
               </div>
             )}
           </div>
-        )}
+
+          {selectedTime && !timePricingUnavailable && (
+            <SatinPanel depth="inset" className={dlg.total}>
+              <div className={dlg.totalDue}>
+                <span>Total Due</span>
+                <span className={dlg.totalAmount}>{formatCurrency(timePrice)}</span>
+              </div>
+            </SatinPanel>
+          )}
+
+          <div className={dlg.group}>
+            <p className={dlg.label}>Payment Method</p>
+            <PaymentMethodGrid value={timePayMethod} onChange={setTimePayMethod} />
+          </div>
+
+          <CashierPinSubmitButton
+            action="addtime"
+            color="#0C55C0"
+            label={
+              timePricingUnavailable
+                ? timeRateUnavailableLabel
+                : `Collect ${formatCurrency(timePrice)} - ${selectedOpt?.label || 'Time'}`
+            }
+            disabled={timePricingUnavailable || !selectedTime || !selectedPlayer?.id || timePrice <= 0}
+            pinCached={pinCached}
+            verifiedStaff={verifiedStaff}
+            actionLoading={actionLoading}
+            onLockPin={onLockPin}
+            onRequestPin={onRequestPin}
+          />
+
+          {(!selectedPlayer?.id || !selectedTime) && !timePricingUnavailable && (
+            <p className={`${dlg.hint} ${dlg.hintCenter}`}>
+              {!selectedPlayer?.id ? 'Select A Player Above To Continue' : 'Choose A Time Package Above'}
+            </p>
+          )}
+
+          {recentTimeTxs.length > 0 && (
+            <div className={`${dlg.group} ${dlg.splitFull}`}>
+              <SatinButton
+                variant="ghost"
+                onClick={() => setShowRecentTime(!showRecentTime)}
+                className={`${dlg.disclosure} ${showRecentTime ? dlg.disclosureOpen : ''}`}
+              >
+                <span>Recent Time Sales (Void If Mistake)</span>
+                <ChevronDown className="w-4 h-4" aria-hidden="true" />
+              </SatinButton>
+              {showRecentTime && (
+                <div className={dlg.list}>
+                  {recentTimeTxs.slice(0, 5).map((tx) => {
+                    const minsMatch = (tx.notes || '').match(/Time Purchase:\s*(\d+)\s*minutes/);
+                    const mins = minsMatch ? parseInt(minsMatch[1], 10) : 0;
+                    return (
+                      <SatinPanel key={tx.id} depth="row" className={dlg.row}>
+                        <div className={dlg.rowCopy}>
+                          <p className={dlg.rowTitle}>{tx.player_name}</p>
+                          <p className={dlg.rowMeta}>
+                            {displayTxNotes(tx.notes)} • {formatCurrency(parseFloat(tx.amount) || 0)} • {new Date(tx.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                          </p>
+                        </div>
+                        <SatinButton
+                          variant="danger"
+                          onClick={() => onVoidTransaction(tx.id, 'time', {
+                            member_id: tx.member_id, session_id: tx.session_id, prepaid_receipt_id: tx.prepaid_receipt_id,
+                            player_name: tx.player_name,
+                            amount: parseFloat(tx.amount) || 0,
+                            payment_method: tx.payment_method,
+                            notes: tx.notes,
+                            minutes: mins,
+                            created_at: tx.created_at,
+                          })}
+                          className={dlg.touch}
+                        >
+                          VOID
+                        </SatinButton>
+                      </SatinPanel>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -416,77 +443,82 @@ export function CashierPinKeypad({ pinDigits, pinError, pinVerifying, onDigit, o
   const club = useConfirmationClub();
   const canSubmit = !pinVerifying && pinDigits.length === 4;
   return (
-    <div className="fixed inset-0 bg-black/70 z-[60] flex items-center justify-center" onClick={onClose}>
-      <div className="bg-[#0A1829] border border-[#445E77] w-full max-w-xs rounded-2xl p-5" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center gap-2 justify-center mb-3">
-          <Lock className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
-          <span className="text-sm font-bold text-[#F2F7FF]">Enter Employee PIN</span><span className="normal-case">{club.name}</span>
-        </div>
-        <div className="flex justify-center gap-2.5 mb-3">
-          {[0, 1, 2, 3].map((i) => (
-            <div
-              key={i}
-              className={`w-4 h-4 rounded-full border-2 ${
-                i < pinDigits.length
-                  ? 'bg-[#0C55C0] border-[#1054AE]'
-                  : 'border-[#5A7590]'
-              }`}
-            />
-          ))}
-        </div>
-        {pinError && <p role="alert" className="text-xs text-[#EF4444] text-center mb-2">{pinError}</p>}
-        {pinVerifying ? (
-          <div className="flex justify-center py-4">
-            <Loader2 className="w-5 h-5 text-[#F2F7FF] animate-spin" aria-hidden="true" />
+    <div className={`fixed inset-0 z-[60] ${dlg.scrim} ${dlg.scrimKeypad}`} onClick={onClose}>
+      <div className={`cmd-satin-sheet ${dlg.sheet} ${dlg.sheetNarrow} ${dlg.sheetKeypad}`} onClick={(e) => e.stopPropagation()}>
+        <div className={dlg.body}>
+          <div className={dlg.pinHead}>
+            <span className={dlg.pinTitle}>
+              <Lock className="w-5 h-5" aria-hidden="true" />
+              <span>Enter Employee PIN</span>
+            </span><span className={`normal-case ${dlg.pinClub}`}>{club.name}</span>
           </div>
-        ) : (
-          <>
-            <div className="grid grid-cols-3 gap-2">
-              {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((d) => (
-                <button
-                  key={d}
-                  type="button"
-                  disabled={pinVerifying || pinDigits.length >= 4}
-                  onClick={() => onDigit(String(d))}
-                  className="py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-lg font-bold active:bg-[#1B3753] disabled:opacity-50"
-                >
-                  {d}
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={onClose}
-                className="py-3 rounded-xl bg-[#EF4444]/10 text-[#EF4444] text-xs font-bold"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={pinVerifying || pinDigits.length >= 4}
-                onClick={() => onDigit('0')}
-                className="py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-lg font-bold active:bg-[#1B3753] disabled:opacity-50"
-              >
-                0
-              </button>
-              <button
-                type="button"
-                aria-label="Delete Digit"
-                onClick={onDelete}
-                className="py-3 rounded-xl bg-[#132A42] text-[#BDD0E2] flex items-center justify-center active:bg-[#1B3753]"
-              >
-                <Delete className="w-5 h-5" aria-hidden="true" />
-              </button>
+          <div className={dlg.pinDots}>
+            {[0, 1, 2, 3].map((i) => (
+              <div
+                key={i}
+                className={`${dlg.pinDot} ${i < pinDigits.length ? dlg.pinDotOn : ''}`}
+              />
+            ))}
+          </div>
+          {pinError && <p role="alert" className={`${dlg.alertText} ${dlg.hintCenter}`}>{pinError}</p>}
+          {pinVerifying ? (
+            <div className={dlg.status}>
+              <Loader2 className="w-6 h-6 animate-spin" aria-hidden="true" />
             </div>
-            <button
-              type="button"
-              onClick={() => onSubmit?.()}
-              disabled={!canSubmit}
-              className="w-full mt-3 py-2.5 rounded-xl bg-[#0C55C0] text-white text-sm font-bold disabled:opacity-40"
-            >
-              Confirm PIN
-            </button>
-          </>
-        )}
+          ) : (
+            <>
+              <div className={dlg.pinPad}>
+                {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((d) => (
+                  <SatinButton
+                    key={d}
+                    variant="secondary"
+                    size="lg"
+                    disabled={pinVerifying || pinDigits.length >= 4}
+                    onClick={() => onDigit(String(d))}
+                    className={dlg.pinKey}
+                  >
+                    {d}
+                  </SatinButton>
+                ))}
+                <SatinButton
+                  variant="ghost"
+                  size="lg"
+                  onClick={onClose}
+                  className={`${dlg.pinKey} ${dlg.pinKeyText}`}
+                >
+                  Cancel
+                </SatinButton>
+                <SatinButton
+                  variant="secondary"
+                  size="lg"
+                  disabled={pinVerifying || pinDigits.length >= 4}
+                  onClick={() => onDigit('0')}
+                  className={dlg.pinKey}
+                >
+                  0
+                </SatinButton>
+                <SatinButton
+                  variant="ghost"
+                  size="lg"
+                  aria-label="Delete Digit"
+                  onClick={onDelete}
+                  className={dlg.pinKey}
+                >
+                  <Delete className="w-6 h-6" aria-hidden="true" />
+                </SatinButton>
+              </div>
+              <SatinButton
+                variant="primary"
+                size="lg"
+                onClick={() => onSubmit?.()}
+                disabled={!canSubmit}
+                className={dlg.submit}
+              >
+                Confirm PIN
+              </SatinButton>
+            </>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -506,122 +538,109 @@ export function CashierPlayerSearchModal({
 }) {
   return (
     <div
-      className="fixed inset-0 bg-black/90 z-50 flex flex-col"
+      className={`fixed inset-0 z-50 ${dlg.scrim} ${dlg.scrimCover}`}
       onClick={onClose}
     >
-      <div className="bg-[#0A1829] w-full h-full overflow-y-auto p-5" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-bold text-[#F2F7FF]">Find Player</h3>
-          <button
-            type="button"
-            aria-label="Close Find Player"
-            onClick={onClose}
-            className="text-[#BDD0E2] text-2xl leading-none"
-          >
-            &times;
-          </button>
-        </div>
+      <div className={`cmd-satin-sheet ${dlg.sheet} ${dlg.sheetMedium}`} onClick={(e) => e.stopPropagation()}>
+        <DialogHead title="Find Player" closeLabel="Close Find Player" onClose={onClose} Icon={Search} />
+        <div className={dlg.body}>
+          <SatinButton variant="primary" size="lg" onClick={onStartScan} className={dlg.submit}>
+            <QrCode className="w-5 h-5" aria-hidden="true" /> Scan Player Card (QR Code)
+          </SatinButton>
 
-        <button
-          type="button"
-          onClick={onStartScan}
-          className="w-full bg-[#0C55C0] text-white py-3.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 mb-4"
-        >
-          <QrCode className="w-5 h-5" aria-hidden="true" /> Scan Player Card (QR Code)
-        </button>
+          <div className={dlg.orRule}>
+            <div />
+            <span>OR SEARCH MANUALLY</span>
+            <div />
+          </div>
 
-        <div className="flex items-center gap-3 mb-4">
-          <div className="flex-1 h-px bg-[#132A42]" />
-          <span className="text-xs text-[#BDD0E2] font-medium">OR SEARCH MANUALLY</span>
-          <div className="flex-1 h-px bg-[#132A42]" />
-        </div>
+          <div className={dlg.fieldIcon}>
+            <Search className="w-5 h-5" aria-hidden="true" />
+            <SatinInput
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                const trimmed = (e.currentTarget?.value ?? searchQuery).trim();
+                const upper = trimmed.toUpperCase();
+                const looksLikeCardScan =
+                  upper.startsWith('CMDV2.') ||
+                  upper.startsWith('CMD-') ||
+                  upper.startsWith('STAFF-') ||
+                  upper.startsWith('MBR-') ||
+                  upper.startsWith('SP-') ||
+                  trimmed.includes('/check-in/') ||
+                  /[?&](?:code|qr_code|member_number)=/i.test(trimmed) ||
+                  (/^[A-Za-z0-9_-]{4,48}$/.test(trimmed) && /\d/.test(trimmed) && trimmed.includes('-'));
+                if (e.key === 'Enter' && looksLikeCardScan) {
+                  e.preventDefault();
+                  onScanResult(trimmed);
+                }
+              }}
+              placeholder="Search By Name, Phone, Or Scan QR..."
+              aria-label="Search By Name Or Phone"
+              autoFocus
+              className={`${dlg.field} ${dlg.fieldLarge}`}
+            />
+            {searchLoading && (
+              <Loader2 className={`w-4 h-4 animate-spin ${dlg.fieldBusy}`} aria-hidden="true" />
+            )}
+          </div>
 
-        <div className="relative mb-3">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-[#BDD0E2]" aria-hidden="true" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            onKeyDown={(e) => {
-              const trimmed = (e.currentTarget?.value ?? searchQuery).trim();
-              const upper = trimmed.toUpperCase();
-              const looksLikeCardScan =
-                upper.startsWith('CMDV2.') ||
-                upper.startsWith('CMD-') ||
-                upper.startsWith('STAFF-') ||
-                upper.startsWith('MBR-') ||
-                upper.startsWith('SP-') ||
-                trimmed.includes('/check-in/') ||
-                /[?&](?:code|qr_code|member_number)=/i.test(trimmed) ||
-                (/^[A-Za-z0-9_-]{4,48}$/.test(trimmed) && /\d/.test(trimmed) && trimmed.includes('-'));
-              if (e.key === 'Enter' && looksLikeCardScan) {
-                e.preventDefault();
-                onScanResult(trimmed);
-              }
-            }}
-            placeholder="Search By Name, Phone, Or Scan QR..."
-            aria-label="Search By Name Or Phone"
-            autoFocus
-            className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl pl-10 pr-4 py-3 text-[#F2F7FF] text-base font-medium outline-none focus:border-[#1054AE] placeholder:text-[#7F97B0]"
-          />
-          {searchLoading && (
-            <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#F2F7FF] animate-spin" aria-hidden="true" />
+          {searchResults.length > 0 && (
+            <div className={dlg.list}>
+              {searchResults.map((m) => {
+                const name = m.name || `${m.first_name || ''} ${m.last_name || ''}`.trim();
+                return (
+                  <SatinButton
+                    key={m.id}
+                    variant="card"
+                    onClick={() => onSelectMember(m)}
+                    className={dlg.result}
+                  >
+                    <span className={dlg.avatar}>
+                      <span>
+                        {(name[0] || '?').toUpperCase()}
+                      </span>
+                    </span>
+                    <span className={dlg.rowCopy}>
+                      <span className={dlg.playerName}>{name || 'Unknown'}</span>
+                      <span className={dlg.playerMeta}>
+                        {m._is_staff && (
+                          <span className={dlg.strong}>
+                            {(m._staff_role || 'Staff').toUpperCase()} •{' '}
+                          </span>
+                        )}
+                        {m.member_number && `Card #${m.member_number} • `}{m.phone || 'No Phone'}
+                        {showClubFeatures && m.membership_tier && ` • ${m.membership_tier.charAt(0).toUpperCase() + m.membership_tier.slice(1)} Member`}
+                      </span>
+                    </span>
+                    <ChevronRight className={`w-5 h-5 ${dlg.resultChevron}`} aria-hidden="true" />
+                  </SatinButton>
+                );
+              })}
+            </div>
+          )}
+
+          {searchQuery.length >= 2 && searchResults.length === 0 && !searchLoading && (
+            <SatinPanel depth="inset" className={dlg.empty}>
+              <p>No Players Found For &quot;{searchQuery}&quot;</p>
+            </SatinPanel>
+          )}
+
+          {searchResults.length === 0 && !searchQuery && !searchLoading && searchLoadedOnce && (
+            <SatinPanel depth="inset" className={dlg.empty}>
+              <p>No Recent Members Found</p>
+            </SatinPanel>
+          )}
+
+          {searchResults.length === 0 && !searchQuery && (searchLoading || !searchLoadedOnce) && (
+            <div className={`${dlg.status} ${dlg.statusColumn}`}>
+              <Loader2 className="w-6 h-6 animate-spin" aria-hidden="true" />
+              <p>Loading Members...</p>
+            </div>
           )}
         </div>
-
-        {searchResults.length > 0 && (
-          <div className="space-y-2">
-            {searchResults.map((m) => {
-              const name = m.name || `${m.first_name || ''} ${m.last_name || ''}`.trim();
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => onSelectMember(m)}
-                  className="w-full bg-[#132A42]/50 border border-[#5A7590] rounded-xl p-3 flex items-center gap-3 text-left active:bg-[#1B3753]"
-                >
-                  <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${m._is_staff ? 'bg-[#1054AE]/20' : 'bg-[#0C55C0]/20'}`}>
-                    <span className={`text-sm font-bold ${m._is_staff ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
-                      {(name[0] || '?').toUpperCase()}
-                    </span>
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-bold text-[#F2F7FF] truncate">{name || 'Unknown'}</p>
-                    <p className="text-xs text-[#BDD0E2]">
-                      {m._is_staff && (
-                        <span className="text-[#F2F7FF] font-semibold">
-                          {(m._staff_role || 'Staff').toUpperCase()} •{' '}
-                        </span>
-                      )}
-                      {m.member_number && `Card #${m.member_number} • `}{m.phone || 'No Phone'}
-                      {showClubFeatures && m.membership_tier && ` • ${m.membership_tier.charAt(0).toUpperCase() + m.membership_tier.slice(1)} Member`}
-                    </p>
-                  </div>
-                  <ChevronDown className="w-4 h-4 text-[#BDD0E2] -rotate-90 shrink-0" aria-hidden="true" />
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {searchQuery.length >= 2 && searchResults.length === 0 && !searchLoading && (
-          <div className="text-center py-6">
-            <p className="text-sm text-[#BDD0E2]">No Players Found For &quot;{searchQuery}&quot;</p>
-          </div>
-        )}
-
-        {searchResults.length === 0 && !searchQuery && !searchLoading && searchLoadedOnce && (
-          <div className="text-center py-6">
-            <p className="text-sm text-[#BDD0E2]">No Recent Members Found</p>
-          </div>
-        )}
-
-        {searchResults.length === 0 && !searchQuery && (searchLoading || !searchLoadedOnce) && (
-          <div className="text-center py-6">
-            <Loader2 className="w-5 h-5 text-[#F2F7FF] animate-spin mx-auto mb-2" aria-hidden="true" />
-            <p className="text-sm text-[#BDD0E2]">Loading Members...</p>
-          </div>
-        )}
       </div>
     </div>
   );
@@ -646,78 +665,68 @@ export function CashierBuyInModal({
 }) {
   const parsedAmount = parseFloat(buyInAmount);
   return (
-    <div className="fixed inset-0 bg-black/90 z-50 flex flex-col" onClick={onClose}>
-      <div className="bg-[#0A1829] w-full h-full overflow-y-auto p-5" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-bold text-[#F2F7FF]">Cash Game Buy-In</h3>
-          <button type="button" aria-label="Close Buy-In Modal" onClick={onClose} className="text-[#BDD0E2] text-2xl leading-none">&times;</button>
+    <div className={`fixed inset-0 z-50 ${dlg.scrim}`} onClick={onClose}>
+      <div className={`cmd-satin-sheet ${dlg.sheet} ${dlg.sheetWide}`} onClick={(e) => e.stopPropagation()}>
+        <DialogHead title="Cash Game Buy-In" closeLabel="Close Buy-In Modal" onClose={onClose} Icon={Receipt} />
+        <div className={`${dlg.body} ${dlg.split}`}>
+          <div className={`${dlg.stack} ${dlg.splitLead}`}>
+            <SatinPanel depth="inset" className={dlg.player}>
+              <span className={dlg.avatar} aria-hidden="true"><Users className="w-5 h-5" /></span>
+              <div className={dlg.playerCopy}>
+                <span className={dlg.playerName}>{selectedPlayer?.player_name || 'Walk-Up Player'}</span>
+              </div>
+              <SatinButton variant="secondary" onClick={onFindPlayer} className={dlg.touch}>
+                {selectedPlayer ? 'Change Player' : 'Find Player'}
+              </SatinButton>
+            </SatinPanel>
+            <div className={dlg.group}>
+              <p className={dlg.label}>Select Amount</p>
+              <div className={dlg.tiles}>
+                {quickAmounts.map((qa) => (
+                  <SatinButton
+                    key={qa}
+                    variant="secondary"
+                    size="lg"
+                    pressed={buyInAmount === String(qa)}
+                    onClick={() => setBuyInAmount(String(qa))}
+                    className={dlg.tile}
+                  >
+                    ${qa}
+                  </SatinButton>
+                ))}
+              </div>
+              <div className={dlg.fieldIcon}>
+                <DollarSign className="w-5 h-5" aria-hidden="true" />
+                <SatinInput
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={buyInAmount}
+                  onChange={(e) => setBuyInAmount(e.target.value)}
+                  placeholder="Custom Amount"
+                  aria-label="Custom Amount"
+                  className={`${dlg.field} ${dlg.fieldLarge}`}
+                />
+              </div>
+            </div>
+          </div>
+          <div className={dlg.group}>
+            <p className={dlg.label}>Payment Method</p>
+            <PaymentMethodGrid value={payMethod} onChange={setPayMethod} withIcons />
+          </div>
+          {pinSubmitNode || (
+            <CashierPinSubmitButton
+              action="buyin"
+              label={`Print Buy-In Receipt${buyInAmount && parsedAmount > 0 ? ` - ${formatCurrency(parsedAmount)}` : ''}`}
+              disabled={!buyInAmount || parsedAmount <= 0}
+              pinCached={pinCached}
+              verifiedStaff={verifiedStaff}
+              actionLoading={actionLoading}
+              onLockPin={onLockPin}
+              onRequestPin={onRequestPin}
+            />
+          )}
         </div>
-        <div className="bg-[#132A42]/30 rounded-xl p-3 mb-4 flex items-center gap-2">
-          <Users className="w-4 h-4 text-[#BDD0E2]" aria-hidden="true" />
-          <span className="text-sm text-[#F2F7FF] font-medium">{selectedPlayer?.player_name || 'Walk-Up Player'}</span>
-          <button
-            type="button"
-            onClick={onFindPlayer}
-            className="text-xs text-[#F2F7FF] ml-auto font-semibold"
-          >
-            {selectedPlayer ? 'Change Player' : 'Find Player'}
-          </button>
-        </div>
-        <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">Select Amount</p>
-        <div className="grid grid-cols-3 gap-2 mb-4">
-          {quickAmounts.map((qa) => (
-            <button
-              key={qa}
-              type="button"
-              onClick={() => setBuyInAmount(String(qa))}
-              className={`py-3 rounded-xl text-sm font-bold ${buyInAmount === String(qa) ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#F2F7FF] active:bg-[#1B3753]'}`}
-            >
-              ${qa}
-            </button>
-          ))}
-        </div>
-        <div className="relative mb-4">
-          <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-[#BDD0E2]" aria-hidden="true" />
-          <input
-            type="number"
-            min="0"
-            step="0.01"
-            value={buyInAmount}
-            onChange={(e) => setBuyInAmount(e.target.value)}
-            placeholder="Custom Amount"
-            aria-label="Custom Amount"
-            className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl pl-10 pr-4 py-3 text-[#F2F7FF] text-lg font-bold outline-none focus:border-[#1054AE] placeholder:text-[#7F97B0]"
-          />
-        </div>
-        <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">Payment Method</p>
-        <div className="grid grid-cols-4 gap-1.5 mb-4">
-          {CASH_TX_PAYMENT_METHOD_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              onClick={() => setPayMethod(opt.value)}
-              className={`py-2.5 px-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1 ${
-                payMethod === opt.value ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'
-              }`}
-            >
-              {opt.value === 'cash' && <Banknote className="w-3.5 h-3.5" aria-hidden="true" />}
-              {opt.value === 'card' && <CreditCard className="w-3.5 h-3.5" aria-hidden="true" />}
-              {opt.label}
-            </button>
-          ))}
-        </div>
-        {pinSubmitNode || (
-          <CashierPinSubmitButton
-            action="buyin"
-            label={`Print Buy-In Receipt${buyInAmount && parsedAmount > 0 ? ` - ${formatCurrency(parsedAmount)}` : ''}`}
-            disabled={!buyInAmount || parsedAmount <= 0}
-            pinCached={pinCached}
-            verifiedStaff={verifiedStaff}
-            actionLoading={actionLoading}
-            onLockPin={onLockPin}
-            onRequestPin={onRequestPin}
-          />
-        )}
       </div>
     </div>
   );
@@ -764,232 +773,220 @@ export function CashierMembershipModal({
   const promoOff = quote ? Number(quote.promo_discount || 0) : 0;
   const promoBlocked = Boolean(membershipPromo) && !quote;
   return (
-    <div className="fixed inset-0 bg-black/90 z-50 flex flex-col" onClick={onClose}>
-      <div className="bg-[#040D18] w-full h-full overflow-y-auto p-5" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between mb-4 pb-3 border-b border-[#445E77]">
-          <h3 className="text-lg font-bold text-[#F2F7FF]">Update Membership</h3>
-          <button type="button" aria-label="Close Membership Modal" onClick={onClose} className="text-[#BDD0E2] text-2xl leading-none">&times;</button>
-        </div>
-        {selectedPlayer ? (
-          <div className="bg-[#132A42]/30 rounded-xl p-3 mb-4 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Users className="w-4 h-4 text-[#BDD0E2]" aria-hidden="true" />
-              <span className="text-sm text-[#F2F7FF] font-medium">{selectedPlayer.player_name}</span>
-              <button type="button" onClick={onLoadHistory} className="text-xs text-[#F2F7FF] font-semibold underline">
-                History
-              </button>
-            </div>
-            <span className="text-xs text-[#BDD0E2]">
-              Current: {selectedPlayer.membership_tier ? selectedPlayer.membership_tier.charAt(0).toUpperCase() + selectedPlayer.membership_tier.slice(1) : 'None'}
-            </span>
-          </div>
-        ) : (
-          <div className="mb-4">
-            <p className="text-xs text-[#F2F7FF] font-semibold mb-2">Select A Player First</p>
-            <button
-              type="button"
-              onClick={onFindPlayer}
-              className="w-full bg-[#0C55C0]/15 border border-[#1054AE]/30 text-[#F2F7FF] py-3 rounded-xl text-sm font-bold flex items-center justify-center gap-2"
-            >
-              <Search className="w-4 h-4" aria-hidden="true" /> Scan Or Search For Player
-            </button>
-          </div>
-        )}
-
-        <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">Select Membership Tier</p>
-        <div className="space-y-2 mb-4">
-          {membershipTiers.map((t) => {
-            const expires = new Date();
-            expires.setDate(expires.getDate() + t.duration);
-            return (
-              <button
-                key={t.planId}
-                type="button"
-                onClick={() => setSelectedTier(t.planId)}
-                className={`w-full rounded-xl p-3 flex items-center gap-3 text-left border-2 ${
-                  selectedTier === t.planId ? 'border-[#1054AE] bg-[#0C55C0]/10' : 'border-[#445E77] bg-[#132A42]/30'
-                }`}
-              >
-                <div className="w-3 h-3 rounded-full" style={{ backgroundColor: t.color }} />
-                <div className="flex-1">
-                  <div className="flex items-center justify-between">
-                    <p className="text-sm font-bold text-[#F2F7FF]">{t.label}</p>
-                    <span className={`text-sm font-bold ${selectedTier === t.planId ? 'text-[#F2F7FF]' : 'text-[#BDD0E2]'}`}>
-                      {membershipPricingUnavailable ? 'Unavailable' : (t.price > 0 ? formatCurrency(t.price) : 'Free')}
-                    </span>
-                  </div>
-                  <p className="text-xs text-[#BDD0E2]">Expires {expires.toLocaleDateString()}</p>
+    <div className={`fixed inset-0 z-50 ${dlg.scrim}`} onClick={onClose}>
+      <div className={`cmd-satin-sheet ${dlg.sheet} ${dlg.sheetWide}`} onClick={(e) => e.stopPropagation()}>
+        <DialogHead title="Update Membership" closeLabel="Close Membership Modal" onClose={onClose} Icon={Crown} />
+        <div className={`${dlg.body} ${dlg.split}`}>
+          <div className={`${dlg.stack} ${dlg.splitLead}`}>
+            {selectedPlayer ? (
+              <SatinPanel depth="inset" className={`${dlg.player} ${dlg.playerWrap}`}>
+                <span className={dlg.avatar} aria-hidden="true"><Users className="w-5 h-5" /></span>
+                <div className={dlg.playerCopy}>
+                  <span className={dlg.playerName}>{selectedPlayer.player_name}</span>
+                  <span className={dlg.playerMeta}>
+                    Current: {selectedPlayer.membership_tier ? selectedPlayer.membership_tier.charAt(0).toUpperCase() + selectedPlayer.membership_tier.slice(1) : 'None'}
+                  </span>
                 </div>
-                {selectedTier === t.planId && <CheckCircle2 className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />}
-              </button>
-            );
-          })}
-        </div>
+                <SatinButton variant="secondary" onClick={onLoadHistory} className={dlg.touch}>
+                  History
+                </SatinButton>
+              </SatinPanel>
+            ) : (
+              <div className={dlg.group}>
+                <p className={dlg.alertText}>Select A Player First</p>
+                <SatinButton variant="primary" size="lg" onClick={onFindPlayer} className={dlg.block}>
+                  <Search className="w-4 h-4" aria-hidden="true" /> Scan Or Search For Player
+                </SatinButton>
+              </div>
+            )}
 
-        {activeTier && !membershipPricingUnavailable && selectedPlayer?.id && (
-          <div className="mb-4">
-            <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">Promo Code</p>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={membershipPromoInput}
-                onChange={(e) => setMembershipPromoInput(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 24))}
-                onKeyDown={(e) => { if (e.key === 'Enter' && membershipPromoInput) onApplyMembershipPromo(); }}
-                placeholder="Enter Code"
-                aria-label="Membership Promo Code"
-                autoCapitalize="characters"
-                className="flex-1 min-h-[44px] rounded-lg px-3 text-sm font-bold tracking-wider text-[#F2F7FF] placeholder:text-[#5D7690]"
-              />
-              {membershipPromo ? (
-                <SatinButton variant="secondary" onClick={onClearMembershipPromo} className="min-h-[44px] px-4 text-xs font-bold">
-                  Remove
-                </SatinButton>
-              ) : (
-                <SatinButton variant="primary" onClick={onApplyMembershipPromo} disabled={!membershipPromoInput}
-                  className="min-h-[44px] px-4 text-xs font-bold">
-                  Apply
-                </SatinButton>
+            <div className={dlg.group}>
+              <p className={dlg.label}>Select Membership Tier</p>
+              <div className={dlg.plans}>
+                {membershipTiers.map((t) => {
+                  const expires = new Date();
+                  expires.setDate(expires.getDate() + t.duration);
+                  return (
+                    <SatinButton
+                      key={t.planId}
+                      variant="card"
+                      pressed={selectedTier === t.planId}
+                      onClick={() => setSelectedTier(t.planId)}
+                      className={dlg.plan}
+                    >
+                      <span className={dlg.planDot} style={{ backgroundColor: t.color }} />
+                      <span className={dlg.planCopy}>
+                        <span className={dlg.planTop}>
+                          <span className={dlg.planName}>{t.label}</span>
+                          <span className={dlg.planPrice}>
+                            {membershipPricingUnavailable ? 'Unavailable' : (t.price > 0 ? formatCurrency(t.price) : 'Free')}
+                          </span>
+                        </span>
+                        <span className={dlg.planMeta}>Expires {expires.toLocaleDateString()}</span>
+                      </span>
+                      {selectedTier === t.planId && <CheckCircle2 className={`w-5 h-5 ${dlg.planCheck}`} aria-hidden="true" />}
+                    </SatinButton>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {activeTier && !membershipPricingUnavailable && selectedPlayer?.id && (
+            <div className={dlg.group}>
+              <p className={dlg.label}>Promo Code</p>
+              <div className={dlg.fieldRow}>
+                <SatinInput
+                  type="text"
+                  value={membershipPromoInput}
+                  onChange={(e) => setMembershipPromoInput(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 24))}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && membershipPromoInput) onApplyMembershipPromo(); }}
+                  placeholder="Enter Code"
+                  aria-label="Membership Promo Code"
+                  autoCapitalize="characters"
+                  className={`${dlg.field} ${dlg.promo}`}
+                />
+                {membershipPromo ? (
+                  <SatinButton variant="secondary" onClick={onClearMembershipPromo} className={dlg.touch}>
+                    Remove
+                  </SatinButton>
+                ) : (
+                  <SatinButton variant="primary" onClick={onApplyMembershipPromo} disabled={!membershipPromoInput}
+                    className={dlg.touch}>
+                    Apply
+                  </SatinButton>
+                )}
+              </div>
+              {membershipQuoteError && (
+                <p role="alert" className={dlg.alertText}>{membershipQuoteError}</p>
               )}
             </div>
-            {membershipQuoteError && (
-              <p role="alert" className="mt-1.5 text-xs font-semibold text-[#EF4444]">{membershipQuoteError}</p>
-            )}
-          </div>
-        )}
+          )}
 
-        {activeTier && !membershipPricingUnavailable && (dueAmount > 0 || credit > 0 || promoOff > 0) && (
-          <div data-testid="membership-price-breakdown" className="rounded-xl p-4 mb-4 bg-[#0C55C0]/10 border border-[#1054AE]/30 space-y-1.5">
-            {(credit > 0 || promoOff > 0) && (
-              <div className="flex items-center justify-between text-sm text-[#BDD0E2]">
-                <span>{activeTier.label}</span>
-                <span>{formatCurrency(Number(quote?.list_price ?? activeTier.price))}</span>
+          {activeTier && !membershipPricingUnavailable && (dueAmount > 0 || credit > 0 || promoOff > 0) && (
+            <SatinPanel depth="inset" data-testid="membership-price-breakdown" className={dlg.total}>
+              {(credit > 0 || promoOff > 0) && (
+                <div className={dlg.totalLine}>
+                  <span>{activeTier.label}</span>
+                  <span>{formatCurrency(Number(quote?.list_price ?? activeTier.price))}</span>
+                </div>
+              )}
+              {credit > 0 && (
+                <div className={`${dlg.totalLine} ${dlg.totalLineStrong}`}>
+                  <span>Unused Time Credit</span>
+                  <span>-{formatCurrency(credit)}</span>
+                </div>
+              )}
+              {promoOff > 0 && (
+                <div className={`${dlg.totalLine} ${dlg.totalLineStrong}`}>
+                  <span>{quote?.promo_label || `Promo ${quote?.promo_code}`}</span>
+                  <span>-{formatCurrency(promoOff)}</span>
+                </div>
+              )}
+              <div className={dlg.totalDue}>
+                <span>Total Due</span>
+                <span className={dlg.totalAmount}>{membershipQuoteLoading ? '...' : formatCurrency(dueAmount)}</span>
               </div>
-            )}
-            {credit > 0 && (
-              <div className="flex items-center justify-between text-sm text-[#F2F7FF]">
-                <span>Unused Time Credit</span>
-                <span>-{formatCurrency(credit)}</span>
+              {quote?.expires_at && (
+                <div className={dlg.totalFoot}>
+                  <span>{quote.kind === 'renewal' ? 'Early Renewal, New Expiry' : 'New Expiry'}</span>
+                  <span>{new Date(quote.expires_at).toLocaleDateString()}</span>
+                </div>
+              )}
+            </SatinPanel>
+          )}
+
+          <div className={dlg.group}>
+            <p className={dlg.label}>Payment Method</p>
+            <PaymentMethodGrid value={memberPayMethod} onChange={setMemberPayMethod} />
+          </div>
+
+          {membershipPricingUnavailable && (
+            <div className={`${dlg.notice} ${dlg.noticeDanger} ${dlg.noticeRow} ${dlg.noticeBetween}`}>
+              <div className={dlg.noticeRow}>
+                <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0" aria-hidden="true" />
+                <span className={dlg.noticeDangerText}>Pricing Unavailable, Manager Sign-In Required</span>
               </div>
-            )}
-            {promoOff > 0 && (
-              <div className="flex items-center justify-between text-sm text-[#F2F7FF]">
-                <span>{quote?.promo_label || `Promo ${quote?.promo_code}`}</span>
-                <span>-{formatCurrency(promoOff)}</span>
-              </div>
-            )}
-            <div className="flex items-center justify-between pt-1">
-              <span className="text-sm font-semibold text-[#F2F7FF]">Total Due</span>
-              <span className="text-2xl font-black text-[#F2F7FF]">{membershipQuoteLoading ? '...' : formatCurrency(dueAmount)}</span>
+              <SatinButton
+                variant="primary"
+                onClick={onRetryPricing}
+                disabled={pricingLoading}
+                className={dlg.touch}
+              >
+                Retry
+              </SatinButton>
             </div>
-            {quote?.expires_at && (
-              <div className="flex items-center justify-between text-xs text-[#BDD0E2]">
-                <span>{quote.kind === 'renewal' ? 'Early Renewal, New Expiry' : 'New Expiry'}</span>
-                <span>{new Date(quote.expires_at).toLocaleDateString()}</span>
-              </div>
-            )}
-          </div>
-        )}
+          )}
 
-        <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">Payment Method</p>
-        <div className="grid grid-cols-4 gap-1.5 mb-4">
-          {CASH_TX_PAYMENT_METHOD_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              onClick={() => setMemberPayMethod(opt.value)}
-              className={`py-2.5 px-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1 ${
-                memberPayMethod === opt.value ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
+          {pinSubmitNode || (
+            <CashierPinSubmitButton
+              action="membership"
+              color="#0C55C0"
+              label={
+                membershipPricingUnavailable
+                  ? 'Pricing Unavailable'
+                  : `Collect ${formatCurrency(dueAmount)} - ${activeTier?.label || '...'}`
+              }
+              disabled={membershipPricingUnavailable || !selectedTier || !selectedPlayer?.id || membershipQuoteLoading || promoBlocked}
+              pinCached={pinCached}
+              verifiedStaff={verifiedStaff}
+              actionLoading={actionLoading}
+              onLockPin={onLockPin}
+              onRequestPin={onRequestPin}
+            />
+          )}
 
-        {membershipPricingUnavailable && (
-          <div className="mb-3 px-4 py-3 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/30 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0" aria-hidden="true" />
-              <span className="text-xs text-[#EF4444] font-semibold">Pricing Unavailable, Manager Sign-In Required</span>
+          {recentMembershipTxs.length > 0 && (
+            <div className={`${dlg.group} ${dlg.splitFull}`}>
+              <SatinButton
+                variant="ghost"
+                onClick={() => setShowRecentMembership(!showRecentMembership)}
+                className={`${dlg.disclosure} ${showRecentMembership ? dlg.disclosureOpen : ''}`}
+              >
+                <span>Recent Membership Sales (Void If Mistake)</span>
+                <ChevronDown className="w-4 h-4" aria-hidden="true" />
+              </SatinButton>
+              {showRecentMembership && (
+                <div className={dlg.list}>
+                  {recentMembershipTxs.slice(0, 5).map((tx) => (
+                    <SatinPanel key={tx.id} depth="row" className={dlg.row}>
+                      <div className={dlg.rowCopy}>
+                        <p className={dlg.rowTitle}>{tx.player_name}</p>
+                        <p className={dlg.rowMeta}>
+                          {displayTxNotes(tx.notes)} • {formatCurrency(parseFloat(tx.amount) || 0)} • {new Date(tx.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        </p>
+                      </div>
+                      <SatinButton
+                        variant="danger"
+                        onClick={() => onVoidTransaction(tx.id, 'membership', {
+                          member_id: tx.member_id, session_id: tx.session_id, prepaid_receipt_id: tx.prepaid_receipt_id,
+                          player_name: tx.player_name,
+                          amount: parseFloat(tx.amount) || 0,
+                          payment_method: tx.payment_method,
+                          notes: tx.notes,
+                          created_at: tx.created_at,
+                        })}
+                        className={dlg.touch}
+                      >
+                        VOID
+                      </SatinButton>
+                    </SatinPanel>
+                  ))}
+                </div>
+              )}
             </div>
-            <button
-              type="button"
-              onClick={onRetryPricing}
-              disabled={pricingLoading}
-              className="px-2.5 py-1 rounded-lg bg-[#0C55C0] text-white text-xs font-bold shrink-0"
+          )}
+
+          <div className={`${dlg.footRow} ${dlg.splitFull}`}>
+            <SatinButton
+              onClick={onPrintNewCard}
+              variant="secondary"
+              size="lg"
+              className={`cmd-print-card ${dlg.footKey}`}
             >
-              Retry
-            </button>
+              <Printer size={20} aria-hidden="true" /> Print New Card
+            </SatinButton>
           </div>
-        )}
-
-        {pinSubmitNode || (
-          <CashierPinSubmitButton
-            action="membership"
-            color="#0C55C0"
-            label={
-              membershipPricingUnavailable
-                ? 'Pricing Unavailable'
-                : `Collect ${formatCurrency(dueAmount)} - ${activeTier?.label || '...'}`
-            }
-            disabled={membershipPricingUnavailable || !selectedTier || !selectedPlayer?.id || membershipQuoteLoading || promoBlocked}
-            pinCached={pinCached}
-            verifiedStaff={verifiedStaff}
-            actionLoading={actionLoading}
-            onLockPin={onLockPin}
-            onRequestPin={onRequestPin}
-          />
-        )}
-
-        {recentMembershipTxs.length > 0 && (
-          <div className="mt-4">
-            <button
-              type="button"
-              onClick={() => setShowRecentMembership(!showRecentMembership)}
-              className="w-full flex items-center justify-between py-2 px-3 rounded-lg bg-[#132A42]/30 text-[#BDD0E2] text-xs font-semibold uppercase tracking-wider"
-            >
-              <span>Recent Membership Sales (Void If Mistake)</span>
-              <ChevronDown className={`w-4 h-4 transition-transform ${showRecentMembership ? 'rotate-180' : ''}`} aria-hidden="true" />
-            </button>
-            {showRecentMembership && (
-              <div className="space-y-1 mt-2">
-                {recentMembershipTxs.slice(0, 5).map((tx) => (
-                  <div key={tx.id} className="bg-[#0A1829] rounded-lg p-2.5 flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-semibold text-[#F2F7FF]">{tx.player_name}</p>
-                      <p className="text-xs text-[#BDD0E2]">
-                        {displayTxNotes(tx.notes)} • {formatCurrency(parseFloat(tx.amount) || 0)} • {new Date(tx.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onVoidTransaction(tx.id, 'membership', {
-                        member_id: tx.member_id, session_id: tx.session_id, prepaid_receipt_id: tx.prepaid_receipt_id,
-                        player_name: tx.player_name,
-                        amount: parseFloat(tx.amount) || 0,
-                        payment_method: tx.payment_method,
-                        notes: tx.notes,
-                        created_at: tx.created_at,
-                      })}
-                      className="px-2 py-1 rounded-lg bg-[#EF4444]/15 text-[#EF4444] text-xs font-bold"
-                    >
-                      VOID
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        <div className="mt-6 pt-4 border-t border-[#445E77]">
-          <button
-            onClick={onPrintNewCard}
-            type="button"
-            className="sd-button cmd-print-card"
-          >
-            <Printer size={20} aria-hidden="true" /> Print New Card
-          </button>
         </div>
       </div>
     </div>
