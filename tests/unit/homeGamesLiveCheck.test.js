@@ -151,8 +151,8 @@ describe('a clean run', () => {
     await run(prod);
     const order = prod.s.calls.map((c) => c.path.replace(/\?.*$/, ''));
     expect(order.indexOf('/rest/v1/rpc/hg_accept_terms')).toBeLessThan(order.findIndex((p) => p.startsWith('/api/commander/home-games/join/')));
-    const terms = prod.s.calls.find((c) => c.path.endsWith('hg_accept_terms'));
-    expect(terms).toMatchObject({ user: PLAYER, body: { p_kind: 'player_age', p_version: 1 } });
+    const terms = prod.s.calls.find((c) => c.path.endsWith('hg_accept_terms') && c.user === PLAYER);
+    expect(terms).toMatchObject({ body: { p_kind: 'player_age', p_version: 1 } });
     expect(rpcNames(prod).indexOf('hg_lineup_action:yes')).toBeLessThan(rpcNames(prod).indexOf('rpc_hg_claim_seat'));
     expect(prod.s.calls.find((c) => c.path.endsWith('rpc_hg_claim_seat')).body).toEqual({ p_table_id: TABLE, p_seat_number: 5, p_is_guest: false });
   });
@@ -196,8 +196,26 @@ describe('outcomes', () => {
     expect(r.markdown).not.toMatch(/pw-host|pw-player|example\.invalid/);
   });
 
-  it('terms function not installed: terms-unavailable, no join, and the game is still cancelled', async () => {
+  it('terms function not installed on first run: terms-unavailable before any group is created', async () => {
     const prod = fakeProduction({ termsInstalled: false });
+    const r = await run(prod);
+    expect(r.outcome).toBe('terms-unavailable');
+    expect(prod.s.calls.find((c) => c.path.endsWith('hg_accept_terms'))).toMatchObject({ user: HOST, body: { p_kind: 'host', p_version: 1 } });
+    expect(writes(prod).filter((c) => !c.path.endsWith('hg_accept_terms'))).toEqual([]);
+  });
+
+  it('host terms are accepted before the group is created, and not when it is reused', async () => {
+    const fresh = fakeProduction();
+    await run(fresh);
+    const order = fresh.s.calls.map((c) => `${c.method} ${c.path}`);
+    expect(order.indexOf('POST /rest/v1/rpc/hg_accept_terms')).toBeLessThan(order.indexOf('POST /api/commander/home-games/groups'));
+    const reused = fakeProduction({ groups: [{ id: GROUP, owner_id: HOST, name: LIVE_CHECK_GROUP, is_private: true, invite_code: 'LIVE2345' }], members: [{ group_id: GROUP, user_id: HOST, status: 'approved' }] });
+    await run(reused);
+    expect(reused.s.calls.filter((c) => c.path.endsWith('hg_accept_terms')).map((c) => c.body.p_kind)).toEqual(['player_age']);
+  });
+
+  it('terms function not installed: terms-unavailable, no join, and the game is still cancelled', async () => {
+    const prod = fakeProduction({ termsInstalled: false, groups: [{ id: GROUP, owner_id: HOST, name: LIVE_CHECK_GROUP, is_private: true, invite_code: 'LIVE2345' }], members: [{ group_id: GROUP, user_id: HOST, status: 'approved' }] });
     const r = await run(prod);
     expect(r.outcome).toBe('terms-unavailable');
     expect(prod.s.calls.some((c) => c.path.includes('/join/'))).toBe(false);

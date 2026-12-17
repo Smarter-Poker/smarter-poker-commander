@@ -9,7 +9,8 @@
  * the player's board, then everything is undone.
  *
  *   1. sign both identities in (Supabase password grant)
- *   2. find, by the fixed name, the PRIVATE group the host owns, or create it
+ *   2. find, by the fixed name, the PRIVATE group the host owns, or accept
+ *      the host terms (hg_accept_terms 'host' v1) and create it
  *   3. refuse to go on unless the group is private and its only members are
  *      the two probe identities with no followers (so no notification can
  *      reach anybody else), and cancel any game a failed run left behind
@@ -184,6 +185,11 @@ export async function runHomeGamesLiveCheck({
       const matches = mine.data.groups.filter((g) => g.name === LIVE_CHECK_GROUP && g.owner_id === host.id);
       if (matches.length > 1) fail('setup-failed', `${matches.length} groups named ${LIVE_CHECK_GROUP}; expected one`);
       if (matches.length === 1) return matches[0].id;
+      // The database refuses a group whose owner has not accepted the current
+      // host terms (HOST_TERMS_REQUIRED), so the host accepts them first.
+      const terms = await rpc('hg_accept_terms', { p_kind: 'host', p_version: 1 }, host.token);
+      if (terms.status === 404 || terms.data?.code === 'PGRST202' || terms.data?.code === '42883') fail('terms-unavailable', `hg_accept_terms is not installed (${said(terms)})`);
+      if (!ok(terms)) fail('setup-failed', `host terms refused (${said(terms)})`);
       const made = await api('/groups', {
         method: 'POST', token: host.token, headers: { 'x-idempotency-key': key('group') },
         body: {
