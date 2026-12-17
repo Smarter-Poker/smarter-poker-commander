@@ -17,7 +17,7 @@ const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
 const VENUE = '42';
 
-const state = { staff: null, rows: [], queries: [], withCount: true };
+const state = { staff: null, rows: [], queries: [], withCount: true, refuseWindow: false };
 
 const LIVE = ['running', 'paused', 'break', 'final_table', 'hand_for_hand'];
 const CURRENT_OR = /^status\.in\.\(running,paused,break,final_table,hand_for_hand\),scheduled_start\.gte\.(\S+)$/;
@@ -43,6 +43,9 @@ function run(calls) {
     else if (op === 'or') {
       const current = CURRENT_OR.exec(a[0]);
       const rest = REST_OR.exec(a[0]);
+      if (state.refuseWindow && (current || rest)) {
+        return { data: null, error: { code: 'PGRST100', message: 'failed to parse logic tree' } };
+      }
       if (current) rows = rows.filter((r) => LIVE.includes(r.status) || (r.scheduled_start != null && r.scheduled_start >= current[1]));
       else if (rest) {
         rows = rows.filter((r) => ['completed', 'cancelled'].includes(r.status)
@@ -151,10 +154,24 @@ beforeEach(() => {
   state.rows = [];
   state.queries = [];
   state.withCount = true;
+  state.refuseWindow = false;
 });
 afterEach(() => { vi.useRealTimers(); });
 
 describe('unfiltered list: the window is anchored on now', () => {
+  it('serves the plain list and says so if the database refuses the window, never a 500', async () => {
+    seedBusyVenue();
+    state.refuseWindow = true;
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const res = await get({});
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.list_window).toBe('plain_fallback');
+    expect(res.body.data.tournaments).toHaveLength(50);
+    expect(res.body.data.truncated).toBe(true);
+    expect(spy).toHaveBeenCalledWith(expect.stringContaining('current-first window failed'), 'PGRST100', expect.any(String));
+    spy.mockRestore();
+  });
+
   it('returns running, open and upcoming events first for a venue with 70+ finished events', async () => {
     const v = seedBusyVenue();
     const res = await get({});

@@ -352,6 +352,7 @@ async function listTournaments(req, res) {
     // Truncation is never silent: every non-manager JSON response says whether
     // rows were left out (the manager view pages by next_cursor instead).
     let listMeta = null;
+    let windowFallback = false;
     if (currentFirst) {
       const scopedQuery = () => {
         let scoped = getSupabase()
@@ -367,14 +368,23 @@ async function listTournaments(req, res) {
         if (isVenueStaff) scoped = filterBatchQuery(scoped, 'settings->>test_batch', req.query.test_data);
         return scoped;
       };
-      const page = await readCurrentFirstWindow(scopedQuery, limit);
-      rawData = page.rows;
-      listMeta = {
-        list_window: 'current_first',
-        truncated: page.truncated,
-        ...(isVenueStaff ? { total_count: page.totalCount } : {}),
-      };
-    } else {
+      try {
+        const page = await readCurrentFirstWindow(scopedQuery, limit);
+        rawData = page.rows;
+        listMeta = {
+          list_window: 'current_first',
+          truncated: page.truncated,
+          ...(isVenueStaff ? { total_count: page.totalCount } : {}),
+        };
+      } catch (windowError) {
+        // Kiosk, lobby and every TV read this list. If the windowed read is
+        // refused, answer with the plain read below and SAY SO in the response
+        // (list_window: 'plain_fallback') and the server log; never a 500 here.
+        console.error('[tournaments] current-first window failed; plain list served', windowError?.code || '', windowError?.message || windowError);
+        windowFallback = true;
+      }
+    }
+    if (!currentFirst || windowFallback) {
       const { data: queryData, error, count } = await query;
       if (error) throw error;
       rawData = queryData;
@@ -382,7 +392,7 @@ async function listTournaments(req, res) {
         const returned = (rawData || []).length;
         const counted = Number.isFinite(count);
         listMeta = {
-          list_window: 'requested',
+          list_window: windowFallback ? 'plain_fallback' : 'requested',
           truncated: counted ? count > returned : returned >= limit,
           ...(isVenueStaff ? { total_count: counted ? count : null } : {}),
         };
