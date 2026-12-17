@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+
+const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 export const TABLET_PLAYER_HOLD_MS = 500;
 const MOVE_TOLERANCE_PX = 12;
@@ -39,11 +41,13 @@ export default function useTabletPlayerPress(scope) {
   useEffect(() => {
     // Element scroll events do not bubble; capture also covers a scrolling ancestor.
     window.addEventListener('scroll', cancel, { capture: true, passive: true });
-    return () => {
-      window.removeEventListener('scroll', cancel, true);
-      reset();
-    };
-  }, [scope, cancel, reset]);
+    return () => window.removeEventListener('scroll', cancel, true);
+  }, [cancel]);
+  // A table change or unmount ends the gesture in progress. This teardown runs
+  // inside the commit that changes the scope, so it can only reach a gesture
+  // begun under the old scope. As a passive effect it ran after the commit, and
+  // a press that landed on the new table in between was cancelled unopened.
+  useIsoLayoutEffect(() => reset, [scope, reset]);
 
   return useCallback((key, open, disabled = false) => ({
     onPointerDown(event) {

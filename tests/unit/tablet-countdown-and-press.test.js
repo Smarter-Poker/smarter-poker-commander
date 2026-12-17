@@ -172,6 +172,24 @@ describe('hold anywhere on a player card', () => {
     act(() => vi.advanceTimersByTime(500));
     expect(open).not.toHaveBeenCalled();
   });
+  it('keeps a hold that begins on the new table before the old table teardown has flushed', () => {
+    const open = vi.fn();
+    // A layout effect runs inside the commit, ahead of passive effect cleanup:
+    // the earliest moment a press can land on the newly committed table.
+    function PressDuringCommit({ scope }) {
+      React.useLayoutEffect(() => {
+        if (scope === 'b') fireEvent.pointerDown(screen.getByTestId('card'), { button: 0, clientX: 30, clientY: 30 });
+      }, [scope]);
+      return React.createElement(PlayerCard, { scope, onOpen: open });
+    }
+    const { rerender } = render(React.createElement(PressDuringCommit, { scope: 'a' }));
+    fireEvent.pointerDown(screen.getByTestId('card'), { button: 0, clientX: 30, clientY: 30 });
+    rerender(React.createElement(PressDuringCommit, { scope: 'b' }));
+    act(() => vi.advanceTimersByTime(499));
+    expect(open).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(1));
+    expect(open).toHaveBeenCalledTimes(1); // Only the new table's hold; the old one was cancelled.
+  });
   it('cancels when an ancestor scrolls without another pointer movement', () => {
     const open = vi.fn();
     render(React.createElement('div', { 'data-testid': 'scroll-container' }, React.createElement(PlayerCard, { onOpen: open })));
