@@ -2,8 +2,9 @@
  * Pre-Order Chips / Digital Rebuy Queue API
  * GET   /api/commander/cashier/chip-preorder  - List active/recent chip pre-orders
  *       ?member_id=<uuid> lists one member's orders by id; add
- *       include_name_matches=1&player_name=<name> for unlinked same-name orders
- *       (each order then carries matched_by: 'member' | 'name')
+ *       include_name_matches=1 for orders recorded with NO member that carry
+ *       the member record's own name (no name is needed in the address;
+ *       each order then carries matched_by: 'member' | 'name')
  * POST  /api/commander/cashier/chip-preorder  - Create a new chip pre-order / digital rebuy
  * PATCH /api/commander/cashier/chip-preorder  - Transition stage: requested -> racked -> delivered -> cancelled
  *
@@ -21,6 +22,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { ledgerNameKey, memberNamesToMatch, readOptionalPlayerName } from './title31';
 
 const PREORDER_PREFIX = '[CHIP_PREORDER] ';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -210,16 +212,40 @@ export default async function handler(req, res) {
         });
       }
       const includeNameMatches = memberRequested && String(req.query?.include_name_matches || '') === '1';
-      let nameToMatch = '';
+      // The names come from the member RECORD, read by id, so the pickup
+      // lookup needs no name in the request address. A `player_name` an older
+      // client still sends is one more name to match, and is optional.
+      let wantedNames = { names: [], keys: new Set() };
       if (includeNameMatches) {
-        nameToMatch = typeof req.query?.player_name === 'string' ? req.query.player_name.trim().toLowerCase() : '';
-        if (!nameToMatch || nameToMatch.length > 80) {
+        const supplied = readOptionalPlayerName(req.query?.player_name, 80);
+        if (!supplied.ok) {
           timer.flush();
           return res.status(400).json({
             success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Player Name Is Required For Name Matches' },
+            error: { code: 'VALIDATION_ERROR', message: 'Invalid Player Name' },
           });
         }
+        const { data: memberRecord, error: memberErr } = await supabase
+          .from('commander_members')
+          .select('id, venue_id, first_name, last_name')
+          .eq('id', memberId)
+          .maybeSingle();
+        if (memberErr) {
+          console.error('[cashier/chip-preorder] Member lookup error:', memberErr.message);
+          timer.flush();
+          return res.status(503).json({
+            success: false,
+            error: { code: 'MEMBER_CHECK_UNAVAILABLE', message: 'Could Not Verify The Member, Try Again' },
+          });
+        }
+        if (!memberRecord || String(memberRecord.venue_id) !== String(venueId)) {
+          timer.flush();
+          return res.status(404).json({
+            success: false,
+            error: { code: 'MEMBER_NOT_FOUND', message: 'Member Not Found For This Room' },
+          });
+        }
+        wantedNames = memberNamesToMatch(memberRecord, supplied.name);
       }
 
       const listOrders = (onlyMember) => {
@@ -274,7 +300,7 @@ export default async function handler(req, res) {
           // An order recorded for a member by id is never a name match: it is
           // this member's (listed above) or another member's.
           if (matched_by === 'name') {
-            return !order.member_id && String(order.player_name || '').trim().toLowerCase() === nameToMatch
+            return !order.member_id && wantedNames.keys.has(ledgerNameKey(order.player_name))
               ? { ...order, matched_by }
               : null;
           }

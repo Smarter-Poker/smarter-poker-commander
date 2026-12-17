@@ -88,14 +88,17 @@ export function CashierTransactionLogPanel({
   formatCurrency,
   onPreviewReceipt,
   onVoidTransaction,
+  onLoadMore,
+  loadingMore = false,
 }) {
+  const hasMore = Number(totalCount) > transactions.length;
   return (
     <div className="mx-2 mt-2">
       {transactions.length > 0 && (
         <div className="flex items-center justify-between mb-2">
           <p className="text-xs text-[#BDD0E2] font-semibold">
-            {Number(totalCount) > transactions.length
-              ? `Latest ${transactions.length} Of ${Number(totalCount)} Transactions Today`
+            {hasMore
+              ? `Showing ${transactions.length} Of ${Number(totalCount)} Transactions Today`
               : `${transactions.length} Transactions Today`}
           </p>
           <button
@@ -191,6 +194,21 @@ export function CashierTransactionLogPanel({
       ) : (
         <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-6 text-center">
           <p className="text-sm text-[#BDD0E2]">No Transactions Today</p>
+        </div>
+      )}
+      {hasMore && transactions.length > 0 && typeof onLoadMore === 'function' && (
+        <div className="mt-2 flex justify-center">
+          <SatinButton
+            variant="secondary"
+            size="sm"
+            disabled={loadingMore}
+            onClick={onLoadMore}
+            data-testid="cashier-log-load-more"
+            className="inline-flex items-center gap-1.5 text-xs"
+          >
+            {loadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
+            {loadingMore ? 'Loading...' : 'Load More'}
+          </SatinButton>
         </div>
       )}
     </div>
@@ -984,6 +1002,8 @@ export default function CashierSecondaryModals(props) {
       <CashierTransactionLogPanel
         transactions={props.transactions}
         totalCount={props.totalCount}
+        onLoadMore={props.onLoadMore}
+        loadingMore={props.loadingMore}
         formatCurrency={props.formatCurrency}
         onPreviewReceipt={props.onPreviewReceipt}
         onVoidTransaction={props.onVoidTransaction}

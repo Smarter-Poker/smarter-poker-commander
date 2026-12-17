@@ -8,6 +8,7 @@ import { useState, useEffect } from 'react';
 import { Banknote, DollarSign, Users, Layers, ArrowDownLeft, ArrowUpRight, Lock, CheckCircle2, Loader2 } from 'lucide-react';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { realMemberId } from '../../../lib/commander/cashierFlow';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
 
 const CASH_OUT_QUICK_AMOUNTS = [100, 200, 300, 500, 1000, 2000];
@@ -109,6 +110,9 @@ export default function CageOperationModal({
       payment_method: cfg.isTableOp ? 'chips' : paymentMethod,
       table_number: Number.isInteger(parsedTable) && parsedTable > 0 ? parsedTable : null,
       player_name: playerOrTarget,
+      // The member card the name above belongs to, by id. Never for a table
+      // operation, a walk-up or a waitlist-only row: those have no member card.
+      ...(!cfg.isTableOp && realMemberId(selectedPlayer) ? { member_id: realMemberId(selectedPlayer) } : {}),
       notes: notes.trim() || null,
     });
   };

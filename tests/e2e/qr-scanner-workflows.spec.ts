@@ -161,7 +161,7 @@ test('Cashier S740 QR scan displays Title 31 MTL alert and 1-Tap Tournament Regi
             success: true,
             data: {
               member: {
-                id: 'mem-cash-1',
+                id: '11111111-1111-4111-8111-1111111c0a51',
                 first_name: 'Marcus',
                 last_name: 'Vance',
                 member_number: 'CMD-1996-MARCUS',
@@ -190,9 +190,12 @@ test('Cashier S740 QR scan displays Title 31 MTL alert and 1-Tap Tournament Regi
               ctr_count: 0,
               mtl_count: 1,
               watch_count: 0,
+              // Real member ids are uuids; the dialog asks for this one member by id.
+              member_id: '11111111-1111-4111-8111-1111111c0a51',
+              member: { player_id: '11111111-1111-4111-8111-1111111c0a51', player_name: 'Marcus Vance', cash_in: 4200, cash_out: 0, tier: 'mtl', structuring_review: false, matched_by: 'member' },
               players: [
                 {
-                  player_id: 'mem-cash-1',
+                  player_id: '11111111-1111-4111-8111-1111111c0a51',
                   player_name: 'Marcus Vance',
                   cash_in: 4200,
                   cash_out: 0,
@@ -264,7 +267,7 @@ test('Cashier S740 QR scan displays Title 31 MTL alert and 1-Tap Tournament Regi
 
   await expect.poll(() => regPayloads.length).toBe(1);
   expect(regPayloads[0]).toMatchObject({
-    member_id: 'mem-cash-1',
+    member_id: '11111111-1111-4111-8111-1111111c0a51',
     player_name: 'Marcus Vance',
     qr_code: 'CMD-1996-MARCUS',
   });

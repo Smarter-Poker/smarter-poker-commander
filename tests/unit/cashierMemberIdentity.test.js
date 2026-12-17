@@ -152,12 +152,76 @@ describe('Title 31 answers for one member by id', () => {
     expect(res.body.data.member.cash_in).toBe(11050);
   });
 
-  it('refuses a bad id, an unknown member, another room\'s member and a missing name', async () => {
+  it('refuses a bad id, an unknown member, another room\'s member and an unusable name', async () => {
     expect((await call({ member_id: 'John Smith' })).statusCode).toBe(400);
     expect((await call({ member_id: [ALICE] })).statusCode).toBe(400);
     expect((await call({ member_id: '44444444-4444-4444-8444-444444444444' })).statusCode).toBe(404);
     expect((await call({ member_id: OTHER_ROOM })).statusCode).toBe(404);
-    expect((await call({ member_id: ALICE, include_name_matches: '1' })).statusCode).toBe(400);
+    expect((await call({ member_id: OTHER_ROOM, include_name_matches: '1' })).statusCode).toBe(404);
+    expect((await call({ member_id: ALICE, include_name_matches: '1', player_name: ['John Smith'] })).statusCode).toBe(400);
+    expect((await call({ member_id: ALICE, include_name_matches: '1', player_name: 'x'.repeat(121) })).statusCode).toBe(400);
+  });
+
+  // 2026-12-17 (identity gaps): this used to be a 400 ("Player Name Required
+  // For Name Matches"). The name now comes from the member record, so the
+  // screen sends no name in the request address.
+  it('same-name rows need no name in the request: the member record supplies it', async () => {
+    const res = await call({ member_id: ALICE, include_name_matches: '1' });
+    expect(res.statusCode).toBe(200);
+    const { data } = res.body;
+    expect(data.member.cash_in).toBe(3500);
+    expect(data.name_match).toMatchObject({ player_id: null, player_name: 'John Smith', cash_in: 1000, transaction_count: 2, matched_by: 'name' });
+    expect(data.combined).toMatchObject({ player_id: ALICE, cash_in: 4500, transaction_count: 4, tier: 'mtl', matched_by: 'member+name' });
+    // Bob's 11,050 is tied to Bob by id and is in neither figure.
+    expect(data.combined.cash_in).toBeLessThan(5000);
+  });
+
+  it('the record name is matched whatever the case or spacing the row was written with', async () => {
+    state.sb.tables.commander_cash_transactions.push(
+      tx('t-shouted', { amount: 400, player_name: '  JOHN   SMITH ', created_at: `${DAY}T18:09:00.000Z` }),
+      tx('t-johnny', { amount: 800, player_name: 'John Smithe', created_at: `${DAY}T18:10:00.000Z` }),
+    );
+    const res = await call({ member_id: ALICE, include_name_matches: '1' });
+    expect(res.body.data.name_match.cash_in).toBe(1400);
+  });
+
+  it('a name an older client still sends is one more name, never instead of the record\'s', async () => {
+    const res = await call({ member_id: ALICE, include_name_matches: '1', player_name: 'Jane Doe' });
+    expect(res.statusCode).toBe(200);
+    // John Smith's unlinked 1,000 plus Jane Doe's unlinked 4,000.
+    expect(res.body.data.name_match.cash_in).toBe(5000);
+  });
+
+  it('unlinked same-name cash alone can cross a threshold, and a namesake\'s linked cash never does', async () => {
+    state.sb.tables.commander_cash_transactions = [
+      tx('t-old-walkup-1', { amount: 6000, created_at: `${DAY}T18:01:00.000Z` }),
+      tx('t-old-walkup-2', { amount: 4500, created_at: `${DAY}T18:02:00.000Z` }),
+      tx('t-bob-tagged', { amount: 9000, notes: `[MEMBER:${BOB}]`, created_at: `${DAY}T18:03:00.000Z` }),
+    ];
+    const res = await call({ member_id: ALICE, include_name_matches: '1' });
+    const { data } = res.body;
+    expect(data.member).toBeNull();
+    expect(data.name_match).toMatchObject({ cash_in: 10500, tier: 'ctr' });
+    expect(data.combined).toMatchObject({ player_id: ALICE, cash_in: 10500, tier: 'ctr', matched_by: 'member+name' });
+  });
+
+  it('a tournament buy-in tagged for the member counts as the member\'s by id', async () => {
+    state.sb.tables.commander_cash_transactions.push(tx('t-alice-tournament', {
+      amount: 120, player_name: 'J. Smith',
+      notes: `[MEMBER:${ALICE}] Tournament: Nightly (Buy-In: $100, Fee: $20) (ID: 99999999-9999-4999-8999-999999999999)`,
+      created_at: `${DAY}T18:11:00.000Z`,
+    }));
+    const res = await call({ member_id: ALICE });
+    expect(res.body.data.member).toMatchObject({ cash_in: 3620, transaction_count: 3 });
+  });
+
+  it('a member with no name on record matches nothing by name', async () => {
+    state.sb.tables.commander_members.find((m) => m.id === ALICE).first_name = '';
+    state.sb.tables.commander_members.find((m) => m.id === ALICE).last_name = null;
+    const res = await call({ member_id: ALICE, include_name_matches: '1' });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.name_match).toBeNull();
+    expect(res.body.data.combined).toMatchObject({ cash_in: 3500, matched_by: 'member' });
   });
 
   it('a member with no cash activity has no row, not somebody else\'s', async () => {
@@ -214,7 +278,27 @@ describe('Player History answers for one member by id', () => {
     expect(res.body.member_matched_count).toBe(2);
     expect(res.body.name_matched_count).toBe(2);
     expect(res.body.data.find((row) => row.id === 't-name-only')).not.toHaveProperty('session_id');
-    expect((await call({ member_id: ALICE, include_name_matches: '1' })).statusCode).toBe(400);
+  });
+
+  // 2026-12-17 (identity gaps): was a 400 without player_name.
+  it('same-name rows need no name in the request: the member record supplies it', async () => {
+    state.sb.tables.commander_cash_transactions.push(
+      tx('t-lower', { amount: 40, player_name: 'john smith', created_at: `${DAY}T18:09:00.000Z` }),
+      tx('t-wild', { amount: 41, player_name: 'John Smithers', created_at: `${DAY}T18:10:00.000Z` }),
+    );
+    const res = await call({ member_id: ALICE, include_name_matches: '1' });
+    expect(res.statusCode).toBe(200);
+    const byId = Object.fromEntries(res.body.data.map((row) => [row.id, row.matched_by]));
+    expect(byId).toEqual({
+      't-alice-tagged': 'member',
+      't-name-only': 'name',
+      't-walkin-session': 'name',
+      't-lower': 'name',
+    });
+    // Nothing of Bob's, by session, tag or membership sale.
+    expect(res.body.data.some((row) => row.id.startsWith('t-bob'))).toBe(false);
+    expect((await call({ member_id: OTHER_ROOM, include_name_matches: '1' })).statusCode).toBe(404);
+    expect((await call({ member_id: ALICE, include_name_matches: '1', player_name: ['x'] })).statusCode).toBe(400);
   });
 });
 
@@ -370,7 +454,15 @@ describe('chip pre-orders are recorded and found by member id', () => {
     expect(everyone.body.data.orders.every((o) => o.matched_by === undefined)).toBe(true);
 
     expect((await run('GET', { member_id: 'John Smith' })).statusCode).toBe(400);
-    expect((await run('GET', { member_id: ALICE, include_name_matches: '1' })).statusCode).toBe(400);
+
+    // 2026-12-17 (identity gaps): was a 400 without player_name. The member
+    // record supplies the name, so the pickup lookup sends none.
+    const noName = await run('GET', { member_id: ALICE, include_name_matches: '1' });
+    expect(noName.statusCode).toBe(200);
+    expect(noName.body.data.orders.map((o) => [o.member_id, o.matched_by])).toEqual([[ALICE, 'member'], [null, 'name']]);
+    expect(noName.body.data.orders.some((o) => o.player_name === 'Jane Doe')).toBe(false);
+    expect((await run('GET', { member_id: OTHER_ROOM, include_name_matches: '1' })).statusCode).toBe(404);
+    expect((await run('GET', { member_id: ALICE, include_name_matches: '1', player_name: ['x'] })).statusCode).toBe(400);
   });
 });
 

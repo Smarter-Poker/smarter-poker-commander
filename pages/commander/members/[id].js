@@ -2117,14 +2117,14 @@ function MemberProfileView({ id, staffSession }) {
                 </SatinButton>
                 <SatinButton variant="primary"
                   type="button"
-                  onClick={() => router.push(`/commander/comps?member=${encodeURIComponent(memberName)}&member_id=${id}`)}
+                  onClick={() => router.push(`/commander/comps?member_id=${encodeURIComponent(id)}`)}
                   className="flex-1 min-w-[130px] py-3 rounded-xl text-white text-sm font-semibold flex items-center justify-center gap-1.5 active:bg-[#22558D]"
                 >
                   <DollarSign className="w-4 h-4" /> Award Comp
                 </SatinButton>
                 <SatinButton variant="secondary"
                   type="button"
-                  onClick={() => router.push(`/commander/cashier?action=membership&member=${encodeURIComponent(memberName)}&member_id=${id}`)}
+                  onClick={() => router.push(`/commander/cashier?action=membership&member_id=${encodeURIComponent(id)}`)}
                   className="py-3 px-4 rounded-xl hover:bg-[#1B3753] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-1.5"
                 >
                   <CreditCard className="w-4 h-4" /> Cashier
@@ -2961,7 +2961,7 @@ function MemberProfileView({ id, staffSession }) {
                       <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">Comp History</h3>
                       <SatinButton variant="primary"
                         type="button"
-                        onClick={() => router.push(`/commander/comps?member=${encodeURIComponent(memberName)}&member_id=${id}`)}
+                        onClick={() => router.push(`/commander/comps?member_id=${encodeURIComponent(id)}`)}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 text-white rounded-lg text-xs font-semibold"
                       >
                         <Award className="w-3.5 h-3.5" /> Award Or Redeem Comp

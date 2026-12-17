@@ -1902,7 +1902,7 @@ export default function CommanderPowerHost() {
         label: name,
         sub: m.member_number ? `Member #${m.member_number}` : 'Member Profile',
         href: `/commander/members/${m.id}`,
-        cashierHref: `/commander/cashier?member_id=${encodeURIComponent(m.id)}&member=${encodeURIComponent(name)}`,
+        cashierHref: `/commander/cashier?member_id=${encodeURIComponent(m.id)}`,
       });
     }
     for (const t of filteredTables) {

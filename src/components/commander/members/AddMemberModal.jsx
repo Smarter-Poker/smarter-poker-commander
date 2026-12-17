@@ -2815,8 +2815,7 @@ export default function AddMemberModal({
                       data-testid="handoff-buy-time-button"
                       onClick={() => {
                         const memberId = encodeURIComponent(enrollmentComplete.member.id);
-                        const fullName = encodeURIComponent(`${enrollmentComplete.member.first_name || ''} ${enrollmentComplete.member.last_name || ''}`.trim());
-                        handleHandoffNavigation(`/commander/cashier?action=addtime&member=${fullName}&member_id=${memberId}`);
+                        handleHandoffNavigation(`/commander/cashier?action=addtime&member_id=${memberId}`);
                       }}
                       className="min-h-[44px] justify-center text-xs"
                     >
@@ -2828,8 +2827,7 @@ export default function AddMemberModal({
                       data-testid="handoff-tournament-button"
                       onClick={() => {
                         const memberId = encodeURIComponent(enrollmentComplete.member.id);
-                        const fullName = encodeURIComponent(`${enrollmentComplete.member.first_name || ''} ${enrollmentComplete.member.last_name || ''}`.trim());
-                        handleHandoffNavigation(`/commander/cashier?action=register_tournament&member=${fullName}&member_id=${memberId}`);
+                        handleHandoffNavigation(`/commander/cashier?action=register_tournament&member_id=${memberId}`);
                       }}
                       className="min-h-[44px] justify-center text-xs"
                     >
@@ -3451,7 +3449,7 @@ export default function AddMemberModal({
                           return;
                         }
                         handleHandoffNavigation(
-                          `/commander/cashier?action=membership&member=${encodeURIComponent(existingFullName)}&member_id=${encodeURIComponent(existing.id)}`,
+                          `/commander/cashier?action=membership&member_id=${encodeURIComponent(existing.id)}`,
                         );
                       };
                       return (
