@@ -32,3 +32,9 @@
   .root {padding-bottom:calc(128px + env(safe-area-inset-bottom))}
 }
 .counts div {background:var(--sd-ink);border-radius:10px;padding:6px 2px;box-shadow:var(--sd-field-depth)}
+.fold {min-width:0;overflow-wrap:anywhere}
+.fold summary {cursor:pointer;padding:13px 6px;color:var(--sd-ice);font-weight:650;min-height:44px}
+.fold label {display:block;margin:8px 0}
+.fold input[type=checkbox] {width:20px;min-height:20px;vertical-align:middle}
+.fold textarea {display:block;background:var(--sd-ink);color:var(--sd-text);width:100%;border:1px solid var(--sd-line);padding:8px}
+.fold progress {width:100%;accent-color:var(--sd-ice)}

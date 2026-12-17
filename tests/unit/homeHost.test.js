@@ -87,3 +87,51 @@ it('counts current players once each, guests only against capacity, and never re
  expect(JSON.stringify(result)).not.toContain('user_id');
  expect(eventSummary(event,null).awaiting).toBeNull();
 });
+
+import { rehearse,rehearsal,stage,distribute } from '../../src/lib/home-games/practice';
+it('runs a 30 player rehearsal without changing initial state or accepting invalid seats',()=>{
+ const initial=rehearsal();
+ expect(initial.players).toHaveLength(30);
+ let game=initial;
+ const act=(...args)=>{game=rehearse(game,...args);};
+ act('Invite'); expect(game.sent).toBe(16);
+ act('Approve',13);act('Join',13);
+ expect(game.players[13].state).toBe('Waiting');
+ act('Late',0);act('Late',1);
+ for (let i=2;i<=4;i++) act('Cancel',i);
+ act('Start Game');act('Check In',0);act('Break',0);act('Check In',0);
+ act('Move',0,2);expect(game.players[0].seat).toBe(1);
+ act('Open Table 2');act('Move',0,10);
+ for(let i=0;i<7;i++) act('Call Next');
+ act('Join',28);act('Join',29);
+ expect(game.players[0].seat).toBe(10);
+ const seats=game.players.map(p=>p.seat).filter(Boolean);
+ expect(seats).toHaveLength(13);
+ expect(new Set(seats).size).toBe(seats.length);
+ act('Toggle Camera');act('Toggle TV');act('End Game');
+ expect(game).toMatchObject({camera:false,screen:false,phase:'Ended'});
+ expect(rehearse(game,'Join',22)).toBe(game);
+ act('reset');expect(game).toEqual(initial);
+ expect(initial.players[0].state).toBe('Confirmed');
+});
+it('respects host-local dates and balances a random draw without losing names',()=>{
+ const now=new Date('2027-01-02T02:00:00Z');
+ const game={scheduled_date:'2027-01-01',confirmed:1,min_players:6,open:8};
+ expect(stage(game,'America/Los_Angeles',now)).toBe('Game Day');
+ expect(stage(game,'UTC',now)).toBe('Review Missed Start');
+ expect(stage({...game,open:0,waiting:2},'America/Chicago',now)).toBe('Waitlist Open');
+ const seats=distribute('a\nb\nc\nd\ne',4,()=>0);
+ expect(seats.map(p=>p.table)).toEqual([1,2,1,2,1]);
+ expect(seats.map(p=>p.name).sort()).toEqual(['a','b','c','d','e']);
+});
+it('isolates demo actions from network writes and real roster data',async()=>{
+ const fetcher=vi.fn(async url=>url.includes('my-commander')?response({home_groups:[]}):response({}));
+ vi.stubGlobal('fetch',fetcher);
+ render(createElement(HomeHost,{staff}));
+ fireEvent.click(await screen.findByText('Practice Mode'));
+ const calls=fetcher.mock.calls.length;
+ fireEvent.click(screen.getByText('Simulate Invitations'));
+ fireEvent.click(screen.getByText('Start Demo Game'));
+ expect(screen.getByText('Demo Only · Live')).toBeTruthy();
+ expect(fetcher.mock.calls.length).toBe(calls);
+});
