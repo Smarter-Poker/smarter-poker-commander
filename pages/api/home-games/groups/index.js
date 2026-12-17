@@ -5,7 +5,7 @@
  * POST /api/commander/home-games/groups - Create group
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
-import { homeGroupInputError } from '../../../../src/lib/commander/homeGameInput';
+import { homeGroupInputError, validHomeCover } from '../../../../src/lib/commander/homeGameInput';
 import { getUser, guardUser } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -190,7 +190,7 @@ async function createGroup(req, res) {
       // authenticates the user, validates file type/size, and writes
       // through the service role to the social-media bucket. Our job
       // is just to enforce that we received SOME url.
-      profile_photo_url
+      profile_photo_url, cover_photo_url
     } = req.body || {};
 
     if (!name) {
@@ -210,6 +210,9 @@ async function createGroup(req, res) {
       });
     }
 
+    if (!validHomeCover(cover_photo_url,user.id,process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co')) {
+      return res.status(400).json({error:'Upload Your Own Cover Image',code:'INVALID_COVER'});
+    }
     const { data: group, error } = await getSupabase()
       .from('commander_home_groups')
       .insert({
@@ -232,6 +235,7 @@ async function createGroup(req, res) {
         typical_time,
         frequency,
         profile_photo_url,   // Phase 17: required, validated above
+        ...(cover_photo_url ? {cover_photo_url} : {}),
         settings: settings || {}
       })
       .select(STAFF_GROUP_SELECT)

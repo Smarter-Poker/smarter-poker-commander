@@ -7,25 +7,27 @@ import styles from './HomeHost.module.css';
 export default function HomeSeries({group, submit, reload}) {
   const [draft,setDraft] = useState({title:group.name, start_date:'',start_time:'19:00',count:4,cadence:'weekly'});
   const [result,setResult] = useState(null);
+  const [skip,setSkip]=useState([]);
   const [busy,setBusy] = useState(false);
   const locked = useRef(false);
   function field(key) {
-    return {value:draft[key], onChange:e=>setDraft({...draft,[key]:e.target.value})};
+    return {value:draft[key], onChange:e=>{setSkip([]);setDraft({...draft,[key]:e.target.value});}};
   }
   let dates = [], error = '';
   if (draft.start_date) {
     try { dates = previewSeries(draft,group.zone); }
     catch (err) { error = err.message; }
   }
+  const selected=dates.filter(d=>!skip.includes(d.scheduled_date));
   async function schedule(event) {
     event.preventDefault();
-    if (locked.current || !dates.length || !draft.title.trim()) return;
+    if (locked.current || !selected.length || !draft.title.trim()) return;
     locked.current = true;
     setBusy(true);
     try {
-      const {success,data} = await submit({...draft,count:Number(draft.count),title:draft.title.trim()});
+      const {success,data} = await submit({...draft,skip_dates:skip,count:Number(draft.count),title:draft.title.trim()});
       if (!success || !Array.isArray(data?.skipped_dates) || !Array.isArray(data.created) ||
-        data.created.length + data.skipped_dates.length !== dates.length) throw new Error();
+        data.created.length + data.skipped_dates.length !== selected.length) throw new Error();
       setResult(data);
     } catch {
       setResult({error:true});
@@ -45,12 +47,16 @@ export default function HomeSeries({group, submit, reload}) {
       <label>Start Time · {group.zone}<input required type="time" {...field('start_time')}/></label>
       <div className={styles.grid}>
         <label>Repeat<select {...field('cadence')}>
-          <option value="weekly">Weekly</option><option value="biweekly">Every 2 Weeks</option><option value="monthly">Monthly</option>
+          <option value="weekly">Weekly</option><option value="biweekly">Every 2 Weeks</option><option value="monthly">Monthly</option><option value="first_weekday">First Matching Weekday Each Month</option>
         </select></label>
         <label>Dates<input required type="number" min="1" max="12" {...field('count')}/></label>
       </div>
-      <p aria-live="polite">{error || dates.map(d=>d.scheduled_date).join(' · ')}</p>
-      <SatinButton size="lg" type="submit" variant="primary" disabled={busy || !dates.length || !draft.title.trim()}>{busy ? 'Scheduling...' : 'Schedule Games'}</SatinButton>
+      {dates.length>0 && <fieldset><legend>Uncheck Holidays And Other Dates To Skip</legend>
+        {dates.map(({scheduled_date:day})=><label key={day}><input type="checkbox" checked={!skip.includes(day)}
+          onChange={e=>setSkip(e.target.checked?skip.filter(d=>d!==day):[...skip,day])}/>{day}</label>)}
+      </fieldset>}
+      <p aria-live="polite">{error || (dates.length ? selected.length+(selected.length===1?' Game Selected':' Games Selected') : 'Choose Your First Date')}</p>
+      <SatinButton size="lg" type="submit" variant="primary" disabled={busy || !selected.length || !draft.title.trim()}>{busy ? 'Scheduling...' : 'Schedule Games'}</SatinButton>
     </form>}
   </SatinPanel>;
 }

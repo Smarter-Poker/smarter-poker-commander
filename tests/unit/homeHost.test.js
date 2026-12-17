@@ -24,7 +24,7 @@ it('keeps privacy ahead of discovery freshness',()=>{
 it('counts guest seats, separates approvals and withholds raw responses',()=>{
   expect(eventSummary({max_players:5,commander_home_rsvps:[
     {response:'yes',is_confirmed:true,bringing_guests:2},{response:'yes'}, {response:'waitlist'}, {response:'no'}
-  ]})).toEqual({max_players:5,reserved:4,confirmed:3,pending:1,waiting:1,open:1,maybe:0,declined:1,awaiting:null});
+  ]})).toEqual({max_players:5,late:0,checkedIn:0,reserved:4,confirmed:3,pending:1,waiting:1,open:1,maybe:0,declined:1,awaiting:null});
 });
 const response = data=>({ok:true,json:async()=>data});
 it('connects schedule, invitation, board and messaging to the selected group only',async()=>{
@@ -58,7 +58,11 @@ it('previews repeat dates and reports existing games separately',async()=>{
   fireEvent.click(screen.getByText('Repeat A Game'));
   fireEvent.change(screen.getByLabelText('First Date'),{target:{value:'2099-05-01'}});
   fireEvent.change(screen.getByLabelText('Dates'),{target:{value:'2'}});
-  expect(screen.getByText('2099-05-01 · 2099-05-08')).toBeTruthy();
+  expect(screen.getByLabelText('2099-05-01').checked).toBe(true);
+  expect(screen.getByLabelText('2099-05-08').checked).toBe(true);
+  fireEvent.click(screen.getByLabelText('2099-05-08'));
+  expect(screen.getByText('1 Game Selected')).toBeTruthy();
+  fireEvent.click(screen.getByLabelText('2099-05-08'));
   fireEvent.click(screen.getByText('Schedule Games'));
   expect(await screen.findByText('Already Scheduled · 2099-05-08')).toBeTruthy();
   expect(JSON.parse(send.mock.calls.at(-1)[1].body)).toMatchObject({action:'schedule_series',group_id:'a',count:2});
@@ -134,4 +138,31 @@ it('isolates demo actions from network writes and real roster data',async()=>{
  fireEvent.click(screen.getByText('Start Demo Game'));
  expect(screen.getByText('Demo Only · Live')).toBeTruthy();
  expect(fetcher.mock.calls.length).toBe(calls);
+});
+
+it('counts only current arrivals and future late holds without leaking records',()=>{
+  const summary=eventSummary({commander_home_rsvps:[{response:'yes',checked_in_at:'today'},{response:'no',checked_in_at:'yesterday'}],
+    commander_home_game_tables:[{status:'running',max_seats:9,commander_home_seat_reservations:[
+      {status:'reserved',late_until:'2999-05-01'},{status:'reserved',late_until:'2000-01-01'},{status:'reserved',late_until:'2999-05-01',arrival_at:'today'}]}]});
+  expect(summary).toMatchObject({checkedIn:1,late:1});
+  expect(summary.commander_home_rsvps).toBeUndefined();
+  expect(summary.commander_home_game_tables).toBeUndefined();
+});
+it('supports a monthly weekday across year and daylight changes with scoped skipped dates',async()=>{
+  const {previewSeries}=await import('../../src/lib/home-games/series');
+  const series={start_date:'2026-12-03',count:5,cadence:'first_weekday',skip_dates:['2027-01-07']};
+  const dates=opts=>previewSeries({...series,...opts},'America/Chicago',0);
+  expect(dates().map(d=>d.scheduled_date)).toEqual(['2026-12-03','2027-02-04','2027-03-04','2027-04-01']);
+  expect(()=>dates({start_date:'2026-12-10'})).toThrow();
+  expect(()=>dates({skip_dates:['2027-02-06']})).toThrow();
+  expect(()=>dates({count:1,skip_dates:['2026-12-03']})).toThrow();
+});
+it('optional covers must come from the signed host upload folder',async()=>{
+  const {validHomeCover}=await import('../../src/lib/commander/homeGameInput');
+  const origin='https://project.example';
+  const file=origin+'/storage/v1/object/public/social-media/social-pages/host/123_photo.webp';
+  expect(validHomeCover(null,'host',origin)).toBe(true);
+  expect(validHomeCover(file,'host',origin)).toBe(true);
+  for (const bad of [file.replace('/host/','/member/'),file+'?id=1',file+'.svg',file.replace('project','other'),file.replace('123','%2F')])
+    expect(validHomeCover(bad,'host',origin)).toBe(false);
 });

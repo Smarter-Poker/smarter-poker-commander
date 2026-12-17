@@ -5,7 +5,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { businessDateKey, venueTimeZone } from '../../../src/lib/commander/businessDate';
 import { discoveryState, eventSummary } from '../../../src/lib/home-games/hostSummary';
 
-const fields = 'id,title,status,scheduled_date,start_time,game_type,stakes,max_players,min_players,commander_home_rsvps(user_id,response,is_confirmed,bringing_guests),commander_home_game_tables(max_seats,status,commander_home_seat_reservations(status))';
+const fields = 'id,title,status,scheduled_date,start_time,game_type,stakes,max_players,min_players,commander_home_rsvps(user_id,response,is_confirmed,bringing_guests,checked_in_at),commander_home_game_tables(max_seats,status,commander_home_seat_reservations(status,late_until,arrival_at))';
 const read = async query => {
   const { data, error } = await query;
   if (error) throw error;

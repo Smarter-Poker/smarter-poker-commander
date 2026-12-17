@@ -3045,6 +3045,7 @@ test.describe('Personal Home Game Host', () => {
     await page.goto('/commander/dashboard');
     await expect(page.getByText('Friday Night Holdem')).toBeVisible();
     await expect(page.getByText('Live Room Pulse')).toHaveCount(0);
+    await expect(page.getByRole('link',{name:'Game Night Mode'})).toHaveAttribute('href','https://smarter.poker/hub/commander/home-games/host-group/manage?tab=night&lineupEvent=event');
     await expect(page.getByRole('link',{name:'View Lineup'})).toHaveAttribute('href','https://smarter.poker/hub/home-games/friday-night?lineupEvent=event#lineup');
     for (const width of [360,390,1440]) {
       await page.setViewportSize({width,height:850});
