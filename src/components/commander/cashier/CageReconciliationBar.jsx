@@ -9,7 +9,7 @@ import { useState, useEffect } from 'react';
 import { ChevronDown, RefreshCw, ArrowRight, DollarSign, Layers } from 'lucide-react';
 import { SatinButton, SatinPanel } from '../shared/Satin';
 import CommanderMetricCard from '../shared/CommanderMetricCard';
-import { computeDrawerReconciliation, formatCurrency } from './cashierUtils';
+import { computeDrawerReconciliation, formatCurrency, resolveOpeningBank } from './cashierUtils';
 
 export default function CageReconciliationBar({
   transactions,
@@ -48,8 +48,20 @@ export default function CageReconciliationBar({
     } catch { /* ignore storage errors */ }
   };
 
-  const openingBank = Math.max(0, parseFloat(openingBankInput) || 0);
+  // The recorded bank comes from the server. What is typed here is a draft on
+  // this device only (no route saves a cashier's opening bank), so the bar
+  // says which one it is adding up and offers the recorded one back.
+  const bank = resolveOpeningBank(recordedBank, openingBankInput);
+  const openingBank = bank.amount;
   const rec = computeDrawerReconciliation(transactions, summary, openingBank);
+  const useRecordedBank = () => {
+    if (bank.recorded === null) return;
+    setOpeningBankInput(String(bank.recorded));
+    if (!storageKey || typeof window === 'undefined') return;
+    try {
+      window.sessionStorage.removeItem(storageKey);
+    } catch { /* ignore storage errors */ }
+  };
 
   return (
     <SatinPanel as="section"
@@ -132,8 +144,32 @@ export default function CageReconciliationBar({
                   value={openingBankInput}
                   onChange={e => handleBankChange(e.target.value)}
                   placeholder="0"
+                  aria-describedby="cage-opening-bank-note"
                   className="w-full bg-[#132A42] border border-[#5A7590] rounded-lg pl-6 pr-2 py-1.5 text-sm font-bold text-[#F2F7FF] outline-none focus:border-[#1054AE]"
                 />
+              </div>
+              <div id="cage-opening-bank-note" className="mt-1.5 text-[10px] font-semibold">
+                {bank.source === 'recorded' && (
+                  <p className="text-[#BDD0E2]">Recorded At Open Day</p>
+                )}
+                {bank.source === 'none' && (
+                  <p className="text-[#BDD0E2]">Not Recorded At Open Day</p>
+                )}
+                {bank.source === 'draft' && (
+                  <>
+                    <p className="text-[#EF4444]">Draft On This Device Only, Not Saved</p>
+                    <p className="text-[#BDD0E2]">
+                      {bank.recorded !== null
+                        ? `Recorded At Open Day: ${formatCurrency(bank.recorded)}`
+                        : 'Not Recorded At Open Day'}
+                    </p>
+                    {bank.recorded !== null && (
+                      <SatinButton type="button" variant="secondary" size="sm" onClick={useRecordedBank} className="mt-1 px-2 py-1 text-[10px] font-bold">
+                        Use Recorded Bank
+                      </SatinButton>
+                    )}
+                  </>
+                )}
               </div>
             </div>
 

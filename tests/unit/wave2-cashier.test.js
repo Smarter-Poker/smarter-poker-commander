@@ -49,6 +49,7 @@ function makeQueryChain(resolveFn) {
     eq: vi.fn((col, val) => { chain._eqs.push([col, val]); return chain; }),
     in: vi.fn(() => chain),
     contains: vi.fn(() => chain),
+    like: vi.fn(() => chain),
     gte: vi.fn((col, val) => { mockLedgerBounds.push(['gte', col, val]); return chain; }),
     lt: vi.fn((col, val) => { mockLedgerBounds.push(['lt', col, val]); return chain; }),
     is: vi.fn((col, val) => { chain._isNulls.push([col, val]); return chain; }),
