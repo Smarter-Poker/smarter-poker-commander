@@ -90,7 +90,11 @@ jobs:
             const { owner, repo } = context.repo;
             const runUrl = `https://github.com/${owner}/${repo}/actions/runs/${context.runId}`;
             const outcome = process.env.OUTCOME || 'no-outcome';
-            const title = `Home Games live check FAILING (${outcome}) - join or Seat 5 may be broken in production`;
+            // A check that never reached production must not claim production is broken.
+            const notRun = ['secret-missing', 'sign-in-refused'].includes(outcome);
+            const title = notRun
+              ? `Home Games live check CANNOT RUN (${outcome}) - production was not tested`
+              : `Home Games live check FAILING (${outcome}) - join or Seat 5 may be broken in production`;
             const body = [
               `**Outcome:** ${outcome}`,
               `**Run:** ${runUrl}`,
