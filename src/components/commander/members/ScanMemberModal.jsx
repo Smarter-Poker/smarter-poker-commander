@@ -575,9 +575,8 @@ export default function ScanMemberModal({
             handler(member);
             return;
         }
-        const name = getMemberFullName(member);
         navigateCommanderRoute(
-            `/commander/cashier?action=addtime&member=${encodeURIComponent(name)}&member_id=${encodeURIComponent(member.id)}`,
+            `/commander/cashier?action=addtime&member_id=${encodeURIComponent(member.id)}`,
             { router, onNavigate },
         );
         handleClose();
