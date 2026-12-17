@@ -159,3 +159,90 @@ describe('Find By Name inside the dialog', () => {
   });
 });
 
+
+describe('Walk-up tournament registration', () => {
+  const registerBody = () => JSON.parse(callsTo('/tr-1/register')[0][1].body);
+
+  it('cannot register until a walk-up name is entered, then registers by name only', async () => {
+    routeFetch({ '/tr-1/register': json({ success: true, data: { entry: { id: 'e-9', player_name: 'Grace Hopper' } } }, 201) });
+    const { onNotify, onSelectPlayer } = renderModal();
+    await screen.findByText('Nightly');
+    const button = screen.getByTestId('cashier-seat-tourn-register');
+    expect(button.disabled).toBe(true);
+    fireEvent.change(screen.getByTestId('cashier-walk-up-name'), { target: { value: 'G' } });
+    expect(button.disabled).toBe(true); // one letter is not a name
+    fireEvent.change(screen.getByTestId('cashier-walk-up-name'), { target: { value: '  Grace   Hopper ' } });
+    fireEvent.change(screen.getByTestId('cashier-walk-up-phone'), { target: { value: ' 555-0100 ' } });
+    expect(button.disabled).toBe(false);
+    expect(button.textContent).toContain('Register Walk-Up');
+    fireEvent.click(button);
+    await screen.findByText('Registered Walk-Up Grace Hopper For Nightly');
+    const body = registerBody();
+    expect(body).toMatchObject({ player_name: 'Grace Hopper', player_phone: '555-0100', payment_method: 'cash' });
+    // Name only: nothing that could tie the entry to somebody's member account.
+    expect(body).not.toHaveProperty('member_id');
+    expect(body).not.toHaveProperty('player_id');
+    expect(body).not.toHaveProperty('qr_code');
+    expect(onNotify).toHaveBeenCalledWith({ type: 'success', text: 'Registered Walk-Up Grace Hopper For Nightly' });
+    expect(onSelectPlayer).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByTestId('cashier-walk-up-name').value).toBe(''));
+  });
+
+  it('omits the phone when none was given', async () => {
+    routeFetch({ '/tr-1/register': json({ success: true, data: { entry: { id: 'e-9' } } }, 201) });
+    renderModal();
+    await screen.findByText('Nightly');
+    fireEvent.change(screen.getByTestId('cashier-walk-up-name'), { target: { value: 'Grace Hopper' } });
+    fireEvent.click(screen.getByTestId('cashier-seat-tourn-register'));
+    await screen.findByText('Registered Walk-Up Grace Hopper For Nightly');
+    expect(registerBody()).not.toHaveProperty('player_phone');
+  });
+
+  it('shows the refusal the server gave and never reports success', async () => {
+    routeFetch({ '/tr-1/register': json({ success: false, error: { code: 'MEMBERS_ONLY', message: 'This Event Is For Members Only' } }, 403) });
+    const { onNotify, onClose } = renderModal();
+    await screen.findByText('Nightly');
+    fireEvent.change(screen.getByTestId('cashier-walk-up-name'), { target: { value: 'Grace Hopper' } });
+    fireEvent.click(screen.getByTestId('cashier-seat-tourn-register'));
+    expect((await screen.findByRole('alert')).textContent).toContain('This Event Is For Members Only');
+    expect(screen.queryByText(/Registered Walk-Up/)).toBeNull();
+    expect(onNotify).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(autoPrintReceipt).not.toHaveBeenCalled();
+    // The name is kept so the cashier can correct and retry.
+    expect(screen.getByTestId('cashier-walk-up-name').value).toBe('Grace Hopper');
+  });
+
+  it('is offered only when no member is selected, and only for tournaments', async () => {
+    routeFetch();
+    const first = renderModal({ selectedPlayer: { ...ADA, player_name: 'Ada Lovelace' } });
+    await screen.findByText('Nightly');
+    expect(screen.queryByTestId('cashier-walk-up-panel')).toBeNull();
+    expect(screen.getByTestId('cashier-seat-tourn-register').textContent).toContain('Confirm & Register (1-Tap)');
+    first.unmount();
+    routeFetch({ '/api/commander/tables?': json({ success: true, data: { tables: [{ id: 't1', table_number: 1, status: 'open' }] } }) });
+    renderModal({ mode: 'seat_cash' });
+    await screen.findByText('Select Cash Table');
+    expect(screen.queryByTestId('cashier-walk-up-panel')).toBeNull();
+  });
+
+  it('a member registration still sends the member identity', async () => {
+    routeFetch({ '/tr-1/register': json({ success: true, data: { entry: { id: 'e-1' } } }, 201) });
+    renderModal({ selectedPlayer: { ...ADA, member_id: 'm-1', player_name: 'Ada Lovelace', phone: '555-0199' } });
+    await screen.findByText('Nightly');
+    fireEvent.click(screen.getByTestId('cashier-seat-tourn-register'));
+    await screen.findByText('Registered Ada Lovelace For Nightly');
+    expect(registerBody()).toMatchObject({ member_id: 'm-1', player_name: 'Ada Lovelace', player_phone: '555-0199', payment_method: 'cash' });
+  });
+
+  it('a waitlist-only search result registers by name and phone, not as a member id', async () => {
+    routeFetch({ '/tr-1/register': json({ success: true, data: { entry: { id: 'e-1' } } }, 201) });
+    renderModal({ selectedPlayer: { id: 'wl-77', member_id: 'wl-77', player_name: 'Wanda List', phone: '555-0111' } });
+    await screen.findByText('Nightly');
+    fireEvent.click(screen.getByTestId('cashier-seat-tourn-register'));
+    await screen.findByText('Registered Wanda List For Nightly');
+    const body = registerBody();
+    expect(body).not.toHaveProperty('member_id');
+    expect(body).toMatchObject({ player_name: 'Wanda List', player_phone: '555-0111' });
+  });
+});

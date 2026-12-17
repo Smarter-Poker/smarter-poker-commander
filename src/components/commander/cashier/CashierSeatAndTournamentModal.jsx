@@ -70,6 +70,7 @@ function sortOpenTournaments(list, now = Date.now()) {
   });
 }
 
+const WALK_UP_NAME_MIN_CHARS = 2;
 const NAME_SEARCH_DEBOUNCE_MS = 300;
 const NAME_SEARCH_MIN_CHARS = 2;
 const NAME_SEARCH_LIMIT = 8;
@@ -145,6 +146,10 @@ export default function CashierSeatAndTournamentModal({
   const debouncedNameQuery = useDebounce(nameQuery, NAME_SEARCH_DEBOUNCE_MS);
   const nameSearchSeqRef = useRef(0);
 
+  // Walk-up: a tournament entry for someone with no member card (name required, phone optional)
+  const [walkUpName, setWalkUpName] = useState('');
+  const [walkUpPhone, setWalkUpPhone] = useState('');
+
   // Cash seating state
   const [tables, setTables] = useState([]);
   const [selectedTableNum, setSelectedTableNum] = useState('');
@@ -171,6 +176,9 @@ export default function CashierSeatAndTournamentModal({
   const playerDisplayName = selectedPlayer
     ? (selectedPlayer.player_name || `${selectedPlayer.first_name || ''} ${selectedPlayer.last_name || ''}`.trim() || 'Member')
     : '';
+  const walkUp = mode === 'register_tournament' && !selectedPlayer && walkUpName.trim().length >= WALK_UP_NAME_MIN_CHARS
+    ? { name: walkUpName.trim().replace(/\s+/g, ' '), phone: walkUpPhone.trim() }
+    : null;
   const memberAlerts = cashierPlayerAlerts(selectedPlayer ? evaluateMemberScanAlerts(selectedPlayer) : [], showClubFeatures);
 
   const loadData = useCallback(async () => {
@@ -699,7 +707,7 @@ export default function CashierSeatAndTournamentModal({
     return () => clearTimeout(t);
   }, [scanningCode, scanInput, lookupByCode, lookupSatelliteVoucher]);
 
-  const maybePrintBuyinReceipt = async (tournament, entryData, actionLabel) => {
+  const maybePrintBuyinReceipt = async (tournament, entryData, actionLabel, entrantName = playerDisplayName) => {
     try {
       const {
         autoPrintReceipt: dispatchAutoPrint,
@@ -725,8 +733,8 @@ export default function CashierSeatAndTournamentModal({
         flightName: tournament.flight_label || tournament.flight_name || '',
         scheduledStart: tournament.scheduled_start || null,
         startingChips: Number(tournament.starting_chips) || 0,
-        player_name: playerDisplayName,
-        playerName: playerDisplayName,
+        player_name: entrantName,
+        playerName: entrantName,
         player_id: selectedPlayer?.member_number || selectedPlayer?.id || '',
         playerId: selectedPlayer?.member_number || selectedPlayer?.id || '',
         table_number: seatAssign.table_number || entryData?.table_number || '',
@@ -752,11 +760,11 @@ export default function CashierSeatAndTournamentModal({
         return await dispatchAutoPrint({
           html,
           thermalReceipts,
-          title: `${actionLabel} - ${playerDisplayName}`,
+          title: `${actionLabel} - ${entrantName}`,
           role: 'cage',
           receiptKind: 'buyin',
           disableDualCopy: true,
-          playerName: playerDisplayName,
+          playerName: entrantName,
           dedupeKey: entryRow.id ? `cage-buyin:${entryRow.id}` : '',
         });
       }
@@ -830,38 +838,45 @@ export default function CashierSeatAndTournamentModal({
   };
 
   const handleQuickRegisterTournament = async (tournament, { reentryOf = null } = {}) => {
-    if (!selectedPlayer || (!qrPayload && !selectedPlayer.id && !playerDisplayName)) {
-      setErrorMsg('Scan Or Select A Member Card First');
+    // A member (card, QR or name search) or a walk-up (name typed here, no card).
+    const entrantName = selectedPlayer ? playerDisplayName : (walkUp?.name || '');
+    if (selectedPlayer ? (!qrPayload && !selectedPlayer.id && !playerDisplayName) : !walkUp) {
+      setErrorMsg('Scan Or Select A Member Card, Or Enter A Walk-Up Name First');
       return;
     }
+    const isWalkUp = !selectedPlayer;
     setSubmitting(true);
     setErrorMsg('');
     setSuccessMsg('');
     setLastSeatTicket(null);
     try {
-      // Only send Supabase auth user_id as player_id (never commander_members.id for walk-ins)
-      const memberId = selectedPlayer.member_id || selectedPlayer.id || null;
+      // Only send Supabase auth user_id as player_id (never commander_members.id for walk-ins).
+      // A waitlist-only search result (wl-...) has no member card, so it registers by name and phone.
+      const rawMemberId = isWalkUp ? null : (selectedPlayer.member_id || selectedPlayer.id || null);
+      const memberId = rawMemberId && !String(rawMemberId).startsWith('wl-') ? rawMemberId : null;
       const linkedUserId =
-        selectedPlayer.user_id && String(selectedPlayer.user_id) !== String(memberId || '')
+        !isWalkUp && selectedPlayer.user_id && String(selectedPlayer.user_id) !== String(memberId || '')
           ? selectedPlayer.user_id
           : null;
+      const phone = isWalkUp ? walkUp.phone : selectedPlayer.phone;
       const res = await commanderFetch(`/api/commander/tournaments/${encodeURIComponent(tournament.id)}/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ...(qrPayload ? { qr_code: qrPayload } : {}),
+          ...(!isWalkUp && qrPayload ? { qr_code: qrPayload } : {}),
           ...(linkedUserId ? { player_id: linkedUserId } : {}),
           ...(memberId ? { member_id: memberId } : {}),
-          player_name: playerDisplayName,
-          ...(selectedPlayer.phone ? { player_phone: selectedPlayer.phone } : {}),
+          player_name: entrantName,
+          ...(phone ? { player_phone: phone } : {}),
           ...(reentryOf ? { reentry_of: reentryOf, is_reentry: true } : {}),
           payment_method: payMethod,
         }),
       });
       const json = await readJson(res);
       if (!res.ok || !json?.success) {
+        // A venue or event that refuses this entry says why; nothing is assumed registered.
         playScanTone('error');
-        setErrorMsg(extractErrorMessage(json, 'Tournament Registration Failed'));
+        setErrorMsg(extractErrorMessage(json, isWalkUp ? 'Walk-Up Registration Failed' : 'Tournament Registration Failed'));
         return;
       }
       const d = apiData(json);
@@ -869,27 +884,29 @@ export default function CashierSeatAndTournamentModal({
       const assignedTable = d?.seat_assignment?.table_number ?? d?.entry?.table_number ?? d?.table_number;
       const assignedSeat = d?.seat_assignment?.seat_number ?? d?.entry?.seat_number ?? d?.seat_number;
       const hasAssignedSeat = Boolean(assignedTable && assignedSeat);
-      const verb = reentryOf ? 'Re-Entered' : 'Registered';
+      const verb = reentryOf ? 'Re-Entered' : (isWalkUp ? 'Registered Walk-Up' : 'Registered');
       const text = hasAssignedSeat
-        ? `${verb} For ${tName} - Table ${assignedTable}, Seat ${assignedSeat} (Sent To Table Tablet For Dealer Verification)`
+        ? (isWalkUp
+          ? `${verb} ${entrantName} For ${tName} - Table ${assignedTable}, Seat ${assignedSeat} (Sent To Table Tablet For Dealer Verification)`
+          : `${verb} For ${tName} - Table ${assignedTable}, Seat ${assignedSeat} (Sent To Table Tablet For Dealer Verification)`)
         : d?.is_alternate
-          ? `${verb} ${playerDisplayName} For ${tName} (Added To Alternates List)`
-          : `${verb} ${playerDisplayName} For ${tName}`;
+          ? `${verb} ${entrantName} For ${tName} (Added To Alternates List)`
+          : `${verb} ${entrantName} For ${tName}`;
       playScanTone('success');
       recordScanTelemetry({
         venueId,
-        eventType: reentryOf ? 'cashier_qr_reentry' : 'cashier_qr_register',
+        eventType: reentryOf ? 'cashier_qr_reentry' : (isWalkUp ? 'cashier_walkup_register' : 'cashier_qr_register'),
         message: text,
-        memberId: selectedPlayer.id || null,
-        metadata: { tournament_id: tournament.id, payment_method: payMethod },
+        memberId: memberId || null,
+        metadata: { tournament_id: tournament.id, payment_method: payMethod, ...(isWalkUp ? { walk_up: true } : {}) },
       });
       const totalBuyin = Number(tournament.buyin_amount || 0) + Number(tournament.buyin_fee || 0);
       onMirrorDisplay?.({
         title: reentryOf ? 'Tournament Re-Entry Confirmed' : 'Tournament Registration Confirmed',
-        playerName: playerDisplayName,
+        playerName: entrantName,
         total: totalBuyin > 0 ? totalBuyin : undefined,
-        compBalance: selectedPlayer.comp_balance || 0,
-        timeRemainingMinutes: showClubFeatures ? selectedPlayer.time_balance_minutes ?? null : null,
+        compBalance: selectedPlayer?.comp_balance || 0,
+        timeRemainingMinutes: showClubFeatures ? selectedPlayer?.time_balance_minutes ?? null : null,
         items: [
           {
             label: assignedTable && assignedSeat
@@ -911,17 +928,17 @@ export default function CashierSeatAndTournamentModal({
           venueName: venueDisplayName || d?.venue_name || selectedPlayer?.venue_name || 'Poker Room',
           venueLogoUrl: venueReceiptLogo,
           tournamentName: tName,
-          playerName: d?.entry?.player_name || playerDisplayName,
+          playerName: d?.entry?.player_name || entrantName,
           tableNumber: assignedTable,
           seatNumber: assignedSeat,
           startingChips: d?.entry?.current_chips ?? tournament.starting_chips ?? null,
           buyinAmount: (Number(tournament.buyin_amount) || 0) + (Number(tournament.buyin_fee) || 0),
-          qrCode: qrPayload || d?.entry?.id || '',
+          qrCode: (!isWalkUp && qrPayload) || d?.entry?.id || '',
           registeredAt: d?.entry?.registered_at || new Date().toISOString(),
         };
         setLastSeatTicket(ticketPayload);
         // Buy-in receipt prints independently of the Seat Card toggle.
-        const buyinPrintRes = await maybePrintBuyinReceipt(tournament, d, actionLabel);
+        const buyinPrintRes = await maybePrintBuyinReceipt(tournament, d, actionLabel, entrantName);
         // Seat ticket honors the cashier's Auto-Print Seat Card toggle (initialized from venue auto_print_seat_ticket).
         const venueAllowsSeatTicket = Boolean(
           autoPrintSeatTicket
@@ -936,12 +953,18 @@ export default function CashierSeatAndTournamentModal({
           await handlePrintSeatTicket(ticketPayload, { silent: true }).catch(() => {});
         }
       } else {
-        await maybePrintBuyinReceipt(tournament, d, actionLabel);
+        await maybePrintBuyinReceipt(tournament, d, actionLabel, entrantName);
+      }
+      if (isWalkUp) {
+        setWalkUpName('');
+        setWalkUpPhone('');
       }
       if (rapidReg) {
         setRapidRegCount((c) => c + 1);
-        if (typeof onClearPlayer === 'function') onClearPlayer();
-        else onSelectPlayer?.(null);
+        if (!isWalkUp) {
+          if (typeof onClearPlayer === 'function') onClearPlayer();
+          else onSelectPlayer?.(null);
+        }
       } else if (!hasAssignedSeat) {
         setTimeout(() => onClose?.(), 1000);
       }
@@ -1241,7 +1264,47 @@ export default function CashierSeatAndTournamentModal({
             {changingPlayer && scanPanel}
           </>
         ) : (
-          scanPanel
+          <>
+            {scanPanel}
+            {mode === 'register_tournament' && (
+              <div className="pt-3 mt-1 border-t border-[#445E77]/60 space-y-2" data-testid="cashier-walk-up-panel">
+                <p className="text-xs font-bold text-[#F2F7FF]">Walk-Up (No Member Card)</p>
+                <p className="text-[11px] text-[#BDD0E2]">
+                  Registers By Name Only. The Entry Is Not Linked To A Member Account.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label htmlFor="cashier-walk-up-name" className="block text-[11px] font-semibold text-[#BDD0E2] mb-1">Walk-Up Name (Required)</label>
+                    <input
+                      id="cashier-walk-up-name"
+                      data-testid="cashier-walk-up-name"
+                      type="text"
+                      autoComplete="off"
+                      maxLength={80}
+                      value={walkUpName}
+                      onChange={(e) => setWalkUpName(e.target.value)}
+                      placeholder="First And Last Name"
+                      className="w-full bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] outline-none focus:border-[#1054AE]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="cashier-walk-up-phone" className="block text-[11px] font-semibold text-[#BDD0E2] mb-1">Phone (Optional)</label>
+                    <input
+                      id="cashier-walk-up-phone"
+                      data-testid="cashier-walk-up-phone"
+                      type="tel"
+                      autoComplete="off"
+                      maxLength={32}
+                      value={walkUpPhone}
+                      onChange={(e) => setWalkUpPhone(e.target.value)}
+                      placeholder="Phone Number"
+                      className="w-full bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] outline-none focus:border-[#1054AE]"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
         )}
       </div>
 
@@ -1557,14 +1620,17 @@ export default function CashierSeatAndTournamentModal({
                         <SatinButton
                           variant="primary"
                           size="sm"
-                          disabled={submitting || !selectedPlayer}
+                          disabled={submitting || (!selectedPlayer && !walkUp)}
                           onClick={() => handleQuickRegisterTournament(t, { reentryOf: isEliminated ? (existingEntry?.entry_id || existingEntry?.id) : null })}
+                          data-testid="cashier-seat-tourn-register"
                           className="flex-1 inline-flex items-center justify-center gap-1.5 text-xs"
                         >
                           {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trophy className="w-3.5 h-3.5" />}
                           {isEliminated
                             ? 'Confirm Re-Entry'
-                            : isSingleQuick
+                            : !selectedPlayer && walkUp
+                              ? 'Register Walk-Up'
+                              : isSingleQuick
                               ? 'Confirm & Register (1-Tap)'
                               : (qrPayload ? 'Register By QR' : 'Register Player')}
                         </SatinButton>

@@ -17891,5 +17891,14 @@
   "Live Waitlist QR URL": "URL QR De Lista De Espera",
   "Could Not Search Members": "No Se Pudo Buscar Miembros",
   "Matching Members": "Miembros Coincidentes",
-  "No Card Number": "Sin Número De Tarjeta"
+  "No Card Number": "Sin Número De Tarjeta",
+  "Scan Or Select A Member Card, Or Enter A Walk-Up Name First": "Primero Escanea O Selecciona Una Tarjeta De Miembro, O Ingresa Un Nombre Sin Reserva",
+  "Registered Walk-Up": "Registrado Sin Reserva",
+  "{{1}} {{2}} For {{3}} - Table {{4}}, Seat {{5}} (Sent To Table Tablet For Dealer Verification": "{{1}} {{2}} Para {{3}} - Mesa {{4}}, Asiento {{5}} (Enviado A La Tableta De La Mesa Para Verificación Del Crupier",
+  "Register Walk-Up": "Registrar Sin Reserva",
+  "Walk-Up Registration Failed": "Falló El Registro Sin Reserva",
+  "Registers By Name Only. The Entry Is Not Linked To A Member Account": "Se Registra Solo Por Nombre. La Entrada No Está Vinculada A Una Cuenta De Miembro",
+  "Walk-Up (No Member Card": "Sin Reserva (Sin Tarjeta De Miembro",
+  "Walk-Up Name (Required": "Nombre Sin Reserva (Obligatorio",
+  "Phone (Optional": "Teléfono (Opcional"
 }
