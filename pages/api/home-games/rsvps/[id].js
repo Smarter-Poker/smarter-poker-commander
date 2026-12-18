@@ -72,6 +72,7 @@ import {
   rsvpMembershipTransition,
 } from '../../../../src/lib/home-games/membershipBoundary';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { noteHomeGameAddressViews } from '../../../../src/lib/commander/homeGameAddressViews';
 
 let _supabase = null;
 function getSupabase() {
@@ -250,13 +251,13 @@ export default async function handler(req, res) {
       // address. Approval is response 'yes' AND is_confirmed, as the approve
       // action writes them.
       const includeAddress = isGroupStaff || isEventHost || (isSelf && rsvp.is_confirmed === true && rsvp.response === 'yes');
+      const viewerEvent = includeAddress ? event : { ...event, address: null };
+      await noteHomeGameAddressViews(supabase, { viewerId: caller.id, games: viewerEvent, source: 'route' });
       return res.json({
         success: true,
         data: {
           rsvp,
-          event: includeAddress
-            ? { ...event }
-            : { ...event, address: null },
+          event: viewerEvent,
           group,
         },
       });
@@ -577,12 +578,16 @@ async function dispatchRequesterNotification(supabase, ctx) {
     `\n\nGame page: ${slugUrl}`;
 
   try {
-    await sendDirectMessageBetweenUsers(supabase, {
+    const sent = await sendDirectMessageBetweenUsers(supabase, {
       fromUserId: host_user_id,
       toUserId: requester_user_id,
       content: dmContent,
       messageType: 'text',
     });
+    // The message carries the address to the guest, not to the host who sent it.
+    if (sent?.messageId) {
+      await noteHomeGameAddressViews(supabase, { viewerId: requester_user_id, games: event, source: 'route' });
+    }
   } catch (e) {
       try { reportApiError(e, null); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[rsvps/[id]] DM dispatch threw:', e?.message || e);
