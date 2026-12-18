@@ -27,6 +27,7 @@ import { businessDateKey, businessDayRange, isDateKey } from '../../../src/lib/c
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { readSnapshotRows } from '../../../src/lib/commander/cageReport';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { normalizeMemberId, memberTagOf } from '../../../src/lib/commander/cashMemberTag';
 
 import { TITLE31_MTL_THRESHOLD, TITLE31_CTR_THRESHOLD, evaluateTitle31DailyCash } from '../../../src/lib/commander/complianceGuard';
 
@@ -50,29 +51,16 @@ function roundMoney(value) {
   return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const MEMBER_TAG_PATTERN = /\[MEMBER:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]/i;
 const MAX_PLAYER_NAME_LENGTH = 120;
 const MEMBER_HISTORY_LIMIT = 500;
 
 /** The receipt fields commander_member_cashier_history returns. */
 export const MEMBER_HISTORY_COLUMNS = 'id, type, amount, notes, created_at, voided_at, payment_method';
 
-/** A member id as the ledger stores it (lower case), or null when it is not one. */
-export function normalizeMemberId(value) {
-  return typeof value === 'string' && UUID_PATTERN.test(value.trim()) ? value.trim().toLowerCase() : null;
-}
-
-/** The ledger's note tag for a member (cageTags.js: internal, hidden from staff). */
-export function memberTagFor(memberId) {
-  return `[MEMBER:${memberId}]`;
-}
-
-/** The member a ledger note is tagged with, or null. */
-export function memberTagOf(notes) {
-  const match = String(notes || '').match(MEMBER_TAG_PATTERN);
-  return match ? match[1].toLowerCase() : null;
-}
+// The member tag lives in ONE module (2026-12-18): cashMemberTag.js decides
+// and places it for every writer. These names are re-exported so the readers
+// and tests that import them from here keep working.
+export { normalizeMemberId, memberTagFor, memberTagOf, MEMBER_TAG_PATTERN } from '../../../src/lib/commander/cashMemberTag';
 
 /** A ledger name as it is compared: trimmed, single spaced, lower case. */
 export function ledgerNameKey(value) {

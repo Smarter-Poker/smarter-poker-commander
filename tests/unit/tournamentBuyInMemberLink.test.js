@@ -104,21 +104,48 @@ describe('the buy-in row carries the verified member', () => {
     expect(cash()).toHaveLength(1);
   });
 
-  it('buyInChargeNotes writes a tag only for a member id, in the ledger form', () => {
+  it('buyInChargeNotes places only a confirmed tag, first, in the ledger form', () => {
     const tournament = { name: 'Nightly', buyin_amount: 100, buyin_fee: 20 };
     const entry = { id: 'e-1' };
     const plain = 'Tournament: Nightly (Buy-In: $100, Fee: $20) (ID: e-1)';
     expect(buyInChargeNotes({ tournament, entry })).toBe(plain);
-    expect(buyInChargeNotes({ tournament, entry, memberId: null })).toBe(plain);
-    expect(buyInChargeNotes({ tournament, entry, memberId: 'wl-12' })).toBe(plain);
-    expect(buyInChargeNotes({ tournament, entry, memberId: 'John Smith] [MEMBER:x' })).toBe(plain);
+    expect(buyInChargeNotes({ tournament, entry, memberTag: '' })).toBe(plain);
+    expect(buyInChargeNotes({ tournament, entry, memberTag: null })).toBe(plain);
+    // Only the database's answer is a tag: an id or forged text is refused, never written.
+    expect(() => buyInChargeNotes({ tournament, entry, memberTag: 'wl-12' })).toThrow(TypeError);
+    expect(() => buyInChargeNotes({ tournament, entry, memberTag: memberId })).toThrow(TypeError);
+    expect(() => buyInChargeNotes({ tournament, entry, memberTag: 'John Smith] [MEMBER:x' })).toThrow(TypeError);
     // Stored lower case: the history read matches the tag with a case-sensitive LIKE.
-    expect(buyInChargeNotes({ tournament, entry, memberId: memberId.toUpperCase() })).toBe(`[MEMBER:${memberId}] ${plain}`);
+    expect(buyInChargeNotes({ tournament, entry, memberTag: `[MEMBER:${memberId.toUpperCase()}]` })).toBe(`[MEMBER:${memberId}] ${plain}`);
+  });
+
+  it('a player account linked to exactly one member of this venue tags the row (the database rule)', async () => {
+    const account = '00eeeeee-5555-4555-8555-555555555555';
+    harness.db.tables.commander_members.find((m) => m.id === memberId).user_id = account;
+    const res = await submit({ player_id: account, player_name: 'App Player', idempotency_key: 'reg_link_6' });
+    expect(res.statusCode).toBe(201);
+    expect(memberTagOf(cash()[0].notes)).toBe(memberId);
+    expect(harness.db.rpcCalls.filter((c) => c.fn === 'commander_member_cash_tag').at(-1).args)
+      .toMatchObject({ p_venue_id: venue, p_player_id: account });
+  });
+
+  it('a tag lookup that fails writes no buy-in row; the keyed retry completes it tagged', async () => {
+    const body = { member_id: memberId, player_name: 'Card Holder', idempotency_key: 'reg_link_7' };
+    const real = harness.db.rpcHandlers.commander_member_cash_tag;
+    harness.db.rpcHandlers.commander_member_cash_tag = () => ({ data: null, error: { message: 'statement timeout' } });
+    expect((await submit(body)).statusCode).toBe(500);
+    expect(cash()).toHaveLength(0);
+    harness.db.rpcHandlers.commander_member_cash_tag = real;
+    const retry = await submit(body);
+    expect(retry.statusCode).toBe(200);
+    expect(cash()).toHaveLength(1);
+    expect(memberTagOf(cash()[0].notes)).toBe(memberId);
   });
 
   it('source: the tag helper is the cashier ledger\'s, and only the verified member reaches it', () => {
     const src = readFileSync(resolve(process.cwd(), 'pages/api/tournaments/[id]/register.js'), 'utf8');
-    expect(src).toContain("import { memberTagFor, normalizeMemberId } from '../../cashier/title31';");
+    // 2026-12-18: the one tag path (cashMemberTag.js) replaced the title31 helpers here.
+    expect(src).toContain("import { resolveMemberCashTag, placeMemberTag } from '../../../../src/lib/commander/cashMemberTag';");
     expect(src).toContain('memberId: venueMemberId,');
     expect(src).toContain('memberId: savedMeta.member_id || null,');
     expect(src).not.toMatch(/memberId:\s*body\??\.member_id/);

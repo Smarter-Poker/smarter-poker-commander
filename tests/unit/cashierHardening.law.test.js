@@ -646,9 +646,10 @@ describe('9. the tablet hold is torn down inside the commit', () => {
 const LEDGER_INSERT = /from\(\s*['"`]commander_cash_transactions['"`]\s*\)\s*\.(?:insert|upsert)\(\s*/g;
 // What ties a ledger row to a member without a member column: the note tag
 // (memberTagFor, which buyInChargeNotes wraps) or the table session.
-const MEMBER_LINK = /\bmemberTagFor\(|\bbuyInChargeNotes\(|\bpayoutNotes\(|\bsession_id\s*[:,]/;
+// 2026-12-18: placeMemberTag (cashMemberTag.js) is the one placement helper.
+const MEMBER_LINK = /\bmemberTagFor\(|\bplaceMemberTag\(|\bbuyInChargeNotes\(|\bpayoutNotes\(|\bsession_id\s*[:,]/;
 // A note held in a variable: built with the tag, or by one of the two note builders that wrap it.
-const MEMBER_NOTE_BUILDER = /\bmemberTagFor\(|\bbuyInChargeNotes\(|\bpayoutNotes\(/;
+const MEMBER_NOTE_BUILDER = /\bmemberTagFor\(|\bplaceMemberTag\(|\bbuyInChargeNotes\(|\bpayoutNotes\(/;
 
 /** The argument text of a call that starts at `at` (just after the paren). */
 function callArgument(src, at) {
@@ -689,11 +690,10 @@ function untaggedLedgerInserts(raw) {
   return hits;
 }
 
-const UNTAGGED_LEDGER_INSERTS = [
-  { file: 'pages/api/leagues/[id]/season.js', has: "type: 'membership'", count: 1,
-    why: 'League dues: only a league player_key is in scope, not a verified venue member id. Listed so a member id arriving in scope later is noticed.' },
-];
-const UNTAGGED_LEDGER_INSERTS_CEILING = 1;
+// Empty since 2026-12-18: league dues place the database-confirmed tag
+// through cashMemberTag.placeMemberTag like every other writer.
+const UNTAGGED_LEDGER_INSERTS = [];
+const UNTAGGED_LEDGER_INSERTS_CEILING = 0;
 
 describe('10. a money row is tied to the member when the member is known', () => {
   it('the detector sees the mistake', () => {
@@ -729,7 +729,10 @@ describe('10. a money row is tied to the member when the member is known', () =>
 
   it('the tag is an identity claim: only a verified id is written, and a typed tag is removed', () => {
     const cashier = read('pages/api/cashier.js');
-    expect(cashier).toContain('memberTagFor(linkedMemberId)');
+    // 2026-12-18: the database's one rule confirms the member for this room
+    // (cashMemberTag.resolveMemberCashTag) and the one helper places the tag.
+    expect(cashier).toContain('resolveMemberCashTag(getSupabase(), venue_id, { memberId: linkedMemberId })');
+    expect(cashier).toContain('notes = placeMemberTag(notes, tag);');
     const register = read('pages/api/tournaments/[id]/register.js');
     // The register route passes the member it verified, never the request field.
     expect(register).not.toMatch(/buyInChargeNotes\([^)]*body\??\.member_id/);
@@ -738,11 +741,20 @@ describe('10. a money row is tied to the member when the member is known', () =>
     // the id it is given is the one re-read from the venue's members, never
     // the entry's metadata as stored and never a request field.
     const pay = stripComments(read('pages/api/tournaments/[id]/entries/[entryId]/pay.js'));
-    expect(pay).toMatch(/export function payoutNotes\([\s\S]{0,900}?memberTagFor\(linkedMemberId\)/);
-    expect(pay).toMatch(/payoutNotes\(\{[^}]*memberId: payoutMember\.memberId \}\)/);
-    expect(pay).toMatch(/from\('commander_members'\)[\s\S]{0,200}?\.eq\('venue_id', tournament\.venue_id\)/);
+    // 2026-12-18: the tag is the database's answer for THIS venue
+    // (resolveMemberCashTag), placed by the one helper.
+    expect(pay).toMatch(/export function payoutNotes\([\s\S]{0,900}?placeMemberTag\(text, memberTag\)/);
+    expect(pay).toMatch(/payoutNotes\(\{[^}]*memberTag: payoutMember\.memberTag \}\)/);
+    expect(pay).toMatch(/resolveMemberCashTag\(getSupabase\(\), tournament\.venue_id, \{/);
+    expect(pay).not.toMatch(/memberTag:\s*(?:req\.)?body/);
     expect(pay).not.toMatch(/memberId:\s*(?:req\.)?body\??\.member_id/);
-    expect(pay).not.toMatch(/memberId:\s*entry\??\.metadata\??\.member_id/);
+    // The stored metadata id reaches the note ONLY through the database check:
+    // every `memberId: entry...metadata` sits inside a resolveMemberCashTag call.
+    const fromMetadata = [...pay.matchAll(/memberId:\s*entry\??\.metadata\??\.member_id/g)];
+    expect(fromMetadata.length).toBeGreaterThan(0);
+    for (const m of fromMetadata) {
+      expect(pay.slice(Math.max(0, m.index - 160), m.index)).toMatch(/resolveMemberCashTag\(getSupabase\(\), [\w.]+, \{\s*$/);
+    }
   });
 
   it('SQL writers that cannot be scanned here stay on the record', () => {
