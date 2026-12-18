@@ -28,7 +28,8 @@ vi.mock('../../src/lib/commander/receiptTemplates', () => ({
   buildBuyinThermalPayload: (receipt) => receipt,
 }));
 
-import CashierSeatAndTournamentModal, { memberSearchRefusal, registrationAttemptSignature } from '../../src/components/commander/cashier/CashierSeatAndTournamentModal';
+import CashierSeatAndTournamentModal from '../../src/components/commander/cashier/CashierSeatAndTournamentModal';
+import { memberSearchRefusal, registrationAttemptSignature } from '../../src/components/commander/cashier/cashierRegistrationRules';
 
 const json = (body, status = 200) => ({
   ok: status >= 200 && status < 300,

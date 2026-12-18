@@ -242,7 +242,9 @@ describe('3. Full-Suite Operational QR Wiring Contracts', () => {
     expect(cashier).toContain("setSeatOrTournMode('register_tournament')");
     expect(cashier).toContain('businessDate={businessDate}');
 
-    const modal = read('src/components/commander/cashier/CashierSeatAndTournamentModal.jsx');
+    // The window and the pieces it renders (split 2026-12-18).
+    const modal = ['CashierSeatAndTournamentModal', 'CashierTitle31Notices', 'CashierTournamentCard', 'CashierPlayerLookup']
+      .map((name) => read(`src/components/commander/cashier/${name}.jsx`)).join('\n');
     expect(modal).toContain('cashier-title31-scan-alert');
     expect(modal).toContain('/api/commander/cashier/title31');
     expect(modal).toContain('Confirm Re-Entry');

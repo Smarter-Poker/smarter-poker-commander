@@ -603,7 +603,7 @@ describe('8. Registration refusals and the retry key', () => {
     // The player-entries answer is keyed by tournament id and carries entry_id.
     const entries = read('pages/api/tournaments/player-entries.js');
     expect(entries).toContain('entry_id: row.id,');
-    expect(client).toContain('const existingEntry = playerEntryByTournament[t.id] || null;');
-    expect(client).toContain("reentryOf: isEliminated ? (existingEntry?.entry_id || existingEntry?.id) : null");
+    expect(client).toContain('entry={playerEntryByTournament[t.id] || null}');
+    expect(read('src/components/commander/cashier/CashierTournamentCard.jsx')).toContain("reentryOf: isEliminated ? (existingEntry?.entry_id || existingEntry?.id) : null");
   });
 });

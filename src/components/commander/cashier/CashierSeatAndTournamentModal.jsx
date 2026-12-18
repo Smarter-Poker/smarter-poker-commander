@@ -27,10 +27,7 @@ import { cashierPlayerAlerts } from '../../../lib/commander/cashierVenueMode';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import useDebounce from '../../../hooks/useDebounce';
-import {
-  X, QrCode, Loader2, Armchair, Trophy, CheckCircle2, AlertTriangle, ExternalLink,
-  Printer, ShieldAlert, RefreshCw, PlusCircle, Ticket, Search,
-} from 'lucide-react';
+import { X, QrCode, Loader2, Armchair, Trophy, CheckCircle2, AlertTriangle, Printer, RefreshCw, Ticket, Search } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
 import { getMemberCardQrPayload } from '../../../lib/commander/memberCardQr';
@@ -54,6 +51,15 @@ import { browserVibrator, signalScanOutcome } from '../../../lib/commander/scanF
 import { SatinButton, SatinChip, SatinDialog, SatinPanel } from '../shared/Satin';
 import { SatinInput, SatinSelect } from '../shared/SatinForms';
 import dlg from './CashierDialogs.module.css';
+import CashierPlayerLookup from './CashierPlayerLookup';
+import CashierTournamentCard from './CashierTournamentCard';
+import CashierTitle31Notices from './CashierTitle31Notices';
+import CashierWalkUpFields from './CashierWalkUpFields';
+import CashierVoucherBanner from './CashierVoucherBanner';
+import CashierCashSeatPicker from './CashierCashSeatPicker';
+import {
+  OPEN_REG_STATUSES, OPEN_REG_QUERY, sortOpenTournaments, WALK_UP_NAME_MIN_CHARS, NAME_SEARCH_DEBOUNCE_MS, NAME_SEARCH_MIN_CHARS, NAME_SEARCH_LIMIT, memberSearchRefusal, newRegistrationKey, registrationEntrant, registrationAttemptSignature, entrantFor, makeIdemKey, initialsFor,
+} from './cashierRegistrationRules';
 import { extractErrorMessage } from './cashierUtils';
 import { realMemberId } from '../../../lib/commander/cashierFlow';
 import { registrationRefusal, splitTournamentsByStaleness, title31ForMember, title31NeedsAlert, playerEntryIdBatches } from '../../../lib/commander/cashierDialogRules';
@@ -69,104 +75,12 @@ import {
   staffIdFromSession,
 } from '../../../lib/commander/pendingRegistration';
 
-const OPEN_REG_STATUSES = new Set(['scheduled', 'registration', 'registering', 'running']);
-// Ask the API for open tournaments only. Unfiltered, it returns the venue's 50
-// OLDEST tournaments, so a room with a long history never saw today's event.
-const OPEN_REG_QUERY = 'status=scheduled,registration,running&limit=500';
-const STATUS_RANK = { running: 0, registration: 1, registering: 1, scheduled: 2 };
-
-/** Events taking entries now come first; scheduled ones follow, nearest start first. */
-function sortOpenTournaments(list, now = Date.now()) {
-  const startGap = (t) => {
-    const ts = Date.parse(t?.scheduled_start || '');
-    return Number.isFinite(ts) ? Math.abs(ts - now) : Number.MAX_SAFE_INTEGER;
-  };
-  return [...list].sort((a, b) => {
-    const rank = (STATUS_RANK[String(a.status || '').toLowerCase()] ?? 3) - (STATUS_RANK[String(b.status || '').toLowerCase()] ?? 3);
-    return rank !== 0 ? rank : startGap(a) - startGap(b);
-  });
-}
-
-const WALK_UP_NAME_MIN_CHARS = 2;
-const NAME_SEARCH_DEBOUNCE_MS = 300;
-const NAME_SEARCH_MIN_CHARS = 2;
-const NAME_SEARCH_LIMIT = 8;
-
-/**
- * Why a search result cannot be picked, or '' when it can. The scan endpoint
- * refuses these members with a 403; the name search must not be a way round it.
- */
-export function memberSearchRefusal(member) {
-  if (!member) return '';
-  const status = String(member.membership_status || '').toLowerCase();
-  if (member.is_banned || status === 'banned') return 'Banned';
-  if (member.is_excluded || member.self_excluded || member.is_self_excluded) return 'Self-Excluded';
-  if (member.is_suspended || status === 'suspended') return 'Suspended';
-  return '';
-}
-
-/** A v4 UUID for one registration attempt (the retry key the register route de-duplicates on). */
-function newRegistrationKey() {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-  const bytes = new Uint8Array(16);
-  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') crypto.getRandomValues(bytes);
-  else for (let i = 0; i < 16; i += 1) bytes[i] = Math.floor(Math.random() * 256);
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
-
-/**
- * Which attempt a registration belongs to: the tournament, who is entering
- * (member id, or the walk-up's name) and whether it is a re-entry. Payment
- * method is deliberately not part of it: changing the tender and pressing
- * again after a timeout is still the same entry.
- */
-export function registrationEntrant({ memberId, userId, walkUpName } = {}) {
-  return memberId
-    ? `member:${memberId}`
-    : userId
-      ? `user:${userId}`
-      : `walkup:${String(walkUpName || '').trim().replace(/\s+/g, ' ').toLowerCase()}`;
-}
-
-export function registrationAttemptSignature({ tournamentId, memberId, userId, walkUpName, reentryOf } = {}) {
-  const who = registrationEntrant({ memberId, userId, walkUpName });
-  return [String(tournamentId || ''), who, reentryOf ? `reentry:${reentryOf}` : 'entry'].join('|');
-}
-
-/**
- * Who is entering, as the register request and the attempt signature see it:
- * a member (card, QR or name search, never a waitlist-only wl- id as member_id)
- * or a walk-up typed into this dialog.
- */
-function entrantFor(selectedPlayer, entrantName) {
-  const isWalkUp = !selectedPlayer;
-  const rawMemberId = isWalkUp ? null : (selectedPlayer.member_id || selectedPlayer.id || null);
-  const memberId = rawMemberId && !String(rawMemberId).startsWith('wl-') ? rawMemberId : null;
-  const linkedUserId =
-    !isWalkUp && selectedPlayer.user_id && String(selectedPlayer.user_id) !== String(memberId || '')
-      ? selectedPlayer.user_id
-      : null;
-  return { isWalkUp, rawMemberId, memberId, linkedUserId, walkUpName: entrantName || '' };
-}
-
 /**
  * Tone (playScanTone: global mute and scan sound preference) and vibration
  * (device haptics preference, where supported) for a card or voucher read.
  */
 function scanSignal(outcome) {
   return signalScanOutcome(outcome, { playTone: playScanTone, vibrate: browserVibrator(), hapticsEnabled: tabletHapticsEnabled });
-}
-
-function makeIdemKey(prefix, id) {
-  return `${prefix}_${id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-}
-
-function initialsFor(name) {
-  const parts = String(name || 'M').trim().split(/\s+/);
-  return `${parts[0]?.charAt(0) || ''}${parts[1]?.charAt(0) || ''}`.toUpperCase() || 'M';
 }
 
 export default function CashierSeatAndTournamentModal({
@@ -1227,218 +1141,28 @@ export default function CashierSeatAndTournamentModal({
     }
   };
 
-  const currentTable = tables.find((t) => String(t.table_number) === String(selectedTableNum));
-  const maxSeats = Number(currentTable?.max_seats) || 9;
   const photoUrl = selectedPlayer?.photo_url || selectedPlayer?.avatar_url || null;
-  const showTitle31Alert = title31NeedsAlert(title31Row);
 
   const scanPanel = (
-    <div className={dlg.panelStack}>
-      <p className={dlg.labelPlain}>
-        Scan A Member QR Card (Camera Or Bluetooth / USB Scanner) Or Enter Card Number
-      </p>
-      <form onSubmit={handleManualCodeScan} className={dlg.fieldRow}>
-        <SatinInput
-          ref={scanInputRef}
-          type="text"
-          value={scanInput}
-          onChange={(e) => setScanInput(e.target.value)}
-          placeholder="Scan QR Code Or Card Number..."
-          className={dlg.field}
-        />
-        <SatinButton variant="primary" type="submit" disabled={scanningCode || !scanInput.trim()} className={dlg.touch}>
-          {scanningCode ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Lookup'}
-        </SatinButton>
-      </form>
-      {cameraOn && (
-        <div
-          data-testid="cashier-seat-tourn-camera"
-          className={dlg.camera}
-        >
-          <video ref={videoRef} playsInline muted />
-          <div className={dlg.cameraAim}>
-            <div />
-          </div>
-        </div>
-      )}
-      <SatinButton
-        variant={cameraOn ? 'danger' : 'secondary'}
-        onClick={() => (cameraOn ? stopCamera() : startCamera())}
-        data-testid="cashier-seat-tourn-camera-toggle"
-        className={`${dlg.touch} ${dlg.block}`}
-      >
-        <QrCode className="w-4 h-4" aria-hidden="true" />
-        {cameraOn ? 'Stop Camera' : 'Scan With Camera'}
-      </SatinButton>
-      <div className={dlg.group} data-testid="cashier-seat-tourn-find-by-name">
-        <label htmlFor="cashier-seat-tourn-name-search" className={dlg.labelPlain}>
-          Find By Name Or Phone
-        </label>
-        <div className={dlg.fieldIcon}>
-          <Search className="w-4 h-4" aria-hidden="true" />
-          <SatinInput
-            id="cashier-seat-tourn-name-search"
-            data-testid="cashier-seat-tourn-name-search"
-            type="search"
-            autoComplete="off"
-            value={nameQuery}
-            onChange={(e) => setNameQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key !== 'Enter') return;
-              e.preventDefault();
-              // A card read that lands in this box is still a card read.
-              const typed = (e.currentTarget?.value ?? nameQuery).trim();
-              const parsed = classifyHardwareScan(typed);
-              if ((parsed.kind === 'member_card' || parsed.kind === 'satellite_voucher') && parsed.code) {
-                resetNameSearch();
-                lookupByCode(parsed.code);
-              }
-            }}
-            placeholder="Search By Name Or Phone..."
-            className={dlg.field}
-          />
-          {nameLoading && (
-            <Loader2 className={`w-4 h-4 animate-spin ${dlg.fieldBusy}`} aria-hidden="true" />
-          )}
-        </div>
-        {nameError && (
-          <p role="alert" data-testid="cashier-seat-tourn-name-error" className={dlg.alertText}>{nameError}</p>
-        )}
-        {nameResults.length > 0 && (
-          <ul className={dlg.list} aria-label="Matching Members">
-            {nameResults.map((m) => {
-              const name = m.name || `${m.first_name || ''} ${m.last_name || ''}`.trim() || 'Unknown';
-              const refusal = memberSearchRefusal(m);
-              return (
-                <li key={m.id}>
-                  <SatinButton
-                    variant="card"
-                    disabled={Boolean(refusal)}
-                    onClick={() => handlePickSearchResult(m)}
-                    data-testid="cashier-seat-tourn-name-result"
-                    className={`${dlg.result} ${refusal ? dlg.resultRefused : ''}`}
-                  >
-                    <span className={dlg.rowCopy}>
-                      <span className={dlg.playerName}>{name}</span>
-                      <span className={`${dlg.playerMeta} ${dlg.mono}`}>
-                        {m.member_number ? `Card #${m.member_number}` : 'No Card Number'}
-                      </span>
-                    </span>
-                    {refusal && (
-                      <span className={`${dlg.badge} ${dlg.badgeDanger}`}>
-                        {refusal}
-                      </span>
-                    )}
-                  </SatinButton>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-        {!nameLoading && !nameError && nameResults.length === 0 && nameSearchedFor && nameSearchedFor === nameQuery.trim() && (
-          <p className={dlg.hint} data-testid="cashier-seat-tourn-name-empty">No Players Found</p>
-        )}
-      </div>
-    </div>
+    <CashierPlayerLookup
+      scanInputRef={scanInputRef} videoRef={videoRef} scanInput={scanInput} setScanInput={setScanInput}
+      scanningCode={scanningCode} handleManualCodeScan={handleManualCodeScan} cameraOn={cameraOn}
+      startCamera={startCamera} stopCamera={stopCamera} nameQuery={nameQuery} setNameQuery={setNameQuery}
+      nameLoading={nameLoading} nameError={nameError} nameResults={nameResults}
+      nameSearchedFor={nameSearchedFor} resetNameSearch={resetNameSearch} lookupByCode={lookupByCode}
+      handlePickSearchResult={handlePickSearchResult}
+    />
   );
 
   const { open: openTournaments, stale: staleTournaments } = splitTournamentsByStaleness(tournaments);
-  const renderTournamentCard = (t, stale) => {
-    const totalBuyIn = (Number(t.buyin_amount) || 0) + (Number(t.buyin_fee) || 0);
-    const regHref = selectedPlayer?.id
-      ? `/commander/td/${encodeURIComponent(t.id)}/register?member_id=${encodeURIComponent(selectedPlayer.id)}`
-      : `/commander/td/${encodeURIComponent(t.id)}/register`;
-    const existingEntry = playerEntryByTournament[t.id] || null;
-    const entryStatus = String(existingEntry?.status || '').toLowerCase();
-    const isEliminated = entryStatus === 'eliminated';
-    const isAlreadyActive = Boolean(existingEntry && !isEliminated && entryStatus !== 'cancelled');
-    const isSingleQuick = !stale && openTournaments.length === 1 && !isAlreadyActive;
-
-    return (
-      <SatinPanel
-        key={t.id}
-        depth="inset"
-        data-testid={stale ? 'cashier-seat-tourn-stale-card' : 'cashier-seat-tourn-card'}
-        className={`${dlg.event} ${isSingleQuick ? dlg.eventLead : ''}`}
-      >
-        <div>
-          <div>
-            <p className={dlg.eventName}>{t.name || 'Tournament'}</p>
-            <p className={dlg.eventMeta}>
-              Buy-In ${totalBuyIn.toLocaleString()} · {String(t.status || 'open').replace(/_/g, ' ').toUpperCase()}
-              {isSingleQuick ? ' · 1-Tap Ready' : ''}
-              {stale ? ' · Past Start' : ''}
-            </p>
-            {isAlreadyActive && (
-              <p className={dlg.eventNote}>
-                Already Entered{existingEntry.table_number && existingEntry.seat_number
-                  ? ` (Table ${existingEntry.table_number} Seat ${existingEntry.seat_number})`
-                  : ''}
-              </p>
-            )}
-            {isEliminated && (
-              <p className={dlg.eventNote}>
-                Prior Entry Eliminated - Eligible For Re-Entry
-              </p>
-            )}
-          </div>
-        </div>
-        <div className={dlg.eventActions}>
-          {isAlreadyActive ? (
-            <>
-              {t.allows_rebuys && (
-                <SatinButton
-                  variant="primary"
-                  disabled={submitting}
-                  onClick={() => handleEntryRebuyOrAddon(t, existingEntry, 'rebuy')}
-                  className={dlg.eventPrimary}
-                >
-                  <RefreshCw className="w-3.5 h-3.5" /> Record Rebuy
-                </SatinButton>
-              )}
-              {t.allows_addon && !existingEntry.addon_taken && (
-                <SatinButton
-                  variant="primary"
-                  disabled={submitting}
-                  onClick={() => handleEntryRebuyOrAddon(t, existingEntry, 'addon')}
-                  className={dlg.eventPrimary}
-                >
-                  <PlusCircle className="w-3.5 h-3.5" /> Record Add-On
-                </SatinButton>
-              )}
-            </>
-          ) : (
-            <SatinButton
-              variant="primary"
-              disabled={submitting || (!selectedPlayer && !walkUp)}
-              onClick={() => handleQuickRegisterTournament(t, { reentryOf: isEliminated ? (existingEntry?.entry_id || existingEntry?.id) : null })}
-              data-testid="cashier-seat-tourn-register"
-              className={dlg.eventPrimary}
-            >
-              {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trophy className="w-3.5 h-3.5" />}
-              {isEliminated
-                ? 'Confirm Re-Entry'
-                : !selectedPlayer && walkUp
-                  ? 'Register Walk-Up'
-                  : isSingleQuick
-                  ? 'Confirm & Register (1-Tap)'
-                  : (qrPayload ? 'Register By QR' : 'Register Player')}
-            </SatinButton>
-          )}
-          <SatinButton
-            variant="secondary"
-            onClick={() => {
-              onClose?.();
-              router.push(regHref);
-            }}
-            className={dlg.eventSecondary}
-          >
-            <ExternalLink className="w-3.5 h-3.5" /> Full Registration
-          </SatinButton>
-        </div>
-      </SatinPanel>
-    );
-  };
+  const renderTournamentCard = (t, stale) => (
+    <CashierTournamentCard key={t.id}
+      t={t} stale={stale} onlyOne={openTournaments.length === 1} entry={playerEntryByTournament[t.id] || null} selectedPlayer={selectedPlayer} walkUp={walkUp}
+      qrPayload={qrPayload} submitting={submitting}
+      handleQuickRegisterTournament={handleQuickRegisterTournament}
+      handleEntryRebuyOrAddon={handleEntryRebuyOrAddon} onClose={onClose} router={router}
+    />
+  );
 
   return (
     <SatinDialog
@@ -1519,91 +1243,17 @@ export default function CashierSeatAndTournamentModal({
               </div>
             )}
 
-            {showTitle31Alert && (
-              <div
-                role="alert"
-                data-testid="cashier-title31-scan-alert"
-                className={`${dlg.notice} ${title31Row.tier === 'ctr' ? dlg.noticeDanger : ''}`}
-              >
-                <ShieldAlert className="w-4 h-4" />
-                <div>
-                  <p className={dlg.noticeTitle}>
-                    {title31Row.tier === 'ctr'
-                      ? 'Title 31 CTR Threshold Exceeded ($10,000+)'
-                      : title31Row.tier === 'mtl'
-                        ? 'Title 31 MTL Threshold Reached ($3,000+)'
-                        : title31Row.structuring_review
-                          ? 'Title 31 Structuring Review Flag'
-                          : 'Title 31 Watch Level ($2,000+)'}
-                  </p>
-                  <p className={dlg.noticeCopy}>
-                    Today Cash In: ${Number(title31Row.cash_in || 0).toLocaleString()} · Cash Out: ${Number(title31Row.cash_out || 0).toLocaleString()}
-                  </p>
-                  {title31UnlinkedTotal > 0 && (
-                    <p className={`${dlg.noticeCopy} ${dlg.strong}`} data-testid="cashier-title31-includes-unlinked">
-                      {`Includes $${title31UnlinkedTotal.toLocaleString()} Of Same-Name Activity Not Linked To A Card - Verify ID`}
-                    </p>
-                  )}
-                </div>
-              </div>
-            )}
-            {title31Unconfirmed && (
-              <div
-                role="note"
-                data-testid="cashier-title31-unconfirmed"
-                className={`${dlg.notice} ${dlg.noticeDashed} ${dlg.noticeColumn}`}
-              >
-                <p className={dlg.noticeTitle}>Unconfirmed: Same Name, Not Linked To This Card</p>
-                <p className={dlg.noticeCopy}>
-                  Today Cash In: ${Number(title31Unconfirmed.cash_in || 0).toLocaleString()} · Cash Out: ${Number(title31Unconfirmed.cash_out || 0).toLocaleString()}
-                </p>
-                <p className={dlg.noticeCopy}>
-                  This May Be Another Person With The Same Name. It Is Not Counted In The Alert For This Member.
-                </p>
-              </div>
-            )}
+            <CashierTitle31Notices title31Row={title31Row} title31Unconfirmed={title31Unconfirmed} title31UnlinkedTotal={title31UnlinkedTotal} />
             {changingPlayer && scanPanel}
           </>
         ) : (
           <>
             {scanPanel}
             {mode === 'register_tournament' && (
-              <div className={dlg.walkUp} data-testid="cashier-walk-up-panel">
-                <p className={dlg.noticeTitle}>Walk-Up (No Member Card)</p>
-                <p className={dlg.hint}>
-                  Registers By Name Only. The Entry Is Not Linked To A Member Account.
-                </p>
-                <div className={dlg.fieldPair}>
-                  <div className={dlg.fieldLabel}>
-                    <label htmlFor="cashier-walk-up-name" className={dlg.labelPlain}>Walk-Up Name (Required)</label>
-                    <SatinInput
-                      id="cashier-walk-up-name"
-                      data-testid="cashier-walk-up-name"
-                      type="text"
-                      autoComplete="off"
-                      maxLength={80}
-                      value={walkUpName}
-                      onChange={(e) => setWalkUpName(e.target.value)}
-                      placeholder="First And Last Name"
-                      className={dlg.field}
-                    />
-                  </div>
-                  <div className={dlg.fieldLabel}>
-                    <label htmlFor="cashier-walk-up-phone" className={dlg.labelPlain}>Phone (Optional)</label>
-                    <SatinInput
-                      id="cashier-walk-up-phone"
-                      data-testid="cashier-walk-up-phone"
-                      type="tel"
-                      autoComplete="off"
-                      maxLength={32}
-                      value={walkUpPhone}
-                      onChange={(e) => setWalkUpPhone(e.target.value)}
-                      placeholder="Phone Number"
-                      className={dlg.field}
-                    />
-                  </div>
-                </div>
-              </div>
+              <CashierWalkUpFields
+                walkUpName={walkUpName} setWalkUpName={setWalkUpName} walkUpPhone={walkUpPhone}
+                setWalkUpPhone={setWalkUpPhone}
+              />
             )}
           </>
         )}
@@ -1617,81 +1267,12 @@ export default function CashierSeatAndTournamentModal({
       )}
 
       {(voucherLoading || voucherInfo?.ticket) && (
-        <div
-          data-testid="cashier-satellite-voucher-banner"
-          className={`${dlg.notice} ${dlg.noticeColumn} ${dlg.tVoucher}`}
-        >
-          {voucherLoading ? (
-            <div className={dlg.noticeRow}>
-              <Loader2 className="w-4 h-4 animate-spin" />
-              <span>Verifying Satellite Seat Voucher...</span>
-            </div>
-          ) : (
-            <>
-              <div className={`${dlg.noticeRow} ${dlg.noticeBetween}`}>
-                <div>
-                  <p className={`${dlg.noticeTitle} ${dlg.noticeRow}`}>
-                    <Ticket className="w-4 h-4 shrink-0" />
-                    <span>{voucherInfo.ticket.voucher_code}</span>
-                    {voucherInfo.signatureVerified && (
-                      <span className={`${dlg.badge} ${dlg.badgeSolid}`}>
-                        Signed QR
-                      </span>
-                    )}
-                  </p>
-                  <p className={dlg.noticeCopy}>
-                    Holder: <strong className={dlg.strong}>{voucherInfo.ticket.player_name || 'Unassigned'}</strong>
-                    {' · '}Seat Value: <strong className={dlg.strong}>${Number(voucherInfo.ticket.buyin_value || 0).toLocaleString()}</strong>
-                    {' · '}Status: <strong className={`${dlg.strong} uppercase`}>{voucherInfo.ticket.status || 'issued'}</strong>
-                  </p>
-                </div>
-                <SatinButton
-                  variant="ghost"
-                  size="lg"
-                  onClick={() => {
-                    setVoucherInfo(null);
-                    setVoucherToken('');
-                    onClearVoucher?.();
-                  }}
-                  aria-label="Clear Satellite Voucher"
-                  className={dlg.iconKey}
-                >
-                  <X className="w-4 h-4" />
-                </SatinButton>
-              </div>
-              {String(voucherInfo.ticket.status || '').toLowerCase() !== 'redeemed' && (
-                <div className={dlg.group}>
-                  {((voucherInfo.eligibleTournaments?.length > 0 ? voucherInfo.eligibleTournaments : tournaments).length > 1) && !voucherInfo.ticket.target_tournament_id && (
-                    <SatinSelect
-                      aria-label="Target Tournament For Satellite Voucher"
-                      value={voucherTargetId}
-                      onChange={(e) => setVoucherTargetId(e.target.value)}
-                      className={dlg.field}
-                    >
-                      <option value="">Select Target Tournament...</option>
-                      {(voucherInfo.eligibleTournaments?.length > 0 ? voucherInfo.eligibleTournaments : tournaments).map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name} (${Number(t.buyin_amount || 0).toLocaleString()})
-                        </option>
-                      ))}
-                    </SatinSelect>
-                  )}
-                  <SatinButton
-                    type="button"
-                    variant="primary"
-                    size="lg"
-                    disabled={submitting}
-                    onClick={handleRedeemSatelliteVoucher}
-                    data-testid="cashier-redeem-satellite-voucher-btn"
-                    className={dlg.block}
-                  >
-                    {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Redeem Satellite Voucher & Register'}
-                  </SatinButton>
-                </div>
-              )}
-            </>
-          )}
-        </div>
+        <CashierVoucherBanner
+          voucherInfo={voucherInfo} setVoucherInfo={setVoucherInfo} setVoucherToken={setVoucherToken}
+          onClearVoucher={onClearVoucher} voucherLoading={voucherLoading} voucherTargetId={voucherTargetId}
+          setVoucherTargetId={setVoucherTargetId} tournaments={tournaments} submitting={submitting}
+          handleRedeemSatelliteVoucher={handleRedeemSatelliteVoucher}
+        />
       )}
 
       {successMsg && (
@@ -1737,70 +1318,12 @@ export default function CashierSeatAndTournamentModal({
           </SatinButton>
         </div>
       ) : mode === 'seat_cash' ? (
-        <div className={`${dlg.stack} ${dlg.tMain}`}>
-          {tables.length === 0 ? (
-            <p className={dlg.empty}>
-              No Active Cash Tables Found At This Club.
-            </p>
-          ) : (
-            <>
-              <div className={dlg.group}>
-                <label className={dlg.label}>Select Cash Table</label>
-                <div className={`${dlg.tiles} ${dlg.tilesTwo}`}>
-                  {tables.map((t) => {
-                    const active = String(t.table_number) === String(selectedTableNum);
-                    return (
-                      <SatinChip
-                        key={t.id || t.table_number}
-                        selected={active}
-                        onClick={() => {
-                          setSelectedTableNum(String(t.table_number));
-                          setSelectedSeatNum('');
-                        }}
-                        className={`${dlg.chip} ${dlg.block}`}
-                      >
-                        Table {t.table_number}
-                        {t.stakes ? ` (${t.stakes})` : ''}
-                      </SatinChip>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className={dlg.group}>
-                <label className={dlg.label}>
-                  Seat Number (Optional - Leave Auto For First Open Seat)
-                </label>
-                <div className={dlg.chipRow}>
-                  <SatinChip selected={selectedSeatNum === ''} onClick={() => setSelectedSeatNum('')} className={dlg.chip}>
-                    Auto Seat
-                  </SatinChip>
-                  {Array.from({ length: maxSeats }, (_, idx) => String(idx + 1)).map((seat) => (
-                    <SatinChip
-                      key={seat}
-                      selected={selectedSeatNum === seat}
-                      onClick={() => setSelectedSeatNum(seat)}
-                      className={dlg.chip}
-                    >
-                      Seat {seat}
-                    </SatinChip>
-                  ))}
-                </div>
-              </div>
-
-              <SatinButton
-                variant="primary"
-                size="lg"
-                onClick={handleSeatInCashGame}
-                disabled={submitting || !selectedPlayer || !qrPayload || !selectedTableNum}
-                className={dlg.submit}
-              >
-                {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Armchair className="w-4 h-4" />}
-                {submitting ? 'Seating Player...' : 'Seat Player In Cash Game'}
-              </SatinButton>
-            </>
-          )}
-        </div>
+        <CashierCashSeatPicker
+          tables={tables} selectedTableNum={selectedTableNum} setSelectedTableNum={setSelectedTableNum}
+          selectedSeatNum={selectedSeatNum} setSelectedSeatNum={setSelectedSeatNum}
+          selectedPlayer={selectedPlayer} qrPayload={qrPayload} submitting={submitting}
+          handleSeatInCashGame={handleSeatInCashGame}
+        />
       ) : (
         <div className={`${dlg.stack} ${dlg.tSpread}`}>
           <div className={dlg.tPay}>

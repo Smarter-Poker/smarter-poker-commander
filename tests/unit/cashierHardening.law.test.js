@@ -131,7 +131,7 @@ function nameComparisons(raw) {
 const NAME_MATCH_CLIENT = [
   { file: 'src/lib/commander/cashierDialogRules.js', has: 'sameName(order.player_name, playerName)', count: 1,
     why: 'Waitlist-only (wl-) player and name-only pre-orders: no member record exists to match by id. The result is always confirmed:false and cannot be dispensed without the cashier confirming identity.' },
-  { file: 'src/components/commander/cashier/CashierSeatAndTournamentModal.jsx', has: 'walkup:${String(walkUpName', count: 1,
+  { file: 'src/components/commander/cashier/cashierRegistrationRules.js', has: 'walkup:${String(walkUpName', count: 1,
     why: 'Retry-key scope for a name-only walk-up: the name is the only thing the entrant has. It scopes the idempotency key, it selects no data.' },
   { file: 'src/components/commander/cashier/cageMemberIdentity.js', has: 'const namedAlike = Boolean(wantedName) && spokenName(marker.player_name) === wantedName', count: 1,
     why: 'Marker exposure: markers tied to NO member under the typed name are counted apart (unconfirmedUsd) and shown as "Unconfirmed: Same Name". A member\'s own figure is by member id; a namesake\'s linked markers are never in it.' },
