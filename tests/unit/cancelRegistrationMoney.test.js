@@ -22,6 +22,15 @@ vi.mock('@supabase/auth-helpers-nextjs', () => ({
   createPagesServerClient: () => ({ auth: { getUser: async () => ({ data: { user: null } }) } }),
 }));
 
+let secondFactorOk = true;
+vi.mock('../../src/lib/commander/auth', async (original) => ({
+  ...await original(),
+  guardCageSecondFactor: async (_req, res) => {
+    if (!secondFactorOk) res.status(403).json({ success: false, error: { code: 'SECOND_FACTOR_REQUIRED' } });
+    return secondFactorOk;
+  },
+}));
+
 const { default: entries } = await import('../../pages/api/tournaments/[id]/entries.js');
 const { default: register } = await import('../../pages/api/tournaments/[id]/register.js');
 
@@ -43,6 +52,7 @@ const cancel = async (body, row = CASHIER, handler = entries) => call(handler, {
 });
 
 beforeEach(() => {
+  secondFactorOk = true;
   logAction.mockClear();
   resetWithExtras({
     commander_staff: [CASHIER, DEALER],
@@ -108,6 +118,15 @@ describe('cancel one registration', () => {
     const res = await cancel({ entry_id: 'e-old' });
     expect(res.statusCode).toBe(409);
     expect(res.body.error.code).toBe('DAY_CLOSED');
+    expect(tx('tx-old').voided_at).toBeNull();
+    expect(entry('e-old').status).toBe('registered');
+  });
+
+  it('the cage second factor applies to the refund, as on the cashier void, and a refusal writes nothing', async () => {
+    secondFactorOk = false;
+    const res = await cancel({ entry_id: 'e-old' });
+    expect(res.statusCode).toBe(403);
+    expect(res.body.error.code).toBe('SECOND_FACTOR_REQUIRED');
     expect(tx('tx-old').voided_at).toBeNull();
     expect(entry('e-old').status).toBe('registered');
   });

@@ -19,7 +19,8 @@ manager to call the API by hand.
 3. **Two unregisters.** `register.js` DELETE had its own copy with no role check
    (a dealer could use it) and no refund at all.
 4. Any status could be cancelled, so a busted, paid or winning entry could lose
-   its result. Closed business days were ignored. Nothing was audited, and the
+   its result. Closed business days and the room's second-factor policy for cage
+   money were ignored. Nothing was audited, and the
    freed table was not told.
 
 ## The fix
@@ -30,7 +31,7 @@ manager to call the API by hand.
 - `pages/api/tournaments/[id]/entries.js` `unregisterPlayer` is the only
   unregister. Everything is judged first, the money is voided next, the entry is
   cancelled last, and each step is repeatable, so a retry finishes the job. It
-  applies the closed-day rule, refuses finished entries, records an audit row
+  applies the closed-day rule and the cage second factor, refuses finished entries, records an audit row
   with the reason and tells the table. `keep_buy_in: true` cancels without
   touching the cage.
 - `register.js` DELETE finds the player's entry and hands it over.

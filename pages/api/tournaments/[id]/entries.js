@@ -9,7 +9,7 @@ import { createClient } from '../../../../src/lib/supabaseServerClient';
 // 2026-07-25 audit fix: POST and DELETE support both staff sessions (PIN & owner)
 // and authenticated players (self-registration / self-unregister); GET redacts PII
 // for non-staff callers and enforces denyCrossVenue for staff callers.
-import { verifyStaffSession, getUser } from '../../../../src/lib/commander/auth';
+import { verifyStaffSession, getUser, guardCageSecondFactor } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { claimOpenSeat, promoteNextAlternate } from '../../../../src/lib/commander/tournamentSeating';
@@ -726,6 +726,9 @@ export async function unregisterPlayer(req, res, tournamentId, auth = {}) {
           }
         });
       }
+      // The room's second-factor policy for cage money (lane X3), as on the
+      // cashier void: OFF unless the owner turned it on; unreadable refuses.
+      if (money.live.length > 0 && !(await guardCageSecondFactor(req, res, auth.staff || linkedStaff))) return;
       if (approving.staff && approving.staff.id) refundVoidedBy = approving.staff.id;
 
       const voided = await voidCageRows(getSupabase(), {
