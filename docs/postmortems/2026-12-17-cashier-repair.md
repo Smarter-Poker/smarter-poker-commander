@@ -611,3 +611,29 @@ mutation of the real source (13 mutations, all caught, all reverted).
 
 The cashier probe's sandbox room (venue 3712) was provisioned the same day. Its
 hourly run and the nightly drawer check are scheduled by hub PR #4313.
+
+## Follow-up, 2026-12-18 (third pass)
+
+**44. A lost answer left the cashier guessing whether money was recorded.**
+- Saw: "Check The Transaction Log" after a dropped connection, every time.
+- How: the request could have landed or not, and no route could say which.
+- Why: the retry key was written for the database's use only. Nothing could
+  read it back, so the screen handed the question to a person.
+- Fix: the key is looked up; the notice stays on the page until it is settled.
+- Guard: `cashierMoneyAttempt`, `cashierPlayerCard`, lost answers in
+  `cashier-every-window.spec.ts`.
+
+**45. With two cashiers working, a shortage belonged to nobody.**
+- How: one opening bank and one expected total covered the whole room.
+- Why: rows recorded who took the money, but no drawer existed to compare with.
+- Fix: a drawer per cashier, tied by the table itself so no writer can forget,
+  counted blind, required closed before Close Day, recomputed nightly.
+- Guard: `test-cashier-drawers.sh`, `cashierDrawers`, `closeDayRoomClear.law`.
+
+**46. Guards written `! command` proved nothing.**
+- How: in a `set -e` script a command after `!` never stops the script, so a
+  forbidden write could succeed and the proof still passed.
+- Why: the line reads like an assertion. Found by breaking the rule on purpose.
+- Fix: a `refused` helper that exits when the command succeeds.
+- Guard: each rule in `test-cashier-drawers.sh` was removed in turn (7 of 7
+  caught). Every other script in `scripts/ci` was read for the same form.

@@ -38,6 +38,7 @@ async function open(page: Page, context: BrowserContext, baseURL: string | undef
     if (path === '/cashier/chip-preorder') return { orders: [], summary: {} };
     if (path === '/tournaments') return { tournaments: [tournament], next_cursor: null };
     if (path === `/tournaments/${TOURNAMENT_ID}/entries`) return { entries: [] };
+    if (path === '/cashier/drawers') return { business_date: '2026-12-18', can_manage: true, drawers: [], room: null };
     if (path === '/leagues') return { leagues: [{ id: LEAGUE_ID, name: 'Winter League', status: 'active', scoring_system: {} }] };
     return undefined;
   });
@@ -67,6 +68,7 @@ const WINDOWS: Array<[key: string, dialog: string]> = [
   ['Table Chip Credit', 'Table Chip Credit'],
   ['Cancel A Registration', 'Cancel A Registration'],
   ['Seat In Cash Game', 'Seat In Cash Game'],
+  ['Cashier Drawers', 'Cashier Drawers'],
   ['Chip Fills', 'Chip Fills And Runner Dispatch'],
   ['Vault & Markers', 'Cage Vault And Player Markers'],
   ['Cage Tools & Title 31', 'Cage Compliance And Tools Drawer'],
@@ -341,5 +343,81 @@ test('Add Time, Membership and a tournament payout are submitted once with the r
     expect(Number(paid[0].amount)).toBe(400);
     await expect(sheet.getByRole('button', { name: 'Pay', exact: true })).toHaveCount(0);
   });
+  expect(new URL(page.url()).pathname).toBe('/commander/cashier');
+});
+
+test('a cashier opens a drawer, drops cash and closes it on a blind count, and a lost answer repeats nothing', async ({ page, context, baseURL }, info) => {
+  test.setTimeout(240_000);
+  await open(page, context, baseURL);
+  const DRAWER = 'd1000000-0000-4000-8000-000000000001';
+  let drawer: Record<string, unknown> | null = null;
+  const sent: Array<{ key: string; body: Record<string, unknown> }> = [];
+  let dropped = false;
+  await context.route('**/api/commander/cashier/drawers**', async (route) => {
+    const request = route.request();
+    const view = () => ({ success: true, data: { business_date: '2026-12-18', can_manage: false, drawers: drawer ? [drawer] : [], room: null } });
+    if (request.method() === 'GET') return route.fulfill({ json: view() });
+    const body = request.postDataJSON();
+    sent.push({ key: request.headers()['x-idempotency-key'], body });
+    if (body.action === 'open') drawer = { id: DRAWER, staff_name: 'Maximiliano Rodriguez-Castellanos', status: 'open', mine: true, opened_at: new Date().toISOString(), opening_cash: body.opening_cash, moves: 0, expected_cash: null, counted_cash: null, variance: null };
+    if (body.action === 'move') {
+      drawer = { ...drawer, moves: -100 };
+      if (!dropped) { dropped = true; return route.abort('connectionreset'); }
+    }
+    if (body.action === 'close') {
+      if (!body.note) { drawer = { ...drawer, status: 'counting' }; return route.fulfill({ status: 409, json: { success: false, error: { code: 'VARIANCE_NOTE_REQUIRED', message: 'The Count Does Not Match. Count Again, Or Add A Note To Close It' } } }); }
+      drawer = { ...drawer, status: 'closed', closed_at: new Date().toISOString(), expected_cash: 200, counted_cash: body.counted_cash, variance: -5, variance_note: body.note };
+      return route.fulfill({ json: { success: true, data: { drawer_id: DRAWER, staff_name: drawer.staff_name, expected_cash: 200, counted_cash: body.counted_cash, variance: -5 } } });
+    }
+    return route.fulfill({ json: { success: true, data: { drawer_id: DRAWER } } });
+  });
+  const fits = async (name: string, width: number) => {
+    const sheet = page.getByRole('dialog', { name: 'Cashier Drawers' });
+    expect(await sheet.evaluate((node) => node.scrollWidth - node.clientWidth), `${name} fits ${width}`).toBeLessThanOrEqual(1);
+    for (const button of await sheet.getByRole('button').all()) {
+      const box = (await button.boundingBox())!;
+      expect(box.height, 'touch height').toBeGreaterThanOrEqual(43);
+      expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
+    }
+    await page.screenshot({ path: info.outputPath(`cashier-drawers-${name}-${width}.png`) });
+  };
+  const submit = async (button: string) => {
+    await page.getByRole('button', { name: button, exact: true }).click();
+    const pad = page.locator('[role="dialog"]').filter({ has: page.getByRole('group', { name: 'PIN Keypad' }) });
+    await expect(pad).toBeVisible();
+    for (const digit of '1234') { await page.keyboard.press(digit); await page.waitForTimeout(90); }
+    if (await pad.isVisible()) await page.keyboard.press('Enter');
+    await expect(pad).toHaveCount(0);
+  };
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Cashier Drawers', exact: true }).click();
+  await page.getByRole('button', { name: 'Open My Drawer' }).click();
+  await page.getByLabel('Opening Cash').fill('300');
+  await submit('Open Drawer');
+  await expect(page.getByTestId('cashier-drawer')).toHaveAttribute('data-status', 'open');
+  await fits('open', 390);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await fits('open', 1280);
+
+  await page.getByRole('button', { name: /^Drop Cash For/ }).click();
+  await page.getByLabel('Amount').fill('100');
+  await submit('Drop Cash');
+  await expect(page.getByRole('dialog', { name: 'Cashier Drawers' }).getByRole('alert')).toBeVisible();
+  await submit('Drop Cash');
+  await expect(page.getByText('Bank Moves:')).toBeVisible();
+  const moves = sent.filter((s) => s.body.action === 'move');
+  expect(moves).toHaveLength(2);
+  expect(moves[1]).toEqual(moves[0]); // the same key: the server records it once
+
+  await page.getByRole('button', { name: /^Count And Close For/ }).click();
+  await page.getByLabel('Cash Counted').fill('195');
+  await submit('Close Drawer');
+  await expect(page.getByText('The Count Does Not Match. Count Again, Or Add A Note To Close It')).toBeVisible();
+  await page.getByLabel('Note (Optional)').fill('Counted three times');
+  await submit('Close Drawer');
+  await expect(page.getByTestId('cashier-drawer')).toHaveAttribute('data-status', 'closed');
+  await expect(page.getByText('Difference:')).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fits('closed', 390);
   expect(new URL(page.url()).pathname).toBe('/commander/cashier');
 });

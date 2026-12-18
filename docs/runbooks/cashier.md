@@ -148,3 +148,19 @@ a manager or owner PIN. Then register the right player as a new registration.
 
 After the event has started the seat is freed but the buy-in is NOT refunded;
 void it on the Transaction Log if money goes back.
+
+## Cashier drawers (2026-12-18)
+
+- A cashier opens their own drawer under More Cashier Tools, Cashier Drawers.
+  Rows join it by the PIN that took the money. No drawer: the main bank.
+- **Close Day says a drawer is not closed:** open Cashier Drawers and press Count
+  And Close. A manager's PIN can close anyone's drawer.
+- **A drawer says Being Counted:** a close was started and not finished. Count And
+  Close finishes it; Keep Open puts it back to work. Sales meanwhile go to the
+  main bank.
+- **Main Bank says Close The Earlier Day's Drawer First:** a drawer was left open
+  overnight. Close it; its difference belongs to the day it was opened.
+- **The nightly check names "<cashier> drawer":** the recorded expected cash no
+  longer follows from its rows. A row was changed outside the cage's routes.
+  Compare the drawer's `expected_cash` with its rows (`drawer_id`,
+  `void_drawer_id`) and moves. Never edit the closed drawer.

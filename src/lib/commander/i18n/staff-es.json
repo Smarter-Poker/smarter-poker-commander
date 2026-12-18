@@ -18102,5 +18102,8 @@
   "Cancel Registration For {{1}}": "Cancelar Registro Para {{1}}",
   "Players And Tournaments": "Jugadores Y Torneos",
   "Cage And Compliance": "Caja Y Cumplimiento",
-  "Cards And Printing": "Tarjetas E Impresión"
+  "Cards And Printing": "Tarjetas E Impresión",
+  "Cashier Drawers": "Cajones De Cajeros",
+  "Drawer Closed, {{1}} Counted, {{2}} Difference": "Cajón Cerrado, {{1}} Contado, {{2}} De Diferencia",
+  "Drawer Open, {{1}} Opening Cash": "Cajón Abierto, {{1}} De Efectivo Inicial"
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Real PostgreSQL proves the per-cashier drawers: every writer's row lands in the
 # right drawer, voids come back out of the right one, and closing waits for sales
-# in flight (docs/database/pending/commander_cashier_drawers.sql).
+# in flight (supabase/migrations/20261218191243_commander_cashier_drawers.sql).
 set -euo pipefail
 : "${TMPDIR:?Set TMPDIR to task-owned scratch}"
 pg="${PG_BIN:-/usr/lib/postgresql/17/bin}"
@@ -21,7 +21,7 @@ q() { "${psql[@]}" -c "$1"; }
 refused() { if "$@" >/dev/null 2>&1; then echo "accepted, but must be refused: $*"; exit 1; fi; }
 q 'CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS'
 q "CREATE TABLE commander_cash_transactions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), venue_id integer NOT NULL, player_name text NOT NULL DEFAULT 'P', type text NOT NULL, amount numeric NOT NULL, payment_method text, processed_by uuid, notes text, created_at timestamptz DEFAULT now(), voided_at timestamptz, voided_by uuid, idempotency_key text); GRANT ALL ON commander_cash_transactions TO service_role; INSERT INTO commander_cash_transactions (venue_id,type,amount) VALUES (1,'buy_in',5)"
-migration="$(ls supabase/migrations/*_commander_cashier_drawers.sql 2>/dev/null || echo docs/database/pending/commander_cashier_drawers.sql)"
+migration=supabase/migrations/20261218191243_commander_cashier_drawers.sql
 "${psql[@]}" -f "$migration"
 proof="$(sed -n '1s/^-- @live-proof: //p' "$migration")"
 [[ "$(q "select $proof")" = t ]]
