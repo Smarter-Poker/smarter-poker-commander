@@ -14,7 +14,8 @@
  * nobody thought of, and it is gone when uninstall() is called.
  */
 import { PRACTICE_REFUSAL } from './practiceRoom';
-import { PRACTICE_PRINT_OFF } from './practiceMode';
+
+const PRINT_OFF = 'Printing Is Off In Practice';
 
 /** Real room configuration the page layout reads: no player, no money. */
 const READABLE = new Set(['/api/commander/settings', '/api/commander/health']);
@@ -71,7 +72,8 @@ export function installPracticeWall({ room, note = () => {} }) {
     });
     return answerJson(status, body);
   };
-  handler.note = note;
+  // The printer code asks for this answer instead of printing (escposPrinter.js, receiptTemplates.js).
+  handler.printOff = () => { note(PRINT_OFF); return { ok: false, printed: false, kicked: false, connected: false, fallback: false, error: PRINT_OFF }; };
 
   const undo = [];
   /** Replaces target[name]; a copy someone kept passes through once the wall is down. */
@@ -85,7 +87,7 @@ export function installPracticeWall({ room, note = () => {} }) {
   wrap(window, 'fetch', (real) => function practiceFetch(input, init) {
     return !standing || practiceAllowsFetch(input, init, window.location.href) ? real.call(window, input, init) : Promise.resolve(refusal());
   });
-  wrap(window, 'print', (real) => function practicePrint() { if (standing) note(PRACTICE_PRINT_OFF); else real.call(window); });
+  wrap(window, 'print', (real) => function practicePrint() { if (standing) handler.printOff(); else real.call(window); });
   wrap(window.BroadcastChannel?.prototype, 'postMessage', (real) => function practicePost(message) {
     if (!standing || OPEN_CHANNEL.test(this.name)) real.call(this, message);
   });

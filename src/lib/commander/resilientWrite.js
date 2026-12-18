@@ -14,7 +14,6 @@
  */
 import { commanderFetch } from './commanderFetch';
 import { offlineWriteContext } from './offlineContext';
-import { practiceOn } from './practiceMode';
 
 // The IndexedDB queue is needed only when a write fails for lack of network,
 // so it is not part of the first load of the desk and cashier screens
@@ -117,7 +116,9 @@ export async function resilientWrite(url, init = {}, meta = {}) {
   const method = String(init.method || 'POST').toUpperCase();
   const headers = normalizeHeaders(init.headers);
   const staffContext = offlineWriteContext();
-  const allowOfflineQueue = meta.allowOfflineQueue !== false && !practiceOn();
+  const allowOfflineQueue = meta.allowOfflineQueue !== false 
+    // A practice write is never real work to send later (practiceWall.js).
+    && !(typeof window !== 'undefined' && window.__cashierPractice);
   const fetcher = typeof meta.fetchImpl === 'function' ? meta.fetchImpl : commanderFetch;
 
   // Ensure Content-Type when sending JSON body

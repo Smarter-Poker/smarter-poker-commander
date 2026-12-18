@@ -9,7 +9,6 @@
  */
 import { commanderFetch } from './commanderFetch';
 import { offlineWriteContext } from './offlineContext';
-import { practiceOn } from './practiceMode';
 
 export const STORAGE_KEY = 'commander_offline_write_queue';
 export const OFFLINE_QUEUE_EVENT = 'commander-offline-queue-change';
@@ -57,6 +56,9 @@ export function resolveOfflineActionUrl(actionType, explicitUrl = '') {
   }
   return null;
 }
+
+/** The practice cashier is open in this tab (practiceWall.js). */
+const practiceOn = () => typeof window !== 'undefined' && Boolean(window.__cashierPractice);
 
 const ADDITIVE_ACTION_SET = new Set(ADDITIVE_OFFLINE_ACTIONS);
 

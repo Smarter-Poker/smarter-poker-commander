@@ -12,7 +12,6 @@
  *  - Auto-Print enabled by default as the Club Commander receipt standard
  */
 
-import { PRACTICE_PRINT_OFF, practiceOn, practicePrintOff } from './practiceMode';
 import { solidReceiptLogo } from './receiptInk';
 import { capitalizeReceiptLine, capitalizeReceiptText } from './receiptText';
 import { configuredReceiptLogo, DEFAULT_RECEIPT_LOGO_URL } from './receiptBrand';
@@ -370,6 +369,9 @@ function getElectronAppVersion() {
   }
   return (typeof navigator !== 'undefined' && (navigator.userAgent || '').match(/ClubCommander\/([\d.]+)/i)?.[1]) || '';
 }
+
+/** The practice cashier is open in this tab (practiceWall.js): no printer, drawer or print record is touched. */
+const practiceOn = () => typeof window !== 'undefined' && Boolean(window.__cashierPractice);
 
 function getElectronPreloadLanBridge() {
   if (typeof window === 'undefined') return null;
@@ -1374,7 +1376,7 @@ export async function getLanPrinterStatus(hostArg, portArg = 9100) {
  * printer via Club Commander Desktop v1.1.6+ `/kick-drawer` (with raw fallback).
  */
 export async function kickLanCashDrawer(hostArg, portArg = 9100) {
-  if (practicePrintOff()) return { ok: false, kicked: false, error: PRACTICE_PRINT_OFF };
+  if (practiceOn()) return window.__cashierPractice.printOff();
   if (!isDesktopLanPrintingAvailable()) {
     await probeLocalPrintBridge();
   }
@@ -4295,7 +4297,7 @@ export async function disconnectThermalPrinter(options = {}) {
  * @returns {Promise<{ connected: boolean, printer?: object, transport?: string, protocol?: string }>}
  */
 export async function tryReconnectThermalPrinter() {
-  if (practiceOn()) return { connected: false, error: PRACTICE_PRINT_OFF };
+  if (practiceOn()) return { connected: false };
   if (isThermalPrinterConnected()) {
     return {
       connected: true,
@@ -4449,7 +4451,7 @@ export async function tryReconnectThermalPrinter() {
  * @returns {Promise<{ connected: boolean, printer?: object, device?: object, port?: object, transport?: string, protocol?: string, baudRate?: number, error?: string }>}
  */
 export async function connectThermalPrinter(options = {}) {
-  if (practicePrintOff()) return { connected: false, error: PRACTICE_PRINT_OFF };
+  if (practiceOn()) return window.__cashierPractice.printOff();
   const transport = options.transport || 'auto';
   if (!isDesktopLanPrintingAvailable() && (transport === 'auto' || transport === 'lan')) {
     await probeLocalPrintBridge({ force: true });
@@ -5002,7 +5004,7 @@ function encodeReceiptForTarget(receipt, info, isReprint, logoRows) {
 }
 
 export async function printEscPosReceipt(receipt, options = {}) {
-  if (practicePrintOff()) return { printed: false, fallback: false, error: PRACTICE_PRINT_OFF };
+  if (practiceOn()) return window.__cashierPractice.printOff();
   const dedupeKey = options?.dedupeKey || (receipt && typeof receipt === 'object' ? receipt.dedupeKey : '');
   const isReprint = Boolean(options?.isReprint || (receipt && typeof receipt === 'object' && receipt.isReprint));
   if (dedupeKey && shouldSuppressDuplicatePrint(dedupeKey, { isReprint })) {
@@ -5107,7 +5109,7 @@ export async function printEscPosReceipt(receipt, options = {}) {
  * @param {object} [options]
  */
 export async function printReceiptsDirect(receipts, options = {}) {
-  if (practicePrintOff()) return { printed: false, fallback: false, error: PRACTICE_PRINT_OFF };
+  if (practiceOn()) return window.__cashierPractice.printOff();
   const list = Array.isArray(receipts) ? receipts.filter(Boolean) : [receipts].filter(Boolean);
   if (list.length === 0) return { printed: false, fallback: true };
 

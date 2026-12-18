@@ -42,7 +42,6 @@ import { IDLE_LOOKUP, canOpenFlow, dismissCashierMessage, expireCashierMessages,
 
 const loadResilientWrite = () => import('../../src/lib/commander/resilientWrite');
 
-import { practiceOn, PRACTICE_ROOM_NAME, PRACTICE_VENUE_ID } from '../../src/lib/commander/practiceMode';
 import { expectedDrawerCashFromSummary } from '../../src/lib/commander/expectedDrawerCash';
 import { noteBody } from '../../src/lib/commander/cashMemberTag';
 import { isMemberIdExpired } from '../../src/lib/commander/memberIdExpired';
@@ -57,6 +56,9 @@ const playCommanderSuccess = () => {
 function extractErrorMessage(payload, fallback = 'Transaction Failed') {
   return typeof payload === 'string' ? payload.trim() || fallback : apiMessage(payload, fallback);
 }
+
+/** This page is the practice cashier (practiceWall.js): an imaginary room, and nothing leaves the tab. */
+const practiceOn = () => typeof window !== 'undefined' && Boolean(window.__cashierPractice);
 
 const CAGE_OPERATION_LABELS = { cash_out: 'Cash-Out', chip_fill: 'Chip Fill', table_credit: 'Table Credit' };
 
@@ -450,7 +452,7 @@ export default function Cashier() {
     try {
       const session = getStaffSession();
       // The practice cashier never works under this station's real venue id.
-      const s = practiceOn() ? { venue_id: PRACTICE_VENUE_ID, venue_name: PRACTICE_ROOM_NAME } : getStaffData();
+      const s = practiceOn() ? { venue_id: 'practice', venue_name: 'Practice Room' } : getStaffData();
       if (s?.venue_id) {
         setVenueId(s.venue_id);
         setVenueName(s.venue_name || '');

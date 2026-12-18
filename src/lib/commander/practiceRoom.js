@@ -14,8 +14,9 @@ import { memberTagFor, memberTagOf, placeMemberTag, stripMemberTags } from './ca
 import { drawerExpectedCash, drawerMovesTotal } from './cashierDrawers';
 import { isCashTxPaymentMethod, normalizeCashTxPaymentMethod } from './paymentMethods';
 import { entryPayoutStatus, isEntryPaid } from './payoutPayments';
-import { PRACTICE_ROOM_NAME, PRACTICE_VENUE_ID } from './practiceMode';
 
+export const PRACTICE_VENUE_ID = 'practice';
+export const PRACTICE_ROOM_NAME = 'Practice Room';
 export const PRACTICE_PIN = '1234';
 export const PRACTICE_REFUSAL = 'Not Available In Practice';
 
