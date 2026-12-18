@@ -552,9 +552,9 @@ export default function ScanMemberModal({
             handler(member);
             return;
         }
-        const name = getMemberFullName(member);
+        // The cashier loads the member by id; a name in the address ends up in history and logs.
         navigateCommanderRoute(
-            `/commander/cashier?action=addtime&member=${encodeURIComponent(name)}&member_id=${encodeURIComponent(member.id)}`,
+            `/commander/cashier?action=addtime&member_id=${encodeURIComponent(member.id)}`,
             { router, onNavigate },
         );
         handleClose();
