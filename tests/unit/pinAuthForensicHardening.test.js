@@ -23,6 +23,7 @@ import { join } from 'node:path';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { harness, call, staffHeader, staffRow, installPinLimiter } from './helpers/w2cHarness';
+import { readCashierWindow } from './helpers/cashierSource.js';
 
 globalThis.React = React;
 
@@ -393,7 +394,7 @@ describe('3. Badge QR callers (purpose: override) & useHighHandQrScan SUPERVISOR
     expect(highHandQr).toContain("purpose: 'override'");
     expect(highHandQr).toContain('hasRole(staffObj, SUPERVISOR_ROLES)');
 
-    const drawer = readRepo('src/components/commander/cashier/CageComplianceDrawer.jsx');
+    const drawer = readCashierWindow('compliance');
     expect(drawer).not.toContain("purpose: 'player_box_custody'");
     expect(drawer).toContain("pin_code: cleanPin, venue_id: venueId, purpose: 'override'");
     expect(drawer).toContain("qr_code: badgeCode, purpose: 'override'");

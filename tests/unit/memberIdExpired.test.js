@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isMemberIdExpired } from '../../src/lib/commander/memberIdExpired';
 import { evaluateMemberScanAlerts } from '../../src/lib/commander/scanFeedback';
+import { readCashierWindow } from './helpers/cashierSource.js';
 
 const NOW = new Date(2026, 11, 18, 9, 0, 0);
 const read = (p) => readFileSync(join(__dirname, '..', '..', p), 'utf8');
@@ -32,7 +33,7 @@ describe('isMemberIdExpired', () => {
 });
 
 describe('the cashier carries the server answer and shows it', () => {
-  const page = read('pages/commander/cashier.js');
+  const page = readCashierWindow('page');
   it('every member load copies id_expired when the server sends it', () => {
     expect(page.match(/typeof (?:member|m)\.id_expired === 'boolean'/g)?.length).toBe(3);
   });

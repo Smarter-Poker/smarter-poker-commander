@@ -20,6 +20,7 @@ import {
   buildThermalReceiptHtml,
   buildMemberCardHtml,
 } from '../../src/components/commander/cashier/cashierUtils';
+import { readCashierWindow } from './helpers/cashierSource.js';
 
 const ROOT = join(__dirname, '..', '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
@@ -687,7 +688,7 @@ describe('pages/api/cashier/session-totals.js: PIN-terminal compatible, venue-sc
 // ─── 3. Source Law & Regression Guards on pages/commander/cashier.js ───
 
 describe('pages/commander/cashier.js P0 & P1 structural invariants', () => {
-  const src = read('pages/commander/cashier.js');
+  const src = readCashierWindow('page');
   const printModalSrc = read('src/components/commander/cashier/PrintMemberCardModal.jsx');
 
   it('C-P0-1: Print New Card never encodes m.id UUID', () => {
@@ -703,7 +704,7 @@ describe('pages/commander/cashier.js P0 & P1 structural invariants', () => {
   });
 
   it('C-P0-3: executeVoid calls PATCH before POST and uses requestConfirm instead of confirm()', () => {
-    const voidBlock = src.slice(src.indexOf('const executeVoid ='), src.indexOf('const playSuccessSound ='));
+    const voidBlock = read('src/components/commander/cashier/cashierVoidAction.js');
     const patchPos = voidBlock.indexOf("method: 'PATCH'");
     const postPos = voidBlock.indexOf("method: 'POST'");
     expect(patchPos).toBeGreaterThan(-1);

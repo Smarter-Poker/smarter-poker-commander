@@ -27,16 +27,11 @@ import { cashierPlayerAlerts } from '../../../lib/commander/cashierVenueMode';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import useDebounce from '../../../hooks/useDebounce';
-import { X, QrCode, Loader2, Armchair, Trophy, CheckCircle2, AlertTriangle, Printer, RefreshCw, Ticket, Search } from 'lucide-react';
+import { X, QrCode, Loader2, Armchair, Trophy, CheckCircle2, AlertTriangle, Printer, RefreshCw } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
 import { getMemberCardQrPayload } from '../../../lib/commander/memberCardQr';
-import {
-  HARDWARE_SCAN_EVENT,
-  classifyHardwareScan,
-  extractSatelliteVoucherToken,
-  isSatelliteVoucherScan,
-} from '../../../lib/commander/hardwareWedge';
+import { HARDWARE_SCAN_EVENT, classifyHardwareScan, extractSatelliteVoucherToken } from '../../../lib/commander/hardwareWedge';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
 import { resolveConfiguredReceiptCopies } from '../../../lib/commander/receiptCopyPolicy';
@@ -46,10 +41,7 @@ import {
   playScanTone,
   recordScanTelemetry,
 } from '../../../lib/commander/scanFeedback';
-import { tabletHapticsEnabled } from '../../../lib/commander/tabletFeedback';
-import { browserVibrator, signalScanOutcome } from '../../../lib/commander/scanFeedbackTone';
 import { SatinButton, SatinChip, SatinDialog, SatinPanel } from '../shared/Satin';
-import { SatinInput, SatinSelect } from '../shared/SatinForms';
 import dlg from './CashierDialogs.module.css';
 import CashierPlayerLookup from './CashierPlayerLookup';
 import CashierTournamentCard from './CashierTournamentCard';
@@ -61,8 +53,10 @@ import {
   OPEN_REG_STATUSES, OPEN_REG_QUERY, sortOpenTournaments, WALK_UP_NAME_MIN_CHARS, NAME_SEARCH_DEBOUNCE_MS, NAME_SEARCH_MIN_CHARS, NAME_SEARCH_LIMIT, memberSearchRefusal, newRegistrationKey, registrationEntrant, registrationAttemptSignature, entrantFor, makeIdemKey, initialsFor,
 } from './cashierRegistrationRules';
 import { extractErrorMessage } from './cashierUtils';
-import { realMemberId } from '../../../lib/commander/cashierFlow';
-import { registrationRefusal, splitTournamentsByStaleness, title31ForMember, title31NeedsAlert, playerEntryIdBatches } from '../../../lib/commander/cashierDialogRules';
+import { scanSignal } from './cashierScanSignal';
+import { useTitle31Watch } from './useTitle31Watch';
+import { useSatelliteVoucher } from './useSatelliteVoucher';
+import { registrationRefusal, splitTournamentsByStaleness, playerEntryIdBatches } from '../../../lib/commander/cashierDialogRules';
 import { getStaffData } from '../../../lib/commander/clientAuth';
 import {
   browserStorage,
@@ -74,14 +68,6 @@ import {
   savePendingRegistration,
   staffIdFromSession,
 } from '../../../lib/commander/pendingRegistration';
-
-/**
- * Tone (playScanTone: global mute and scan sound preference) and vibration
- * (device haptics preference, where supported) for a card or voucher read.
- */
-function scanSignal(outcome) {
-  return signalScanOutcome(outcome, { playTone: playScanTone, vibrate: browserVibrator(), hapticsEnabled: tabletHapticsEnabled });
-}
 
 export default function CashierSeatAndTournamentModal({
   mode = 'seat_cash',
@@ -173,18 +159,9 @@ export default function CashierSeatAndTournamentModal({
   const [lastSeatTicket, setLastSeatTicket] = useState(null);
   const [printingSeatTicket, setPrintingSeatTicket] = useState(false);
 
-  // Title 31 cumulative player status for the scanned member
-  const [title31Row, setTitle31Row] = useState(null);
-  // Same-name cash tied to no member card: shown apart, never part of the alert.
-  const [title31Unconfirmed, setTitle31Unconfirmed] = useState(null);
-  const [title31UnlinkedTotal, setTitle31UnlinkedTotal] = useState(0);
   const [listTruncated, setListTruncated] = useState(false);
   const [showStaleTournaments, setShowStaleTournaments] = useState(false);
   const [voucherToken, setVoucherToken] = useState(initialVoucherToken || '');
-  const [voucherInfo, setVoucherInfo] = useState(null);
-  const [voucherLoading, setVoucherLoading] = useState(false);
-  const [voucherTargetId, setVoucherTargetId] = useState('');
-
   const qrPayload = getMemberCardQrPayload(selectedPlayer);
   const playerDisplayName = selectedPlayer
     ? (selectedPlayer.player_name || `${selectedPlayer.first_name || ''} ${selectedPlayer.last_name || ''}`.trim() || 'Member')
@@ -339,39 +316,7 @@ export default function CashierSeatAndTournamentModal({
     }
   }, [onNotify]);
 
-  // Fetch authoritative Title 31 cumulative totals for the selected member,
-  // by member id. The alert is decided by the COMBINED total: rows linked to
-  // this card plus same-name rows linked to no card (the server reads the name
-  // from the member record, so none is sent here, and never includes a row
-  // linked to another member). A by-id total alone can under-count, which is
-  // the dangerous direction for a cash-reporting alert. A walk-up or a
-  // waitlist-only row has no member id, so no alert is derived for it.
-  const title31MemberId = realMemberId(selectedPlayer);
-  useEffect(() => {
-    setTitle31Row(null);
-    setTitle31Unconfirmed(null);
-    setTitle31UnlinkedTotal(0);
-    if (!venueId || !title31MemberId) return undefined;
-    let active = true;
-    const qs = new URLSearchParams({ venue_id: String(venueId), member_id: title31MemberId, include_name_matches: '1' });
-    if (businessDate) qs.set('date', businessDate);
-    commanderFetch(`/api/commander/cashier/title31?${qs.toString()}`)
-      .then((res) => readJson(res).then((json) => ({ res, json })))
-      .then(({ res, json }) => {
-        if (!active || !res.ok || !json?.success) return;
-        const data = apiData(json);
-        // The answer must be for the member asked about.
-        if (String(data.member_id || '').toLowerCase() !== title31MemberId.toLowerCase()) return;
-        const view = title31ForMember(data);
-        setTitle31Row(view.alert);
-        setTitle31Unconfirmed(view.unconfirmed);
-        setTitle31UnlinkedTotal(view.includesUnlinked ? view.unlinkedTotal : 0);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [venueId, businessDate, title31MemberId]);
+  const { title31Row, title31Unconfirmed, title31UnlinkedTotal } = useTitle31Watch({ venueId, businessDate, selectedPlayer });
 
   // Existing tournament entries for Re-Entry / Add-On / Rebuy: ONE request for
   // this player across the open tournaments, matched by identity on the server
@@ -423,130 +368,14 @@ export default function CashierSeatAndTournamentModal({
     };
   }, [mode, venueId, entryLookupMemberId, entryLookupUserId, entryLookupTournamentIds, entryLookupVersion]);
 
-  const lookupSatelliteVoucher = useCallback(async (rawTok) => {
-    const cleanTok = extractSatelliteVoucherToken(rawTok);
-    if (!cleanTok || !venueId) return false;
-    setVoucherLoading(true);
-    setErrorMsg('');
-    setSuccessMsg('');
-    try {
-      const res = await commanderFetch(
-        `/api/commander/tournaments/satellite-voucher?token=${encodeURIComponent(cleanTok)}&venue_id=${encodeURIComponent(venueId)}`
-      );
-      const json = await readJson(res);
-      const d = apiData(json);
-      if (!res.ok || !json?.success || !d.ticket) {
-        scanSignal('failure');
-        setVoucherInfo(null);
-        setErrorMsg(extractErrorMessage(json, 'Satellite Voucher Not Recognized'));
-        return true;
-      }
-      setVoucherToken(cleanTok);
-      setVoucherInfo({
-        ticket: d.ticket,
-        signatureVerified: Boolean(d.signature_verified),
-        eligibleTournaments: asArray(d.eligible_tournaments),
-      });
-      const defaultTarget = d.ticket.target_tournament_id
-        || asArray(d.eligible_tournaments)[0]?.id
-        || '';
-      setVoucherTargetId(defaultTarget ? String(defaultTarget) : '');
-      scanSignal(String(d.ticket.status || '').toLowerCase() === 'redeemed' ? 'alert' : 'success');
-      return true;
-    } catch {
-      scanSignal('failure');
-      setErrorMsg('Network Error Looking Up Satellite Voucher');
-      return true;
-    } finally {
-      setVoucherLoading(false);
-    }
-  }, [venueId]);
-
-  useEffect(() => {
-    if (initialVoucherToken) {
-      lookupSatelliteVoucher(initialVoucherToken);
-    }
-  }, [initialVoucherToken, lookupSatelliteVoucher]);
-
-  useEffect(() => {
-    if (!venueId) return undefined;
-    const onHardwareScan = (event) => {
-      if (event?.defaultPrevented) return;
-      const parsed = event?.detail;
-      if (!isSatelliteVoucherScan(parsed)) return;
-      const tok = parsed.token || parsed.code || parsed.raw;
-      if (!tok) return;
-      event.preventDefault();
-      if (mode !== 'register_tournament' && typeof onChangeMode === 'function') {
-        onChangeMode('register_tournament');
-      }
-      lookupSatelliteVoucher(tok);
-    };
-    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-  }, [venueId, mode, onChangeMode, lookupSatelliteVoucher]);
-
-  const handleRedeemSatelliteVoucher = async () => {
-    if (!voucherInfo?.ticket || !voucherToken || submitting) return;
-    const targetId = voucherTargetId || voucherInfo.ticket.target_tournament_id || tournaments[0]?.id || '';
-    if (!targetId) {
-      setErrorMsg('Select A Target Tournament To Redeem Voucher');
-      return;
-    }
-    setSubmitting(true);
-    setErrorMsg('');
-    setSuccessMsg('');
-    try {
-      const res = await commanderFetch('/api/commander/tournaments/satellite-voucher', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          token: voucherToken,
-          venue_id: venueId,
-          target_tournament_id: targetId,
-          ...(selectedPlayer?.user_id ? { player_id: selectedPlayer.user_id } : {}),
-          ...(selectedPlayer?.id && !String(selectedPlayer.id).startsWith('wl-') ? { member_id: selectedPlayer.id } : {}),
-          player_name: playerDisplayName || voucherInfo.ticket.player_name,
-        }),
-      });
-      const json = await readJson(res);
-      if (!res.ok || !json?.success) {
-        playScanTone('error');
-        setErrorMsg(extractErrorMessage(json, 'Could Not Redeem Satellite Voucher'));
-        return;
-      }
-      const d = apiData(json);
-      const tName = d.target_tournament?.name || voucherInfo.ticket.target_tournament_name || 'Tournament';
-      const holder = d.entry?.player_name || playerDisplayName || voucherInfo.ticket.player_name || 'Player';
-      const text = `Redeemed ${voucherInfo.ticket.voucher_code} - Registered ${holder} In ${tName}`;
-      playScanTone('success');
-      recordScanTelemetry({
-        venueId,
-        eventType: 'satellite_voucher_qr_redeem',
-        message: text,
-        memberId: selectedPlayer?.id || null,
-        metadata: { voucher_code: voucherInfo.ticket.voucher_code, target_tournament_id: targetId },
-      });
-      onMirrorDisplay?.({
-        title: 'Satellite Seat Voucher Redeemed',
-        playerName: holder,
-        total: Number(voucherInfo.ticket.buyin_value) || undefined,
-        items: [{ label: `${tName} (${voucherInfo.ticket.voucher_code})`, amount: Number(voucherInfo.ticket.buyin_value) || undefined }],
-        status: 'completed',
-      });
-      setVoucherInfo((prev) => prev ? { ...prev, ticket: { ...prev.ticket, status: 'redeemed' } } : null);
-      onClearVoucher?.();
-      setSuccessMsg(text);
-      onNotify?.({ type: 'success', text });
-      broadcastChange('tournaments');
-      broadcastChange('tables');
-    } catch {
-      playScanTone('error');
-      setErrorMsg('Network Error Redeeming Satellite Voucher');
-    } finally {
-      setSubmitting(false);
-    }
-  };
+  const {
+    voucherInfo, setVoucherInfo, voucherLoading, voucherTargetId, setVoucherTargetId, lookupSatelliteVoucher,
+    handleRedeemSatelliteVoucher,
+  } = useSatelliteVoucher({
+    mode, onChangeMode, venueId, selectedPlayer, initialVoucherToken, onClearVoucher, onMirrorDisplay, onNotify,
+    submitting, setSubmitting, setErrorMsg, setSuccessMsg, tournaments, voucherToken, setVoucherToken,
+    playerDisplayName,
+  });
 
   const lookupByCode = useCallback(async (rawCode) => {
     const trimmed = String(rawCode || '').trim();

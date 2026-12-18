@@ -19,6 +19,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createMaxRowsSupabase } from '../helpers/maxRowsSupabaseFake';
+import { CASHIER_WINDOWS, readCashierWindow } from './helpers/cashierSource.js';
 
 const ROOT = join(__dirname, '..', '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
@@ -285,7 +286,7 @@ describe('6. truncation is never silent: the cashier ledger', () => {
   });
 
   it('the Transaction Log reads the count and asks for the next page by offset', () => {
-    const page = stripComments(read('pages/commander/cashier.js'));
+    const page = stripComments(readCashierWindow('page'));
     expect(page).toMatch(/total_count/);
     expect(page).toMatch(/offset:\s*String\(transactions\.length\)/);
     expect(page).toMatch(/json\?\.page\?\.total/);
@@ -341,9 +342,9 @@ describe('7. contract fields are the same word on both sides', () => {
 
     const read_ = [];
     for (const file of [
-      'src/components/commander/cashier/CashierSeatAndTournamentModal.jsx',
+      ...CASHIER_WINDOWS.registration,
       'src/components/commander/cashier/CashierTournamentCashOutModal.jsx',
-      'pages/commander/cashier.js',
+      ...CASHIER_WINDOWS.page,
     ]) {
       for (const column of moneyReads(read(file))) read_.push({ file, column });
     }
@@ -386,7 +387,7 @@ describe('7. contract fields are the same word on both sides', () => {
 
   it('register replay: the server says `replayed`, the dialog reads `replayed`, and the retry key has one name', async () => {
     const register = stripComments(read('pages/api/tournaments/[id]/register.js'));
-    const dialog = stripComments(read('src/components/commander/cashier/CashierSeatAndTournamentModal.jsx'));
+    const dialog = stripComments(readCashierWindow('registration'));
     expect(register).toMatch(/data:\s*\{\s*entry: saved,\s*replayed: true,/);
     expect(dialog).toMatch(/\??\.replayed\b/);
     expect(register).toMatch(/body\??\.idempotency_key\b/);
@@ -411,7 +412,7 @@ describe('7. contract fields are the same word on both sides', () => {
 
   it('list flags: the dialog reads the flags the list handler sends', () => {
     const list = stripComments(read('pages/api/tournaments/index.js'));
-    const dialog = stripComments(read('src/components/commander/cashier/CashierSeatAndTournamentModal.jsx'));
+    const dialog = stripComments(readCashierWindow('registration'));
     const flow = stripComments(`${read('src/lib/commander/cashierFlow.js')}\n${read('src/lib/commander/cashierDialogRules.js')}`);
     expect(list).toMatch(/\btruncated:/);
     expect(dialog).toMatch(/\.truncated\b/);

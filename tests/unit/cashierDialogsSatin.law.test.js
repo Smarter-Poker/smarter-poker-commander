@@ -11,6 +11,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readCashierWindow } from './helpers/cashierSource.js';
 
 const ROOT = join(__dirname, '..', '..');
 const read = (file) => readFileSync(join(ROOT, file), 'utf8');
@@ -37,7 +38,7 @@ describe('cashier dialogs use the satin primitives', () => {
     CashierMembershipModal: component(secondary, 'CashierMembershipModal'),
     CageOperationModal: read(`${DIR}CageOperationModal.jsx`),
     PlayerHistoryModal: read(`${DIR}PlayerHistoryModal.jsx`),
-    CashierSeatAndTournamentModal: read(`${DIR}CashierSeatAndTournamentModal.jsx`),
+    CashierSeatAndTournamentModal: readCashierWindow('registration'),
   };
 
   it('no dialog writes a raw button, a raw field or a private hex face', () => {
@@ -96,7 +97,7 @@ describe('cashier dialog stylesheet', () => {
   });
 
   it('the toast is a satin panel and only its dismiss key takes the pointer', () => {
-    const page = read('pages/commander/cashier.js');
+    const page = readCashierWindow('page');
     expect(page).toMatch(/<SatinPanel\s+key=\{item\.id\}\s+className=\{cashierStyles\.toast\}/);
     expect(page).not.toContain('toastClassesFor');
     expect(read(`${DIR}CobaltCashier.module.css`)).toMatch(/\.toastDismiss \{[^}]*min-height: 44px/);

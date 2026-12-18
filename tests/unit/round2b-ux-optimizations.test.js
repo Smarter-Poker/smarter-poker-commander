@@ -30,6 +30,7 @@ import soundEngine, {
   playSuccess,
   closeAudioContext,
 } from '../../src/lib/commander/soundEngine.js';
+import { readCashierWindow } from './helpers/cashierSource.js';
 
 const ROOT = join(__dirname, '..', '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
@@ -163,7 +164,7 @@ describe('Round 2B — Bundle Optimizations & Keyboard-First Desk Shortcuts', ()
   });
 
   it('pages/commander/cashier.js lazy-loads CashierSecondaryModals, uses soundEngine, and wires B/O/T// shortcuts', () => {
-    const src = read('pages/commander/cashier.js');
+    const src = readCashierWindow('page');
     expect(src).toMatch(/const CashierSecondaryModals = dynamic\([\s\S]*?ssr:\s*false/);
     expect(src).not.toMatch(/function PinKeypad\(/);
     expect(src).not.toMatch(/new \(window\.AudioContext/);

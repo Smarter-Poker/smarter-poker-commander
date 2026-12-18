@@ -83,6 +83,7 @@ import {
   computeRoomEconomics,
   buildWinBackCampaign,
 } from '../../src/lib/commander/roomEconomics.js';
+import { CASHIER_WINDOWS } from './helpers/cashierSource.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..', '..');
@@ -96,7 +97,7 @@ const WAVE_P_API_FILES = [
 ];
 
 const WAVE_P_NEW_UI_FILES = [
-  'src/components/commander/cashier/CageVaultMarkersDrawer.jsx',
+  ...CASHIER_WINDOWS.vault,
   'src/components/commander/tournaments/SeriesPoyPanel.jsx',
   'src/components/commander/floor/TableConciergeQueuePanel.jsx',
   'src/components/commander/analytics/RoomEconomicsWinBackPanel.jsx',
@@ -104,7 +105,7 @@ const WAVE_P_NEW_UI_FILES = [
 ];
 
 const WAVE_P_MODIFIED_UI_PAGES = [
-  'pages/commander/cashier.js',
+  ...CASHIER_WINDOWS.page,
   'pages/commander/close-day.js',
   'pages/commander/tournament-leaderboards.js',
   'pages/commander/leaderboard-builder.js',

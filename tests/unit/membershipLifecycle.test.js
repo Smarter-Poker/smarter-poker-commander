@@ -108,7 +108,7 @@ describe('promo code validation', () => {
 
 describe('wiring', () => {
   it('cashier sends promo and credit only from a quote, and the API forwards them only when present', () => {
-    const page = fs.readFileSync(path.join(root, 'pages/commander/cashier.js'), 'utf8');
+    const page = fs.readFileSync(path.join(root, 'src/components/commander/cashier/cashierMemberSales.js'), 'utf8');
     expect(page).toMatch(/quoteUsable \? \{ apply_credit: true/);
     const api = fs.readFileSync(path.join(root, 'pages/api/cashier.js'), 'utf8');
     expect(api).toMatch(/\.\.\.\(promoCode \? \{ p_promo_code: promoCode \} : \{\}\)/);

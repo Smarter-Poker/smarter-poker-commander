@@ -42,6 +42,7 @@ import {
   normalizeSeverity,
   sanitizeCoalitionSummary,
 } from '../../pages/api/responsible-gaming/coalition-alerts.js';
+import { CASHIER_WINDOWS } from './helpers/cashierSource.js';
 
 const ROOT = join(__dirname, '..', '..');
 const read = (relPath) => readFileSync(join(ROOT, relPath), 'utf8');
@@ -71,7 +72,7 @@ const WAVE_H_MODIFIED_UI_FILES = [
   'pages/commander/reports/staff-activity.js',
   'pages/commander/responsible-gaming.js',
   'pages/commander/displays/cashier-customer.js',
-  'pages/commander/cashier.js',
+  ...CASHIER_WINDOWS.page,
 ];
 
 const ALL_WAVE_H_FILES = [
@@ -512,7 +513,7 @@ describe('Wave H.6 — Cross-Device Cashier Customer Display Mirror', () => {
   });
 
   it('pages/commander/cashier.js broadcasts dual-layer snapshots over BroadcastChannel and Supabase Realtime with unmount cleanup', () => {
-    const src = read('pages/commander/cashier.js');
+    const src = read('src/components/commander/cashier/useCustomerDisplayMirror.js');
     expect(src).toContain("new BroadcastChannel('commander_cashier_customer_display')");
     expect(src).toContain('supabase.channel(`commander-cashier-mirror-${venueId}`)');
     expect(src).toContain("event: 'cashier_snapshot'");

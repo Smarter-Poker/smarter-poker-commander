@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { cancellableEntries, cancelRegistrationNotice } from '../../src/lib/commander/cancelRegistrationRules';
 import CashierCancelRegistrationModal from '../../src/components/commander/cashier/CashierCancelRegistrationModal';
+import { readCashierWindow } from './helpers/cashierSource.js';
 
 vi.mock('../../src/lib/commander/commanderFetch', () => ({ commanderFetch: vi.fn() }));
 vi.mock('../../src/lib/commander/useCommanderSync', () => ({ broadcastChange: vi.fn() }));
@@ -130,7 +131,7 @@ describe('rules', () => {
     expect(cancelRegistrationNotice(john, { refund: { refunded_amount: 50.5 }, promoted_alternate: { player_name: 'Al' } })).toBe('John Smith Cancelled. Return $50.50 To The Player. Al Moved Up From The Alternates');
   });
   it('the cashier page opens it and keeps keys and unprompted scans out while it is open', () => {
-    const src = readFileSync(join(__dirname, '../../pages/commander/cashier.js'), 'utf8');
+    const src = readCashierWindow('page');
     expect(src).toContain('cancelRegistration: () => openCancelRegistration(null)');
     expect(readFileSync(join(__dirname, '../../src/components/commander/cashier/CashierToolsPanel.jsx'), 'utf8')).toContain("label: 'Cancel A Registration', Icon: TicketX, onClick: on.cancelRegistration");
     expect(src.match(/showTournamentCashOut \|\| showCancelRegistration/g).length).toBeGreaterThanOrEqual(3);

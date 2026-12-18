@@ -10,6 +10,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { computeDrawerReconciliation } from '../../src/components/commander/cashier/cashierUtils';
 import { expectedDrawerCash, expectedDrawerCashFromSummary } from '../../src/lib/commander/expectedDrawerCash';
+import { CASHIER_WINDOWS, readCashierWindow } from './helpers/cashierSource.js';
 
 const root = resolve(__dirname, '../..');
 const read = (p) => readFileSync(resolve(root, p), 'utf8');
@@ -30,19 +31,19 @@ describe('16. one formula for the cash that should be in the drawer', () => {
     const summary = { opening_bank: 500, net_cash_flow: 100, expected_cash_drawer: 600 };
     const bar = computeDrawerReconciliation([], summary, 500);
     expect(bar.expectedCashDrawer).toBe(expectedDrawerCashFromSummary(summary));
-    const page = stripComments(read(PAGE));
+    const page = stripComments(readCashierWindow('page'));
     expect(page).toContain('expectedBank={expectedDrawerCashFromSummary(summary)}');
   });
 
   it('no cashier file adds the bank to the net flow by hand (a second formula)', () => {
-    const files = [PAGE, 'src/components/commander/cashier/cashierUtils.js', 'src/components/commander/cashier/CageReconciliationBar.jsx', 'src/components/commander/cashier/CageComplianceDrawer.jsx'];
+    const files = [...CASHIER_WINDOWS.page, ...CASHIER_WINDOWS.compliance, 'src/components/commander/cashier/cashierUtils.js', 'src/components/commander/cashier/CageReconciliationBar.jsx'];
     const handRolled = /opening_?[bB]ank[^;\n]{0,80}\+[^;\n]{0,80}(expected_cash_drawer|netCashFlow)|(expected_cash_drawer|netCashFlow)[^;\n]{0,80}\+[^;\n]{0,80}opening_?[bB]ank|bank \+ netCashFlow/;
     for (const file of files) {
       expect(handRolled.test(stripComments(read(file))), file).toBe(false);
     }
     // No cashier client treats expected_cash_drawer as the net flow again: it
     // includes the bank (one meaning across Commander since 2026-12-17).
-    for (const file of ['src/components/commander/cashier/cashierUtils.js', 'src/lib/commander/expectedDrawerCash.js', PAGE]) {
+    for (const file of ['src/components/commander/cashier/cashierUtils.js', 'src/lib/commander/expectedDrawerCash.js', ...CASHIER_WINDOWS.page]) {
       expect(stripComments(read(file)), file).not.toMatch(/netCashFlow:\s*summary\?\.expected_cash_drawer|s\?\.expected_cash_drawer !== undefined/);
     }
     // The detector itself catches the 2026-12-17 code.
@@ -53,7 +54,7 @@ describe('16. one formula for the cash that should be in the drawer', () => {
 
 describe('13. a fresh Add Time never shows the last sale\'s package', () => {
   it('every opening of Add Time clears the package, except the return from a player lookup', () => {
-    const lines = stripComments(read(PAGE)).split('\n');
+    const lines = stripComments(readCashierWindow('page')).split('\n');
     const opens = [];
     lines.forEach((line, i) => { if (line.includes('setShowAddTime(true)')) opens.push(i); });
     expect(opens.length).toBeGreaterThanOrEqual(3);
@@ -62,7 +63,7 @@ describe('13. a fresh Add Time never shows the last sale\'s package', () => {
     // package the cashier picked before looking the player up.
     expect(unreset.map((i) => lines[i].trim())).toEqual(["else if (target.surface === 'addtime') setShowAddTime(true);"]);
     // A finished sale clears it too.
-    expect(stripComments(read(PAGE))).toMatch(/setShowAddTime\(false\);\s*setSelectedTime\(null\);/);
+    expect(stripComments(readCashierWindow('page'))).toMatch(/setShowAddTime\(false\);\s*setSelectedTime\(null\);/);
   });
 });
 
@@ -80,7 +81,7 @@ describe('15. the Title 31 drawer does not refetch on every page render', () => 
 
 describe('17. hardware reads are routed with the current state, not the state when the reader was armed', () => {
   it('the NFC reader and the camera call the scan handler through its ref', () => {
-    const page = stripComments(read(PAGE));
+    const page = stripComments(readCashierWindow('page'));
     expect(page).toContain('handleScanResultRef.current = handleScanResult;');
     const nfc = page.slice(page.indexOf('m.toggleNfcTap('), page.indexOf('m.toggleNfcTap(') + 400);
     expect(nfc).toMatch(/handleScanResult: \(value\) => handleScanResultRef\.current\?\.\(value\)/);
@@ -94,7 +95,7 @@ describe('17. hardware reads are routed with the current state, not the state wh
 
 describe('12. Cash-Out keeps what was typed while a player is looked up', () => {
   it('finding a player does not unmount the cage operation dialog', () => {
-    const page = stripComments(read(PAGE));
+    const page = stripComments(readCashierWindow('page'));
     expect(page).toContain('onFindPlayer={() => openPlayerSearch(cageOpMode)}');
     const block = page.slice(page.indexOf('<CageOperationModal'), page.indexOf('<CageOperationModal') + 900);
     expect(block).not.toMatch(/onFindPlayer=\{\(\) => \{[^}]*setCageOpMode\(null\)/);
@@ -105,7 +106,7 @@ describe('12. Cash-Out keeps what was typed while a player is looked up', () => 
 
 describe('20. letter shortcuts never open a dialog beneath something already in front', () => {
   it('the shortcut handler stands down for the camera, a void, the drawers and any satin dialog', () => {
-    const page = stripComments(read(PAGE));
+    const page = stripComments(readCashierWindow('page'));
     const start = page.indexOf('const anyOpen =');
     const anyOpen = page.slice(start, page.indexOf(';', start));
     for (const surface of ['pinStep', 'showPlayerSearch', 'cageOpMode', 'showBuyIn', 'showAddTime', 'showMembership', 'seatOrTournMode',

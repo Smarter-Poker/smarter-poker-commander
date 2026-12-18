@@ -18,6 +18,7 @@ import { resolve } from 'node:path';
 import { createElement as h } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readCashierWindow } from './helpers/cashierSource.js';
 
 const fetchMock = vi.fn();
 vi.mock('../../src/lib/commander/commanderFetch', () => ({
@@ -249,7 +250,7 @@ describe('1. Title 31 in the dialog', () => {
   });
 
   it('source: the dialog no longer finds the player in the room list by name', () => {
-    const src = read('src/components/commander/cashier/CashierSeatAndTournamentModal.jsx');
+    const src = readCashierWindow('registration');
     expect(src).not.toContain("String(p.player_name || '').trim().toLowerCase() === normName");
     expect(src).not.toContain('apiData(json).players');
     // And it sends no name: the server reads it from the member record.
@@ -302,7 +303,7 @@ describe('2. Chip pre-order pickup', () => {
   it('source: the page asks by member_id, sends no name, and gates the name-only dispense', () => {
     // 2026-12-18: the banner moved out of the page into a lazy-loaded component
     // (first-load weight); the page renders it for the selected player.
-    const page = read('pages/commander/cashier.js');
+    const page = readCashierWindow('page');
     expect(page).toContain("import('../../src/components/commander/cashier/CashierPreorderPickupBanner')");
     expect(page).toContain('<CashierPreorderPickupBanner');
     expect(page).not.toMatch(/chip-preorder\?[^`'"]*player_name=/);
@@ -356,7 +357,7 @@ describe('3. Player History', () => {
   });
 
   it('source: a member is read by member_id and the name is not in that request', () => {
-    const src = read('pages/commander/cashier.js');
+    const src = readCashierWindow('page');
     // 2026-12-17 (identity gaps): the member read also opts in to same-name
     // rows, which the server finds from the member record. A waitlist-only
     // player has no member record and is still found by name.
@@ -391,7 +392,7 @@ describe('4. member_id on cashier writes', () => {
   it('source: no member id for a table operation, and the page forwards it on both writes', () => {
     const modal = read('src/components/commander/cashier/CageOperationModal.jsx');
     expect(modal).toContain('...(!cfg.isTableOp && realMemberId(selectedPlayer) ? { member_id: realMemberId(selectedPlayer) } : {}),');
-    const page = read('pages/commander/cashier.js');
+    const page = readCashierWindow('page');
     expect(page).toContain('...(realMemberId(selectedPlayer) ? { member_id: realMemberId(selectedPlayer) } : {}),');
     expect(page).toContain('...(payload.member_id ? { member_id: payload.member_id } : {}),');
   });
@@ -427,7 +428,7 @@ describe('5. Transaction Log paging', () => {
   });
 
   it('source: the first load is unchanged and the next page is asked for by offset', () => {
-    const page = read('pages/commander/cashier.js');
+    const page = readCashierWindow('page');
     expect(page).toContain('`/api/commander/cashier?venue_id=${venueId}&date=today&limit=200`');
     expect(page).toContain("venue_id: String(venueId), date: businessDate, limit: '200', offset: String(transactions.length),");
     expect(page).toContain('setTransactions(prev => mergeLedgerPages(prev, asArray(json?.data)));');
