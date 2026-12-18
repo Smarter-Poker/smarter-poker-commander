@@ -681,7 +681,7 @@ describe('4. Source Contracts — Zero Tiny Popups, Cross-Browser Camera QR & Ca
       expect(read(file), `${file} must listen for HARDWARE_SCAN_EVENT`).toContain('HARDWARE_SCAN_EVENT');
     }
     const cashier = read('pages/commander/cashier.js');
-    expect(cashier).toContain('Seat In Cash Game');
+    expect(read('src/components/commander/cashier/CashierToolsPanel.jsx')).toContain('Seat In Cash Game');
     expect(cashier).toContain('CashierSeatAndTournamentModal');
   });
 });
