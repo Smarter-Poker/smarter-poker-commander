@@ -551,3 +551,13 @@ mutation of the real source (13 mutations, all caught, all reverted).
 `2026-12-17-cashier-identity-gaps.md`,
 `2026-12-17-tournament-register-idempotency.md`,
 `tournament-list-default-window.md`, `tablet-hold-scope-teardown-race.md`.
+
+## Follow-up, 2026-12-18
+
+- The one-live-entry indexes are installed (owner approval); see
+  docs/changelog/2026-12-18-cash-rows-carry-member.md.
+- C2 is closed on the database side too: the four functions that write cash
+  rows inside the database now tag the member through one helper, guarded by
+  tests/unit/cashRowsCarryMember.law.test.js and two real-PostgreSQL proofs.
+- Marker credit limits stored under a typed name can only lower a cap (#745).
+
