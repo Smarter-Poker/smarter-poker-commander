@@ -15,6 +15,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { respondToHomeGamesDbError } from '../../../src/lib/home-games/homeGamesDbError';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -115,6 +116,7 @@ export default async function handler(req, res) {
     if (rsvpErr) {
       console.error('[home-games/approve-rsvp] RSVP lookup error:', rsvpErr.message || rsvpErr);
       timer.flush();
+      if (respondToHomeGamesDbError(res, rsvpErr)) return;
       return res.status(500).json({
         success: false,
         error: { code: 'DATABASE_ERROR', message: 'Failed To Load RSVP Record' },
@@ -138,6 +140,7 @@ export default async function handler(req, res) {
     if (gameErr) {
       console.error('[home-games/approve-rsvp] Game lookup error:', gameErr.message || gameErr);
       timer.flush();
+      if (respondToHomeGamesDbError(res, gameErr)) return;
       return res.status(500).json({
         success: false,
         error: { code: 'DATABASE_ERROR', message: 'Failed To Load Home Game' },
@@ -165,6 +168,7 @@ export default async function handler(req, res) {
       if (memErr) {
         console.error('[home-games/approve-rsvp] Membership check error:', memErr.message || memErr);
         timer.flush();
+        if (respondToHomeGamesDbError(res, memErr)) return;
         return res.status(500).json({
           success: false,
           error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Host Authorization' },
@@ -206,6 +210,7 @@ export default async function handler(req, res) {
       if (yesErr) {
         console.error('[home-games/approve-rsvp] Seat count error:', yesErr.message || yesErr);
         timer.flush();
+        if (respondToHomeGamesDbError(res, yesErr)) return;
         return res.status(500).json({
           success: false,
           error: { code: 'DATABASE_ERROR', message: 'Failed To Count Seats' },
@@ -237,6 +242,7 @@ export default async function handler(req, res) {
     if (updErr || !updatedRsvp) {
       console.error('[home-games/approve-rsvp] Update error:', updErr?.message || updErr);
       timer.flush();
+      if (respondToHomeGamesDbError(res, updErr)) return;
       return res.status(500).json({
         success: false,
         error: { code: 'DATABASE_ERROR', message: 'Failed To Update RSVP Status' },
@@ -273,6 +279,7 @@ export default async function handler(req, res) {
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[home-games/approve-rsvp] Error reporting failed:', _loggingErr?.message || _loggingErr); }
     timer.flush();
+    if (respondToHomeGamesDbError(res, err)) return;
     return res.status(500).json({
       success: false,
       error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' },

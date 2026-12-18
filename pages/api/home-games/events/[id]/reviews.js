@@ -8,6 +8,7 @@ import { guardUser } from '../../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
+import { respondToHomeGamesDbError } from '../../../../../src/lib/home-games/homeGamesDbError';
 
 let _supabase = null;
 function getSupabase() {
@@ -51,6 +52,7 @@ export default async function handler(req, res) {
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
+    if (respondToHomeGamesDbError(res, err)) return;
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
@@ -84,6 +86,7 @@ async function handleGet(req, res, eventId) {
     });
   } catch (error) {
     console.warn('Get reviews error:', error);
+    if (respondToHomeGamesDbError(res, error)) return;
     return res.status(500).json({
       success: false,
       error: { code: 'SERVER_ERROR', message: 'Failed To Fetch Reviews' }
@@ -128,6 +131,7 @@ async function handleCreate(req, res, eventId, _user) {
 
     if (existingErr) {
       console.error('[home-games/events/reviews] existing review check error:', existingErr.message || existingErr);
+      if (respondToHomeGamesDbError(res, existingErr)) return;
       return res.status(500).json({
         success: false,
         error: { code: 'SERVER_ERROR', message: 'Failed To Verify Existing Review' }
@@ -156,6 +160,7 @@ async function handleCreate(req, res, eventId, _user) {
 
     if (rsvpErr) {
       console.warn('Reviews: RSVP attendance check failed:', rsvpErr);
+      if (respondToHomeGamesDbError(res, rsvpErr)) return;
       return res.status(500).json({
         success: false,
         error: { code: 'SERVER_ERROR', message: 'Attendance Check Failed' }
@@ -196,6 +201,7 @@ async function handleCreate(req, res, eventId, _user) {
   } catch (error) {
       try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Create review error:', error);
+    if (respondToHomeGamesDbError(res, error)) return;
     return res.status(500).json({
       success: false,
       error: { code: 'SERVER_ERROR', message: 'Failed To Create Review' }

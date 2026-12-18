@@ -21,6 +21,7 @@ import {
 import { previewSeries } from '../../../src/lib/home-games/series';
 import { venueTimeZone } from '../../../src/lib/commander/businessDate';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { respondToHomeGamesDbError } from '../../../src/lib/home-games/homeGamesDbError';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -107,6 +108,7 @@ export default async function handler(req, res) {
       if (authCheck.error) {
         console.error('[home-games/recurring] Host auth lookup error:', authCheck.error.message || authCheck.error);
         timer.flush();
+        if (respondToHomeGamesDbError(res, authCheck.error)) return;
         return res.status(500).json({
           success: false,
           error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Group Host Access' },
@@ -138,6 +140,7 @@ export default async function handler(req, res) {
       if (gamesErr) {
         console.error('[home-games/recurring] Games list error:', gamesErr.message || gamesErr);
         timer.flush();
+        if (respondToHomeGamesDbError(res, gamesErr)) return;
         return res.status(500).json({
           success: false,
           error: { code: 'DATABASE_ERROR', message: 'Failed To Load Recurring Series Schedule' },
@@ -191,6 +194,7 @@ export default async function handler(req, res) {
       if (authCheck.error) {
         console.error('[home-games/recurring] Auth check error:', authCheck.error.message || authCheck.error);
         timer.flush();
+        if (respondToHomeGamesDbError(res, authCheck.error)) return;
         return res.status(500).json({
           success: false,
           error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Group Permissions' },
@@ -233,6 +237,7 @@ export default async function handler(req, res) {
       if (existErr) {
         console.error('[home-games/recurring] Existing date check error:', existErr.message || existErr);
         timer.flush();
+        if (respondToHomeGamesDbError(res, existErr)) return;
         return res.status(500).json({
           success: false,
           error: { code: 'DATABASE_ERROR', message: 'Failed To Check Existing Series Dates' },
@@ -279,6 +284,7 @@ export default async function handler(req, res) {
         if (insErr) {
           console.error('[home-games/recurring] Series insert error:', insErr.message || insErr);
           timer.flush();
+          if (respondToHomeGamesDbError(res, insErr)) return;
           return res.status(500).json({
             success: false,
             error: { code: 'DATABASE_ERROR', message: 'Failed To Schedule Recurring Series' },
@@ -322,6 +328,7 @@ export default async function handler(req, res) {
       if (gameErr) {
         console.error('[home-games/recurring] Game lookup error:', gameErr.message || gameErr);
         timer.flush();
+        if (respondToHomeGamesDbError(res, gameErr)) return;
         return res.status(500).json({
           success: false,
           error: { code: 'DATABASE_ERROR', message: 'Failed To Load Home Game' },
@@ -345,6 +352,7 @@ export default async function handler(req, res) {
       if (rsvpErr) {
         console.error('[home-games/recurring] RSVP lookup error:', rsvpErr.message || rsvpErr);
         timer.flush();
+        if (respondToHomeGamesDbError(res, rsvpErr)) return;
         return res.status(500).json({
           success: false,
           error: { code: 'DATABASE_ERROR', message: 'Failed To Load RSVP Record' },
@@ -366,6 +374,7 @@ export default async function handler(req, res) {
         if (authCheck.error) {
           console.error('[home-games/recurring] Host check error:', authCheck.error.message || authCheck.error);
           timer.flush();
+          if (respondToHomeGamesDbError(res, authCheck.error)) return;
           return res.status(500).json({
             success: false,
             error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Host Access' },
@@ -396,6 +405,7 @@ export default async function handler(req, res) {
       if (cancelErr) {
         console.error('[home-games/recurring] Cancel RSVP error:', cancelErr.message || cancelErr);
         timer.flush();
+        if (respondToHomeGamesDbError(res, cancelErr)) return;
         return res.status(500).json({
           success: false,
           error: { code: 'DATABASE_ERROR', message: 'Failed To Cancel RSVP' },
@@ -413,6 +423,7 @@ export default async function handler(req, res) {
       if (listErr) {
         console.error('[home-games/recurring] Waitlist lookup error:', listErr.message || listErr);
         timer.flush();
+        if (respondToHomeGamesDbError(res, listErr)) return;
         return res.status(500).json({
           success: false,
           error: { code: 'DATABASE_ERROR', message: 'Failed To Evaluate Game Waitlist' },
@@ -438,6 +449,7 @@ export default async function handler(req, res) {
         if (promoErr) {
           console.error('[home-games/recurring] Promote RSVP error:', promoErr.message || promoErr);
           timer.flush();
+          if (respondToHomeGamesDbError(res, promoErr)) return;
           return res.status(500).json({
             success: false,
             error: { code: 'DATABASE_ERROR', message: 'Failed To Promote Waitlisted Player' },
@@ -489,6 +501,7 @@ export default async function handler(req, res) {
       console.warn('[home-games/recurring] Error reporting failed:', _loggingErr?.message || _loggingErr);
     }
     timer.flush();
+    if (respondToHomeGamesDbError(res, err)) return;
     return res.status(500).json({
       success: false,
       error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' },

@@ -72,6 +72,7 @@ import {
   rsvpMembershipTransition,
 } from '../../../../src/lib/home-games/membershipBoundary';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { respondToHomeGamesDbError } from '../../../../src/lib/home-games/homeGamesDbError';
 
 let _supabase = null;
 function getSupabase() {
@@ -280,6 +281,7 @@ export default async function handler(req, res) {
         .delete()
         .eq('id', id);
       if (error) {
+        if (respondToHomeGamesDbError(res, error)) return;
         return res.status(500).json({ success: false, error: 'Internal Server Error' });
       }
       return res.json({ success: true });
@@ -301,6 +303,7 @@ export default async function handler(req, res) {
           .delete()
           .eq('id', id);
         if (error) {
+          if (respondToHomeGamesDbError(res, error)) return;
           return res.status(500).json({ success: false, error: 'Internal Server Error' });
         }
         return res.json({ success: true, data: { action, removed: true, rsvp_id: id } });
@@ -351,6 +354,7 @@ export default async function handler(req, res) {
         if (respondToMembershipRpcError(res, updErr)) return;
         try { reportApiError(updErr, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
         console.error('[rsvps/[id]] update failed:', updErr.message || updErr);
+        if (respondToHomeGamesDbError(res, respondToMembershipRpcError) || respondToHomeGamesDbError(res, updErr)) return;
         return res.status(500).json({ success: false, error: 'Database Error' });
       }
       if (!updated) {
@@ -394,6 +398,7 @@ export default async function handler(req, res) {
 
   } catch (err) {
     console.warn('[pages/api/commander/home-games/rsvps/[id].js]', err);
+    if (respondToHomeGamesDbError(res, err)) return;
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }

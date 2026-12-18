@@ -7,6 +7,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { respondToHomeGamesDbError } from '../../../src/lib/home-games/homeGamesDbError';
 
 let _supabase = null;
 function getSupabase() {
@@ -83,12 +84,14 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'Invalid Type. Use "Groups" Or "Players"' });
     } catch (error) {
       console.warn('Discovery error:', error);
+      if (respondToHomeGamesDbError(res, error)) return;
       return res.status(500).json({ error: 'Internal Server Error' });
     }
 
   } catch (err) {
       try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
+    if (respondToHomeGamesDbError(res, err)) return;
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }

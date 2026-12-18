@@ -12,6 +12,7 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { homeGameForViewer } from '../../../../src/lib/commander/homeGameLocation';
+import { respondToHomeGamesDbError } from '../../../../src/lib/home-games/homeGamesDbError';
 
 let _supabase = null;
 function getSupabase() {
@@ -59,6 +60,7 @@ export default async function handler(req, res) {
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
+    if (respondToHomeGamesDbError(res, err)) return;
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
@@ -106,6 +108,7 @@ async function getEvent(req, res, id) {
 
     if (membershipErr) {
       console.error('[home-games/events/[id]] membership check error:', membershipErr.message || membershipErr);
+      if (respondToHomeGamesDbError(res, membershipErr)) return;
       return res.status(500).json({ success: false, error: 'Failed To Verify Group Membership' });
     }
 
@@ -144,6 +147,7 @@ async function getEvent(req, res, id) {
     });
   } catch (error) {
     console.warn('Get event error:', error);
+    if (respondToHomeGamesDbError(res, error)) return;
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
@@ -172,6 +176,7 @@ async function updateEvent(req, res, id) {
 
     if (eventErr) {
       console.error('[home-games/events/[id]] event lookup error:', eventErr.message || eventErr);
+      if (respondToHomeGamesDbError(res, eventErr)) return;
       return res.status(500).json({ success: false, error: 'Failed To Load Event' });
     }
 
@@ -192,6 +197,7 @@ async function updateEvent(req, res, id) {
 
     if (membershipErr) {
       console.error('[home-games/events/[id]] membership check error:', membershipErr.message || membershipErr);
+      if (respondToHomeGamesDbError(res, membershipErr)) return;
       return res.status(500).json({ success: false, error: 'Failed To Verify Group Membership' });
     }
 
@@ -375,6 +381,7 @@ async function updateEvent(req, res, id) {
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.error('[home-games/events/[id]] Update event error:', error);
+    if (respondToHomeGamesDbError(res, error)) return;
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
@@ -403,6 +410,7 @@ async function cancelEvent(req, res, id) {
 
     if (eventErr) {
       console.error('[home-games/events/[id]] cancel event lookup error:', eventErr.message || eventErr);
+      if (respondToHomeGamesDbError(res, eventErr)) return;
       return res.status(500).json({ success: false, error: 'Failed To Load Event' });
     }
 
@@ -423,6 +431,7 @@ async function cancelEvent(req, res, id) {
 
     if (membershipErr) {
       console.error('[home-games/events/[id]] cancel membership check error:', membershipErr.message || membershipErr);
+      if (respondToHomeGamesDbError(res, membershipErr)) return;
       return res.status(500).json({ success: false, error: 'Failed To Verify Group Membership' });
     }
 
@@ -443,6 +452,7 @@ async function cancelEvent(req, res, id) {
   } catch (error) {
       try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Cancel event error:', error);
+    if (respondToHomeGamesDbError(res, error)) return;
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }

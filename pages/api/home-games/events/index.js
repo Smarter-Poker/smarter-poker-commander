@@ -13,6 +13,7 @@ import { addDaysToKey, businessDateKey, venueTimeZone } from '../../../../src/li
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { homeGameForViewer } from '../../../../src/lib/commander/homeGameLocation';
+import { respondToHomeGamesDbError } from '../../../../src/lib/home-games/homeGamesDbError';
 
 let _supabase = null;
 function getSupabase() {
@@ -50,6 +51,7 @@ export default async function handler(req, res) {
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
+    if (respondToHomeGamesDbError(res, err)) return;
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
@@ -84,6 +86,7 @@ async function listEvents(req, res) {
 
     if (membershipsErr) {
       console.error('[home-games/events] memberships lookup error:', membershipsErr.message || membershipsErr);
+      if (respondToHomeGamesDbError(res, membershipsErr)) return;
       return res.status(500).json({ error: 'Failed To Load Group Memberships' });
     }
 
@@ -150,6 +153,7 @@ async function listEvents(req, res) {
     return res.status(200).json({ events });
   } catch (error) {
     console.warn('List events error:', error);
+    if (respondToHomeGamesDbError(res, error)) return;
     return res.status(500).json({ error: 'Internal Server Error' });
   }
 }
@@ -217,6 +221,7 @@ async function createEvent(req, res) {
 
     if (membershipErr) {
       console.error('[home-games/events] host membership check error:', membershipErr.message || membershipErr);
+      if (respondToHomeGamesDbError(res, membershipErr)) return;
       return res.status(500).json({ error: 'Failed To Verify Group Membership' });
     }
 
@@ -297,6 +302,7 @@ async function createEvent(req, res) {
   } catch (error) {
       try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Create event error:', error);
+    if (respondToHomeGamesDbError(res, error)) return;
     return res.status(500).json({ error: 'Internal Server Error' });
   }
 }
