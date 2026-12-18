@@ -29,6 +29,7 @@ import {
   setCardCr80PhotoPref,
   resolvePrintableCardPhotoUrl,
 } from './cashierUtils';
+import { useDialogFocus } from '../shared/Satin';
 
 function splitClubLines(venueName) {
   const words = String(venueName || 'Club Commander').trim().split(/\s+/).filter(Boolean);
@@ -46,6 +47,8 @@ export default function PrintMemberCardModal({
   onClose,
   onNotify,
 }) {
+  // The page owns Escape: it closes the windows in order.
+  const sheetRef = useDialogFocus({ disableEscape: true });
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [searchError, setSearchError] = useState(false);
@@ -421,7 +424,7 @@ export default function PrintMemberCardModal({
 
   return (
     <div className="fixed inset-0 bg-black/90 z-50 flex flex-col" onClick={onClose}>
-      <div className="bg-[#0A1829] w-full h-full overflow-y-auto p-5" onClick={e => e.stopPropagation()}>
+      <div ref={sheetRef} role="dialog" aria-modal="true" aria-label="Reprint Or Print Member Card" tabIndex={-1} className="bg-[#0A1829] w-full h-full overflow-y-auto p-5" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-lg font-bold text-[#F2F7FF] flex items-center gap-2">
             <Printer className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" /> Reprint / Print Member Card

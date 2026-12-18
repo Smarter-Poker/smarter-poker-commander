@@ -32,6 +32,7 @@ import {
 import { playScanTone, recordScanTelemetry } from '../../../lib/commander/scanFeedback';
 
 import { buildFillReceiptConfig, DUAL_SIGNOFF_THRESHOLD } from './chipFillReceipt';
+import { useDialogFocus } from '../shared/Satin';
 
 const TICKET_TYPES = [
   { key: 'table_fill', label: 'Table Fill', Icon: Layers },
@@ -87,6 +88,7 @@ export default function ChipFillRunnerDrawer({
   onClose,
   onNotify,
 }) {
+  const sheetRef = useDialogFocus({ onDismiss: onClose });
   const { clubName, logoUrl } = useClubBranding();
   const [tickets, setTickets] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -393,6 +395,7 @@ export default function ChipFillRunnerDrawer({
       aria-label="Chip Fills And Runner Dispatch"
     >
       <div
+        ref={sheetRef} tabIndex={-1}
         className="w-full max-w-xl h-full bg-[#040D18] border-l border-[#445E77] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >

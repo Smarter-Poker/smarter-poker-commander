@@ -40,6 +40,8 @@ import CobaltCashierActions, { CashierMoreTools } from '../../src/components/com
 import cashierStyles from '../../src/components/commander/cashier/CobaltCashier.module.css';
 import { resolveCashierVenueMode } from '../../src/lib/commander/cashierVenueMode';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
+import { createPinBurst } from '../../src/lib/commander/pinBurst';
+import { ATTEMPT_RECORDED_TEXT, ATTEMPT_UNKNOWN_TEXT, createMoneyAttempts } from '../../src/lib/commander/moneyAttempt';
 import { extractErrorMessage as apiMessage, apiData, asArray, asObject, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
 import { IDLE_LOOKUP, canOpenFlow, dismissCashierMessage, expireCashierMessages, flowSurface, nextCashierMessageExpiry, normalizeScanMode, parseCashierDeepLink, pushCashierMessage, settleLookup, startLookup, unpromptedScanFlow, withoutClubOnlyTarget, mergeLedgerPages, realMemberId } from '../../src/lib/commander/cashierFlow';
 
@@ -1246,19 +1248,23 @@ export default function Cashier() {
     setPinVerifying(false);
   };
 
+  const pinBurstRef = useRef(null);
+  if (!pinBurstRef.current) pinBurstRef.current = createPinBurst();
   useEffect(() => {
     if (!pinStep) return undefined;
     const onPinKeyDown = (e) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || isHardwareWedgeBurstActive()) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (pinVerifying) return;
-      if (/^[0-9]$/.test(e.key)) {
+      const next = pinBurstRef.current.read(String(e.key || ''), pinDigitsRef.current, isHardwareWedgeBurstActive());
+      if (next !== null) {
         e.preventDefault();
-        if (pinDigitsRef.current.length < 4) {
-          const next = pinDigitsRef.current + e.key;
+        if (next !== pinDigitsRef.current) {
           pinDigitsRef.current = next;
           setPinDigits(next);
           setPinError('');
         }
+      } else if (/^[0-9]$/.test(e.key)) {
+        e.preventDefault();
       } else if (e.key === 'Backspace') {
         e.preventDefault();
         const next = pinDigitsRef.current.slice(0, -1);
@@ -1320,6 +1326,10 @@ export default function Cashier() {
     }
   };
 
+  // A press whose answer was lost keeps its key, so pressing again never records it twice.
+  const moneyAttemptsRef = useRef(null);
+  if (!moneyAttemptsRef.current) moneyAttemptsRef.current = createMoneyAttempts(() => `cashier_${generateCashierUuid()}`);
+
   // Buy-In Receipt (C-P0-2: safe error extraction & readJson)
   const doBuyIn = async (staff) => {
     if (actionLoading) return;
@@ -1329,6 +1339,7 @@ export default function Cashier() {
       return;
     }
     setActionLoading(true);
+    let recorded = false;
     try {
       const playerName = selectedPlayer?.player_name || 'Walk-Up';
       const { resilientWrite } = await loadResilientWrite();
@@ -1336,7 +1347,10 @@ export default function Cashier() {
         '/api/commander/cashier',
         {
           method: 'POST',
-          headers: buildStaffOverrideHeaders(staff),
+          headers: {
+            ...buildStaffOverrideHeaders(staff),
+            'X-Idempotency-Key': moneyAttemptsRef.current.key(['buy_in', venueId, realMemberId(selectedPlayer), playerName, amt, payMethod]),
+          },
           body: {
             venue_id: venueId,
             player_name: playerName,
@@ -1354,6 +1368,8 @@ export default function Cashier() {
           label: `Buy-In ${formatCurrency(amt)} (${playerName})`,
         }
       );
+      // A queued buy-in travels with its key: it is settled here.
+      const buyInKnown = moneyAttemptsRef.current.settle(wr.status, wr.queuedOffline || (wr.ok && wr.data?.success));
       if (wr.queuedOffline) {
         setShowBuyIn(false);
         setMessage({ type: 'warning', text: `Offline - Buy-In (${formatCurrency(amt)}, ${playerName}) Queued For Auto-Sync` });
@@ -1362,10 +1378,11 @@ export default function Cashier() {
       const res = wr.res;
       const json = wr.data;
       if (wr.ok && json?.success) {
+        recorded = true;
         const saved = apiData(json);
-        const { autoPrintThermalReceipt, signCashierReceiptUrl } = await loadCashierUtils();
-        setMessage({ type: 'success', text: `Buy-In Recorded, ${formatCurrency(amt)}, ${playerName}` });
+        setMessage({ type: 'success', text: json.replayed ? `Buy-In Was Already Recorded Once, ${formatCurrency(amt)}, ${playerName}` : `Buy-In Recorded, ${formatCurrency(amt)}, ${playerName}` });
         setShowBuyIn(false);
+        const { autoPrintThermalReceipt, signCashierReceiptUrl } = await loadCashierUtils();
         const printed = await autoPrintThermalReceipt({
           ...saved,
           type: 'buy_in',
@@ -1391,11 +1408,11 @@ export default function Cashier() {
         fetchData();
         broadcastChange('members');
       } else {
-        setMessage({ type: 'error', text: extractErrorMessage(json, 'Transaction Failed') });
+        setMessage({ type: 'error', text: buyInKnown ? extractErrorMessage(json, 'Transaction Failed') : ATTEMPT_UNKNOWN_TEXT });
       }
     } catch (err) {
       console.warn('Buy-in error:', err);
-      setMessage({ type: 'error', text: 'Buy-In Failed, Please Try Again' });
+      setMessage(recorded ? { type: 'warning', text: ATTEMPT_RECORDED_TEXT } : { type: 'error', text: ATTEMPT_UNKNOWN_TEXT });
     } finally {
       setActionLoading(false);
     }
@@ -1410,12 +1427,17 @@ export default function Cashier() {
       return;
     }
     setActionLoading(true);
+    let recorded = false;
     try {
-      const { createIdempotencyKey } = await loadResilientWrite();
       const res = await commanderFetch('/api/commander/cashier', {
         method: 'POST',
-        // One key per submitted operation: a retry of this request is one row.
-        headers: { ...buildStaffOverrideHeaders(staff), 'X-Idempotency-Key': createIdempotencyKey('cashier_cage') },
+        // One key per operation until its outcome is known: a retry is one row.
+        headers: {
+          ...buildStaffOverrideHeaders(staff),
+          'X-Idempotency-Key': moneyAttemptsRef.current.key([
+            payload.type, venueId, payload.member_id || null, payload.player_name, payload.table_number || null, amt, payload.payment_method || 'cash',
+          ]),
+        },
         body: JSON.stringify({
           venue_id: venueId,
           player_name: payload.player_name,
@@ -1430,12 +1452,14 @@ export default function Cashier() {
         }),
       });
       const json = await readJson(res);
+      const outcomeKnown = moneyAttemptsRef.current.settle(res.status, res.ok && json?.success);
       if (res.ok && json?.success) {
+        recorded = true;
         const saved = apiData(json);
+        setCageOpMode(null);
         const { getTxDisplayMeta, autoPrintThermalReceipt, signCashierReceiptUrl } = await loadCashierUtils();
         const meta = getTxDisplayMeta({ type: payload.type });
-        setMessage({ type: 'success', text: `${meta.label} Recorded, ${formatCurrency(amt)}, ${payload.player_name}` });
-        setCageOpMode(null);
+        setMessage({ type: 'success', text: `${meta.label} ${json.replayed ? 'Was Already Recorded Once' : 'Recorded'}, ${formatCurrency(amt)}, ${payload.player_name}` });
         const printed = await autoPrintThermalReceipt({
           ...saved,
           type: payload.type,
@@ -1457,11 +1481,11 @@ export default function Cashier() {
         fetchData();
         broadcastChange('members');
       } else {
-        setMessage({ type: 'error', text: extractErrorMessage(json, 'Cage Operation Failed') });
+        setMessage({ type: 'error', text: outcomeKnown ? extractErrorMessage(json, 'Cage Operation Failed') : ATTEMPT_UNKNOWN_TEXT });
       }
     } catch (err) {
       console.warn('Cage operation error:', err);
-      setMessage({ type: 'error', text: 'Cage Operation Failed, Please Try Again' });
+      setMessage(recorded ? { type: 'warning', text: ATTEMPT_RECORDED_TEXT } : { type: 'error', text: ATTEMPT_UNKNOWN_TEXT });
     } finally {
       setActionLoading(false);
     }

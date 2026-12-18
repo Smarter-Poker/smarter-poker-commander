@@ -22,6 +22,7 @@ import { playScanTone, recordScanTelemetry } from '../../../lib/commander/scanFe
 import { MANAGER_ROLES, hasRole } from '../../../lib/commander/roleGuard';
 import { STAFF_PIN_ENTRY_MAX } from '../../../lib/commander/staffPinRules';
 import { UNCONFIRMED_SAME_NAME, boxForMember, cageMemberId, isNameOnlyRecord } from './cageMemberIdentity';
+import { useDialogFocus } from '../shared/Satin';
 
 export const CHIP_DENOMINATIONS = [
   { key: 'chip_1', value: 1, label: '$1 Chip' },
@@ -153,6 +154,7 @@ export default function CageComplianceDrawer({
   onClose,
   onTitle31Summary,
 }) {
+  const sheetRef = useDialogFocus({ disableEscape: true });
   const [activeTab, setActiveTab] = useState(initialTab);
   const [notice, setNotice] = useState(null);
 
@@ -731,6 +733,7 @@ export default function CageComplianceDrawer({
       onClick={onClose}
     >
       <div
+        ref={sheetRef} tabIndex={-1}
         className="w-full max-w-2xl h-full bg-[#040D18] border-l border-[#445E77] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >

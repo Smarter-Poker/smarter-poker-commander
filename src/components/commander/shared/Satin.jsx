@@ -118,6 +118,83 @@ function getFocusables(root) {
 }
 
 /**
+ * The keyboard behavior of every modal window, for SatinDialog and for a
+ * window that draws its own layer. Attach the returned ref to the sheet.
+ * Without it focus stays on the page behind: Tab walks hidden keys and Enter
+ * presses the tile under the window (Cashier Buy-In, 2026-12-18).
+ */
+export function useDialogFocus({ open = true, onDismiss, disableEscape = false, pauseFocusTrap = false, focusSheet = false } = {}) {
+  const sheetRef = useRef(null);
+  const metaRef = useRef({ wasOpen: false, prev: null, onDismiss, disableEscape, pauseFocusTrap });
+  metaRef.current.onDismiss = onDismiss;
+  metaRef.current.disableEscape = disableEscape;
+  metaRef.current.pauseFocusTrap = pauseFocusTrap;
+
+  if (open && !metaRef.current.wasOpen) {
+    const active = typeof document !== 'undefined' ? document.activeElement : null;
+    metaRef.current.prev = typeof active?.focus === 'function' ? active : null;
+  }
+
+  useEffect(() => {
+    const meta = metaRef.current;
+    if (!open) {
+      meta.wasOpen = false;
+      meta.prev = null;
+      return undefined;
+    }
+
+    meta.wasOpen = true;
+    const sheet = sheetRef.current;
+    const trigger = meta.prev;
+    dialogStack.push(sheetRef);
+
+    if (sheet && !sheet.contains(document.activeElement)) {
+      // focusSheet: a keypad, where a stray Enter must not press the first key.
+      focusEl((!focusSheet && getFocusables(sheet)[0]) || sheet);
+    }
+
+    const onKeyDown = (e) => {
+      if (dialogStack[dialogStack.length - 1] !== sheetRef) return;
+      if (e.key === 'Escape') {
+        if (!meta.disableEscape && !e.defaultPrevented && meta.onDismiss) {
+          e.preventDefault();
+          e.stopPropagation();
+          meta.onDismiss();
+        }
+        return;
+      }
+      const cur = e.key === 'Tab' && sheetRef.current;
+      // A sheet parked under `hidden` (the camera is open) must not hold the keyboard.
+      if (!cur || meta.pauseFocusTrap || cur.closest('[hidden]')) return;
+      const list = getFocusables(cur);
+      const active = document.activeElement;
+      const outside = !cur.contains(active);
+      if (!list.length) {
+        e.preventDefault();
+        focusEl(cur);
+      } else if (e.shiftKey ? (active === list[0] || active === cur || outside) : (active === list[list.length - 1] || outside)) {
+        e.preventDefault();
+        focusEl(e.shiftKey ? list[list.length - 1] : list[0]);
+      }
+    };
+
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      const i = dialogStack.lastIndexOf(sheetRef);
+      if (i >= 0) dialogStack.splice(i, 1);
+      meta.wasOpen = false;
+      const top = dialogStack[dialogStack.length - 1];
+      if (trigger && document.contains(trigger) && !trigger.hasAttribute('disabled') && !sheet?.contains(trigger) && (!top || top.current?.contains(trigger))) {
+        focusEl(trigger);
+      }
+    };
+  }, [open]);
+
+  return sheetRef;
+}
+
+/**
  * A modal popup: scrim plus a satin sheet. `id` is the popup's registry id
  * (src/components/commander/shared/staffRouteRegistry.js SATIN_DIALOG_IDS);
  * the law test fails on an id that is not registered. Clicking the scrim
@@ -144,71 +221,7 @@ export function SatinDialog({
   scrimRef,
   children,
 }) {
-  const sheetRef = useRef(null);
-  const metaRef = useRef({ wasOpen: false, prev: null, onDismiss, disableEscape, pauseFocusTrap });
-  metaRef.current.onDismiss = onDismiss;
-  metaRef.current.disableEscape = disableEscape;
-  metaRef.current.pauseFocusTrap = pauseFocusTrap;
-
-  if (open && !metaRef.current.wasOpen) {
-    const active = typeof document !== 'undefined' ? document.activeElement : null;
-    metaRef.current.prev = typeof active?.focus === 'function' ? active : null;
-  }
-
-  useEffect(() => {
-    const meta = metaRef.current;
-    if (!open) {
-      meta.wasOpen = false;
-      meta.prev = null;
-      return undefined;
-    }
-
-    meta.wasOpen = true;
-    const sheet = sheetRef.current;
-    const trigger = meta.prev;
-    dialogStack.push(sheetRef);
-
-    if (sheet && !sheet.contains(document.activeElement)) {
-      focusEl(getFocusables(sheet)[0] || sheet);
-    }
-
-    const onKeyDown = (e) => {
-      if (dialogStack[dialogStack.length - 1] !== sheetRef) return;
-      if (e.key === 'Escape') {
-        if (!meta.disableEscape && !e.defaultPrevented && meta.onDismiss) {
-          e.preventDefault();
-          e.stopPropagation();
-          meta.onDismiss();
-        }
-        return;
-      }
-      if (meta.pauseFocusTrap) return;
-      const cur = e.key === 'Tab' && sheetRef.current;
-      if (!cur) return;
-      const list = getFocusables(cur);
-      const active = document.activeElement;
-      const outside = !cur.contains(active);
-      if (!list.length) {
-        e.preventDefault();
-        focusEl(cur);
-      } else if (e.shiftKey ? (active === list[0] || active === cur || outside) : (active === list[list.length - 1] || outside)) {
-        e.preventDefault();
-        focusEl(e.shiftKey ? list[list.length - 1] : list[0]);
-      }
-    };
-
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('keydown', onKeyDown);
-      const i = dialogStack.lastIndexOf(sheetRef);
-      if (i >= 0) dialogStack.splice(i, 1);
-      meta.wasOpen = false;
-      const top = dialogStack[dialogStack.length - 1];
-      if (trigger && document.contains(trigger) && !trigger.hasAttribute('disabled') && !sheet?.contains(trigger) && (!top || top.current?.contains(trigger))) {
-        focusEl(trigger);
-      }
-    };
-  }, [open]);
+  const sheetRef = useDialogFocus({ open, onDismiss, disableEscape, pauseFocusTrap });
 
   if (!open) return null;
   // The sheet, not the scrim, is the dialog: assistive technology reads the

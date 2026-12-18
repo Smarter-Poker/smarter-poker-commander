@@ -18085,5 +18085,10 @@
   "{{1}} Was Already Cancelled": "{{1}} Ya Estaba Cancelado",
   "{{1}} Cancelled. Return {{2}} To The Player{{3}}": "{{1}} Cancelado. Devuelve {{2}} Al Jugador{{3}}",
   "{{1}} Cancelled. The Buy-In Was Not Refunded{{2}}": "{{1}} Cancelado. La Entrada No Se Reembolsó{{2}}",
-  "{{1}} Cancelled. No Buy-In Was On Record{{2}}": "{{1}} Cancelado. No Había Ninguna Entrada Registrada{{2}}"
+  "{{1}} Cancelled. No Buy-In Was On Record{{2}}": "{{1}} Cancelado. No Había Ninguna Entrada Registrada{{2}}",
+  "Reprint Or Print Member Card": "Reimprimir O Imprimir Tarjeta De Miembro",
+  "Buy-In Was Already Recorded Once, {{1}}, {{2}}": "La Entrada Ya Estaba Registrada Una Vez, {{1}}, {{2}}",
+  "Was Already Recorded Once": "Ya Estaba Registrado Una Vez",
+  "No Answer From The Server. Confirm The Same Entry Again To Finish It. It Will Not Be Recorded Twice": "El Servidor No Respondió. Confirma La Misma Operación De Nuevo Para Terminarla. No Se Registrará Dos Veces",
+  "The Transaction Is Recorded. Check The Transaction Log And Print Station Before Reprinting": "La Transacción Está Registrada. Revisa El Registro De Transacciones Y La Estación De Impresión Antes De Reimprimir"
 }
