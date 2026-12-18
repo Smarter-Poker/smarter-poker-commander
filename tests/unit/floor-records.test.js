@@ -153,7 +153,7 @@ describe('buildCloseoutChecklist', () => {
     const c = buildCloseoutChecklist(base, now);
     expect(c.clear).toBe(true);
     expect(c.blocking_count).toBe(0);
-    expect(c.items.map((i) => i.key)).toEqual(['open_tables', 'timed_sessions', 'waitlist', 'floor_calls', 'held_seats', 'must_move', 'tablets_online']);
+    expect(c.items.map((i) => i.key)).toEqual(['open_tables', 'timed_sessions', 'cashier_drawers', 'waitlist', 'floor_calls', 'held_seats', 'must_move', 'tablets_online']);
     expect(c.items.every((i) => !i.open)).toBe(true);
   });
   it('only the items the close refuses block; every open item links to its fix', () => {

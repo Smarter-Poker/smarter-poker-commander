@@ -131,7 +131,8 @@ describe('rules', () => {
   });
   it('the cashier page opens it and keeps keys and unprompted scans out while it is open', () => {
     const src = readFileSync(join(__dirname, '../../pages/commander/cashier.js'), 'utf8');
-    expect(src).toMatch(/label: 'Cancel A Registration'/);
+    expect(src).toContain('cancelRegistration: () => openCancelRegistration(null)');
+    expect(readFileSync(join(__dirname, '../../src/components/commander/cashier/CashierToolsPanel.jsx'), 'utf8')).toContain("label: 'Cancel A Registration', Icon: TicketX, onClick: on.cancelRegistration");
     expect(src.match(/showTournamentCashOut \|\| showCancelRegistration/g).length).toBeGreaterThanOrEqual(3);
   });
 });

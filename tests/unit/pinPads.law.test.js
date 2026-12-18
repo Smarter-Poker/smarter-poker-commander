@@ -3,8 +3,8 @@
  *
  * Five pads returned early from their keydown listener while a "hardware burst"
  * was active, so a PIN typed at number-pad speed lost digits 2 to 4. A listener
- * that reads digits goes through usePinPadKeys, or through createPinBurst (the
- * Cashier), and never returns on isHardwareWedgeBurstActive().
+ * that reads digits goes through usePinPadKeys and never returns on
+ * isHardwareWedgeBurstActive().
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -49,11 +49,11 @@ describe('PIN pads', () => {
       return /keydown|onKeyDown/.test(src) && /\bpin/i.test(src) && READS_DIGITS.test(src)
         && /\.key\s*>=\s*['"]0['"]|(?:\/\^\\d\$\/|\/\^\[0-9\]\$\/)\.test\((?:e|event)\.key\)/.test(src);
     });
-    expect(own).toEqual(['pages/commander/cashier.js']);
-    expect(read('pages/commander/cashier.js')).toContain('createPinBurst(');
+    expect(own).toEqual([]);
   });
 
   it.each([
+    ['pages/commander/cashier.js', 'src/components/commander/cashier/CashierSecondaryModals.jsx'],
     ['src/components/commander/shared/StaffPinModal.jsx', 'src/components/commander/shared/StaffPinModal.jsx'],
     ['pages/commander/close-day.js', 'src/components/commander/close-day/CloseDayStep3BlindCount.jsx'],
     ['pages/commander/shift-handoff.js', 'pages/commander/shift-handoff.js'],

@@ -6,7 +6,7 @@ export function roundMoney(value) {
   return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
-function classifyCashTxType(tx) {
+export function classifyCashTxType(tx) {
   if (!tx) return 'buy_in';
   if (tx.type === 'chip_fill' || tx.type === 'table_credit') return tx.type;
   const notes = String(tx.notes || '');

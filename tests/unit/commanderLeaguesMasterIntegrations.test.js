@@ -904,7 +904,7 @@ describe('7. Live TD League Context Strip, Clock Extras & Device Surface Wiring'
     expect(readRepoFile('pages/commander/reports/revenue.js')).toContain('RestrictedLeagueEscrowCard');
     expect(readRepoFile('pages/commander/reports/daily-summary.js')).toContain('RestrictedLeagueEscrowCard');
     expect(readRepoFile('pages/commander/exports.js')).toContain('League Season &amp; Escrow Audit Package');
-    expect(readRepoFile('pages/commander/cashier.js')).toContain('CageLeagueEscrowPanel');
+    expect(readRepoFile('src/components/commander/cashier/CashierToolsPanel.jsx')).toContain('CageLeagueEscrowPanel');
     expect(readRepoFile('pages/commander/displays/index.js')).toContain('League Standings TV');
     expect(readRepoFile('pages/commander/displays/leaderboard.js')).toContain('pinnedLeagueId');
     expect(readRepoFile('pages/commander/displays/league-embed.js')).toContain('Points Available Tonight');

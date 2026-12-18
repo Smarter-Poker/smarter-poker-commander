@@ -6,6 +6,7 @@ import { buildCageZReport, openingBankForDay, readCageTransactions, readSnapshot
  * PATCH /api/commander/shift-handoff - Acknowledge handoff (with optional 4-digit PIN counter-signature; 409 on duplicate)
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
+import { readDrawers } from '../../src/lib/commander/cashierDrawersRead';
 import { guardStaff, verifyPin } from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { openPinGate, sendPinRefusal } from '../../src/lib/commander/pinGuessBudget';
@@ -310,7 +311,7 @@ async function fetchLiveFloorSnapshot(supabase, venueId, { timeZone, rolloverHou
   const todayKey = businessDateKey(new Date(), timeZone, rolloverHour);
   const range = businessDayRange(todayKey, timeZone, rolloverHour);
 
-  const [tables, waitlistRes, incidents, games, activePromos, floorCalls, cashRows, members, settings] = await Promise.all([
+  const [tables, waitlistRes, incidents, games, activePromos, floorCalls, cashRows, members, settings, drawers] = await Promise.all([
     readSnapshotRows(() => supabase.from('commander_tables').select('id, table_number, table_name, status, game_type, stakes, max_seats').eq('venue_id', venueId).eq('status', 'in_use')),
     supabase.from('commander_waitlist').select('id', { count: 'exact', head: true }).eq('venue_id', venueId).in('status', ['waiting', 'called']),
     readSnapshotRows(() => supabase.from('commander_incidents').select('id, incident_type, severity, description, created_at').eq('venue_id', venueId).eq('incident_status', 'open').order('created_at', { ascending: false })),
@@ -320,6 +321,7 @@ async function fetchLiveFloorSnapshot(supabase, venueId, { timeZone, rolloverHou
     readCageTransactions(supabase, venueId, range),
     readSnapshotRows(() => supabase.from('commander_members').select('id, time_balance_minutes').eq('venue_id', venueId).gt('time_balance_minutes', 0)),
     supabase.from('commander_venue_settings').select('*').eq('venue_id', venueId).maybeSingle(),
+    readDrawers(supabase, venueId, todayKey),
   ]);
 
   if (settings.error) throw settings.error;
@@ -331,6 +333,14 @@ async function fetchLiveFloorSnapshot(supabase, venueId, { timeZone, rolloverHou
     opening_bank_recorded: bank !== null,
     outstanding_card_minutes: members.reduce((sum, member) => sum + Number(member.time_balance_minutes), 0),
     business_date: todayKey,
+    // Whose cash it is (2026-12-18): the incoming shift sees each cashier's drawer.
+    drawers: drawers.map((d) => ({
+      staff_name: d.staff_name, status: d.status, opening_cash: Number(d.opening_cash),
+      // An open drawer's expected cash is not said: its count is still to come, blind.
+      expected_cash: d.status === 'closed' ? Number(d.expected_cash) : null,
+      counted_cash: d.status === 'closed' ? Number(d.counted_cash) : null,
+      variance: d.status === 'closed' ? Number(d.variance) : null,
+    })),
   };
 
   const totalPlayers = games.reduce((sum, g) => sum + (g.current_players || 0), 0);

@@ -34,7 +34,7 @@ describe('readRoomBlockers', () => {
       commander_waitlist: [{ id: 1, status: 'seated' }, { id: 2, status: 'removed' }],
     }), 7);
     expect(out.clear).toBe(true);
-    expect(out.counts).toEqual({ open_tables: 0, active_sessions: 0, waitlist: 0 });
+    expect(out.counts).toEqual({ open_tables: 0, active_sessions: 0, waitlist: 0, open_drawers: 0 });
   });
 
   it('counts open and reserved tables, live sessions and waiting or called names', async () => {
@@ -46,15 +46,16 @@ describe('readRoomBlockers', () => {
       ],
       commander_table_sessions: [{ id: 1, status: 'active' }, { id: 2, status: 'paused' }, { id: 3, status: 'meal_break' }],
       commander_waitlist: [{ id: 1, status: 'waiting' }, { id: 2, status: 'called' }],
+      commander_cashier_drawers: [{ id: 1, status: 'open' }, { id: 2, status: 'counting' }, { id: 3, status: 'closed' }],
     }), 7);
     expect(out.clear).toBe(false);
-    expect(out.counts).toEqual({ open_tables: 2, active_sessions: 3, waitlist: 2 });
+    expect(out.counts).toEqual({ open_tables: 2, active_sessions: 3, waitlist: 2, open_drawers: 2 });
     expect(describeRoomBlockers(out.counts)).toBe(
-      'Room Is Not Clear: 2 Open Table(s), 3 Active Session(s), 2 Waitlist Entry(s). Return To The Checklist And Clear The Room First.',
+      'Room Is Not Clear: 2 Open Table(s), 3 Active Session(s), 2 Waitlist Entry(s), 2 Cashier Drawer(s) Not Closed. Return To The Checklist And Clear The Room First.',
     );
   });
 
-  it.each(['commander_tables', 'commander_table_sessions', 'commander_waitlist'])(
+  it.each(['commander_tables', 'commander_table_sessions', 'commander_waitlist', 'commander_cashier_drawers'])(
     'returns an error, never a clear room, when %s cannot be read', async (table) => {
       const out = await readRoomBlockers(fakeSupabase({}, table), 7);
       expect(out.error).toBeTruthy();

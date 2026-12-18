@@ -37,7 +37,7 @@ import {
 
 const { guardStaff, guardCageSecondFactor } = commanderAuth;
 
-async function resolveVerifiedActor(req, terminalStaff) {
+export async function resolveVerifiedActor(req, terminalStaff) {
   const rawOverride = req.headers?.['x-staff-override'] || req.body?.override_staff_session;
   if (!rawOverride) {
     return { staff: terminalStaff, overrideUsed: false };
@@ -294,6 +294,21 @@ async function handleGet(req, res, staff) {
     }
 
     if (denyCrossVenue(res, staff, { venue_id }, 'Cashier Ledger')) return;
+
+    // "Was it recorded?" (2026-12-18). A press whose answer was lost is asked
+    // about by its own one-use key, so the cage gets a yes or a no.
+    if (req.query?.attempt_key !== undefined) {
+      const attemptKey = readCashierIdempotencyKey({ body: { idempotency_key: req.query.attempt_key } });
+      if (!attemptKey) return res.status(400).json({ success: false, error: 'Invalid Attempt Key' });
+      const { data: row, error: attemptErr } = await getSupabase()
+        .from('commander_cash_transactions')
+        .select('id, type, amount, created_at, voided_at')
+        .eq('venue_id', venue_id)
+        .eq('idempotency_key', storedCashierIdempotencyKey(venue_id, attemptKey))
+        .maybeSingle();
+      if (attemptErr) throw attemptErr;
+      return res.status(200).json({ success: true, data: { recorded: Boolean(row), transaction: row || null } });
+    }
 
     const limit = Math.min(Math.max(parseInt(rawLimit, 10) || 100, 1), 500);
 

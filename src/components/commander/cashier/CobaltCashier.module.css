@@ -58,6 +58,17 @@
 .playerName { margin: 0; font-size: 17px; font-weight: 700; overflow-wrap: anywhere; }
 .playerDetails { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 15px; margin-top: 5px; font-size: 12px; color: var(--sd-silver, #bdd0e2); }
 .playerActions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.playerEntries { display: grid; gap: 8px; width: 100%; margin: 12px 0 0; padding: 12px 0 0; border-top: 1px solid var(--sd-hairline, #2a4560); list-style: none; font-size: 13px; }
+.playerEntries[role="alert"] { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.playerEntries li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.playerEntries li > svg { flex-shrink: 0; }
+.playerEntries li > span { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+.unconfirmed { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-bottom: 14px; padding: 14px 16px; }
+.unconfirmed > svg { flex-shrink: 0; }
+.unconfirmedText { display: grid; gap: 2px; flex: 1 1 240px; min-width: 0; font-size: 13px; }
+.unconfirmedActions { display: flex; flex-wrap: wrap; gap: 8px; }
+.toolGroup { display: grid; gap: 8px; }
+.toolGroup h3 { margin: 0; font-size: 13px; font-weight: 700; color: var(--sd-silver, #bdd0e2); }
 .playerEmpty { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; color: var(--sd-silver, #bdd0e2); font-size: 13px; }
 .drawer { margin-top: 18px; }
 .moreTools { margin-top: 18px; overflow: hidden; }
