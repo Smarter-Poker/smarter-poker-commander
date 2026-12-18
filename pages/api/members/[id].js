@@ -20,6 +20,7 @@ import {
   mayCaptureMemberIdDocuments,
   MEMBER_ID_DOCUMENT_FIELDS,
 } from '../../../src/lib/commander/memberPrivacy';
+import { withIdExpired, venueTodayKey } from '../../../src/lib/commander/memberIdExpiry';
 import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
 import { formatHoursMinutes } from '../../../src/lib/commander/cardTimeSlip';
 import { readMemberPlayRewards } from '../../../src/lib/commander/sisterClubs';
@@ -300,7 +301,9 @@ async function handleGet(req, res, id, staff) {
     }
   }
 
-  const safeMember = memberRowFor(staff, member);
+  // id_expired by the venue's calendar day (memberIdExpiry.js): the member
+  // page and the cashier both read it instead of the device's own date.
+  const safeMember = withIdExpired(memberRowFor(staff, member), await venueTodayKey(getSupabase(), member.venue_id));
   const effectivePhotoUrl = resolveEffectiveMemberPhoto(linked_profile?.avatar_url, safeMember?.photo_url);
   const managerThresholdMinutes = await lookupManualTimeThresholdMinutes(member.venue_id);
 
@@ -783,7 +786,7 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
       );
       if (!profRes.error) adjustedLinkedProfile = profRes.profile;
     }
-    const safeAdjusted = memberRowFor(terminalStaff, adjustedMember);
+    const safeAdjusted = withIdExpired(memberRowFor(terminalStaff, adjustedMember), await venueTodayKey(getSupabase(), existingMember.venue_id));
     const adjustedPhotoUrl = resolveEffectiveMemberPhoto(adjustedLinkedProfile?.avatar_url, safeAdjusted?.photo_url);
     return res.status(200).json({
       success: true,
@@ -855,7 +858,7 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
     if (!profRes.error) linked_profile = profRes.profile;
   }
 
-  const safeUpdated = memberRowFor(terminalStaff, member);
+  const safeUpdated = withIdExpired(memberRowFor(terminalStaff, member), await venueTodayKey(getSupabase(), existingMember.venue_id));
   const effectivePhotoUrl = resolveEffectiveMemberPhoto(linked_profile?.avatar_url, safeUpdated?.photo_url);
 
   return res.status(200).json({

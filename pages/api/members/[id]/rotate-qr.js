@@ -18,6 +18,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { hasRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { memberRowFor } from '../../../../src/lib/commander/memberPrivacy';
+import { withIdExpired, venueTodayKey } from '../../../../src/lib/commander/memberIdExpiry';
 import {
   normalizeHubAvatarUrl,
   resolveEffectiveMemberPhoto,
@@ -272,7 +273,7 @@ export default async function handler(req, res) {
     }
     const effectivePhotoUrl = resolveEffectiveMemberPhoto(linkedAvatarUrl, updated.photo_url || updated.avatar_url || null);
     const safeUpdated = {
-      ...memberRowFor(terminalStaff, updated),
+      ...withIdExpired(memberRowFor(terminalStaff, updated), await venueTodayKey(supabase, existing.venue_id)),
       effective_photo_url: effectivePhotoUrl,
     };
 

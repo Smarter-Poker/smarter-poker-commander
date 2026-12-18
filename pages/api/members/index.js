@@ -18,6 +18,7 @@ import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZ
 import { denyUnlessRole, CASHIER_VIEW_ROLES, ID_DOCUMENT_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { memberRowFor, maySeeMemberIdDocuments } from '../../../src/lib/commander/memberPrivacy';
+import { withIdExpired, venueTodayKey } from '../../../src/lib/commander/memberIdExpiry';
 import {
   normalizeIdSecurityConfig,
   computeAgeYears,
@@ -354,11 +355,12 @@ async function handleList(req, res, staff) {
   // date_of_birth, id_number, id_type, id_state, id_expiry and address go to
   // the desk roles only (memberPrivacy.js, 2026-12-10); MemberDetailPanel
   // leaves a field it was not sent out of its save, so nothing is wiped.
+  const listTodayKey = await venueTodayKey(getSupabase(), venue_id);
   return res.status(200).json({
     success: true,
     data: {
       members: (members || []).map((m) => {
-        const clean = memberRowFor(staff, m);
+        const clean = withIdExpired(memberRowFor(staff, m), listTodayKey);
         const liveAvatar = m.user_id ? avatarByUserId.get(String(m.user_id)) || null : null;
         return {
           ...clean,

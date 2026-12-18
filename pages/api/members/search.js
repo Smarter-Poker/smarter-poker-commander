@@ -11,6 +11,7 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { memberSearchRowFor } from '../../../src/lib/commander/memberPrivacy';
+import { withIdExpired, venueTodayKey } from '../../../src/lib/commander/memberIdExpiry';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import {
@@ -120,6 +121,9 @@ const MEMBER_SEARCH_SELECT = [
   'member_number',
   'qr_code',
   'notes',
+  // The cashier warns on an expired ID (id_expired, memberIdExpiry.js);
+  // memberSearchRowFor still strips both for roles below the desk.
+  'id_expiry',
 ].join(', ');
 
 export default async function handler(req, res) {
@@ -206,7 +210,7 @@ export default async function handler(req, res) {
         exclusion_expires_at: ex?.expires_at || null,
         exclusion_reason: ex?.reason || null,
       });
-      return res.status(200).json({ success: true, data: [safeRow] });
+      return res.status(200).json({ success: true, data: [withIdExpired(safeRow, await venueTodayKey(getSupabase(), venueFilter))] });
     }
 
     const results = [];
@@ -284,6 +288,7 @@ export default async function handler(req, res) {
             time_balance_minutes: memberRec?.time_balance_minutes || 0,
             member_number: memberRec?.member_number || null,
             qr_code: memberRec?.qr_code || null,
+            ...(memberRec ? { id_expiry: memberRec.id_expiry ?? null } : {}),
             _is_staff: true,
             _staff_role: s.role,
             _staff_id: s.id,
@@ -502,7 +507,8 @@ export default async function handler(req, res) {
       };
     });
 
-    return res.status(200).json({ success: true, data: enriched.map((row) => memberSearchRowFor(staff, row)) });
+    const searchTodayKey = await venueTodayKey(getSupabase(), venueFilter);
+    return res.status(200).json({ success: true, data: enriched.map((row) => withIdExpired(memberSearchRowFor(staff, row), searchTodayKey)) });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);

@@ -48,6 +48,10 @@ import '../../src/lib/commander/registerQrFallback';
 import useDebounce from '../../src/hooks/useDebounce';
 import Pagination from '../../src/components/commander/shared/Pagination';
 const MemberDetailPanel = dynamic(() => import('../../src/components/commander/members/MemberDetailPanel'), { ssr: false });
+// Managers only, loaded when opened: the duplicate scan reads the whole roster.
+const DuplicateMembersPanel = dynamic(() => import('../../src/components/commander/members/DuplicateMembersPanel'), { ssr: false });
+import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
+import { replaceLostMemberCard } from '../../src/lib/commander/memberLostCard';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
@@ -210,6 +214,9 @@ export default function MembersPage() {
   const [showFilters, setShowFilters] = useState(false);
 
   const [showTools, setShowTools] = useState(false);
+  const [showDuplicates, setShowDuplicates] = useState(false);
+  const { requestConfirm, ConfirmDialog } = useConfirmAction();
+  const replacingCardRef = useRef(false);
   const [showPrefillQrModal, setShowPrefillQrModal] = useState(false);
   const [copiedPrefillUrl, setCopiedPrefillUrl] = useState(false);
   const [hardwareStatus, setHardwareStatus] = useState(() => (
@@ -1272,6 +1279,35 @@ export default function MembersPage() {
     broadcastChange('members');
   }, [fetchMembers]);
 
+  // Lost / Stolen Card from the Member Detail panel (vendor MemberDetailPanel
+  // shows the key only when this handler is passed). Reissuing revokes the
+  // old QR at once, so it is confirmed first and never retried on its own.
+  const handleReplaceLostCard = useCallback(async (m) => {
+    if (!m?.id || replacingCardRef.current) return;
+    const name = `${m.first_name || ''} ${m.last_name || ''}`.trim() || 'This Member';
+    const confirmed = await requestConfirm({
+      title: 'Replace Lost Or Stolen Card?',
+      message: `Issue A New Card For ${name}? The Old Card Stops Working Immediately And Any Scan Of It Shows A Revoked Alert.`,
+      confirmLabel: 'Revoke And Issue New Card',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
+    replacingCardRef.current = true;
+    try {
+      const result = await replaceLostMemberCard(commanderFetch, m.id);
+      if (!result.ok) {
+        setToast({ type: 'error', text: result.error });
+        return;
+      }
+      const updated = { ...m, ...(result.member || {}), qr_code: result.member?.qr_code || result.newQr || m.qr_code };
+      setSelectedMember((prev) => (prev && prev.id === updated.id ? { ...prev, ...updated } : prev));
+      handleMemberSynced(updated);
+      setToast({ type: 'success', text: `Old Card Revoked. New Card Issued (${result.newQr}). Print The New Card.` });
+    } finally {
+      replacingCardRef.current = false;
+    }
+  }, [requestConfirm, handleMemberSynced]);
+
   const handleMemberCreated = (newMember) => {
     if (!newMember?.id) return;
     handleMemberSynced(newMember);
@@ -1720,6 +1756,18 @@ export default function MembersPage() {
                       {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Export CSV
                     </SatinButton>
                   )}
+                  {canManageMembers && (
+                    <SatinButton
+                      variant="secondary"
+                      pressed={showDuplicates}
+                      data-testid="members-duplicates-btn"
+                      aria-controls="members-duplicates"
+                      onClick={() => setShowDuplicates((v) => !v)}
+                      className="gap-1.5 px-3 py-2 text-sm font-medium"
+                    >
+                      <Users className="w-4 h-4" /> Duplicate Members
+                    </SatinButton>
+                  )}
                   {canManageMembers && rewardsProgram && (
                     <SatinButton
                       variant="secondary"
@@ -1801,6 +1849,11 @@ export default function MembersPage() {
 
             {/* Directory search and filters */}
             <div className="max-w-6xl mx-auto px-4 py-4 space-y-3">
+              {canManageMembers && showDuplicates && venueId && (
+                <div id="members-duplicates">
+                  <DuplicateMembersPanel venueId={venueId} />
+                </div>
+              )}
               {/* Unified Desk Hardware Ready Status Bar */}
               <div
                 data-testid="desk-hardware-ready-bar"
@@ -2525,6 +2578,7 @@ export default function MembersPage() {
             cardTheme={cardPrintPrefs.theme}
             onClose={closeMemberDetail}
             onUpdate={handleMemberUpdated}
+            onReplaceLostCard={canCreateMember ? handleReplaceLostCard : undefined}
             onPrintCard={async (m, opts) => {
               try {
                 const prefs = getMemberCardPrintPrefs();
@@ -2586,6 +2640,8 @@ export default function MembersPage() {
             onReleaseFaceReader={handleReleaseFaceReader}
           />
         )}
+
+        <ConfirmDialog />
 
         {/* Toast */}
         {toast && (
