@@ -1187,6 +1187,24 @@ async function actArchive(req, res, league, staff) {
 /** Season dues at the cage: a ledger row, a receipt reference and a paid badge. */
 const DUES_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor', 'cashier', 'td'];
 
+/**
+ * The cage ledger's [MEMBER:<id>] tag for the dues row (2026-12-18), decided by
+ * the database's one rule, commander_member_cash_tag: this venue's member when
+ * the player names one, else the single member of this venue on the player's
+ * account, else nothing. A walk-up known only by name has no member to tag and
+ * makes no call. An error stops the collection before any money is recorded.
+ */
+async function duesMemberTag(sb, venueId, p) {
+  if (!p.member_id && !p.player_id) return '';
+  const { data, error } = await sb.rpc('commander_member_cash_tag', {
+    p_venue_id: venueId,
+    p_member_id: p.member_id || null,
+    p_player_id: p.player_id || null,
+  });
+  if (error) throw error;
+  return typeof data === 'string' && /^\[MEMBER:[0-9a-f-]{36}\]$/i.test(data) ? data : '';
+}
+
 /** One player's dues at the cage. Returns { ok, receipt } or { ok: false, status, code, message }. */
 async function collectDuesFor(league, staff, body) {
   const p = playerFromBody(body);
@@ -1200,6 +1218,7 @@ async function collectDuesFor(league, staff, body) {
   if (mErr) throw mErr;
   if (mem?.dues_paid) return { ok: false, status: 409, code: 'DUES_PAID', message: 'Dues Are Already Paid For This Player' };
   const venueId = leagueHomeVenue(league, staff);
+  const memberTag = await duesMemberTag(sb, venueId, p);
   const { data: tx, error: txErr } = await sb.from('commander_cash_transactions').insert({
     venue_id: venueId,
     player_name: p.player_name || 'League Member',
@@ -1207,7 +1226,7 @@ async function collectDuesFor(league, staff, body) {
     amount,
     payment_method: method,
     processed_by: staffUuid(staff),
-    notes: `League dues: ${league.name}${league.season ? ` (${league.season})` : ''}`.slice(0, 500),
+    notes: `${memberTag ? `${memberTag} ` : ''}League dues: ${league.name}${league.season ? ` (${league.season})` : ''}`.slice(0, 500),
     idempotency_key: `league-dues:${league.id}:${p.player_key}`.slice(0, 200),
   }).select('id, created_at').maybeSingle();
   let cageTx = tx;
