@@ -724,7 +724,7 @@ describe('pages/commander/cashier.js P0 & P1 structural invariants', () => {
     expect(src).toMatch(/<LoadError\b[^>]*onRetry=\{fetchData\}/);
     const pinBlock = src.slice(src.indexOf('const verifyPinAndExecute ='), src.indexOf('const executeAction ='));
     expect(pinBlock.indexOf('readJson(pinRes)')).toBeLessThan(pinBlock.indexOf('!pinRes.ok'));
-    expect(src).toMatch(/useCommanderSync\(\s*venueId,\s*\(\)\s*=>/);
+    expect(src).toMatch(/useCommanderSync\(\s*(?:practiceOn\(\) \? null : )?venueId,\s*\(\)\s*=>/);
     expect(src).toMatch(/entities:\s*\[[^\]]*'settings'/);
     expect(src).toContain('const tiers = pricedMembershipTiers(plans);');
     expect(read('src/components/commander/cashier/cashierUtils.js')).toMatch(/const availablePlans = membershipPlans\.filter\([\s\S]*?return availablePlans\s*\.sort\(/);

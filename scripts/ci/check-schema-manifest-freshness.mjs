@@ -74,9 +74,18 @@ export function checkFreshness({ manifest, liveSchemaTs = null, migrationsDir = 
   }
 
   if (migrationsDir && existsSync(migrationsDir)) {
+    // A function the server role may not call. Listed as an RPC it fails the
+    // production build (check-production-rpcs.mjs), after the merge (2026-12-18).
+    const locked = new Map();
     for (const file of readdirSync(migrationsDir).sort()) {
       if (!file.endsWith('.sql')) continue;
       const sql = readFileSync(join(migrationsDir, file), 'utf8').replace(/--[^\n]*/g, '');
+      for (const m of sql.matchAll(/\b(REVOKE\s+ALL|GRANT\s+EXECUTE)\s+ON\s+FUNCTION\s+([^;]+?)\s+(?:FROM|TO)\s+([^;]+);/gi)) {
+        if (!/\bservice_role\b/i.test(m[3])) continue;
+        for (const fn of m[2].matchAll(/(?:public\.)?"?([a-z_][a-z0-9_]*)"?\s*\(/gi)) {
+          if (/^GRANT/i.test(m[1])) locked.delete(fn[1]); else locked.set(fn[1], file);
+        }
+      }
       const dropRe = /ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:public\.)?"?([a-zA-Z0-9_]+)"?\s+DROP\s+COLUMN\s+(?:IF\s+EXISTS\s+)?"?([a-zA-Z0-9_]+)"?/gi;
       for (const m of sql.matchAll(dropRe)) {
         const tbl = m[1].toLowerCase();
@@ -85,6 +94,9 @@ export function checkFreshness({ manifest, liveSchemaTs = null, migrationsDir = 
           issues.push(`STALE MANIFEST: ${file} dropped ${tbl}.${col} but it still appears in commander-schema-manifest.json`);
         }
       }
+    }
+    for (const [fn, file] of locked) {
+      if (manifest.rpcs?.[fn]) issues.push(`NOT CALLABLE: ${file} keeps ${fn} from service_role, so it cannot be listed as an RPC`);
     }
   }
 

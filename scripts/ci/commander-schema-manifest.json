@@ -4426,13 +4426,7 @@
         "p_tournament_id"
       ],
       "sourceMigration": "20261218160712_commander_seeding_adopts_live_entry.sql"
-    },
-    "commander_open_drawer_of": {
-      "params": [
-        "p_venue",
-        "p_staff"
-      ]
     }
   },
-  "rpcCount": 146
+  "rpcCount": 145
 }
