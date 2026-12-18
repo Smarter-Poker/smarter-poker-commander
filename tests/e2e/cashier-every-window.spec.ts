@@ -431,3 +431,44 @@ test('a cashier opens a drawer, drops cash and closes it on a blind count, and a
   await fits('closed', 390);
   expect(new URL(page.url()).pathname).toBe('/commander/cashier');
 });
+
+test('a refund whose code cannot be downloaded sends nothing, says so, and works on the next press', async ({ page, context, baseURL }) => {
+  test.setTimeout(240_000);
+  await open(page, context, baseURL);
+  const SALE = 'e1000000-0000-4000-8000-000000000001';
+  const sale = { id: SALE, venue_id: VENUE_ID, type: 'buy_in', amount: 100, payment_method: 'cash', player_name: 'Alex Rivera', created_at: new Date().toISOString(), voided_at: null };
+  const writes: string[] = [];
+  await context.route((url) => /\/api\/(commander\/)?cashier$/.test(url.pathname), (route) => {
+    const method = route.request().method();
+    if (method === 'GET') return route.fulfill({ json: { success: true, data: [sale], total_count: 1, summary: {}, business_date: '2026-12-18' } });
+    writes.push(method);
+    return route.fulfill({ json: { success: true, data: { ...sale, voided_at: new Date().toISOString(), void_transaction_id: 'v1' } } });
+  });
+  // The file is found by a sentence only it holds, so a renamed chunk is still blocked.
+  let blocked = 0; let offline = true;
+  await context.route('**/_next/static/chunks/**', async (route) => {
+    if (!offline) return route.fallback();
+    const response = await route.fetch();
+    if (!(await response.text()).includes('The Original Receipt Has No Member ID')) return route.fulfill({ response });
+    blocked += 1;
+    return route.abort('connectionreset');
+  });
+  await load(page);
+  await page.getByRole('button', { name: 'Transaction Log', exact: true }).click();
+  const refund = async () => {
+    await page.getByRole('button', { name: /^(Void|Refund)$/i }).first().click();
+    const reason = page.getByRole('dialog', { name: 'Reason For Void Or Refund' });
+    await reason.getByLabel('Reason', { exact: true }).fill('Wrong Player');
+    await reason.getByRole('button', { name: 'Continue' }).click();
+    await typePin(page);
+  };
+  await refund();
+  await expect(page.getByText('Transaction Failed, Please Try Again')).toBeVisible();
+  expect(blocked).toBeGreaterThan(0);
+  expect(writes).toEqual([]);
+  offline = false;
+  await refund();
+  await page.getByRole('button', { name: /^Confirm (Void|Refund)$/ }).click();
+  await expect.poll(() => writes[0]).toBe('PATCH');
+  expect(new URL(page.url()).pathname).toBe('/commander/cashier');
+});
