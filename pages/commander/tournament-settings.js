@@ -1987,14 +1987,14 @@ export default function TournamentSettingsPage() {
                             <SatinButton variant="secondary"
                                 onClick={() => setLaunchTemplate(null)}
                                 disabled={creating}
-                                className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-sm font-semibold"
+                                className="flex-1 px-2 py-2.5 rounded-lg text-[#BDD0E2] text-sm font-semibold"
                             >
                                 Cancel
                             </SatinButton>
                             <SatinButton variant="primary"
                                 onClick={confirmLaunchTournament}
                                 disabled={creating || pendingCount}
-                                className="flex-1 py-2.5 rounded-lg text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+                                className="flex-1 px-2 py-2.5 rounded-lg text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
                             >
                                 {creating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
                                 {creating ? 'Saving…' : createdEvent ? 'Retry Screen Assignment' : review ? 'Schedule Tournament' : 'Review Tournament'}
@@ -2216,14 +2216,14 @@ export default function TournamentSettingsPage() {
                             <SatinButton variant="secondary"
                                 onClick={() => setEditorOpen(false)}
                                 disabled={savingTemplate}
-                                className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-sm font-semibold"
+                                className="flex-1 px-2 py-2.5 rounded-lg text-[#BDD0E2] text-sm font-semibold"
                             >
                                 Cancel
                             </SatinButton>
                             <SatinButton variant="primary"
                                 onClick={handleSaveTemplate}
                                 disabled={savingTemplate || pendingCount}
-                                className="flex-1 py-2.5 rounded-lg text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+                                className="flex-1 px-2 py-2.5 rounded-lg text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
                             >
                                 {savingTemplate ? <Loader2 className="w-4 h-4 animate-spin" /> : <Bookmark className="w-4 h-4" />}
                                 {savingTemplate ? 'Saving...' : editingTemplateId ? 'Update Template' : 'Save Venue Template'}
