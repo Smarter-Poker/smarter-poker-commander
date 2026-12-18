@@ -1,4 +1,10 @@
 {
+  "Cashier Failures": "Fallas De Caja",
+  "No Cashier Request Was Turned Away In The Last {{1}} Hours": "Ninguna Solicitud De Caja Fue Rechazada En Las Últimas {{1}} Horas",
+  "Cashier Failures Could Not Be Read. Refresh To Try Again": "No Se Pudieron Leer Las Fallas De Caja. Actualiza Para Intentarlo De Nuevo",
+  "Card Lookup": "Búsqueda De Tarjeta",
+  "Void Or Refund": "Anulación O Reembolso",
+  "Rebuy Or Add-On": "Recompra O Add-On",
   "TV Floor Map": "Mapa De Televisores",
   "TV Locations By Table": "Ubicación De Televisores Por Mesa",
   "Choose The Nearest Table In Screen Options. Numbers Beside Each Table Match The TVs Below": "Elige La Mesa Más Cercana En Opciones De Pantalla. Los Números De Cada Mesa Corresponden A Los Televisores De Abajo",

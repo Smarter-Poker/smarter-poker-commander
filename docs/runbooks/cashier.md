@@ -92,7 +92,12 @@ Reading the answer: `steps[]` has `name`, `ok`, `ms`, `detail`, `code`.
 
 The probe sandbox must be its own venue: the floor sandbox probe refuses any
 venue with money or tournaments in it. A venue with real history cannot be
-turned into a sandbox (database trigger), so create the cashier sandbox fresh.
+turned into a sandbox (database trigger), so create the cashier sandbox fresh
+with `scripts/sandbox/provision-cashier-sandbox.sql`, which prints the four env
+values.
+
+Between probe runs, System Info, Venue Scanner & Station Health, Cashier
+Failures lists every cage request the server turned away, by code.
 
 ## 3. The nightly cage reconciliation
 
