@@ -7,7 +7,7 @@ import { SatinButton, SatinPanel } from '../shared/Satin';
 import dlg from './CashierDialogs.module.css';
 import { cashTxPaymentMethodLabel } from '../../../lib/commander/paymentMethods';
 import { getTxDisplayMeta, resolveTxType, formatCurrency, displayTxNotes } from './cashierUtils';
-import { splitHistoryByMatch } from '../../../lib/commander/cashierFlow';
+import { splitHistoryByMatch } from '../../../lib/commander/cashierDialogRules';
 
 export default function PlayerHistoryModal({
   player,

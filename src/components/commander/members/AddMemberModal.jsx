@@ -2801,9 +2801,9 @@ export default function AddMemberModal({
                       size="sm"
                       data-testid="handoff-waitlist-button"
                       onClick={() => {
+                        // The desk loads the member (name and phone) by id; no name in the address.
                         const memberId = encodeURIComponent(enrollmentComplete.member.id);
-                        const fullName = encodeURIComponent(`${enrollmentComplete.member.first_name || ''} ${enrollmentComplete.member.last_name || ''}`.trim());
-                        handleHandoffNavigation(`/commander/waitlist/desk?addMember=${memberId}&name=${fullName}`);
+                        handleHandoffNavigation(`/commander/waitlist/desk?addMember=${memberId}`);
                       }}
                       className="min-h-[44px] justify-center text-xs"
                     >

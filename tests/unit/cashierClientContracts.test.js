@@ -40,11 +40,8 @@ import CashierSeatAndTournamentModal from '../../src/components/commander/cashie
 import PlayerHistoryModal from '../../src/components/commander/cashier/PlayerHistoryModal';
 import CageOperationModal from '../../src/components/commander/cashier/CageOperationModal';
 import { CashierTransactionLogPanel } from '../../src/components/commander/cashier/CashierSecondaryModals';
-import {
-  matchChipPreorder, mergeLedgerPages, realMemberId, registrationRefusal,
-  splitHistoryByMatch, splitTournamentsByStaleness, title31ForMember,
-  title31NeedsAlert, playerEntryIdBatches,
-} from '../../src/lib/commander/cashierFlow';
+import { matchChipPreorder, mergeLedgerPages, realMemberId } from '../../src/lib/commander/cashierFlow';
+import { registrationRefusal, splitHistoryByMatch, splitTournamentsByStaleness, title31ForMember, title31NeedsAlert, playerEntryIdBatches } from '../../src/lib/commander/cashierDialogRules';
 
 const read = (file) => readFileSync(resolve(process.cwd(), file), 'utf8');
 const json = (body, status = 200) => ({

@@ -15,7 +15,7 @@ import useDebounce from '../../../hooks/useDebounce';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getStaffData } from '../../../lib/commander/clientAuth';
 import { hasRole, PRINT_QUEUE_ROLES, MANAGER_ROLES } from '../../../lib/commander/roleGuard';
-import { apiData, apiError, asArray, readJson } from '../../../lib/commander/apiShape';
+import { apiData, apiError, apiFailed, asArray, readJson } from '../../../lib/commander/apiShape';
 import { qrImageUrl } from '../../../lib/commander/qrSymbol';
 import { resolveEffectiveCardTheme, hydrateMemberCardPrefsFromSettings } from '../../../lib/commander/memberCardPrint';
 import { invalidateMemberScanCache } from '../../../lib/commander/scanCache';
@@ -48,6 +48,8 @@ export default function PrintMemberCardModal({
 }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
+  const [searchError, setSearchError] = useState(false);
+  const [searchAttempt, setSearchAttempt] = useState(0);
   const [searchLoading, setSearchLoading] = useState(false);
   const [selectedMember, setSelectedMember] = useState(initialPlayer);
   const [hydrating, setHydrating] = useState(false);
@@ -209,6 +211,7 @@ export default function PrintMemberCardModal({
     if (!venueId) return;
     if (debouncedQuery.trim().length < 2) {
       setSearchResults([]);
+      setSearchError(false);
       return;
     }
     let cancelled = false;
@@ -220,15 +223,23 @@ export default function PrintMemberCardModal({
           {}
         );
         const json = await readJson(res);
-        if (!cancelled) setSearchResults(asArray(json?.data));
+        if (cancelled) return;
+        // A refused or failed search is an error with a retry, never "No Players Found".
+        if (apiFailed(res, json)) {
+          setSearchResults([]);
+          setSearchError(true);
+          return;
+        }
+        setSearchResults(asArray(json?.data));
+        setSearchError(false);
       } catch {
-        if (!cancelled) setSearchResults([]);
+        if (!cancelled) { setSearchResults([]); setSearchError(true); }
       } finally {
         if (!cancelled) setSearchLoading(false);
       }
     })();
     return () => { cancelled = true; };
-  }, [debouncedQuery, venueId]);
+  }, [debouncedQuery, venueId, searchAttempt]);
 
   const qrPayload = getMemberCardQrPayload(selectedMember);
   const resolvedPreviewTheme = useMemo(
@@ -588,7 +599,20 @@ export default function PrintMemberCardModal({
               </div>
             )}
 
-            {searchQuery.length >= 2 && searchResults.length === 0 && !searchLoading && (
+            {searchError && searchQuery.length >= 2 && !searchLoading && (
+              <div role="alert" data-testid="print-card-search-error" className="text-center py-6">
+                <p className="text-sm font-semibold text-[#EF4444] mb-3">Could Not Search Players</p>
+                <button
+                  type="button"
+                  onClick={() => setSearchAttempt((n) => n + 1)}
+                  className="min-h-[44px] px-4 rounded-lg bg-[#0C55C0] text-white text-xs font-bold"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+
+            {!searchError && searchQuery.length >= 2 && searchResults.length === 0 && !searchLoading && (
               <div className="text-center py-6">
                 <p className="text-sm text-[#BDD0E2]">No Players Found For &quot;{searchQuery}&quot;</p>
               </div>

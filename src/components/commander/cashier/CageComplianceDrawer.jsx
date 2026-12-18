@@ -21,6 +21,7 @@ import { HARDWARE_SCAN_EVENT, isMemberCardScan, isStaffBadgeScan } from '../../.
 import { playScanTone, recordScanTelemetry } from '../../../lib/commander/scanFeedback';
 import { MANAGER_ROLES, hasRole } from '../../../lib/commander/roleGuard';
 import { STAFF_PIN_ENTRY_MAX } from '../../../lib/commander/staffPinRules';
+import { UNCONFIRMED_SAME_NAME, boxForMember, cageMemberId, isNameOnlyRecord } from './cageMemberIdentity';
 
 export const CHIP_DENOMINATIONS = [
   { key: 'chip_1', value: 1, label: '$1 Chip' },
@@ -190,6 +191,8 @@ export default function CageComplianceDrawer({
   const [depositAmount, setDepositAmount] = useState('');
   const [depositNote, setDepositNote] = useState('');
   const [withdrawTargetId, setWithdrawTargetId] = useState(null);
+  // The one name-only box whose holder the cashier has confirmed in person.
+  const [identityConfirmedBoxId, setIdentityConfirmedBoxId] = useState(null);
   const [withdrawAmount, setWithdrawAmount] = useState('');
   const [withdrawNote, setWithdrawNote] = useState('');
   const [confirmCloseBoxId, setConfirmCloseBoxId] = useState(null);
@@ -502,21 +505,21 @@ export default function CageComplianceDrawer({
           playScanTone('success');
           setVaultPlayerScan({ id: member.id, name: fullName });
           setDepositPlayerName(fullName);
-          const matchedBox = boxes.find(
-            (b) => b.status === 'active' && (
-              (b.member_id && String(b.member_id) === String(member.id)) ||
-              String(b.player_name || '').trim().toLowerCase() === fullName.toLowerCase()
-            ),
-          );
-          if (matchedBox) {
-            setDepositBoxNumber(String(matchedBox.box_number || ''));
-            setWithdrawTargetId(matchedBox.id);
+          // The member's own box is found by member id and selected. A box
+          // tied to no member under the same name is only pointed out: it is
+          // never selected for the cashier, and needs an identity confirmation.
+          const match = boxForMember(boxes, { memberId: member.id, playerName: fullName });
+          if (match?.confirmed) {
+            setDepositBoxNumber(String(match.box.box_number || ''));
+            setWithdrawTargetId(match.box.id);
           }
           setNotice({
-            type: 'success',
-            text: matchedBox
-              ? `Player Verified: ${fullName} (Box #${matchedBox.box_number})`
-              : `Player Verified: ${fullName} - Ready To Open Or Deposit`,
+            type: match && !match.confirmed ? 'warning' : 'success',
+            text: match?.confirmed
+              ? `Player Verified: ${fullName} (Box #${match.box.box_number})`
+              : match
+                ? `Player Verified: ${fullName}. ${UNCONFIRMED_SAME_NAME}, Box #${match.box.box_number}`
+                : `Player Verified: ${fullName} - Ready To Open Or Deposit`,
           });
         } catch {
           playScanTone('error');
@@ -549,6 +552,14 @@ export default function CageComplianceDrawer({
       ].filter(Boolean).join(' | ');
       const finalNote = [depositNote.trim(), custodyTag].filter(Boolean).join(' - ').slice(0, 300);
       const idemKey = `box_dep_${venueId}_${depositBoxNumber.trim()}_${Date.now()}`;
+      // A deposit into an existing name-only box does not attach the scanned
+      // or selected member to it unless the cashier confirmed that box's holder.
+      const depositMemberId = cageMemberId({ id: vaultPlayerScan?.id }) || cageMemberId(selectedPlayer) || null;
+      const depositBoxKey = depositBoxNumber.trim().toLowerCase();
+      const depositTargetBox = boxes.find((b) => String(b.box_number || '').trim().toLowerCase() === depositBoxKey) || null;
+      const depositAttachesMember = Boolean(depositMemberId) && (
+        !depositTargetBox || !isNameOnlyRecord(depositTargetBox) || identityConfirmedBoxId === depositTargetBox.id
+      );
       const res = await commanderFetch('/api/commander/cashier/player-boxes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': idemKey },
@@ -557,7 +568,8 @@ export default function CageComplianceDrawer({
           action: 'deposit',
           box_number: depositBoxNumber.trim(),
           player_name: depositPlayerName.trim(),
-          member_id: vaultPlayerScan?.id || (selectedPlayer?.id && !String(selectedPlayer.id).startsWith('wl-') ? selectedPlayer.id : null),
+          member_id: depositAttachesMember ? depositMemberId : null,
+          ...(depositTargetBox && isNameOnlyRecord(depositTargetBox) && depositAttachesMember ? { identity_confirmed: true } : {}),
           amount: amt,
           note: finalNote,
           idempotency_key: idemKey,
@@ -589,6 +601,11 @@ export default function CageComplianceDrawer({
       setNotice({ type: 'error', text: 'Enter A Valid Withdrawal Amount' });
       return;
     }
+    const nameOnlyBox = isNameOnlyRecord(box);
+    if (nameOnlyBox && identityConfirmedBoxId !== box.id) {
+      setNotice({ type: 'error', text: 'Confirm The Player\'s Identity Before Withdrawing From This Box' });
+      return;
+    }
     setVaultBusy(true);
     try {
       const custodyTag = [
@@ -605,6 +622,7 @@ export default function CageComplianceDrawer({
           action: 'withdraw',
           box_id: box.id,
           box_number: box.box_number,
+          ...(nameOnlyBox ? { identity_confirmed: true } : {}),
           amount: amt,
           note: finalWithdrawNote,
           idempotency_key: idemKey,
@@ -618,6 +636,7 @@ export default function CageComplianceDrawer({
       const data = apiData(json);
       setBoxes(asArray(data.boxes));
       setTotalVaultBalance(Number(data.total_vault_balance) || 0);
+      setIdentityConfirmedBoxId(null);
       setWithdrawTargetId(null);
       setWithdrawAmount('');
       setWithdrawNote('');
@@ -631,6 +650,11 @@ export default function CageComplianceDrawer({
 
   const handleVaultCloseBox = async (box) => {
     if (vaultBusy) return;
+    const nameOnlyBox = isNameOnlyRecord(box);
+    if (nameOnlyBox && identityConfirmedBoxId !== box.id) {
+      setNotice({ type: 'error', text: 'Confirm The Player\'s Identity Before Closing This Box' });
+      return;
+    }
     setVaultBusy(true);
     try {
       const res = await commanderFetch('/api/commander/cashier/player-boxes', {
@@ -641,6 +665,7 @@ export default function CageComplianceDrawer({
           action: 'close',
           box_id: box.id,
           box_number: box.box_number,
+          ...(nameOnlyBox ? { identity_confirmed: true } : {}),
           note: 'Box Closed At Cage',
         }),
       });
@@ -652,6 +677,7 @@ export default function CageComplianceDrawer({
       const data = apiData(json);
       setBoxes(asArray(data.boxes));
       setTotalVaultBalance(Number(data.total_vault_balance) || 0);
+      setIdentityConfirmedBoxId(null);
       setConfirmCloseBoxId(null);
       setNotice({ type: 'success', text: `Box #${box.box_number} Closed` });
     } catch {
@@ -1378,6 +1404,11 @@ export default function CageComplianceDrawer({
                                 Box #{box.box_number}
                               </span>
                               <p className="text-sm font-bold text-[#F2F7FF]">{box.player_name}</p>
+                              {!isClosed && isNameOnlyRecord(box) && (
+                                <span data-testid="box-name-only" className="text-xs font-semibold text-[#EF4444]">
+                                  {UNCONFIRMED_SAME_NAME}
+                                </span>
+                              )}
                               {isClosed && (
                                 <span className="px-2 py-0.5 rounded bg-[#EF4444]/15 text-[#EF4444] text-xs font-bold">
                                   Closed
@@ -1396,6 +1427,16 @@ export default function CageComplianceDrawer({
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
+                          {!isClosed && isNameOnlyRecord(box) && (
+                            <label className="flex items-center gap-2 min-h-[44px] text-xs font-semibold text-[#EF4444]">
+                              <input
+                                type="checkbox"
+                                checked={identityConfirmedBoxId === box.id}
+                                onChange={(e) => setIdentityConfirmedBoxId(e.target.checked ? box.id : null)}
+                              />
+                              I Confirmed This Player&apos;s Identity
+                            </label>
+                          )}
                           {!isClosed && (
                             <>
                               <button

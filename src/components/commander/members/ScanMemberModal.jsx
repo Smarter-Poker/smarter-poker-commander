@@ -547,9 +547,9 @@ export default function ScanMemberModal({
             waitlistHandler(member);
             return;
         }
-        const name = getMemberFullName(member);
+        // The desk loads the member (name and phone) by id; no name in the address.
         navigateCommanderRoute(
-            `/commander/waitlist/desk?member=${encodeURIComponent(name)}&member_id=${encodeURIComponent(member.id)}`,
+            `/commander/waitlist/desk?member_id=${encodeURIComponent(member.id)}`,
             { router, onNavigate },
         );
         handleClose();

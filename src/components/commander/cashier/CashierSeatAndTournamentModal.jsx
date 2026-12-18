@@ -53,14 +53,8 @@ import { SatinButton, SatinChip, SatinDialog, SatinPanel } from '../shared/Satin
 import { SatinInput, SatinSelect } from '../shared/SatinForms';
 import dlg from './CashierDialogs.module.css';
 import { extractErrorMessage } from './cashierUtils';
-import {
-  realMemberId,
-  registrationRefusal,
-  splitTournamentsByStaleness,
-  title31ForMember,
-  title31NeedsAlert,
-  playerEntryIdBatches,
-} from '../../../lib/commander/cashierFlow';
+import { realMemberId } from '../../../lib/commander/cashierFlow';
+import { registrationRefusal, splitTournamentsByStaleness, title31ForMember, title31NeedsAlert, playerEntryIdBatches } from '../../../lib/commander/cashierDialogRules';
 
 const OPEN_REG_STATUSES = new Set(['scheduled', 'registration', 'registering', 'running']);
 // Ask the API for open tournaments only. Unfiltered, it returns the venue's 50

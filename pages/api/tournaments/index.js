@@ -179,13 +179,13 @@ async function listTournaments(req, res) {
       // commander_tournaments_status_check constraint allows - the real value is
       // 'registration'. Every tournament with open registration was invisible on
       // the cross-venue player hub list.
-      const { data, error } = await getSupabase()
+      const { data, error, count } = await getSupabase()
         .from('commander_tournaments')
         .select(`
           id, venue_id, name, tournament_type, buyin_amount, guaranteed_pool,
           scheduled_start, status, current_entries, max_entries, settings,
           poker_venues!inner (id, name, city, state, is_active, is_suppressed, canonical_venue_id)
-        `)
+        `, { count: 'exact' })
         .eq('poker_venues.is_active', true)
         .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
         .is('settings->>test_batch', null)
@@ -195,6 +195,17 @@ async function listTournaments(req, res) {
         .limit(limit);
 
       if (error) throw error;
+
+      // Truncation is never silent (2026-12-17): the cut is made by the
+      // database BEFORE the public-row filter below, so it is measured on the
+      // rows the read returned, with the same rule as the venue list. No total
+      // is published here (the caller is anonymous).
+      const crossReturned = (data || []).length;
+      const crossCounted = Number.isFinite(count);
+      const crossListMeta = {
+        list_window: 'cross_venue',
+        truncated: crossCounted ? count > crossReturned : crossReturned >= limit,
+      };
 
       const crossRows = (data || [])
         .filter((t) => isPublicTournamentRow(t))
@@ -222,6 +233,7 @@ async function listTournaments(req, res) {
         success: true,
         data: {
           tournaments: crossRows,
+          ...(crossListMeta || {}),
           ...(crossFestival || {}),
           ...(crossEmbed || {}),
         },

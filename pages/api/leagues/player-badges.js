@@ -47,11 +47,26 @@ export default async function handler(req, res) {
     const uid = String(req.query.user_id || '');
     if (UUID_RE.test(mid)) keys.add(memberKey(mid));
     if (UUID_RE.test(uid)) keys.add(profileKey(uid));
-    const nk = nameKey(typeof req.query.name === 'string' ? req.query.name.slice(0, 120) : '');
+    const sb = getSupabase();
+    // Walk-in league standings are keyed by name. For a member, that name is
+    // read from the member record at this venue (2026-12-17), so callers send
+    // the id only and no name travels in the address. A typed name is still
+    // accepted for a player with no member record.
+    let nameSource = '';
+    if (UUID_RE.test(mid)) {
+      const { data: memberRow, error: memberErr } = await sb.from('commander_members')
+        .select('id, venue_id, first_name, last_name')
+        .eq('id', mid)
+        .eq('venue_id', venueId)
+        .maybeSingle();
+      if (memberErr) throw memberErr;
+      if (memberRow) nameSource = `${memberRow.first_name || ''} ${memberRow.last_name || ''}`.trim();
+    }
+    if (!nameSource && typeof req.query.name === 'string') nameSource = req.query.name.slice(0, 120);
+    const nk = nameKey(nameSource);
     if (nk) keys.add(nk);
     if (!keys.size) return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Player Required' } });
 
-    const sb = getSupabase();
     const { data: leagues, error } = await sb.from('commander_leagues')
       .select('id, name, season, status, venue_id, venues, scoring_system')
       .or(`venue_id.eq.${Number(venueId)},venues.cs.[${Number(venueId)}]`)
