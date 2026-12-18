@@ -65,6 +65,7 @@
 .moreToggle > svg:last-child { margin-left: auto; flex-shrink: 0; transition: transform .15s ease; }
 .expandedChevron { transform: rotate(180deg); }
 .alertCount { margin-left: auto; color: #ef4444; font-size: 12px; }
+.idExpired { padding: 1px 8px; border-radius: 999px; border: 1px solid rgba(239, 68, 68, .55); background: rgba(239, 68, 68, .12); color: #ff9a9a; font-weight: 700; }
 .moreBody { padding: 16px; display: grid; gap: 14px; }
 .moreBody[hidden] { display: none; }
 .secondaryGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }

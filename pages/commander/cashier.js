@@ -47,6 +47,7 @@ const loadResilientWrite = () => import('../../src/lib/commander/resilientWrite'
 
 import { expectedDrawerCashFromSummary } from '../../src/lib/commander/expectedDrawerCash';
 import { noteBody } from '../../src/lib/commander/cashMemberTag';
+import { isMemberIdExpired } from '../../src/lib/commander/memberIdExpired';
 const loadCashierUtils = () => import('../../src/components/commander/cashier/cashierUtils');
 const loadCashierDeviceActions = () => import('../../src/components/commander/cashier/cashierDeviceActions');
 const playCommanderSuccess = () => {
@@ -567,6 +568,8 @@ export default function Cashier() {
                 membership_tier: m.membership_tier,
                 membership_status: m.membership_status,
                 membership_expires: m.membership_expires,
+                id_expiry: m.id_expiry ?? p.id_expiry ?? null,
+                ...(typeof m.id_expired === 'boolean' ? { id_expired: m.id_expired } : {}),
               } : p);
             }
           }
@@ -750,6 +753,8 @@ export default function Cashier() {
               comp_lifetime_earned: m.comp_lifetime_earned || 0,
               member_number: m.member_number,
               phone: m.phone,
+              id_expiry: m.id_expiry || null,
+              ...(typeof m.id_expired === 'boolean' ? { id_expired: m.id_expired } : {}),
             });
             if (intent.flow === 'addtime') setSelectedTime(null);
             if (intent.flow) openCashierFlow(intent.flow);
@@ -1030,6 +1035,7 @@ export default function Cashier() {
       avatar_url: member.avatar_url || null,
       digital_pass_url: member.digital_pass_url || null,
       id_expiry: member.id_expiry || null,
+      ...(typeof member.id_expired === 'boolean' ? { id_expired: member.id_expired } : {}),
       is_banned: Boolean(member.is_banned),
       self_excluded: Boolean(member.self_excluded || member.is_self_excluded),
     });
@@ -2081,6 +2087,7 @@ export default function Cashier() {
                         <p className={cashierStyles.playerName}>{selectedPlayer.player_name}</p>
                         <div className={cashierStyles.playerDetails}>
                           {selectedPlayer.member_number && <span>Card #{selectedPlayer.member_number}</span>}
+                          {isMemberIdExpired(selectedPlayer) && <span className={cashierStyles.idExpired} data-testid="cashier-id-expired" role="status">ID Expired · Capture An Updated ID</span>}
                           {selectedMembershipInfo && <span>
                             {selectedMembershipInfo.isSuspended ? 'Restricted'
                               : selectedMembershipInfo.isExpired ? `${selectedMembershipInfo.tier} Expired` : selectedMembershipInfo.tier}
