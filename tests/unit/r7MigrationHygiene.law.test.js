@@ -122,7 +122,12 @@ function auditMigrationHygiene(filename, rawSql) {
         `\\bGRANT\\s+EXECUTE\\s+ON\\s+FUNCTION\\s+[\\s\\S]*?\\b(?:public\\.)?"?${fn.name}"?\\s*\\([^;]*\\bTO\\s+[^;]*\\bservice_role\\b`,
         'i'
       );
-      if (!grantRe.test(cleanSql)) {
+      // A helper only other functions call says so outright: revoked from service_role too.
+      const internalRe = new RegExp(
+        `\\bREVOKE\\s+ALL\\s+ON\\s+FUNCTION\\s+(?:public\\.)?"?${fn.name}"?\\s*\\([^;]*\\bFROM\\s+PUBLIC\\b[^;]*\\bservice_role\\b`,
+        'i'
+      );
+      if (!grantRe.test(cleanSql) && !internalRe.test(cleanSql)) {
         violations.push(`${filename}: SECURITY DEFINER function "${fn.name}" missing explicit GRANT EXECUTE ... TO service_role`);
       }
     }
