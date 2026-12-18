@@ -1753,7 +1753,7 @@ function PlayerTable() {
                     type="button"
                     disabled={Boolean(lockedPlaqueSeat) && String(lockedPlaqueSeat) !== s}
                     onClick={() => { if (!lockedPlaqueSeat) setServiceSeat(serviceSeat === s ? '' : s); }}
-                    className={`py-2 rounded-lg text-sm font-bold border ${serviceSeat === s
+                    className={`px-1.5 py-2 rounded-lg text-sm font-bold border ${serviceSeat === s
                       ? 'border-[#1054AE] text-white'
                       : 'border-[#445E77] text-[#BDD0E2]'
                       }`}

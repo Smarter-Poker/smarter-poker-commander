@@ -624,7 +624,7 @@ export default function TabletQuickPairModal({
                 placeholder="Or Paste Pairing Code / Link..."
                 aria-label="Pairing Code Or Link"
                 style={{
-                  flex: 1, minHeight: 44, padding: '8px 12px', borderRadius: 10,
+                  flex: 1, minWidth: 0, minHeight: 44, padding: '8px 12px', borderRadius: 10,
                   background: '#040D18', border: '1px solid #445E77', color: '#F2F7FF', fontSize: 13,
                 }}
               />

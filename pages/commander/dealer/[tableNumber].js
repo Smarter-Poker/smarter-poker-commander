@@ -4052,7 +4052,7 @@ export default function DealerTablet() {
               }
             </p>
           </div>
-          <div className="flex items-center gap-2"><TabletFeedbackControls />
+          <div className="flex items-center gap-2 max-sm:flex-wrap max-sm:justify-end"><TabletFeedbackControls />
             {!isPreview && !isFullscreen && (
               <SatinButton
                 variant="secondary"
@@ -5450,15 +5450,15 @@ export default function DealerTablet() {
           {/* Table Captain Dealer Quick-Action Tray */}
           <div className="grid grid-cols-3 gap-2">
             <SatinButton data-tablet-action="chips" variant="secondary" onClick={() => sendQuickFloorCall('chip_fill')} disabled={quickCallBusy !== ''}
-              className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
+              className="px-1.5 py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
               <TabletActionIcon action="chips" state={requestIconState('chip_fill')} /> Chip Runner
             </SatinButton>
             <SatinButton data-tablet-action="food" variant="secondary" onClick={sendFoodDrinkRequest} disabled={quickCallBusy !== ''}
-              className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
+              className="px-1.5 py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
               <TabletActionIcon action="food" state={quickCallBusy === 'food' ? 'busy' : 'idle'} /> Food / Drink
             </SatinButton>
             <SatinButton data-tablet-action="high-hand" variant="primary" onClick={() => { setHhPlayerName(''); setHhDescription(''); setHighHandModal(true); }}
-              className="py-3 rounded-xl border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753]">
+              className="px-1.5 py-3 rounded-xl border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753]">
               <TabletActionIcon action="high-hand" state={hhSubmitting ? 'busy' : highHandModal ? 'active' : 'idle'} /> High Hand
             </SatinButton>
           </div>
@@ -6427,7 +6427,7 @@ export default function DealerTablet() {
                   <div className="grid grid-cols-4 gap-2">
                     {[30, 60, 120, 180].map(m => (
                       <SatinButton variant={addTimeMinutes === String(m) ? 'primary' : 'secondary'} key={m} onClick={() => setAddTimeMinutes(String(m))}
-                        className={`py-3 rounded-xl text-sm font-semibold ${addTimeMinutes === String(m) ? 'text-white' : 'text-[#BDD0E2]'}`}>
+                        className={`px-1.5 py-3 rounded-xl text-sm font-semibold ${addTimeMinutes === String(m) ? 'text-white' : 'text-[#BDD0E2]'}`}>
                         +{m >= 60 ? `${m / 60}hr` : `${m}m`}
                       </SatinButton>
                     ))}
@@ -6463,7 +6463,7 @@ export default function DealerTablet() {
                     {openSeats.map(s => (
                       <SatinButton variant="primary" key={s} onClick={() => handleCashSessionAction(cashMoveSeatFor, 'move', { target_seat: s })}
                         disabled={cashActionBusy !== ''}
-                        className="py-3 rounded-xl text-white font-bold text-sm active:bg-[#0A4AA8] disabled:opacity-50">
+                        className="px-1.5 py-3 rounded-xl text-white font-bold text-sm active:bg-[#0A4AA8] disabled:opacity-50">
                         S{s}
                       </SatinButton>
                     ))}
@@ -6841,7 +6841,7 @@ export default function DealerTablet() {
                       <div className="grid grid-cols-5 gap-2">
                         {openSeats.map(s => (
                           <SatinButton variant="primary" key={s} onClick={() => movePlayerToSeat(movePlayerFor, t.table_number, s)} disabled={tdBusy !== ''}
-                            className="py-2.5 rounded-lg text-[#F2F7FF] text-sm font-semibold active:bg-[#0C55C0] disabled:opacity-50">
+                            className="px-1.5 py-2.5 rounded-lg text-[#F2F7FF] text-sm font-semibold active:bg-[#0C55C0] disabled:opacity-50">
                             S{s}
                           </SatinButton>
                         ))}

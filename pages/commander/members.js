@@ -1730,7 +1730,7 @@ export default function MembersPage() {
                     <UserPlus className="w-4 h-4" /> Add Member
                   </SatinButton>
                 )}
-                <SatinButton variant="secondary" aria-expanded={showTools} aria-controls="member-tools" onClick={() => setShowTools(!showTools)}>
+                <SatinButton variant="secondary" aria-expanded={showTools} aria-controls="member-tools" onClick={() => setShowTools(!showTools)} className="gap-1 px-2 py-2 text-sm font-medium">
                   More Tools <ChevronDown aria-hidden="true" size={16} />
                 </SatinButton>
               </div>

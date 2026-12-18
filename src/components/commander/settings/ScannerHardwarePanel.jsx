@@ -703,6 +703,7 @@ export default function ScannerHardwarePanel() {
             </span>
             {directSerialSupported && (
               <SatinButton
+                className="text-xs"
                 type="button"
                 variant={directSerialStatus === 'connected' ? 'secondary' : 'primary'}
                 size="sm"

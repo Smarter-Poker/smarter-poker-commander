@@ -337,7 +337,7 @@ export default function Wave6SeriesToolsModal({
             />
 
             <div className="flex items-center gap-2 flex-wrap">
-              <SatinButton
+              <SatinButton className="text-xs"
                 size="sm"
                 variant="primary"
                 onClick={handleDownloadIcs}
@@ -345,7 +345,7 @@ export default function Wave6SeriesToolsModal({
               >
                 <Download className="w-3.5 h-3.5" /> Download .ics File
               </SatinButton>
-              <SatinButton
+              <SatinButton className="text-xs"
                 size="sm"
                 variant="secondary"
                 onClick={() => copyValue(embedSnippet.ics_url, 'Calendar Feed URL')}

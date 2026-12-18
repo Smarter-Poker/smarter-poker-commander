@@ -1427,7 +1427,7 @@ export default function DailyPresetsPage() {
                               key={idx}
                               type="button"
                               onClick={() => toggleDay(idx)}
-                              className={`flex-1 py-2 rounded-lg text-xs font-bold transition-all ${
+                              className={`flex-1 px-0.5 py-2 rounded-lg text-xs font-bold transition-all ${
                                 form.day_of_week.includes(idx)
                                   ? 'border border-[#1054AE] text-[#F2F7FF]'
                                   : 'border border-[#5A7590] text-[#BDD0E2] hover:border-[#1054AE]/50'

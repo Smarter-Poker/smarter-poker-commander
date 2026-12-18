@@ -2958,7 +2958,7 @@ export default function PrintStation() {
                     </span>
                   </div>
                   <div className="flex items-center gap-2 flex-wrap">
-                    <SatinButton
+                    <SatinButton className="text-xs"
                       size="sm"
                       variant="secondary"
                       onClick={handlePrintTestSlip}
@@ -2966,7 +2966,7 @@ export default function PrintStation() {
                     >
                       <TestTube2 className="w-3.5 h-3.5" /> Test Ticket
                     </SatinButton>
-                    <SatinButton
+                    <SatinButton className="text-xs"
                       size="sm"
                       variant="primary"
                       disabled={replayingFleetQueue || wave8PrinterFleet.replayable_jobs_now === 0}
@@ -3481,7 +3481,7 @@ export default function PrintStation() {
                 <SatinButton variant={tab === t.key ? 'primary' : 'secondary'}
                   key={t.key}
                   onClick={() => setTab(t.key)}
-                  className={`flex-1 min-h-[44px] rounded-xl text-sm font-bold active:scale-[0.98] ${
+                  className={`flex-1 px-1.5 min-h-[44px] rounded-xl text-sm font-bold active:scale-[0.98] ${
                     tab === t.key
                       ? 'text-white'
                       : 'border border-[#445E77] text-[#BDD0E2]'
@@ -3753,7 +3753,7 @@ export default function PrintStation() {
                   </div>
                 </div>
               </div>
-              <SatinButton variant="primary" type="submit" className="w-full min-h-[44px] rounded-xl text-white text-sm font-bold">
+              <SatinButton variant="primary" type="submit" className="w-full px-2 min-h-[44px] rounded-xl text-white text-sm font-bold">
                 Print 80mm Tournament Seat + Dealer Add-On Receipt
               </SatinButton>
             </form>

@@ -685,7 +685,7 @@ export default function CommanderAnnouncementsPage() {
                         key={exp.value}
                         selected={expiryPreset === exp.value}
                         onClick={() => setExpiryPreset(exp.value)}
-                        className="min-h-[44px] px-1 text-xs font-semibold justify-center"
+                        className="min-h-[44px] px-1.5 text-xs font-semibold justify-center"
                       >
                         {exp.label}
                       </SatinChip>

@@ -116,7 +116,7 @@ export default function MembershipLifecyclePanel({ venueId, memberId, canManage 
                 onChange={(e) => setHoldReason(e.target.value.slice(0, 200))}
                 placeholder="Reason (Optional)"
                 aria-label="Hold Reason"
-                className="flex-1 min-h-[44px] rounded-lg px-3 text-sm text-[#F2F7FF] placeholder:text-[#5D7690]"
+                className="min-w-0 flex-1 min-h-[44px] rounded-lg px-3 text-sm text-[#F2F7FF] placeholder:text-[#5D7690]"
               />
               <SatinButton
                 variant="primary"
@@ -147,7 +147,7 @@ export default function MembershipLifecyclePanel({ venueId, memberId, canManage 
                 onChange={(e) => setGuestName(e.target.value.slice(0, 80))}
                 placeholder="Guest Name"
                 aria-label="Guest Name"
-                className="flex-1 min-h-[44px] rounded-lg px-3 text-sm text-[#F2F7FF] placeholder:text-[#5D7690]"
+                className="min-w-0 flex-1 min-h-[44px] rounded-lg px-3 text-sm text-[#F2F7FF] placeholder:text-[#5D7690]"
               />
               <SatinButton
                 variant="primary"

@@ -239,7 +239,7 @@ export default function CompsIssueTab({ ctx }) {
                         key={amt}
                         selected={compAmount === String(amt)}
                         onClick={() => setCompAmount(String(amt))}
-                        className="py-2.5 text-sm font-semibold justify-center"
+                        className="px-1.5 py-2.5 text-sm font-semibold justify-center"
                       >
                         ${amt}
                       </SatinChip>

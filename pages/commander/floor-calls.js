@@ -1575,7 +1575,7 @@ export default function FloorCalls() {
             type="button"
             onClick={() => setShowNewCall(true)}
             aria-label="New Floor Call"
-            style={{ position: 'fixed', bottom: 24, right: 20, width: 56, height: 56, borderRadius: 28, color: '#fff', border: 'none', cursor: 'pointer', boxShadow: 'var(--sd-key-depth), 0 4px 20px rgba(16, 84, 174,0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 30 }}
+            style={{ position: 'fixed', bottom: 24, right: 20, width: 56, height: 56, padding: 0, borderRadius: 28, color: '#fff', border: 'none', cursor: 'pointer', boxShadow: 'var(--sd-key-depth), 0 4px 20px rgba(16, 84, 174,0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 30 }}
           >
             <Plus size={24} />
           </SatinButton>

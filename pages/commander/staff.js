@@ -750,7 +750,7 @@ export default function CommanderStaffPage() {
                   data-testid="staff-desk-badge-input"
                   className="flex-1 min-w-[220px] px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-xs text-[#F2F7FF]"
                 />
-                <SatinButton
+                <SatinButton className="text-xs"
                   variant="secondary"
                   size="sm"
                   disabled={testQrBusy || !testQrInput.trim()}
@@ -827,7 +827,7 @@ export default function CommanderStaffPage() {
                   <option value={168}>7 Days</option>
                   <option value={336}>14 Days</option>
                 </select>
-                <SatinButton
+                <SatinButton className="text-xs"
                   variant="primary"
                   size="sm"
                   disabled={guestPassBusy || !guestDealerName.trim()}

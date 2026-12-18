@@ -4228,7 +4228,7 @@ export default function AddMemberModal({
                               }
                               setError('');
                             }}
-                            className="py-2 text-xs justify-center"
+                            className="px-1.5 py-2 text-xs justify-center"
                           >
                             {m.label}
                           </SatinButton>

@@ -1172,7 +1172,7 @@ ${raceOrder.map(r => `<tr>
                     key={d}
                     type="button"
                     onClick={() => handleSelectRemoveDenom(d)}
-                    className={`min-h-[44px] rounded-lg text-xs font-bold border transition-colors ${calcRemoveDenom === d
+                    className={`px-1.5 min-h-[44px] rounded-lg text-xs font-bold border transition-colors ${calcRemoveDenom === d
                       ? 'border-[#1054AE] text-white'
                       : 'border-[#445E77] text-[#A9BDD1] active:bg-[#1E3A5F]'}`}
                   >
@@ -1193,7 +1193,7 @@ ${raceOrder.map(r => `<tr>
                       type="button"
                       disabled={invalid}
                       onClick={() => setCalcReplaceDenom(d)}
-                      className={`min-h-[44px] rounded-lg text-xs font-bold border transition-colors disabled:opacity-30 ${calcReplaceDenom === d
+                      className={`px-1.5 min-h-[44px] rounded-lg text-xs font-bold border transition-colors disabled:opacity-30 ${calcReplaceDenom === d
                         ? 'border-[#1054AE] text-[#040D18]'
                         : 'border-[#445E77] text-[#A9BDD1] active:bg-[#1E3A5F]'}`}
                     >
@@ -1350,7 +1350,7 @@ ${raceOrder.map(r => `<tr>
                     onChange={e => handleDenom(i, e.target.value)}
                     onFocus={e => e.target.select()}
                     aria-label={`Denomination ${i + 1}`}
-                    className="flex-1 h-12 rounded-xl bg-[#132A42] border border-[#5A7590] px-4 text-base font-semibold text-white focus:outline-none focus:border-[#1054AE]"
+                    className="min-w-0 flex-1 h-12 rounded-xl bg-[#132A42] border border-[#5A7590] px-4 text-base font-semibold text-white focus:outline-none focus:border-[#1054AE]"
                   />
                   <SatinButton variant="secondary" onClick={() => handleRemoveDenom(i)}
                     className="w-12 h-12 rounded-xl flex items-center justify-center active:bg-[#1B3753] flex-shrink-0"

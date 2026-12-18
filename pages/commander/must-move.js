@@ -890,7 +890,7 @@ export default function MustMoveManager() {
             type="button"
             onClick={() => fetchData(undefined, false)}
             aria-label="Refresh Must-Move Games"
-            style={{ width: 44, height: 44, borderRadius: 8, border: '1px solid #3A5873', cursor: 'pointer', color: '#BDD0E2', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+            style={{ width: 44, height: 44, padding: 0, borderRadius: 8, border: '1px solid #3A5873', cursor: 'pointer', color: '#BDD0E2', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
           >
             <RefreshCw size={16} />
           </SatinButton>

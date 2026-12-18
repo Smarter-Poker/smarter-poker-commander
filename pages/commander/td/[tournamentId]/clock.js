@@ -2683,7 +2683,7 @@ export default function TDClock() {
                   type="button"
                   onClick={() => clockAction('adjust_time', { delta_seconds: btn.delta })}
                   disabled={!!actionLoading || isNotStarted}
-                  className="min-h-[44px] rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-bold active:bg-[#132240] disabled:opacity-40"
+                  className="px-1.5 min-h-[44px] rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-bold active:bg-[#132240] disabled:opacity-40"
                 >
                   {btn.label}
                 </SatinButton>

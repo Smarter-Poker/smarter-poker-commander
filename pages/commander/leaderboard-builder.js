@@ -958,7 +958,7 @@ export default function LeaderboardBuilder() {
                               setBoardForm({ ...boardForm, prizes: next });
                             }}
                             placeholder="$500 Or Seat Entry"
-                            className="flex-1 min-h-[40px] px-3 rounded-lg bg-[#0A1829] border border-[#2A4560] text-sm text-white"
+                            className="min-w-0 flex-1 min-h-[40px] px-3 rounded-lg bg-[#0A1829] border border-[#2A4560] text-sm text-white"
                           />
                           {boardForm.prizes.length > 1 && (
                             <SatinButton variant="danger"

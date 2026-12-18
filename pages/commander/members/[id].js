@@ -2299,7 +2299,7 @@ function MemberProfileView({ id, staffSession }) {
                           key={mins}
                           type="button"
                           onClick={() => setAddTimeAmount(String(mins))}
-                          className={`py-2 rounded-lg text-sm font-medium ${addTimeAmount === String(mins) ? 'text-white' : 'text-[#F2F7FF]'}`}
+                          className={`px-1.5 py-2 rounded-lg text-sm font-medium ${addTimeAmount === String(mins) ? 'text-white' : 'text-[#F2F7FF]'}`}
                         >
                           {mins >= 60 ? `${mins / 60}h` : `${mins}m`}
                         </SatinButton>

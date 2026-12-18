@@ -330,3 +330,30 @@ export async function unlockIfGated(page: Page) {
   await expect(adminGate, 'Admin PIN gate must be gone before auditing').toHaveCount(0);
   await expect(pinOverlay, 'Staff PIN gate overlay must be gone before auditing').toHaveCount(0);
 }
+
+/**
+ * Satin keys that keep under 6px at their sides on purpose: equal cells whose
+ * width, not the key's padding, spaces a centred label. Page stylesheets and
+ * px-1 set these. Add a line only with its reason.
+ */
+const CLOSE_SET_KEYS: { route: RegExp; keys: RegExp; why: string }[] = [
+  { route: /^\/commander\/tablet\//, keys: /./, why: 'the felt tray: equal cells on a fixed tablet screen' },
+  { route: /^\/commander\/td\/[^/]+\/clock$/, keys: /^(Pause|Start|Resume)$/, why: 'a 96px square key' },
+  { route: /^\/commander\/tournament-settings$/, keys: /^\d+$/, why: 'one-digit step keys 52px wide' },
+];
+
+/**
+ * Visible satin keys whose words sit against their own edge. Tailwind's button
+ * reset took the primitive's padding from about 1,300 keys until 2026-12-18.
+ */
+export async function flushSatinKeys(page: Page): Promise<string[]> {
+  const path = new URL(page.url()).pathname;
+  const keys = await page.locator('button.cmd-satin-btn:visible, button.cmd-satin-chip:visible').evaluateAll((nodes) => nodes
+    .filter((node) => node.textContent?.trim() && node.getAttribute('data-variant') !== 'card')
+    .map((node) => {
+      const s = getComputedStyle(node);
+      return { name: node.textContent!.trim().replace(/\s+/g, ' ').slice(0, 40), side: Math.min(parseFloat(s.paddingLeft), parseFloat(s.paddingRight)) };
+    })
+    .filter((key) => key.side < 6));
+  return keys.filter((key) => !CLOSE_SET_KEYS.some((c) => c.route.test(path) && c.keys.test(key.name))).map((key) => `${key.name} (${key.side}px)`);
+}

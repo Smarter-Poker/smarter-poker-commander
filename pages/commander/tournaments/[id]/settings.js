@@ -1661,7 +1661,7 @@ export default function TournamentSettings() {
                     { value: 100, label: '$100' },
                   ].map(d => (
                     <SatinButton variant={Number(payoutDenomination) === d.value ? 'primary' : 'secondary'} type="button" key={d.value} onClick={() => setPayoutDenomination(d.value)}
-                      className={`h-11 rounded-lg text-sm font-medium ${Number(payoutDenomination) === d.value ? 'text-white' : 'text-[#BDD0E2]'
+                      className={`px-1.5 h-11 rounded-lg text-sm font-medium ${Number(payoutDenomination) === d.value ? 'text-white' : 'text-[#BDD0E2]'
                         }`}>{d.label}</SatinButton>
                   ))}
                 </div>
@@ -1833,7 +1833,7 @@ export default function TournamentSettings() {
                           variant={Number(tableMax) === n ? 'primary' : 'secondary'}
                           type="button"
                           onClick={() => setTableMax(n)}
-                          className="h-9 rounded-lg text-xs font-semibold text-white"
+                          className="px-1.5 h-9 rounded-lg text-xs font-semibold text-white"
                         >
                           {n}
                         </SatinButton>

@@ -100,7 +100,7 @@ export default function MemberLoyaltyPanel({ venueId, memberId, canDesk = false 
         ) : canDesk ? (
           <div className="flex gap-2">
             <input type="text" placeholder="Member Number" aria-label="Referring Member Number" value={referrerNumber} maxLength={40}
-              onChange={(e) => setReferrerNumber(e.target.value)} className="flex-1 min-h-[44px] rounded-lg px-3 text-sm text-[#F2F7FF]" />
+              onChange={(e) => setReferrerNumber(e.target.value)} className="min-w-0 flex-1 min-h-[44px] rounded-lg px-3 text-sm text-[#F2F7FF]" />
             <SatinButton disabled={busy || !referrerNumber.trim()}
               onClick={async () => { if (await post({ action: 'set_referrer', referrer_member_number: referrerNumber })) setReferrerNumber(''); }}>
               Save
