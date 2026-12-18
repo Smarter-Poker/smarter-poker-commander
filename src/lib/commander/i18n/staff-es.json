@@ -18105,5 +18105,6 @@
   "Cards And Printing": "Tarjetas E Impresión",
   "Cashier Drawers": "Cajones De Cajeros",
   "Drawer Closed, {{1}} Counted, {{2}} Difference": "Cajón Cerrado, {{1}} Contado, {{2}} De Diferencia",
-  "Drawer Open, {{1}} Opening Cash": "Cajón Abierto, {{1}} De Efectivo Inicial"
+  "Drawer Open, {{1}} Opening Cash": "Cajón Abierto, {{1}} De Efectivo Inicial",
+  "Prepaid Purchase Unconfirmed. Press Collect Again: It Records Once": "Compra Prepagada Sin Confirmar. Presione Cobrar De Nuevo: Se Registra Una Sola Vez"
 }

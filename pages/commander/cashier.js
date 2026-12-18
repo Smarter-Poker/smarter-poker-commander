@@ -688,8 +688,9 @@ export default function Cashier() {
           const plans = asArray(apiData(json).plans).filter(p => p.is_active !== false);
           const { pricedMembershipTiers } = await loadCashierUtils();
           if (!current()) return;
-          setMembershipPlans(pricedMembershipTiers(plans));
-          setMembershipPricingUnavailable(plans.length === 0);
+          const tiers = pricedMembershipTiers(plans);
+          setMembershipPlans(tiers);
+          setMembershipPricingUnavailable(tiers.length === 0); // none to sell is said, not left blank
         } else {
           setMembershipPlans([]);
           setMembershipPricingUnavailable(true);
@@ -1572,7 +1573,7 @@ export default function Cashier() {
       });
       const json = await readJson(res);
       if (!res.ok || !json?.prepaid_settled) {
-        setMessage({ type: 'error', text: extractErrorMessage(json, 'Prepaid Purchase Unconfirmed. Check The Cashier Receipt.') });
+        setMessage({ type: 'error', text: extractErrorMessage(json, 'Prepaid Purchase Unconfirmed. Press Collect Again: It Records Once.'), about: operation });
         return;
       }
       if (apiData(json).voided_at) {
@@ -1592,7 +1593,7 @@ export default function Cashier() {
       setSelectedTime(null);
       sessionStorage.removeItem(purchaseSlot);
       if (wasReplayed) {
-        setMessage({ type: 'success', text: 'Purchase Already Recorded - Balance Confirmed' });
+        setMessage({ type: 'success', text: 'Purchase Already Recorded - Balance Confirmed', about: operation });
         fetchData();
         broadcastChange('members');
         return;
@@ -1616,7 +1617,7 @@ export default function Cashier() {
         total: price,
         status: 'completed',
       });
-      setMessage({ type: 'success', text: `Added ${timeLabel}, ${formatCurrency(price)}, ${selectedPlayer.player_name}` });
+      setMessage({ type: 'success', text: `Added ${timeLabel}, ${formatCurrency(price)}, ${selectedPlayer.player_name}`, about: operation });
       fetchData();
       broadcastChange('members');
 
@@ -1629,7 +1630,7 @@ export default function Cashier() {
       }, receiptOptions);
     } catch (err) {
       console.warn('Add time error:', err);
-      setMessage({ type: 'error', text: 'Add Time Failed, Please Try Again' });
+      setMessage({ type: 'error', text: 'Add Time Failed, Please Try Again', about: operation });
     } finally {
       setActionLoading(false);
     }
@@ -1740,7 +1741,7 @@ export default function Cashier() {
       if (!res.ok || !json?.membership_settled) {
         // Only an explicit database refusal proves this operation made no write.
         if (json?.code === 'MEMBERSHIP_NOT_POSTED') sessionStorage.removeItem(slot);
-        setMessage({ type: 'error', text: extractErrorMessage(json, 'Membership Receipt Unconfirmed. Retry The Same Request.') });
+        setMessage({ type: 'error', text: extractErrorMessage(json, 'Membership Receipt Unconfirmed. Retry The Same Request.'), about: operation });
         return;
       }
       const transaction = apiData(json);
@@ -1770,14 +1771,14 @@ export default function Cashier() {
         title: 'Membership Updated', playerName: name,
         items: [{ label: `${planName} Membership`, amount: price }], total: price, status: 'completed',
       });
-      setMessage({ type: 'success', text: `${planName} Membership, ${formatCurrency(price)}, ${name}` });
+      setMessage({ type: 'success', text: `${planName} Membership, ${formatCurrency(price)}, ${name}`, about: operation });
       const { autoPrintThermalReceipt } = await loadCashierUtils();
       await autoPrintThermalReceipt({
         ...transaction, tier: planName, expires,
       }, receiptOptions);
     } catch (err) {
       console.warn('Membership settlement error:', err);
-      setMessage({ type: 'error', text: 'Check The Cashier Receipt. If Unconfirmed, Retry The Same Membership Request.' });
+      setMessage({ type: 'error', text: 'Check The Cashier Receipt. If Unconfirmed, Retry The Same Membership Request.', about: operation });
     } finally {
       setActionLoading(false);
     }
