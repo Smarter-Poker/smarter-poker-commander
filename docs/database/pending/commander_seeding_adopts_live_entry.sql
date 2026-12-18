@@ -1,4 +1,4 @@
--- @live-proof: to_regprocedure('public.commander_adopt_live_entry(uuid,uuid,text,jsonb,integer,integer,integer)') IS NOT NULL AND (SELECT bool_and(strpos(pg_get_functiondef(p.oid), 'commander_adopt_live_entry') > 0) AND count(*) = 3 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND p.proname IN ('commander_freeroll_seed_entry', 'commander_freeroll_seed_batch', 'commander_freeroll_podium_autoseat')) AND (SELECT count(*) = 2 AND bool_and(i.indisunique AND i.indisvalid AND pg_get_expr(i.indpred, i.indrelid) NOT LIKE '%qualification_id%') FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname IN ('uq_commander_entries_live_player', 'uq_commander_entries_live_member'))
+-- @live-proof: to_regprocedure('public.commander_adopt_live_entry(uuid,uuid,text,jsonb,integer,integer,integer)') IS NOT NULL AND to_regprocedure('public.commander_seat_league_qualifiers(uuid,uuid,jsonb,uuid)') IS NOT NULL AND (SELECT bool_and(strpos(pg_get_functiondef(p.oid), 'commander_adopt_live_entry') > 0) AND count(*) = 3 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND p.proname IN ('commander_freeroll_seed_entry', 'commander_freeroll_seed_batch', 'commander_freeroll_podium_autoseat')) AND (SELECT count(*) = 2 AND bool_and(i.indisunique AND i.indisvalid AND pg_get_expr(i.indpred, i.indrelid) NOT LIKE '%qualification_id%') FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname IN ('uq_commander_entries_live_player', 'uq_commander_entries_live_member'))
 -- Seeding adopts the person's own entry; one live entry per person covers
 -- seeded entries too (2026-12-18).
 --
@@ -10,16 +10,21 @@
 -- two seats, and under the rule one collision would have aborted the seeding.
 --
 -- commander_adopt_live_entry is the one place that decides what seeding does
--- with an existing live entry for the same person (same identity as the
--- indexes: player_id, else the member card on an entry with no player_id):
+-- with an existing live entry for the same person (their account first, else
+-- their member card: a player who registered at the cage by card before the
+-- card was linked to an account is still the same person):
 --   - it stamps the qualifier markers on that entry and returns it;
 --   - an entry still waiting to play (registered, alternate) also takes the
 --     earned stack and the drawn seat, and is seated;
 --   - an entry already in play keeps its stack and seat (nobody is moved
 --     mid-play); the response says in_play so callers can report it.
--- The three seeders call it before inserting. The league final calls it from
--- pages/api/leagues/[id]/season.js. With no caller left that inserts blind,
--- the indexes drop the seeded-entry exclusion.
+-- The three seeders call it before inserting. The league Championship Final
+-- calls it through commander_seat_league_qualifiers, which seats the whole
+-- field (or swaps one no-show for the next alternate) in ONE transaction: the
+-- app used to insert 200 rows at a time, so a failure part way left a half
+-- seated final that the "already seeded" check then refused to finish, and
+-- two directors pressing Seat together could both pass that check. With no
+-- caller left that inserts blind, the indexes drop the seeded-entry exclusion.
 --
 -- Pre-flight 2026-12-18: no live seeded entries and no duplicate live pairs
 -- in production.
@@ -50,9 +55,9 @@ BEGIN
     FROM public.commander_tournament_entries e
    WHERE e.tournament_id = p_tournament_id
      AND e.status IN ('registered', 'seated', 'active', 'bagged', 'alternate')
-     AND CASE WHEN p_player_id IS NOT NULL THEN e.player_id = p_player_id
-              ELSE e.player_id IS NULL AND e.metadata->>'member_id' = v_member END
-   ORDER BY e.id
+     AND ((p_player_id IS NOT NULL AND e.player_id = p_player_id)
+          OR (v_member IS NOT NULL AND e.metadata->>'member_id' = v_member))
+   ORDER BY (p_player_id IS NOT NULL AND e.player_id = p_player_id) DESC NULLS LAST, e.id
    LIMIT 1
    FOR UPDATE;
   IF v_id IS NULL THEN
@@ -75,6 +80,104 @@ $function$;
 
 REVOKE ALL ON FUNCTION public.commander_adopt_live_entry(uuid, uuid, text, jsonb, integer, integer, integer) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.commander_adopt_live_entry(uuid, uuid, text, jsonb, integer, integer, integer) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.commander_seat_league_qualifiers(
+  p_tournament_id uuid, p_league_id uuid, p_rows jsonb, p_release_entry_id uuid DEFAULT NULL)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+DECLARE
+  v_status text;
+  v_row jsonb;
+  v_player uuid;
+  v_member text;
+  v_chips integer;
+  v_table integer;
+  v_seat integer;
+  v_markers jsonb;
+  v_adopted jsonb;
+  v_entry record;
+  v_out jsonb := '[]'::jsonb;
+BEGIN
+  IF p_league_id IS NULL OR p_rows IS NULL OR jsonb_typeof(p_rows) <> 'array' THEN
+    RAISE EXCEPTION 'commander_seat_league_qualifiers: p_league_id and an array of rows are required' USING ERRCODE = '22023';
+  END IF;
+
+  -- The event row is the lock: two directors seating the same final take turns.
+  SELECT t.status INTO v_status FROM public.commander_tournaments t WHERE t.id = p_tournament_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('status', 'tournament_not_found');
+  END IF;
+  IF v_status IN ('completed', 'cancelled') THEN
+    RETURN jsonb_build_object('status', 'event_over');
+  END IF;
+
+  IF p_release_entry_id IS NULL THEN
+    IF v_status = 'running' THEN
+      RETURN jsonb_build_object('status', 'event_started');
+    END IF;
+    IF EXISTS (SELECT 1 FROM public.commander_tournament_entries e
+                WHERE e.tournament_id = p_tournament_id AND e.status <> 'cancelled'
+                  AND e.metadata->>'league_qualifier_of' = p_league_id::text) THEN
+      RETURN jsonb_build_object('status', 'already_seeded');
+    END IF;
+  ELSE
+    UPDATE public.commander_tournament_entries e
+       SET status = 'cancelled', cancelled_at = now(),
+           notes = 'League Final no-show; seat offered to the next alternate'
+     WHERE e.id = p_release_entry_id AND e.tournament_id = p_tournament_id
+       AND e.status IN ('registered', 'seated', 'active', 'bagged', 'alternate')
+       AND e.metadata->>'league_qualifier_of' = p_league_id::text;
+    IF NOT FOUND THEN
+      RETURN jsonb_build_object('status', 'not_active');
+    END IF;
+  END IF;
+
+  FOR v_row IN SELECT r.value FROM jsonb_array_elements(p_rows) WITH ORDINALITY AS r(value, n) ORDER BY r.n LOOP
+    v_player := nullif(v_row->>'player_id', '')::uuid;
+    v_member := nullif(btrim(coalesce(v_row->>'member_id', '')), '');
+    v_chips := greatest(1, coalesce((v_row->>'chips')::integer, 1));
+    v_table := (v_row->>'table_number')::integer;
+    v_seat := (v_row->>'seat_number')::integer;
+    v_markers := coalesce(v_row->'metadata', '{}'::jsonb)
+      || CASE WHEN v_member IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('member_id', v_member) END
+      || jsonb_build_object('league_qualifier_of', p_league_id::text);
+
+    v_adopted := public.commander_adopt_live_entry(p_tournament_id, v_player, v_member, v_markers, v_chips, v_table, v_seat);
+    IF v_adopted IS NULL THEN
+      INSERT INTO public.commander_tournament_entries (
+        tournament_id, player_id, player_name, registration_method, payment_method,
+        status, table_number, seat_number, current_chips, metadata
+      ) VALUES (
+        p_tournament_id, v_player, coalesce(nullif(btrim(v_row->>'player_name'), ''), 'Qualifier'), 'walk_in', 'comp',
+        'seated', v_table, v_seat, v_chips, v_markers
+      ) RETURNING id, player_name, table_number, seat_number, current_chips INTO v_entry;
+    ELSE
+      SELECT e.id, e.player_name, e.table_number, e.seat_number, e.current_chips INTO v_entry
+        FROM public.commander_tournament_entries e WHERE e.id = (v_adopted->>'entry_id')::uuid;
+    END IF;
+    v_out := v_out || jsonb_build_array(jsonb_build_object(
+      'entry_id', v_entry.id, 'player_name', v_entry.player_name,
+      'table_number', v_entry.table_number, 'seat_number', v_entry.seat_number,
+      'current_chips', v_entry.current_chips,
+      'adopted', v_adopted IS NOT NULL, 'in_play', coalesce((v_adopted->>'in_play')::boolean, false)));
+  END LOOP;
+
+  -- Marking the event as this league's final belongs to the seating: without
+  -- it the no-show swap refuses the event the qualifiers were just seated in.
+  IF p_release_entry_id IS NULL THEN
+    UPDATE public.commander_tournaments t
+       SET settings = coalesce(t.settings, '{}'::jsonb) || jsonb_build_object('league_championship_of', p_league_id::text)
+     WHERE t.id = p_tournament_id;
+  END IF;
+
+  RETURN jsonb_build_object('status', 'ok', 'entries', v_out);
+END;
+$function$;
+
+REVOKE ALL ON FUNCTION public.commander_seat_league_qualifiers(uuid, uuid, jsonb, uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.commander_seat_league_qualifiers(uuid, uuid, jsonb, uuid) TO service_role;
 
 CREATE OR REPLACE FUNCTION public.commander_freeroll_seed_entry(p_venue_id integer, p_freeroll_id uuid, p_qualification_id uuid, p_tournament_id uuid, p_default_chips integer DEFAULT 15000)
  RETURNS text

@@ -9,7 +9,7 @@
  *   - two cashiers registering the same player at the same moment end as one
  *     entry, one buy-in and one clean ALREADY_REGISTERED, never a 500;
  *   - the same key sent twice still replays;
- *   - re-entry, name-only walk-ups and seeded qualifier entries are untouched;
+ *   - re-entry and name-only walk-ups are untouched; seeded qualifiers are covered;
  *   - undoing a bust while the player's re-entry is live is refused by name.
  *
  * The law block keeps the JS lists equal to the migration's predicates.
@@ -22,7 +22,6 @@ import {
   LIVE_IDENTITY_STATUSES,
   LIVE_MEMBER_ENTRY_INDEX,
   LIVE_PLAYER_ENTRY_INDEX,
-  SEEDED_ENTRY_MARKERS,
   isLiveEntryIdentityConflict,
   liveIdentityKeys,
 } from '../../src/lib/commander/liveEntryIdentity';
@@ -295,26 +294,25 @@ describe('isLiveEntryIdentityConflict', () => {
 describe('law: the migration and the JS lists describe the same constraint', () => {
   const root = join(__dirname, '..', '..');
   const read = (p) => readFileSync(join(root, p), 'utf8');
-  const sql = read('supabase/migrations/20261218023535_commander_tournament_entry_live_identity.sql');
+  const sql = read('docs/database/pending/commander_seeding_adopts_live_entry.sql');
   const body = sql.replace(/--[^\n]*/g, '');
   const statements = body.split(';').map((s) => s.trim()).filter((s) => /^CREATE UNIQUE INDEX/i.test(s));
   const statusList = (statement) => statement.match(/status IN \(([^)]*)\)/i)[1].split(',').map((s) => s.trim().replace(/'/g, ''));
 
-  it('follows the migration conventions and only adds two indexes', () => {
+  it('follows the migration conventions and rebuilds exactly the two indexes', () => {
     expect(sql.split('\n')[0]).toMatch(/^-- @live-proof: \S/);
     expect(body).toMatch(/SET LOCAL lock_timeout = '2s'/);
     expect(statements).toHaveLength(2);
-    expect(statements.every((s) => /^CREATE UNIQUE INDEX IF NOT EXISTS/i.test(s))).toBe(true);
-    expect(body).not.toMatch(/\b(DROP|ALTER|DELETE|UPDATE|TRUNCATE|CREATE\s+(OR\s+REPLACE\s+)?FUNCTION|CREATE\s+TABLE)\b/i);
+    expect(body.match(/\bDROP\b[^;]*/gi).map((d) => d.trim())).toEqual([
+      `DROP INDEX IF EXISTS public.${LIVE_PLAYER_ENTRY_INDEX}`, `DROP INDEX IF EXISTS public.${LIVE_MEMBER_ENTRY_INDEX}`,
+    ]);
   });
 
-  it('both indexes use exactly the live statuses plus alternate, and skip seeded entries', () => {
+  it('both indexes use exactly the live statuses plus alternate, with no seeded-entry exception', () => {
     expect([...LIVE_IDENTITY_STATUSES].sort()).toEqual([...LIVE_ENTRY_STATUSES, 'alternate'].sort());
     for (const statement of statements) {
       expect(statusList(statement).sort()).toEqual([...LIVE_IDENTITY_STATUSES].sort());
-      const markers = statement.match(/\?\|\s*ARRAY\[([^\]]*)\]/i)[1].split(',').map((s) => s.trim().replace(/'/g, ''));
-      expect(markers.sort()).toEqual([...SEEDED_ENTRY_MARKERS].sort());
-      expect(statement).toMatch(/coalesce\(metadata, '\{\}'::jsonb\)/i);
+      expect(statement).not.toMatch(/qualification_id|league_qualifier_of|\?\|/);
     }
   });
 
@@ -340,9 +338,9 @@ describe('law: the migration and the JS lists describe the same constraint', () 
     // A linked player is held by the player index alone.
     expect(key({ status: 'seated', player_id: playerId, metadata: { member_id: memberId } })).toEqual([LIVE_PLAYER_ENTRY_INDEX]);
     expect(key({ status: 'seated', player_id: playerId, metadata: null })).toEqual([LIVE_PLAYER_ENTRY_INDEX]);
-    for (const marker of SEEDED_ENTRY_MARKERS) {
-      expect(key({ status: 'seated', player_id: playerId, metadata: { [marker]: 'x' } })).toEqual([]);
-      expect(key({ status: 'seated', metadata: { member_id: memberId, [marker]: null } })).toEqual([]);
+    for (const marker of ['qualification_id', 'league_qualifier_of']) {
+      expect(key({ status: 'seated', player_id: playerId, metadata: { [marker]: 'x' } })).toEqual([LIVE_PLAYER_ENTRY_INDEX]);
+      expect(key({ status: 'seated', metadata: { member_id: memberId, [marker]: 'x' } })).toEqual([LIVE_MEMBER_ENTRY_INDEX]);
     }
     expect(key({ status: 'registered', metadata: { member_id: null } })).toEqual([]);
     expect(key({ status: 'registered', metadata: { member_id: '' } })).toEqual([]);

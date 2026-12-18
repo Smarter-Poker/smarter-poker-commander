@@ -85,6 +85,7 @@ import {
   LEAGUE_MANAGER_ROLES,
   LEAGUE_SUPERVISOR_ROLES,
 } from '../../../../src/lib/commander/leagueOps';
+import { uniqueViolationKind } from '../../../../src/lib/commander/dbErrors';
 import { recordPromoPayout } from '../../../../src/lib/commander/cageTags';
 import { resolveMemberCashTag, placeMemberTag } from '../../../../src/lib/commander/cashMemberTag';
 import { isReportable } from '../../../../src/lib/commander/w2gRules';
@@ -1083,6 +1084,43 @@ async function actLinkSchedule(req, res, league, staff, body) {
   return res.status(200).json({ success: true, data: { linked } });
 }
 
+const SEATING_REFUSALS = {
+  tournament_not_found: [404, 'NOT_FOUND', 'Championship Event Not Found'],
+  event_over: [409, 'EVENT_OVER', 'The Final Is Already Over'],
+  event_started: [409, 'EVENT_STARTED', 'Seat Qualifiers Before The Final Starts'],
+  already_seeded: [409, 'ALREADY_SEEDED', 'Qualifiers Are Already Seated In This Event'],
+  not_active: [404, 'NOT_FOUND', 'That Seat Is Not Active'],
+};
+
+/**
+ * The only way this file puts a player into the Championship Final. One
+ * database transaction (commander_seat_league_qualifiers): a qualifier who
+ * already holds a live entry keeps it, everyone is seated or nobody is, and
+ * releaseEntryId frees a no-show's seat in the same step that fills it.
+ * Returns the seated entries in row order, or null once a refusal is sent.
+ */
+export async function seatLeagueQualifiers(sb, res, { tournamentId, leagueId, rows, releaseEntryId = null }) {
+  const { data, error } = await sb.rpc('commander_seat_league_qualifiers', {
+    p_tournament_id: tournamentId, p_league_id: leagueId, p_rows: rows, p_release_entry_id: releaseEntryId,
+  });
+  if (error) {
+    if (uniqueViolationKind(error) === 'seat') {
+      sendError(res, 409, 'SEAT_OCCUPIED', 'A Seat The Draw Needs Is Already Taken By Another Player. Nobody Was Seated. Clear The Table Draw And Try Again');
+      return null;
+    }
+    throw error;
+  }
+  const refusal = SEATING_REFUSALS[data?.status];
+  if (refusal) {
+    sendError(res, ...refusal);
+    return null;
+  }
+  if (data?.status !== 'ok' || !Array.isArray(data.entries) || data.entries.length !== rows.length) {
+    throw new Error(`commander_seat_league_qualifiers answered ${data?.status || 'nothing'}`);
+  }
+  return data.entries;
+}
+
 /**
  * Seat the qualifiers in the Championship Final the director created:
  * one entry each with their earned stack, seated by rank-based snake
@@ -1099,10 +1137,6 @@ async function actSeedChampionship(req, res, league, staff, body) {
   if (['running', 'completed', 'cancelled'].includes(String(t.status))) return sendError(res, 409, 'EVENT_STARTED', 'Seat Qualifiers Before The Final Starts');
   const cfg = parseLeagueConfig(league.scoring_system);
   if (!cfg.championship_enabled) return sendError(res, 409, 'NO_CHAMPIONSHIP', 'Turn On The Championship Final In The League Rules First');
-  const { rows: existing } = await readAllPages(() => sb.from('commander_tournament_entries').select('id, metadata, status').eq('tournament_id', tid), { maxRows: 5000 });
-  if (existing.some(e => e.metadata?.league_qualifier_of === league.id && e.status !== 'cancelled')) {
-    return sendError(res, 409, 'ALREADY_SEEDED', 'Qualifiers Are Already Seated In This Event');
-  }
   const board = await loadLeagueBoard(sb, league, { sync: true });
   if (board.summary.exclusion_check_failed) return sendError(res, 503, 'EXCLUSION_CHECK_UNAVAILABLE', 'The Self-Exclusion Check Is Unavailable. Seating Is Held Until It Answers');
   const qualifiers = board.standings.filter(s => s.qualified);
@@ -1111,35 +1145,24 @@ async function actSeedChampionship(req, res, league, staff, body) {
   const mode = body.seeding === 'random' ? 'random' : 'snake';
   const seats = snakeSeatOrder(qualifiers.length, perTable, mode);
   const rows = qualifiers.map((q, i) => ({
-    tournament_id: tid,
     player_id: q.player_id || null,
+    member_id: q.member_id || null,
     player_name: q.player_name || 'Qualifier',
-    registration_method: 'walk_in',
-    payment_method: 'comp',
-    status: 'seated',
     table_number: seats[i].table,
     seat_number: seats[i].seat,
-    current_chips: Math.max(1, Number(q.championship_chips) || Number(t.starting_chips) || 1),
-    metadata: {
-      ...(q.member_id ? { member_id: q.member_id } : {}),
-      league_qualifier_of: league.id,
-      league_rank: q.rank,
-      league_points: q.points,
-      seeding: mode,
-    },
+    chips: Math.max(1, Math.round(Number(q.championship_chips) || Number(t.starting_chips) || 1)),
+    metadata: { league_rank: q.rank, league_points: q.points, seeding: mode },
   }));
-  for (let i = 0; i < rows.length; i += 200) {
-    const { error: insErr } = await sb.from('commander_tournament_entries').insert(rows.slice(i, i + 200));
-    if (insErr) throw insErr;
-  }
-  const settings = t.settings && typeof t.settings === 'object' && !Array.isArray(t.settings) ? t.settings : {};
-  const { error: uErr } = await sb.from('commander_tournaments').update({ settings: { ...settings, league_championship_of: league.id } }).eq('id', tid);
-  if (uErr) throw uErr;
+  const seating = await seatLeagueQualifiers(sb, res, { tournamentId: tid, leagueId: league.id, rows });
+  if (!seating) return;
+  const seated = seating.map((e, i) => ({ ...e, rank: qualifiers[i].rank }));
+  const alreadyRegistered = seated.filter(e => e.adopted).length;
   await writeLeagueAudit(sb, league, staff, 'championship_seeded', `${qualifiers.length} qualifiers seated in ${t.name} by ${mode === 'snake' ? 'rank-based snake seeding' : 'random draw'}`, {
     tournament_id: tid, seeding: mode, seats_per_table: perTable,
-    qualifiers: rows.map(r => ({ name: r.player_name, table: r.table_number, seat: r.seat_number, chips: r.current_chips, rank: r.metadata.league_rank })),
+    already_registered: alreadyRegistered,
+    qualifiers: seated.map(r => ({ name: r.player_name, table: r.table_number, seat: r.seat_number, chips: r.current_chips, rank: r.rank, ...(r.adopted ? { already_registered: true } : {}) })),
   });
-  return res.status(200).json({ success: true, data: { seated: rows.length, seeding: mode, assignments: rows.map(r => ({ player_name: r.player_name, rank: r.metadata.league_rank, table: r.table_number, seat: r.seat_number, chips: r.current_chips })) } });
+  return res.status(200).json({ success: true, data: { seated: seated.length, already_registered: alreadyRegistered, seeding: mode, assignments: seated.map(r => ({ player_name: r.player_name, rank: r.rank, table: r.table_number, seat: r.seat_number, chips: r.current_chips })) } });
 }
 
 /** Lock the season into the Hall of Fame. One snapshot per league, never rewritten. */
@@ -1617,20 +1640,22 @@ async function actNoShow(req, res, league, staff, body) {
   if (board.summary.exclusion_check_failed) return sendError(res, 503, 'EXCLUSION_CHECK_UNAVAILABLE', 'The Self-Exclusion Check Is Unavailable. Seating Is Held Until It Answers');
   const seatedKeys = entries.filter(e => e.status !== 'cancelled').map(e => entryIdentity(e)?.player_key).filter(Boolean);
   const alt = nextAlternate(board.standings, seatedKeys);
-  const { error: cErr } = await sb.from('commander_tournament_entries').update({ status: 'cancelled', cancelled_at: new Date().toISOString(), notes: 'League Final no-show; seat offered to the next alternate' }).eq('id', gone.id);
-  if (cErr) throw cErr;
-  let altRow = null;
-  if (alt) {
-    const { data: ins, error: iErr } = await sb.from('commander_tournament_entries').insert({
-      tournament_id: tid, player_id: alt.player_id || null, player_name: alt.player_name || 'Alternate',
-      registration_method: 'walk_in', payment_method: 'comp', status: 'seated',
-      table_number: gone.table_number, seat_number: gone.seat_number,
-      current_chips: Math.max(1, Number(alt.championship_chips) || Number(t.starting_chips) || 1),
-      metadata: { ...(alt.member_id ? { member_id: alt.member_id } : {}), league_qualifier_of: league.id, league_rank: alt.rank, league_points: alt.points, alternate_for: gone.id },
-    }).select('id, player_name, table_number, seat_number, current_chips').maybeSingle();
-    if (iErr) throw iErr;
-    altRow = ins;
-  }
+  const seating = await seatLeagueQualifiers(sb, res, {
+    tournamentId: tid,
+    leagueId: league.id,
+    releaseEntryId: gone.id,
+    rows: alt ? [{
+      player_id: alt.player_id || null,
+      member_id: alt.member_id || null,
+      player_name: alt.player_name || 'Alternate',
+      table_number: gone.table_number,
+      seat_number: gone.seat_number,
+      chips: Math.max(1, Math.round(Number(alt.championship_chips) || Number(t.starting_chips) || 1)),
+      metadata: { league_rank: alt.rank, league_points: alt.points, alternate_for: gone.id },
+    }] : [],
+  });
+  if (!seating) return;
+  const altRow = seating[0] || null;
   await writeLeagueAudit(sb, league, staff, 'championship_no_show', `${gone.player_name} did not show for ${t.name}${altRow ? `; seat went to ${altRow.player_name} (#${alt.rank})` : '; no alternate was eligible'}`, { tournament_id: tid, no_show_entry_id: gone.id, alternate: altRow });
   return res.status(200).json({ success: true, data: { no_show: gone.player_name, alternate: altRow ? { player_name: altRow.player_name, rank: alt.rank, table: altRow.table_number, seat: altRow.seat_number, chips: altRow.current_chips } : null } });
 }
