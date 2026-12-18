@@ -19,6 +19,7 @@ import {
   readCashierStaffAttribution, readCashierTenderDetails, readCashierVoidReference, readPreviousCreditDealer,
 } from '../../src/lib/commander/cashierReceiptDetails.server';
 import { PROMO_PAYOUT_PREFIX } from '../../src/lib/commander/cageTags';
+import { resolveMemberCashTag, placeMemberTag, stripMemberTags, noteRoomBesideTag, noteBody } from '../../src/lib/commander/cashMemberTag';
 import { refuseIfDayClosed, transactionDayIsClosed, CLOSED_DAY_VOID_MESSAGE } from '../../src/lib/commander/closedDayGuard';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { normalizePromoCode } from '../../src/lib/commander/membershipLifecycle';
@@ -141,6 +142,16 @@ function normalizeRow(tx) {
     type: effectiveType,
     effective_type: effectiveType,
   };
+}
+
+/**
+ * The Cashier page's day summary from raw ledger rows, exactly as GET builds
+ * it (normalizeRow, then buildDailySummary). The nightly cage reconciliation
+ * (src/lib/commander/cageReconciliationCheck.js) uses it so the Cashier leg is
+ * the screen's own number, not a copy of its arithmetic.
+ */
+export function summarizeCashierDay(rawTransactions) {
+  return buildDailySummary((rawTransactions || []).map(normalizeRow));
 }
 
 function buildDailySummary(transactions) {
@@ -616,6 +627,9 @@ export async function handlePost(req, res, staff, operation) {
     // prepaid sales already write and member merge already rewrites), so the
     // row is this member's by id and not by a shared name. Membership and
     // prepaid sales bind the member inside their own settlement functions.
+    // 2026-12-18: the tag is decided by the database's one rule
+    // (commander_member_cash_tag via cashMemberTag.js) and placed by the one
+    // helper, like every other cage writer.
     let linkedMemberId = null;
     const memberLinkOffered = suppliedMemberId !== undefined && suppliedMemberId !== null && suppliedMemberId !== '';
     if (memberLinkOffered && !membershipSale && !req.body?.prepaid_card && !isTableChipOp) {
@@ -623,31 +637,27 @@ export async function handlePost(req, res, staff, operation) {
       if (!linkedMemberId) {
         return res.status(400).json({ success: false, code: 'INVALID_MEMBER', error: 'Invalid Member ID' });
       }
-      const { data: memberRow, error: memberErr } = await getSupabase()
-        .from('commander_members')
-        .select('id, venue_id')
-        .eq('id', linkedMemberId)
-        .maybeSingle();
-      if (memberErr) {
-        console.error('[cashier] member lookup error:', memberErr.message || memberErr);
+      let tag = '';
+      try {
+        tag = await resolveMemberCashTag(getSupabase(), venue_id, { memberId: linkedMemberId });
+      } catch (memberErr) {
+        console.error('[cashier] member lookup error:', memberErr?.message || memberErr);
         return res.status(503).json({ success: false, code: 'MEMBER_CHECK_UNAVAILABLE', error: 'Could Not Verify The Member, Try Again' });
       }
-      if (!memberRow || memberRow.venue_id === null || memberRow.venue_id === undefined
-        || String(memberRow.venue_id) !== String(venue_id)) {
+      if (!tag) {
         return res.status(404).json({ success: false, code: 'MEMBER_NOT_FOUND', error: 'Member Not Found For This Room' });
       }
-      const tag = memberTagFor(linkedMemberId);
-      const withoutTags = String(notes || '').replace(/\s*\[MEMBER:[^\]]*\]/gi, '').trim();
-      if (withoutTags.length + tag.length + 1 > MAX_NOTES_LENGTH) {
+      const room = noteRoomBesideTag(tag, MAX_NOTES_LENGTH);
+      if (stripMemberTags(notes).length > room) {
         return res.status(400).json({
           success: false,
-          error: `Notes Must Be ${MAX_NOTES_LENGTH - tag.length - 1} Characters Or Fewer When A Member Is Selected`,
+          error: `Notes Must Be ${room} Characters Or Fewer When A Member Is Selected`,
         });
       }
-      notes = withoutTags ? `${withoutTags} ${tag}` : tag;
+      notes = placeMemberTag(notes, tag);
     } else if (notes && !membershipSale && !req.body?.prepaid_card) {
       // The tag is an identity claim. Only the verified branch above writes it.
-      notes = notes.replace(/\s*\[MEMBER:[^\]]*\]/gi, '').trim() || null;
+      notes = stripMemberTags(notes) || null;
     }
 
     const parsedSeatNumber = seat_number !== undefined && seat_number !== null && seat_number !== ''
@@ -1071,7 +1081,7 @@ export async function handlePatch(req, res, staff, operation) {
     }
 
     const cardSale = existing.type === 'time_purchase' && !existing.session_id &&
-      (existing.prepaid_receipt_id || /^Time Purchase:/i.test(existing.notes || ''));
+      (existing.prepaid_receipt_id || /^Time Purchase:/i.test(noteBody(existing.notes)));
     if (req.body.prepaid_void === true && !cardSale) {
       return res.status(409).json({ success:false,error:'This Transaction Is Not A Prepaid Card Purchase' });
     }

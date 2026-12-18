@@ -64,6 +64,11 @@ describe('cash rows written in the database carry the member', () => {
     expect(bodies.has(HELPER)).toBe(true);
     for (const [name, { body, file }] of bodies) {
       if (name === HELPER || file < CUTOVER) continue;
+      // The member merge rewrites an EXISTING tag from the merged member to the
+      // kept one (`replace(notes, '[MEMBER:<source>]', '[MEMBER:<target>]')`):
+      // it moves a tag, it never decides one. Its other tag text is checked by
+      // the test below.
+      if (name === 'commander_merge_duplicate_members') continue;
       expect(`${name} in ${file}: ${/'\[MEMBER:/i.test(body)}`).toBe(`${name} in ${file}: false`);
     }
   });
@@ -92,5 +97,14 @@ describe('cash rows written in the database carry the member', () => {
       if (!body.includes(HELPER) && !NO_MEMBER_BY_DESIGN[name]) missing.push(`${name} (${firstFile})`);
     }
     expect(missing).toEqual([]);
+  });
+
+  it('the member merge only rewrites existing tags, from source to target, in its own venue', () => {
+    const fn = bodies.get('commander_merge_duplicate_members');
+    expect(fn).toBeTruthy();
+    const builds = fn.body.match(/'\[MEMBER:'[^;]*/g) || [];
+    expect(builds.length).toBeGreaterThan(0);
+    for (const b of builds) expect(b).toMatch(/p_source_id::text|p_target_id::text/);
+    expect(fn.body).toMatch(/update public\.commander_cash_transactions\s+set notes = replace\(notes, '\[MEMBER:' \|\| p_source_id::text \|\| '\]', '\[MEMBER:' \|\| p_target_id::text \|\| '\]'\)\s+where venue_id = p_venue_id/);
   });
 });

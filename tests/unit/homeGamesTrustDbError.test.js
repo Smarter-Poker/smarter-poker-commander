@@ -16,6 +16,7 @@ const raised = {
   LISTING_TEXT_NOT_ALLOWED: { code: 'P0001', message: 'LISTING_TEXT_NOT_ALLOWED', details: 'rake', hint: 'Hosts Cannot Take A Rake, House Cut Or Any Fee For Hosting' },
   AGE_CONFIRMATION_REQUIRED: { code: 'P0001', message: 'AGE_CONFIRMATION_REQUIRED', details: null, hint: 'Confirm You Are At Least 21, Or The Legal Age For Poker Where You Live, Before Requesting A Seat' },
   RATE_LIMITED: { code: 'P0001', message: 'RATE_LIMITED', details: 'join', hint: 'Daily limit of 10 reached. Try again tomorrow.' },
+  ONBOARDING_REQUIRED: { code: 'P0001', message: 'ONBOARDING_REQUIRED', details: null, hint: 'Complete the Home Games welcome flow (age, jurisdiction, policy acceptance) before using Home Games.' },
 };
 const res = () => ({ headers: {}, setHeader(k, v) { this.headers[k] = v; }, status(c) { this.code = c; return this; }, json(d) { this.body = d; return this; } });
 
@@ -25,6 +26,7 @@ describe('mapTrustDbError', () => {
     ['LISTING_TEXT_NOT_ALLOWED', 400],
     ['AGE_CONFIRMATION_REQUIRED', 403],
     ['RATE_LIMITED', 429],
+    ['ONBOARDING_REQUIRED', 403],
   ])('%s is %i with the code, the DETAIL and the HINT', (code, status) => {
     const e = raised[code];
     expect(mapTrustDbError(e)).toEqual({ status, body: { success: false, error: code, details: e.details, message: e.hint } });

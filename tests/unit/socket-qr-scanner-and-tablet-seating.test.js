@@ -1205,7 +1205,8 @@ describe('9. Wave 5 Full QR Ecosystem (LRU Cache, Seat Transfer QR, Security Flo
 
     // Cashier, Player Boxes, Verify-Receipt, TD Chips/Payouts, Promos/High-Hands, Incidents, Kiosk, Displays, Wallet, Members, Shift Handoff
     expect(read('pages/commander/cashier.js')).toContain('cashier-station-scan-mode');
-    expect(read('pages/commander/cashier.js')).toContain('cashier-preorder-pickup-banner');
+    expect(read('pages/commander/cashier.js')).toContain('<CashierPreorderPickupBanner');
+    expect(read('src/components/commander/cashier/CashierPreorderPickupBanner.jsx')).toContain('cashier-preorder-pickup-banner');
     expect(read('src/components/commander/cashier/CageComplianceDrawer.jsx')).toContain('player-box-dual-custody-strip');
     expect(read('pages/commander/verify-receipt.js')).toContain('verify-receipt-supervisor-actions');
     expect(read('pages/commander/td/[tournamentId]/chips.js')).toContain('chips-bag-unbag-toggle');

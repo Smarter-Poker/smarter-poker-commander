@@ -70,4 +70,33 @@ SQL
 # Grants: the helper and the four functions stay server-only.
 [[ "$("${psql[@]}" -c "select has_function_privilege('anon','public.commander_member_cash_tag(integer,text,uuid)','execute') or has_function_privilege('authenticated','public.commander_member_cash_tag(integer,text,uuid)','execute') or has_function_privilege('authenticated','public.fn_commander_promo_payout_atomic(integer,text,uuid,text,numeric,text,uuid,integer,uuid,uuid,text,text,jsonb,text,text,date,numeric,jsonb,timestamp with time zone,uuid)','execute')")" = f ]]
 [[ "$("${psql[@]}" -c "select has_function_privilege('service_role','public.commander_member_cash_tag(integer,text,uuid)','execute')")" = t ]]
-echo 'Passed member tags on database-written cash rows: venue isolation, account fallback, ambiguity, tag placement, replay and grants.'
+# Backfill of older rows (20261218034319): only rows whose entry resolves to one
+# member of the row's venue are tagged, the tag leads, the old note is audited,
+# and a second run changes nothing.
+"${psql[@]}" <<'SQL'
+CREATE TABLE public.backfill_audit (venue_id integer, action text, target_id text, changes jsonb, metadata jsonb);
+CREATE FUNCTION public.log_audit_event(p_venue_id integer, p_user_id uuid, p_staff_id uuid, p_actor_type text,
+  p_action text, p_action_category text, p_target_type text, p_target_id text, p_changes jsonb, p_metadata jsonb)
+RETURNS uuid LANGUAGE sql AS $$
+  INSERT INTO public.backfill_audit VALUES (p_venue_id, p_action, p_target_id, p_changes, p_metadata); SELECT gen_random_uuid();
+$$;
+INSERT INTO public.commander_cash_transactions (id, venue_id, notes) VALUES
+  ('66666666-0000-4000-8000-000000000001', 1, 'Tournament Rebuy: Ann (ID: 33333333-0000-4000-8000-000000000001)'),
+  ('66666666-0000-4000-8000-000000000002', 1, 'Tournament Rebuy: Walk Up (ID: 33333333-0000-4000-8000-000000000004)'),
+  ('66666666-0000-4000-8000-000000000003', 2, 'Tournament Rebuy: Ann (ID: 33333333-0000-4000-8000-000000000001)'),
+  ('66666666-0000-4000-8000-000000000004', 1, 'Tournament: Nightly (Buy-In: $100, Fee: $20)');
+SQL
+backfill='supabase/migrations/20261218034319_commander_cash_member_tag_backfill.sql'
+"${psql[@]}" -f "$backfill" 2>/dev/null
+row() { "${psql[@]}" -c "select notes from commander_cash_transactions where id='66666666-0000-4000-8000-00000000000$1'"; }
+[[ "$(row 1)" = "[MEMBER:$A] Tournament Rebuy: Ann (ID: 33333333-0000-4000-8000-000000000001)" ]]
+[[ "$(row 2)" = "Tournament Rebuy: Walk Up (ID: 33333333-0000-4000-8000-000000000004)" ]]
+[[ "$(row 3)" = "Tournament Rebuy: Ann (ID: 33333333-0000-4000-8000-000000000001)" ]]
+[[ "$(row 4)" = "Tournament: Nightly (Buy-In: \$100, Fee: \$20)" ]]
+[[ "$("${psql[@]}" -c "select count(*) || ':' || min(changes->'notes'->>'old') from backfill_audit where target_id='66666666-0000-4000-8000-000000000001'")" = "1:Tournament Rebuy: Ann (ID: 33333333-0000-4000-8000-000000000001)" ]]
+"${psql[@]}" -f "$backfill" 2>/dev/null
+[[ "$("${psql[@]}" -c "select count(*) from backfill_audit")" = 1 ]]
+proof="$(sed -n '1s/^-- @live-proof: //p' "$backfill")"
+[[ "$("${psql[@]}" -c "select $proof")" = t ]]
+
+echo 'Passed member tags on database-written cash rows: venue isolation, account fallback, ambiguity, tag placement, replay, grants and the audited, idempotent backfill.'

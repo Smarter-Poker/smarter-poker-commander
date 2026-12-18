@@ -6,6 +6,8 @@
  * offline and add zero media requests.
  */
 
+import { isMemberIdExpired } from './memberIdExpired';
+export { isMemberIdExpired };
 import { commanderFetch } from './commanderFetch';
 import { isAudioMuted } from './soundEngine';
 
@@ -366,12 +368,8 @@ export function evaluateMemberScanAlerts(member, now = new Date()) {
     alerts.push({ code: 'MEMBERSHIP_EXPIRED', severity: 'warn', label: 'Membership Expired' });
   }
 
-  if (member.id_expiry) {
-    const expStr = String(member.id_expiry).slice(0, 10);
-    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    if (/^\d{4}-\d{2}-\d{2}$/.test(expStr) && expStr < todayStr) {
-      alerts.push({ code: 'ID_EXPIRED', severity: 'warn', label: 'ID Expired' });
-    }
+  if (isMemberIdExpired(member, now)) {
+    alerts.push({ code: 'ID_EXPIRED', severity: 'warn', label: 'ID Expired' });
   }
 
   // Pre-Transaction Title 31 / MTL Early-Warning Banner

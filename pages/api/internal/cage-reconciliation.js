@@ -1,0 +1,79 @@
+/**
+ * GET /api/internal/cage-reconciliation
+ *
+ * The nightly cage reconciliation as an HTTP job for the Open Claw dispatcher
+ * (daily 05:10 America/Chicago), with the same auth and run record as
+ * /api/internal/login-bridge-probe (CLAUDE.md section 4): `X-Probe-Ticket`
+ * from a hub relay, or the CRON_SECRET bearer. Each run is written to
+ * cron_execution_log as /commander/internal/cage-reconciliation.
+ *
+ * For every venue with cage activity in its previous business day it compares
+ * the expected drawer cash from the Cashier summary, Close Day, the Shift
+ * Handoff Z report and a raw ledger sum (src/lib/commander/cageReconciliationCheck.js).
+ * 200 when they all agree to the cent; 500 with the findings otherwise, so the
+ * dispatcher alerts. Read-only: nothing is corrected here.
+ *
+ * Runbook: docs/runbooks/cashier.md
+ */
+import crypto from 'crypto';
+import { createClient } from '../../../src/lib/supabaseServerClient';
+import { authorizeInternalProbe, recordCronRun } from '../../../src/lib/probe/internalJobAuth';
+import { runCageReconciliation, RUNBOOK_PATH } from '../../../src/lib/commander/cageReconciliationCheck';
+import { classifyCashTxType, summarizeCashierDay } from '../cashier';
+
+export const CRON_JOB_NAME = '/commander/internal/cage-reconciliation';
+export const config = { maxDuration: 60 };
+
+function admin() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) return null;
+  return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+}
+
+export default async function handler(req, res) {
+  const requestId = req.headers?.['x-request-id'] ? String(req.headers['x-request-id']).slice(0, 128) : crypto.randomUUID();
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('x-request-id', requestId);
+  if (req.method !== 'GET') {
+    res.setHeader('Allow', 'GET');
+    return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
+  }
+  const auth = authorizeInternalProbe(req);
+  if (!auth.ok) return res.status(auth.status).json({ ...auth.body, request_id: requestId });
+
+  const startedAt = Date.now();
+  const db = admin();
+  if (!db) return res.status(503).json({ ok: false, error: 'Database Not Configured', request_id: requestId });
+
+  let report;
+  try {
+    report = await runCageReconciliation(db, { classify: classifyCashTxType, cashierSummary: summarizeCashierDay });
+  } catch (err) {
+    const error = `Reconciliation Could Not Run: ${String(err?.message || err).slice(0, 200)} (runbook ${RUNBOOK_PATH})`;
+    console.error('[cage-reconciliation] could not run', requestId, err?.message || err);
+    await recordCronRun(db, { jobName: CRON_JOB_NAME, startedAt, ok: false, result: { request_id: requestId }, error, tag: '[cage-reconciliation]' });
+    return res.status(500).json({ ok: false, failure_code: 'RECONCILIATION_UNAVAILABLE', error, request_id: requestId, runbook: RUNBOOK_PATH });
+  }
+
+  const summary = { ...report, elapsed_ms: Date.now() - startedAt, at: new Date().toISOString(), request_id: requestId, auth: auth.via };
+  if (!report.ok) {
+    const first = report.findings[0];
+    const error = [
+      ...report.findings.map((f) => `venue ${f.venue_id} ${f.business_date}: ${f.disagreeing.join(', ')} disagree (${Object.entries(f.figures).map(([k, v]) => `${k} ${v}`).join(', ')})`),
+      ...report.errors.map((e) => `venue ${e.venue_id}: ${e.error}`),
+    ].join('; ') + ` (runbook ${RUNBOOK_PATH})`;
+    console.error('[cage-reconciliation] FAILED', JSON.stringify({ request_id: requestId, findings: report.findings, errors: report.errors }));
+    await recordCronRun(db, { jobName: CRON_JOB_NAME, startedAt, ok: false, result: summary, error, tag: '[cage-reconciliation]' });
+    return res.status(500).json({
+      ok: false,
+      failure_code: first ? 'DRAWER_FIGURES_DISAGREE' : 'VENUE_UNREADABLE',
+      failed: report.findings.length + report.errors.length,
+      message: `Cage Reconciliation Found Differences. See ${RUNBOOK_PATH}`,
+      ...summary,
+    });
+  }
+  console.log(`[cage-reconciliation] ok checked=${report.checked} req=${requestId}`);
+  await recordCronRun(db, { jobName: CRON_JOB_NAME, startedAt, ok: true, result: summary, tag: '[cage-reconciliation]' });
+  return res.status(200).json(summary);
+}

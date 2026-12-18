@@ -4,6 +4,7 @@
  * POST: Create a new member (preserves supplied member_number or auto-generates PREFIX-NNNNN + qr_code)
  */
 import { filterCurrentPlans } from '../../../src/lib/commander/memberDefaults';
+import { idExpiryRequirement, normalizeMemberIdType } from '../../../src/lib/commander/memberIdTypes';
 import crypto from 'crypto';
 import { createRequestId, replayCreate } from '../../../src/lib/commander/createRequest';
 import { filterBatchQuery } from '../../../src/lib/commander/testDataFilter';
@@ -17,6 +18,7 @@ import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZ
 import { denyUnlessRole, CASHIER_VIEW_ROLES, ID_DOCUMENT_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { memberRowFor, maySeeMemberIdDocuments } from '../../../src/lib/commander/memberPrivacy';
+import { withIdExpired, venueTodayKey } from '../../../src/lib/commander/memberIdExpiry';
 import {
   normalizeIdSecurityConfig,
   computeAgeYears,
@@ -57,7 +59,6 @@ function getSupabase() {
 
 const VALID_STATUSES = ['active', 'suspended', 'expired', 'banned'];
 const EARNED_TIER_FILTERS = new Set(['Standard', 'Gold', 'Platinum', 'VIP', 'Tier5', 'almost_next']);
-const ALLOWED_ID_TYPES = new Set(['drivers_license', 'state_id', 'passport', 'id_card', 'military_id', 'tribal_id', 'other']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LINKED_PROFILE_SELECT = 'id, username, display_name, full_name, avatar_url';
 
@@ -354,11 +355,12 @@ async function handleList(req, res, staff) {
   // date_of_birth, id_number, id_type, id_state, id_expiry and address go to
   // the desk roles only (memberPrivacy.js, 2026-12-10); MemberDetailPanel
   // leaves a field it was not sent out of its save, so nothing is wiped.
+  const listTodayKey = await venueTodayKey(getSupabase(), venue_id);
   return res.status(200).json({
     success: true,
     data: {
       members: (members || []).map((m) => {
-        const clean = memberRowFor(staff, m);
+        const clean = withIdExpired(memberRowFor(staff, m), listTodayKey);
         const liveAvatar = m.user_id ? avatarByUserId.get(String(m.user_id)) || null : null;
         return {
           ...clean,
@@ -441,10 +443,12 @@ async function handleCreate(req, res, staff) {
     ? String(rawStatus || 'active').toLowerCase()
     : 'active';
 
-  const normalizedIdType = id_type ? String(id_type).trim().toLowerCase() : 'drivers_license';
-  if (!ALLOWED_ID_TYPES.has(normalizedIdType)) {
+  const normalizedIdType = id_type ? normalizeMemberIdType(String(id_type)) : 'drivers_license';
+  if (!normalizedIdType) {
     return res.status(400).json({ success: false, error: 'Invalid ID Type' });
   }
+  const idExpiryMissing = idExpiryRequirement(normalizedIdType, idExpiryResult.value);
+  if (idExpiryMissing) return res.status(idExpiryMissing.status).json(idExpiryMissing.body);
 
   const trimmedFirst = String(first_name).trim();
   const trimmedLast = String(last_name).trim();

@@ -656,6 +656,7 @@ export default function MemberDetailPanel({
     onReleaseFaceReader,
     onNavigate,
     onPrintCard,
+    onReplaceLostCard = null,
     isExcluded = false,
     canResendInvite = true,
     printFormat = '80mm',
@@ -1766,6 +1767,7 @@ export default function MemberDetailPanel({
                                             <option value="id_card">Passport Card / Travel ID</option>
                                             <option value="military_id">Military ID</option>
                                             <option value="tribal_id">Tribal ID</option>
+                                            <option value="temporary_paper_id">Temporary Paper ID (30-Day)</option>
                                             <option value="other">Other</option>
                                         </select>
                                     </Field>
@@ -2207,7 +2209,7 @@ export default function MemberDetailPanel({
                                     {/* Club Status */}
                                     <button
                                         type="button"
-                                        onClick={() => navigateToRoute(`/commander/cashier?action=membership&member=${encodeURIComponent(formatMemberRouteName(activeMember))}&member_id=${encodeURIComponent(activeMember.id ?? '')}`)}
+                                        onClick={() => navigateToRoute(`/commander/cashier?action=membership&member_id=${encodeURIComponent(activeMember.id ?? '')}`)}
                                         className="bg-[#0A1829] rounded-lg p-3 text-center border border-[#445E77] hover:bg-[#132A42]/50 transition-colors cursor-pointer block w-full"
                                     >
                                         <div className="w-8 h-8 rounded-full mx-auto mb-2 flex items-center justify-center"
@@ -2225,7 +2227,7 @@ export default function MemberDetailPanel({
                                     {/* Available Time */}
                                     <button
                                         type="button"
-                                        onClick={() => navigateToRoute(`/commander/cashier?action=addtime&member=${encodeURIComponent(formatMemberRouteName(activeMember))}&member_id=${encodeURIComponent(activeMember.id ?? '')}`)}
+                                        onClick={() => navigateToRoute(`/commander/cashier?action=addtime&member_id=${encodeURIComponent(activeMember.id ?? '')}`)}
                                         className="bg-[#0A1829] rounded-lg p-3 text-center border border-[#445E77] hover:bg-[#132A42]/50 transition-colors cursor-pointer block w-full"
                                     >
                                         <div className="w-8 h-8 rounded-full mx-auto mb-2 flex items-center justify-center bg-[#1054AE]/20">
@@ -2240,7 +2242,7 @@ export default function MemberDetailPanel({
                                     {/* Comps Available */}
                                     <button
                                         type="button"
-                                        onClick={() => navigateToRoute(`/commander/comps?member=${encodeURIComponent(formatMemberRouteName(activeMember))}&member_id=${encodeURIComponent(activeMember.id ?? '')}`)}
+                                        onClick={() => navigateToRoute(`/commander/comps?member_id=${encodeURIComponent(activeMember.id ?? '')}`)}
                                         className="bg-[#0A1829] rounded-lg p-3 text-center border border-[#445E77] hover:bg-[#132A42]/50 transition-colors cursor-pointer block w-full"
                                     >
                                         <div className="w-8 h-8 rounded-full mx-auto mb-2 flex items-center justify-center bg-[#0C55C0]/20">
@@ -2291,6 +2293,17 @@ export default function MemberDetailPanel({
                             ) : (
                                 <button onClick={() => { setPrintCardError(''); setShowCard(true); }} className="w-full py-2.5 bg-[#132A42] text-[#F2F7FF] rounded-lg text-sm font-medium flex items-center justify-center gap-2 hover:bg-[#1B3753] transition-colors">
                                     <Printer className="w-4 h-4" /> Show / Print Card
+                                </button>
+                            )}
+
+                            {typeof onReplaceLostCard === 'function' && (
+                                <button
+                                    type="button"
+                                    data-testid="member-detail-replace-lost-card-button"
+                                    onClick={() => onReplaceLostCard(activeMember)}
+                                    className="w-full py-2.5 bg-[#EF4444]/10 hover:bg-[#EF4444]/20 border border-[#EF4444]/30 text-[#EF4444] rounded-lg text-sm font-medium flex items-center justify-center gap-2 transition-colors"
+                                >
+                                    <AlertTriangle className="w-4 h-4" /> Lost / Stolen Card
                                 </button>
                             )}
                         </>

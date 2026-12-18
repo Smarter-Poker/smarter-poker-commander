@@ -86,6 +86,7 @@ import {
   LEAGUE_SUPERVISOR_ROLES,
 } from '../../../../src/lib/commander/leagueOps';
 import { recordPromoPayout } from '../../../../src/lib/commander/cageTags';
+import { resolveMemberCashTag, placeMemberTag } from '../../../../src/lib/commander/cashMemberTag';
 import { isReportable } from '../../../../src/lib/commander/w2gRules';
 import { businessDateKey, zonedTimeToDate, formatDateKey } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../../src/lib/commander/venueTimeZone';
@@ -1187,6 +1188,18 @@ async function actArchive(req, res, league, staff) {
 /** Season dues at the cage: a ledger row, a receipt reference and a paid badge. */
 const DUES_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor', 'cashier', 'td'];
 
+/**
+ * The cage ledger's [MEMBER:<id>] tag for a league player's cage row
+ * (2026-12-18), decided by the database's one rule through the shared
+ * cashMemberTag.js path: this venue's member when the player names one, else
+ * the single member of this venue on the player's account, else nothing. A
+ * walk-up known only by name has no member to tag and makes no call. An error
+ * throws, so the collection stops before any money is recorded.
+ */
+function leagueMemberTag(sb, venueId, p) {
+  return resolveMemberCashTag(sb, venueId, { memberId: p.member_id || null, playerId: p.player_id || null });
+}
+
 /** One player's dues at the cage. Returns { ok, receipt } or { ok: false, status, code, message }. */
 async function collectDuesFor(league, staff, body) {
   const p = playerFromBody(body);
@@ -1200,6 +1213,7 @@ async function collectDuesFor(league, staff, body) {
   if (mErr) throw mErr;
   if (mem?.dues_paid) return { ok: false, status: 409, code: 'DUES_PAID', message: 'Dues Are Already Paid For This Player' };
   const venueId = leagueHomeVenue(league, staff);
+  const memberTag = await leagueMemberTag(sb, venueId, p);
   const { data: tx, error: txErr } = await sb.from('commander_cash_transactions').insert({
     venue_id: venueId,
     player_name: p.player_name || 'League Member',
@@ -1207,7 +1221,7 @@ async function collectDuesFor(league, staff, body) {
     amount,
     payment_method: method,
     processed_by: staffUuid(staff),
-    notes: `League dues: ${league.name}${league.season ? ` (${league.season})` : ''}`.slice(0, 500),
+    notes: placeMemberTag(`League dues: ${league.name}${league.season ? ` (${league.season})` : ''}`, memberTag, { maxLength: 500 }),
     idempotency_key: `league-dues:${league.id}:${p.player_key}`.slice(0, 200),
   }).select('id, created_at').maybeSingle();
   let cageTx = tx;
@@ -1321,8 +1335,13 @@ async function actPayPlace(req, res, league, staff, body) {
   if (!row || !row.player_key || !(row.amount > 0)) return sendError(res, 409, 'NOTHING_TO_PAY', 'No Prize Is Owed For That Place');
   if (row.withheld) return sendError(res, 409, 'PLAYER_REMOVED', `${row.player_name || 'This Player'} Has Come Off The Board (Self-Excluded, Banned Or Moved). This Prize Is Held For A Manager Decision`);
   const venueId = leagueHomeVenue(league, staff);
+  // The prize row carries the winner's member tag (2026-12-18), as the
+  // database's promotion payouts do: placed last, after "[PROMO PAYOUT]".
+  const winnerKey = String(row.player_key);
   const ledger = await recordPromoPayout(sb, {
     venueId,
+    memberId: winnerKey.startsWith('m:') ? winnerKey.slice(2) : null,
+    playerId: winnerKey.startsWith('p:') ? winnerKey.slice(2) : null,
     amount: row.amount,
     playerName: row.player_name,
     label: `League season prize: ${league.name}${league.season ? ` (${league.season})` : ''}, place ${place}`,
