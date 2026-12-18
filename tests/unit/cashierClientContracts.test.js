@@ -40,8 +40,8 @@ import CashierSeatAndTournamentModal from '../../src/components/commander/cashie
 import PlayerHistoryModal from '../../src/components/commander/cashier/PlayerHistoryModal';
 import CageOperationModal from '../../src/components/commander/cashier/CageOperationModal';
 import { CashierTransactionLogPanel } from '../../src/components/commander/cashier/CashierSecondaryModals';
-import { matchChipPreorder, mergeLedgerPages, realMemberId } from '../../src/lib/commander/cashierFlow';
-import { registrationRefusal, splitHistoryByMatch, splitTournamentsByStaleness, title31ForMember, title31NeedsAlert, playerEntryIdBatches } from '../../src/lib/commander/cashierDialogRules';
+import { mergeLedgerPages, realMemberId } from '../../src/lib/commander/cashierFlow';
+import { matchChipPreorder, registrationRefusal, splitHistoryByMatch, splitTournamentsByStaleness, title31ForMember, title31NeedsAlert, playerEntryIdBatches } from '../../src/lib/commander/cashierDialogRules';
 
 const read = (file) => readFileSync(resolve(process.cwd(), file), 'utf8');
 const json = (body, status = 200) => ({
@@ -300,14 +300,20 @@ describe('2. Chip pre-order pickup', () => {
   });
 
   it('source: the page asks by member_id, sends no name, and gates the name-only dispense', () => {
-    const src = read('pages/commander/cashier.js');
+    // 2026-12-18: the banner moved out of the page into a lazy-loaded component
+    // (first-load weight); the page renders it for the selected player.
+    const page = read('pages/commander/cashier.js');
+    expect(page).toContain("import('../../src/components/commander/cashier/CashierPreorderPickupBanner')");
+    expect(page).toContain('<CashierPreorderPickupBanner');
+    expect(page).not.toMatch(/chip-preorder\?[^`'"]*player_name=/);
+    const src = read('src/components/commander/cashier/CashierPreorderPickupBanner.jsx');
     // 2026-12-17 (identity gaps): the member lookup also asks for same-name
     // orders, which the server finds from the member record. Still no name.
     expect(src).toContain('`${base}&member_id=${encodeURIComponent(preorderMemberId)}&include_name_matches=1`');
     expect(src).toContain("nameMatchedOrders: forMember.filter((order) => order?.matched_by === 'name'),");
     expect(src).toContain('if (!matchedPreorder.confirmed && !preorderIdentityConfirmed) return;');
     expect(src).toContain('disabled={dispensingPreorder || (!matchedPreorder.confirmed && !preorderIdentityConfirmed)}');
-    expect(src).toContain('<ChipPreorderQueuePanel member={selectedPlayer} />');
+    expect(page).toContain('<ChipPreorderQueuePanel member={selectedPlayer} />');
     expect(src).not.toContain("String(o?.player_name || '').trim().toLowerCase() === norm");
     expect(src).not.toMatch(/chip-preorder\?[^`'"]*player_name=/);
   });

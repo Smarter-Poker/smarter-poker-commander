@@ -17940,5 +17940,7 @@
   "Includes ${{1}} Of Same-Name Activity Not Linked To A Card - Verify ID": "Incluye ${{1}} De Actividad Con El Mismo Nombre No Vinculada A Una Tarjeta - Verifique La Identificación",
   "Lost / Stolen Card": "Tarjeta Perdida / Robada",
   "A Temporary Paper ID Needs Its Expiry Date": "Una Identificación Temporal En Papel Necesita Su Fecha De Vencimiento",
-  "Temporary Paper ID (30-Day": "Identificación Temporal En Papel (30 Días"
+  "Temporary Paper ID (30-Day": "Identificación Temporal En Papel (30 Días",
+  "A Previous Registration Is Being Completed": "Se Está Completando Un Registro Anterior",
+  "{{1}} In {{2}} Was Sent But Not Confirmed. Press Register Once To Finish It. It Will Not Be Charged Twice": "{{1}} En {{2}} Se Envió Pero No Se Confirmó. Presiona Registrar Una Vez Para Terminarlo. No Se Cobrará Dos Veces"
 }
