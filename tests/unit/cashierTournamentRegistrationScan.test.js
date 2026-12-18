@@ -15,6 +15,7 @@ import { resolve } from 'node:path';
 import { createElement as h } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readCashierWindow } from './helpers/cashierSource.js';
 
 const fetchMock = vi.fn();
 vi.mock('../../src/lib/commander/commanderFetch', () => ({
@@ -225,8 +226,8 @@ describe('Cashier audit repairs', () => {
 });
 
 describe('Cashier page lookup return path (source contract)', () => {
-  const page = readFileSync(resolve(__dirname, '../../pages/commander/cashier.js'), 'utf8');
-  const modal = readFileSync(resolve(__dirname, '../../src/components/commander/cashier/CashierSeatAndTournamentModal.jsx'), 'utf8');
+  const page = readCashierWindow('page');
+  const modal = readCashierWindow('registration');
 
   it('the dialog owns its scanner: the page no longer closes it to scan', () => {
     expect(page).not.toContain('onRequestScan');

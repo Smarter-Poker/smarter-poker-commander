@@ -785,7 +785,8 @@ describe('Source contracts: Members framed-box click & Universal Auto-Print Stan
     expect(read('pages/commander/td/[tournamentId]/chips.js')).not.toContain('printHtml(');
     expect(read('src/components/commander/tournaments/PayoutPaySheet.jsx')).toContain('autoPrintReceipt');
     expect(read('src/components/commander/tournaments/CagePayoutsCard.jsx')).toContain('autoPrintReceipt');
-    expect(read('pages/commander/cashier.js')).toContain('autoPrintThermalReceipt');
+    expect(read('src/components/commander/cashier/cashierChipActions.js')).toContain('autoPrintThermalReceipt');
+    expect(read('src/components/commander/cashier/cashierMemberSales.js')).toContain('autoPrintThermalReceipt');
     expect(read('src/components/commander/cashier/ThermalReceiptModal.jsx')).toContain('autoPrintThermalReceipt');
     expect(read('pages/commander/comps.js')).toContain('autoPrintReceipt');
     expect(read('pages/commander/time-billing.js')).toContain('autoPrintReceipt');
@@ -1830,7 +1831,7 @@ describe('Phase 7: Casino POS & Print Suite v2.0 Permanent Regression Suite', ()
   it('wires all Phase 7 POS v2.0 controls, alerts, void slips, Z-tapes, and digital mirrors across Commander screens', () => {
     expect(read('pages/commander/cashier.js')).toContain('PrinterHealthBanner');
     expect(read('pages/commander/cashier.js')).toContain('open_drawer_no_sale');
-    expect(read('pages/commander/cashier.js')).toContain('buildVoidReceiptHtml');
+    expect(read('src/components/commander/cashier/cashierVoidAction.js')).toContain('buildVoidReceiptHtml');
     expect(read('pages/commander/close-day.js')).toContain('printThermalZTape');
     expect(read('pages/commander/close-day.js').split('\n').length).toBeLessThan(850);
     expect(read('pages/commander/shift-handoff.js')).toContain('handlePrintThermalZTape');

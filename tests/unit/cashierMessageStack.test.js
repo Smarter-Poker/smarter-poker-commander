@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { MESSAGE_STACK_CAP, SUCCESS_MESSAGE_MS, dismissCashierMessage, expireCashierMessages, isStickyMessage, nextCashierMessageExpiry, pushCashierMessage } from '../../src/lib/commander/cashierFlow';
+import { readCashierWindow } from './helpers/cashierSource.js';
 
 const push = (stack, type, text, id, now = 1000) => pushCashierMessage(stack, { type, text }, { id, now });
 
@@ -82,8 +83,8 @@ describe('cashier message stack', () => {
 });
 
 describe('cashier page toast (source contract)', () => {
-  const page = readFileSync(resolve(__dirname, '../../pages/commander/cashier.js'), 'utf8');
-  const toast = page.slice(page.indexOf('data-testid="cashier-toast"') - 400, page.indexOf('{loading ? ('));
+  const page = readCashierWindow('page');
+  const toast = readFileSync(resolve(__dirname, '../../src/components/commander/cashier/CashierMessages.jsx'), 'utf8');
 
   it('routes every message through the stack and has no blanket five second clear', () => {
     expect(page).toContain('setMessages((stack) => pushCashierMessage(stack, next, { id, now: Date.now() }));');

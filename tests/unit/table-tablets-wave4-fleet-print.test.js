@@ -13,6 +13,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { CASHIER_WINDOWS, readCashierWindow } from './helpers/cashierSource.js';
 
 globalThis.React = React;
 
@@ -474,7 +475,7 @@ describe('3. Fleet Telemetry Badges, Quick Power Actions & Runner/Absent Modals'
 
 describe('4. Cage & TD Auto-Print Seat Tickets & TD Tables / Players Enhancements', () => {
   it('CashierSeatAndTournamentModal wires formatSeatAssignmentSlip, Print Seat Ticket button, auto_print_seat_ticket setting, and preserves PR #468/#469/#479 contracts', () => {
-    const src = read('src/components/commander/cashier/CashierSeatAndTournamentModal.jsx');
+    const src = readCashierWindow('registration');
     expect(src).toContain('formatSeatAssignmentSlip');
     expect(src).toContain('autoPrintReceipt');
     expect(src).toContain('Print Seat Ticket');
@@ -523,7 +524,7 @@ describe('5. #SMARTERDESIGN Palette, Zero Em-Dash & Satin Guardrails Across All 
     'src/components/commander/tablets/TabletFleetPanels.jsx',
     'src/components/commander/tablets/TableTabletModals.jsx',
     'src/components/commander/tablets/FleetPairingQrSheetModal.jsx',
-    'src/components/commander/cashier/CashierSeatAndTournamentModal.jsx',
+    ...CASHIER_WINDOWS.registration,
     'pages/commander/td/[tournamentId]/register.js',
     'pages/commander/td/[tournamentId]/tables.js',
     'pages/commander/td/[tournamentId]/players.js',

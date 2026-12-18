@@ -14,6 +14,7 @@ import { resolve } from 'node:path';
 import { createElement as h } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readCashierWindow } from './helpers/cashierSource.js';
 
 const fetchMock = vi.fn();
 vi.mock('../../src/lib/commander/commanderFetch', () => ({
@@ -69,7 +70,7 @@ describe('1. Find Player: a failed search is an error with a retry', () => {
   });
 
   it('the page raises the flag on a refused answer and on a thrown request, and passes it down', () => {
-    const page = read('pages/commander/cashier.js');
+    const page = readCashierWindow('page');
     expect(page).toMatch(/if \(apiFailed\(res, json\)\) \{\s*setSearchResults\(\[\]\);\s*setSearchError\(true\);\s*return;/);
     expect(page).toMatch(/setSearchResults\(asArray\(json\?\.data\)\);\s*setSearchError\(false\);/);
     expect(page).toContain('searchError={searchError}');
@@ -166,8 +167,10 @@ describe('3. Membership: no quote, no price to collect', () => {
   });
 
   it('the page never sends a sale without a quote for this plan and promo, and never falls back to the list price', () => {
-    const page = read('pages/commander/cashier.js');
-    const sale = page.slice(page.indexOf('const doUpdateMembership = async'), page.indexOf('// Void or Refund a transaction'));
+    const page = readCashierWindow('page');
+    const sales = read('src/components/commander/cashier/cashierMemberSales.js');
+    const sale = sales.slice(sales.indexOf('export async function sellMembership('));
+    expect(sale.length).toBeGreaterThan(1000);
     const guard = sale.indexOf('if (!quoteUsable) {');
     expect(guard).toBeGreaterThan(-1);
     expect(guard).toBeLessThan(sale.indexOf("commanderFetch('/api/commander/cashier/membership'"));

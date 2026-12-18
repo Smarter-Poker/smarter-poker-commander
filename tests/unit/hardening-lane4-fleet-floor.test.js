@@ -49,6 +49,7 @@ import {
   restoreBaseline,
 } from '../../src/lib/probe/floorSandboxWorkflow.mjs';
 import { createSandboxRoom } from './helpers/floorSandboxRoom.js';
+import { readCashierWindow } from './helpers/cashierSource.js';
 
 const ROOT = join(__dirname, '..', '..');
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
@@ -393,7 +394,7 @@ describe('3. Table Tablets Fleet Console, Telemetry & Modals', () => {
 
 describe('4. Cage, TD & Settings Tablet Ops Hardening', () => {
   it('CashierSeatAndTournamentModal initializes toggle from venue setting, respects Off, passes venueName + thermalReceipts, and scans all tournaments', () => {
-    const src = read('src/components/commander/cashier/CashierSeatAndTournamentModal.jsx');
+    const src = readCashierWindow('registration');
     expect(src).toContain('userToggledSeatCardRef');
     expect(src).toContain('const venueAutoPrint = payload?.desk_customization?.tablet_ops?.auto_print_seat_ticket === true;');
     expect(src).toContain('buildBuyinThermalPayload');

@@ -37,9 +37,10 @@ import {
 import {
   calculateDenominationTotal,
   classifyTitle31Tier,
-} from '../../src/components/commander/cashier/CageComplianceDrawer.jsx';
+} from '../../src/components/commander/cashier/cageComplianceRules.js';
 import { getTableHeatmapStyle } from '../../src/components/commander/floor/FloorHeatmapBar.jsx';
 import { applyJackpotLedgerEntry } from '../../src/components/commander/promotions/JackpotPoolLedgerPanel.jsx';
+import { CASHIER_WINDOWS } from './helpers/cashierSource.js';
 
 const ROOT = join(__dirname, '..', '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
@@ -184,7 +185,7 @@ describe('Wave E — Permanent Platform-Wide Regression Laws', () => {
       'pages/commander/floor.js',
       'pages/commander/floor-calls.js',
       'pages/commander/dealer-rotation.js',
-      'pages/commander/cashier.js',
+      ...CASHIER_WINDOWS.page,
       'pages/commander/members.js',
       'pages/commander/comps.js',
       'pages/commander/time-billing.js',

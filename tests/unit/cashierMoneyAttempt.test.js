@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ATTEMPT_TTL_MS, createMoneyAttempts } from '../../src/lib/commander/moneyAttempt';
+import { readCashierWindow } from './helpers/cashierSource.js';
 
 const make = () => { let n = 0; let t = 0; const a = createMoneyAttempts(() => `key-${(n += 1)}`, () => t); return { a, wait: (ms) => { t += ms; } }; };
 const CASH_OUT = ['cash_out', 1, 'm1', 'Alex Rivera', null, 300, 'cash'];
@@ -42,7 +43,7 @@ describe('a money operation keeps its key until its outcome is known', () => {
 });
 
 describe('LAW: no cashier money request makes a key per press', () => {
-  const page = readFileSync(join(__dirname, '../../pages/commander/cashier.js'), 'utf8');
+  const page = readCashierWindow('page');
   it('buy-in and cage operations take the key from moneyAttempts and settle it', () => {
     expect(page.match(/moneyAttemptsRef\.current\.key\(/g)).toHaveLength(2);
     expect(page.match(/moneyAttemptsRef\.current\.settle\(/g)).toHaveLength(2);

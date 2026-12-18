@@ -106,7 +106,7 @@ describe('Wave R+S — Resilient Offline Writes & 6 Core Surface Wiring', () => 
   it('LAW: all 6 core operational write surfaces wire resilientWrite', () => {
     const surfaces = [
       'pages/commander/waitlist/desk.js',
-      'pages/commander/cashier.js',
+      'src/components/commander/cashier/cashierChipActions.js',
       'pages/commander/dealer/[tableNumber].js',
       'pages/commander/tablet/[tableNumber].js',
       'pages/commander/floor-calls.js',

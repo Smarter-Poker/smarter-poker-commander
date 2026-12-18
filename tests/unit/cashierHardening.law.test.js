@@ -24,6 +24,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { readCashierWindow } from './helpers/cashierSource.js';
 
 const ROOT = join(__dirname, '..', '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
@@ -49,7 +50,7 @@ function stripComments(src) {
 const lineOf = (src, index) => src.slice(0, index).split('\n').length;
 
 const CASHIER_PAGE = 'pages/commander/cashier.js';
-const CASHIER_DIALOG = 'src/components/commander/cashier/CashierSeatAndTournamentModal.jsx';
+const CASHIER_MESSAGES = 'src/components/commander/cashier/CashierMessages.jsx';
 const CASHIER_COMPONENTS = files('src/components/commander/cashier', /\.(js|jsx)$/);
 // The flow module and the dialog rules split out of it (cashierDialogRules.js) are both scanned.
 const CASHIER_CLIENT = [CASHIER_PAGE, 'src/lib/commander/cashierFlow.js', 'src/lib/commander/cashierDialogRules.js', ...CASHIER_COMPONENTS];
@@ -131,7 +132,7 @@ function nameComparisons(raw) {
 const NAME_MATCH_CLIENT = [
   { file: 'src/lib/commander/cashierDialogRules.js', has: 'sameName(order.player_name, playerName)', count: 1,
     why: 'Waitlist-only (wl-) player and name-only pre-orders: no member record exists to match by id. The result is always confirmed:false and cannot be dispensed without the cashier confirming identity.' },
-  { file: 'src/components/commander/cashier/CashierSeatAndTournamentModal.jsx', has: 'walkup:${String(walkUpName', count: 1,
+  { file: 'src/components/commander/cashier/cashierRegistrationRules.js', has: 'walkup:${String(walkUpName', count: 1,
     why: 'Retry-key scope for a name-only walk-up: the name is the only thing the entrant has. It scopes the idempotency key, it selects no data.' },
   { file: 'src/components/commander/cashier/cageMemberIdentity.js', has: 'const namedAlike = Boolean(wantedName) && spokenName(marker.player_name) === wantedName', count: 1,
     why: 'Marker exposure: markers tied to NO member under the typed name are counted apart (unconfirmedUsd) and shown as "Unconfirmed: Same Name". A member\'s own figure is by member id; a namesake\'s linked markers are never in it.' },
@@ -229,10 +230,10 @@ describe('1. a name is not an identity', () => {
     // A request can no longer overwrite or clear the member of an existing box.
     expect(boxes).not.toMatch(/member_id: member_id !== undefined \?/);
     // The drawers send the member id they hold; neither decides it by comparing names.
-    const markerDrawer = stripComments(read('src/components/commander/cashier/CageVaultMarkersDrawer.jsx'));
+    const markerDrawer = stripComments(readCashierWindow('vault'));
     expect(markerDrawer).toMatch(/member_id: markerMemberId \|\| null,/);
     expect(markerDrawer).toMatch(/setMarkerPlayerName\(e\.target\.value\); setMarkerMemberId\(''\);/);
-    const boxDrawer = stripComments(read('src/components/commander/cashier/CageComplianceDrawer.jsx'));
+    const boxDrawer = stripComments(readCashierWindow('compliance'));
     expect(boxDrawer).toMatch(/if \(match\?\.confirmed\) \{\s*setDepositBoxNumber\(/);
   });
 
@@ -267,7 +268,7 @@ function namesInAddresses(raw) {
 }
 
 const NAME_IN_ADDRESS = [
-  { file: 'pages/commander/cashier.js', has: "qs.set('player_name', historyName)", count: 1,
+  { file: 'src/components/commander/cashier/usePlayerHistory.js', has: "qs.set('player_name', historyName)", count: 1,
     why: 'Player History for a waitlist-only (wl-) player: there is no member record, so the route can only be asked by name. A member is always asked by member_id.' },
   { file: 'src/components/commander/kiosk/KioskAccountPanel.jsx', has: "if (!member.id && fullName) qs.set('name', fullName);", count: 1,
     why: 'League badges for a player with no member record only (league walk-ins are keyed by name). A member is sent by id and the route reads the name from the member record (2026-12-17).' },
@@ -305,7 +306,7 @@ describe('2. no name in an address', () => {
   });
 
   it('the cashier page does not read a name from its own address', () => {
-    const page = stripComments(read(CASHIER_PAGE));
+    const page = stripComments(readCashierWindow('page'));
     expect(page).not.toMatch(/router\.query\??\.(?:member|player_name|name)\b(?!_)/);
     expect(page).not.toMatch(/query\.(?:member|player_name|name)\b(?!_)/);
   });
@@ -368,7 +369,7 @@ describe('3. the lookup return target is written only through cashierFlow', () =
   });
 
   it('the cashier page', () => {
-    expect(lookupStateProblems(read(CASHIER_PAGE))).toEqual([]);
+    expect(lookupStateProblems(readCashierWindow('page'))).toEqual([]);
   });
 
   it('the flow module ends every lookup idle except "card not found"', async () => {
@@ -423,11 +424,11 @@ describe('4. the registration dialog never chooses its own job', () => {
   });
 
   it('CashierSeatAndTournamentModal', () => {
-    expect(dialogModeProblems(read(CASHIER_DIALOG))).toEqual([]);
+    expect(dialogModeProblems(readCashierWindow('registration'))).toEqual([]);
   });
 
   it('the page opens the dialog in a mode it names, and nothing else re-targets an open dialog', () => {
-    const page = stripComments(read(CASHIER_PAGE));
+    const page = stripComments(readCashierWindow('page'));
     const values = [...page.matchAll(/\bsetSeatOrTournMode\(\s*([^)]*)\)/g)].map((m) => m[1].trim());
     expect(values.length).toBeGreaterThan(0);
     for (const value of values) {
@@ -509,9 +510,9 @@ describe('5. a failed load is not an empty list', () => {
   });
 
   it('the lists that showed "nothing found" on a failed load keep a separate error state', () => {
-    const dialog = read(CASHIER_DIALOG);
+    const dialog = readCashierWindow('registration');
     expect(dialog).toContain("'Could Not Load Tournaments'");
-    const page = read(CASHIER_PAGE);
+    const page = readCashierWindow('page');
     expect(page).toContain("'Could Not Load Player History'");
     const queue = read('src/components/commander/cashier/ChipPreorderQueuePanel.jsx');
     expect(queue).toMatch(/apiFailed\(|\.ok\b/);
@@ -576,13 +577,13 @@ describe('8. cashier messages sit above every cashier dialog', () => {
 
   it('the toast stack is fixed and above the Satin scrim', () => {
     expect(Number.isFinite(scrimZ)).toBe(true);
-    const layer = toastLayer(classNameOfTestId(read(CASHIER_PAGE), 'cashier-toast'));
+    const layer = toastLayer(classNameOfTestId(read(CASHIER_MESSAGES), 'cashier-toast'));
     expect(layer.fixed).toBe(true);
     expect(layer.z).toBeGreaterThan(scrimZ);
   });
 
   it('nothing else on the cashier screen is layered above the toast stack', () => {
-    const toastZ = toastLayer(classNameOfTestId(read(CASHIER_PAGE), 'cashier-toast')).z;
+    const toastZ = toastLayer(classNameOfTestId(read(CASHIER_MESSAGES), 'cashier-toast')).z;
     const above = [];
     for (const file of [CASHIER_PAGE, ...CASHIER_COMPONENTS, 'src/components/commander/cashier/CobaltCashier.module.css']) {
       const src = read(file);
@@ -595,7 +596,7 @@ describe('8. cashier messages sit above every cashier dialog', () => {
   });
 
   it('the stack never takes the pointer from the dialog beneath it', () => {
-    expect(classNameOfTestId(read(CASHIER_PAGE), 'cashier-toast')).toMatch(/(?:^|\s)pointer-events-none(?:\s|$)/);
+    expect(classNameOfTestId(read(CASHIER_MESSAGES), 'cashier-toast')).toMatch(/(?:^|\s)pointer-events-none(?:\s|$)/);
   });
 });
 

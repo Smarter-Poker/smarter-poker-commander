@@ -316,13 +316,14 @@ describe('6. Web Serial auto-reconnect helper', () => {
 });
 
 describe('7. Structural laws — shortcut burst guards, consumers, and bundle-budget invariants', () => {
-  it('guards all 11 global keyboard shortcut files against isHardwareWedgeBurstActive', () => {
+  it('guards all 12 global keyboard shortcut files against isHardwareWedgeBurstActive', () => {
     const shortcutFiles = [
       'src/components/commander/shared/CommanderPowerHost.jsx',
       'src/components/commander/dashboard/DashboardPulseBar.jsx',
       'src/components/commander/floor/FloorQuickJumpBar.jsx',
       'src/components/commander/shared/StaffPinModal.jsx',
       'pages/commander/cashier.js',
+      'src/components/commander/cashier/useCashierShortcuts.js',
       'pages/commander/close-day.js',
       'pages/commander/shift-handoff.js',
       'pages/commander/td/[tournamentId]/clock.js',
@@ -454,7 +455,7 @@ describe('8. Forensic Hardening Laws — Permanent Regression Guards', () => {
     // 4. cashier.js calls signCashierReceiptUrl (/api/commander/receipts/sign-cashier) & guards modal ref
     const cashier = read('pages/commander/cashier.js');
     const cashierUtils = read('src/components/commander/cashier/cashierUtils.js');
-    expect(cashier).toContain('signCashierReceiptUrl');
+    expect(read('src/components/commander/cashier/cashierChipActions.js')).toContain('signCashierReceiptUrl');
     expect(cashierUtils).toContain('/api/commander/receipts/sign-cashier');
     expect(cashier).toContain('seatOrTournModeRef.current');
 

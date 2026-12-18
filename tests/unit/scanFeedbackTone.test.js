@@ -11,6 +11,7 @@ import {
   scanOutcomeFeedback,
   signalScanOutcome,
 } from '../../src/lib/commander/scanFeedbackTone';
+import { readCashierWindow } from './helpers/cashierSource.js';
 
 const read = (rel) => readFileSync(resolve(__dirname, '../..', rel), 'utf8');
 
@@ -76,7 +77,7 @@ describe('browserVibrator', () => {
 
 describe('wiring (source contract)', () => {
   it('the cashier page signals every scan outcome through the lazily loaded device module', () => {
-    const page = read('pages/commander/cashier.js');
+    const page = readCashierWindow('page');
     expect(page).toContain("devices?.signalCashierScan?.(outcome)");
     const start = page.indexOf('const handleScanResult = async (qrData) => {');
     const body = page.slice(start, page.indexOf('const handleScanResultRef = useRef(null);', start));
@@ -91,7 +92,8 @@ describe('wiring (source contract)', () => {
     expect(device).toContain('playTone: playScanTone');
     expect(device).toContain('hapticsEnabled: tabletHapticsEnabled');
     const modal = read('src/components/commander/cashier/CashierSeatAndTournamentModal.jsx');
-    expect(modal).toContain('signalScanOutcome(outcome, { playTone: playScanTone, vibrate: browserVibrator(), hapticsEnabled: tabletHapticsEnabled })');
+    expect(modal).toContain("import { scanSignal } from './cashierScanSignal';");
+    expect(read('src/components/commander/cashier/cashierScanSignal.js')).toContain('signalScanOutcome(outcome, { playTone: playScanTone, vibrate: browserVibrator(), hapticsEnabled: tabletHapticsEnabled })');
     const lookup = modal.slice(modal.indexOf('const lookupByCode = useCallback('), modal.indexOf('}, [venueId, mode, onChangeMode, onSelectPlayer, lookupSatelliteVoucher]);'));
     expect(lookup).not.toContain('playScanTone(');
     expect(lookup).toContain("scanSignal('success')");

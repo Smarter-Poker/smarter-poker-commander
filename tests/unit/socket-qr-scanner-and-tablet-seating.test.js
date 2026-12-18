@@ -42,6 +42,7 @@ import { emitBlockedScanSecurityAlert } from '../../src/lib/commander/blockedSca
 import { isCameraStreamLive, releaseCameraStream } from '../../src/lib/commander/cameraLifecycle';
 import { normalizeReceiptKind } from '../../src/lib/commander/receiptVerification';
 import { encodeCode128B, buildCode128Svg } from '../../src/lib/commander/code128Svg';
+import { readCashierWindow } from './helpers/cashierSource.js';
 
 const ROOT = process.cwd();
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
@@ -242,7 +243,8 @@ describe('3. Full-Suite Operational QR Wiring Contracts', () => {
     expect(cashier).toContain("setSeatOrTournMode('register_tournament')");
     expect(cashier).toContain('businessDate={businessDate}');
 
-    const modal = read('src/components/commander/cashier/CashierSeatAndTournamentModal.jsx');
+    // The window and the pieces it renders (split 2026-12-18).
+    const modal = readCashierWindow('registration');
     expect(modal).toContain('cashier-title31-scan-alert');
     expect(modal).toContain('/api/commander/cashier/title31');
     expect(modal).toContain('Confirm Re-Entry');
@@ -305,7 +307,7 @@ describe('3. Full-Suite Operational QR Wiring Contracts', () => {
     // A. Single-key shortcuts on Waitlist Desk, Cashier, Tables, and PowerHost guard against S740 hardware bursts
     expect(read('pages/commander/waitlist/desk.js')).toContain('__commanderWedgeBurstUntil');
     expect(read('pages/commander/tables.js')).toContain('__commanderWedgeBurstUntil');
-    expect(read('pages/commander/cashier.js')).toContain('isHardwareWedgeBurstActive');
+    expect(read('src/components/commander/cashier/useCashierShortcuts.js')).toContain('isHardwareWedgeBurstActive');
     expect(read('src/components/commander/shared/CommanderPowerHost.jsx')).toContain('isHardwareWedgeBurstActive');
     // B. Budget-tight pages (tables, waitlist/desk) must NOT statically import hardwareWedge.js
     expect(read('pages/commander/tables.js')).not.toContain('lib/commander/hardwareWedge');
@@ -1208,7 +1210,7 @@ describe('9. Wave 5 Full QR Ecosystem (LRU Cache, Seat Transfer QR, Security Flo
     expect(read('pages/commander/cashier.js')).toContain('<CashierToolsPanel');
     expect(read('pages/commander/cashier.js')).toContain('<CashierPreorderPickupBanner');
     expect(read('src/components/commander/cashier/CashierPreorderPickupBanner.jsx')).toContain('cashier-preorder-pickup-banner');
-    expect(read('src/components/commander/cashier/CageComplianceDrawer.jsx')).toContain('player-box-dual-custody-strip');
+    expect(read('src/components/commander/cashier/CagePlayerChipVaultTab.jsx')).toContain('player-box-dual-custody-strip');
     expect(read('pages/commander/verify-receipt.js')).toContain('verify-receipt-supervisor-actions');
     expect(read('pages/commander/td/[tournamentId]/chips.js')).toContain('chips-bag-unbag-toggle');
     expect(read('pages/commander/td/[tournamentId]/payouts.js')).toContain('payout_qr_scan');

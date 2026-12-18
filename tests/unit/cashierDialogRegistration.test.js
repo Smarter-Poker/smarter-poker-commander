@@ -9,6 +9,7 @@ import { resolve } from 'node:path';
 import { createElement as h } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readCashierWindow } from './helpers/cashierSource.js';
 
 const fetchMock = vi.fn();
 vi.mock('../../src/lib/commander/commanderFetch', () => ({
@@ -28,7 +29,8 @@ vi.mock('../../src/lib/commander/receiptTemplates', () => ({
   buildBuyinThermalPayload: (receipt) => receipt,
 }));
 
-import CashierSeatAndTournamentModal, { memberSearchRefusal, registrationAttemptSignature } from '../../src/components/commander/cashier/CashierSeatAndTournamentModal';
+import CashierSeatAndTournamentModal from '../../src/components/commander/cashier/CashierSeatAndTournamentModal';
+import { memberSearchRefusal, registrationAttemptSignature } from '../../src/components/commander/cashier/cashierRegistrationRules';
 
 const json = (body, status = 200) => ({
   ok: status >= 200 && status < 300,
@@ -486,7 +488,7 @@ describe('Existing entries: one lookup, by id only', () => {
     await waitFor(() => expect(callsTo('/tournaments/player-entries')).toHaveLength(1));
     expect(screen.queryByText(/Already Entered/)).toBeNull();
     expect(screen.queryByText(/Eligible For Re-Entry/)).toBeNull();
-    const modal = readFileSync(resolve(__dirname, '../../src/components/commander/cashier/CashierSeatAndTournamentModal.jsx'), 'utf8');
+    const modal = readCashierWindow('registration');
     expect(modal).not.toContain('/floor-view');
     expect(modal).not.toMatch(/ent\.player_name/);
   });
@@ -558,7 +560,7 @@ describe('Unprompted scan with no open tournament', () => {
   });
 
   it('the page arms it only for the station scan default and keeps that default (source contract)', () => {
-    const page = readFileSync(resolve(__dirname, '../../pages/commander/cashier.js'), 'utf8');
+    const page = readCashierWindow('page');
     // Written true in exactly one place: the unprompted-scan branch of selectMember.
     expect(page.match(/setScanOpenedDialog\((?!false)[^)]*\)/g)).toEqual(["setScanOpenedDialog(scanFlow === 'register_tournament')"]);
     expect(page).toContain('useEffect(() => { if (!seatOrTournMode) setScanOpenedDialog(false); }, [seatOrTournMode]);');

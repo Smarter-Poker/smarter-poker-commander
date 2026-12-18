@@ -34,7 +34,7 @@ import {
 import {
   calculateDenominationTotal,
   classifyTitle31Tier,
-} from '../../src/components/commander/cashier/CageComplianceDrawer.jsx';
+} from '../../src/components/commander/cashier/cageComplianceRules.js';
 
 const ROOT = join(__dirname, '..', '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
@@ -578,7 +578,7 @@ describe('Wave A — Heavy Panel Lazy-Loading via next/dynamic({ ssr: false })',
     const src = read('pages/commander/cashier.js');
     expect(src).toMatch(/const CageComplianceDrawer = dynamic\([\s\S]*?ssr:\s*false/);
     expect(read('src/components/commander/cashier/CashierToolsPanel.jsx')).toContain('Cage Tools & Title 31');
-    expect(src).toMatch(/dual_custody_threshold/);
+    expect(read('src/components/commander/cashier/useCashierPricing.js')).toMatch(/dual_custody_threshold/);
     expect(src).toMatch(/requiresManagerDualCustody/);
   });
 

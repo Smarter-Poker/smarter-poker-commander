@@ -16,6 +16,7 @@ import path from 'node:path';
 import { SPANISH_COVERED_FILES, missingSpanish } from '../../scripts/staff-spanish-coverage.mjs';
 import { qrImageUrl } from '../../vendor/commander-shared/src/lib/commander/qrSymbol.js';
 import { flowSurface, parseCashierDeepLink } from '../../src/lib/commander/cashierFlow';
+import { readCashierWindow } from './helpers/cashierSource.js';
 
 const ROOT = path.resolve(__dirname, '../..');
 const readRepo = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -505,7 +506,7 @@ describe('9. Cashier links carry the member id only (2026-12-17)', () => {
   });
 
   it('the receiver does not read a name from the link', () => {
-    const cashier = fs.readFileSync(path.join(ROOT, 'pages/commander/cashier.js'), 'utf8');
+    const cashier = readCashierWindow('page');
     expect(cashier).not.toMatch(/router\.query\.member\b(?!_id|Id)/);
     expect(cashier).not.toContain('resolvedMember ');
     expect(cashier).not.toContain('resolvedMember;');
