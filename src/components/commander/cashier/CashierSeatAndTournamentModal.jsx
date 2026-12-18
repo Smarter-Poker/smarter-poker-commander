@@ -24,7 +24,7 @@ import { cashierPlayerAlerts } from '../../../lib/commander/cashierVenueMode';
  *  - Re-Entry (reentry_of), Add-On, and Rebuy detection for already-entered players
  *  - Optional 1-tap Auto-Print Seat Receipt via Star TSP100III / browser fallback
  */
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import useDebounce from '../../../hooks/useDebounce';
 import {
@@ -49,12 +49,25 @@ import {
   playScanTone,
   recordScanTelemetry,
 } from '../../../lib/commander/scanFeedback';
+import { tabletHapticsEnabled } from '../../../lib/commander/tabletFeedback';
+import { browserVibrator, signalScanOutcome } from '../../../lib/commander/scanFeedbackTone';
 import { SatinButton, SatinChip, SatinDialog, SatinPanel } from '../shared/Satin';
 import { SatinInput, SatinSelect } from '../shared/SatinForms';
 import dlg from './CashierDialogs.module.css';
 import { extractErrorMessage } from './cashierUtils';
 import { realMemberId } from '../../../lib/commander/cashierFlow';
 import { registrationRefusal, splitTournamentsByStaleness, title31ForMember, title31NeedsAlert, playerEntryIdBatches } from '../../../lib/commander/cashierDialogRules';
+import { getStaffData } from '../../../lib/commander/clientAuth';
+import {
+  browserStorage,
+  clearPendingRegistration,
+  findPendingRegistration,
+  readPendingRegistrations,
+  registrationAnswerSettles,
+  resolveRegistrationKey,
+  savePendingRegistration,
+  staffIdFromSession,
+} from '../../../lib/commander/pendingRegistration';
 
 const OPEN_REG_STATUSES = new Set(['scheduled', 'registration', 'registering', 'running']);
 // Ask the API for open tournaments only. Unfiltered, it returns the venue's 50
@@ -110,13 +123,41 @@ function newRegistrationKey() {
  * method is deliberately not part of it: changing the tender and pressing
  * again after a timeout is still the same entry.
  */
-export function registrationAttemptSignature({ tournamentId, memberId, userId, walkUpName, reentryOf } = {}) {
-  const who = memberId
+export function registrationEntrant({ memberId, userId, walkUpName } = {}) {
+  return memberId
     ? `member:${memberId}`
     : userId
       ? `user:${userId}`
       : `walkup:${String(walkUpName || '').trim().replace(/\s+/g, ' ').toLowerCase()}`;
+}
+
+export function registrationAttemptSignature({ tournamentId, memberId, userId, walkUpName, reentryOf } = {}) {
+  const who = registrationEntrant({ memberId, userId, walkUpName });
   return [String(tournamentId || ''), who, reentryOf ? `reentry:${reentryOf}` : 'entry'].join('|');
+}
+
+/**
+ * Who is entering, as the register request and the attempt signature see it:
+ * a member (card, QR or name search, never a waitlist-only wl- id as member_id)
+ * or a walk-up typed into this dialog.
+ */
+function entrantFor(selectedPlayer, entrantName) {
+  const isWalkUp = !selectedPlayer;
+  const rawMemberId = isWalkUp ? null : (selectedPlayer.member_id || selectedPlayer.id || null);
+  const memberId = rawMemberId && !String(rawMemberId).startsWith('wl-') ? rawMemberId : null;
+  const linkedUserId =
+    !isWalkUp && selectedPlayer.user_id && String(selectedPlayer.user_id) !== String(memberId || '')
+      ? selectedPlayer.user_id
+      : null;
+  return { isWalkUp, rawMemberId, memberId, linkedUserId, walkUpName: entrantName || '' };
+}
+
+/**
+ * Tone (playScanTone: global mute and scan sound preference) and vibration
+ * (device haptics preference, where supported) for a card or voucher read.
+ */
+function scanSignal(outcome) {
+  return signalScanOutcome(outcome, { playTone: playScanTone, vibrate: browserVibrator(), hapticsEnabled: tabletHapticsEnabled });
 }
 
 function makeIdemKey(prefix, id) {
@@ -192,6 +233,13 @@ export default function CashierSeatAndTournamentModal({
   const registrationAttemptRef = useRef({ signature: '', key: '' });
   // Blocks a second press that lands before React has disabled the button.
   const registerInFlightRef = useRef(false);
+  // Unanswered attempts persisted for this venue and staff member (see
+  // pendingRegistration.js). Bumped whenever storage changes so the notice
+  // below re-reads it.
+  const [pendingVersion, setPendingVersion] = useState(0);
+  // The staff member is read once per dialog, so one attempt keeps one scope.
+  const [pendingStaffId] = useState(() => staffIdFromSession(getStaffData()) || 'terminal');
+  const pendingScope = { venueId, staffId: pendingStaffId };
 
   // Cash seating state
   const [tables, setTables] = useState([]);
@@ -230,6 +278,19 @@ export default function CashierSeatAndTournamentModal({
   const walkUp = mode === 'register_tournament' && !selectedPlayer && walkUpName.trim().length >= WALK_UP_NAME_MIN_CHARS
     ? { name: walkUpName.trim().replace(/\s+/g, ' '), phone: walkUpPhone.trim() }
     : null;
+  // Unanswered registrations for this entrant (a reload or a dropped answer
+  // since). Shown so the cashier knows the next press completes that attempt.
+  const pendingEntrantName = selectedPlayer ? playerDisplayName : (walkUp?.name || '');
+  const pendingIdentity = entrantFor(selectedPlayer, pendingEntrantName);
+  const pendingEntrant = mode === 'register_tournament' && (selectedPlayer || walkUp)
+    ? registrationEntrant({ memberId: pendingIdentity.rawMemberId, userId: pendingIdentity.linkedUserId, walkUpName: pendingEntrantName })
+    : '';
+  const pendingAttempts = useMemo(() => {
+    if (!pendingEntrant || !venueId) return [];
+    const listed = new Set(tournaments.map((t) => String(t?.id || '')));
+    return readPendingRegistrations(browserStorage(), { venueId, staffId: pendingStaffId })
+      .filter((attempt) => attempt.entrant === pendingEntrant && listed.has(attempt.tournamentId));
+  }, [pendingEntrant, venueId, pendingStaffId, tournaments, pendingVersion]);
   const memberAlerts = cashierPlayerAlerts(selectedPlayer ? evaluateMemberScanAlerts(selectedPlayer) : [], showClubFeatures);
 
   // An unprompted scan on a day with no open tournament is a dead end: hand the
@@ -461,7 +522,7 @@ export default function CashierSeatAndTournamentModal({
       const json = await readJson(res);
       const d = apiData(json);
       if (!res.ok || !json?.success || !d.ticket) {
-        playScanTone('error');
+        scanSignal('failure');
         setVoucherInfo(null);
         setErrorMsg(extractErrorMessage(json, 'Satellite Voucher Not Recognized'));
         return true;
@@ -476,10 +537,10 @@ export default function CashierSeatAndTournamentModal({
         || asArray(d.eligible_tournaments)[0]?.id
         || '';
       setVoucherTargetId(defaultTarget ? String(defaultTarget) : '');
-      playScanTone(String(d.ticket.status || '').toLowerCase() === 'redeemed' ? 'alert' : 'success');
+      scanSignal(String(d.ticket.status || '').toLowerCase() === 'redeemed' ? 'alert' : 'success');
       return true;
     } catch {
-      playScanTone('error');
+      scanSignal('failure');
       setErrorMsg('Network Error Looking Up Satellite Voucher');
       return true;
     } finally {
@@ -595,22 +656,22 @@ export default function CashierSeatAndTournamentModal({
       });
       const json = await readJson(res);
       if (!res.ok || !json?.success) {
-        playScanTone('error');
+        scanSignal('failure');
         setErrorMsg(extractErrorMessage(json, 'Card Scan Failed'));
         return;
       }
       const member = apiData(json).member;
       if (member) {
-        playScanTone('success');
+        scanSignal('success');
         setChangingPlayer(false);
         onSelectPlayer?.(member);
         setScanInput('');
       } else {
-        playScanTone('error');
+        scanSignal('failure');
         setErrorMsg('Card Not Found At This Club');
       }
     } catch {
-      playScanTone('error');
+      scanSignal('failure');
       setErrorMsg('Network Error Scanning Card');
     } finally {
       lookupInFlightRef.current = false;
@@ -927,12 +988,7 @@ export default function CashierSeatAndTournamentModal({
     try {
       // Only send Supabase auth user_id as player_id (never commander_members.id for walk-ins).
       // A waitlist-only search result (wl-...) has no member card, so it registers by name and phone.
-      const rawMemberId = isWalkUp ? null : (selectedPlayer.member_id || selectedPlayer.id || null);
-      const memberId = rawMemberId && !String(rawMemberId).startsWith('wl-') ? rawMemberId : null;
-      const linkedUserId =
-        !isWalkUp && selectedPlayer.user_id && String(selectedPlayer.user_id) !== String(memberId || '')
-          ? selectedPlayer.user_id
-          : null;
+      const { rawMemberId, memberId, linkedUserId } = entrantFor(selectedPlayer, entrantName);
       const phone = isWalkUp ? walkUp.phone : selectedPlayer.phone;
       const signature = registrationAttemptSignature({
         tournamentId: tournament.id,
@@ -941,10 +997,30 @@ export default function CashierSeatAndTournamentModal({
         walkUpName: entrantName,
         reentryOf,
       });
-      if (registrationAttemptRef.current.signature !== signature || !registrationAttemptRef.current.key) {
-        registrationAttemptRef.current = { signature, key: newRegistrationKey() };
-      }
-      const idempotencyKey = registrationAttemptRef.current.key;
+      // The key survives a reload: an unanswered attempt for this tournament and
+      // entrant (written below before its request went out) is completed with
+      // its own key, so the server replays it instead of charging again.
+      const resolved = resolveRegistrationKey({
+        memoryAttempt: registrationAttemptRef.current,
+        stored: findPendingRegistration(browserStorage(), pendingScope, signature),
+        signature,
+        makeKey: newRegistrationKey,
+      });
+      registrationAttemptRef.current = { signature, key: resolved.key };
+      const idempotencyKey = resolved.key;
+      savePendingRegistration(browserStorage(), pendingScope, {
+        key: idempotencyKey,
+        signature,
+        tournamentId: tournament.id,
+        tournamentName: tournament.name || 'Tournament',
+        entrant: registrationEntrant({ memberId: rawMemberId, userId: linkedUserId, walkUpName: entrantName }),
+        playerName: entrantName,
+        amount: Number(tournament.buyin_amount || 0) + Number(tournament.buyin_fee || 0),
+      });
+      const settleStored = () => {
+        clearPendingRegistration(browserStorage(), pendingScope, idempotencyKey);
+        setPendingVersion((v) => v + 1);
+      };
       const res = await commanderFetch(`/api/commander/tournaments/${encodeURIComponent(tournament.id)}/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -968,6 +1044,10 @@ export default function CashierSeatAndTournamentModal({
         // someone else, cancelled since, or malformed): those are dropped so
         // the next press is a new attempt instead of the same refusal forever.
         const refusal = registrationRefusal(json, isWalkUp ? 'Walk-Up Registration Failed' : 'Tournament Registration Failed');
+        // A deliberate refusal recorded nothing, so the stored attempt goes; a
+        // 5xx or a timeout status may have been recorded, so it stays.
+        if (refusal.resetKey || registrationAnswerSettles({ ok: res.ok, status: res.status, success: json?.success })) settleStored();
+        else setPendingVersion((v) => v + 1);
         if (refusal.resetKey && registrationAttemptRef.current.key === idempotencyKey) {
           registrationAttemptRef.current = { signature: '', key: '' };
         }
@@ -979,6 +1059,7 @@ export default function CashierSeatAndTournamentModal({
       const d = apiData(json);
       // Confirmed. The next registration, even of the same player, is a new attempt.
       if (registrationAttemptRef.current.key === idempotencyKey) registrationAttemptRef.current = { signature: '', key: '' };
+      settleStored();
       // The server answered from the first request: the entry already exists and
       // its receipt was already printed (or is reprinted by hand), so this is a
       // confirmation, not a second registration.
@@ -1084,6 +1165,7 @@ export default function CashierSeatAndTournamentModal({
       // No answer is not a failure: the entry may have been recorded. The key is
       // kept so pressing again confirms that entry instead of making another.
       playScanTone('error');
+      setPendingVersion((v) => v + 1);
       setErrorMsg('No Answer From The Server. The Entry May Have Been Recorded. Press Register Again To Confirm.');
     } finally {
       registerInFlightRef.current = false;
@@ -1776,6 +1858,20 @@ export default function CashierSeatAndTournamentModal({
             </div>
           ) : (
             <div className={`${dlg.panelStack} ${dlg.tList}`}>
+              {pendingAttempts.map((attempt) => (
+                <div
+                  key={attempt.key}
+                  role="status"
+                  data-testid="cashier-pending-registration"
+                  data-tournament-id={attempt.tournamentId}
+                  className={`${dlg.notice} ${dlg.noticeColumn}`}
+                >
+                  <p className={dlg.noticeTitle}>A Previous Registration Is Being Completed</p>
+                  <p className={dlg.noticeCopy}>
+                    {`${attempt.playerName} In ${attempt.tournamentName} Was Sent But Not Confirmed. Press Register Once To Finish It. It Will Not Be Charged Twice.`}
+                  </p>
+                </div>
+              ))}
               {entryLookupFailed && (
                 <p role="status" data-testid="cashier-entry-lookup-failed" className={dlg.hint}>
                   Could Not Check Existing Entries For This Player.

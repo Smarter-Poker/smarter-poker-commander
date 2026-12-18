@@ -18037,5 +18037,7 @@
   "Loading Merge Plan": "Cargando Plan De Fusión",
   "Groups": "Grupos",
   "Same ID Number": "Mismo Número De Identificación",
-  "Same Date Of Birth And Similar Name": "Misma Fecha De Nacimiento Y Nombre Similar"
+  "Same Date Of Birth And Similar Name": "Misma Fecha De Nacimiento Y Nombre Similar",
+  "A Previous Registration Is Being Completed": "Se Está Completando Un Registro Anterior",
+  "{{1}} In {{2}} Was Sent But Not Confirmed. Press Register Once To Finish It. It Will Not Be Charged Twice": "{{1}} En {{2}} Se Envió Pero No Se Confirmó. Presiona Registrar Una Vez Para Terminarlo. No Se Cobrará Dos Veces"
 }

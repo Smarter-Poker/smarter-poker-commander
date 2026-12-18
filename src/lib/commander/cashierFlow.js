@@ -257,41 +257,9 @@ export function realMemberId(player) {
   return '';
 }
 
-const sameName = (a, b) => {
-  const left = String(a || '').trim().replace(/\s+/g, ' ').toLowerCase();
-  return Boolean(left) && left === String(b || '').trim().replace(/\s+/g, ' ').toLowerCase();
-};
-
-const PICKUP_STAGES = new Set(['requested', 'racked']);
-const awaitingPickup = (order) => Boolean(order) && PICKUP_STAGES.has(String(order.stage || '').toLowerCase());
-
-/**
- * The chip pre-order waiting for the selected player.
- * `memberOrders` is the answer to `?member_id=` (the server already filtered
- * by id; the id is checked again here). `nameMatchedOrders` are the orders
- * that answer marked `matched_by: 'name'`. `venueOrders` is the room's queue
- * (used for a player with no member record) and
- * is used ONLY for orders recorded with no member at all whose name is the
- * same: those are returned with `confirmed: false` and may never be dispensed
- * without the cashier confirming who is at the window. An order recorded for
- * a different member is never returned.
- */
-export function matchChipPreorder({ memberId = '', playerName = '', memberOrders = [], nameMatchedOrders = [], venueOrders = [] } = {}) {
-  const wanted = String(memberId || '').toLowerCase();
-  if (wanted) {
-    const own = (memberOrders || []).find((order) => awaitingPickup(order)
-      && String(order.member_id || '').toLowerCase() === wanted);
-    if (own) return { order: own, confirmed: true };
-    // Orders the SERVER matched to the member record's own name
-    // (include_name_matches=1). Still only a name: never confirmed, and an
-    // order that carries any member id is not one of these.
-    const named = (nameMatchedOrders || []).find((order) => awaitingPickup(order) && !order.member_id);
-    if (named) return { order: named, confirmed: false };
-  }
-  const byName = (venueOrders || []).find((order) => awaitingPickup(order)
-    && !order.member_id && sameName(order.player_name, playerName));
-  return byName ? { order: byName, confirmed: false } : null;
-}
+// The chip pre-order match (matchChipPreorder) lives in cashierDialogRules.js:
+// only the lazily loaded pickup banner uses it, so it stays out of the page's
+// first load (2026-12-18).
 
 /**
  * Merge ledger pages: one row per id (the newer read wins), newest first.

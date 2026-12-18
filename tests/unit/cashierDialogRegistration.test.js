@@ -67,7 +67,7 @@ function renderModal(props = {}) {
 
 const callsTo = (fragment) => fetchMock.mock.calls.filter(([url]) => String(url).includes(fragment));
 
-beforeEach(() => { fetchMock.mockReset(); autoPrintReceipt.mockClear(); });
+beforeEach(() => { fetchMock.mockReset(); autoPrintReceipt.mockClear(); window.localStorage.clear(); });
 afterEach(() => { cleanup(); });
 
 describe('Find By Name inside the dialog', () => {
@@ -310,6 +310,65 @@ describe('Double-submit protection (idempotency_key)', () => {
     fireEvent.click(screen.getByTestId('cashier-seat-tourn-register'));
     await waitFor(() => expect(keys()).toHaveLength(3));
     expect(keys()[2]).not.toBe(keys()[0]);
+  });
+
+  it('a reload after an unanswered attempt reuses the stored key and says the attempt is being completed', async () => {
+    let attempt = 0;
+    routeFetch({ '/tr-1/register': () => {
+      attempt += 1;
+      if (attempt === 1) throw new TypeError('Failed to fetch');
+      return json({ success: true, replayed: true, data: { entry: { id: 'e-1' } } });
+    } });
+    const first = renderModal({ selectedPlayer: adaSelected });
+    await screen.findByText('Nightly');
+    fireEvent.click(screen.getByTestId('cashier-seat-tourn-register'));
+    await screen.findByRole('alert');
+    // The cashier reloads: a new dialog instance with no memory of the first.
+    first.unmount();
+    renderModal({ selectedPlayer: adaSelected });
+    await screen.findByText('Nightly');
+    const notice = await screen.findByTestId('cashier-pending-registration');
+    expect(notice.textContent).toContain('A Previous Registration Is Being Completed');
+    expect(notice.textContent).toContain('Ada Lovelace In Nightly Was Sent But Not Confirmed');
+    fireEvent.click(screen.getByTestId('cashier-seat-tourn-register'));
+    await screen.findByText('Already Registered - Entry Confirmed: Ada Lovelace In Nightly');
+    expect(keys()).toHaveLength(2);
+    expect(keys()[1]).toBe(keys()[0]);
+    // Confirmed: the stored attempt is gone and the notice with it.
+    await waitFor(() => expect(screen.queryByTestId('cashier-pending-registration')).toBeNull());
+    expect(Object.keys(window.localStorage).filter((k) => k.startsWith('commander_pending_tournament_registration_v1'))).toEqual([]);
+  });
+
+  it('a deliberate refusal clears the stored attempt; a 5xx keeps it', async () => {
+    let status = 503;
+    routeFetch({ '/tr-1/register': () => json({ success: false, error: { message: 'No' } }, status) });
+    const view = renderModal({ selectedPlayer: adaSelected });
+    await screen.findByText('Nightly');
+    fireEvent.click(screen.getByTestId('cashier-seat-tourn-register'));
+    await screen.findByTestId('cashier-pending-registration');
+    status = 400;
+    await waitFor(() => expect(screen.getByTestId('cashier-seat-tourn-register').disabled).toBe(false));
+    fireEvent.click(screen.getByTestId('cashier-seat-tourn-register'));
+    await waitFor(() => expect(screen.queryByTestId('cashier-pending-registration')).toBeNull());
+    view.unmount();
+    renderModal({ selectedPlayer: adaSelected });
+    await screen.findByText('Nightly');
+    expect(screen.queryByTestId('cashier-pending-registration')).toBeNull();
+  });
+
+  it('a pending attempt for another player is not offered or reused', async () => {
+    routeFetch({ '/tr-1/register': () => { throw new TypeError('Failed to fetch'); } });
+    const first = renderModal({ selectedPlayer: adaSelected });
+    await screen.findByText('Nightly');
+    fireEvent.click(screen.getByTestId('cashier-seat-tourn-register'));
+    await screen.findByRole('alert');
+    first.unmount();
+    renderModal({ selectedPlayer: { id: 'm-2', member_id: 'm-2', player_name: 'Grace Hopper', member_number: '1002', qr_code: 'CMD-1002' } });
+    await screen.findByText('Nightly');
+    expect(screen.queryByTestId('cashier-pending-registration')).toBeNull();
+    fireEvent.click(screen.getByTestId('cashier-seat-tourn-register'));
+    await waitFor(() => expect(keys()).toHaveLength(2));
+    expect(keys()[1]).not.toBe(keys()[0]);
   });
 
   it('a second press before the first answer sends one request', async () => {

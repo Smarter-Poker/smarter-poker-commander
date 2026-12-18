@@ -41,7 +41,7 @@ import cashierStyles from '../../src/components/commander/cashier/CobaltCashier.
 import { resolveCashierVenueMode } from '../../src/lib/commander/cashierVenueMode';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { extractErrorMessage as apiMessage, apiData, asArray, asObject, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
-import { IDLE_LOOKUP, canOpenFlow, dismissCashierMessage, expireCashierMessages, flowSurface, nextCashierMessageExpiry, normalizeScanMode, parseCashierDeepLink, pushCashierMessage, settleLookup, startLookup, unpromptedScanFlow, withoutClubOnlyTarget, matchChipPreorder, mergeLedgerPages, realMemberId } from '../../src/lib/commander/cashierFlow';
+import { IDLE_LOOKUP, canOpenFlow, dismissCashierMessage, expireCashierMessages, flowSurface, nextCashierMessageExpiry, normalizeScanMode, parseCashierDeepLink, pushCashierMessage, settleLookup, startLookup, unpromptedScanFlow, withoutClubOnlyTarget, mergeLedgerPages, realMemberId } from '../../src/lib/commander/cashierFlow';
 
 const loadResilientWrite = () => import('../../src/lib/commander/resilientWrite');
 
@@ -135,6 +135,10 @@ const CageVaultMarkersDrawer = dynamic(
 );
 const CageLeagueEscrowPanel = dynamic(
   () => import('../../src/components/commander/cashier/CageLeagueEscrowPanel'),
+  { ssr: false }
+);
+const CashierPreorderPickupBanner = dynamic(
+  () => import('../../src/components/commander/cashier/CashierPreorderPickupBanner'),
   { ssr: false }
 );
 const PrinterHealthBanner = dynamic(
@@ -891,14 +895,19 @@ export default function Cashier() {
 
   const handleScanResult = async (qrData) => {
     stopScan();
+    // Tone and vibration for the outcome (scanFeedbackTone.js). The module is
+    // the one this read already loads, so it adds nothing to the first load.
+    let devices = null;
+    const signal = (outcome) => { try { devices?.signalCashierScan?.(outcome); } catch { /* feedback only */ } };
     try {
-      const { extractQrCodeValue } = await loadCashierDeviceActions();
-      const code = extractQrCodeValue(qrData);
+      devices = await loadCashierDeviceActions();
+      const code = devices.extractQrCodeValue(qrData);
       if (!code) {
         resumePendingFlow();
         return;
       }
       if (/^SAT1\./i.test(code) || /^SAT-[A-Z0-9-]{4,}$/i.test(code)) {
+        signal('success');
         setShowPlayerSearch(false);
         setPendingVoucherToken(code);
         openCashierFlow(settlePendingLookup('voucher'));
@@ -912,6 +921,7 @@ export default function Cashier() {
       const scanJson = await readJson(scanRes);
       if (scanRes.status === 403) {
         // Terminal compliance refusal (banned / suspended / self-excluded) — NEVER fall through to search!
+        signal('failure');
         setMessage({
           type: 'error',
           text: extractErrorMessage(scanJson, 'Member Is Banned, Suspended, Or Self-Excluded'),
@@ -923,10 +933,12 @@ export default function Cashier() {
       if (scanRes.ok) {
         const scannedMember = apiData(scanJson).member;
         if (scanJson?.success && scannedMember) {
+          signal('success');
           selectMember(scannedMember, { fromQrScan: true });
           return;
         }
       }
+      signal('failure');
       if (scanRes.status !== 404) {
         setMessage({
           type: 'error',
@@ -941,6 +953,7 @@ export default function Cashier() {
       setMessage({ type: 'error', text: 'Card Not Found At This Club. Select The Member By Card Number.' });
       setShowPlayerSearch(true);
     } catch {
+      signal('failure');
       setMessage({ type: 'error', text: 'Error Looking Up Player' });
       setShowPlayerSearch(false);
       resumePendingFlow('failed');
@@ -1055,108 +1068,10 @@ export default function Cashier() {
     } catch { /* ignore */ }
     return normalizeScanMode(null);
   });
-  const [matchedPreorder, setMatchedPreorder] = useState(null);
-  const [dispensingPreorder, setDispensingPreorder] = useState(false);
-  const [preorderIdentityConfirmed, setPreorderIdentityConfirmed] = useState(false);
 
   const handleChangeScanMode = (nextMode) => {
     setDefaultScanMode(nextMode);
     try { window.localStorage.setItem('commander_cashier_scan_mode_v1', nextMode); } catch { /* ignore */ }
-  };
-
-  // The pickup banner. An order recorded for this member card (by id) is the
-  // member's. An order recorded with no member at all that carries the same
-  // name is only a possibility: it is labelled and cannot be dispensed until
-  // the cashier confirms who is at the window. No name is sent in a request:
-  // for a member the server finds the same-name orders from the member record
-  // (include_name_matches=1). A waitlist-only player has no member record, so
-  // the room queue the panel already loads is matched here instead.
-  const preorderMemberId = realMemberId(selectedPlayer);
-  const preorderPlayerName = selectedPlayer?.player_name || '';
-  useEffect(() => {
-    setMatchedPreorder(null);
-    setPreorderIdentityConfirmed(false);
-    if (!venueId || (!preorderMemberId && !preorderPlayerName)) return undefined;
-    let active = true;
-    const base = `/api/commander/cashier/chip-preorder?venue_id=${encodeURIComponent(venueId)}`;
-    const read = (url) => commanderFetch(url)
-      .then((res) => readJson(res).then((json) => (res.ok && json?.success ? asArray(apiData(json).orders) : null)))
-      .catch(() => null);
-    const lookup = preorderMemberId
-      ? read(`${base}&member_id=${encodeURIComponent(preorderMemberId)}&include_name_matches=1`)
-        .then((orders) => ({ forMember: orders || [], venueOrders: [] }))
-      : read(base).then((orders) => ({ forMember: [], venueOrders: orders || [] }));
-    lookup.then(({ forMember, venueOrders }) => {
-      if (!active) return;
-      setMatchedPreorder(matchChipPreorder({
-        memberId: preorderMemberId,
-        playerName: preorderPlayerName,
-        memberOrders: forMember.filter((order) => order?.matched_by !== 'name'),
-        nameMatchedOrders: forMember.filter((order) => order?.matched_by === 'name'),
-        venueOrders,
-      }));
-    });
-    return () => { active = false; };
-  }, [venueId, preorderMemberId, preorderPlayerName]);
-
-  const handleDispensePreorder = async () => {
-    if (!matchedPreorder?.order || dispensingPreorder || !venueId) return;
-    // A same-name order tied to no member card needs the cashier's word first.
-    if (!matchedPreorder.confirmed && !preorderIdentityConfirmed) return;
-    const order = matchedPreorder.order;
-    const identityNote = matchedPreorder.confirmed ? '' : ', Name Only, Identity Confirmed By Cashier';
-    setDispensingPreorder(true);
-    try {
-      const res = await commanderFetch('/api/commander/cashier/chip-preorder', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          venue_id: venueId,
-          id: order.id,
-          stage: 'delivered',
-          resolution: `Dispensed Via Cashier QR Scan (${selectedPlayer?.player_name || order.player_name}${identityNote})`,
-        }),
-      });
-      const json = await readJson(res);
-      if (!res.ok || !json?.success) {
-        setMessage({ type: 'error', text: extractErrorMessage(json, 'Could Not Dispense Pre-Order') });
-        return;
-      }
-      const orderAmt = Number(order.total_amount || 0);
-      setMatchedPreorder(null);
-      setMessage({ type: 'success', text: `Dispensed $${orderAmt.toLocaleString()} Chip Pre-Order For ${selectedPlayer?.player_name || order.player_name}` });
-      broadcastChange('floor_calls');
-      broadcastChange('cashier');
-      import('../../src/lib/commander/scanFeedback').then(({ recordScanTelemetry }) => {
-        recordScanTelemetry({
-          venueId,
-          eventType: 'cashier_preorder_qr_dispense',
-          message: `Dispensed $${orderAmt} Chip Pre-Order: ${selectedPlayer?.player_name || order.player_name}`,
-          memberId: selectedPlayer?.member_id || null,
-        });
-      }).catch(() => {});
-      import('../../src/lib/commander/receiptTemplates').then(async ({ buildActionReceiptsHtml, buildThermalReceiptsForJob, autoPrintReceipt }) => {
-        const receipt = {
-          action_type: 'chip_preorder',
-          venue_name: venueName || 'Club Commander',
-          player_name: selectedPlayer?.player_name || order.player_name,
-          amount: orderAmt,
-          table_number: order.table_number || null,
-          seat_number: order.seat_number || null,
-          timestamp: new Date().toISOString(),
-        };
-        const thermal = buildThermalReceiptsForJob({ job_type: 'custom', payload: { receipts: [receipt] } });
-        await autoPrintReceipt({
-          html: buildActionReceiptsHtml([receipt]),
-          thermalReceipts: thermal,
-          title: `Chip Pre-Order - ${receipt.player_name}`,
-        });
-      }).catch(() => {});
-    } catch {
-      setMessage({ type: 'error', text: 'Could Not Dispense Pre-Order' });
-    } finally {
-      setDispensingPreorder(false);
-    }
   };
 
   // Manual player search. A refused or failed search is an error state with a
@@ -2186,47 +2101,14 @@ export default function Cashier() {
                   <div className={cashierStyles.playerEmpty}><Users size={20} aria-hidden="true" /><span>No Player Selected · Walk-Up Mode Available</span></div>
                 )}
               </SatinPanel>
-            {matchedPreorder?.order && (
-              <div
-                data-testid="cashier-preorder-pickup-banner"
-                data-identity={matchedPreorder.confirmed ? 'member' : 'name'}
-                role="status"
-                className="mx-2 mb-2 p-3 rounded-xl bg-[#1054AE]/20 border border-[#1054AE] flex flex-wrap items-center justify-between gap-2"
-              >
-                <div className="min-w-0">
-                  <p className="text-xs font-extrabold text-[#F2F7FF]">
-                    {matchedPreorder.confirmed ? 'Pending Chip Pre-Order' : 'Unconfirmed: Same Name, Not Linked To This Card'}: ${Number(matchedPreorder.order.total_amount || 0).toLocaleString()}
-                  </p>
-                  <p className="text-[11px] text-[#BDD0E2]">
-                    {matchedPreorder.order.player_name}
-                    {matchedPreorder.order.table_number ? ` · Table ${matchedPreorder.order.table_number}` : ''}
-                    {matchedPreorder.order.seat_number ? ` Seat ${matchedPreorder.order.seat_number}` : ''}
-                  </p>
-                  {!matchedPreorder.confirmed && (
-                    <label className="mt-1.5 flex items-start gap-2 text-[11px] font-semibold text-[#F2F7FF]">
-                      <input
-                        type="checkbox"
-                        data-testid="cashier-preorder-confirm-identity"
-                        checked={preorderIdentityConfirmed}
-                        onChange={(e) => setPreorderIdentityConfirmed(e.target.checked)}
-                        className="mt-0.5 w-4 h-4 accent-[#0C55C0]"
-                      />
-                      <span>This Order Was Placed By Name Only. I Confirmed It Belongs To This Player.</span>
-                    </label>
-                  )}
-                </div>
-                <SatinButton
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  disabled={dispensingPreorder || (!matchedPreorder.confirmed && !preorderIdentityConfirmed)}
-                  onClick={handleDispensePreorder}
-                  data-testid="cashier-preorder-dispense"
-                  className="text-xs font-bold"
-                >
-                  {dispensingPreorder ? 'Dispensing...' : 'Dispense Pre-Order & Print Receipt'}
-                </SatinButton>
-              </div>
+            {/* Chip pre-order pickup (lazy-loaded with its lookup and dispense) */}
+            {selectedPlayer && venueId && (
+              <CashierPreorderPickupBanner
+                venueId={venueId}
+                venueName={venueName}
+                selectedPlayer={selectedPlayer}
+                onNotify={setMessage}
+              />
             )}
 
             {/* Camera view when scanning */}

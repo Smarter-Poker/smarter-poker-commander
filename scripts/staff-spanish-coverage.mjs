@@ -37,6 +37,7 @@ export const SPANISH_COVERED_FILES = [
   'src/components/commander/cashier/CageReconciliationBar.jsx',
   'src/components/commander/cashier/CashierSecondaryModals.jsx',
   'src/components/commander/cashier/CashierSeatAndTournamentModal.jsx',
+  'src/components/commander/cashier/CashierPreorderPickupBanner.jsx',
   'src/components/commander/cashier/PrintMemberCardModal.jsx',
   'src/components/commander/displays/DisplayWorkflowTabs.jsx',
   'src/components/commander/displays/CobaltDisplayPreviewTools.jsx',
