@@ -19,6 +19,7 @@ import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { authorizeInternalProbe, recordCronRun } from '../../../src/lib/probe/internalJobAuth';
 import { runCageReconciliation, RUNBOOK_PATH } from '../../../src/lib/commander/cageReconciliationCheck';
+import { drawerRecordFindings } from '../../../src/lib/commander/cashierDrawersRead';
 import { classifyCashTxType, summarizeCashierDay } from '../cashier';
 
 export const CRON_JOB_NAME = '/commander/internal/cage-reconciliation';
@@ -48,7 +49,7 @@ export default async function handler(req, res) {
 
   let report;
   try {
-    report = await runCageReconciliation(db, { classify: classifyCashTxType, cashierSummary: summarizeCashierDay });
+    report = await runCageReconciliation(db, { classify: classifyCashTxType, cashierSummary: summarizeCashierDay, drawerRecords: drawerRecordFindings });
   } catch (err) {
     const error = `Reconciliation Could Not Run: ${String(err?.message || err).slice(0, 200)} (runbook ${RUNBOOK_PATH})`;
     console.error('[cage-reconciliation] could not run', requestId, err?.message || err);

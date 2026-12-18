@@ -155,7 +155,8 @@ export async function runCageReconciliation(db, deps = {}) {
       const day = await drawerFiguresForDay(db, venueId, dayKey, { ...deps, timeZone, rolloverHour });
       if (!day.activity) return { venueId, dayKey, skipped: true };
       const verdict = compareDrawerFigures(day.figures);
-      return { venueId, dayKey, day, verdict };
+      const drawers = deps.drawerRecords ? await deps.drawerRecords(db, venueId, dayKey) : [];
+      return { venueId, dayKey, day, verdict, drawers };
     } catch (err) {
       return { venueId, error: String(err?.message || err).slice(0, 240) };
     }
@@ -170,6 +171,14 @@ export async function runCageReconciliation(db, deps = {}) {
     if (r.skipped) continue;
     checked += 1;
     Object.assign(legsUnavailable, r.day.unavailable);
+    // A cashier's closed drawer whose recorded figure no longer follows from its rows.
+    for (const d of r.drawers) {
+      findings.push({
+        venue_id: r.venueId, business_date: r.dayKey, drawer_id: d.drawer_id,
+        figures: { recorded: d.recorded, recomputed: d.recomputed },
+        disagreeing: [`${d.staff_name} drawer`], reference: 'recomputed', spread: Math.abs(d.recorded - d.recomputed),
+      });
+    }
     if (!r.verdict.agree) {
       findings.push({
         venue_id: r.venueId,

@@ -37,7 +37,7 @@ import {
 
 const { guardStaff, guardCageSecondFactor } = commanderAuth;
 
-async function resolveVerifiedActor(req, terminalStaff) {
+export async function resolveVerifiedActor(req, terminalStaff) {
   const rawOverride = req.headers?.['x-staff-override'] || req.body?.override_staff_session;
   if (!rawOverride) {
     return { staff: terminalStaff, overrideUsed: false };

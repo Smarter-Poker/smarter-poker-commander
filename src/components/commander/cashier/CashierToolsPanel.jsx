@@ -4,7 +4,7 @@
  * only the keys, so it loads when the section is first opened.
  */
 import dynamic from 'next/dynamic';
-import { ArrowDownLeft, Armchair, Coins, Layers, ListOrdered, Nfc, Printer, ShieldAlert, TicketX, Trophy, Vault } from 'lucide-react';
+import { ArrowDownLeft, Armchair, Banknote, Coins, Layers, ListOrdered, Nfc, Printer, ShieldAlert, TicketX, Trophy, Vault } from 'lucide-react';
 import { SatinButton, SatinPanel } from '../shared/Satin';
 import styles from './CobaltCashier.module.css';
 
@@ -45,6 +45,7 @@ export default function CashierToolsPanel({
       ]} />
       {open.leagues && <CageLeagueEscrowPanel venueId={venueId} onClose={on.leagues} />}
       <ToolGroup title="Cage And Compliance" tools={[
+        { label: 'Cashier Drawers', Icon: Banknote, onClick: on.drawers, pressed: open.drawers },
         { label: 'Vault & Markers', Icon: Vault, onClick: on.vault, pressed: open.vault },
         { label: 'Cage Tools & Title 31', Icon: ShieldAlert, onClick: on.compliance, pressed: open.compliance, badge: alertCount },
         { label: 'Open Drawer (No Sale)', Icon: Vault, onClick: onOpenDrawer, disabled: actionLoading, 'data-testid': 'cashier-open-drawer-no-sale-btn' },

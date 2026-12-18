@@ -465,6 +465,7 @@ describe('Items #7 & #8 — Cage Reconciliation, Period Lock & Manager Adjusting
           commander_tables: [],
           commander_table_sessions: [],
           commander_waitlist: [],
+          commander_cashier_drawers: [],
           commander_cash_transactions: [
             { id: 1, venue_id: 77, type: 'buy_in', amount: 1000, payment_method: 'cash', voided_at: null, created_at: '2026-12-12T20:00:00Z' },
           ],

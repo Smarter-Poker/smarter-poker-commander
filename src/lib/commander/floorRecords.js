@@ -368,6 +368,14 @@ export function buildCloseoutChecklist(sources, nowMs = Date.now()) {
     })),
   });
 
+  const drawers = Array.isArray(src.drawers) ? src.drawers : [];
+  items.push({
+    key: 'cashier_drawers', label: 'Cashier Drawers Not Closed', blocking: true, unavailable: fail('cashier_drawers'),
+    count: drawers.length,
+    detail: drawers.length === 0 ? 'Every Cashier Drawer Is Closed' : `${plural(drawers.length, 'Drawer', 'Drawers')} To Count And Close`,
+    action: { label: 'Open Cashier', href: '/commander/cashier' },
+    items: drawers.map((d) => ({ label: `${d.staff_name || 'Cashier'}'s Drawer`, href: '/commander/cashier' })),
+  });
   const waitlist = Array.isArray(src.waitlist) ? src.waitlist : [];
   add({
     key: 'waitlist', label: 'Waitlist Not Cleared', blocking: true, unavailable: fail('waitlist'),

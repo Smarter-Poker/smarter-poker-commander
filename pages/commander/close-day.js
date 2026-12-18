@@ -125,6 +125,7 @@ export default function CloseDay() {
   const [tables, setTables] = useState([]);
   const [activeSessions, setActiveSessions] = useState([]);
   const [waitlistEntries, setWaitlistEntries] = useState([]);
+  const [openDrawers, setOpenDrawers] = useState([]);
   const [activeTournaments, setActiveTournaments] = useState([]);
   const [clockedInStaff, setClockedInStaff] = useState([]);
   const [openFloorCalls, setOpenFloorCalls] = useState([]);
@@ -235,16 +236,17 @@ export default function CloseDay() {
     else setLoading(true);
     try {
       const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
-      const [tablesRes, waitlistRes, sessionsRes, reportRes, closeSummaryRes] = await Promise.all([
+      const [tablesRes, waitlistRes, sessionsRes, reportRes, closeSummaryRes, drawersRes] = await Promise.all([
         commanderFetch(`/api/commander/tables?venue_id=${venueId}`, fetchOpts),
         commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, fetchOpts),
         commanderFetch(`/api/commander/time-billing/sessions?status=active,paused,meal_break&venue_id=${venueId}`, fetchOpts),
         commanderFetch(`/api/commander/reports/daily?venue_id=${venueId}`, fetchOpts).catch(() => null),
         commanderFetch(`/api/commander/close-day?venue_id=${venueId}&limit=14&include_summary=1`, fetchOpts),
+        commanderFetch(`/api/commander/cashier/drawers?venue_id=${venueId}`, fetchOpts),
       ]);
-      const [tablesJson, waitlistJson, sessionsJson, reportJson, closeJson] = await Promise.all([
+      const [tablesJson, waitlistJson, sessionsJson, reportJson, closeJson, drawersJson] = await Promise.all([
         readJson(tablesRes), readJson(waitlistRes), readJson(sessionsRes),
-        reportRes ? readJson(reportRes) : Promise.resolve(null), readJson(closeSummaryRes),
+        reportRes ? readJson(reportRes) : Promise.resolve(null), readJson(closeSummaryRes), readJson(drawersRes),
       ]);
       if (signal?.aborted) return;
       const requiredSources = [
@@ -253,6 +255,7 @@ export default function CloseDay() {
         [sessionsRes, sessionsJson, 'Active Sessions'],
         [reportRes, reportJson, 'Daily Report'],
         [closeSummaryRes, closeJson, 'Close Day Status'],
+        [drawersRes, drawersJson, 'Cashier Drawers'],
       ];
       const unavailable = requiredSources.find(([res, json]) => !res || apiFailed(res, json));
       if (unavailable) { setLoadError(apiError(...unavailable)); return; }
@@ -261,6 +264,8 @@ export default function CloseDay() {
 
       const tablesPayload = apiData(tablesJson);
       setTables(Array.isArray(tablesJson?.data) ? asArray(tablesJson.data) : asArray(tablesPayload.tables));
+
+      setOpenDrawers(asArray(apiData(drawersJson).drawers).filter((d) => d.status !== 'closed'));
 
       const wlPayload = apiData(waitlistJson);
       const wlArr = Array.isArray(waitlistJson?.data) ? asArray(waitlistJson.data) : asArray(wlPayload.entries || wlPayload.waitlist);
@@ -357,7 +362,7 @@ export default function CloseDay() {
 
   const openTables = tables.filter((t) => ['in_use', 'reserved'].includes(t.status) && t.mode !== 'inactive');
   const waitlistCount = waitlistEntries.length;
-  const allClear = openTables.length === 0 && activeSessions.length === 0 && waitlistCount === 0;
+  const allClear = openTables.length === 0 && activeSessions.length === 0 && waitlistCount === 0 && openDrawers.length === 0;
   const todayClose = todayKey ? closeHistory.find((c) => c.close_date === todayKey) : null;
   const isDayLocked = Boolean(todayClose && !roomOpen);
 
@@ -726,7 +731,7 @@ export default function CloseDay() {
   }
 
   const stepCtx = {
-    step, setStep, roomOpen, openTables, activeSessions, waitlistCount, allClear, forceCloseAll, closing,
+    step, setStep, roomOpen, openTables, activeSessions, waitlistCount, openDrawers, allClear, forceCloseAll, closing,
     activeTournaments, clockedInStaff, clockingOutStaff, handleClockOutRemainingStaff, openFloorCalls, pendingHandoffs,
     router, venueId, currencyRefresh, CurrencyReportsPanel, printZReport, printThermalZTape, lastClose, todayClose, blindMode,
     handleToggleBlindMode, blindSubmitted, cageStats, expectedDrawer, startingBankInput, setStartingBankInput,
