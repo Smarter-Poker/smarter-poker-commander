@@ -2,12 +2,12 @@
  * The cash that should be in the cage drawer: the day's opening bank plus the
  * day's net cash flow.
  *
- * The cashier API's `summary.expected_cash_drawer` is the NET CASH FLOW only
- * (cash in, less cash paid out and cash promo payouts; pages/api/cashier.js).
- * It does not include the opening bank, despite its name. On 2026-12-17 the
- * blind count used it as the expected amount while the Daily Cage Drawer added
- * the bank, so a correct count showed a variance equal to the bank. Every
- * cashier surface that needs the drawer figure gets it from this one function.
+ * Across Commander, `expected_cash_drawer` means exactly that (bank + net flow):
+ * cageReport.buildCageZReport, shift handoff, close day and, since 2026-12-17,
+ * the cashier API (`pages/api/cashier.js`), which also returns the net flow
+ * alone as `net_cash_flow`. Before that the cashier API used the same name for
+ * the net flow without the bank; the blind count trusted the name and showed
+ * a variance equal to the bank. Every cashier surface computes the figure here.
  * Tiny and dependency-free so the Cashier page can import it at first paint.
  */
 const roundMoney = (value) => Math.round(((Number(value) || 0) + Number.EPSILON) * 100) / 100;
@@ -20,6 +20,6 @@ export function expectedDrawerCash({ openingBank = 0, netCashFlow = 0 } = {}) {
 export function expectedDrawerCashFromSummary(summary) {
   return expectedDrawerCash({
     openingBank: summary?.opening_bank,
-    netCashFlow: summary?.expected_cash_drawer,
+    netCashFlow: summary?.net_cash_flow,
   });
 }

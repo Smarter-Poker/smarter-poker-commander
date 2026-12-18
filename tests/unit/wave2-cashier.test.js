@@ -36,6 +36,7 @@ let mockActiveSessions = [];
 let mockTenderAuditRows = [];
 let mockTenderAuditChain;
 let mockVenueRow = { name: 'Bellagio Poker Room' };
+let mockVenueSettingsRow = null;
 let mockInsertCalls = [];
 let mockUpdateCalls = [];
 let mockSimulateCheckConstraint = false;
@@ -109,6 +110,10 @@ vi.mock('../../src/lib/supabaseServerClient', () => ({
 
       if (tableName === 'poker_venues') {
         return makeQueryChain(() => ({ data: mockVenueRow, error: null }));
+      }
+
+      if (tableName === 'commander_venue_settings') {
+        return makeQueryChain(() => ({ data: mockVenueSettingsRow, error: null }));
       }
 
       return makeQueryChain(() => ({ data: null, error: null }));
@@ -299,6 +304,32 @@ describe('pages/api/cashier.js: venue scoping, chip fill/credit, and atomic doub
     mockUpdateCalls = [];
     mockSimulateCheckConstraint = false;
     mockConditionalVoidReturnsNull = false;
+    mockVenueSettingsRow = null;
+  });
+
+  it('expected_cash_drawer is the opening bank plus the net flow, as in every cage summary (2026-12-17)', async () => {
+    const { default: handler } = await import('../../pages/api/cashier.js');
+    const { buildCageZReport } = await import('../../src/lib/commander/cageReport.js');
+    mockTxRows = [
+      { id: '1', type: 'buy_in', amount: 400, payment_method: 'cash', voided_at: null },
+      { id: '2', type: 'cash_out', amount: 150, payment_method: 'cash', voided_at: null },
+    ];
+    mockVenueSettingsRow = { desk_customization: { tc_config: { last_open_day: { business_date: '2026-12-02', opening_bank: 1000 } } } };
+    const res = makeRes();
+    await handler({ method: 'GET', query: { venue_id: '101', date: '2026-12-02' } }, res);
+    expect(res.statusCode).toBe(200);
+    const s = res.body.summary;
+    expect(s.opening_bank).toBe(1000);
+    expect(s.net_cash_flow).toBe(250);
+    expect(s.expected_cash_drawer).toBe(1250);
+    // The shared Z-report builder gives the same name the same meaning.
+    expect(buildCageZReport(mockTxRows, 1000).expected_cash_drawer).toBe(s.expected_cash_drawer);
+    // No bank recorded for the day: the bank counts as 0, as in buildCageZReport.
+    mockVenueSettingsRow = null;
+    const noBank = makeRes();
+    await handler({ method: 'GET', query: { venue_id: '101', date: '2026-12-02' } }, noBank);
+    expect(noBank.body.summary.opening_bank).toBeNull();
+    expect(noBank.body.summary.expected_cash_drawer).toBe(noBank.body.summary.net_cash_flow);
   });
 
   it('reads member-attributed receipts only with a valid identity, venue and staff role', async () => {

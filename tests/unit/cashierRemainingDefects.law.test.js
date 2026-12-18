@@ -22,12 +22,12 @@ describe('16. one formula for the cash that should be in the drawer', () => {
     expect(expectedDrawerCash({ openingBank: 0.1, netCashFlow: 0.2 })).toBe(0.3);
     expect(expectedDrawerCash({ openingBank: null, netCashFlow: undefined })).toBe(0);
     // expected_cash_drawer from the API is NET FLOW only; the bank is added here.
-    expect(expectedDrawerCashFromSummary({ opening_bank: 500, expected_cash_drawer: 100 })).toBe(600);
+    expect(expectedDrawerCashFromSummary({ opening_bank: 500, net_cash_flow: 100, expected_cash_drawer: 600 })).toBe(600);
     expect(expectedDrawerCashFromSummary(null)).toBe(0);
   });
 
   it('the Daily Cage Drawer and the blind count get the same figure from it', () => {
-    const summary = { opening_bank: 500, expected_cash_drawer: 100 };
+    const summary = { opening_bank: 500, net_cash_flow: 100, expected_cash_drawer: 600 };
     const bar = computeDrawerReconciliation([], summary, 500);
     expect(bar.expectedCashDrawer).toBe(expectedDrawerCashFromSummary(summary));
     const page = stripComments(read(PAGE));
@@ -39,6 +39,11 @@ describe('16. one formula for the cash that should be in the drawer', () => {
     const handRolled = /opening_?[bB]ank[^;\n]{0,80}\+[^;\n]{0,80}(expected_cash_drawer|netCashFlow)|(expected_cash_drawer|netCashFlow)[^;\n]{0,80}\+[^;\n]{0,80}opening_?[bB]ank|bank \+ netCashFlow/;
     for (const file of files) {
       expect(handRolled.test(stripComments(read(file))), file).toBe(false);
+    }
+    // No cashier client treats expected_cash_drawer as the net flow again: it
+    // includes the bank (one meaning across Commander since 2026-12-17).
+    for (const file of ['src/components/commander/cashier/cashierUtils.js', 'src/lib/commander/expectedDrawerCash.js', PAGE]) {
+      expect(stripComments(read(file)), file).not.toMatch(/netCashFlow:\s*summary\?\.expected_cash_drawer|s\?\.expected_cash_drawer !== undefined/);
     }
     // The detector itself catches the 2026-12-17 code.
     expect(handRolled.test('expectedBank={(Number(summary?.opening_bank) || 0) + (Number(summary?.expected_cash_drawer) || 0)}')).toBe(true);
