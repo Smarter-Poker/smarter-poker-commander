@@ -2173,7 +2173,8 @@ test('cashier full-screen forms carry the satin surface on phone and desktop', a
   await dashboard.open();
   await page.goto('/commander/cashier');
   await page.getByRole('button', { name: 'Cash Game Buy In', exact: true }).click();
-  const sheet = page.locator('.fixed.inset-0 > .w-full.h-full.overflow-y-auto');
+  // 2026-12-17: the form is a satin sheet (cmd-satin-sheet), no longer a full-bleed w-full h-full panel.
+  const sheet = page.locator('.fixed.inset-0 > .cmd-satin-sheet');
   for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(sheet).toBeVisible();
