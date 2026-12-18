@@ -139,15 +139,18 @@ export default function CashierCancelRegistrationModal({ venueId, selectedPlayer
       broadcastChange('tournaments');
       broadcastChange('cashier');
       setEntry(null);
-      await Promise.all([loadEntries(), onCancelled?.()]);
     } catch {
       // The answer was lost, not the cancellation. Asking again is safe: the
       // server finishes what is left and never refunds twice.
       setRefusal({ code: 'NO_ANSWER', text: 'No Answer From The Server. Press Cancel Registration Again To Finish Safely' });
+      return;
     } finally {
       busyRef.current = false;
       setBusy(false);
     }
+    // Done: the window no longer holds the cashier. Opened for one entry, it closes.
+    onCancelled?.();
+    if (initial) onClose(); else loadEntries();
   };
 
   return (

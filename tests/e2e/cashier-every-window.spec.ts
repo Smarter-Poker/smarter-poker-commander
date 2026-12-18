@@ -265,7 +265,7 @@ test('the player card shows a live registration, cancels exactly that entry, and
     await dialog.getByRole('button', { name: 'Cancel Registration', exact: true }).click();
     await expect(page.getByText('Alex Rivera Cancelled. Return $100 To The Player').first()).toBeVisible();
     expect(cancelled).toMatchObject({ entry_id: ENTRY, reason: 'Wrong Event' });
-    await page.keyboard.press('Escape');
+    await expect(page.locator('[role="dialog"]:visible'), 'the window closes when its one entry is done').toHaveCount(0);
     await expect(card.getByText('Friday Open')).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
   }
@@ -296,6 +296,9 @@ test('Add Time, Membership and a tournament payout are submitted once with the r
     success: true, membership_settled: true, membership_plan_name: 'Gold', membership_expires_at: '2027-01-18T00:00:00Z', membership: { membership_tier: 'gold', membership_status: 'active' },
     data: { id: 'e2', type: 'membership', amount: body.amount, player_name: body.player_name },
   })));
+  // The card reads the player again after a sale, as the server now has them.
+  await context.route(`**/api/commander/members/${MEMBER_ID}?**`, (route) => route.fulfill({ json: { success: true, data: { member: { ...member, time_balance_minutes: time.length > 1 ? 180 : 120 } } } }));
+  await context.route('**/api/commander/tournaments/player-entries**', (route) => route.fulfill({ json: { success: true, data: { entries: {}, tournaments: {} } } }));
   await context.route('**/api/commander/membership-plans**', (route) => route.fulfill({ json: { success: true, data: { plans: [{ id: PLAN, name: 'Gold', tier: 'gold', price: 25, is_active: true, duration_days: 30 }] } } }));
   await context.route('**/api/commander/memberships/lifecycle**', (route) => route.fulfill({ json: { success: true, data: { quote: { plan_id: PLAN, list_price: 25, final_price: 20, kind: 'renewal', expires_at: '2027-01-18T00:00:00Z' } } } }));
   const winner = () => ({ id: ENTRY, member_id: MEMBER_ID, player_name: 'Alex Rivera', status: 'eliminated', payout_amount: 400, finish_position: 1, ...(paid.length ? { payout_status: 'paid', paid_at: new Date().toISOString(), payout_paid_at: new Date().toISOString() } : {}) });
