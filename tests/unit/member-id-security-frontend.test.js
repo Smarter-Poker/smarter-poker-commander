@@ -311,7 +311,8 @@ describe('8. Forensic Hardening Contracts (C1-C3, H1-H6, M1-M4, L1)', () => {
     // 2026-12-17: id only. The name stayed in browser history and server logs.
     expect(modalSrc).toContain('`/commander/cashier?action=addtime&member_id=${memberId}`');
     expect(modalSrc).toContain('`/commander/cashier?action=register_tournament&member_id=${memberId}`');
-    expect(modalSrc).toContain('`/commander/waitlist/desk?addMember=${memberId}&name=${fullName}`');
+    expect(modalSrc).toContain('`/commander/waitlist/desk?addMember=${memberId}`');
+    expect(modalSrc).not.toContain('&name=${fullName}');
     const handoffBlock = modalSrc.slice(
       modalSrc.indexOf('const handleHandoffNavigation ='),
       modalSrc.indexOf('const handleClose =')

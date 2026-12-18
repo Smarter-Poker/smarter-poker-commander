@@ -179,13 +179,15 @@ the per-defect tests that shipped with the fixes.
 - Why: form state owned by a component that is destroyed mid-task. Related to
   C4: the surface gave its work away and lost its state.
 - Fix: the dialog stays mounted during the lookup.
-- Guard: none specific. The e2e cases in `tests/e2e/cobalt-cashier.spec.ts`
-  cover the dialog; they were not run in this environment.
+- Guard: `cashierRemainingDefects.law` "12. Cash-Out keeps what was typed while
+  a player is looked up" (the dialog is hidden, never unmounted, for a lookup).
 
 **13. Add Time reopened with the previous package selected.**
 - How: selection state was not reset when the flow closed.
 - Why: C3 (set on use, never cleared on close).
-- Guard: none yet.
+- Guard: `cashierRemainingDefects.law` "13. a fresh Add Time never shows the last
+  sale's package": every opening clears the package; the one reviewed
+  exception is the return from a player lookup, which keeps the cashier's pick.
 
 **14. The global search "Cashier" link did nothing; a failed deep link was silent.**
 - How: `?member_id=` with no `action` was ignored by the page's query handling.
@@ -198,18 +200,28 @@ the per-defect tests that shipped with the fixes.
 **15. The Cage Tools & Title 31 drawer refetched and flashed on every render.**
 - How: an unstable callback sat in the loader effect's dependencies.
 - Why: effect dependency identity. Not one of the classes below.
-- Guard: none yet.
+- Guard: `cashierRemainingDefects.law` "15. the Title 31 drawer does not refetch
+  on every page render".
 
 **16. The blind count showed a variance on a correct count.**
 - How: the expected amount left out the opening bank that the Daily Cage Drawer
   figure includes.
-- Why: two formulas for one number.
-- Guard: none yet.
+- Why: two formulas for one number (C7). The API field `expected_cash_drawer`
+  is net cash flow, without the bank, despite its name.
+- Fix, hardened: one function, `src/lib/commander/expectedDrawerCash.js`, used by
+  both the Daily Cage Drawer and the blind count.
+- Guard: `cashierRemainingDefects.law` "16. one formula for the cash that should
+  be in the drawer" (behaviour, plus a scan that refuses a hand-written second
+  formula on the cashier surface; the detector is checked against the old code).
+- Not changed: close-day and shift-handoff also show and store that net-flow
+  figure as "expected cash". Whether their counts include the bank is a
+  financial-record decision outside this repair; reported, not changed.
 
 **17. NFC Tap routed its read with stale state.**
 - How: the handler closed over the state captured when the button was pressed.
 - Why: stale closure. Close to C9 (asynchronous work acting on a snapshot).
-- Guard: none yet.
+- Guard: `cashierRemainingDefects.law` "17. hardware reads are routed with the
+  current state" (NFC and camera both call through the handler's ref).
 
 **18. Player History and the Chip Pre-Order queue showed "nothing found" on a failed load.**
 - Why: C5.
@@ -226,7 +238,8 @@ the per-defect tests that shipped with the fixes.
 - How: B, O, T and / were handled whatever was already open.
 - Why: a global handler that did not ask what owns the screen (C4 family: two
   surfaces both believing they are in front).
-- Guard: none specific.
+- Guard: `cashierRemainingDefects.law` "20. letter shortcuts never open a dialog
+  beneath something already in front".
 
 ### C. Second change: flow module and registration hardening
 
@@ -436,11 +449,13 @@ allowed to fix (no product source was edited here).
 - `cashierFlow.js` `sameName(order.player_name, playerName)`: waitlist-only
   and name-only pre-orders; always unconfirmed. By design.
 - `CashierSeatAndTournamentModal.jsx` walk-up retry-key scope. By design.
-- KNOWN DEFECT `CageComplianceDrawer.jsx`: a scanned member is matched to a
-  safe-deposit box by name when the box has no `member_id`.
-- KNOWN DEFECT `CageVaultMarkersDrawer.jsx` (three lines): outstanding markers
-  are totalled by typed name, and the member id sent with a new marker is
-  decided by comparing names.
+- CLOSED 2026-12-17 (`cageMemberIdentity.js`): boxes and markers belong to a
+  member by id. A box or marker tied to no member under the same name is
+  shown as "Unconfirmed: Same Name", is never selected for the cashier, and
+  money leaves it only after an identity confirmation that the server
+  (`player-boxes.js`, `vault-markers.js`) also requires. A typed name no longer
+  decides the member id of a new marker. Two reviewed entries remain in
+  `cageMemberIdentity.js`, both producing the unconfirmed figure.
 
 **C1, routes** (`NAME_MATCH_API`)
 - `pages/api/cashier.js`, `chip-preorder.js`, `title31.js`: the opt-in
@@ -451,36 +466,48 @@ allowed to fix (no product source was edited here).
   fingerprint. By design.
 - `register.js` duplicate-seat warning for a name-only walk-up. By design.
 - `fills.js`: legacy fill rows carry only the requester's name. By design.
-- KNOWN DEFECT `pages/api/cashier/vault-markers.js` (about twelve lines):
-  marker limits, member resolution and marker linking by name.
+- `pages/api/cashier/vault-markers.js`: a marker is now ATTRIBUTED only to the
+  member the cashier selected (`verifiedMemberId`). The remaining name matches
+  are the credit gate, which only refuses or lowers (ban, self-exclusion, cap,
+  outstanding exposure). Reviewed open point: a venue marker-limit policy keyed
+  by name can also raise a namesake's cap up to the venue maximum; closing it
+  means re-keying those policies by member id (venue data, not code).
 - Not scanned: the venue-wide Title 31 list groups rows by name in
   `src/lib/commander/complianceGuard.js`, outside the cashier surface.
 
 **C2** (`NAME_IN_ADDRESS`)
 - `pages/commander/cashier.js` history for a waitlist-only player. By design.
-- KNOWN DEFECT, outside the cashier: `pages/commander/members.js` and
-  `members/ScanMemberModal.jsx` (Waitlist Desk link `?member=`),
-  `members/AddMemberModal.jsx` (`&name=`), `kiosk/KioskAccountPanel.jsx` and
-  `leagues/MemberLeagueBadges.jsx` (`qs.set('name', ...)`).
-- Not scanned: `vendor/commander-shared` (`MemberDetailPanel.jsx`, vendored
-  `ScanMemberModal.jsx`); they go upstream first (CLAUDE.md 3.5).
+- CLOSED 2026-12-17: the Waitlist Desk links (`members.js`,
+  `ScanMemberModal.jsx`, `AddMemberModal.jsx`) carry the member id only; the
+  desk already loads the name and phone by id. League badges
+  (`KioskAccountPanel.jsx`, `MemberLeagueBadges.jsx`) send a name only for a
+  player with no member record; for a member, `player-badges.js` reads the name
+  from the member record at the caller's venue. Guard:
+  `cashierRemainingDefects.law` "C2. members are identified by id".
+- `vendor/commander-shared` (`MemberDetailPanel.jsx`, vendored
+  `ScanMemberModal.jsx`): fixed upstream in Smarter-Poker/commander-shared#212
+  (merged); the vendored copy follows on the next sync (CLAUDE.md 3.5).
 
 **C5** (`UNCHECKED_REQUESTS`)
-- KNOWN DEFECT `pages/commander/cashier.js` Find Player search: a failed
-  search renders "No Players Found".
-- KNOWN DEFECT `PrintMemberCardModal.jsx` member search: the same.
-- KNOWN DEFECT `pages/commander/cashier.js` membership quote: a failed quote
-  is stored as no quote with no error text. Effect on the sale not verified.
+- CLOSED 2026-12-17: Find Player and Print Member Card searches show "Could Not
+  Search Players" with Retry on a failure (stale answers are dropped by a
+  sequence number). The membership quote: a failure is an error with Retry, and
+  the desk refuses to collect without a server quote for this member, plan and
+  promo. Before, a failed quote fell back to the list price with the member's
+  unused-time credit left out. Every production plan id is a UUID, so a quote
+  is always available unless the price check itself fails.
 - `PrintMemberCardModal.jsx` two preference saves and the print record:
   fire-and-forget, nothing rendered from the answer.
 
 **C6** (`UNLABELLED_LIST_RESPONSES`)
-- KNOWN DEFECT `pages/api/tournaments/index.js` cross-venue list (no
-  `venue_id`, the player hub): `.limit(limit)` and no `truncated`.
+- CLOSED 2026-12-17: the cross-venue list reports `truncated` and
+  `list_window: 'cross_venue'` (no total: the caller is anonymous).
 
 **C1 at the write** (`UNTAGGED_LEDGER_INSERTS`)
-- KNOWN DEFECT `pages/api/tournaments/[id]/entries/[entryId]/pay.js`: the
-  payout row; `entry.metadata.member_id` is in scope and not written.
+- CLOSED 2026-12-17: the payout row carries the member tag when the entry's
+  `metadata.member_id` is a member of the tournament's venue, read before any
+  write (a failed read pays nothing). The tag leads the note; the reconciliation
+  reader matches `(ID: <entry>)` anywhere.
 - `pages/api/leagues/[id]/season.js` dues: only a league `player_key` is in
   scope.
 - Written inside SQL functions, not scannable from JS, a migration would be

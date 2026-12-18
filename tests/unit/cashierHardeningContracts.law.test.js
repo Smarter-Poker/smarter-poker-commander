@@ -150,6 +150,39 @@ describe('6. truncation is never silent: the tournament list', () => {
     expect((await ask({}, { refuseWindow: true })).body.data.list_window).toBe('plain_fallback');
   });
 
+  // The cross-venue list (no venue_id, the player hub): same rule, same fields.
+  const CROSS_QUERIES = [
+    ['the plain list', {}],
+    ['a festival summary', { festival_summary: '1' }],
+    ['a schedule embed', { schedule_embed: '1' }],
+  ];
+  const askCross = async (count, query, fake = {}) => {
+    vi.resetModules();
+    state.staff = null;
+    state.sb = tournamentListFake(Array.from({ length: count }, (_, n) => tournamentRow(n + 1)), fake);
+    const { default: handler } = await import('../../pages/api/tournaments/index.js');
+    const res = makeRes();
+    await handler({ method: 'GET', headers: {}, query: { limit: '5', ...query } }, res);
+    return res;
+  };
+
+  for (const [label, query] of CROSS_QUERIES) {
+    it(`cross-venue ${label}: 12 rows through a limit of 5 says truncated, a list that fits says it is not`, async () => {
+      const cut = await askCross(12, query);
+      expect(cut.statusCode).toBe(200);
+      expect(cut.body.data.tournaments.length).toBeGreaterThan(0);
+      expect(cut.body.data.tournaments.length).toBeLessThanOrEqual(5);
+      expect(cut.body.data.truncated).toBe(true);
+      expect(cut.body.data.list_window).toBe('cross_venue');
+      // An anonymous caller is told the list is cut, not how many events exist.
+      expect(cut.body.data).not.toHaveProperty('total_count');
+      expect((await askCross(12, query, { withCount: false })).body.data.truncated).toBe(true);
+      const fits = await askCross(2, query);
+      expect(fits.body.data.tournaments).toHaveLength(2);
+      expect(fits.body.data.truncated).toBe(false);
+    });
+  }
+
   it('a list that fits says truncated: false (the flag is an answer, not a constant)', async () => {
     vi.resetModules();
     state.staff = { id: 's-1', venue_id: 42, role: 'cashier' };
@@ -179,16 +212,15 @@ describe('6. truncation is never silent: the tournament list', () => {
         else if (c === ')' || c === '}') { if (depth === 0) break; depth -= 1; }
       }
       const body = fnSource.slice(m.index, end);
-      if (!/\.\.\.\(listMeta \|\| \{\}\)/.test(body) && !/\bnext_cursor\b/.test(body)) out.push(body.replace(/\s+/g, ' ').slice(0, 120));
+      // listMeta: the venue list. crossListMeta: the cross-venue (player hub) list.
+      if (!/\.\.\.\((?:listMeta|crossListMeta) \|\| \{\}\)/.test(body) && !/\bnext_cursor\b/.test(body)) out.push(body.replace(/\s+/g, ' ').slice(0, 120));
     }
     return out;
   };
 
-  // The reviewed exceptions. Only shrinks.
-  const UNLABELLED_LIST_RESPONSES = [
-    { has: 'tournaments: crossRows',
-      why: 'KNOWN DEFECT (not fixed here): the cross-venue list (no venue_id, player hub) applies .limit(limit) and returns no truncated flag. Past `limit` open events across venues the hub is cut short and nothing says so.' },
-  ];
+  // The reviewed exceptions. Only shrinks. Empty since 2026-12-17: the
+  // cross-venue list (no venue_id, player hub) now reports truncation too.
+  const UNLABELLED_LIST_RESPONSES = [];
 
   it('every JSON answer of the list handler carries the truncation fields, outside the reviewed list', () => {
     const bad = "async function listTournaments(req, res) {\n  return res.status(200).json({ success: true, data: { tournaments: rows } });\n}";
@@ -204,7 +236,9 @@ describe('6. truncation is never silent: the tournament list', () => {
     expect(unlisted).toEqual([]);
     const stale = UNLABELLED_LIST_RESPONSES.filter((entry) => !found.some((body) => body.includes(entry.has)));
     expect(stale.map((entry) => entry.has)).toEqual([]);
-    expect(UNLABELLED_LIST_RESPONSES.length).toBeLessThanOrEqual(1);
+    expect(UNLABELLED_LIST_RESPONSES.length).toBeLessThanOrEqual(0);
+    // Both list metas are built from a measured cut, never a constant.
+    expect(src).toMatch(/const crossListMeta = \{\s*list_window: 'cross_venue',\s*truncated: crossCounted \? count > crossReturned : crossReturned >= limit,/);
   });
 });
 
@@ -359,13 +393,14 @@ describe('7. contract fields are the same word on both sides', () => {
     expect(dialog).toMatch(/\bidempotency_key:\s*idempotencyKey\b/);
 
     // Refusal codes: every code the dialog treats specially is one the route can send, and the reverse.
-    const { registrationRefusal } = await import('../../src/lib/commander/cashierFlow');
+    const { registrationRefusal } = await import('../../src/lib/commander/cashierDialogRules');
     const special = ['ALREADY_REGISTERED', 'IDEMPOTENCY_KEY_REUSED', 'REGISTRATION_CANCELLED', 'INVALID_IDEMPOTENCY_KEY'];
     for (const code of special) {
       expect(register, code).toMatch(new RegExp(`code:\\s*'${code}'`));
       expect(registrationRefusal({ success: false, error: { code, message: 'Server Text' } }).message).not.toBe('Server Text');
     }
-    const flow = read('src/lib/commander/cashierFlow.js');
+    // The dialog rules were split out of cashierFlow.js: both modules are scanned.
+    const flow = `${read('src/lib/commander/cashierFlow.js')}\n${read('src/lib/commander/cashierDialogRules.js')}`;
     const handled = [...flow.matchAll(/code === '([A-Z_]+)'/g)].map((m) => m[1]);
     for (const code of handled) expect(register, `${code} is handled by the dialog but never sent`).toMatch(new RegExp(`code:\\s*'${code}'`));
     // A key the server will never accept again is dropped; an open outcome keeps it.
@@ -377,7 +412,7 @@ describe('7. contract fields are the same word on both sides', () => {
   it('list flags: the dialog reads the flags the list handler sends', () => {
     const list = stripComments(read('pages/api/tournaments/index.js'));
     const dialog = stripComments(read('src/components/commander/cashier/CashierSeatAndTournamentModal.jsx'));
-    const flow = stripComments(read('src/lib/commander/cashierFlow.js'));
+    const flow = stripComments(`${read('src/lib/commander/cashierFlow.js')}\n${read('src/lib/commander/cashierDialogRules.js')}`);
     expect(list).toMatch(/\btruncated:/);
     expect(dialog).toMatch(/\.truncated\b/);
     expect(list).toMatch(/\bis_stale_schedule:/);

@@ -27,6 +27,7 @@ import {
   computeMarkerAgeing,
 } from '../../../lib/commander/cageVault';
 import { extractErrorMessage, formatCurrency } from './cashierUtils';
+import { UNCONFIRMED_SAME_NAME, cageMemberId, isNameOnlyRecord, markerExposure } from './cageMemberIdentity';
 
 const TABS = [
   { key: 'vault', label: 'Main Vault', Icon: Vault },
@@ -137,6 +138,10 @@ export default function CageVaultMarkersDrawer({
   const [markers, setMarkers] = useState([]);
   const [markerFilter, setMarkerFilter] = useState('active');
   const [markerPlayerName, setMarkerPlayerName] = useState(selectedPlayer?.player_name || '');
+  // The member this marker is for. Set only when the name in the field was put
+  // there from the selected member; typing in the field clears it. A typed
+  // name is never turned into a member by comparing it with anyone's name.
+  const [markerMemberId, setMarkerMemberId] = useState(selectedPlayer?.player_name ? cageMemberId(selectedPlayer) : '');
   const [markerLimitUsd, setMarkerLimitUsd] = useState('5000');
   const [markerRequestUsd, setMarkerRequestUsd] = useState('');
   const [markerNote, setMarkerNote] = useState('');
@@ -149,12 +154,23 @@ export default function CageVaultMarkersDrawer({
   const [repayMethod, setRepayMethod] = useState('cash');
   const [repayNote, setRepayNote] = useState('');
   const [repayingId, setRepayingId] = useState('');
+  const [repayIdentityConfirmed, setRepayIdentityConfirmed] = useState(false);
 
+  const selectedMemberId = cageMemberId(selectedPlayer);
   useEffect(() => {
     if (selectedPlayer?.player_name && !markerPlayerName) {
       setMarkerPlayerName(selectedPlayer.player_name);
+      setMarkerMemberId(selectedMemberId);
     }
-  }, [selectedPlayer?.player_name, markerPlayerName]);
+  }, [selectedPlayer?.player_name, markerPlayerName, selectedMemberId]);
+
+  // A different player was selected while the form still names the last one.
+  useEffect(() => {
+    setMarkerMemberId((current) => (current && current !== selectedMemberId ? '' : current));
+  }, [selectedMemberId]);
+
+  // The identity confirmation belongs to one repayment form, never the next.
+  useEffect(() => { setRepayIdentityConfirmed(false); }, [repayMarkerId]);
 
   useEffect(() => {
     if (!localToast) return undefined;
@@ -260,18 +276,13 @@ export default function CageVaultMarkersDrawer({
     [expectedDrop, countedDrop, tableOpeners, tableClosers, fillsUsd, creditsUsd, toleranceUsd]
   );
 
-  const selectedPlayerOutstandingUsd = useMemo(() => {
-    const cleanName = markerPlayerName.trim().toLowerCase();
-    if (!cleanName) return 0;
-    let total = 0;
-    for (const m of markers) {
-      if (String(m.status || 'active').toLowerCase() === 'paid') continue;
-      if (String(m.player_name || '').trim().toLowerCase() === cleanName) {
-        total += Number(m.remaining_usd) || 0;
-      }
-    }
-    return Math.round((total + Number.EPSILON) * 100) / 100;
-  }, [markers, markerPlayerName]);
+  // By member id when the form is for the selected member; same-name markers
+  // tied to no member are counted apart and shown as unconfirmed.
+  const playerExposure = useMemo(
+    () => markerExposure(markers, { memberId: markerMemberId, playerName: markerPlayerName }),
+    [markers, markerMemberId, markerPlayerName]
+  );
+  const selectedPlayerOutstandingUsd = playerExposure.totalUsd;
 
   const liveMarkerEval = useMemo(
     () =>
@@ -439,11 +450,7 @@ export default function CageVaultMarkersDrawer({
         body: JSON.stringify({
           action: 'issue_marker',
           venue_id: venueId,
-          member_id:
-            selectedPlayer &&
-            selectedPlayer.player_name?.toLowerCase() === markerPlayerName.trim().toLowerCase()
-              ? selectedPlayer.id
-              : null,
+          member_id: markerMemberId || null,
           player_name: markerPlayerName.trim(),
           member_limit_usd: Number(markerLimitUsd) || 0,
           requested_amount_usd: Number(markerRequestUsd) || 0,
@@ -484,6 +491,11 @@ export default function CageVaultMarkersDrawer({
       notify('error', 'Repayment Amount Exceeds Remaining Balance');
       return;
     }
+    const nameOnly = isNameOnlyRecord(marker);
+    if (nameOnly && !repayIdentityConfirmed) {
+      notify('error', 'Confirm The Player\'s Identity Before Recording A Repayment');
+      return;
+    }
 
     setRepayingId(marker.id);
     try {
@@ -494,6 +506,7 @@ export default function CageVaultMarkersDrawer({
           action: 'repay_marker',
           venue_id: venueId,
           marker_id: marker.id,
+          ...(nameOnly ? { identity_confirmed: true } : {}),
           amount_usd: parsed,
           payment_method: repayMethod,
           note: repayNote.trim() || undefined,
@@ -1230,7 +1243,7 @@ export default function CageVaultMarkersDrawer({
                           id="marker-player-name"
                           type="text"
                           value={markerPlayerName}
-                          onChange={(e) => setMarkerPlayerName(e.target.value)}
+                          onChange={(e) => { setMarkerPlayerName(e.target.value); setMarkerMemberId(''); }}
                           placeholder="VIP Player Name"
                           className="w-full px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-sm text-[#FFFFFF] placeholder-[#7F97B0] focus:outline-none focus:border-[#1054AE]"
                         />
@@ -1279,6 +1292,11 @@ export default function CageVaultMarkersDrawer({
                         <strong className="text-[#F2F7FF]">
                           {formatCurrency(selectedPlayerOutstandingUsd)}
                         </strong>
+                        {playerExposure.unconfirmedUsd > 0 && (
+                          <span data-testid="marker-unconfirmed-exposure" className="ml-2 font-semibold text-[#F87171]">
+                            {UNCONFIRMED_SAME_NAME} {formatCurrency(playerExposure.unconfirmedUsd)}
+                          </span>
+                        )}
                       </span>
                       <span className="text-[#BDD0E2]">
                         Available Credit:{' '}
@@ -1398,6 +1416,11 @@ export default function CageVaultMarkersDrawer({
                                   <span className="text-sm font-bold text-[#F2F7FF] truncate">
                                     {m.player_name}
                                   </span>
+                                  {isNameOnlyRecord(m) && (
+                                    <span data-testid="marker-name-only" className="text-xs font-semibold text-[#F87171]">
+                                      {UNCONFIRMED_SAME_NAME}
+                                    </span>
+                                  )}
                                   <span className="text-xs font-mono px-1.5 py-0.5 rounded bg-[#132A42] text-[#F2F7FF]">
                                     {m.marker_number || 'MRK'}
                                   </span>
@@ -1501,9 +1524,19 @@ export default function CageVaultMarkersDrawer({
                                       placeholder="Repayment Note (Optional)"
                                       className="flex-1 min-w-[160px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs text-[#F2F7FF] placeholder-[#7F97B0] focus:outline-none focus:border-[#1054AE]"
                                     />
+                                    {isNameOnlyRecord(m) && (
+                                      <label className="flex items-center gap-2 min-h-[44px] text-xs font-semibold text-[#F87171]">
+                                        <input
+                                          type="checkbox"
+                                          checked={repayIdentityConfirmed}
+                                          onChange={(e) => setRepayIdentityConfirmed(e.target.checked)}
+                                        />
+                                        I Confirmed This Player&apos;s Identity
+                                      </label>
+                                    )}
                                     <button
                                       type="button"
-                                      disabled={repayingId === m.id}
+                                      disabled={repayingId === m.id || (isNameOnlyRecord(m) && !repayIdentityConfirmed)}
                                       onClick={() => handleRepayMarker(m)}
                                       className="px-3.5 py-2 rounded-lg bg-[#0C55C0] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
                                     >

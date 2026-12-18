@@ -23,6 +23,8 @@ import { cashTxPaymentMethodLabel } from '../../../lib/commander/paymentMethods'
 import { cashierReceiptReference, cashierTenderFields } from '../../../lib/commander/cashierReceiptDetails';
 import { autoPrintReceipt, printHtml, receiptLogoHtml } from '../../../lib/commander/receiptTemplates';
 import { resolveConfiguredReceiptCopies } from '../../../lib/commander/receiptCopyPolicy';
+import { expectedDrawerCash } from '../../../lib/commander/expectedDrawerCash';
+
 
 /**
  * Safely extract a displayable string from any API error payload.
@@ -298,7 +300,7 @@ export function computeDrawerReconciliation(transactions = [], serverSummary = n
     compIn,
     otherIn,
     openingBank: bank,
-    expectedCashDrawer: roundMoney(bank + netCashFlow),
+    expectedCashDrawer: expectedDrawerCash({ openingBank: bank, netCashFlow }),
     netCashFlow,
   };
 }

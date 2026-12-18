@@ -178,7 +178,7 @@ describe('R6-1.1 pages/api/cashier/player-boxes.js', () => {
       headers: await staffHeader(CASHIER),
       body: {
         venue_id: VENUE_ID,
-        action: 'withdraw',
+        action: 'withdraw', identity_confirmed: true,
         box_id: BOX_UUID,
         box_number: '12',
         amount: 1000,
@@ -202,7 +202,7 @@ describe('R6-1.1 pages/api/cashier/player-boxes.js', () => {
       headers: h,
       body: {
         venue_id: VENUE_ID,
-        action: 'withdraw',
+        action: 'withdraw', identity_confirmed: true,
         box_id: BOX_UUID,
         box_number: '12',
         amount: 1500,
@@ -221,7 +221,7 @@ describe('R6-1.1 pages/api/cashier/player-boxes.js', () => {
       headers: { ...h, 'x-idempotency-key': 'box-wd-20261212-001' },
       body: {
         venue_id: VENUE_ID,
-        action: 'withdraw',
+        action: 'withdraw', identity_confirmed: true,
         box_id: BOX_UUID,
         box_number: '12',
         amount: 1500,
@@ -240,7 +240,7 @@ describe('R6-1.1 pages/api/cashier/player-boxes.js', () => {
       headers: h,
       body: {
         venue_id: VENUE_ID,
-        action: 'withdraw',
+        action: 'withdraw', identity_confirmed: true,
         box_id: BOX_UUID,
         box_number: '12',
         amount: 500,

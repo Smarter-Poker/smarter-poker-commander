@@ -51,7 +51,8 @@ const lineOf = (src, index) => src.slice(0, index).split('\n').length;
 const CASHIER_PAGE = 'pages/commander/cashier.js';
 const CASHIER_DIALOG = 'src/components/commander/cashier/CashierSeatAndTournamentModal.jsx';
 const CASHIER_COMPONENTS = files('src/components/commander/cashier', /\.(js|jsx)$/);
-const CASHIER_CLIENT = [CASHIER_PAGE, 'src/lib/commander/cashierFlow.js', ...CASHIER_COMPONENTS];
+// The flow module and the dialog rules split out of it (cashierDialogRules.js) are both scanned.
+const CASHIER_CLIENT = [CASHIER_PAGE, 'src/lib/commander/cashierFlow.js', 'src/lib/commander/cashierDialogRules.js', ...CASHIER_COMPONENTS];
 const CASHIER_API = [
   'pages/api/cashier.js',
   ...files('pages/api/cashier', /\.js$/),
@@ -132,16 +133,12 @@ const NAME_MATCH_CLIENT = [
     why: 'Waitlist-only (wl-) player and name-only pre-orders: no member record exists to match by id. The result is always confirmed:false and cannot be dispensed without the cashier confirming identity.' },
   { file: 'src/components/commander/cashier/CashierSeatAndTournamentModal.jsx', has: 'walkup:${String(walkUpName', count: 1,
     why: 'Retry-key scope for a name-only walk-up: the name is the only thing the entrant has. It scopes the idempotency key, it selects no data.' },
-  { file: 'src/components/commander/cashier/CageComplianceDrawer.jsx', has: "String(b.player_name || '').trim().toLowerCase() === fullName.toLowerCase()", count: 1,
-    why: 'KNOWN DEFECT (not fixed here): a scanned member is matched to a safe-deposit box by name when the box has no member_id. Two members with one name can be offered the other one\'s box number.' },
-  { file: 'src/components/commander/cashier/CageVaultMarkersDrawer.jsx', has: 'const cleanName = markerPlayerName.trim().toLowerCase()', count: 1,
-    why: 'KNOWN DEFECT (not fixed here): outstanding marker total is summed by typed name (see next entry).' },
-  { file: 'src/components/commander/cashier/CageVaultMarkersDrawer.jsx', has: "String(m.player_name || '').trim().toLowerCase() === cleanName", count: 1,
-    why: 'KNOWN DEFECT (not fixed here): a player\'s outstanding markers are totalled by name, so namesakes share a credit exposure figure.' },
-  { file: 'src/components/commander/cashier/CageVaultMarkersDrawer.jsx', has: 'selectedPlayer.player_name?.toLowerCase() === markerPlayerName.trim().toLowerCase()', count: 1,
-    why: 'KNOWN DEFECT (not fixed here): the member id sent with a new marker is decided by comparing the typed name with the selected player\'s name.' },
+  { file: 'src/components/commander/cashier/cageMemberIdentity.js', has: 'const namedAlike = Boolean(wantedName) && spokenName(marker.player_name) === wantedName', count: 1,
+    why: 'Marker exposure: markers tied to NO member under the typed name are counted apart (unconfirmedUsd) and shown as "Unconfirmed: Same Name". A member\'s own figure is by member id; a namesake\'s linked markers are never in it.' },
+  { file: 'src/components/commander/cashier/cageMemberIdentity.js', has: 'isNameOnlyRecord(box) && spokenName(box.player_name) === wantedName', count: 1,
+    why: 'Safe-deposit box of a scanned member: a box tied to NO member under the same name is returned confirmed:false, shown as unconfirmed and never selected. Money leaves it only after an identity confirmation the server also requires.' },
 ];
-const NAME_MATCH_CLIENT_CEILING = 6;
+const NAME_MATCH_CLIENT_CEILING = 4;
 
 // Reviewed sites in the cashier and tournament-registration routes.
 const NAME_MATCH_API = [
@@ -161,20 +158,26 @@ const NAME_MATCH_API = [
     why: 'Title 31 must never under-count: rows tied to no member that carry the member record\'s name are reported apart (name_match) and in combined. Rows tied to another member are excluded by id first.' },
   { file: 'pages/api/cashier/fills.js', has: 'requesterName', count: 2,
     why: 'Legacy chip-fill rows carry only the requester\'s name (no requested_by_id). Used only when the id is absent, to refuse the requester approving their own fill.' },
+  // The markers route. Since 2026-12-17 a marker is ATTRIBUTED only to the
+  // member the cashier selected (verifiedMemberId); nothing below writes a
+  // member id. What remains is the credit gate, which matches by name on
+  // purpose and only ever refuses or lowers: r6MoneyAuthSecurity pins that
+  // leaving the member out, or a shared name, cannot get past a cap, a ban or
+  // a self-exclusion. Removing these would weaken that control.
   { file: 'pages/api/cashier/vault-markers.js', has: 'normalizeLookupName(k) === cleanName', count: 1,
-    why: 'KNOWN DEFECT (not fixed here): per-player marker limit policy is keyed by name when no member id key matches.' },
+    why: 'Credit gate, fail closed: a venue marker-limit policy keyed by name is applied when no member-id key matches. Reviewed: it can also RAISE a namesake\'s cap up to the venue hard maximum; closing that needs the venue policies re-keyed by member id (data, not code).' },
   { file: 'pages/api/cashier/vault-markers.js', has: ".ilike('first_name'", count: 3,
-    why: 'KNOWN DEFECT (not fixed here): the markers route resolves a typed name to member candidates.' },
+    why: 'Credit gate, fail closed: every member of the venue with the typed name is checked for a ban, suspension or self-exclusion before credit is issued. The result refuses; it never attributes the marker.' },
   { file: 'pages/api/cashier/vault-markers.js', has: ".ilike('last_name'", count: 2,
-    why: 'KNOWN DEFECT (not fixed here): same lookup as above, last-name half.' },
+    why: 'Credit gate, fail closed: last-name half of the same-name candidate read above.' },
   { file: 'pages/api/cashier/vault-markers.js', has: 'normalizeLookupName(full) === targetNorm', count: 1,
-    why: 'KNOWN DEFECT (not fixed here): exact filter of the name lookup above.' },
+    why: 'Credit gate, fail closed: exact re-check of the same-name candidate read (ilike is a pattern match).' },
   { file: 'pages/api/cashier/vault-markers.js', has: 'normalizeLookupName(m.player_name) === targetNorm', count: 1,
-    why: 'KNOWN DEFECT (not fixed here): a marker is linked to a member because an earlier marker with the same name was.' },
+    why: 'Credit gate, fail closed: members linked to earlier markers under the typed name join the exclusion and cap checks. They are checked, never written to the new marker.' },
   { file: 'pages/api/cashier/vault-markers.js', has: 'normalizeLookupName(', count: 4,
-    why: 'KNOWN DEFECT (not fixed here): the remaining uses of the markers route\'s name normaliser (building keys for the comparisons listed above).' },
+    why: 'Credit gate, fail closed: the remaining uses of the route\'s name normaliser (keys for the checks listed above and for the by-name outstanding total).' },
   { file: 'pages/api/cashier/vault-markers.js', has: 'rawPlayerName !== playerName ? [rawPlayerName] : []', count: 1,
-    why: 'KNOWN DEFECT (not fixed here): passes the untrimmed name as a second key to the by-name outstanding-marker total.' },
+    why: 'Credit gate, fail closed: the name as typed is a second key to the outstanding total held against the cap, so an alias cannot hide exposure.' },
   { file: 'pages/api/tournaments/[id]/register.js', has: 'text(body?.player_name).toLowerCase()', count: 1,
     why: 'Idempotent replay fingerprint: the name is one of five fields that say whether a retry key is being reused for someone else.' },
   { file: 'pages/api/tournaments/[id]/register.js', has: "dupQuery.eq('player_name', pName)", count: 1,
@@ -210,6 +213,29 @@ describe('1. a name is not an identity', () => {
     expect(NAME_MATCH_CLIENT.length).toBeLessThanOrEqual(NAME_MATCH_CLIENT_CEILING);
   });
 
+  it('a vault marker or a box is attributed to a member by a verified id, never by a name', () => {
+    const markers = stripComments(read('pages/api/cashier/vault-markers.js'));
+    // The id stored on a marker is the one the cashier selected, re-read at the venue.
+    expect(markers).toMatch(/verifiedMemberId = String\(lookup\.member\.id\);/);
+    expect(markers).toMatch(/const linkedMemberId = patronCheck\.verifiedMemberId \|\| null;/);
+    expect(markers).toMatch(/member_id: linkedMemberId \? String\(linkedMemberId\) : null,/);
+    // The 2026-12-17 defect: the name-resolved candidate was written to the marker.
+    expect(markers).not.toMatch(/member_id: memberId \? String\(memberId\) : null/);
+    // Money against a name-only marker or box needs the cashier's confirmation, on the server.
+    expect(markers).toMatch(/if \(nameOnlyMarker && !identityConfirmed\) \{/);
+    const boxes = stripComments(read('pages/api/cashier/player-boxes.js'));
+    expect(boxes).toMatch(/if \(nameOnlyBox && \(movesMoneyOut \|\| attachesMember\) && !identityConfirmed\) \{/);
+    expect(boxes).toMatch(/member_id: existingMemberId \|\| requestMemberId \|\| null,/);
+    // A request can no longer overwrite or clear the member of an existing box.
+    expect(boxes).not.toMatch(/member_id: member_id !== undefined \?/);
+    // The drawers send the member id they hold; neither decides it by comparing names.
+    const markerDrawer = stripComments(read('src/components/commander/cashier/CageVaultMarkersDrawer.jsx'));
+    expect(markerDrawer).toMatch(/member_id: markerMemberId \|\| null,/);
+    expect(markerDrawer).toMatch(/setMarkerPlayerName\(e\.target\.value\); setMarkerMemberId\(''\);/);
+    const boxDrawer = stripComments(read('src/components/commander/cashier/CageComplianceDrawer.jsx'));
+    expect(boxDrawer).toMatch(/if \(match\?\.confirmed\) \{\s*setDepositBoxNumber\(/);
+  });
+
   it('no cashier or registration route selects by name outside the reviewed list', () => {
     const found = CASHIER_API.flatMap((file) => nameComparisons(read(file)).map((hit) => ({ file, ...hit })));
     expect(ratchet(found, NAME_MATCH_API)).toEqual([]);
@@ -243,18 +269,12 @@ function namesInAddresses(raw) {
 const NAME_IN_ADDRESS = [
   { file: 'pages/commander/cashier.js', has: "qs.set('player_name', historyName)", count: 1,
     why: 'Player History for a waitlist-only (wl-) player: there is no member record, so the route can only be asked by name. A member is always asked by member_id.' },
-  { file: 'pages/commander/members.js', has: '/commander/waitlist/desk?member=${encodeURIComponent(memberName)}', count: 1,
-    why: 'KNOWN DEFECT (not fixed here, outside the cashier): the Waitlist Desk link still carries the full name beside member_id.' },
-  { file: 'src/components/commander/members/ScanMemberModal.jsx', has: '/commander/waitlist/desk?member=${encodeURIComponent(name)}', count: 1,
-    why: 'KNOWN DEFECT (not fixed here, outside the cashier): same Waitlist Desk link from the scan dialog.' },
-  { file: 'src/components/commander/members/AddMemberModal.jsx', has: '/commander/waitlist/desk?addMember=${memberId}&name=${fullName}', count: 1,
-    why: 'KNOWN DEFECT (not fixed here, outside the cashier): the Add Member handoff to the Waitlist Desk carries the full name.' },
-  { file: 'src/components/commander/kiosk/KioskAccountPanel.jsx', has: "qs.set('name', fullName)", count: 1,
-    why: 'KNOWN DEFECT (not fixed here, outside the cashier): the kiosk account read sends the full name in the request address.' },
-  { file: 'src/components/commander/leagues/MemberLeagueBadges.jsx', has: "qs.set('name', name)", count: 1,
-    why: 'KNOWN DEFECT (not fixed here, outside the cashier): league badges are asked for by name in the request address.' },
+  { file: 'src/components/commander/kiosk/KioskAccountPanel.jsx', has: "if (!member.id && fullName) qs.set('name', fullName);", count: 1,
+    why: 'League badges for a player with no member record only (league walk-ins are keyed by name). A member is sent by id and the route reads the name from the member record (2026-12-17).' },
+  { file: 'src/components/commander/leagues/MemberLeagueBadges.jsx', has: "if (!memberId && name) qs.set('name', name);", count: 1,
+    why: 'Same as above: name only when there is no member id.' },
 ];
-const NAME_IN_ADDRESS_CEILING = 6;
+const NAME_IN_ADDRESS_CEILING = 3;
 
 describe('2. no name in an address', () => {
   it('the detector sees the mistake', () => {
@@ -446,18 +466,12 @@ function uncheckedRequests(raw) {
 }
 
 const UNCHECKED_REQUESTS = [
-  { file: 'pages/commander/cashier.js', has: 'commanderFetch(`/api/commander/members/search?${params}venue_id=${venueId}&limit=15`', count: 1,
-    why: 'KNOWN DEFECT (not fixed here): Find Player on the page. A refused or failed search sets an empty result list, which the dialog renders as "No Players Found".' },
-  { file: 'pages/commander/cashier.js', has: 'commanderFetch(`/api/commander/memberships/lifecycle?${qs}`', count: 1,
-    why: 'KNOWN DEFECT (not fixed here): membership price quote. A failed quote is stored as "no quote" with no error text; the sale then falls back to the list price or is refused by the promo check.' },
-  { file: 'src/components/commander/cashier/PrintMemberCardModal.jsx', has: 'commanderFetch( `/api/commander/members/search?q=', count: 1,
-    why: 'KNOWN DEFECT (not fixed here): member search in Print Member Card. A failed search renders "No Players Found".' },
   { file: 'src/components/commander/cashier/PrintMemberCardModal.jsx', has: "commanderFetch('/api/commander/settings', { method: 'PUT'", count: 2,
     why: 'Fire-and-forget: saves the card theme / copies preference to the venue after the device preference is already applied. Nothing is rendered from the answer.' },
   { file: 'src/components/commander/cashier/PrintMemberCardModal.jsx', has: '/card-actions`, { method: \'POST\'', count: 1,
     why: 'Fire-and-forget: records that a card was printed after the print already happened. Nothing is rendered from the answer (a failure loses the print record silently; reviewed, not a list).' },
 ];
-const UNCHECKED_REQUESTS_CEILING = 5;
+const UNCHECKED_REQUESTS_CEILING = 2;
 
 describe('5. a failed load is not an empty list', () => {
   it('the detector sees the mistake', () => {
@@ -501,6 +515,23 @@ describe('5. a failed load is not an empty list', () => {
     expect(page).toContain("'Could Not Load Player History'");
     const queue = read('src/components/commander/cashier/ChipPreorderQueuePanel.jsx');
     expect(queue).toMatch(/apiFailed\(|\.ok\b/);
+    // Closed 2026-12-17: the two member searches and the membership quote.
+    // A failure sets an error flag in the failure branch AND in the catch, and
+    // the "nothing found" line is not rendered while the flag is up.
+    expect(page).toMatch(/if \(apiFailed\(res, json\)\) \{\s*setSearchResults\(\[\]\);\s*setSearchError\(true\);/);
+    expect(page).toMatch(/\} catch \{\s*if \(seq !== searchSeqRef\.current\) return;\s*setSearchResults\(\[\]\);\s*setSearchError\(true\);/);
+    const modals = read('src/components/commander/cashier/CashierSecondaryModals.jsx');
+    expect(modals).toContain('Could Not Search Players');
+    expect(modals).toMatch(/\{!searchError && searchQuery\.length >= 2 && searchResults\.length === 0 && !searchLoading && \(/);
+    const printCard = read('src/components/commander/cashier/PrintMemberCardModal.jsx');
+    expect(printCard).toContain('Could Not Search Players');
+    expect(printCard).toMatch(/if \(apiFailed\(res, json\)\) \{\s*setSearchResults\(\[\]\);\s*setSearchError\(true\);/);
+    expect(printCard).toMatch(/\{!searchError && searchQuery\.length >= 2 && searchResults\.length === 0 && !searchLoading && \(/);
+    // The quote: a failed read is an error text, and no sale is sent without a quote for this plan and promo.
+    expect(page).toContain("const MEMBERSHIP_QUOTE_FAILED = 'Could Not Load Membership Price';");
+    expect(page).toMatch(/if \(apiFailed\(res, json\)\) \{ quoteFailed\(/);
+    expect(page).toMatch(/\.catch\(\(\) => quoteFailed\(''\)\)/);
+    expect(stripComments(page)).not.toMatch(/quoteUsable \? Number\(membershipQuote\.final_price\) : tierInfo\.price/);
   });
 });
 
@@ -615,7 +646,9 @@ describe('9. the tablet hold is torn down inside the commit', () => {
 const LEDGER_INSERT = /from\(\s*['"`]commander_cash_transactions['"`]\s*\)\s*\.(?:insert|upsert)\(\s*/g;
 // What ties a ledger row to a member without a member column: the note tag
 // (memberTagFor, which buyInChargeNotes wraps) or the table session.
-const MEMBER_LINK = /\bmemberTagFor\(|\bbuyInChargeNotes\(|\bsession_id\s*[:,]/;
+const MEMBER_LINK = /\bmemberTagFor\(|\bbuyInChargeNotes\(|\bpayoutNotes\(|\bsession_id\s*[:,]/;
+// A note held in a variable: built with the tag, or by one of the two note builders that wrap it.
+const MEMBER_NOTE_BUILDER = /\bmemberTagFor\(|\bbuyInChargeNotes\(|\bpayoutNotes\(/;
 
 /** The argument text of a call that starts at `at` (just after the paren). */
 function callArgument(src, at) {
@@ -649,7 +682,7 @@ function untaggedLedgerInserts(raw) {
       const decl = [...before.matchAll(new RegExp(`\\b(?:const|let)\\s+${notesVar[1]}\\s*=`, 'g'))].pop();
       if (decl) notesSource = src.slice(decl.index, decl.index + 900);
     }
-    if (!MEMBER_LINK.test(row) && !/\bmemberTagFor\(/.test(notesSource)) {
+    if (!MEMBER_LINK.test(row) && !MEMBER_NOTE_BUILDER.test(notesSource)) {
       hits.push({ line: lineOf(src, m.index), text: `insert(${arg.replace(/\s+/g, ' ').slice(0, 160)}` });
     }
   }
@@ -657,12 +690,10 @@ function untaggedLedgerInserts(raw) {
 }
 
 const UNTAGGED_LEDGER_INSERTS = [
-  { file: 'pages/api/tournaments/[id]/entries/[entryId]/pay.js', has: "type: 'cash_out'", count: 1,
-    why: 'KNOWN DEFECT (not fixed here): the tournament payout row. entry.metadata.member_id is in scope and is not written, so a member\'s payout is missing from the by-id Title 31 total and history (it is counted through the same-name combined total only).' },
   { file: 'pages/api/leagues/[id]/season.js', has: "type: 'membership'", count: 1,
     why: 'League dues: only a league player_key is in scope, not a verified venue member id. Listed so a member id arriving in scope later is noticed.' },
 ];
-const UNTAGGED_LEDGER_INSERTS_CEILING = 2;
+const UNTAGGED_LEDGER_INSERTS_CEILING = 1;
 
 describe('10. a money row is tied to the member when the member is known', () => {
   it('the detector sees the mistake', () => {
@@ -703,6 +734,15 @@ describe('10. a money row is tied to the member when the member is known', () =>
     // The register route passes the member it verified, never the request field.
     expect(register).not.toMatch(/buyInChargeNotes\([^)]*body\??\.member_id/);
     expect(register).not.toMatch(/memberId:\s*body\??\.member_id/);
+    // The payout row (closed 2026-12-17): the note builder wraps the tag, and
+    // the id it is given is the one re-read from the venue's members, never
+    // the entry's metadata as stored and never a request field.
+    const pay = stripComments(read('pages/api/tournaments/[id]/entries/[entryId]/pay.js'));
+    expect(pay).toMatch(/export function payoutNotes\([\s\S]{0,900}?memberTagFor\(linkedMemberId\)/);
+    expect(pay).toMatch(/payoutNotes\(\{[^}]*memberId: payoutMember\.memberId \}\)/);
+    expect(pay).toMatch(/from\('commander_members'\)[\s\S]{0,200}?\.eq\('venue_id', tournament\.venue_id\)/);
+    expect(pay).not.toMatch(/memberId:\s*(?:req\.)?body\??\.member_id/);
+    expect(pay).not.toMatch(/memberId:\s*entry\??\.metadata\??\.member_id/);
   });
 
   it('SQL writers that cannot be scanned here stay on the record', () => {
