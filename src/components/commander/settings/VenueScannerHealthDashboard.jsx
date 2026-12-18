@@ -5,7 +5,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, AlertTriangle, BatteryCharging, CheckCircle2, Radio, RefreshCw, Shield, Volume2 } from 'lucide-react';
-import { SatinButton } from '../shared/Satin';
+import { SatinButton, SatinPanel } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import {
   SCAN_AUDIO_PACKS,
@@ -336,8 +336,42 @@ export default function VenueScannerHealthDashboard({ venueId }) {
               </tbody>
             </table>
           </div>
+
+          <CashierFailures cashier={data.cashier} hours={hours} />
         </div>
       )}
     </div>
+  );
+}
+
+/** Cage requests the server turned away: what failed (ours to fix) first, then what a rule refused. */
+export function CashierFailures({ cashier, hours }) {
+  return (
+    <SatinPanel as="section" depth="inset" className="p-4 space-y-3" aria-label="Cashier Failures" data-testid="cashier-failures">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="text-sm font-bold">Cashier Failures</h4>
+        {cashier && <p className="text-xs text-[#BDD0E2]">{cashier.failed} Failed · {cashier.refused} Refused{cashier.truncated ? ' (Latest 1,000)' : ''}</p>}
+      </div>
+      {!cashier
+        ? <p role="alert" className="text-xs text-[#EF4444]">Cashier Failures Could Not Be Read. Refresh To Try Again.</p>
+        : cashier.reasons.length === 0
+          ? <p className="text-xs text-[#BDD0E2]">No Cashier Request Was Turned Away In The Last {hours} Hours.</p>
+          : (
+            <ul className="space-y-2 m-0 p-0 list-none">
+              {cashier.reasons.slice(0, 12).map((r) => (
+                <SatinPanel as="li" depth="row" key={`${r.action}-${r.code}-${r.kind}`} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
+                  <span className="min-w-0">
+                    <strong className="block">{r.label}</strong>
+                    <span className="block font-mono text-[#BDD0E2] break-words" translate="no">{r.code}</span>
+                  </span>
+                  <span className="shrink-0 text-right">
+                    <strong className={r.kind === 'failed' ? 'text-[#EF4444]' : ''}>{r.kind === 'failed' ? 'Failed' : 'Refused'} {r.count}</strong>
+                    <span className="block text-[#BDD0E2]">{new Date(r.last_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
+                  </span>
+                </SatinPanel>
+              ))}
+            </ul>
+          )}
+    </SatinPanel>
   );
 }

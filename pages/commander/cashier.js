@@ -2103,10 +2103,10 @@ export default function Cashier() {
                       </div>
                     </div>
                     <div className={cashierStyles.playerActions}>
-                      <SatinButton size="sm" onClick={loadPlayerHistory}><History size={15} /> History</SatinButton>
-                      <SatinButton size="sm" onClick={() => openPrintCardFor(selectedPlayer)}><Printer size={15} /> Print Card</SatinButton>
-                      <SatinButton size="sm" onClick={() => openPlayerSearch()}>Switch Player</SatinButton>
-                      <SatinButton variant="ghost" size="sm" aria-label="Clear Selected Player"
+                      <SatinButton className="px-3 py-1.5" size="sm" onClick={loadPlayerHistory}><History size={15} /> History</SatinButton>
+                      <SatinButton className="px-3 py-1.5" size="sm" onClick={() => openPrintCardFor(selectedPlayer)}><Printer size={15} /> Print Card</SatinButton>
+                      <SatinButton className="px-3 py-1.5" size="sm" onClick={() => openPlayerSearch()}>Switch Player</SatinButton>
+                      <SatinButton className="px-2.5 py-1.5" variant="ghost" size="sm" aria-label="Clear Selected Player"
                         onClick={() => { setSelectedPlayer(null); emitCustomerDisplay({ clear: true }); }}><X size={17} /></SatinButton>
                     </div>
                   </div>
@@ -2146,7 +2146,7 @@ export default function Cashier() {
 
             {!venueMode.known && <div className={cashierStyles.configurationNotice} role="status">
               <span>{pricingLoading ? 'Loading Venue Preferences...' : 'Venue Preferences Are Unavailable.'}</span>
-              {!pricingLoading && <SatinButton size="sm" onClick={loadPricing}>Retry Venue Preferences</SatinButton>}
+              {!pricingLoading && <SatinButton className="px-3 py-1.5" size="sm" onClick={loadPricing}>Retry Venue Preferences</SatinButton>}
             </div>}
 
             <div className={cashierStyles.drawer}>
@@ -2468,8 +2468,8 @@ export default function Cashier() {
                 required maxLength={500} rows={3} className="w-full rounded-lg p-2"
               />
               <div className="flex gap-2">
-                <SatinButton type="button" onClick={() => setVoidDraft(null)}>Cancel</SatinButton>
-                <SatinButton type="submit" variant="danger" disabled={!voidReason.trim()}>Continue</SatinButton>
+                <SatinButton className="px-4 py-2" type="button" onClick={() => setVoidDraft(null)}>Cancel</SatinButton>
+                <SatinButton className="px-4 py-2" type="submit" variant="danger" disabled={!voidReason.trim()}>Continue</SatinButton>
               </div>
             </form>
           </SatinDialog>

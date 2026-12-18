@@ -4356,7 +4356,15 @@
         "p_target_patch"
       ],
       "sourceMigration": "20261218043817_commander_member_merge_entries_and_refusal.sql"
+    },
+    "hg_note_address_view": {
+      "params": [
+        "p_game",
+        "p_viewer",
+        "p_source"
+      ],
+      "sourceMigration": "20261218041100_home_game_round3.sql"
     }
   },
-  "rpcCount": 142
+  "rpcCount": 143
 }
