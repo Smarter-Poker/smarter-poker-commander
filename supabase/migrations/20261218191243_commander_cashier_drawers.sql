@@ -61,7 +61,9 @@ CREATE INDEX idx_commander_cashier_drawer_moves_drawer ON public.commander_cashi
 
 ALTER TABLE public.commander_cashier_drawers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.commander_cashier_drawer_moves ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON public.commander_cashier_drawers, public.commander_cashier_drawer_moves FROM PUBLIC, anon, authenticated;
+-- service_role was missing from this line as installed; 20261218194532 corrected
+-- production the same hour. It is complete here so a new database is never open.
+REVOKE ALL ON public.commander_cashier_drawers, public.commander_cashier_drawer_moves FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT, INSERT, UPDATE ON public.commander_cashier_drawers TO service_role;
 GRANT SELECT, INSERT ON public.commander_cashier_drawer_moves TO service_role;
 CREATE POLICY commander_cashier_drawers_service_only ON public.commander_cashier_drawers FOR ALL TO service_role USING (true) WITH CHECK (true);
