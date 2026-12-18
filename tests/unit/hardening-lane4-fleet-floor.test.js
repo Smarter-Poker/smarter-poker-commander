@@ -483,9 +483,8 @@ describe('5. Core Floor Consoles, Light Mode CSS & Spanish i18n', () => {
     expect(mmSrc).not.toContain("color: active ? '#040D18'");
 
     const closeSrc = read('pages/commander/close-day.js');
-    expect(closeSrc).toContain('showReopenModal || showVaultMarkersDrawer || showAdjustmentPanel || showHistory');
-    expect(closeSrc).toContain("['INPUT', 'TEXTAREA', 'SELECT']");
-    expect(closeSrc).toContain('isContentEditable');
+    // The pad sleeps under a window; typing in a real input is the hook's own guard (pinPads.test.js).
+    expect(closeSrc).toContain('active: step === 3 && !showReopenModal && !showVaultMarkersDrawer && !showAdjustmentPanel && !showHistory,');
   });
 
   it('staff-es.json has zero duplicate top-level keys and translates every SettingsTabletOpsPanel label/error', () => {

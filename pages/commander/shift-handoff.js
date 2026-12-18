@@ -34,7 +34,7 @@ import {
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
-import { isHardwareWedgeBurstActive } from '../../src/lib/commander/hardwareWedgeState';
+import { PIN_PAD_KEYS, usePinPadKeys } from '../../src/lib/commander/usePinPadKeys';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
@@ -392,26 +392,13 @@ export default function ShiftHandoff() {
   }, [ackModalHandoff, ackPin, acknowledgingId, staff, fetchHandoffs]);
 
   // Keyboard digit/enter support for PIN Counter-Signature Modal (Escape handled by SatinDialog)
-  useEffect(() => {
-    if (!ackModalHandoff) return undefined;
-    const onKeyDown = (e) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || isHardwareWedgeBurstActive()) return;
-      if (e.key >= '0' && e.key <= '9') {
-        e.preventDefault();
-        setAckPinError('');
-        setAckPin((prev) => (prev.length < 4 ? prev + e.key : prev));
-      } else if (e.key === 'Backspace') {
-        e.preventDefault();
-        setAckPinError('');
-        setAckPin((prev) => prev.slice(0, -1));
-      } else if (e.key === 'Enter' && ackPin.length === 4 && !acknowledgingId) {
-        e.preventDefault();
-        submitAcknowledgeWithPin();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [ackModalHandoff, ackPin, acknowledgingId, submitAcknowledgeWithPin]);
+  usePinPadKeys({
+    active: Boolean(ackModalHandoff),
+    busy: Boolean(acknowledgingId),
+    digits: ackPin,
+    onDigits: (next) => { setAckPinError(''); setAckPin(next); },
+    onSubmit: () => submitAcknowledgeWithPin(),
+  });
 
   const handlePrintHandoff = (h) => {
     const cage = asObject(h.cage_snapshot);
@@ -1424,6 +1411,7 @@ export default function ShiftHandoff() {
           open
           onDismiss={() => { if (!acknowledgingId) { setAckModalHandoff(null); setAckPin(''); setAckPinError(''); } }}
           disableEscape={Boolean(acknowledgingId)}
+          focusSheet
           labelledBy="shift-handoff-pin-title"
           sheetClassName="w-full max-w-sm p-6 space-y-4 text-center"
         >
@@ -1453,7 +1441,7 @@ export default function ShiftHandoff() {
             ))}
           </div>
 
-          <div className="grid grid-cols-3 gap-2 max-w-[240px] mx-auto">
+          <div className="grid grid-cols-3 gap-2 max-w-[240px] mx-auto" {...PIN_PAD_KEYS}>
             {[1, 2, 3, 4, 5, 6, 7, 8, 9, null, 0, 'del'].map((key, idx) => {
               if (key === null) return <div key={idx} />;
               return (

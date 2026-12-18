@@ -14,7 +14,7 @@ import { apiData, asObject, extractErrorMessage, readJson } from '../../../lib/c
 import { hasRole } from '../../../lib/commander/roleGuard';
 import { cacheVerifiedStaffPin } from '../../../lib/commander/staffPinCache';
 import { STAFF_PIN_ENTRY_MAX } from '../../../lib/commander/staffPinRules';
-import { isHardwareWedgeBurstActive } from '../../../lib/commander/hardwareWedgeState';
+import { PIN_PAD_KEYS, usePinPadKeys } from '../../../lib/commander/usePinPadKeys';
 
 const STAFF_PIN_LENGTH = STAFF_PIN_ENTRY_MAX;
 
@@ -244,47 +244,21 @@ export default function StaffPinModal({
     setRetryableError(false);
   }, []);
 
-  useEffect(() => {
-    if (!open) return undefined;
-
-    const onKeyDown = (e) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || isHardwareWedgeBurstActive()) return;
-      const target = e.target;
-      if (target && typeof target === 'object') {
-        const tag = String(target.tagName || '').toUpperCase();
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) {
-          return;
-        }
-      }
-      if (verifyingRef.current) return;
-
-      if (e.key >= '0' && e.key <= '9') {
-        e.preventDefault();
-        appendDigit(e.key);
-      } else if (e.key === 'Backspace') {
-        e.preventDefault();
-        deleteLastDigit();
-      } else if (e.key === 'Delete') {
-        e.preventDefault();
-        clearDigits();
-      } else if (e.key === 'Enter') {
-        const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
-        const activeTag = String(activeEl?.tagName || '').toUpperCase();
-        if (activeTag === 'BUTTON' || activeTag === 'A') {
-          return;
-        }
-        if (digitsRef.current.length === STAFF_PIN_LENGTH) {
-          e.preventDefault();
-          submitPin(digitsRef.current);
-        }
-      }
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [open, appendDigit, deleteLastDigit, clearDigits, submitPin]);
+  usePinPadKeys({
+    active: Boolean(open),
+    busy: verifying,
+    digits,
+    onDigits: (next) => {
+      digitsRef.current = next;
+      setDigits(next);
+      setError('');
+      setRetryableError(false);
+    },
+    onSubmit: submitPin,
+    length: STAFF_PIN_LENGTH,
+    autoSubmit: effectiveAutoSubmit,
+    restart: retryableError,
+  });
 
   const dots = [0, 1, 2, 3];
   const canSubmit = digits.length === STAFF_PIN_LENGTH;
@@ -296,6 +270,7 @@ export default function StaffPinModal({
       open={Boolean(open)}
       onDismiss={verifying ? undefined : handleClose}
       disableEscape={verifying}
+      focusSheet
       label={title || 'Verify Staff PIN'}
       className={className}
       sheetClassName={`w-full max-w-sm ${sheetClassName}`.trim()}
@@ -372,7 +347,7 @@ export default function StaffPinModal({
             <p className="text-xs font-medium text-[#BDD0E2]">Verifying PIN...</p>
           </div>
         ) : (
-          <div className="grid grid-cols-3 gap-2.5" role="group" aria-label="PIN Keypad">
+          <div className="grid grid-cols-3 gap-2.5" role="group" aria-label="PIN Keypad" {...PIN_PAD_KEYS}>
             {KEYPAD_DIGITS.map((d) => (
               <SatinButton
                 key={d}

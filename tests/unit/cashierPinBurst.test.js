@@ -18,6 +18,8 @@ describe('the PIN pad tells fast typing from a card scan', () => {
     expect(type('MBR-1010', { fast: true })).toBe('');
     expect(type('0123456789', { fast: true })).toBe('');
     expect(type('12-99', { fast: true, start: '5' })).toBe('5');
+    // The burst is only reported from the second key on.
+    expect(type('M1010', { fast: true })).toBe('');
   });
   it('leaves Enter, Backspace and a fifth slow digit to the caller', () => {
     const pad = createPinBurst();

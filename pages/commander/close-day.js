@@ -28,7 +28,7 @@ import useClientNow, { formatClientDate } from '../../src/hooks/useClientNow';
 import { apiData, asArray, asObject, asNumber, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
 import { MANAGER_ROLES, hasRole } from '../../src/lib/commander/roleGuard';
 import { formatDateKey } from '../../src/lib/commander/businessDate';
-import { isHardwareWedgeBurstActive } from '../../src/lib/commander/hardwareWedgeState';
+import { usePinPadKeys } from '../../src/lib/commander/usePinPadKeys';
 import {
   DEFAULT_VARIANCE_THRESHOLD_USD,
   computeCageReconciliation,
@@ -608,26 +608,13 @@ export default function CloseDay() {
     }
   }, [step, loading, loadError, allClear]);
 
-  useEffect(() => {
-    if (step !== 3) return undefined;
-    const onKeyDown = (e) => {
-      if (isHardwareWedgeBurstActive()) return;
-      if (showReopenModal || showVaultMarkersDrawer || showAdjustmentPanel || showHistory) return;
-      const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
-      const targetEl = e?.target || activeEl;
-      if (
-        (activeEl && (['INPUT', 'TEXTAREA', 'SELECT'].includes(activeEl.tagName) || activeEl.isContentEditable))
-        || (targetEl && (['INPUT', 'TEXTAREA', 'SELECT'].includes(targetEl.tagName) || targetEl.isContentEditable))
-      ) {
-        return;
-      }
-      if (e.key >= '0' && e.key <= '9') { e.preventDefault(); setPinError(''); setPin((prev) => (prev.length < 4 ? prev + e.key : prev)); }
-      else if (e.key === 'Backspace') { e.preventDefault(); setPinError(''); setPin((prev) => prev.slice(0, -1)); }
-      else if (e.key === 'Enter' && pin.length === 4 && !verifying && !(checklistBlocking > 0)) { e.preventDefault(); submitClose(); }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [step, pin, verifying, checklistBlocking, showReopenModal, showVaultMarkersDrawer, showAdjustmentPanel, showHistory, submitClose]);
+  usePinPadKeys({
+    active: step === 3 && !showReopenModal && !showVaultMarkersDrawer && !showAdjustmentPanel && !showHistory,
+    busy: verifying,
+    digits: pin,
+    onDigits: (next) => { setPinError(''); setPin(next); },
+    onSubmit: () => { if (!(checklistBlocking > 0)) submitClose(); },
+  });
 
   const printZReport = async (record = null) => {
     const win = window.open('', '_blank', 'width=820,height=900');
