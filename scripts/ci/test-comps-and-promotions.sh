@@ -39,5 +39,8 @@ fi
 "${psql[@]}" -c 'CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;'
 "${psql[@]}" -f tests/fixtures/comps-and-promotions-schema.sql >/dev/null
 "${psql[@]}" -f tests/fixtures/comps-and-promotions-proof.sql >/dev/null
+# 2026-12-18: the current promotion payout body (member tag on the cage row).
+"${psql[@]}" -f supabase/migrations/20261218024235_commander_cash_rows_carry_member.sql >/dev/null
+"${psql[@]}" -f tests/fixtures/promo-payout-member-tag-proof.sql >/dev/null
 
-printf '%s\n' 'Passed comps and promotions PostgreSQL 17 proofs: all 8 RPCs, CHECK constraints, 23505 idempotency conflicts, lifetime clamping vs P0001 refusals, 42501 anon/authenticated refusals, atomic jackpot backup auto-seed + cage + W-2G, atomic high-hand/award pay/void + W-2G cleanup, 1-query aging parity, and entry_investment_trigger.'
+printf '%s\n' 'Passed comps and promotions PostgreSQL 17 proofs: all 8 RPCs, CHECK constraints, 23505 idempotency conflicts, lifetime clamping vs P0001 refusals, 42501 anon/authenticated refusals, atomic jackpot backup auto-seed + cage + W-2G, atomic high-hand/award pay/void + W-2G cleanup, 1-query aging parity, entry_investment_trigger, and the member tag on promotion payout cage rows.'

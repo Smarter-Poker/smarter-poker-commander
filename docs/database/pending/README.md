@@ -8,8 +8,4 @@ DDL freeze, verify with the post-install query, then move it into
 `supabase/migrations/` with a fresh timestamp in the same change that records
 the installation.
 
-- `commander_tournament_entry_live_identity.sql`: one live entry per player
-  (and per member card) per tournament. See
-  `docs/changelog/2026-12-17-tournament-entry-live-identity.md`. The route
-  code that answers this index's conflict is already shipped and is inert
-  until the index exists.
+Nothing is pending.
