@@ -58,13 +58,15 @@ export default function PracticeCashier({ Cashier }) {
     setRun((n) => n + 1);
   }, []);
 
+  // At the first commit, before any other part of the app has run an effect. Waiting for the
+  // router let the layout's own background requests out first (seen in Safari).
+  useLayoutEffect(() => { if (!wall.current) start(); }, [start]);
+
   // A link with a member or a voucher in it belongs to the real cashier, which would be opened by it.
   const plain = router.isReady && !Object.keys(router.query).length;
   useEffect(() => {
-    if (!router.isReady) return;
-    if (!plain) router.replace('/commander/cashier/practice');
-    else if (!wall.current) start();
-  }, [router, plain, start]);
+    if (router.isReady && !plain) router.replace('/commander/cashier/practice');
+  }, [router, plain]);
 
   useEffect(() => {
     if (!note) return undefined;
@@ -112,7 +114,7 @@ export default function PracticeCashier({ Cashier }) {
           </SatinPanel>
         )}
       </section>
-      {run > 0 && <Cashier key={run} />}
+      {run > 0 && plain && <Cashier key={run} />}
       <TakeWallDown wall={wall} />
     </div>
   );

@@ -304,6 +304,17 @@ describe('the practice page', () => {
     expect(window.fetch).toBe(network);
   });
 
+  it('stands before the router is ready: the layout asks for things as soon as the page loads', async () => {
+    push.isReady = false;
+    const { root } = await mount();
+    expect(seen).toEqual([]);
+    for (const url of ['/api/commander/usage', '/api/commander/floor-calls']) expect((await commanderFetch(url, {})).status).toBe(403);
+    expect(network).not.toHaveBeenCalled();
+    push.isReady = true;
+    await act(async () => { root.unmount(); });
+    expect(window.__cashierPractice).toBeUndefined();
+  });
+
   it('Start Over is a new room behind the same wall', async () => {
     const { host, root } = await mount();
     const sell = () => commanderFetch('/api/commander/cashier', { method: 'POST', headers: { 'X-Idempotency-Key': 'cashier_again' }, body: JSON.stringify({ venue_id: 'practice', type: 'buy_in', amount: 10, player_name: 'Walk-Up' }) });
