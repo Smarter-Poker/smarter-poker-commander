@@ -44,7 +44,6 @@ import {
   HARDWARE_SCAN_EVENT,
   attachWindowHardwareWedge,
   classifyHardwareScan,
-  isHardwareWedgeBurstActive,
   isMemberCardScan,
   isStaffBadgeScan,
 } from '../../../src/lib/commander/hardwareWedge';
@@ -75,7 +74,7 @@ import { resilientWrite } from '../../../src/lib/commander/resilientWrite';
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import LoadError from '../../../src/components/commander/shared/LoadError';
-import { SatinButton, SatinDialog } from '../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinDialog, useDialogFocus } from '../../../src/components/commander/shared/Satin';
 import TabletStatusStrip, { getTabletCopy, readStoredTabletLang, writeStoredTabletLang } from '../../../src/components/commander/tablets/TabletStatusStrip';
 import {
   TABLET_QUEUE_CHANGE_EVENT,
@@ -90,6 +89,7 @@ import {
 import { useTabletKioskGuard } from '../../../src/lib/commander/tabletKioskGuard';
 import { apiData, asArray, apiError } from '../../../src/lib/commander/apiShape';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
+import { PIN_PAD_KEYS, usePinPadKeys } from '../../../src/lib/commander/usePinPadKeys';
 import RoomAnnouncementBanner from '../../../src/components/commander/shared/RoomAnnouncementBanner';
 import { clearDeviceCredential, getDeviceCredential, pairDevice, storeDeviceCredential } from '../../../src/lib/commander/deviceCredentialClient';
 import {
@@ -3204,6 +3204,18 @@ export default function DealerTablet() {
     }
   };
 
+  // The pad listens on the window and holds the focus: it used to hear only keys
+  // pressed while one of its own buttons had focus.
+  const pinPadOpen = screenLocked || pinModalOpen;
+  const pinSheetRef = useDialogFocus({ open: pinPadOpen, disableEscape: true, focusSheet: true });
+  usePinPadKeys({
+    active: pinPadOpen,
+    busy: unlockPinBusy,
+    digits: unlockPin,
+    onDigits: (next) => { setUnlockPin(next); setUnlockPinError(''); },
+    onSubmit: () => verifyUnlockPin(),
+  });
+
   const requestFloor = () => sendQuickFloorCall('floor_assistance');
 
   const sendQuickFloorCall = async (reason) => {
@@ -4280,20 +4292,8 @@ export default function DealerTablet() {
                 : 'Unlock Screen';
           return (
           <div role="dialog" aria-modal="true" aria-label={`${pinHeading} - Enter Staff PIN`} data-testid="dealer-pin-modal" style={{ zIndex: 100010 }} className="fixed inset-0 z-[100010] bg-black/90 flex items-center justify-center p-5"
-            onKeyDown={(e) => {
-              if (isHardwareWedgeBurstActive()) return;
-              if (/^[0-9]$/.test(e.key) && unlockPin.length < 4 && !unlockPinBusy) {
-                setUnlockPin((v) => v + e.key);
-                setUnlockPinError('');
-              } else if (e.key === 'Backspace' && !unlockPinBusy) {
-                setUnlockPin((v) => v.slice(0, -1));
-                setUnlockPinError('');
-              } else if (e.key === 'Enter' && unlockPin.length === 4 && !unlockPinBusy) {
-                verifyUnlockPin();
-              }
-            }}
           >
-            <div className="bg-[#0A1829] border-2 border-[#445E77] rounded-2xl p-6 max-w-xs w-full space-y-4">
+            <div ref={pinSheetRef} tabIndex={-1} className="bg-[#0A1829] border-2 border-[#445E77] rounded-2xl p-6 max-w-xs w-full space-y-4 outline-none">
               <div className="text-center">
                 <Lock className="w-10 h-10 text-[#F2F7FF] mx-auto mb-2" aria-hidden="true" />
                 <h2 className="text-xl font-bold text-white">{pinHeading}</h2>
@@ -4319,7 +4319,7 @@ export default function DealerTablet() {
                 <p role="alert" className="text-xs font-semibold text-[#EF4444] text-center">{unlockPinError}</p>
               )}
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-3 gap-2" {...PIN_PAD_KEYS}>
                 {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
                   <SatinButton
                     variant="secondary"

@@ -410,8 +410,8 @@ describe('4. StaffPinModal & PinLockoutBanner hardening contracts', () => {
     expect(src).toContain('STAFF_PIN_LENGTH = STAFF_PIN_ENTRY_MAX');
     expect(src).toContain('STAFF_PIN_ENTRY_MAX');
     expect(src).toContain('Enter A 4-Digit Staff PIN');
-    expect(src).toContain('isContentEditable');
-    expect(src).toContain("activeTag === 'BUTTON' || activeTag === 'A'");
+    // Enter on buttons and typing in a real input: exercised in pinPads.test.js.
+    expect(src).toContain('usePinPadKeys({');
     expect(src).not.toContain("e.key === 'Escape'");
     expect(src).toContain('disableEscape={verifying}');
 

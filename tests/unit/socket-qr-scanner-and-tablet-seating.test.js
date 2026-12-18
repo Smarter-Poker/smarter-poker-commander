@@ -938,7 +938,7 @@ describe('5. Wave 4 Enterprise QR Suite (Lost-Card Rotation, Rotating Mobile Pas
     expect(read('pages/commander/td/[tournamentId]/chips.js')).toContain('chips-print-bag-tags-btn');
     expect(read('pages/commander/td/[tournamentId]/chips.js')).toContain('isBagTagScan');
     expect(read('pages/api/time-clock.js')).toContain('lookupVenueMemberByScan');
-    expect(read('pages/commander/time-clock.js')).toContain('isHardwareWedgeBurstActive');
+    expect(read('pages/commander/time-clock.js')).toContain('usePinPadKeys');
     expect(read('pages/commander/dealers.js')).toContain('enrichedDealersRef');
     expect(read('pages/api/staff/verify-pin.js')).toContain('STAFF_SESSION_REQUIRED');
     expect(read('src/components/commander/comps/tabs/CompsModals.jsx')).toContain('data-wedge-allow-badge="true"');

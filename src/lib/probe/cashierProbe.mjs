@@ -4,16 +4,24 @@
  * The login-bridge probe (loginBridgeProbe.mjs) proves staff can get IN. This
  * proves the cage can do its job once they are in: look a member up the way
  * the cashier scan does, register them into a tournament and take the buy-in,
- * then undo both the way staff undo a wrong registration. It runs against ONE
- * dedicated sandbox venue and never anywhere else.
+ * then undo both the way staff undo a wrong registration. Then it does one of
+ * each cage operation (cash game buy-in, sent twice with one key; chip
+ * cash-out; table chip fill; table credit; Add Time on the card; membership
+ * payment), each undone by its own void before the next starts. It runs
+ * against ONE dedicated sandbox venue and never anywhere else.
  *
  * The real server code runs, not copies of it. The caller
- * (pages/api/internal/cashier-probe.js) supplies `invoke`, four functions that
+ * (pages/api/internal/cashier-probe.js) supplies `invoke`, functions that
  * call the production route handlers in-process:
- *   scan     -> pages/api/members/scan.js            (POST, record_visit false)
- *   register -> pages/api/tournaments/[id]/register.js (POST)
- *   voidCash -> pages/api/cashier.js                  (PATCH, the cashier void)
- *   cancel   -> pages/api/tournaments/[id]/entries.js  (DELETE, staff unregister)
+ *   scan           -> pages/api/members/scan.js            (POST, record_visit false)
+ *   register       -> pages/api/tournaments/[id]/register.js (POST)
+ *   voidCash       -> pages/api/cashier.js                  (PATCH, the cashier void)
+ *   cancel         -> pages/api/tournaments/[id]/entries.js  (DELETE, staff unregister)
+ *   postCash       -> pages/api/cashier.js                  (POST)
+ *   sellTime       -> pages/api/cashier/prepaid.js          (POST)
+ *   voidTime       -> pages/api/cashier/prepaid.js          (PATCH)
+ *   sellMembership -> pages/api/cashier/membership.js       (POST)
+ *   voidMembership -> pages/api/cashier/membership.js       (PATCH)
  * Each returns { status, body } exactly as the route answered. This module
  * decides what to call, in what order, and what counts as a pass; it reads the
  * database (service client `db`) only to check config, refuse a non-sandbox
@@ -22,11 +30,20 @@
  * Fail closed: the sandbox guard runs before any write is invoked, and every
  * guard failure is a refusal that writes nothing.
  *
+ * Nothing stays behind: "the books" are the venue's live (not voided) ledger
+ * rows, the drawer figure the Cashier screen computes from them, and the
+ * member's balances and membership. They are read once before the first write
+ * and every undo must bring them back to exactly that. An undo is attempted
+ * whatever failed before it. If one does not land, no further operation
+ * starts, and the next run voids what is left before it begins, touching only
+ * rows isProbeLedgerRow can prove are the probe's own.
+ *
  * Runbook: docs/runbooks/cashier.md
  */
 import { LIVE_ENTRY_STATUSES } from '../commander/tournamentEntryStatus.js';
 import { CASHIER_ROLES } from '../commander/roleGuard.js';
 import { isPreStart } from '../commander/tournamentRefunds.js';
+import { readPreviousCreditDealer } from '../commander/cashierReceiptDetails.server.js';
 
 export const RUNBOOK_PATH = 'docs/runbooks/cashier.md';
 export const PROBE_VOID_REASON = 'Cashier Probe Undo';
@@ -41,6 +58,25 @@ export const CASHIER_PROBE_ENV = Object.freeze({
 
 /** The floor sandbox (floorSandboxGuard.mjs) needs a venue with no money in it. */
 export const FLOOR_SANDBOX_MEMBER_BATCH = 'floor-sandbox';
+
+/** What the cage operations use. Provisioned by scripts/sandbox/*cashier-sandbox.sql. */
+export const PROBE_PLAN_NAME = 'Cashier Probe Membership';
+export const PROBE_TABLE_NUMBER = 1;
+const OPERATION_AMOUNT = 10;
+const TIME_MINUTES = 60;
+/**
+ * commander_tournaments.settings key of the probe tournament, set by the same
+ * transaction that adds the settings row, plan and dealer rotation. Without
+ * it a missing one of those is a named skipped step; with it, a failure, so a
+ * provisioned check can never quietly stop checking.
+ */
+export const EXTENDED_MARKER = 'cashier_probe_extended';
+
+/** No cage operation starts after this; the hub relay gives up at 55 s. */
+export const LAST_OPERATION_START_MS = 24_000;
+/** Longer than any run can live (maxDuration 60 s): a younger row may be a run still going. */
+export const RUN_LIFETIME_MS = 90_000;
+const LIVE_ROW_LIMIT = 500;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -99,6 +135,8 @@ export function evaluateCashierSandbox(config, facts = {}) {
   else {
     if (String(staff.venue_id) !== v) reasons.push('the probe staff row belongs to another venue');
     if (staff.is_active !== true) reasons.push('the probe staff row is not active');
+    // Rows this staff row processed are the probe's own only while no person can sign in as it.
+    if (staff.user_id || staff.linked_user_id) reasons.push('the probe staff row is linked to an account; use a staff row with no account');
     if (!CASHIER_ROLES.includes(String(staff.role || ''))) reasons.push(`the probe staff role ${staff.role || 'none'} cannot take cage money`);
   }
   return { ok: reasons.length === 0, reasons };
@@ -116,7 +154,7 @@ export async function readSandboxFacts(db, config) {
     // role only) is the reader of poker_venues.is_sandbox, as for the floor
     // probe; it never reports a venue as sandbox that is not flagged.
     single(db.rpc('commander_floor_sandbox_audit', { p_venue: config.venueId })),
-    single(db.from('commander_tournaments').select('id, venue_id, name, status, buyin_amount, buyin_fee').eq('id', config.tournamentId).maybeSingle()),
+    single(db.from('commander_tournaments').select('id, venue_id, name, status, buyin_amount, buyin_fee, settings').eq('id', config.tournamentId).maybeSingle()),
     single(db.from('commander_members').select('id, venue_id, user_id, first_name, last_name, membership_status').eq('id', config.memberId).maybeSingle()),
     single(db.from('commander_staff').select('id, venue_id, role, is_active, user_id, linked_user_id, display_name').eq('id', config.staffId).maybeSingle()),
     db.from('commander_members').select('id', { count: 'exact', head: true })
@@ -129,6 +167,63 @@ export async function readSandboxFacts(db, config) {
     venue, tournament, member, staff,
     floorSandboxMembers: floor?.error ? null : (Number.isInteger(floor?.count) ? floor.count : null),
   };
+}
+
+/**
+ * Is this live ledger row provably the probe's own? It must be in the sandbox
+ * venue, processed by the probe's staff row (no account, no PIN: only the
+ * probe signs a session for it) and carry a key only the probe's operations
+ * produce. Anything else is left alone.
+ */
+export function isProbeLedgerRow(row, config, memberTag) {
+  if (!row || String(row.venue_id) !== String(config.venueId)) return false;
+  if (String(row.processed_by || '').toLowerCase() !== config.staffId) return false;
+  const key = String(row.idempotency_key || '');
+  const prefix = `cashier:${config.venueId}:`;
+  if (key.startsWith(`${prefix}cashier-probe:`)) return true;
+  const tagged = String(row.notes || '').includes(memberTag);
+  if (key.startsWith('tournament_register:')) return tagged && String(row.tournament_id) === config.tournamentId;
+  const sale = key.startsWith(prefix) ? key.slice(prefix.length).match(/^(prepaid|membership)_(.+)$/) : null;
+  return Boolean(sale) && UUID.test(sale[2]) && tagged
+    && row.type === (sale[1] === 'prepaid' ? 'time_purchase' : 'membership');
+}
+
+const toCents = (v) => Math.round((Number(v) || 0) * 100);
+const instant = (v) => (v ? new Date(v).getTime() : null);
+
+/** The member fields a cage operation may touch, in comparable form. */
+function memberState(m) {
+  return {
+    time_balance_minutes: Number(m.time_balance_minutes) || 0,
+    comp_balance: toCents(m.comp_balance),
+    membership_tier: m.membership_tier ?? null,
+    membership_status: m.membership_status ?? null,
+    membership_expires: instant(m.membership_expires),
+    membership_active: m.membership_active === true,
+    membership_expires_at: instant(m.membership_expires_at),
+  };
+}
+
+/** How the books differ from `before`; `expected` overrides what should have changed. */
+function booksDrift(before, after, { liveId = null, drawerDelta = 0, member = {} } = {}) {
+  const problems = [];
+  const known = new Set(before.live.map((r) => String(r.id)));
+  const now = new Set(after.live.map((r) => String(r.id)));
+  const added = [...now].filter((id) => !known.has(id));
+  const gone = [...known].filter((id) => !now.has(id));
+  const wanted = liveId ? [String(liveId)] : [];
+  if (added.length !== wanted.length || added.some((id) => !wanted.includes(id))) {
+    problems.push(`${added.length} new live ledger row(s), expected ${wanted.length}`);
+  }
+  if (gone.length) problems.push(`${gone.length} ledger row(s) that were live are not`);
+  if (toCents(after.drawer) !== toCents(before.drawer) + drawerDelta * 100) {
+    problems.push(`drawer net ${after.drawer}, expected ${before.drawer + drawerDelta}`);
+  }
+  const want = { ...before.member, ...member };
+  for (const [field, value] of Object.entries(want)) {
+    if (after.member[field] !== value) problems.push(`member ${field} is ${after.member[field]}, expected ${value}`);
+  }
+  return problems;
 }
 
 function errorCode(body) {
@@ -158,14 +253,18 @@ function describe(res) {
  * @param {object} deps
  * @param {object} deps.db          service client (reads only)
  * @param {object} deps.rawConfig   { venueId, memberId, tournamentId, staffId } from env
- * @param {object} deps.invoke      { scan, register, voidCash, cancel } (see header)
+ * @param {object} deps.invoke      the route callers (see header)
  * @param {Function} deps.memberTagFor  the ledger member tag (pages/api/cashier/title31.js)
+ * @param {Function} deps.classify  the ledger's row classifier (classifyCashTxType, pages/api/cashier.js)
+ * @param {Function} deps.summarize the Cashier screen's day summary (summarizeCashierDay, same file)
+ * @param {Function} [deps.newId]   a fresh uuid, for the cage operations' keys
  * @param {Function} [deps.prepareStaff] async (staffRow, venue) => staff context handed to invoke
  * @param {string} [deps.runId]     unique per run; becomes the registration idempotency key
  * @param {Function} [deps.now]     clock, ms
  */
 export async function runCashierProbe(deps) {
-  const { db, invoke, memberTagFor } = deps;
+  const { db, invoke, memberTagFor, classify, summarize } = deps;
+  const newId = deps.newId || (() => globalThis.crypto.randomUUID());
   const now = deps.now || (() => Date.now());
   const runId = String(deps.runId || now()).slice(0, 80);
   const steps = [];
@@ -184,6 +283,8 @@ export async function runCashierProbe(deps) {
     }
   };
 
+  const skip = (name, detail, code) => steps.push({ name, ok: true, skipped: true, ms: 0, detail, code });
+
   const finish = (refused = false) => {
     const failures = steps.filter((s) => !s.ok);
     return {
@@ -191,6 +292,7 @@ export async function runCashierProbe(deps) {
       refused,
       steps,
       failures,
+      skipped: steps.filter((s) => s.skipped),
       elapsed_ms: now() - startedAt,
       runbook: RUNBOOK_PATH,
     };
@@ -215,6 +317,8 @@ export async function runCashierProbe(deps) {
 
   const staff = deps.prepareStaff ? await deps.prepareStaff(facts.staff, facts.venue) : facts.staff;
   const { tournament, member } = facts;
+  const memberTag = memberTagFor(config.memberId);
+  const own = (row) => isProbeLedgerRow(row, config, memberTag);
   const expectedAmount = Math.round(((Number(tournament.buyin_amount) || 0) + (Number(tournament.buyin_fee) || 0)) * 100) / 100;
 
   // Undo for one entry: the cashier void of its buy-in row, then the staff
@@ -246,14 +350,48 @@ export async function runCashierProbe(deps) {
     });
   };
 
-  // 2. A live entry left by an earlier run is a failure (the previous run did
-  // not undo itself). It is undone here so the next run starts clean.
+  const readBooks = async () => {
+    const [rows, row] = await Promise.all([
+      single(db.from('commander_cash_transactions')
+        .select('id, venue_id, tournament_id, type, amount, payment_method, processed_by, notes, idempotency_key, created_at, voided_at')
+        .eq('venue_id', config.venueId).is('voided_at', null).neq('type', 'void')
+        .order('created_at', { ascending: false }).limit(LIVE_ROW_LIMIT)),
+      single(db.from('commander_members')
+        .select('time_balance_minutes, comp_balance, membership_tier, membership_status, membership_expires, membership_active, membership_expires_at')
+        .eq('id', config.memberId).eq('venue_id', config.venueId).maybeSingle()),
+    ]);
+    const live = rows || [];
+    if (live.length >= LIVE_ROW_LIMIT) throw new Error(`${LIVE_ROW_LIMIT} or more live ledger rows in the sandbox; the books cannot be compared`);
+    if (!row) throw new Error('the probe member could not be read');
+    return { live, drawer: Number(summarize(live)?.net_cash_flow) || 0, member: memberState(row) };
+  };
+  const voidRow = (row) => {
+    const body = { transaction_id: row.id, void_reason: PROBE_VOID_REASON };
+    if (row.type === 'time_purchase') return invoke.voidTime(staff, { ...body, prepaid_void: true });
+    if (row.type === 'membership') return invoke.voidMembership(staff, body);
+    return invoke.voidCash(staff, body);
+  };
+  const liveEntries = () => db.from('commander_tournament_entries')
+    .select('id, status')
+    .eq('tournament_id', config.tournamentId)
+    .eq('metadata->>member_id', config.memberId)
+    .in('status', [...LIVE_ENTRY_STATUSES, 'alternate']);
+
+  // 2. Another run may still be going (a manual call beside the hourly one).
+  // Its live rows look like leftovers; voiding them would break it.
+  const alone = await step('no_run_in_progress', async () => {
+    const { live } = await readBooks();
+    const young = live.filter((r) => own(r) && now() - instant(r.created_at) < RUN_LIFETIME_MS);
+    return young.length
+      ? { ok: false, detail: `${young.length} probe row(s) are under ${RUN_LIFETIME_MS / 1000} s old; another run may still be going`, code: 'RUN_IN_PROGRESS' }
+      : { detail: 'none' };
+  });
+  if (!alone.ok) return finish(true);
+
+  // 3. Anything left live by an earlier run is a failure (the previous run did
+  // not undo itself). It is undone here so this run starts clean.
   const leftover = await step('no_leftover_entry', async () => {
-    const { data, error } = await db.from('commander_tournament_entries')
-      .select('id, status')
-      .eq('tournament_id', config.tournamentId)
-      .eq('metadata->>member_id', config.memberId)
-      .in('status', [...LIVE_ENTRY_STATUSES, 'alternate']);
+    const { data, error } = await liveEntries();
     if (error) return { ok: false, detail: error.message, code: 'DB_ERROR' };
     const rows = data || [];
     return rows.length === 0
@@ -263,8 +401,32 @@ export async function runCashierProbe(deps) {
   if (Array.isArray(leftover.value)) {
     for (const row of leftover.value) await undo('leftover', row.id);
   }
+  const leftoverRows = await step('no_leftover_ledger_row', async () => {
+    const rows = (await readBooks()).live.filter(own);
+    return rows.length === 0
+      ? { detail: 'none' }
+      : { ok: false, value: rows, detail: `${rows.length} live probe ledger row(s) left by an earlier run`, code: 'LEFTOVER_LEDGER_ROW' };
+  });
+  // Newest first: a membership void only restores the sale that is on the card.
+  for (const row of leftoverRows.value || []) {
+    await step('leftover_void_ledger_row', async () => {
+      const res = await voidRow(row);
+      return res?.status === 200 && res?.body?.success
+        ? { detail: `${row.type} voided` }
+        : { ok: false, detail: describe(res), code: errorCode(res?.body) || 'VOID_FAILED' };
+    });
+  }
+  // The books every undo must restore. None while a leftover is still live.
+  let before = null;
+  await step('read_books', async () => {
+    const books = await readBooks();
+    const stuck = books.live.filter(own).length;
+    if (stuck) return { ok: false, detail: `${stuck} probe ledger row(s) are still live after the cleanup`, code: 'LEFTOVER_NOT_CLEANED' };
+    before = books;
+    return { detail: `${books.live.length} live ledger row(s), drawer net ${books.drawer}` };
+  });
 
-  // 3. Member lookup the way the cashier scan does it.
+  // 4. Member lookup the way the cashier scan does it.
   let entrantName = null;
   const scan = await step('scan_member', async () => {
     const res = await invoke.scan(staff, { qr_code: config.memberId, venue_id: config.venueId, record_visit: false });
@@ -279,7 +441,7 @@ export async function runCashierProbe(deps) {
   });
   if (!scan.ok) return finish();
 
-  // 4. Register through the cage registration route.
+  // 5. Register through the cage registration route.
   let entryId = null;
   const reg = await step('register', async () => {
     const res = await invoke.register(staff, {
@@ -296,9 +458,21 @@ export async function runCashierProbe(deps) {
     entryId = entry.id;
     return { detail: res.body.data.is_alternate ? 'registered as an alternate' : 'registered' };
   });
-  if (!reg.ok) return finish();
+  if (!reg.ok) {
+    // The route may have written the entry and then failed to answer.
+    const stray = await step('register_left_nothing', async () => {
+      const { data, error } = await liveEntries();
+      if (error) return { ok: false, detail: error.message, code: 'DB_ERROR' };
+      return data?.length
+        ? { ok: false, value: data, detail: 'the refused registration left a live entry', code: 'REGISTER_LEFT_ENTRY' }
+        : { detail: 'no entry was written' };
+    });
+    for (const row of stray.value || []) await undo('undo', row.id);
+    await cageOperations();
+    return finish();
+  }
 
-  // 5. Confirm what the route wrote: the entry, and its buy-in row with the member tag.
+  // 6. Confirm what the route wrote: the entry, and its buy-in row with the member tag.
   await step('confirm_entry', async () => {
     const { data, error } = await db.from('commander_tournament_entries')
       .select('id, tournament_id, status, metadata')
@@ -329,10 +503,10 @@ export async function runCashierProbe(deps) {
       : { detail: `buy-in ${expectedAmount} tagged to the member` };
   });
 
-  // 6. Undo, always attempted once an entry exists.
+  // 7. Undo, always attempted once an entry exists.
   await undo('undo', entryId);
 
-  // 7. Prove the undo: entry cancelled, buy-in voided, nothing live left.
+  // 8. Prove the undo: entry cancelled, buy-in voided, nothing live left.
   await step('confirm_undo', async () => {
     const [{ data: entry, error: eErr }, { data: cash, error: cErr }] = await Promise.all([
       db.from('commander_tournament_entries').select('id, status').eq('id', entryId).maybeSingle(),
@@ -346,5 +520,180 @@ export async function runCashierProbe(deps) {
     return problems.length ? { ok: false, detail: problems.join('; '), code: 'UNDO_INCOMPLETE' } : { detail: 'entry cancelled, buy-in voided' };
   });
 
+  // 9. One of each cage operation.
+  await cageOperations();
   return finish();
+
+  /**
+   * One operation: send it, confirm the row and the books, void it, confirm
+   * the books are back. Returns whether they are.
+   */
+  async function operation({ name, key, send, voidWith, retry, expect }) {
+    const storedKey = `cashier:${config.venueId}:${key}`;
+    const rowsByKey = async () => await single(db.from('commander_cash_transactions')
+      .select('id, venue_id, type, amount, payment_method, table_number, processed_by, notes, voided_at, void_reason')
+      .eq('venue_id', config.venueId).eq('idempotency_key', storedKey)) || [];
+    let id = null;
+    const sent = await step(name, async () => {
+      const res = await send();
+      if (res?.status !== 201 || !res?.body?.success || !res?.body?.data?.id) {
+        return { ok: false, detail: describe(res), code: errorCode(res?.body) || 'OPERATION_FAILED' };
+      }
+      id = res.body.data.id;
+      return { detail: `recorded ${expect.amount}` };
+    });
+    if (sent.ok && retry) {
+      await step(`${name}_retry`, async () => {
+        const res = await send();
+        if (res?.status !== 200 || !res?.body?.success) return { ok: false, detail: describe(res), code: errorCode(res?.body) || 'RETRY_REFUSED' };
+        if (res.body.replayed !== true || String(res.body.data?.id) !== String(id)) {
+          return { ok: false, detail: 'the repeat was not answered with the original transaction', code: 'RETRY_NOT_REPLAYED' };
+        }
+        return { detail: 'the same key answered the original transaction' };
+      });
+    }
+    if (sent.ok) {
+      await step(`${name}_confirm`, async () => {
+        const [rows, after] = await Promise.all([rowsByKey(), readBooks()]);
+        if (rows.length !== 1) return { ok: false, detail: `${rows.length} ledger rows for one operation`, code: 'LEDGER_ROW_COUNT' };
+        const row = rows[0];
+        const problems = [];
+        if (String(row.id) !== String(id)) problems.push('the answered transaction is not the stored one');
+        if (classify(row) !== expect.type) problems.push(`type ${classify(row)}, expected ${expect.type}`);
+        if (toCents(row.amount) !== toCents(expect.amount)) problems.push(`amount ${row.amount}, expected ${expect.amount}`);
+        if (row.payment_method !== expect.method) problems.push(`paid by ${row.payment_method}, expected ${expect.method}`);
+        if (String(row.processed_by || '').toLowerCase() !== config.staffId) problems.push('not recorded to the probe staff row');
+        if (expect.table ? Number(row.table_number) !== expect.table : !String(row.notes || '').includes(memberTag)) {
+          problems.push(expect.table ? 'table number missing' : 'member tag missing');
+        }
+        problems.push(...booksDrift(before, after, { liveId: id, drawerDelta: expect.drawer, member: expect.member?.(after.member) }));
+        return problems.length
+          ? { ok: false, detail: problems.join('; '), code: 'OPERATION_WRONG' }
+          : { detail: `one row, drawer ${expect.drawer >= 0 ? '+' : ''}${expect.drawer}` };
+      });
+    }
+    // Whatever happened above, void whatever the key left live.
+    await step(`${name}_undo`, async () => {
+      const live = (await rowsByKey()).filter((r) => !r.voided_at);
+      if (!live.length) return sent.ok ? { ok: false, detail: 'no live row to void', code: 'LEDGER_ROW_MISSING' } : { detail: 'nothing was written' };
+      const res = await voidWith(live[0]);
+      return res?.status === 200 && res?.body?.success
+        ? { detail: 'voided' }
+        : { ok: false, detail: describe(res), code: errorCode(res?.body) || 'VOID_FAILED' };
+    });
+    const undone = await step(`${name}_undo_confirm`, async () => {
+      const [rows, after] = await Promise.all([rowsByKey(), readBooks()]);
+      const problems = booksDrift(before, after);
+      if (rows.some((r) => !r.voided_at)) problems.push('the ledger row is still live');
+      else if (rows.some((r) => r.void_reason !== PROBE_VOID_REASON)) problems.push('the void has another reason');
+      return problems.length
+        ? { ok: false, detail: problems.join('; '), code: 'UNDO_INCOMPLETE' }
+        : { detail: 'ledger, drawer and member as before' };
+    });
+    return undone.ok;
+  }
+
+  async function cageOperations() {
+    const names = ['cash_buy_in', 'cash_out', 'chip_fill', 'table_credit', 'add_time', 'membership'];
+    const clean = before && await step('books_after_registration', async () => {
+      const problems = booksDrift(before, await readBooks());
+      return problems.length ? { ok: false, detail: problems.join('; '), code: 'UNDO_INCOMPLETE' } : { detail: 'unchanged' };
+    });
+    // Never stack a new operation on books an undo did not restore.
+    if (!clean?.ok) {
+      for (const name of names) skip(name, 'not started: the books are not as they were', 'STOPPED');
+      return;
+    }
+
+    let found = null;
+    await step('read_prerequisites', async () => {
+      const [settings, plans, dealer] = await Promise.all([
+        single(db.from('commander_venue_settings').select('venue_id, time_billing_rate').eq('venue_id', config.venueId).maybeSingle()),
+        single(db.from('commander_membership_plans').select('id, tier, price_weekly')
+          .eq('venue_id', config.venueId).eq('name', PROBE_PLAN_NAME).eq('is_active', true).order('id').limit(1)),
+        readPreviousCreditDealer(db, config.venueId, PROBE_TABLE_NUMBER),
+      ]);
+      found = { settings, plan: plans?.[0] || null, dealer };
+      return { detail: 'read' };
+    });
+    const rate = Math.round((Number(found?.settings?.time_billing_rate) || 0) * 100) / 100;
+    const missing = {
+      table_credit: found?.dealer ? null : `no finished dealer rotation at table ${PROBE_TABLE_NUMBER}`,
+      add_time: rate > 0 ? null : 'no venue settings row with a time billing rate',
+      membership: !found?.settings ? 'no venue settings row' : !found.plan ? `no active plan named ${PROBE_PLAN_NAME}` : null,
+    };
+    const provisioned = tournament.settings?.[EXTENDED_MARKER] === true;
+
+    const runKey = `cashier-probe:${newId()}`;
+    const timeId = newId();
+    const saleId = newId();
+    const base = { venue_id: config.venueId, member_id: config.memberId, player_name: entrantName, payment_method: 'cash' };
+    const ledger = (type, body, expect) => ({
+      key: `${runKey}:${type}`,
+      send: () => invoke.postCash(staff, { venue_id: config.venueId, type, amount: OPERATION_AMOUNT, ...body, idempotency_key: `${runKey}:${type}` }),
+      voidWith: (row) => voidRow({ id: row.id }),
+      expect: { type, amount: OPERATION_AMOUNT, drawer: 0, ...expect },
+    });
+    const atTable = { table_number: PROBE_TABLE_NUMBER };
+    const chips = { method: 'chips', table: PROBE_TABLE_NUMBER };
+    const build = {
+      cash_buy_in: () => ({ ...ledger('buy_in', base, { method: 'cash', drawer: OPERATION_AMOUNT }), retry: true }),
+      cash_out: () => ledger('cash_out', base, { method: 'cash', drawer: -OPERATION_AMOUNT }),
+      chip_fill: () => ledger('chip_fill', atTable, chips),
+      table_credit: () => ledger('table_credit', atTable, chips),
+      add_time: () => ({
+        key: `prepaid_${timeId}`,
+        send: () => invoke.sellTime(staff, {
+          ...base, type: 'time_purchase', amount: rate, idempotency_key: `prepaid_${timeId}`,
+          prepaid_card: { member_id: config.memberId, minutes: TIME_MINUTES, operation_id: timeId },
+        }),
+        voidWith: (row) => voidRow({ id: row.id, type: 'time_purchase' }),
+        expect: {
+          type: 'time_purchase', amount: rate, method: 'cash', drawer: rate,
+          member: () => ({ time_balance_minutes: before.member.time_balance_minutes + TIME_MINUTES }),
+        },
+      }),
+      membership: () => {
+        const price = Number(found.plan.price_weekly);
+        return {
+          key: `membership_${saleId}`,
+          send: () => invoke.sellMembership(staff, {
+            ...base, type: 'membership', amount: price, plan_id: found.plan.id, operation_id: saleId, idempotency_key: `membership_${saleId}`,
+          }),
+          voidWith: (row) => voidRow({ id: row.id, type: 'membership' }),
+          expect: {
+            type: 'membership', amount: price, method: 'cash', drawer: price,
+            member: (after) => ({
+              membership_tier: found.plan.tier,
+              membership_status: 'active',
+              // The database sets the term; it must reach past now.
+              membership_expires: after.membership_expires > now() ? after.membership_expires : 'a later date',
+              // Derived columns: free while sold, exact again after the void.
+              membership_active: after.membership_active,
+              membership_expires_at: after.membership_expires_at,
+            }),
+          },
+        };
+      },
+    };
+
+    for (const [i, name] of names.entries()) {
+      if (now() - startedAt > LAST_OPERATION_START_MS) {
+        await step('time_budget', async () => ({
+          ok: false, detail: `the run was too slow to check: ${names.slice(i).join(', ')}`, code: 'TIME_BUDGET',
+        }));
+        return;
+      }
+      if (missing[name]) {
+        if (!found) skip(name, 'not started: the prerequisites could not be read', 'STOPPED');
+        else if (provisioned) await step(name, async () => ({ ok: false, detail: missing[name], code: 'PREREQUISITE_MISSING' }));
+        else skip(name, `${missing[name]}; run scripts/sandbox/extend-cashier-sandbox.sql`, 'PREREQUISITE_MISSING');
+        continue;
+      }
+      if (!await operation({ name, ...build[name]() })) {
+        for (const rest of names.slice(i + 1)) skip(rest, `not started: ${name} was not undone`, 'STOPPED');
+        return;
+      }
+    }
+  }
 }

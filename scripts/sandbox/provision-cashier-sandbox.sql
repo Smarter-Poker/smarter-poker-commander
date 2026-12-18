@@ -12,7 +12,10 @@
 --   - one member card with no player account, no phone, no time, no comps;
 --   - one tournament that never starts (2099), buy-in 10 + 1;
 --   - one commander_staff row, role manager, with NO account and NO PIN. Nobody
---     can sign in as it; the probe signs its own in-process session for it.
+--     can sign in as it; the probe signs its own in-process session for it;
+--   - what the cage operations need: a settings row with a time rate, one
+--     membership plan, table 1, one inactive dealer with a finished rotation.
+--     An existing sandbox gets these from extend-cashier-sandbox.sql.
 -- It prints the four values the Commander Vercel project needs. They are row
 -- ids, not secrets.
 BEGIN;
@@ -43,6 +46,60 @@ SELECT v.id, 'manager', 'Cashier Probe', true
 FROM public.poker_venues v
 WHERE v.source = 'cashier_sandbox_probe' AND v.is_sandbox
   AND NOT EXISTS (SELECT 1 FROM public.commander_staff s WHERE s.venue_id = v.id AND s.display_name = 'Cashier Probe');
+
+-- What the cage operations of the probe need (2026-12-18): a settings row
+-- with a time rate (Add Time, membership), a membership plan, and one finished
+-- dealer rotation at table 1 (a table credit names the dealer before it). The
+-- tournament marker is set last, in the same transaction: from then on the
+-- probe treats a missing one of these as a failure, not as a skipped step.
+-- The room stays closed and sends no texts or pushes; the dealer is inactive.
+DO $extend$
+DECLARE
+  v_id integer;
+  v_table uuid;
+  v_dealer uuid;
+BEGIN
+  SELECT id INTO v_id FROM public.poker_venues WHERE source = 'cashier_sandbox_probe' AND is_sandbox;
+  IF v_id IS NULL THEN
+    RAISE EXCEPTION 'The cashier sandbox venue does not exist. Run provision-cashier-sandbox.sql instead.';
+  END IF;
+
+  INSERT INTO public.commander_venue_settings (venue_id, room_open, time_billing_rate,
+      sms_notifications_enabled, push_notifications_enabled, hard_stop_enabled)
+  SELECT v_id, false, 10, false, false, false
+  WHERE NOT EXISTS (SELECT 1 FROM public.commander_venue_settings s WHERE s.venue_id = v_id);
+  UPDATE public.commander_venue_settings SET time_billing_rate = 10
+  WHERE venue_id = v_id AND NOT coalesce(time_billing_rate, 0) > 0;
+
+  INSERT INTO public.commander_membership_plans (venue_id, name, tier, price_weekly, is_active)
+  SELECT v_id, 'Cashier Probe Membership', 'weekly', 10, true
+  WHERE NOT EXISTS (SELECT 1 FROM public.commander_membership_plans p
+    WHERE p.venue_id = v_id AND p.name = 'Cashier Probe Membership');
+
+  SELECT id INTO v_table FROM public.commander_tables WHERE venue_id = v_id AND table_number = 1;
+  IF v_table IS NULL THEN
+    INSERT INTO public.commander_tables (venue_id, table_number, table_name, max_seats, status, mode, is_sandbox)
+    VALUES (v_id, 1, 'Cashier Probe Table', 9, 'available', 'inactive', true) RETURNING id INTO v_table;
+  END IF;
+
+  SELECT id INTO v_dealer FROM public.commander_dealers WHERE venue_id = v_id AND employee_id = 'CSBX-D1';
+  IF v_dealer IS NULL THEN
+    INSERT INTO public.commander_dealers (venue_id, name, employee_id, is_active, current_status, is_sandbox)
+    VALUES (v_id, 'Cashier Probe Dealer', 'CSBX-D1', false, 'available', true) RETURNING id INTO v_dealer;
+  END IF;
+
+  INSERT INTO public.commander_dealer_rotations (venue_id, dealer_id, dealer_name, table_id, table_number, started_at, ended_at)
+  SELECT v_id, v_dealer, 'Cashier Probe Dealer', v_table, 1, '2026-12-18T00:00:00Z', '2026-12-18T00:30:00Z'
+  WHERE NOT EXISTS (SELECT 1 FROM public.commander_dealer_rotations r
+    WHERE r.venue_id = v_id AND r.table_number = 1 AND r.ended_at IS NOT NULL);
+
+  UPDATE public.commander_tournaments
+  SET settings = coalesce(settings, '{}'::jsonb) || '{"cashier_probe_extended": true}'::jsonb
+  WHERE venue_id = v_id AND settings->>'cashier_probe' = 'true';
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'The cashier probe tournament does not exist. Run provision-cashier-sandbox.sql instead.';
+  END IF;
+END $extend$;
 
 SELECT v.id AS "CASHIER_PROBE_VENUE_ID",
   (SELECT m.id FROM public.commander_members m WHERE m.venue_id = v.id AND m.member_number = 'CSBX-1') AS "CASHIER_PROBE_MEMBER_ID",

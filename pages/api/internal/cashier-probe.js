@@ -15,7 +15,10 @@
  * scans the member CASHIER_PROBE_MEMBER_ID, registers them into
  * CASHIER_PROBE_TOURNAMENT_ID, confirms the entry and its tagged buy-in row,
  * then voids the buy-in through the cashier void and cancels the entry through
- * the staff unregister.
+ * the staff unregister. Then one of each cage operation (cash buy-in sent
+ * twice, cash-out, chip fill, table credit, Add Time, membership), each voided
+ * and confirmed undone before the next. An operation the sandbox room is not
+ * provisioned for yet is listed under `skipped`, by name.
  *
  * How the real routes are called: each production handler is invoked
  * in-process with a request carrying a staff session for the probe's own
@@ -39,7 +42,9 @@ import { memberTagFor } from '../cashier/title31';
 import scanHandler from '../members/scan';
 import registerHandler from '../tournaments/[id]/register';
 import entriesHandler from '../tournaments/[id]/entries';
-import cashierHandler from '../cashier';
+import cashierHandler, { classifyCashTxType, summarizeCashierDay } from '../cashier';
+import prepaidHandler from '../cashier/prepaid';
+import membershipHandler from '../cashier/membership';
 
 export const CRON_JOB_NAME = '/commander/internal/cashier-probe';
 export const config = { maxDuration: 60 };
@@ -84,7 +89,15 @@ export async function callRoute(handler, { method, url, query = {}, body = {}, s
 }
 
 export function buildInvokers(requestId) {
+  const cage = (handler, method, path) => (s, body) => callRoute(handler, {
+    method, url: `/api/commander/${path}`, body, session: s, requestId,
+  });
   return {
+    postCash: cage(cashierHandler, 'POST', 'cashier'),
+    sellTime: cage(prepaidHandler, 'POST', 'cashier/prepaid'),
+    voidTime: cage(prepaidHandler, 'PATCH', 'cashier/prepaid'),
+    sellMembership: cage(membershipHandler, 'POST', 'cashier/membership'),
+    voidMembership: cage(membershipHandler, 'PATCH', 'cashier/membership'),
     scan: (s, body) => callRoute(scanHandler, { method: 'POST', url: '/api/commander/members/scan', body, session: s, requestId }),
     register: (s, { tournament_id: id, ...body }) => callRoute(registerHandler, {
       method: 'POST', url: `/api/commander/tournaments/${id}/register`, query: { id }, body, session: s, requestId,
@@ -123,6 +136,8 @@ export default async function handler(req, res) {
         staffId: process.env.CASHIER_PROBE_STAFF_ID,
       },
       memberTagFor,
+      classify: classifyCashTxType,
+      summarize: summarizeCashierDay,
       runId: requestId,
       invoke: buildInvokers(requestId),
       // The probe's staff row, verified by the sandbox guard, as a signed PIN
@@ -149,8 +164,9 @@ export default async function handler(req, res) {
   const summary = {
     ok: report.ok,
     refused: report.refused,
-    passed: report.steps.filter((s) => s.ok).length,
+    passed: report.steps.filter((s) => s.ok && !s.skipped).length,
     failed: report.failures.length,
+    skipped: report.steps.filter((s) => s.skipped).map((s) => `${s.name}: ${s.detail}`),
     steps: report.steps,
     elapsed_ms: report.elapsed_ms,
     at: new Date().toISOString(),
@@ -177,7 +193,7 @@ export default async function handler(req, res) {
     });
   }
 
-  console.log(`[cashier-probe] ok steps=${summary.passed} ${summary.elapsed_ms}ms req=${requestId}`);
+  console.log(`[cashier-probe] ok steps=${summary.passed} skipped=${summary.skipped.length} ${summary.elapsed_ms}ms req=${requestId}`);
   await recordCronRun(db, { jobName: CRON_JOB_NAME, startedAt, ok: true, result: summary, tag: '[cashier-probe]' });
   return res.status(200).json(summary);
 }

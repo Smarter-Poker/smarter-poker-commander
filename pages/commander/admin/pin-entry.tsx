@@ -21,6 +21,7 @@ import SEOHead from '../../../src/components/seo/SEOHead';
 import { supabase } from '../../../src/lib/supabase';
 import { extractErrorMessage } from '../../../src/lib/commander/apiShape';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
+import { submitOnPadEnter } from '../../../src/lib/commander/usePinPadKeys';
 
 const KEYPAD_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'clear', '0', 'back'];
 
@@ -235,7 +236,7 @@ export default function PinEntry() {
             )}
 
             {/* Touch-friendly dark numeric keypad for wall/desk tablets */}
-            <div className="grid grid-cols-3 gap-2 pt-1">
+            <div className="grid grid-cols-3 gap-2 pt-1" onKeyDown={submitOnPadEnter}>
               {KEYPAD_KEYS.map((key) => (
                 <SatinButton variant="secondary"
                   key={key}

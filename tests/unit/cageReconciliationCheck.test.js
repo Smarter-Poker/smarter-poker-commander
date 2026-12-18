@@ -158,3 +158,25 @@ describe('the four screens agree on a real mixed day (2026-12-18)', () => {
   });
 });
 
+
+describe('the cashier probe sandbox in the nightly check', () => {
+  const SANDBOX = 3712;
+  const operations = [
+    ['buy_in', 11, {}], ['buy_in', 10, {}], ['cash_out', 10, {}], ['time_purchase', 10, {}], ['membership', 10, {}],
+    // As production stores them: the type CHECK refuses chip_fill and table_credit.
+    ['cash_out', 10, { payment_method: 'chips', notes: '[CHIP FILL] Table #1' }],
+    ['add_on', 10, { payment_method: 'chips', notes: '[TABLE CREDIT] Table #1' }],
+  ];
+  const check = (rows) => runCageReconciliation(dbFor(rows, { 7: 500 }).client, deps({ cashierSummary: summarizeCashierDay }));
+
+  it('a day of undone operations is zero on every leg, and never part of a real room', async () => {
+    const undone = operations.flatMap(([type, amount, extra]) => [tx(SANDBOX, type, amount, { ...extra, voided_at: AT }), tx(SANDBOX, 'void', amount)]);
+    const report = await check([...undone, tx(7, 'buy_in', 100)]);
+    expect(report).toMatchObject({ ok: true, checked: 2, findings: [], errors: [], legs_unavailable: {} });
+  });
+
+  it('operations a killed run left live still agree on every leg', async () => {
+    const report = await check(operations.map(([type, amount, extra]) => tx(SANDBOX, type, amount, extra)));
+    expect(report).toMatchObject({ ok: true, checked: 1, findings: [] });
+  });
+});

@@ -127,6 +127,22 @@ describe('/api/internal/cashier-probe: outcome and wiring', () => {
     expect(JSON.stringify(res.body)).not.toContain(session.sig);
   });
 
+  it('a skipped step is a pass that is named, never counted as passed', async () => {
+    probe.report = {
+      ok: true, refused: false, elapsed_ms: 1, failures: [],
+      steps: [{ name: 'cash_out', ok: true, ms: 1, detail: '' }, { name: 'add_time', ok: true, skipped: true, ms: 0, detail: 'no rate', code: 'PREREQUISITE_MISSING' }],
+    };
+    const res = mockRes();
+    await (await load()).default(ticketReq(), res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toMatchObject({ passed: 1, failed: 0, skipped: ['add_time: no rate'] });
+    expect(typeof probe.deps.classify).toBe('function');
+    expect(typeof probe.deps.summarize).toBe('function');
+    expect(Object.keys(probe.deps.invoke).sort()).toEqual([
+      'cancel', 'postCash', 'register', 'scan', 'sellMembership', 'sellTime', 'voidCash', 'voidMembership', 'voidTime',
+    ]);
+  });
+
   it('a probe that cannot run at all is a 500, never a pass', async () => {
     probe.throws = new Error('no signing secret');
     const res = mockRes();
