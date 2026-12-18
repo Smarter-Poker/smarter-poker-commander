@@ -339,8 +339,9 @@ describe('Wave V.6 — Pre-Order Chips / Digital Rebuy Queue', () => {
   });
 
   it('cashier.js lazy-loads ChipPreorderQueuePanel via next/dynamic ssr: false', () => {
-    const src = read('pages/commander/cashier.js');
-    expect(src).toContain("import('../../src/components/commander/cashier/ChipPreorderQueuePanel')");
+    expect(read('pages/commander/cashier.js')).not.toContain("from '../../src/components/commander/cashier/ChipPreorderQueuePanel'");
+    const src = read('src/components/commander/cashier/CashierToolsPanel.jsx');
+    expect(src).toContain("dynamic(() => import('./ChipPreorderQueuePanel'), { ssr: false");
     expect(src).toContain('<ChipPreorderQueuePanel member={selectedPlayer} />');
   });
 });

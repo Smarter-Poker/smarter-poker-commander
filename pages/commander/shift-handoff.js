@@ -803,6 +803,9 @@ export default function ShiftHandoff() {
               {livePreview && (
                 <section className="space-y-2" aria-label="Handoff Reconciliation">
                   <p>Opening Bank {liveCage.opening_bank_recorded ? formatMoney(liveCage.opening_bank) : 'unrecorded'} · Cash In {formatMoney(liveCage.cash_in)} · Cash Paid Out {formatMoney(liveCage.cash_out_cash)} · Promotions Paid In Cash {formatMoney(liveCage.promo_payout_cash)}</p>
+                  {asArray(liveCage.drawers).map((d, i) => (
+                    <p key={`${d.staff_name}-${i}`} data-testid="handoff-drawer">{d.staff_name}: {d.status === 'closed' ? `Drawer Closed, ${formatMoney(d.counted_cash)} Counted, ${formatMoney(d.variance)} Difference` : `Drawer Open, ${formatMoney(d.opening_cash)} Opening Cash`}</p>
+                  ))}
                   <p>{liveCage.outstanding_card_minutes} Outstanding Card Minutes · {livePreview.tables_count} Open Tables · {devicePending ?? 'Unknown'} Pending Actions On This Device</p>
                   <nav aria-label="Review Handoff Details" className="flex flex-wrap gap-4 underline">
                     <a href="/commander/cashier">Cash Transactions</a>

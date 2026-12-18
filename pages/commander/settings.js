@@ -7,7 +7,7 @@ import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
-  Save, Loader2, ChevronRight, Package, Upload, RefreshCw, RotateCcw, X as XIcon,
+  Loader2, ChevronRight, Package, Upload, RefreshCw, X as XIcon,
 } from 'lucide-react';
 import { getEffectivePermissions } from '@smarter-poker/commander-shared/lib/commander/roleAccess';
 import { hasFeature, isPersonalHomeHost } from '../../src/lib/commander/tierConfig';
@@ -49,6 +49,11 @@ import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { normalizeScheduledReports } from '../../src/lib/commander/scheduledReportsConfig';
 
+// Only after a first edit, so it is not in the first load (2026-12-18).
+const SettingsSaveBar = dynamic(
+  () => import('../../src/components/commander/settings/SettingsSaveBar'),
+  { ssr: false }
+);
 const PlanBillingPanel = dynamic(
   () => import('../../src/components/commander/settings/PlanBillingPanel'),
   { ssr: false }
@@ -1779,48 +1784,8 @@ export default function CommanderSettingsPage() {
   )}
 </div>
 {canManageSettings && settingsLoaded && isDirty && (
-  <div className={s.saveBar} role="region" aria-label="Unsaved Changes">
-    <div className="min-w-0">
-      <p className={s.saveBarText}>You Have Unsaved Changes</p>
-      <p className={s.saveBarSub}>
-        {validationList.length > 0
-          ? `Fix ${validationList.length} Field${validationList.length === 1 ? '' : 's'} Before Saving: ${validationList[0].text}`
-          : 'Nothing Changes For The Room Until You Save.'}
-      </p>
-    </div>
-    <div className="flex flex-wrap items-center gap-2">
-      {validationList.length > 0 && validationList[0].tab !== activeTab && (
-        <SatinButton
-          variant="secondary"
-          size="sm"
-          onClick={() => selectTab(validationList[0].tab)}
-          className="min-h-[44px] px-3.5 text-xs font-semibold"
-        >
-          Show Me
-        </SatinButton>
-      )}
-      <SatinButton
-        variant="secondary"
-        size="sm"
-        onClick={handleDiscardChanges}
-        disabled={saving || toggleSaving}
-        className="min-h-[44px] flex items-center gap-1.5 px-3.5 text-xs font-semibold"
-      >
-        <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-        Discard Changes
-      </SatinButton>
-      <SatinButton
-        variant="primary"
-        size="sm"
-        onClick={handleSave}
-        disabled={saving || toggleSaving || validationList.length > 0}
-        className="min-h-[44px] flex items-center gap-1.5 px-5 text-xs font-bold"
-      >
-        {saving ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Save className="w-4 h-4" aria-hidden="true" />}
-        {saving ? 'Saving...' : 'Save Changes'}
-      </SatinButton>
-    </div>
-  </div>
+  <SettingsSaveBar problems={validationList} activeTab={activeTab} onShow={selectTab} onDiscard={handleDiscardChanges}
+    onSave={handleSave} saving={saving} busy={saving || toggleSaving} />
 )}
 </div>
 </div>

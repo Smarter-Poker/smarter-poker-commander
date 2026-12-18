@@ -656,7 +656,7 @@ describe('Wave L.6 — TMW / Meal-Lock Timers & Web NFC / ESC-POS Hardware Wirin
     const deviceSrc = read('src/components/commander/cashier/cashierDeviceActions.js');
     expect(deviceSrc).toContain('lib/commander/nfcReader');
     expect(deviceSrc).toContain('lib/commander/escposPrinter');
-    expect(cashierSrc).toContain('NFC Tap');
+    expect(read('src/components/commander/cashier/CashierToolsPanel.jsx')).toContain('NFC Tap');
     expect(cashierSrc).toContain('Thermal Print');
   });
 });

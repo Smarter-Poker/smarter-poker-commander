@@ -577,7 +577,7 @@ describe('Wave A — Heavy Panel Lazy-Loading via next/dynamic({ ssr: false })',
   it('pages/commander/cashier.js lazy-loads CageComplianceDrawer with ssr: false and enforces Dual-Custody', () => {
     const src = read('pages/commander/cashier.js');
     expect(src).toMatch(/const CageComplianceDrawer = dynamic\([\s\S]*?ssr:\s*false/);
-    expect(src).toContain('Cage Tools & Title 31');
+    expect(read('src/components/commander/cashier/CashierToolsPanel.jsx')).toContain('Cage Tools & Title 31');
     expect(src).toMatch(/dual_custody_threshold/);
     expect(src).toMatch(/requiresManagerDualCustody/);
   });

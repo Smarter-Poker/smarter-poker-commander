@@ -2,7 +2,7 @@
  * One Player's Entries Across Tournaments (read only)
  * GET /api/commander/tournaments/player-entries
  *       ?venue_id=<venue>&member_id=<member card id>&player_id=<platform user id>
- *       &tournament_ids=<id>,<id>,...
+ *       &tournament_ids=<id>,<id>,...   or   &open=1
  *
  * The Cashier's Tournament Registration dialog needs to know, for the player
  * in front of the cage, which of today's open tournaments they are already in
@@ -14,6 +14,10 @@
  * Matching: the entry's `player_id` (platform account) or the member card id
  * the cage stamped on the entry (`metadata.member_id`). Never by name: two
  * people called John Smith are two people.
+ *
+ * open=1 (2026-12-18) asks about every tournament of the room that can still take
+ * or cancel a registration, and adds `tournaments: { [id]: { name, status } }`:
+ * the Cashier's player card shows what the player in front of it is in.
  *
  * Scope: a verified staff session, its own venue only, and only tournaments
  * that belong to that venue. Ids for another venue's tournaments are ignored.
@@ -43,6 +47,7 @@ const chunksOf = (list) => {
 };
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const OPEN_STATUSES = ['scheduled', 'registration', 'running'];
 const NOT_AN_ENTRY = new Set(['cancelled', 'voided']);
 const ENTRY_COLUMNS = 'id, tournament_id, status, table_number, seat_number, addon_taken, registered_at';
 
@@ -114,7 +119,25 @@ export default async function handler(req, res) {
     if ((rawMember && !memberId) || (rawPlayer && !playerId)) return invalid(res, 'member_id Or player_id Is Not Valid');
     if (!memberId && !playerId) return invalid(res, 'member_id Or player_id Is Required');
 
-    const rawIds = String(one(req.query.tournament_ids) || '').split(',').map((id) => id.trim()).filter(Boolean);
+    const openEvents = one(req.query.open) === '1';
+    const tournaments = {};
+    let rawIds = String(one(req.query.tournament_ids) || '').split(',').map((id) => id.trim()).filter(Boolean);
+    if (openEvents) {
+      const { data: openRows, error: openErr } = await getSupabase()
+        .from('commander_tournaments')
+        .select('id, name, status')
+        .eq('venue_id', venueId)
+        .in('status', OPEN_STATUSES)
+        .order('scheduled_start', { ascending: false })
+        .limit(MAX_TOURNAMENT_IDS);
+      if (openErr) {
+        console.error('[tournaments/player-entries] open tournament read failed:', openErr.message || openErr);
+        return dbError(res);
+      }
+      for (const row of openRows || []) tournaments[row.id] = { name: row.name || 'Tournament', status: row.status };
+      rawIds = Object.keys(tournaments);
+      if (rawIds.length === 0) return res.status(200).json({ success: true, data: { entries: {}, tournaments } });
+    }
     if (rawIds.length === 0) return invalid(res, 'tournament_ids Is Required');
     if (rawIds.length > MAX_TOURNAMENT_IDS) return invalid(res, `tournament_ids Accepts At Most ${MAX_TOURNAMENT_IDS} Tournaments`);
     if (rawIds.some((id) => !ID_RE.test(id))) return invalid(res, 'tournament_ids Is Not Valid');
@@ -135,7 +158,7 @@ export default async function handler(req, res) {
       return dbError(res);
     }
     const tournamentIds = scopeReads.flatMap((read) => (read.data || []).map((row) => row.id));
-    if (tournamentIds.length === 0) return res.status(200).json({ success: true, data: { entries: {} } });
+    if (tournamentIds.length === 0) return res.status(200).json({ success: true, data: { entries: {}, ...(openEvents ? { tournaments } : {}) } });
 
     // The member card must be this venue's. Its linked platform account is
     // matched too, so an entry made from the app and one made at the cage are
@@ -158,7 +181,7 @@ export default async function handler(req, res) {
         if (member.user_id && UUID_RE.test(String(member.user_id))) playerIds.add(String(member.user_id));
       }
     }
-    if (!venueMemberId && playerIds.size === 0) return res.status(200).json({ success: true, data: { entries: {} } });
+    if (!venueMemberId && playerIds.size === 0) return res.status(200).json({ success: true, data: { entries: {}, ...(openEvents ? { tournaments } : {}) } });
 
     const entryReads = await Promise.all(chunksOf(tournamentIds).flatMap((ids) => {
       const entryRead = () => getSupabase()
@@ -186,7 +209,7 @@ export default async function handler(req, res) {
       seen.add(row.id);
       return true;
     });
-    return res.status(200).json({ success: true, data: { entries: pickEntryPerTournament(rows) } });
+    return res.status(200).json({ success: true, data: { entries: pickEntryPerTournament(rows), ...(openEvents ? { tournaments } : {}) } });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);

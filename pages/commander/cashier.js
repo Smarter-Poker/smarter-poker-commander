@@ -18,12 +18,7 @@ import { cashierSnapshotKey } from '../../src/lib/commander/cashierMirror';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
-import {
-  QrCode, Loader2, CheckCircle2, AlertTriangle,
-  Users, Printer,
-  ListOrdered, ArrowDownLeft, Layers, History, X,
-  ShieldAlert, Coins, Nfc, Vault, Armchair, Trophy, TicketX,
-} from 'lucide-react';
+import { Loader2, CheckCircle2, AlertTriangle, Users, Printer, History, X } from 'lucide-react';
 import { HARDWARE_SCAN_EVENT, isHardwareWedgeBurstActive } from '../../src/lib/commander/hardwareWedgeState';
 import { busEmit } from '../../src/engine/EventBus';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -40,7 +35,7 @@ import CobaltCashierActions, { CashierMoreTools } from '../../src/components/com
 import cashierStyles from '../../src/components/commander/cashier/CobaltCashier.module.css';
 import { resolveCashierVenueMode } from '../../src/lib/commander/cashierVenueMode';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
-import { createPinBurst } from '../../src/lib/commander/pinBurst';
+import { usePinPadKeys } from '../../src/lib/commander/usePinPadKeys';
 import { ATTEMPT_RECORDED_TEXT, ATTEMPT_UNKNOWN_TEXT, createMoneyAttempts } from '../../src/lib/commander/moneyAttempt';
 import { extractErrorMessage as apiMessage, apiData, asArray, asObject, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
 import { IDLE_LOOKUP, canOpenFlow, dismissCashierMessage, expireCashierMessages, flowSurface, nextCashierMessageExpiry, normalizeScanMode, parseCashierDeepLink, pushCashierMessage, settleLookup, startLookup, unpromptedScanFlow, withoutClubOnlyTarget, mergeLedgerPages, realMemberId } from '../../src/lib/commander/cashierFlow';
@@ -61,6 +56,8 @@ const playCommanderSuccess = () => {
 function extractErrorMessage(payload, fallback = 'Transaction Failed') {
   return typeof payload === 'string' ? payload.trim() || fallback : apiMessage(payload, fallback);
 }
+
+const CAGE_OPERATION_LABELS = { cash_out: 'Cash-Out', chip_fill: 'Chip Fill', table_credit: 'Table Credit' };
 
 function generateCashierUuid() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -113,6 +110,22 @@ const CashierTournamentCashOutModal = dynamic(
   () => import('../../src/components/commander/cashier/CashierTournamentCashOutModal'),
   { ssr: false }
 );
+const CashierDrawersModal = dynamic(
+  () => import('../../src/components/commander/cashier/CashierDrawersModal'),
+  { ssr: false, loading: () => null }
+);
+const CashierToolsPanel = dynamic(
+  () => import('../../src/components/commander/cashier/CashierToolsPanel'),
+  { ssr: false, loading: () => null }
+);
+const CashierPlayerEntries = dynamic(
+  () => import('../../src/components/commander/cashier/CashierPlayerEntries'),
+  { ssr: false, loading: () => null }
+);
+const CashierUnconfirmed = dynamic(
+  () => import('../../src/components/commander/cashier/CashierUnconfirmed'),
+  { ssr: false, loading: () => null }
+);
 const CashierCancelRegistrationModal = dynamic(
   () => import('../../src/components/commander/cashier/CashierCancelRegistrationModal'),
   { ssr: false }
@@ -125,10 +138,6 @@ const CashierSecondaryModals = dynamic(
   () => import('../../src/components/commander/cashier/CashierSecondaryModals'),
   { ssr: false }
 );
-const ChipPreorderQueuePanel = dynamic(
-  () => import('../../src/components/commander/cashier/ChipPreorderQueuePanel'),
-  { ssr: false }
-);
 const CageComplianceDrawer = dynamic(
   () => import('../../src/components/commander/cashier/CageComplianceDrawer'),
   { ssr: false }
@@ -139,10 +148,6 @@ const ChipFillRunnerDrawer = dynamic(
 );
 const CageVaultMarkersDrawer = dynamic(
   () => import('../../src/components/commander/cashier/CageVaultMarkersDrawer'),
-  { ssr: false }
-);
-const CageLeagueEscrowPanel = dynamic(
-  () => import('../../src/components/commander/cashier/CageLeagueEscrowPanel'),
   { ssr: false }
 );
 const CashierPreorderPickupBanner = dynamic(
@@ -256,6 +261,14 @@ export default function Cashier() {
   useEffect(() => { if (!seatOrTournMode) setScanOpenedDialog(false); }, [seatOrTournMode]);
   const [showTournamentCashOut, setShowTournamentCashOut] = useState(false);
   const [showCancelRegistration, setShowCancelRegistration] = useState(false);
+  const [showDrawers, setShowDrawers] = useState(false);
+  // Set when the dialog is opened from the player card: { tournamentId, entryId }.
+  const [cancelTarget, setCancelTarget] = useState(null);
+  const openCancelRegistration = (target) => { setCancelTarget(target); setShowCancelRegistration(true); };
+  // The tools load on first use and then stay mounted, so a half-typed pre-order survives closing them.
+  const [toolsOpened, setToolsOpened] = useState(false);
+  // A money operation whose answer was lost: { key, label }, kept across a reload.
+  const [unconfirmed, setUnconfirmed] = useState(null);
   const [showPlayerHistory, setShowPlayerHistory] = useState(false);
   const [showPrintCard, setShowPrintCard] = useState(false);
   const [showComplianceDrawer, setShowComplianceDrawer] = useState(false);
@@ -453,7 +466,7 @@ export default function Cashier() {
     }
   }, [router]);
 
-  // Keyboard-first cage shortcuts: Esc closes modals; B=Buy-In, O=Cash-Out, T=Add Time, /=Find Player
+  // Keyboard-first cage shortcuts: Esc closes modals; B=Buy-In, O=Cash-Out, R=Tournament Registration, T=Add Time, /=Find Player
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -474,12 +487,12 @@ export default function Cashier() {
         if (showMembership) { setShowMembership(false); return; }
         if (seatOrTournMode) { setSeatOrTournMode(null); return; }
         // These satin dialogs own Escape, including the sheet or PIN pad nested in them.
-        if (showTournamentCashOut || showCancelRegistration) return;
+        if (showTournamentCashOut || showCancelRegistration || showDrawers) return;
         return;
       }
       const tag = String(e.target?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
-      const anyOpen = pinStep || showComplianceDrawer || receiptPreviewTx || showPrintCard || showPlayerHistory || showPlayerSearch || cageOpMode || showBuyIn || showAddTime || showMembership || seatOrTournMode || showTournamentCashOut || showCancelRegistration
+      const anyOpen = pinStep || showComplianceDrawer || receiptPreviewTx || showPrintCard || showPlayerHistory || showPlayerSearch || cageOpMode || showBuyIn || showAddTime || showMembership || seatOrTournMode || showTournamentCashOut || showCancelRegistration || showDrawers
         || scanning || voidDraft || showChipFillsDrawer || showVaultMarkersDrawer
         // Any satin dialog (confirmations included) owns the keyboard while it is open.
         || Boolean(document.querySelector('[data-satin-scrim]'));
@@ -498,6 +511,9 @@ export default function Cashier() {
       } else if (k === 'o') {
         e.preventDefault();
         setCageOpMode('cash_out');
+      } else if (k === 'r') {
+        e.preventDefault();
+        setSeatOrTournMode('register_tournament');
       } else if (k === 't' && showClubFeatures) {
         e.preventDefault();
         setSelectedTime(null);
@@ -506,7 +522,7 @@ export default function Cashier() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pinStep, pinVerifying, showComplianceDrawer, receiptPreviewTx, showPrintCard, showPlayerHistory, showPlayerSearch, cageOpMode, showBuyIn, showAddTime, showMembership, seatOrTournMode, showTournamentCashOut, showCancelRegistration, showClubFeatures, scanning, voidDraft, showChipFillsDrawer, showVaultMarkersDrawer]);
+  }, [pinStep, pinVerifying, showComplianceDrawer, receiptPreviewTx, showPrintCard, showPlayerHistory, showPlayerSearch, cageOpMode, showBuyIn, showAddTime, showMembership, seatOrTournMode, showTournamentCashOut, showCancelRegistration, showDrawers, showClubFeatures, scanning, voidDraft, showChipFillsDrawer, showVaultMarkersDrawer]);
 
   const fetchData = useCallback(async () => {
     if (!venueId) return;
@@ -672,8 +688,9 @@ export default function Cashier() {
           const plans = asArray(apiData(json).plans).filter(p => p.is_active !== false);
           const { pricedMembershipTiers } = await loadCashierUtils();
           if (!current()) return;
-          setMembershipPlans(pricedMembershipTiers(plans));
-          setMembershipPricingUnavailable(plans.length === 0);
+          const tiers = pricedMembershipTiers(plans);
+          setMembershipPlans(tiers);
+          setMembershipPricingUnavailable(tiers.length === 0); // none to sell is said, not left blank
         } else {
           setMembershipPlans([]);
           setMembershipPricingUnavailable(true);
@@ -1066,7 +1083,7 @@ export default function Cashier() {
     const scanFlow = unpromptedScanFlow({
       fromQrScan,
       resumed,
-      anyFlowOpen: Boolean(showBuyIn || showAddTime || showMembership || cageOpMode || seatOrTournMode || showTournamentCashOut || showCancelRegistration),
+      anyFlowOpen: Boolean(showBuyIn || showAddTime || showMembership || cageOpMode || seatOrTournMode || showTournamentCashOut || showCancelRegistration || showDrawers),
       defaultScanMode,
     });
     if (scanFlow) {
@@ -1248,42 +1265,13 @@ export default function Cashier() {
     setPinVerifying(false);
   };
 
-  const pinBurstRef = useRef(null);
-  if (!pinBurstRef.current) pinBurstRef.current = createPinBurst();
-  useEffect(() => {
-    if (!pinStep) return undefined;
-    const onPinKeyDown = (e) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (pinVerifying) return;
-      const next = pinBurstRef.current.read(String(e.key || ''), pinDigitsRef.current, isHardwareWedgeBurstActive());
-      if (next !== null) {
-        e.preventDefault();
-        if (next !== pinDigitsRef.current) {
-          pinDigitsRef.current = next;
-          setPinDigits(next);
-          setPinError('');
-        }
-      } else if (/^[0-9]$/.test(e.key)) {
-        e.preventDefault();
-      } else if (e.key === 'Backspace') {
-        e.preventDefault();
-        const next = pinDigitsRef.current.slice(0, -1);
-        pinDigitsRef.current = next;
-        setPinDigits(next);
-        setPinError('');
-      } else if (e.key === 'Delete') {
-        e.preventDefault();
-        pinDigitsRef.current = '';
-        setPinDigits('');
-        setPinError('');
-      } else if (e.key === 'Enter' && pinDigitsRef.current.length === 4) {
-        e.preventDefault();
-        verifyPinAndExecute(pinDigitsRef.current);
-      }
-    };
-    window.addEventListener('keydown', onPinKeyDown);
-    return () => window.removeEventListener('keydown', onPinKeyDown);
-  }, [pinStep, pinVerifying, pinDigits]);
+  usePinPadKeys({
+    active: pinStep,
+    busy: pinVerifying,
+    digits: pinDigits,
+    onDigits: (next) => { pinDigitsRef.current = next; setPinDigits(next); setPinError(''); },
+    onSubmit: verifyPinAndExecute,
+  });
 
   // === Execute Actions ===
   const executeAction = async (action, staff) => {
@@ -1330,6 +1318,37 @@ export default function Cashier() {
   const moneyAttemptsRef = useRef(null);
   if (!moneyAttemptsRef.current) moneyAttemptsRef.current = createMoneyAttempts(() => `cashier_${generateCashierUuid()}`);
 
+  const unconfirmedSlot = venueId ? `commander.cashier.unconfirmed.${venueId}` : null;
+  const rememberUnconfirmed = (attempt) => {
+    setUnconfirmed(attempt);
+    try {
+      if (attempt) sessionStorage.setItem(unconfirmedSlot, JSON.stringify(attempt));
+      else sessionStorage.removeItem(unconfirmedSlot);
+    } catch { /* the notice still shows until a reload */ }
+  };
+  useEffect(() => {
+    if (!unconfirmedSlot) return;
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(unconfirmedSlot));
+      setUnconfirmed(saved?.key && saved?.label ? saved : null);
+    } catch { /* nothing saved */ }
+  }, [unconfirmedSlot]);
+  // After a press: an unknown outcome is remembered, a known one clears the notice.
+  const trackAttempt = (known, label) => {
+    const key = moneyAttemptsRef.current.openKey();
+    if (!known && key) rememberUnconfirmed({ key, label });
+    else if (known) rememberUnconfirmed(null);
+  };
+  // The server has it: the windows close so it cannot be entered twice.
+  const attemptRecorded = (attempt) => {
+    moneyAttemptsRef.current.confirm(attempt.key);
+    rememberUnconfirmed(null);
+    setShowBuyIn(false);
+    setCageOpMode(null);
+    setMessage({ type: 'success', text: `${attempt.label} Is Recorded` });
+    fetchData();
+  };
+
   // Buy-In Receipt (C-P0-2: safe error extraction & readJson)
   const doBuyIn = async (staff) => {
     if (actionLoading) return;
@@ -1340,6 +1359,7 @@ export default function Cashier() {
     }
     setActionLoading(true);
     let recorded = false;
+    const buyInLabel = `Buy-In ${formatCurrency(amt)}, ${selectedPlayer?.player_name || 'Walk-Up'}`;
     try {
       const playerName = selectedPlayer?.player_name || 'Walk-Up';
       const { resilientWrite } = await loadResilientWrite();
@@ -1370,6 +1390,7 @@ export default function Cashier() {
       );
       // A queued buy-in travels with its key: it is settled here.
       const buyInKnown = moneyAttemptsRef.current.settle(wr.status, wr.queuedOffline || (wr.ok && wr.data?.success));
+      trackAttempt(buyInKnown, buyInLabel);
       if (wr.queuedOffline) {
         setShowBuyIn(false);
         setMessage({ type: 'warning', text: `Offline - Buy-In (${formatCurrency(amt)}, ${playerName}) Queued For Auto-Sync` });
@@ -1412,6 +1433,7 @@ export default function Cashier() {
       }
     } catch (err) {
       console.warn('Buy-in error:', err);
+      if (!recorded) trackAttempt(false, buyInLabel);
       setMessage(recorded ? { type: 'warning', text: ATTEMPT_RECORDED_TEXT } : { type: 'error', text: ATTEMPT_UNKNOWN_TEXT });
     } finally {
       setActionLoading(false);
@@ -1428,6 +1450,7 @@ export default function Cashier() {
     }
     setActionLoading(true);
     let recorded = false;
+    const operationLabel = `${CAGE_OPERATION_LABELS[payload.type] || 'Cage Operation'} ${formatCurrency(amt)}, ${payload.player_name}`;
     try {
       const res = await commanderFetch('/api/commander/cashier', {
         method: 'POST',
@@ -1453,6 +1476,7 @@ export default function Cashier() {
       });
       const json = await readJson(res);
       const outcomeKnown = moneyAttemptsRef.current.settle(res.status, res.ok && json?.success);
+      trackAttempt(outcomeKnown, operationLabel);
       if (res.ok && json?.success) {
         recorded = true;
         const saved = apiData(json);
@@ -1485,6 +1509,7 @@ export default function Cashier() {
       }
     } catch (err) {
       console.warn('Cage operation error:', err);
+      if (!recorded) trackAttempt(false, operationLabel);
       setMessage(recorded ? { type: 'warning', text: ATTEMPT_RECORDED_TEXT } : { type: 'error', text: ATTEMPT_UNKNOWN_TEXT });
     } finally {
       setActionLoading(false);
@@ -1548,7 +1573,7 @@ export default function Cashier() {
       });
       const json = await readJson(res);
       if (!res.ok || !json?.prepaid_settled) {
-        setMessage({ type: 'error', text: extractErrorMessage(json, 'Prepaid Purchase Unconfirmed. Check The Cashier Receipt.') });
+        setMessage({ type: 'error', text: extractErrorMessage(json, 'Prepaid Purchase Unconfirmed. Press Collect Again: It Records Once.'), about: operation });
         return;
       }
       if (apiData(json).voided_at) {
@@ -1568,7 +1593,7 @@ export default function Cashier() {
       setSelectedTime(null);
       sessionStorage.removeItem(purchaseSlot);
       if (wasReplayed) {
-        setMessage({ type: 'success', text: 'Purchase Already Recorded - Balance Confirmed' });
+        setMessage({ type: 'success', text: 'Purchase Already Recorded - Balance Confirmed', about: operation });
         fetchData();
         broadcastChange('members');
         return;
@@ -1592,7 +1617,7 @@ export default function Cashier() {
         total: price,
         status: 'completed',
       });
-      setMessage({ type: 'success', text: `Added ${timeLabel}, ${formatCurrency(price)}, ${selectedPlayer.player_name}` });
+      setMessage({ type: 'success', text: `Added ${timeLabel}, ${formatCurrency(price)}, ${selectedPlayer.player_name}`, about: operation });
       fetchData();
       broadcastChange('members');
 
@@ -1605,7 +1630,7 @@ export default function Cashier() {
       }, receiptOptions);
     } catch (err) {
       console.warn('Add time error:', err);
-      setMessage({ type: 'error', text: 'Add Time Failed, Please Try Again' });
+      setMessage({ type: 'error', text: 'Add Time Failed, Please Try Again', about: operation });
     } finally {
       setActionLoading(false);
     }
@@ -1716,7 +1741,7 @@ export default function Cashier() {
       if (!res.ok || !json?.membership_settled) {
         // Only an explicit database refusal proves this operation made no write.
         if (json?.code === 'MEMBERSHIP_NOT_POSTED') sessionStorage.removeItem(slot);
-        setMessage({ type: 'error', text: extractErrorMessage(json, 'Membership Receipt Unconfirmed. Retry The Same Request.') });
+        setMessage({ type: 'error', text: extractErrorMessage(json, 'Membership Receipt Unconfirmed. Retry The Same Request.'), about: operation });
         return;
       }
       const transaction = apiData(json);
@@ -1746,14 +1771,14 @@ export default function Cashier() {
         title: 'Membership Updated', playerName: name,
         items: [{ label: `${planName} Membership`, amount: price }], total: price, status: 'completed',
       });
-      setMessage({ type: 'success', text: `${planName} Membership, ${formatCurrency(price)}, ${name}` });
+      setMessage({ type: 'success', text: `${planName} Membership, ${formatCurrency(price)}, ${name}`, about: operation });
       const { autoPrintThermalReceipt } = await loadCashierUtils();
       await autoPrintThermalReceipt({
         ...transaction, tier: planName, expires,
       }, receiptOptions);
     } catch (err) {
       console.warn('Membership settlement error:', err);
-      setMessage({ type: 'error', text: 'Check The Cashier Receipt. If Unconfirmed, Retry The Same Membership Request.' });
+      setMessage({ type: 'error', text: 'Check The Cashier Receipt. If Unconfirmed, Retry The Same Membership Request.', about: operation });
     } finally {
       setActionLoading(false);
     }
@@ -2101,6 +2126,10 @@ export default function Cashier() {
           <LoadError message={loadError} onRetry={fetchData} />
         ) : (
           <div className={cashierStyles.workspace}>
+            {unconfirmed && (
+              <CashierUnconfirmed key={unconfirmed.key} venueId={venueId} attempt={unconfirmed} onRecorded={attemptRecorded}
+                onDismiss={() => rememberUnconfirmed(null)} onOpenLog={() => { setToolsOpened(true); setShowMoreTools(true); setShowLog(true); }} />
+            )}
             <CobaltCashierActions
               showClubFeatures={showClubFeatures}
               scanning={scanning}
@@ -2133,6 +2162,9 @@ export default function Cashier() {
                       <SatinButton className="px-2.5 py-1.5" variant="ghost" size="sm" aria-label="Clear Selected Player"
                         onClick={() => { setSelectedPlayer(null); emitCustomerDisplay({ clear: true }); }}><X size={17} /></SatinButton>
                     </div>
+                    <CashierPlayerEntries venueId={venueId} player={selectedPlayer}
+                      refreshKey={`${transactionTotal}:${transactions.filter(tx => tx.voided_at).length}:${showCancelRegistration}:${seatOrTournMode || ''}`}
+                      onCancel={openCancelRegistration} />
                   </div>
                 ) : (
                   <div className={cashierStyles.playerEmpty}><Users size={20} aria-hidden="true" /><span>No Player Selected · Walk-Up Mode Available</span></div>
@@ -2180,95 +2212,48 @@ export default function Cashier() {
             </div>
             <PrinterHealthBanner className="mt-3" />
 
-            <CashierMoreTools expanded={showMoreTools} onToggle={() => setShowMoreTools(value => !value)} alertCount={title31AlertCount}>
-            <div className={cashierStyles.deviceToolbar}>
-              <SatinButton
-                variant="secondary"
-                size="sm"
-                pressed={nfcListening}
-                onClick={handleNfcTap}
-                className={`px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 ${
-                  nfcListening ? 'text-[#F2F7FF] animate-pulse' : 'text-[#F2F7FF]'
-                }`}
-              >
-                <Nfc className="w-3.5 h-3.5" aria-hidden="true" />
-                {nfcListening ? 'Listening NFC...' : 'NFC Tap'}
-              </SatinButton>
-              <SatinButton
-                variant="secondary"
-                size="sm"
-                pressed={thermalConnected}
-                onClick={handleThermalToolbarPrint}
-                className={`px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 ${
-                  thermalConnected ? 'text-[#F2F7FF]' : 'text-[#BDD0E2]'
-                }`}
-              >
-                <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-                {thermalConnected ? 'Thermal Print Ready' : 'Thermal Print'}
-              </SatinButton>
-              <SatinButton
-                variant="secondary"
-                size="sm"
-                data-testid="cashier-open-drawer-no-sale-btn"
-                disabled={actionLoading}
-                onClick={() => requestPinFor({ type: 'open_drawer_no_sale' })}
-                className="px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 text-[#F2F7FF]"
-              >
-                <Vault className="w-3.5 h-3.5" aria-hidden="true" />
-                Open Drawer (No Sale)
-              </SatinButton>
-            </div>
-
-              <SatinPanel depth="inset" className={cashierStyles.scanPreference}>
-                <label htmlFor="cashier-station-scan-mode">Station QR Scan Default</label>
-                <select id="cashier-station-scan-mode" data-testid="cashier-station-scan-mode" value={defaultScanMode}
-                  onChange={event => handleChangeScanMode(event.target.value)} className="px-3 py-2 text-sm">
-                  <option value="register_tournament">Tournament Registration</option>
-                  <option value="seat_cash">Cash Game Seating</option>
-                  <option value="buy_in">Cash Game Buy-In</option>
-                  <option value="cash_out">Chip Cash-Out</option>
-                  <option value="profile_only">Pull Account Only</option>
-                </select>
-              </SatinPanel>
-              <ChipPreorderQueuePanel member={selectedPlayer} />
-              <div className={cashierStyles.secondaryGrid}>
-                {[
-                  { label: 'Table Chip Fill', Icon: Layers, onClick: () => setCageOpMode('chip_fill') },
-                  { label: 'Table Chip Credit', Icon: ArrowDownLeft, onClick: () => setCageOpMode('table_credit') },
-                  { label: 'Cancel A Registration', Icon: TicketX, onClick: () => setShowCancelRegistration(true) },
-                  { label: 'Seat In Cash Game', Icon: Armchair, onClick: () => setSeatOrTournMode('seat_cash') },
-                  { label: showLog ? 'Hide Transaction Log' : 'Transaction Log', Icon: ListOrdered, onClick: () => setShowLog(!showLog), pressed: showLog },
-                  { label: 'Chip Fills', Icon: Coins, onClick: () => setShowChipFillsDrawer(true), pressed: showChipFillsDrawer },
-                  { label: 'Vault & Markers', Icon: Vault, onClick: () => setShowVaultMarkersDrawer(true), pressed: showVaultMarkersDrawer },
-                  { label: 'Cage Tools & Title 31', Icon: ShieldAlert, onClick: () => setShowComplianceDrawer(true), pressed: showComplianceDrawer, badge: title31AlertCount },
-                  { label: 'Print New Card', Icon: Printer, onClick: () => openPrintCardFor(selectedPlayer) },
-                  { label: 'League Escrow & Dues', Icon: Trophy, onClick: () => setShowLeagueEscrowPanel((prev) => !prev), pressed: showLeagueEscrowPanel },
-                ].map(({ label, Icon, onClick, pressed, badge }) => (
-                  <SatinButton key={label} variant="secondary" className={cashierStyles.secondaryAction} onClick={onClick} pressed={pressed}>
-                    <Icon size={20} aria-hidden="true" /><span>{label}</span>{badge > 0 && <span className={cashierStyles.alertCount}>{badge}</span>}
-                  </SatinButton>
-                ))}
-              </div>
-              {/* === LEAGUE ESCROW & DUES QUICK-VIEW PANEL (Lazy-Loaded) === */}
-              {showLeagueEscrowPanel && (
-                <CageLeagueEscrowPanel
+            <CashierMoreTools expanded={showMoreTools} onToggle={() => { setToolsOpened(true); setShowMoreTools(value => !value); }} alertCount={title31AlertCount}>
+              {toolsOpened && (
+                <CashierToolsPanel
                   venueId={venueId}
-                  onClose={() => setShowLeagueEscrowPanel(false)}
+                  selectedPlayer={selectedPlayer}
+                  nfcListening={nfcListening}
+                  onNfcTap={handleNfcTap}
+                  thermalConnected={thermalConnected}
+                  onThermalPrint={handleThermalToolbarPrint}
+                  onOpenDrawer={() => requestPinFor({ type: 'open_drawer_no_sale' })}
+                  actionLoading={actionLoading}
+                  scanMode={defaultScanMode}
+                  onScanMode={handleChangeScanMode}
+                  alertCount={title31AlertCount}
+                  open={{ log: showLog, drawers: showDrawers, fills: showChipFillsDrawer, vault: showVaultMarkersDrawer, compliance: showComplianceDrawer, leagues: showLeagueEscrowPanel }}
+                  on={{
+                    chipFill: () => setCageOpMode('chip_fill'),
+                    tableCredit: () => setCageOpMode('table_credit'),
+                    fills: () => setShowChipFillsDrawer(true),
+                    cancelRegistration: () => openCancelRegistration(null),
+                    leagues: () => setShowLeagueEscrowPanel((prev) => !prev),
+                    log: () => setShowLog((prev) => !prev),
+                    drawers: () => setShowDrawers(true),
+                    vault: () => setShowVaultMarkersDrawer(true),
+                    compliance: () => setShowComplianceDrawer(true),
+                    printCard: () => openPrintCardFor(selectedPlayer),
+                    seatCash: () => setSeatOrTournMode('seat_cash'),
+                  }}
                 />
               )}
-            {/* === TRANSACTION LOG (Lazy-Loaded) === */}
-            {showLog && (
-              <CashierSecondaryModals
-                section="log"
-                transactions={transactions}
-                totalCount={transactionTotal}
-                onLoadMore={loadMoreTransactions}
-                loadingMore={loadingMoreTransactions}
-                formatCurrency={formatCurrency}
-                onPreviewReceipt={setReceiptPreviewTx}
-                onVoidTransaction={voidTransaction}
-              />
-            )}
+              {showLog && (
+                <CashierSecondaryModals
+                  section="log"
+                  transactions={transactions}
+                  totalCount={transactionTotal}
+                  onLoadMore={loadMoreTransactions}
+                  loadingMore={loadingMoreTransactions}
+                  formatCurrency={formatCurrency}
+                  onPreviewReceipt={setReceiptPreviewTx}
+                  onVoidTransaction={voidTransaction}
+                />
+              )}
             </CashierMoreTools>
           </div>
         )}
@@ -2477,8 +2462,12 @@ export default function Cashier() {
         )}
 
         {showCancelRegistration && (
-          <CashierCancelRegistrationModal key={venueId} venueId={venueId} selectedPlayer={selectedPlayer}
+          <CashierCancelRegistrationModal key={venueId} venueId={venueId} selectedPlayer={selectedPlayer} initial={cancelTarget}
             onClose={() => setShowCancelRegistration(false)} onNotify={setMessage} onCancelled={fetchData} />
+        )}
+
+        {showDrawers && (
+          <CashierDrawersModal key={`drawers-${venueId}`} venueId={venueId} onClose={() => setShowDrawers(false)} onNotify={setMessage} onChanged={fetchData} />
         )}
 
         {voidDraft && (

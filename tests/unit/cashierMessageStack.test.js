@@ -98,4 +98,12 @@ describe('cashier page toast (source contract)', () => {
     expect(toast).toMatch(/\{item\.type !== 'success' && \(\s*<SatinButton[\s\S]*?onClick=\{\(\) => dismissMessage\(item\.id\)\}[\s\S]*?aria-label="Dismiss Message"[\s\S]*?data-testid="cashier-toast-dismiss"[\s\S]*?pointer-events-auto/);
     expect(toast).toContain("role={item.type === 'success' ? 'status' : 'alert'}");
   });
+
+  it('a finished sale clears the warning its first try left, and no other', () => {
+    let stack = pushCashierMessage([], { type: 'error', text: 'Unconfirmed', about: 'op-1' }, { id: 'a' });
+    stack = pushCashierMessage(stack, { type: 'error', text: 'Another Sale', about: 'op-2' }, { id: 'b' });
+    stack = pushCashierMessage(stack, { type: 'success', text: 'Unrelated' }, { id: 'c' });
+    expect(stack.map((m) => m.id)).toEqual(['c', 'b', 'a']);
+    expect(pushCashierMessage(stack, { type: 'success', text: 'Done', about: 'op-1' }, { id: 'd' }).map((m) => m.id)).toEqual(['d', 'b']);
+  });
 });

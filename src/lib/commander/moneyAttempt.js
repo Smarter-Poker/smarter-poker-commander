@@ -25,6 +25,10 @@ export function createMoneyAttempts(makeKey, now = Date.now) {
       if (!open || open.id !== id || now() - open.at > ATTEMPT_TTL_MS) open = { id, at: now(), key: makeKey() };
       return open.key;
     },
+    /** The key of the operation whose outcome is not known, or null. */
+    openKey() { return open ? open.key : null; },
+    /** The server was asked and has this operation. */
+    confirm(key) { if (open?.key === key) open = null; },
     /** Records the answer. Returns true when the outcome is known. */
     settle(status, confirmed) {
       const known = Boolean(confirmed) || (status >= 400 && status < 500 && status !== 408);
@@ -32,4 +36,23 @@ export function createMoneyAttempts(makeKey, now = Date.now) {
       return known;
     },
   };
+}
+
+/**
+ * Asks the server whether an operation was recorded: 'recorded', 'not_recorded'
+ * or 'unknown' (no answer). A "no" is only believed on the last look, because
+ * the first request may still be running.
+ */
+export async function checkMoneyAttempt({ lookup, waits = [1500, 4000, 8000], sleep = (ms) => new Promise((r) => { setTimeout(r, ms); }), cancelled = () => false }) {
+  let result = 'unknown';
+  for (const ms of waits) {
+    await sleep(ms);
+    if (cancelled()) return 'cancelled';
+    let recorded;
+    try { recorded = await lookup(); } catch { recorded = undefined; }
+    if (cancelled()) return 'cancelled';
+    if (recorded === true) return 'recorded';
+    result = recorded === false ? 'not_recorded' : 'unknown';
+  }
+  return result;
 }

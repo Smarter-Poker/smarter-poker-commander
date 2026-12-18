@@ -21,6 +21,7 @@ export default function CloseDayStep1Tables({ ctx }) {
     openTables,
     activeSessions,
     waitlistCount,
+    openDrawers = [],
     allClear,
     forceCloseAll,
     closing,
@@ -64,9 +65,17 @@ export default function CloseDayStep1Tables({ ctx }) {
           detail={waitlistCount === 0 ? 'No Waiting Or Called Players' : `${waitlistCount} Player(s) Waiting Or Called`}
           ok={waitlistCount === 0}
         />
+        <CheckItem
+          label="Cashier Drawers Closed"
+          detail={openDrawers.length === 0 ? 'No Cashier Drawer Is Open' : `${openDrawers.length} Drawer(s) To Count And Close (${openDrawers.slice(0, 5).map((d) => d.staff_name).join(', ')})`}
+          ok={openDrawers.length === 0}
+        />
+        {openDrawers.length > 0 && (
+          <SatinButton variant="secondary" onClick={() => router.push('/commander/cashier')} className="w-full min-h-[44px] px-4 py-2 text-sm font-semibold">Open Cashier</SatinButton>
+        )}
       </div>
 
-      {!allClear && (
+      {(openTables.length > 0 || activeSessions.length > 0 || waitlistCount > 0) && (
         <div className="bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-xl p-4">
           <div className="flex items-center gap-2 mb-2">
             <AlertTriangle className="w-5 h-5 text-[#F2F7FF]" />

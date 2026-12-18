@@ -48,6 +48,10 @@ describe('LAW: no cashier money request makes a key per press', () => {
     expect(page.match(/moneyAttemptsRef\.current\.settle\(/g)).toHaveLength(2);
     expect(page).not.toMatch(/createIdempotencyKey/);
   });
+  it('a lost answer is remembered and looked up in both paths', () => {
+    expect(page.match(/trackAttempt\((?:false|buyInKnown|outcomeKnown), /g)).toHaveLength(4);
+    expect(page).toContain('<CashierUnconfirmed');
+  });
   it('a failure after a lost answer never says only "try again"', () => {
     expect(page).not.toMatch(/'(?:Buy-In|Cage Operation) Failed, Please Try Again'/);
   });
