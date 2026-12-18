@@ -4336,7 +4336,15 @@
         "p_actor"
       ],
       "sourceMigration": "20261215162800_commander_mystery_chests.sql"
+    },
+    "commander_member_cash_tag": {
+      "params": [
+        "p_venue_id",
+        "p_member_id",
+        "p_player_id"
+      ],
+      "sourceMigration": "20261218024235_commander_cash_rows_carry_member.sql"
     }
   },
-  "rpcCount": 140
+  "rpcCount": 141
 }

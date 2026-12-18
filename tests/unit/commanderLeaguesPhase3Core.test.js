@@ -560,6 +560,9 @@ describe('5. Season, Active & Public-Standings API Phase 3 execution', () => {
     const insertedTournaments = [];
     const insertedAdjustments = [];
     const insertedPrintJobs = [];
+    const insertedCash = [];
+    const rpcCalls = [];
+    const MEMBER_FOR_DUES = 'aaaaaaaa-0000-4000-8000-0000000000d1';
     let throwExclusion = false;
 
     vi.doMock('../../src/lib/commander/auth', async (importOriginal) => {
@@ -584,6 +587,10 @@ describe('5. Season, Active & Public-Standings API Phase 3 execution', () => {
     });
     vi.doMock('../../src/lib/supabaseServerClient', () => ({
       createClient: () => ({
+        rpc: async (name, args) => {
+          rpcCalls.push([name, args]);
+          return { data: args.p_member_id === MEMBER_FOR_DUES ? `[MEMBER:${MEMBER_FOR_DUES}]` : '', error: null };
+        },
         from(table) {
           if (table === 'commander_leagues') {
             const q = {
@@ -674,7 +681,8 @@ describe('5. Season, Active & Public-Standings API Phase 3 execution', () => {
           }
           if (table === 'commander_cash_transactions') {
             return {
-              insert() {
+              insert(row) {
+                insertedCash.push(row);
                 return {
                   select: () => ({ maybeSingle: async () => ({ data: { id: 'tx-901', created_at: '2026-12-14T18:00:00Z' }, error: null }) }),
                 };
@@ -791,5 +799,20 @@ describe('5. Season, Active & Public-Standings API Phase 3 execution', () => {
       source: 'league_dues',
     });
     expect(insertedPrintJobs[0].payload.receipts[0].receipt_kind).toBe('cashier_receipt');
+    // A walk-up known by name: no member, no tag, no lookup.
+    expect(insertedCash[0].notes).toBe('League dues: Thursday Night League (Winter 2026)');
+    expect(rpcCalls).toEqual([]);
+
+    // 2026-12-18: a member's dues row carries the ledger tag the database decides.
+    const memberDues = makeRes();
+    await handler({
+      method: 'POST',
+      query: { id: LEAGUE_ID },
+      headers: {},
+      body: { action: 'collect_dues', player_key: `m:${MEMBER_FOR_DUES}`, player_name: 'Mia Member', amount: 25, payment_method: 'cash' },
+    }, memberDues);
+    expect(memberDues.statusCode).toBe(200);
+    expect(rpcCalls).toEqual([['commander_member_cash_tag', { p_venue_id: 1996, p_member_id: MEMBER_FOR_DUES, p_player_id: null }]]);
+    expect(insertedCash[1].notes).toBe(`[MEMBER:${MEMBER_FOR_DUES}] League dues: Thursday Night League (Winter 2026)`);
   });
 });

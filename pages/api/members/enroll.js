@@ -19,6 +19,7 @@ import { readCashierTenderDetails } from '../../../src/lib/commander/cashierRece
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, verifyPin, guardCageSecondFactor } from '../../../src/lib/commander/auth';
+import { idExpiryRequirement, normalizeMemberIdType } from '../../../src/lib/commander/memberIdTypes';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { hasRole, CASHIER_ROLES, CASHIER_VIEW_ROLES, ID_DOCUMENT_VIEW_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -74,7 +75,6 @@ export const config = {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const HUB_BASE_URL = (process.env.NEXT_PUBLIC_HUB_URL || 'https://smarter.poker').replace(/\/+$/, '');
-const ALLOWED_ID_TYPES = new Set(['drivers_license', 'state_id', 'passport', 'id_card', 'military_id', 'tribal_id', 'other']);
 const SAFE_EMAIL_REASONS = new Set([
   'missing_email',
   'email_unconfigured',
@@ -264,8 +264,8 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'A Complete Phone Number (At Least 10 Digits) Is Required' });
     }
 
-    const normalizedIdType = id_type ? String(id_type).trim().toLowerCase() : 'drivers_license';
-    if (!ALLOWED_ID_TYPES.has(normalizedIdType)) {
+    const normalizedIdType = id_type ? normalizeMemberIdType(String(id_type)) : 'drivers_license';
+    if (!normalizedIdType) {
       return res.status(400).json({ success: false, error: 'Invalid ID Type' });
     }
 
@@ -303,6 +303,8 @@ export default async function handler(req, res) {
     if (!dobResult.ok || !idExpiryResult.ok) {
       return res.status(400).json({ success: false, error: 'Invalid Date Format' });
     }
+    const idExpiryMissing = idExpiryRequirement(normalizedIdType, idExpiryResult.value);
+    if (idExpiryMissing) return res.status(idExpiryMissing.status).json(idExpiryMissing.body);
     if (!dobResult.value) {
       return res.status(400).json({
         success: false,

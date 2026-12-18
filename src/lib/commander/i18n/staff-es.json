@@ -17937,5 +17937,8 @@
   "Past Start": "Inicio Pasado",
   "Past Start, Still Open": "Inicio Pasado, Aún Abierto",
   "Dispensed Via Cashier QR Scan ({{1}}{{2}}": "Entregado Mediante Escaneo QR En Caja ({{1}}{{2}}",
-  "Includes ${{1}} Of Same-Name Activity Not Linked To A Card - Verify ID": "Incluye ${{1}} De Actividad Con El Mismo Nombre No Vinculada A Una Tarjeta - Verifique La Identificación"
+  "Includes ${{1}} Of Same-Name Activity Not Linked To A Card - Verify ID": "Incluye ${{1}} De Actividad Con El Mismo Nombre No Vinculada A Una Tarjeta - Verifique La Identificación",
+  "Lost / Stolen Card": "Tarjeta Perdida / Robada",
+  "A Temporary Paper ID Needs Its Expiry Date": "Una Identificación Temporal En Papel Necesita Su Fecha De Vencimiento",
+  "Temporary Paper ID (30-Day": "Identificación Temporal En Papel (30 Días"
 }
