@@ -370,6 +370,9 @@ function getElectronAppVersion() {
   return (typeof navigator !== 'undefined' && (navigator.userAgent || '').match(/ClubCommander\/([\d.]+)/i)?.[1]) || '';
 }
 
+/** The practice cashier is open in this tab (practiceWall.js): no printer, drawer or print record is touched. */
+const practiceOn = () => typeof window !== 'undefined' && Boolean(window.__cashierPractice);
+
 function getElectronPreloadLanBridge() {
   if (typeof window === 'undefined') return null;
   const bridge = window.clubCommanderLanPrinter || window.clubCommanderDesktop?.lanPrinter || null;
@@ -385,6 +388,7 @@ function getElectronPreloadLanBridge() {
 }
 
 function getDesktopLanBridge() {
+  if (practiceOn()) return null;
   return getElectronPreloadLanBridge() || _localHttpBridge || null;
 }
 
@@ -395,6 +399,7 @@ function getDesktopLanBridge() {
  * silent OS printing whenever Club Commander Desktop v1.1.5+ is running locally.
  */
 export async function probeLocalPrintBridge(options = {}) {
+  if (practiceOn()) return { available: false, mode: 'none', version: '', capabilities: null };
   const force = Boolean(options?.force);
   if (getElectronPreloadLanBridge()) {
     const pre = getElectronPreloadLanBridge();
@@ -1026,6 +1031,7 @@ function bindOnlineAuditFlush() {
  */
 export async function flushOfflinePrintAuditQueue(fetcher = null) {
   const queue = getOfflinePrintAuditQueue();
+  if (practiceOn()) return { flushed: 0, remaining: queue.length };
   if (queue.length === 0) return { flushed: 0, remaining: 0 };
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return { flushed: 0, remaining: queue.length };
@@ -1061,6 +1067,7 @@ export async function flushOfflinePrintAuditQueue(fetcher = null) {
  * flush on reconnect if the room's ISP is temporarily down while local LAN stays up.
  */
 export async function recordServerPrintAudit(entry = {}, fetcher = null) {
+  if (practiceOn()) return { ok: false, queuedOffline: false, reprintNumber: 0 };
   bindOnlineAuditFlush();
   const payload = {
     action_type: entry.actionType || (entry.isReprint ? 'reprint' : 'print'),
@@ -1369,6 +1376,7 @@ export async function getLanPrinterStatus(hostArg, portArg = 9100) {
  * printer via Club Commander Desktop v1.1.6+ `/kick-drawer` (with raw fallback).
  */
 export async function kickLanCashDrawer(hostArg, portArg = 9100) {
+  if (practiceOn()) return window.__cashierPractice.printOff();
   if (!isDesktopLanPrintingAvailable()) {
     await probeLocalPrintBridge();
   }
@@ -4289,6 +4297,7 @@ export async function disconnectThermalPrinter(options = {}) {
  * @returns {Promise<{ connected: boolean, printer?: object, transport?: string, protocol?: string }>}
  */
 export async function tryReconnectThermalPrinter() {
+  if (practiceOn()) return { connected: false };
   if (isThermalPrinterConnected()) {
     return {
       connected: true,
@@ -4442,6 +4451,7 @@ export async function tryReconnectThermalPrinter() {
  * @returns {Promise<{ connected: boolean, printer?: object, device?: object, port?: object, transport?: string, protocol?: string, baudRate?: number, error?: string }>}
  */
 export async function connectThermalPrinter(options = {}) {
+  if (practiceOn()) return window.__cashierPractice.printOff();
   const transport = options.transport || 'auto';
   if (!isDesktopLanPrintingAvailable() && (transport === 'auto' || transport === 'lan')) {
     await probeLocalPrintBridge({ force: true });
@@ -4994,6 +5004,7 @@ function encodeReceiptForTarget(receipt, info, isReprint, logoRows) {
 }
 
 export async function printEscPosReceipt(receipt, options = {}) {
+  if (practiceOn()) return window.__cashierPractice.printOff();
   const dedupeKey = options?.dedupeKey || (receipt && typeof receipt === 'object' ? receipt.dedupeKey : '');
   const isReprint = Boolean(options?.isReprint || (receipt && typeof receipt === 'object' && receipt.isReprint));
   if (dedupeKey && shouldSuppressDuplicatePrint(dedupeKey, { isReprint })) {
@@ -5098,6 +5109,7 @@ export async function printEscPosReceipt(receipt, options = {}) {
  * @param {object} [options]
  */
 export async function printReceiptsDirect(receipts, options = {}) {
+  if (practiceOn()) return window.__cashierPractice.printOff();
   const list = Array.isArray(receipts) ? receipts.filter(Boolean) : [receipts].filter(Boolean);
   if (list.length === 0) return { printed: false, fallback: true };
 

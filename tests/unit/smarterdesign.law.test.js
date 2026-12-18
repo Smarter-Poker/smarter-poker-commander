@@ -42,6 +42,8 @@ const HEADERLESS = new Set([
   '/commander/dealer/[tableNumber]', '/commander/player/[tableNumber]',
   '/commander/tablet/[tableNumber]', '/commander/table/[id]',
   '/commander/waitlist/status/[id]',
+  // The Cashier page itself on an imaginary room: its own practice bar replaces the vault, which is the real Cashier's alone.
+  '/commander/cashier/practice',
   '/commander/freerolls/public/[id]',
   '/commander/displays/announcements', '/commander/displays/cashier-customer',
   '/commander/displays/combined',

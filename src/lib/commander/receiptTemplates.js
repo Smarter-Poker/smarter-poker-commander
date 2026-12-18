@@ -2481,6 +2481,7 @@ function printHtmlViaIframe(html, opts = {}) {
  */
 export function printHtml(html, opts = {}) {
   if (typeof window === 'undefined') return false;
+  if (window.__cashierPractice) return Boolean(window.__cashierPractice.printOff());
   if (!html) return false;
 
   if (printHtmlViaIframe(html, opts)) {
@@ -2726,6 +2727,8 @@ export async function autoPrintReceipt({
   auditActionType = '',
   memberId = '',
 } = {}) {
+  // Practice: the sale goes on as if it printed, and the practice bar says it did not.
+  if (typeof window !== 'undefined' && window.__cashierPractice) return { ...window.__cashierPractice.printOff(), error: '', printed: true, method: 'practice' };
   const rawList = Array.isArray(thermalReceipts)
     ? thermalReceipts.filter(Boolean)
     : (thermalReceipts ? [thermalReceipts] : []);

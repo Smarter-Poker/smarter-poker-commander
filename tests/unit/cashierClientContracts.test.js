@@ -314,7 +314,7 @@ describe('2. Chip pre-order pickup', () => {
     expect(src).toContain('if (!matchedPreorder.confirmed && !preorderIdentityConfirmed) return;');
     expect(src).toContain('disabled={dispensingPreorder || (!matchedPreorder.confirmed && !preorderIdentityConfirmed)}');
     expect(page).toContain('<CashierToolsPanel');
-    expect(readFileSync(resolve(__dirname, '../../src/components/commander/cashier/CashierToolsPanel.jsx'), 'utf8')).toContain('<ChipPreorderQueuePanel member={selectedPlayer} />');
+    expect(readFileSync(resolve(__dirname, '../../src/components/commander/cashier/CashierToolsPanel.jsx'), 'utf8')).toContain('<ChipPreorderQueuePanel venueId={venueId} member={selectedPlayer} />');
     expect(src).not.toContain("String(o?.player_name || '').trim().toLowerCase() === norm");
     expect(src).not.toMatch(/chip-preorder\?[^`'"]*player_name=/);
   });

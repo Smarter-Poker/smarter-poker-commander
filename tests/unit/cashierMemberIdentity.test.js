@@ -497,7 +497,7 @@ describe('chip pre-orders are recorded and found by member id', () => {
 describe('the pre-order panel sends the selected member', () => {
   const src = read('src/components/commander/cashier/ChipPreorderQueuePanel.jsx');
   it('takes the cashier\'s member and posts its id only for a real member record', () => {
-    expect(src).toContain('export default function ChipPreorderQueuePanel({ member = null } = {})');
+    expect(src).toContain('export default function ChipPreorderQueuePanel({ venueId, member = null } = {})');
     expect(src).toContain('MEMBER_ID_RE.test(String(member.id ||');
     expect(src).toContain('...(sendMemberId ? { member_id: sendMemberId } : {})');
   });

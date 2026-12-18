@@ -57,6 +57,9 @@ function extractErrorMessage(payload, fallback = 'Transaction Failed') {
   return typeof payload === 'string' ? payload.trim() || fallback : apiMessage(payload, fallback);
 }
 
+/** This page is the practice cashier (practiceWall.js): an imaginary room, and nothing leaves the tab. */
+const practiceOn = () => typeof window !== 'undefined' && Boolean(window.__cashierPractice);
+
 const CAGE_OPERATION_LABELS = { cash_out: 'Cash-Out', chip_fill: 'Chip Fill', table_credit: 'Table Credit' };
 
 function generateCashierUuid() {
@@ -348,7 +351,7 @@ export default function Cashier() {
 
   // Dual-layer customer display mirror: same-browser BroadcastChannel/localStorage + cross-device Supabase Realtime
   useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
+    if (typeof window === 'undefined' || practiceOn()) return undefined;
     let bc = null;
     if (typeof BroadcastChannel !== 'undefined') {
       try { bc = new BroadcastChannel('commander_cashier_customer_display'); } catch { bc = null; }
@@ -388,7 +391,7 @@ export default function Cashier() {
   seatOrTournModeRef.current = seatOrTournMode;
 
   const emitCustomerDisplay = useCallback((snapshot) => {
-    if (typeof window === 'undefined' || !venueId) return;
+    if (typeof window === 'undefined' || !venueId || practiceOn()) return;
     const venueKey = String(venueId);
     const activePass = selectedPlayerRef.current?.digital_pass_url || null;
     const payload = snapshot?.clear
@@ -448,7 +451,8 @@ export default function Cashier() {
   useEffect(() => {
     try {
       const session = getStaffSession();
-      const s = getStaffData();
+      // The practice cashier never works under this station's real venue id.
+      const s = practiceOn() ? { venue_id: 'practice', venue_name: 'Practice Room' } : getStaffData();
       if (s?.venue_id) {
         setVenueId(s.venue_id);
         setVenueName(s.venue_name || '');
@@ -727,7 +731,7 @@ export default function Cashier() {
 
   // Commander Data Bus - C-P0-8: wrapped callback + includes 'settings' for live price sync
   useCommanderSync(
-    venueId,
+    practiceOn() ? null : venueId,
     () => {
       fetchData();
       loadPricing();
