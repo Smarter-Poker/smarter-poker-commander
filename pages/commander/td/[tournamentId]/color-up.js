@@ -1350,7 +1350,7 @@ ${raceOrder.map(r => `<tr>
                     onChange={e => handleDenom(i, e.target.value)}
                     onFocus={e => e.target.select()}
                     aria-label={`Denomination ${i + 1}`}
-                    className="flex-1 h-12 rounded-xl bg-[#132A42] border border-[#5A7590] px-4 text-base font-semibold text-white focus:outline-none focus:border-[#1054AE]"
+                    className="min-w-0 flex-1 h-12 rounded-xl bg-[#132A42] border border-[#5A7590] px-4 text-base font-semibold text-white focus:outline-none focus:border-[#1054AE]"
                   />
                   <SatinButton variant="secondary" onClick={() => handleRemoveDenom(i)}
                     className="w-12 h-12 rounded-xl flex items-center justify-center active:bg-[#1B3753] flex-shrink-0"

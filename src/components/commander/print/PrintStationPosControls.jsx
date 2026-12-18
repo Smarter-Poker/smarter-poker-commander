@@ -1591,7 +1591,7 @@ export default function PrintStationPosControls({
                 value={vlanDraft}
                 onChange={(e) => setVlanDraft(e.target.value)}
                 placeholder="10.20.30.80"
-                className="flex-1 rounded-lg border border-[#2A4560] bg-[#040D18] px-2.5 py-1.5 text-xs text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
+                className="min-w-0 flex-1 rounded-lg border border-[#2A4560] bg-[#040D18] px-2.5 py-1.5 text-xs text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
               />
               <SatinButton className="text-xs" type="button" variant="secondary" size="sm" onClick={handleAddVlanPrinter}>
                 Add VLAN IP

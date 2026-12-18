@@ -903,7 +903,7 @@ export function Wave5ClockCommandBar({
                 onChange={(e) => setCustomVoiceText(e.target.value)}
                 placeholder="Type Custom PA Voice Announcement..."
                 aria-label="Custom Voice Announcement"
-                className="flex-1 px-2.5 py-1.5 rounded-lg bg-[#0A1829] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
+                className="min-w-0 flex-1 px-2.5 py-1.5 rounded-lg bg-[#0A1829] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
               />
               <SatinButton className="text-xs"
                 size="sm"

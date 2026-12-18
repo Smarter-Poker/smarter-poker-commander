@@ -645,7 +645,7 @@ export default function TableTabletModals({
                                     }
                                 }}
                                 placeholder="Member Number Or QR Code..."
-                                style={{ flex: 1, padding: '12px 14px', borderRadius: 10, background: '#0A1829', border: '1px solid #445E77', color: '#F2F7FF', fontSize: 14 }}
+                                style={{ flex: 1, minWidth: 0, padding: '12px 14px', borderRadius: 10, background: '#0A1829', border: '1px solid #445E77', color: '#F2F7FF', fontSize: 14 }}
                             />
                             <SatinButton
                                 variant="primary"

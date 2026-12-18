@@ -1551,7 +1551,7 @@ export default function TablesDisplay() {
                   name="qr"
                   type="text"
                   placeholder="Enter QR Code Manually..."
-                  style={{ flex: 1, padding: '12px 16px', borderRadius: 12, border: '2px solid #2A4560', background: '#040D18', color: '#F2F7FF', fontSize: 14, outline: 'none' }}
+                  style={{ flex: 1, minWidth: 0, padding: '12px 16px', borderRadius: 12, border: '2px solid #2A4560', background: '#040D18', color: '#F2F7FF', fontSize: 14, outline: 'none' }}
                   autoComplete="off"
                 />
                 <SatinButton variant="primary"

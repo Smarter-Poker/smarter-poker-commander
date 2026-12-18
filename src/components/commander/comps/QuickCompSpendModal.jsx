@@ -149,7 +149,7 @@ export default function QuickCompSpendModal({ open, onClose, venueId, defaultTab
             value={scanCode}
             onChange={(e) => setScanCode(e.target.value)}
             placeholder="Scan Member QR Or Enter Code..."
-            className="flex-1 h-10 rounded-lg border border-[#2A4560] bg-[#0D1E31] px-3 text-xs text-[#F2F7FF]"
+            className="min-w-0 flex-1 h-10 rounded-lg border border-[#2A4560] bg-[#0D1E31] px-3 text-xs text-[#F2F7FF]"
           />
           <SatinButton type="button" variant="secondary" size="sm" onClick={() => lookupMember(scanCode)} disabled={loading}>
             <QrCode className="w-3.5 h-3.5 mr-1" />

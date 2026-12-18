@@ -646,7 +646,7 @@ export default function TabletQrSeatModal({
                 onChange={(e) => setManualCode(e.target.value)}
                 placeholder="CMD-1996-AB12CD34 Or Member Number"
                 style={{
-                  flex: 1,
+                  flex: 1, minWidth: 0,
                   padding: '10px 12px',
                   borderRadius: 10,
                   background: '#040D18',
