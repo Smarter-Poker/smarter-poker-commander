@@ -106,6 +106,17 @@ describe('the payout row carries the member of the entry', () => {
     expect(cash()[0].notes).not.toContain(ELSEWHERE);
   });
 
+  it('an entry with no member id but a player account linked to one member of this venue is tagged', async () => {
+    const account = '55555555-5555-4555-8555-555555555555';
+    seed({}, { members: [
+      { id: MEMBER, venue_id: 12, user_id: account, first_name: 'Sam', last_name: 'Second' },
+      { id: ELSEWHERE, venue_id: 77, user_id: account, first_name: 'Sam', last_name: 'Second' },
+    ] });
+    harness.db.tables.commander_tournament_entries[0].player_id = account;
+    expect((await payPrize()).statusCode).toBeLessThan(300);
+    expect(memberTagOf(cash()[0].notes)).toBe(MEMBER);
+  });
+
   it('a member read that fails stops before any write: nothing is paid, nothing is voided', async () => {
     const prior = {
       id: 'tx-prior', venue_id: 12, tournament_id: 't-1', type: 'cash_out', amount: 500, payment_method: 'cash',
@@ -114,14 +125,10 @@ describe('the payout row carries the member of the entry', () => {
     };
     seed({ member_id: MEMBER });
     harness.db.tables.commander_cash_transactions.push(prior);
-    const client = harness.db.client;
-    const baseFrom = client.from.bind(client);
-    client.from = (name) => {
-      if (name !== 'commander_members') return baseFrom(name);
-      const refused = { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } };
-      const b = { select: () => b, eq: () => b, maybeSingle: async () => refused };
-      return b;
-    };
+    // 2026-12-18: the member is confirmed by the database's one rule
+    // (commander_member_cash_tag), so that is the read that fails here.
+    harness.db.rpcHandlers.commander_member_cash_tag = () => (
+      { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } });
     const res = await payPrize({ force: true });
     expect(res.statusCode).toBe(500);
     expect(res.body.error.message).toBe('Could Not Confirm The Member On This Entry. Nothing Was Paid.');
@@ -135,10 +142,11 @@ describe('payoutNotes', () => {
   const tournament = { name: 'Friday 200' };
   const plain = `Tournament Payout: Sam Second (ID: ${ENTRY}) | Place 2 | Event: Friday 200`;
 
-  it('writes the tag only for a well-formed member id, lower cased', () => {
+  it('places only a confirmed tag, first, lower cased', () => {
     expect(payoutNotes({ entry, tournament, playerName: 'Sam Second', place: 2 })).toBe(plain);
-    expect(payoutNotes({ entry, tournament, playerName: 'Sam Second', place: 2, memberId: 'x] [MEMBER:y' })).toBe(plain);
-    expect(payoutNotes({ entry, tournament, playerName: 'Sam Second', place: 2, memberId: MEMBER.toUpperCase() }))
+    expect(() => payoutNotes({ entry, tournament, playerName: 'Sam Second', place: 2, memberTag: 'x] [MEMBER:y' })).toThrow(TypeError);
+    expect(() => payoutNotes({ entry, tournament, playerName: 'Sam Second', place: 2, memberTag: MEMBER })).toThrow(TypeError);
+    expect(payoutNotes({ entry, tournament, playerName: 'Sam Second', place: 2, memberTag: `[MEMBER:${MEMBER.toUpperCase()}]` }))
       .toBe(`[MEMBER:${MEMBER}] ${plain}`);
   });
 });

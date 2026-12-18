@@ -51,6 +51,24 @@ export function createMemoryDb(seed = {}) {
     if (!(last > next)) row.last_visit = p_visited_at;
     return { data: { recorded: true, total_visits: row.total_visits, last_visit: row.last_visit }, error: null };
   };
+  // commander_member_cash_tag as migration 20261218024235 defines it: this
+  // venue's member by id, else the single member of this venue on the player
+  // account (only when no member id is given), else ''.
+  db.rpcHandlers.commander_member_cash_tag = ({ p_venue_id, p_member_id, p_player_id }) => {
+    if (db.failTables.commander_members) return { data: null, error: { message: 'commander_members unavailable' } };
+    const members = db.tables.commander_members || [];
+    const memberText = String(p_member_id ?? '').trim();
+    if (p_venue_id == null) return { data: '', error: null };
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(memberText)) {
+      const hit = members.find((m) => String(m.venue_id) === String(p_venue_id) && String(m.id).toLowerCase() === memberText.toLowerCase());
+      if (hit) return { data: `[MEMBER:${String(hit.id).toLowerCase()}]`, error: null };
+    }
+    if (memberText === '' && p_player_id) {
+      const linked = members.filter((m) => String(m.venue_id) === String(p_venue_id) && m.user_id != null && String(m.user_id) === String(p_player_id));
+      if (linked.length === 1) return { data: `[MEMBER:${String(linked[0].id).toLowerCase()}]`, error: null };
+    }
+    return { data: '', error: null };
+  };
   installDeskPatch(db);
   installTournamentPayouts(db);
   installPhase4AtomicRpcs(db);

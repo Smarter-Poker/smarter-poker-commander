@@ -12,6 +12,8 @@
  * The key must sit on a paid, un-voided charge of the same kind for the same
  * entry; anything else answers false.
  */
+import { noteBody } from './cashMemberTag';
+
 const KIND_NOTE = { rebuy: /^Tournament Rebuy:/i, addon: /^Tournament Add-?on:/i };
 
 export async function isReplayedTournamentCharge(supabase, { tournamentId, entryId, kind, idempotencyKey }) {
@@ -32,7 +34,8 @@ export async function isReplayedTournamentCharge(supabase, { tournamentId, entry
     const notes = String(data.notes || '');
     if (data.voided_at) return false;
     if (!(Number(data.amount) > 0)) return false;
-    if (!KIND_NOTE[kind].test(notes)) return false;
+    // The member tag leads a tagged note; the kind is read from what follows it.
+    if (!KIND_NOTE[kind].test(noteBody(notes))) return false;
     return notes.includes(`(ID: ${entryId})`);
   } catch {
     return false;

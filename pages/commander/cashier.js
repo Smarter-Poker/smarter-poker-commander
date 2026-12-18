@@ -46,6 +46,7 @@ import { IDLE_LOOKUP, canOpenFlow, dismissCashierMessage, expireCashierMessages,
 const loadResilientWrite = () => import('../../src/lib/commander/resilientWrite');
 
 import { expectedDrawerCashFromSummary } from '../../src/lib/commander/expectedDrawerCash';
+import { noteBody } from '../../src/lib/commander/cashMemberTag';
 const loadCashierUtils = () => import('../../src/components/commander/cashier/cashierUtils');
 const loadCashierDeviceActions = () => import('../../src/components/commander/cashier/cashierDeviceActions');
 const playCommanderSuccess = () => {
@@ -1761,7 +1762,7 @@ export default function Cashier() {
     if (actionLoading) return;
     const taggedMember = String(details.notes || '').match(/\[MEMBER:([^\]]+)\]/);
     const memberId = details.member_id || taggedMember?.[1];
-    const cardVoid = type === 'time' && !details.session_id && (details.prepaid_receipt_id || /^Time Purchase:/i.test(details.notes || ''));
+    const cardVoid = type === 'time' && !details.session_id && (details.prepaid_receipt_id || /^Time Purchase:/i.test(noteBody(details.notes)));
     if (cardVoid && !details.prepaid_receipt_id && !memberId) {
       setMessage({ type: 'error', text: 'The Original Receipt Has No Member ID. Verify The Card Before Reversing This Transaction.' });
       return;

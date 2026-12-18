@@ -74,6 +74,17 @@ describe('POST /api/time-billing/sessions/[id]/payment claims its key before mon
     expect(member.time_balance_minutes).toBe(540);
   });
 
+  it('restricted: a [MEMBER:] tag typed into the note is removed (2026-12-18, cashMemberTag.stripMemberTags)', async () => {
+    // The session carries the member; a typed tag would outrank it in title31.resolveLinkedMembers.
+    const forged = '[MEMBER:22222222-2222-4222-8222-222222222222]';
+    const res = await submit({ amount: 24, payment_method: 'cash', idempotency_key: 'tb_pay_ts-1_tag', notes: `Window 2 ${forged}` });
+    expect(res.statusCode).toBe(200);
+    const row = harness.db.tables.commander_cash_transactions.at(-1);
+    expect(row.notes).not.toContain('[MEMBER:');
+    expect(row.notes).toContain('Window 2');
+    expect(row.session_id).toBe('ts-1');
+  });
+
   it('allowed: a cash payment records one cage row carrying its claimed key', async () => {
     const res = await submit({ amount: 24, payment_method: 'cash', idempotency_key: 'tb_pay_ts-1_ghi' });
     expect(res.statusCode).toBe(200);

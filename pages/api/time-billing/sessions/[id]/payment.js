@@ -15,6 +15,7 @@ import { refuseIfDayClosed } from '../../../../../src/lib/commander/closedDayGua
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
 import { hasRole, CASHIER_ROLES } from '../../../../../src/lib/commander/roleGuard';
 import { recordFinancialRollbackFailure } from '../../../../../src/lib/commander/rollbackAudit';
+import { stripMemberTags } from '../../../../../src/lib/commander/cashMemberTag';
 
 function escapeLikePattern(str) {
   return String(str || '').replace(/[\\%_]/g, '\\$&');
@@ -187,7 +188,10 @@ export default async function handler(req, res) {
       const noteParts = [
         method === 'time_balance' ? '[TIME_BALANCE]' : null,
         `Time Billing Payment (${method.replace('_', ' ').toUpperCase()})`,
-        notes ? String(notes).trim().slice(0, MAX_NOTES_LENGTH) : null,
+        // The member is carried by session_id (title31.resolveLinkedMembers
+        // reads the session's member). A [MEMBER:] tag typed into the note
+        // would outrank it, so it is removed: only cashMemberTag.js places one.
+        notes ? stripMemberTags(notes).slice(0, MAX_NOTES_LENGTH) || null : null,
         idemTag,
       ].filter(Boolean);
 
