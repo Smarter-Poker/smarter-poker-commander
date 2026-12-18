@@ -20,6 +20,8 @@ const loadLazy = async () => await import('./secondFactorRetry');
 
 export async function commanderFetch(url, opts = {}) {
   const w = typeof window !== 'undefined';
+  // The practice cashier answers from its own imaginary room; nothing below runs (practiceWall.js).
+  if (w && window.__cashierPractice) return window.__cashierPractice(url, opts);
   const p = w ? (window.location?.pathname || '') : '';
   if (p && (p.includes('/displays/') || p.includes('-display'))) {
     // Reuses the existing lazy chunk so staff First-Load JS pays zero extra chunk overhead.

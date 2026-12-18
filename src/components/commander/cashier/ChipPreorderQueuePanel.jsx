@@ -14,7 +14,7 @@ const MEMBER_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
  * real member record the new order is recorded for that member by id, so the
  * pickup banner finds it by id and not by a shared name.
  */
-export default function ChipPreorderQueuePanel({ member = null } = {}) {
+export default function ChipPreorderQueuePanel({ venueId, member = null } = {}) {
   const memberId = member && MEMBER_ID_RE.test(String(member.id || '')) ? String(member.id) : null;
   const memberName = memberId
     ? String(member.player_name || `${member.first_name || ''} ${member.last_name || ''}`).trim()
@@ -80,6 +80,7 @@ export default function ChipPreorderQueuePanel({ member = null } = {}) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          venue_id: venueId,
           player_name: playerName.trim(),
           ...(sendMemberId ? { member_id: sendMemberId } : {}),
           table_number: tableNumber ? Number(tableNumber) : 0,
@@ -116,7 +117,7 @@ export default function ChipPreorderQueuePanel({ member = null } = {}) {
       const res = await commanderFetch('/api/commander/cashier/chip-preorder', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: orderId, stage: nextStage }),
+        body: JSON.stringify({ venue_id: venueId, id: orderId, stage: nextStage }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json?.success) {

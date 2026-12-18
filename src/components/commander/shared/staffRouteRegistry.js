@@ -33,6 +33,7 @@ import { PAGE_HEADERS } from './pageHeaders.js';
 /** Staff pages without a page image header that the census still visits. */
 export const HEADLESS_STAFF_ROUTES = {
   '/commander/table/[id]': 'Table Seating View, Opened From Tables, Inside CommanderLayout With No Page Image Header',
+  '/commander/cashier/practice': 'Practice Cashier: The Cashier Page On An Imaginary Room, Under Its Own Practice Bar Instead Of A Page Image Header',
 };
 
 /** Routes the signed-in staff census deliberately does not visit, with why. */

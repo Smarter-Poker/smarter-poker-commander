@@ -342,7 +342,7 @@ describe('Wave V.6 — Pre-Order Chips / Digital Rebuy Queue', () => {
     expect(read('pages/commander/cashier.js')).not.toContain("from '../../src/components/commander/cashier/ChipPreorderQueuePanel'");
     const src = read('src/components/commander/cashier/CashierToolsPanel.jsx');
     expect(src).toContain("dynamic(() => import('./ChipPreorderQueuePanel'), { ssr: false");
-    expect(src).toContain('<ChipPreorderQueuePanel member={selectedPlayer} />');
+    expect(src).toContain('<ChipPreorderQueuePanel venueId={venueId} member={selectedPlayer} />');
   });
 });
 

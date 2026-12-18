@@ -35,6 +35,7 @@ export const SPANISH_COVERED_FILES = [
   'src/components/commander/cashier/CobaltCashierActions.jsx',
   'src/components/commander/cashier/CashierTournamentCashOutModal.jsx',
   'src/components/commander/cashier/CashierCancelRegistrationModal.jsx',
+  'src/components/commander/cashier/PracticeCashier.jsx',
   'src/components/commander/cashier/CageReconciliationBar.jsx',
   'src/components/commander/cashier/CashierSecondaryModals.jsx',
   'src/components/commander/cashier/CashierSeatAndTournamentModal.jsx',
