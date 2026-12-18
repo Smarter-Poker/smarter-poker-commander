@@ -347,6 +347,6 @@ describe('law: practice is asked first', () => {
   });
 
   it('the cashier under practice carries the practice venue, not the station venue', () => {
-    expect(read('pages/commander/cashier.js')).toContain('const s = practiceOn() ? { venue_id: 'practice', venue_name: 'Practice Room' } : getStaffData();');
+    expect(read('pages/commander/cashier.js')).toContain("const s = practiceOn() ? { venue_id: 'practice', venue_name: 'Practice Room' } : getStaffData();");
   });
 });
