@@ -26,6 +26,7 @@ import { createClient } from '../../../../../src/lib/supabaseServerClient';
 import { guardUser } from '../../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
+import { respondToHomeGamesDbError } from '../../../../../src/lib/home-games/homeGamesDbError';
 
 let _supabase = null;
 function getSupabase() {
@@ -104,6 +105,7 @@ export default async function handler(req, res) {
         if (error) {
             // eslint-disable-next-line no-console
             console.warn('[dm-player] RPC error:', error);
+            if (respondToHomeGamesDbError(res, error)) return;
             return res.status(500).json({ success: false, error: 'Internal Server Error' });
         }
 
@@ -152,6 +154,7 @@ export default async function handler(req, res) {
         // eslint-disable-next-line no-console
         console.warn('[dm-player]', err);
         if (!res.headersSent) {
+            if (respondToHomeGamesDbError(res, err)) return;
             return res.status(500).json({ success: false, error: 'Internal Server Error' });
         }
     }

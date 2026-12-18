@@ -15,6 +15,7 @@ import { guardUser } from '../../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { respondToTrustDbError } from '../../../../../src/lib/home-games/trustDbError';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
+import { respondToHomeGamesDbError } from '../../../../../src/lib/home-games/homeGamesDbError';
 
 let _supabase = null;
 function getSupabase() {
@@ -112,6 +113,7 @@ export default async function handler(req, res) {
       // "Delivery unconfirmed" and invited a retry; it is a 429 refusal.
       if (respondToTrustDbError(res, error)) return;
       console.warn('[broadcast] RPC error:', error.message);
+      if (respondToHomeGamesDbError(res, respondToTrustDbError) || respondToHomeGamesDbError(res, error)) return;
       return res.status(500).json({ success: false, error: 'Internal Server Error' });
     }
 
@@ -141,6 +143,7 @@ export default async function handler(req, res) {
     try { reportApiError(err, req); } catch (_e) { console.warn('[App] Handled exception:', _e?.message || _e); }
     console.warn('[broadcast]', err?.message || err);
     if (!res.headersSent) {
+      if (respondToHomeGamesDbError(res, err)) return;
       return res.status(500).json({ success: false, error: 'Internal Server Error' });
     }
   }

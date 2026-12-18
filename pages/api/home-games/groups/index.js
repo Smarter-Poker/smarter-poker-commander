@@ -17,6 +17,7 @@ import {
 } from '../../../../src/lib/home-games/publicGroupBoundary';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { respondToTrustDbError } from '../../../../src/lib/home-games/trustDbError';
+import { respondToHomeGamesDbError } from '../../../../src/lib/home-games/homeGamesDbError';
 
 let _supabase = null;
 function getSupabase() {
@@ -55,6 +56,7 @@ export default async function handler(req, res) {
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
+    if (respondToHomeGamesDbError(res, err)) return;
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
@@ -145,6 +147,7 @@ async function listGroups(req, res) {
     return res.status(200).json({ groups: (data || []).map(group => toPublicGroup(group)) });
   } catch (error) {
     console.warn('List groups error:', error);
+    if (respondToHomeGamesDbError(res, error)) return;
     return res.status(500).json({ error: 'Internal Server Error' });
   }
 }
@@ -281,6 +284,7 @@ async function createGroup(req, res) {
   } catch (error) {
       try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Create group error:', error);
+    if (respondToHomeGamesDbError(res, error)) return;
     return res.status(500).json({ error: 'Internal Server Error' });
   }
 }

@@ -9,6 +9,7 @@ import { guardUser } from '../../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
+import { respondToHomeGamesDbError } from '../../../../../src/lib/home-games/homeGamesDbError';
 
 let _supabase = null;
 function getSupabase() {
@@ -66,6 +67,7 @@ export default async function handler(req, res) {
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
+    if (respondToHomeGamesDbError(res, err)) return;
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
@@ -99,6 +101,7 @@ async function subscribe(req, res, groupId, userId) {
 
     if (membershipErr) {
       console.error('[home-games/subscribe] membership check error:', membershipErr.message || membershipErr);
+      if (respondToHomeGamesDbError(res, membershipErr)) return;
       return res.status(500).json({ success: false, error: 'Failed To Verify Group Membership' });
     }
 
@@ -131,6 +134,7 @@ async function subscribe(req, res, groupId, userId) {
     });
   } catch (error) {
     console.warn('Subscribe error:', error);
+    if (respondToHomeGamesDbError(res, error)) return;
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
@@ -159,6 +163,7 @@ async function unsubscribe(req, res, groupId, userId) {
     });
   } catch (error) {
     console.warn('Unsubscribe error:', error);
+    if (respondToHomeGamesDbError(res, error)) return;
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
@@ -201,6 +206,7 @@ async function updatePreferences(req, res, groupId, userId) {
   } catch (error) {
       try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Update preferences error:', error);
+    if (respondToHomeGamesDbError(res, error)) return;
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }

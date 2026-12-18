@@ -16,6 +16,7 @@ import {
   toPublicGroup,
 } from '../../../../src/lib/home-games/publicGroupBoundary';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { respondToHomeGamesDbError } from '../../../../src/lib/home-games/homeGamesDbError';
 
 let _supabase = null;
 function getSupabase() {
@@ -58,6 +59,7 @@ export default async function handler(req, res) {
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
+    if (respondToHomeGamesDbError(res, err)) return;
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
@@ -127,6 +129,7 @@ async function getClubByCode(req, res, code) {
     });
   } catch (error) {
     console.warn('Get club by code error:', error);
+    if (respondToHomeGamesDbError(res, error)) return;
     return res.status(500).json({ error: 'Internal Server Error' });
   }
 }
@@ -223,6 +226,7 @@ async function joinClubByCode(req, res, code) {
   } catch (error) {
       try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Join club by code error:', error);
+    if (respondToHomeGamesDbError(res, error)) return;
     return res.status(500).json({ error: 'Internal Server Error' });
   }
 }

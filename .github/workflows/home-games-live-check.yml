@@ -1,130 +1,84 @@
 # ─────────────────────────────────────────────────────────────────────────────
-# HOME GAMES LIVE CHECK - does the Home Games join and Seat 5 journey work in
-# production right now? (2026-12-17)
+# HOME GAMES LIVE CHECK AFTER A COMMANDER RELEASE (2026-12-18)
 #
-# scripts/probe-home-games.mjs signs in a dedicated host and a dedicated
-# player (HG_PROBE_* secrets), uses one PRIVATE group named "Smarter Poker
-# Live Check" that only those two belong to, schedules a game tomorrow, has
-# the player accept the age terms, join by invite code and reserve Seat 5,
-# checks the host summary and the board show it within 5 seconds, withdraws,
-# cancels the game and leaves the group. It prints one outcome word: pass,
-# secret-missing, sign-in-refused, terms-unavailable, setup-failed,
-# seat-failed or cleanup-failed.
+# The signed-in Home Games check lives in World Hub
+# (.github/workflows/home-games-live-check.yml there): password-less, marked
+# QA fixtures under probe.smarter.poker schedule a game in a private group,
+# claim Seat 5, read both boards, withdraw and cancel, through the Commander
+# routes this repository serves. World Hub runs it after its own Production
+# deployments; this workflow runs it after Commander's, so a Commander release
+# that breaks those routes is caught at once instead of at the next World Hub
+# release.
 #
-# Runs on a merge that changes Home Games code and on demand. There is NO
-# schedule trigger on purpose. A missing secret is the outcome secret-missing
-# and a FAILED run, never a silent pass. A failure files ONE self-closing
-# issue labelled home-games-live-check; the next passing run closes it.
-# GitHub issues only: no SMS, no external service (CLAUDE.md 3.2).
+# It replaces the 2026-12-17 password-based probe (scripts/probe-home-games.mjs),
+# which never ran: its HG_PROBE_* password secrets were never set and no
+# password exists for the fixtures (issue #735, "CANNOT RUN").
+#
+# Dispatches with an App installation token scoped to World Hub (the App
+# agent-open-pr and ci.yml use). If the dispatch is refused, this run fails and
+# files ONE issue labelled home-games-live-check; the next dispatched run
+# closes it. Results of the check itself are filed in World Hub
+# (label home-games-live).
 # ─────────────────────────────────────────────────────────────────────────────
 name: Home Games Live Check
 
 on:
+  deployment_status:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'pages/api/home-games/**'
-      - 'src/components/commander/dashboard/Home*'
-      - 'src/lib/home-games/**'
-      - 'src/lib/probe/homeGamesLiveCheck.mjs'
-      - 'scripts/probe-home-games.mjs'
-      - '.github/workflows/home-games-live-check.yml'
 
 permissions:
   contents: read
   issues: write
 
 concurrency:
-  # One run at a time: two runs share the one live check group.
   group: home-games-live-check
   cancel-in-progress: false
 
 jobs:
-  live-check:
-    name: Home Games join and Seat 5 work in production
+  dispatch:
+    name: Run World Hub's Home Games Live Check
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.deployment_status.state == 'success' &&
+       contains(github.event.deployment_status.environment, 'Production'))
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Mint an App token that can dispatch World Hub workflows
+        id: token
+        uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547 # v1.12.0
         with:
-          fetch-depth: 25
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: '22'
-      - name: Wait for the production deploy to settle (push trigger only)
-        if: github.event_name == 'push'
+          app-id: ${{ vars.AUTOPILOT_APP_ID }}
+          private-key: ${{ secrets.AUTOPILOT_APP_PRIVATE_KEY }}
+          owner: Smarter-Poker
+          repositories: Smarter-Poker-World-Hub
+
+      - name: Dispatch the check
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: gh workflow run home-games-live-check.yml -R Smarter-Poker/Smarter-Poker-World-Hub --ref main
+
+      - name: Raise the dispatch alert
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          want="${GITHUB_SHA:0:8}"
-          for i in $(seq 1 60); do
-            got=$(curl -s --max-time 15 https://commander.smarter.poker/api/health | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')
-            if [ "$got" = "$want" ]; then echo "production serves $got"; exit 0; fi
-            if [ -n "$got" ] && [ "$got" != "local" ]; then
-              git fetch --quiet --depth=25 origin main 2>/dev/null || true
-              if git merge-base --is-ancestor "$want" "$got" 2>/dev/null; then
-                echo "production already serves newer commit $got containing $want"
-                exit 0
-              fi
-            fi
-            sleep 10
+          gh label create home-games-live-check --color B60205 --description "Home Games live check could not be started" 2>/dev/null || true
+          body="The Commander release could not start World Hub's Home Games live check (App token or dispatch refused), so this release was not checked as a host and a player. Run: $RUN_URL"
+          open=$(gh issue list --label home-games-live-check --state open --json number --jq '.[0].number // empty')
+          if [ -n "$open" ]; then
+            gh issue edit "$open" --title "Home Games Live Check Could Not Start After A Commander Release" --body "$body"
+          else
+            gh issue create --title "Home Games Live Check Could Not Start After A Commander Release" --label home-games-live-check --body "$body"
+          fi
+
+      - name: Close the dispatch alert
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          for n in $(gh issue list --label home-games-live-check --state open --json number --jq '.[].number'); do
+            gh issue close "$n" --comment "World Hub's password-less Home Games live check is dispatched after every Commander release now: $RUN_URL"
           done
-          echo "::warning::production still serves ${got:-?} after 10 min (wanted $want) - checking what is live"
-      - name: Live check
-        id: check
-        continue-on-error: true
-        env:
-          HG_PROBE_HOST_EMAIL: ${{ secrets.HG_PROBE_HOST_EMAIL }}
-          HG_PROBE_HOST_PASSWORD: ${{ secrets.HG_PROBE_HOST_PASSWORD }}
-          HG_PROBE_PLAYER_EMAIL: ${{ secrets.HG_PROBE_PLAYER_EMAIL }}
-          HG_PROBE_PLAYER_PASSWORD: ${{ secrets.HG_PROBE_PLAYER_PASSWORD }}
-        run: node scripts/probe-home-games.mjs
-
-      - name: File or refresh the incident issue
-        if: steps.check.outcome == 'failure'
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
-        env:
-          REPORT: ${{ steps.check.outputs.report }}
-          OUTCOME: ${{ steps.check.outputs.outcome }}
-        with:
-          script: |
-            const { owner, repo } = context.repo;
-            const runUrl = `https://github.com/${owner}/${repo}/actions/runs/${context.runId}`;
-            const outcome = process.env.OUTCOME || 'no-outcome';
-            // A check that never reached production must not claim production is broken.
-            const notRun = ['secret-missing', 'sign-in-refused'].includes(outcome);
-            const title = notRun
-              ? `Home Games live check CANNOT RUN (${outcome}) - production was not tested`
-              : `Home Games live check FAILING (${outcome}) - join or Seat 5 may be broken in production`;
-            const body = [
-              `**Outcome:** ${outcome}`,
-              `**Run:** ${runUrl}`,
-              `**Trigger:** ${context.eventName}`,
-              '',
-              process.env.REPORT || '(no report captured: the script did not finish)',
-              '',
-              'Auto-filed by `.github/workflows/home-games-live-check.yml`. The next passing run closes this issue.',
-              'cleanup-failed means probe data may remain in the private "Smarter Poker Live Check" group; the next run cancels a leftover game before it starts.',
-            ].join('\n');
-            const open = await github.rest.issues.listForRepo({ owner, repo, labels: 'home-games-live-check', state: 'open', per_page: 1 });
-            if (open.data.length) {
-              await github.rest.issues.update({ owner, repo, issue_number: open.data[0].number, title, body });
-            } else {
-              await github.rest.issues.create({ owner, repo, title, body, labels: ['home-games-live-check', 'incident'] });
-            }
-
-      - name: Close the incident issue when green again
-        if: steps.check.outcome == 'success'
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
-        with:
-          script: |
-            const { owner, repo } = context.repo;
-            const open = await github.rest.issues.listForRepo({ owner, repo, labels: 'home-games-live-check', state: 'open', per_page: 5 });
-            for (const issue of open.data) {
-              await github.rest.issues.createComment({ owner, repo, issue_number: issue.number,
-                body: `Live check passed again at ${new Date().toISOString()} (run https://github.com/${owner}/${repo}/actions/runs/${context.runId}). Closing.` });
-              await github.rest.issues.update({ owner, repo, issue_number: issue.number, state: 'closed' });
-            }
-
-      - name: Fail the run if the live check failed
-        if: steps.check.outcome == 'failure'
-        run: exit 1

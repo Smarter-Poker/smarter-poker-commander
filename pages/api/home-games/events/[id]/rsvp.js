@@ -21,6 +21,7 @@ import {
 } from '../../../../../src/lib/home-games/rsvpBoundary';
 import { businessDateKey, venueTimeZone } from '../../../../../src/lib/commander/businessDate';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
+import { respondToHomeGamesDbError } from '../../../../../src/lib/home-games/homeGamesDbError';
 
 let _supabase = null;
 function getSupabase() {
@@ -83,6 +84,7 @@ export default async function handler(req, res) {
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
+    if (respondToHomeGamesDbError(res, err)) return;
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
@@ -169,6 +171,7 @@ async function getRsvps(req, res, eventId) {
     });
   } catch (error) {
     console.warn('Get RSVPs error:', error);
+    if (respondToHomeGamesDbError(res, error)) return;
     return res.status(500).json({ error: 'Internal Server Error' });
   }
 }
@@ -382,6 +385,7 @@ async function submitRsvp(req, res, eventId) {
     });
   } catch (error) {
     console.warn('Submit RSVP error:', error);
+    if (respondToHomeGamesDbError(res, error)) return;
     return res.status(500).json({ error: 'Internal Server Error' });
   }
 }
@@ -521,6 +525,7 @@ async function updateRsvp(req, res, eventId) {
   } catch (error) {
       try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Update RSVP error:', error);
+    if (respondToHomeGamesDbError(res, error)) return;
     return res.status(500).json({ error: 'Internal Server Error' });
   }
 }
