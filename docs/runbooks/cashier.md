@@ -74,22 +74,60 @@ In the sandbox venue (`CASHIER_PROBE_VENUE_ID`) it scans the probe member,
 registers them into the probe tournament, checks the entry and its buy-in row
 (type `buy_in`, the tournament, the buy-in plus fee, note starting with
 `[MEMBER:<member id>]`), voids the buy-in with the Cashier void, cancels the
-entry with the staff unregister and checks both took. It calls the real route
-handlers in-process with a staff session for `CASHIER_PROBE_STAFF_ID`.
+entry with the staff unregister and checks both took.
+
+Then it does one of each cage operation, and voids each through its own void
+before the next starts:
+
+| Operation | Through | Amount |
+|---|---|---|
+| `cash_buy_in` (sent twice with one key) | Cashier POST, Cashier void | 10 cash |
+| `cash_out` | Cashier POST, Cashier void | 10 cash |
+| `chip_fill`, `table_credit` (table 1) | Cashier POST, Cashier void | 10 chips |
+| `add_time` (60 minutes) | `cashier/prepaid` POST and PATCH | the room's hourly rate (10) |
+| `membership` (weekly plan) | `cashier/membership` POST and PATCH | 10 cash |
+
+Each has the steps `<name>` (the route accepted it), `<name>_confirm` (exactly
+one ledger row, right type, amount, method and member or table; the drawer net
+of the Cashier summary and the member moved by exactly that), `<name>_undo`
+(the void) and `<name>_undo_confirm` (live ledger rows, drawer net, card
+minutes, comps and membership exactly as before the run). The chip runner
+tickets (`cashier/fills`) are not used: a cancelled ticket stays in the room's
+settings, so it cannot be undone cleanly.
+
+It calls the real route handlers in-process with a staff session for
+`CASHIER_PROBE_STAFF_ID`. No operation starts later than 24 seconds in; the
+hub relay gives up at 55.
 
 Reading the answer: `steps[]` has `name`, `ok`, `ms`, `detail`, `code`.
-`failure_code` and `failed_steps` lead the 500 body.
+`failure_code` and `failed_steps` lead the 500 body. `skipped[]` names every
+step that was not checked and why; a skipped step alone never fails the run.
+
+A room provisioned before 2026-12-18 has no time rate, plan or dealer
+rotation, so `table_credit`, `add_time` and `membership` are skipped with
+`PREREQUISITE_MISSING`. Running `scripts/sandbox/extend-cashier-sandbox.sql`
+once adds them and marks the room; after that a missing one is a failure.
 
 | Failing step | Likely cause |
 |---|---|
 | `config` (`PROBE_NOT_CONFIGURED`) | One of the four env vars is missing on the Vercel project. |
-| `sandbox_guard` (`SANDBOX_REFUSED`) | Refused before any write. The detail says why: venue not flagged sandbox, it is the floor sandbox venue, the tournament started or has no buy-in, member linked to an account, staff row inactive or without a cage role. Fix the sandbox setup, never the guard. |
+| `sandbox_guard` (`SANDBOX_REFUSED`) | Refused before any write. The detail says why: venue not flagged sandbox, it is the floor sandbox venue, the tournament started or has no buy-in, member or staff row linked to an account, staff row inactive or without a cage role. Fix the sandbox setup, never the guard. |
+| `no_run_in_progress` (`RUN_IN_PROGRESS`) | Another run wrote within the last 90 seconds and may still be going. Nothing was written. Run it again in two minutes. |
+| `no_leftover_ledger_row` (`LEFTOVER_LEDGER_ROW`) | An earlier run was cut off with a cage operation live. This run voided it (`leftover_void_ledger_row`); look at that earlier run. Only rows processed by the probe's staff row, in the sandbox, with a key the probe makes are touched. |
+| `read_books` (`LEFTOVER_NOT_CLEANED`) | That cleanup void was refused, so no cage operation was started. The `leftover_void_ledger_row` detail has the route's reason; void the row on the sandbox's Transaction Log if it does not clear. |
 | `no_leftover_entry` (`LEFTOVER_ENTRY`) | An earlier run did not undo itself. This run undid it; look at that earlier run's failure. |
 | `scan_member` | The cashier scan is broken (or the probe card changed). |
+| `register_left_nothing` (`REGISTER_LEFT_ENTRY`) | Registration answered with an error after writing the entry. It was undone; treat as a registration incident. |
 | `register` | Registration is broken; `code` is the route's own code (table above). |
 | `confirm_entry`, `confirm_buy_in_row` | Registration answered 201 but did not write what the cage relies on (entry, member link, tagged buy-in row). Money-affecting: treat as an incident. |
 | `undo_void_cash_row` | The Cashier void is broken, or the room's dual custody / second factor now refuses the probe's role (make the probe staff a manager, keep the buy-in under the threshold). |
 | `undo_cancel_entry`, `confirm_undo` | The unregister did not cancel the entry or the buy-in stayed live. |
+| `cash_buy_in`, `cash_out`, `chip_fill`, `table_credit`, `add_time`, `membership` | That cage operation is broken; `code` is the route's own (section 1). `PREREQUISITE_MISSING`: the extended room lost its rate, plan or rotation; run the extension SQL again. |
+| `cash_buy_in_retry` | The same buy-in sent again was not answered with the original transaction. A double tap can charge twice: treat as an incident. |
+| `<operation>_confirm` (`LEDGER_ROW_COUNT`, `OPERATION_WRONG`) | The route said yes but the ledger, the drawer net or the member is not what it should be. Money-affecting: treat as an incident. |
+| `<operation>_undo`, `<operation>_undo_confirm` | The void was refused, or did not put the ledger, drawer, card minutes or membership back. Later operations are skipped as `STOPPED`, and the next run cleans up first. |
+| `books_after_registration` | The registration's undo left money live; the cage operations were not started. |
+| `time_budget` (`TIME_BUDGET`) | The run reached 24 seconds; the detail names the operations not checked. The cage or the database is slow. |
 
 The probe sandbox must be its own venue: the floor sandbox probe refuses any
 venue with money or tournaments in it. A venue with real history cannot be
