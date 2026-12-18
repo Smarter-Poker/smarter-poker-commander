@@ -220,7 +220,7 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
     const settled = { prepaid_settled: true, prepaid_member_id: m.id };
     const before = answered.get(key)?.row;
     if (before) return ok(present(before), { ...settled, prepaid_balance: m.time_balance_minutes, replayed: true });
-    const row = write({ player_name: nameOf(m), type: 'time_purchase', amount: roundMoney(amount), payment_method: normalizeCashTxPaymentMethod(body.payment_method), notes: `Time Purchase: ${minutes} minutes [MEMBER:${m.id}]`, prepaid_receipt_id: newId() });
+    const row = write({ player_name: nameOf(m), type: 'time_purchase', amount: roundMoney(amount), payment_method: normalizeCashTxPaymentMethod(body.payment_method), notes: tagged(`Time Purchase: ${minutes} Minutes`, m.id), prepaid_receipt_id: newId() });
     m.time_balance_minutes += minutes;
     sales.push({ kind: 'time', row, member: m, minutes });
     answered.set(key, { row });
@@ -274,7 +274,7 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
     const quote = priceMembership(m, plan);
     if (Math.abs(amountOf(body.amount) - quote.final_price) > 0.01) return refuse(409, 'Membership Price Changed Or Is Unavailable. Refresh Pricing.', 'MEMBERSHIP_NOT_POSTED');
     const prior = card(m);
-    const row = write({ player_name: nameOf(m), type: 'membership', amount: quote.final_price, payment_method: body.payment_method, notes: `Membership: ${plan.name} [MEMBER:${m.id}]` });
+    const row = write({ player_name: nameOf(m), type: 'membership', amount: quote.final_price, payment_method: body.payment_method, notes: tagged(`Membership: ${plan.name}`, m.id) });
     Object.assign(m, { membership_tier: plan.tier, membership_status: 'active', membership_expires: quote.expires_at });
     sales.push({ kind: 'membership', row, member: m, before: prior, plan, expires: quote.expires_at });
     answered.set(key, { row });
@@ -350,7 +350,7 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
       return ok({ entry: e, entry_id: e.id, voided_transaction: { id: row.id, amount: Number(row.amount) }, message: `${e.player_name} Is Owed Again.` });
     }
     if (!(e.payout_amount > 0)) return refuseCoded(400, 'NO_PAYOUT_AMOUNT', `${e.player_name} Has No Payout Amount Recorded. Record The Payout On The Payouts Screen First, Then Pay.`);
-    if (isEntryPaid(e) && !body.force) return refuseCoded(409, 'ALREADY_PAID', `${e.player_name} Was Already Paid ${e.payout_amount}. Void That Payment First, Or Send force To Re-Pay.`);
+    if (isEntryPaid(e) && !body.force) return refuseCoded(409, 'ALREADY_PAID', `${e.player_name} Was Already Paid ${e.payout_amount}. Void That Payment First, Then Pay Again.`);
     const amount = body.amount === undefined ? e.payout_amount : roundMoney(body.amount);
     if (!(amount > 0)) return refuseCoded(400, 'VALIDATION_ERROR', 'amount Must Be A Positive Number');
     if (amount > e.payout_amount) return refuseCoded(400, 'AMOUNT_EXCEEDS_OWED', `${e.payout_amount} Is Recorded For ${e.player_name} But ${amount} Was Entered. The Most This Entry Can Be Paid Is ${e.payout_amount}.`);
