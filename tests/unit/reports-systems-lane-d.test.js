@@ -80,7 +80,8 @@ describe('Settings values an owner could not see or undo', () => {
     expect(settings).toMatch(/<select\s+id="default-game-type"/);
     expect(settings).toMatch(/<select\s+id="default-stakes"/);
     expect(settings).toMatch(/const blocking = Object\.values\(settingsValidation\(settings, venueProfile, savedSnapshot\.profile\)\)\[0\];/);
-    expect(settings).toMatch(/disabled=\{saving \|\| toggleSaving \|\| validationList\.length > 0\}/);
+    expect(settings).toContain('busy={saving || toggleSaving}');
+    expect(read('src/components/commander/settings/SettingsSaveBar.jsx')).toContain('onClick={onSave} disabled={busy || problems.length > 0}');
   });
   it('reads the game catalog as the bare list the route answers with', () => {
     expect(settings).toMatch(/Array\.isArray\(json\.data\) \? json\.data/);

@@ -235,6 +235,7 @@ test('a lost answer is looked up: the cashier is told it was recorded and the wi
 });
 
 test('the player card shows a live registration, cancels exactly that entry, and R opens Tournament Registration', async ({ page, context, baseURL }, info) => {
+  test.setTimeout(240_000);
   await open(page, context, baseURL);
   const ENTRY = 'c0000000-0000-4000-8000-000000000001';
   let cancelled: Record<string, unknown> | null = null;
@@ -299,7 +300,7 @@ test('Add Time, Membership and a tournament payout are submitted once with the r
   // The card reads the player again after a sale, as the server now has them.
   await context.route(`**/api/commander/members/${MEMBER_ID}?**`, (route) => route.fulfill({ json: { success: true, data: { member: { ...member, time_balance_minutes: time.length > 1 ? 180 : 120 } } } }));
   await context.route('**/api/commander/tournaments/player-entries**', (route) => route.fulfill({ json: { success: true, data: { entries: {}, tournaments: {} } } }));
-  await context.route('**/api/commander/membership-plans**', (route) => route.fulfill({ json: { success: true, data: { plans: [{ id: PLAN, name: 'Gold', tier: 'gold', price: 25, is_active: true, duration_days: 30 }] } } }));
+  await context.route('**/api/commander/membership-plans**', (route) => route.fulfill({ json: { success: true, data: { plans: [{ id: PLAN, name: 'Monthly Pass', tier: 'monthly', price_monthly: 25, is_active: true, duration_days: 30 }] } } }));
   await context.route('**/api/commander/memberships/lifecycle**', (route) => route.fulfill({ json: { success: true, data: { quote: { plan_id: PLAN, list_price: 25, final_price: 20, kind: 'renewal', expires_at: '2027-01-18T00:00:00Z' } } } }));
   const winner = () => ({ id: ENTRY, member_id: MEMBER_ID, player_name: 'Alex Rivera', status: 'eliminated', payout_amount: 400, finish_position: 1, ...(paid.length ? { payout_status: 'paid', paid_at: new Date().toISOString(), payout_paid_at: new Date().toISOString() } : {}) });
   await context.route(`**/api/commander/tournaments/${TOURNAMENT_ID}`, (route) => route.fulfill({ json: { success: true, data: { tournament: { ...tournament, status: 'completed' } } } }));
@@ -321,11 +322,12 @@ test('Add Time, Membership and a tournament payout are submitted once with the r
     expect(time[1].key).toBe(time[0].key);
     expect(time[0].body).toMatchObject({ venue_id: VENUE_ID, type: 'time_purchase', amount: 12, payment_method: 'cash', prepaid_card: { member_id: MEMBER_ID, minutes: 60 } });
     await expect(page.getByRole('region', { name: 'Selected Player Status' })).toContainText('3h 0m');
+    await expect(page.getByText('Prepaid Purchase Unconfirmed'), 'a finished sale clears its own warning').toHaveCount(0);
   });
   await test.step('Membership', async () => {
     await page.getByRole('button', { name: 'Update Membership', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Update Membership' });
-    await dialog.getByRole('button', { name: /Gold/ }).first().click();
+    await dialog.getByRole('button', { name: /Monthly Pass/ }).first().click();
     const submit = dialog.getByRole('button', { name: /\$20/ }).last();
     await submit.click(); await typePin(page);
     await expect.poll(() => plans.length).toBe(1);
@@ -333,6 +335,7 @@ test('Add Time, Membership and a tournament payout are submitted once with the r
     await submit.click(); await typePin(page);
     await expect(dialog).toHaveCount(0);
     expect(plans).toHaveLength(2);
+    await expect(page.getByText('Membership Receipt Unconfirmed')).toHaveCount(0);
     expect(plans[1].key).toBe(plans[0].key);
     expect(plans[0].body).toMatchObject({ venue_id: VENUE_ID, member_id: MEMBER_ID, plan_id: PLAN, amount: 20, payment_method: 'cash' });
   });

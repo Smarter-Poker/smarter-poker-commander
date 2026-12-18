@@ -637,3 +637,12 @@ hourly run and the nightly drawer check are scheduled by hub PR #4313.
 - Fix: a `refused` helper that exits when the command succeeds.
 - Guard: each rule in `test-cashier-drawers.sh` was removed in turn (7 of 7
   caught). Every other script in `scripts/ci` was read for the same form.
+
+**47. The server could delete a drawer or rewrite a bank move.**
+- Saw: the pre-push table access check, before the code shipped.
+- How: Supabase grants a new table to the server role in full; the migration
+  granted what it needed and never took the rest away.
+- Why: the PostgreSQL proof started from a plain database without those default
+  grants, so "refused" passed for a reason production does not share.
+- Fix: 20261218194532, installed 1:45 PM Central and read back.
+- Guard: the proof now starts from Supabase's default grants and tries both deletes.

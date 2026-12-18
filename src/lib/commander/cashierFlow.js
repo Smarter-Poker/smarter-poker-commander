@@ -203,8 +203,11 @@ export function pushCashierMessage(stack, message, { id, now = Date.now() } = {}
     type,
     text,
     expiresAt: type === 'success' ? now + SUCCESS_MESSAGE_MS : null,
+    ...(message.about ? { about: message.about } : {}),
   });
-  const kept = current.filter((item) => (type === 'success' ? item.type !== 'success' : !(item.type === type && item.text === text)));
+  // A finished sale answers the warning its first try left behind (2026-12-18).
+  const open = type === 'success' && message.about ? current.filter((item) => item.about !== message.about) : current;
+  const kept = open.filter((item) => (type === 'success' ? item.type !== 'success' : !(item.type === type && item.text === text)));
   const next = [entry, ...kept];
   while (next.length > MESSAGE_STACK_CAP) {
     let drop = -1;
