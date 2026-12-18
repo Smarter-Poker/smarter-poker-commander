@@ -7,7 +7,7 @@ pass the look-then-insert check and create two live entries and two buy-ins.
 
 ## What changed
 
-Reviewed migration `docs/database/pending/commander_tournament_entry_live_identity.sql` (NOT installed as of 2026-12-17: the installation was held for the owner's approval; the route code below is inert until it is)
+Migration `supabase/migrations/20261218023535_commander_tournament_entry_live_identity.sql` (installed in production 2026-12-18 02:35 UTC after the owner's approval; pre-flight found 0 conflicting groups among 2,112 rows; live-proof query true)
 (authored here, NOT applied by this change) adds two partial unique indexes on
 `commander_tournament_entries`:
 

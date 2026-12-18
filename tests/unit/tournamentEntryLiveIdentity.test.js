@@ -1,7 +1,7 @@
 /**
  * One live tournament entry per person (2026-12-17).
  *
- * The reviewed (pending) migration docs/database/pending/commander_tournament_entry_live_identity.sql adds
+ * The reviewed (pending) migration supabase/migrations/20261218023535_commander_tournament_entry_live_identity.sql adds
  * two partial unique indexes. These tests run the REAL handlers over the
  * in-memory database with that constraint standing in (same predicate, same
  * 23505 text the database sends), and prove:
@@ -295,7 +295,7 @@ describe('isLiveEntryIdentityConflict', () => {
 describe('law: the migration and the JS lists describe the same constraint', () => {
   const root = join(__dirname, '..', '..');
   const read = (p) => readFileSync(join(root, p), 'utf8');
-  const sql = read('docs/database/pending/commander_tournament_entry_live_identity.sql');
+  const sql = read('supabase/migrations/20261218023535_commander_tournament_entry_live_identity.sql');
   const body = sql.replace(/--[^\n]*/g, '');
   const statements = body.split(';').map((s) => s.trim()).filter((s) => /^CREATE UNIQUE INDEX/i.test(s));
   const statusList = (statement) => statement.match(/status IN \(([^)]*)\)/i)[1].split(',').map((s) => s.trim().replace(/'/g, ''));
