@@ -16,7 +16,7 @@
 | The offline queue | `offlineQueue.js`, `resilientWrite.js` | See below |
 | Hardware and other tabs | `escposPrinter.js`, `receiptTemplates.js`, `memberCardPrint.js`, `cashier.js`, `practiceWall.js` | Printers, the cash drawer, the print audit, the customer display, cross-tab messages and station preferences |
 
-The wall goes up before the Cashier renders and comes down after its last cleanup. Entering and leaving are full page loads, so nothing half finished crosses over. Leaving by any other link takes the wall down too.
+The wall goes up at the page's first commit, before the router is ready and before the Cashier renders (waiting for the router let two background requests of the layout out first, seen in Safari), and comes down after its last cleanup. Entering and leaving are full page loads, so nothing half finished crosses over. Leaving by any other link takes the wall down too.
 
 **The trap: a real sale waiting offline.** The queue replays through `commanderFetch` and drops an item once it is answered "recorded". With practice open, a real Buy-In saved during an outage would have been recorded in the imaginary room and deleted. The queue now does nothing while practice is on. A replay already running stops before its next item, and an item the wall refuses half way stays queued. A practice sale is never queued.
 
