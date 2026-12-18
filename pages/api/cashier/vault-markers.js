@@ -91,6 +91,11 @@ function escapeIlikeLiteral(value) {
   return String(value || '').replace(/[\\%_]/g, '\\$&');
 }
 
+/**
+ * The per-player limit stored for this player: `{ limit, matchedBy }`, where
+ * matchedBy is 'member' (key equals the member id) or 'name' (key equals the
+ * typed name only), or null. A member-id key always wins over a name key.
+ */
 function lookupMemberStoredLimit(tcConfig, memberId, playerName) {
   const maps = [
     tcConfig?.member_marker_limits,
@@ -101,20 +106,22 @@ function lookupMemberStoredLimit(tcConfig, memberId, playerName) {
   const cleanMemberId = normalizeIdentityToken(memberId);
   const cleanName = normalizeLookupName(playerName);
 
-  for (const limitMap of maps) {
-    if (cleanMemberId) {
+  if (cleanMemberId) {
+    for (const limitMap of maps) {
       for (const [k, v] of Object.entries(limitMap)) {
         if (normalizeIdentityToken(k) === cleanMemberId) {
           const parsed = parsePolicyLimit(v);
-          if (parsed !== null) return parsed;
+          if (parsed !== null) return { limit: parsed, matchedBy: 'member' };
         }
       }
     }
-    if (cleanName) {
+  }
+  if (cleanName) {
+    for (const limitMap of maps) {
       for (const [k, v] of Object.entries(limitMap)) {
         if (normalizeLookupName(k) === cleanName) {
           const parsed = parsePolicyLimit(v);
-          if (parsed !== null) return parsed;
+          if (parsed !== null) return { limit: parsed, matchedBy: 'name' };
         }
       }
     }
@@ -146,12 +153,23 @@ export function resolveServerMarkerLimit(tcConfig, memberId, playerName) {
   const venueDefaultLimitUsd =
     configuredVenueDefault !== null ? configuredVenueDefault : DEFAULT_MEMBER_MARKER_LIMIT_USD;
 
-  const memberStoredLimit = lookupMemberStoredLimit(tcConfig, memberId, playerName);
-  if (memberStoredLimit !== null) {
+  const stored = lookupMemberStoredLimit(tcConfig, memberId, playerName);
+  if (stored && stored.matchedBy === 'member') {
     return {
-      serverPolicyLimitUsd: roundMoney(Math.min(memberStoredLimit, venueHardMaxLimitUsd)),
+      serverPolicyLimitUsd: roundMoney(Math.min(stored.limit, venueHardMaxLimitUsd)),
       venueHardMaxLimitUsd,
       source: 'member_policy',
+    };
+  }
+  // A limit found only by the typed name may LOWER this player's cap, never
+  // raise it (2026-12-17): two players can share a name, and a namesake's
+  // higher limit must not become this player's credit. Above the venue
+  // default it needs a limit keyed by member id.
+  if (stored && stored.matchedBy === 'name') {
+    return {
+      serverPolicyLimitUsd: roundMoney(Math.min(stored.limit, venueDefaultLimitUsd, venueHardMaxLimitUsd)),
+      venueHardMaxLimitUsd,
+      source: 'name_policy_lower_only',
     };
   }
 
@@ -284,8 +302,8 @@ function selectCanonicalCandidate(candidates, tcConfig) {
   // Conservatively prefer any member carrying the strictest explicit stored limit,
   // then active membership, breaking ties deterministically by canonical id.
   return [...candidates].sort((a, b) => {
-    const limA = lookupMemberStoredLimit(tcConfig, a?.id, '');
-    const limB = lookupMemberStoredLimit(tcConfig, b?.id, '');
+    const limA = lookupMemberStoredLimit(tcConfig, a?.id, '')?.limit ?? null;
+    const limB = lookupMemberStoredLimit(tcConfig, b?.id, '')?.limit ?? null;
     const hasA = limA !== null;
     const hasB = limB !== null;
     if (hasA && hasB && limA !== limB) return limA - limB;

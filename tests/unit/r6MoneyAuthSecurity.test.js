@@ -540,6 +540,19 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
       },
     ];
 
+    // A limit found only by the typed name lowers a cap and never raises it
+    // (2026-12-17): a namesake's higher limit is not this player's credit.
+    const venue = { marker_config: { default_member_limit_usd: 2000, max_member_limit_usd: 10000 } };
+    expect(resolveServerMarkerLimit({ ...venue, member_marker_limits: { 'Alice VIP': 8000 } }, '', 'alice vip'))
+      .toMatchObject({ serverPolicyLimitUsd: 2000, source: 'name_policy_lower_only' });
+    expect(resolveServerMarkerLimit({ ...venue, member_marker_limits: { 'Alice VIP': 500 } }, '', 'Alice VIP'))
+      .toMatchObject({ serverPolicyLimitUsd: 500, source: 'name_policy_lower_only' });
+    // A limit keyed by member id may raise the cap, up to the venue maximum.
+    expect(resolveServerMarkerLimit({ ...venue, member_marker_limits: { 'mem-vip-9': 8000, 'Alice VIP': 500 } }, 'mem-vip-9', 'Alice VIP'))
+      .toMatchObject({ serverPolicyLimitUsd: 8000, source: 'member_policy' });
+    expect(resolveServerMarkerLimit({ ...venue, member_marker_limits: { 'mem-vip-9': 99999 } }, 'mem-vip-9', ''))
+      .toMatchObject({ serverPolicyLimitUsd: 10000 });
+
     // Pure helpers also agree case-insensitively
     expect(
       resolveServerMarkerLimit(
