@@ -84,7 +84,16 @@ function seed(extra = {}) {
   });
   // The settlement-link function: here Alice has no membership or card receipts.
   sb.rpcCalls = [];
-  sb.rpc = async (name, args) => { sb.rpcCalls.push([name, args]); return { data: [], error: null }; };
+  sb.rpc = async (name, args) => {
+    sb.rpcCalls.push([name, args]);
+    // commander_member_cash_tag (migration 20261218024235): this venue's member by id, else ''.
+    if (name === 'commander_member_cash_tag') {
+      const hit = sb.tables.commander_members.find((m) => String(m.venue_id) === String(args.p_venue_id)
+        && String(m.id) === String(args.p_member_id || '').trim().toLowerCase());
+      return { data: hit ? `[MEMBER:${hit.id}]` : '', error: null };
+    }
+    return { data: [], error: null };
+  };
   return sb;
 }
 
@@ -363,7 +372,11 @@ describe('a cage write records the selected member by id', () => {
   it('stores the ledger member tag after the room confirms the member', async () => {
     const res = await post({ member_id: ALICE.toUpperCase(), notes: 'Table 4' });
     expect(res.statusCode).toBe(201);
-    expect(saved().notes).toBe(`Table 4 [MEMBER:${ALICE}]`);
+    // 2026-12-18: the one placement rule (cashMemberTag.placeMemberTag) puts the tag first.
+    expect(saved().notes).toBe(`[MEMBER:${ALICE}] Table 4`);
+    // The database's one rule decided it, for this room.
+    expect(state.sb.rpcCalls.find(([name]) => name === 'commander_member_cash_tag'))
+      .toEqual(['commander_member_cash_tag', { p_venue_id: 10, p_member_id: ALICE, p_player_id: null }]);
     expect(state.audit.at(-1).params.metadata.member_id).toBe(ALICE);
     // And Title 31 now finds it by id.
     const { default: title31 } = await import('../../pages/api/cashier/title31.js');
@@ -386,7 +399,22 @@ describe('a cage write records the selected member by id', () => {
     expect(saved().notes).toBe('Walk Up');
     const replaced = await post({ member_id: ALICE, notes: `Walk Up [MEMBER:${BOB}]` });
     expect(replaced.statusCode).toBe(201);
-    expect(saved().notes).toBe(`Walk Up [MEMBER:${ALICE}]`);
+    expect(saved().notes).toBe(`[MEMBER:${ALICE}] Walk Up`);
+  });
+
+  it('a tag lookup that fails is a 503 and writes nothing, never an untagged row', async () => {
+    const before = state.sb.tables.commander_cash_transactions.length;
+    state.sb.rpc = async () => ({ data: null, error: { message: 'statement timeout' } });
+    const res = await post({ member_id: ALICE, notes: 'Table 4' });
+    expect(res.statusCode).toBe(503);
+    expect(res.body.code).toBe('MEMBER_CHECK_UNAVAILABLE');
+    expect(state.sb.tables.commander_cash_transactions).toHaveLength(before);
+  });
+
+  it('a note that starts with [PROMO PAYOUT] keeps its prefix and the tag goes last', async () => {
+    const res = await post({ member_id: ALICE, notes: '[PROMO PAYOUT] High Hand' });
+    expect(res.statusCode).toBe(201);
+    expect(saved().notes).toBe(`[PROMO PAYOUT] High Hand [MEMBER:${ALICE}]`);
   });
 
   it('a write with no member is stored exactly as before', async () => {

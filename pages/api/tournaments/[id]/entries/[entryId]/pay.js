@@ -82,49 +82,49 @@ import { requireServiceRoleKey } from '../../../../../../src/lib/commander/servi
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../../../src/lib/commander/roleGuard';
 import { readCashierStaffAttribution } from '../../../../../../src/lib/commander/cashierReceiptDetails.server';
 import { resolveApprovingStaff, refuseWithoutDualCustody } from '../../../../../../src/lib/commander/dualCustody';
-import { memberTagFor, normalizeMemberId } from '../../../../cashier/title31';
+import { resolveMemberCashTag, placeMemberTag, stripMemberTags } from '../../../../../../src/lib/commander/cashMemberTag';
 
 let _supabase = null;
 /**
- * The payout row's note. `memberId` is the VERIFIED venue member of the entry
- * (never a request field): it is written as the ledger's own [MEMBER:<id>]
- * tag, the one the cashier POST and the buy-in row write, so the payout is in
- * the member's by-id Title 31 total and history (2026-12-17; it used to carry a
- * name only). The tag leads the note, as on the buy-in row; the one reader of
- * this note (reconciliation.js ENTRY_ID_IN_NOTES) matches "(ID: <entry>)"
- * anywhere. A tag typed into the staff note is removed: the tag is an identity
- * claim and only this function may make it.
+ * The payout row's note. `memberTag` is the tag the database confirmed for
+ * this venue (resolveMemberCashTag in cashMemberTag.js, 2026-12-18), never a
+ * request field: the ledger's own [MEMBER:<id>] tag, the one the cashier POST
+ * and the buy-in row write, so the payout is in the member's by-id Title 31
+ * total and history (2026-12-17; it used to carry a name only). The tag leads
+ * the note, as on the buy-in row; the one reader of this note
+ * (reconciliation.js ENTRY_ID_IN_NOTES) matches "(ID: <entry>)" anywhere. A
+ * tag typed into the staff note is removed: the tag is an identity claim and
+ * only the database's answer may make it.
  */
-export function payoutNotes({ entry, tournament, playerName, place = null, staffNote = '', memberId = null }) {
-  const linkedMemberId = normalizeMemberId(memberId == null ? '' : String(memberId));
-  const typedNote = String(staffNote || '').replace(/\s*\[MEMBER:[^\]]*\]/gi, '').trim();
+export function payoutNotes({ entry, tournament, playerName, place = null, staffNote = '', memberTag = '' }) {
+  const typedNote = stripMemberTags(staffNote);
   const text = [
     `Tournament Payout: ${playerName} (ID: ${entry.id})`,
     place ? `Place ${place}` : null,
     tournament?.name ? `Event: ${tournament.name}` : null,
     typedNote || null
   ].filter(Boolean).join(' | ');
-  return linkedMemberId ? `${memberTagFor(linkedMemberId)} ${text}` : text;
+  return placeMemberTag(text, memberTag);
 }
 
 /**
- * The member this entry was registered to (metadata.member_id, stamped by the
- * register route), re-checked against the tournament's venue before it is
- * written anywhere. An id that is not a member of THIS venue links nothing.
- * A failed read is reported, not guessed: the caller stops before any write.
+ * The tag for the member this entry was registered to (metadata.member_id,
+ * stamped by the register route), else the single member of this venue on
+ * the entry's player account, decided by the database's one rule
+ * (commander_member_cash_tag). An id that is not a member of THIS venue tags
+ * nothing. A failed read is reported, not guessed: the caller stops before
+ * any write.
  */
-async function verifiedEntryMemberId(entry, tournament) {
-  const claimed = normalizeMemberId(String(entry?.metadata?.member_id ?? ''));
-  if (!claimed) return { memberId: null, error: null };
-  const { data, error } = await getSupabase()
-    .from('commander_members')
-    .select('id, venue_id')
-    .eq('id', claimed)
-    .eq('venue_id', tournament.venue_id)
-    .maybeSingle();
-  if (error) return { memberId: null, error };
-  if (!data || String(data.venue_id) !== String(tournament.venue_id)) return { memberId: null, error: null };
-  return { memberId: normalizeMemberId(String(data.id)), error: null };
+async function entryMemberTag(entry, tournament) {
+  try {
+    const memberTag = await resolveMemberCashTag(getSupabase(), tournament.venue_id, {
+      memberId: entry?.metadata?.member_id ?? null,
+      playerId: entry?.player_id ?? null,
+    });
+    return { memberTag, error: null };
+  } catch (error) {
+    return { memberTag: '', error };
+  }
 }
 
 function getSupabase() {
@@ -502,7 +502,7 @@ async function payEntry(req, res, { tournament, entry }, staff) {
 
   // Resolved BEFORE any write (the void of a prior row included), so a failed
   // member read leaves the ledger exactly as it was and the retry is clean.
-  const payoutMember = await verifiedEntryMemberId(entry, tournament);
+  const payoutMember = await entryMemberTag(entry, tournament);
   if (payoutMember.error) {
     console.warn('[tournament pay] member link read failed:', payoutMember.error.message || payoutMember.error);
     return res.status(500).json({
@@ -570,8 +570,8 @@ async function payEntry(req, res, { tournament, entry }, staff) {
   const place = Number(entry.payout_position) || Number(entry.finish_position) || null;
   // The entry id in the notes is what reconciliation.js parses (ENTRY_ID_IN_NOTES)
   // to link a ledger row back to an entry. The format is load-bearing.
-  // The verified member is tied to the row inside payoutNotes.
-  const notes = payoutNotes({ entry, tournament, playerName, place, staffNote, memberId: payoutMember.memberId });
+  // The confirmed member tag is placed on the row inside payoutNotes.
+  const notes = payoutNotes({ entry, tournament, playerName, place, staffNote, memberTag: payoutMember.memberTag });
 
   const { data: inserted, error: insertErr } = await getSupabase()
     .from('commander_cash_transactions')
