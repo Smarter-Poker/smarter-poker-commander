@@ -12,6 +12,7 @@
  *  - Auto-Print enabled by default as the Club Commander receipt standard
  */
 
+import { PRACTICE_PRINT_OFF, practiceOn, practicePrintOff } from './practiceMode';
 import { solidReceiptLogo } from './receiptInk';
 import { capitalizeReceiptLine, capitalizeReceiptText } from './receiptText';
 import { configuredReceiptLogo, DEFAULT_RECEIPT_LOGO_URL } from './receiptBrand';
@@ -385,6 +386,7 @@ function getElectronPreloadLanBridge() {
 }
 
 function getDesktopLanBridge() {
+  if (practiceOn()) return null;
   return getElectronPreloadLanBridge() || _localHttpBridge || null;
 }
 
@@ -395,6 +397,7 @@ function getDesktopLanBridge() {
  * silent OS printing whenever Club Commander Desktop v1.1.5+ is running locally.
  */
 export async function probeLocalPrintBridge(options = {}) {
+  if (practiceOn()) return { available: false, mode: 'none', version: '', capabilities: null };
   const force = Boolean(options?.force);
   if (getElectronPreloadLanBridge()) {
     const pre = getElectronPreloadLanBridge();
@@ -1026,6 +1029,7 @@ function bindOnlineAuditFlush() {
  */
 export async function flushOfflinePrintAuditQueue(fetcher = null) {
   const queue = getOfflinePrintAuditQueue();
+  if (practiceOn()) return { flushed: 0, remaining: queue.length };
   if (queue.length === 0) return { flushed: 0, remaining: 0 };
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return { flushed: 0, remaining: queue.length };
@@ -1061,6 +1065,7 @@ export async function flushOfflinePrintAuditQueue(fetcher = null) {
  * flush on reconnect if the room's ISP is temporarily down while local LAN stays up.
  */
 export async function recordServerPrintAudit(entry = {}, fetcher = null) {
+  if (practiceOn()) return { ok: false, queuedOffline: false, reprintNumber: 0 };
   bindOnlineAuditFlush();
   const payload = {
     action_type: entry.actionType || (entry.isReprint ? 'reprint' : 'print'),
@@ -1369,6 +1374,7 @@ export async function getLanPrinterStatus(hostArg, portArg = 9100) {
  * printer via Club Commander Desktop v1.1.6+ `/kick-drawer` (with raw fallback).
  */
 export async function kickLanCashDrawer(hostArg, portArg = 9100) {
+  if (practicePrintOff()) return { ok: false, kicked: false, error: PRACTICE_PRINT_OFF };
   if (!isDesktopLanPrintingAvailable()) {
     await probeLocalPrintBridge();
   }
@@ -4289,6 +4295,7 @@ export async function disconnectThermalPrinter(options = {}) {
  * @returns {Promise<{ connected: boolean, printer?: object, transport?: string, protocol?: string }>}
  */
 export async function tryReconnectThermalPrinter() {
+  if (practiceOn()) return { connected: false, error: PRACTICE_PRINT_OFF };
   if (isThermalPrinterConnected()) {
     return {
       connected: true,
@@ -4442,6 +4449,7 @@ export async function tryReconnectThermalPrinter() {
  * @returns {Promise<{ connected: boolean, printer?: object, device?: object, port?: object, transport?: string, protocol?: string, baudRate?: number, error?: string }>}
  */
 export async function connectThermalPrinter(options = {}) {
+  if (practicePrintOff()) return { connected: false, error: PRACTICE_PRINT_OFF };
   const transport = options.transport || 'auto';
   if (!isDesktopLanPrintingAvailable() && (transport === 'auto' || transport === 'lan')) {
     await probeLocalPrintBridge({ force: true });
@@ -4994,6 +5002,7 @@ function encodeReceiptForTarget(receipt, info, isReprint, logoRows) {
 }
 
 export async function printEscPosReceipt(receipt, options = {}) {
+  if (practicePrintOff()) return { printed: false, fallback: false, error: PRACTICE_PRINT_OFF };
   const dedupeKey = options?.dedupeKey || (receipt && typeof receipt === 'object' ? receipt.dedupeKey : '');
   const isReprint = Boolean(options?.isReprint || (receipt && typeof receipt === 'object' && receipt.isReprint));
   if (dedupeKey && shouldSuppressDuplicatePrint(dedupeKey, { isReprint })) {
@@ -5098,6 +5107,7 @@ export async function printEscPosReceipt(receipt, options = {}) {
  * @param {object} [options]
  */
 export async function printReceiptsDirect(receipts, options = {}) {
+  if (practicePrintOff()) return { printed: false, fallback: false, error: PRACTICE_PRINT_OFF };
   const list = Array.isArray(receipts) ? receipts.filter(Boolean) : [receipts].filter(Boolean);
   if (list.length === 0) return { printed: false, fallback: true };
 

@@ -20,6 +20,7 @@
  *             | 'browser' (hidden-iframe browser auto-print)
  *   - Zero tiny popups (never calls window.open(..., 'width=420,height=300')).
  */
+import { PRACTICE_PRINT_OFF, practicePrintOff } from './practiceMode';
 import { getMemberCardQrPayload } from './memberCardQr';
 import { qrSymbol, qrImageUrl } from './qrSymbol';
 import { escapeHtml, autoPrintReceipt } from './receiptTemplates';
@@ -466,6 +467,7 @@ export function buildMemberCardThermalPayload(member, options = {}) {
  *    saved format ('80mm' | 'cr80').
  */
 export async function autoPrintMemberCard(member, options = {}) {
+  if (practicePrintOff()) return { printed: false, method: 'none', error: PRACTICE_PRINT_OFF };
   const qrPayload = getMemberCardQrPayload(member);
   if (!qrPayload) {
     return { printed: false, method: 'none', error: 'Member Has No Scannable QR Code Or Member Number.' };

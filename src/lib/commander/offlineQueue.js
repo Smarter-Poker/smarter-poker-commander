@@ -9,6 +9,7 @@
  */
 import { commanderFetch } from './commanderFetch';
 import { offlineWriteContext } from './offlineContext';
+import { practiceOn } from './practiceMode';
 
 export const STORAGE_KEY = 'commander_offline_write_queue';
 export const OFFLINE_QUEUE_EVENT = 'commander-offline-queue-change';
@@ -324,6 +325,8 @@ function normalizeIdbMutation(input = {}) {
  * @returns {Promise<object | null>}
  */
 export async function enqueueIdbMutation(mutation = {}) {
+  // A practice write is never real work to send later.
+  if (practiceOn()) return null;
   const normalized = normalizeIdbMutation(mutation);
   if (!normalized) return null;
 
@@ -658,6 +661,7 @@ export function enqueueOfflineAction({
   headers = {},
   label = 'Queued Action',
 } = {}) {
+  if (practiceOn()) return null;
   if (typeof url !== 'string' || !url.trim()) return null;
 
   const item = {
@@ -719,10 +723,15 @@ function isPermanentClientError(status) {
  * Sequentially replays all pending queued actions using fetchImpl (defaults to commanderFetch).
  * - Removes items that succeed (2xx) or fail with permanent 4xx (except 408 / 429).
  * - Keeps items that fail with 5xx, 408, 429, or network errors for the next retry.
+ * - Does nothing while the practice cashier is open: a real queued sale sent
+ *   into the practice room would be answered "recorded" and dropped. A flush
+ *   already running stops before its next item, and an item the practice wall
+ *   refuses half way stays queued.
  * @param {typeof commanderFetch} [fetchImpl]
  * @returns {Promise<{ flushed: number, failed: number, remaining: number }>}
  */
 export async function flushOfflineQueue(fetchImpl = commanderFetch) {
+  if (practiceOn()) return { flushed: 0, failed: 0, remaining: 0 };
   if (activeFlushPromise) return activeFlushPromise;
 
   const runner = (async () => {
@@ -768,6 +777,7 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
           const { deviceCredentialFetch } = await import('./deviceCredentialClient');
           send = deviceCredentialFetch(item.body.venue_id, item.body.table_number);
         }
+        if (practiceOn()) break;
         const res = await send(resolvedUrl, init);
         const status = Number(res?.status);
         const isSuccess = Boolean(res?.ok) || (status >= 200 && status < 300);
@@ -776,7 +786,7 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
           recordOutcome(item, 'Synced');
           flushed += 1;
           await removeIdbMutation(item.id);
-        } else if (isPermanentClientError(status)) {
+        } else if (isPermanentClientError(status) && !practiceOn()) {
           recordOutcome(item, 'Rejected (' + status + ')');
           failed += 1;
           await removeIdbMutation(item.id);
@@ -794,7 +804,7 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
 
     for (const item of legacySnapshot) {
       if (processedIdbIds.has(item.id)) continue;
-      if (!canReplayHere(item)) {
+      if (!canReplayHere(item) || practiceOn()) {
         keptLegacy.push(item);
         continue;
       }
@@ -822,7 +832,7 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
         if (isSuccess) {
           recordOutcome(item, 'Synced');
           flushed += 1;
-        } else if (isPermanentClientError(status)) {
+        } else if (isPermanentClientError(status) && !practiceOn()) {
           recordOutcome(item, 'Rejected (' + status + ')');
           failed += 1;
         } else {
