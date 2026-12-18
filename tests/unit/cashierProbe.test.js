@@ -1,23 +1,31 @@
 /**
  * The cashier probe core (src/lib/probe/cashierProbe.mjs, 2026-12-18).
  *
- * The database is the in-memory stand-in; the four route invokers are fakes
+ * The database is the in-memory stand-in; the route invokers are fakes
  * that write what the real routes write (an entry, a [MEMBER:] tagged buy-in
  * row keyed tournament_register:<entry>, a void, a cancel). What is under test
  * is the probe's own contract: the order of calls, the sandbox refusal (no
  * write ever reaches a non-sandbox venue), a pass/fail with timing for every
- * step, and that an entry it made is always undone.
+ * step, and that an entry it made is always undone. The cage operations run
+ * against the real handlers and a real PostgreSQL in
+ * tests/postgres/cashierProbe.test.js (scripts/ci/test-cashier-probe.sh).
  */
 import { describe, it, expect, vi } from 'vitest';
 import { createMemoryDb } from './helpers/memoryDb';
-import { runCashierProbe, evaluateCashierSandbox, parseProbeConfig } from '../../src/lib/probe/cashierProbe.mjs';
+import { readFileSync } from 'node:fs';
+import {
+  runCashierProbe, evaluateCashierSandbox, parseProbeConfig, isProbeLedgerRow,
+  LAST_OPERATION_START_MS, PROBE_PLAN_NAME, PROBE_VOID_REASON,
+} from '../../src/lib/probe/cashierProbe.mjs';
 import { memberTagFor } from '../../pages/api/cashier/title31';
+import { classifyCashTxType, summarizeCashierDay } from '../../pages/api/cashier';
 
 const VENUE = 9001;
 const MEMBER = '11111111-1111-4111-8111-111111111111';
 const TOURNEY = '22222222-2222-4222-8222-222222222222';
 const STAFF = '33333333-3333-4333-8333-333333333333';
 const ENTRY = '44444444-4444-4444-8444-444444444444';
+const PLAN = '66666666-6666-4666-8666-666666666666';
 const rawConfig = { venueId: String(VENUE), memberId: MEMBER, tournamentId: TOURNEY, staffId: STAFF };
 
 /** The sandbox audit RPC as the database answers it (migration 20261211203500). */
@@ -34,10 +42,15 @@ function seed(overrides = {}) {
   return installAudit(createMemoryDb({
     poker_venues: [{ id: VENUE, is_sandbox: true, ...overrides.venue }],
     commander_tournaments: [{ id: TOURNEY, venue_id: VENUE, name: 'Probe Event', status: 'registration', buyin_amount: 5, buyin_fee: 1, ...overrides.tournament }],
-    commander_members: [{ id: MEMBER, venue_id: VENUE, user_id: null, first_name: 'Cage', last_name: 'Probe', membership_status: 'active', test_batch: null, ...overrides.member }],
+    commander_members: [{ id: MEMBER, venue_id: VENUE, user_id: null, first_name: 'Cage', last_name: 'Probe', membership_status: 'active', membership_tier: 'standard', membership_expires: null, membership_active: true, time_balance_minutes: 15, comp_balance: 0, test_batch: null, ...overrides.member }],
     commander_staff: [{ id: STAFF, venue_id: VENUE, role: 'cashier', is_active: true, display_name: 'Probe', ...overrides.staff }],
     commander_tournament_entries: overrides.entries || [],
     commander_cash_transactions: overrides.cash || [],
+    commander_venue_settings: overrides.settings || [{ venue_id: VENUE, time_billing_rate: 12 }],
+    commander_membership_plans: overrides.plans || [{ id: PLAN, venue_id: VENUE, name: PROBE_PLAN_NAME, tier: 'weekly', price_weekly: 10, is_active: true }],
+    commander_dealer_rotations: overrides.rotations || [{
+      id: 'r1', venue_id: VENUE, table_number: 1, dealer_id: 'd1', dealer_name: 'Probe Dealer', started_at: '2026-12-18T00:00:00Z', ended_at: '2026-12-18T00:30:00Z',
+    }],
   }));
 }
 
@@ -45,8 +58,44 @@ function seed(overrides = {}) {
 function invokers(db, fail = {}) {
   const calls = [];
   const t = db.tables;
+  const memberRow = () => t.commander_members[0];
+  // One ledger write: a repeated key answers the stored row, as the routes do.
+  const write = (body, extra = {}) => {
+    const key = `cashier:${VENUE}:${body.idempotency_key}`;
+    const stored = t.commander_cash_transactions.find((r) => r.idempotency_key === key);
+    if (stored && !fail.doubleCharge) return { status: 200, body: { success: true, replayed: true, data: { ...stored } } };
+    const row = {
+      id: `tx-${t.commander_cash_transactions.length + 1}`, venue_id: VENUE, type: body.type, amount: body.amount, table_number: body.table_number ?? null,
+      payment_method: body.payment_method || 'chips', processed_by: STAFF, notes: body.member_id ? memberTagFor(body.member_id) : `[${body.type.replace('_', ' ').toUpperCase()}] Table #1`,
+      voided_at: null, idempotency_key: stored ? `${key}:again` : key, before: { ...memberRow() },
+    };
+    t.commander_cash_transactions.push(row);
+    Object.assign(memberRow(), extra);
+    return { status: 201, body: { success: true, data: { ...row } } };
+  };
+  const voidRow = (body) => {
+    const row = t.commander_cash_transactions.find((r) => r.id === body.transaction_id);
+    Object.assign(row, { voided_at: '2026-12-18T00:00:00Z', void_reason: body.void_reason });
+    if (row.before) Object.assign(memberRow(), row.before);
+    return { status: 200, body: { success: true, data: row } };
+  };
+  // fail.at = { name, how }: 'refused' (nothing written), 'lost' (written, then no answer).
+  const cage = (name, fn) => vi.fn(async (_s, body) => {
+    const label = name === 'postCash' ? body.type : name;
+    calls.push(label);
+    const how = fail.at?.name === label ? fail.at.how : null;
+    if (how === 'refused') return { status: 500, body: { success: false, error: 'Internal Server Error' } };
+    const res = fn(body);
+    if (how === 'lost') throw new Error('socket hang up');
+    return res;
+  });
   return {
     calls,
+    postCash: cage('postCash', (body) => write(body)),
+    sellTime: cage('sellTime', (body) => write(body, { time_balance_minutes: memberRow().time_balance_minutes + body.prepaid_card.minutes })),
+    voidTime: cage('voidTime', voidRow),
+    sellMembership: cage('sellMembership', (body) => write(body, { membership_tier: 'weekly', membership_expires: new Date(Date.now() + 7 * 864e5).toISOString() })),
+    voidMembership: cage('voidMembership', voidRow),
     scan: vi.fn(async (_s, body) => {
       calls.push('scan');
       if (fail.scan) return { status: 404, body: { success: false, error: 'Member Not Found' } };
@@ -68,9 +117,10 @@ function invokers(db, fail = {}) {
     voidCash: vi.fn(async (_s, body) => {
       calls.push('void');
       if (fail.void) return { status: 403, body: { success: false, code: 'MANAGER_APPROVAL_REQUIRED', error: 'Manager Approval Required' } };
-      const row = t.commander_cash_transactions.find((r) => r.id === body.transaction_id);
-      row.voided_at = '2026-12-18T00:00:00Z';
-      return { status: 200, body: { success: true, data: row } };
+      if (fail.at?.name === 'void cage' && fail.at.how === 'refused' && !String(body.transaction_id).startsWith('cash-')) {
+        return { status: 500, body: { success: false, error: 'Internal Server Error' } };
+      }
+      return voidRow(body);
     }),
     cancel: vi.fn(async (_s, body) => {
       calls.push('cancel');
@@ -82,7 +132,18 @@ function invokers(db, fail = {}) {
   };
 }
 
-const run = (db, invoke, extra = {}) => runCashierProbe({ db: db.client, rawConfig, invoke, memberTagFor, runId: 'run-1', ...extra });
+const run = (db, invoke, extra = {}) => runCashierProbe({ db: db.client, rawConfig, invoke, memberTagFor, classify: classifyCashTxType, summarize: summarizeCashierDay, runId: 'run-1', ...extra });
+const money = (db) => ({
+  live: db.tables.commander_cash_transactions.filter((r) => !r.voided_at && r.type !== 'void').map((r) => r.id),
+  member: (({ time_balance_minutes, comp_balance, membership_tier, membership_status, membership_expires, membership_active }) => (
+    { time_balance_minutes, comp_balance, membership_tier, membership_status, membership_expires, membership_active }))(db.tables.commander_members[0]),
+});
+const CAGE_CALLS = [
+  'buy_in', 'buy_in', 'void', 'cash_out', 'void', 'chip_fill', 'void', 'table_credit', 'void',
+  'sellTime', 'voidTime', 'sellMembership', 'voidMembership',
+];
+const CAGE_STEPS = ['cash_buy_in', 'cash_out', 'chip_fill', 'table_credit', 'add_time', 'membership']
+  .flatMap((n) => [n, ...(n === 'cash_buy_in' ? [`${n}_retry`] : []), `${n}_confirm`, `${n}_undo`, `${n}_undo_confirm`]);
 
 describe('cashier probe: happy path', () => {
   it('scans, registers, confirms, voids, cancels and proves the undo, with timing per step', async () => {
@@ -90,11 +151,14 @@ describe('cashier probe: happy path', () => {
     const invoke = invokers(db);
     const report = await run(db, invoke);
     expect(report.ok).toBe(true);
-    expect(invoke.calls).toEqual(['scan', 'register', 'void', 'cancel']);
+    expect(invoke.calls).toEqual(['scan', 'register', 'void', 'cancel', ...CAGE_CALLS]);
     expect(report.steps.map((s) => s.name)).toEqual([
-      'sandbox_guard', 'no_leftover_entry', 'scan_member', 'register', 'confirm_entry', 'confirm_buy_in_row',
+      'sandbox_guard', 'no_run_in_progress', 'no_leftover_entry', 'no_leftover_ledger_row', 'read_books', 'scan_member', 'register', 'confirm_entry', 'confirm_buy_in_row',
       'undo_read_cash_row', 'undo_void_cash_row', 'undo_cancel_entry', 'confirm_undo',
+      'books_after_registration', 'read_prerequisites', ...CAGE_STEPS,
     ]);
+    expect(report.skipped).toEqual([]);
+    expect(money(db)).toEqual(money(seed()));
     for (const s of report.steps) expect(typeof s.ms).toBe('number');
     expect(invoke.register.mock.calls[0][1]).toMatchObject({ member_id: MEMBER, payment_method: 'cash', idempotency_key: 'cashier-probe:run-1', player_name: 'Cage Probe' });
     expect(invoke.scan.mock.calls[0][1]).toMatchObject({ qr_code: MEMBER, venue_id: VENUE, record_visit: false });
@@ -105,7 +169,7 @@ describe('cashier probe: happy path', () => {
     const db = seed();
     const invoke = invokers(db);
     await run(db, invoke, { prepareStaff: async (row) => ({ signed: row.id }) });
-    for (const fn of [invoke.scan, invoke.register, invoke.voidCash, invoke.cancel]) expect(fn.mock.calls[0][0]).toEqual({ signed: STAFF });
+    for (const fn of Object.values(invoke).filter((f) => typeof f === 'function')) expect(fn.mock.calls[0][0]).toEqual({ signed: STAFF });
   });
 });
 
@@ -116,6 +180,7 @@ describe('cashier probe: sandbox refusal (never touches a non-sandbox venue)', (
     ['member in another venue', { member: { venue_id: 1 } }, /member belongs to another venue/],
     ['staff in another venue', { staff: { venue_id: 1 } }, /staff row belongs to another venue/],
     ['staff without a cage role', { staff: { role: 'dealer' } }, /cannot take cage money/],
+    ['staff row linked to an account', { staff: { linked_user_id: 'u-1' } }, /staff row is linked to an account/],
     ['member linked to an account', { member: { user_id: 'u-1' } }, /linked to a player account/],
     ['tournament already running', { tournament: { status: 'running' } }, /not open for registration/],
     ['free tournament', { tournament: { buyin_amount: 0, buyin_fee: 0 } }, /no buy-in/],
@@ -188,7 +253,18 @@ describe('cashier probe: each failing step', () => {
     const invoke = invokers(db, { register: true });
     const report = await run(db, invoke);
     expect(report.failures).toEqual([expect.objectContaining({ name: 'register', code: 'ALREADY_REGISTERED' })]);
-    expect(invoke.calls).toEqual(['scan', 'register']);
+    expect(invoke.calls).toEqual(['scan', 'register', ...CAGE_CALLS]);
+  });
+
+  it('a registration that wrote the entry but never answered is undone in the same run', async () => {
+    const db = seed();
+    const invoke = invokers(db);
+    const real = invoke.register;
+    invoke.register = vi.fn(async (...args) => { await real(...args); throw new Error('socket hang up'); });
+    const report = await run(db, invoke);
+    expect(report.failures.map((f) => f.code)).toEqual(['PROBE_EXCEPTION', 'REGISTER_LEFT_ENTRY']);
+    expect(db.tables.commander_tournament_entries[0].status).toBe('cancelled');
+    expect(money(db)).toEqual(money(seed()));
   });
 
   it('missing buy-in row fails the confirm and still cancels the entry', async () => {
@@ -196,7 +272,7 @@ describe('cashier probe: each failing step', () => {
     const invoke = invokers(db, { noCashRow: true });
     const report = await run(db, invoke);
     expect(report.failures.map((f) => f.code)).toEqual(['BUY_IN_ROW_MISSING']);
-    expect(invoke.calls).toEqual(['scan', 'register', 'cancel']);
+    expect(invoke.calls).toEqual(['scan', 'register', 'cancel', ...CAGE_CALLS]);
     expect(db.tables.commander_tournament_entries[0].status).toBe('cancelled');
   });
 
@@ -213,7 +289,8 @@ describe('cashier probe: each failing step', () => {
     const db = seed();
     const invoke = invokers(db, { void: true });
     const report = await run(db, invoke);
-    expect(report.failures.map((f) => f.name)).toEqual(['undo_void_cash_row', 'confirm_undo']);
+    expect(report.failures.map((f) => f.name)).toEqual(['undo_void_cash_row', 'confirm_undo', 'books_after_registration']);
+    expect(report.skipped.map((s) => s.code)).toEqual(Array(6).fill('STOPPED'));
     expect(report.failures[0].code).toBe('MANAGER_APPROVAL_REQUIRED');
     expect(report.failures[1].detail).toMatch(/still live/);
     expect(invoke.calls).toEqual(['scan', 'register', 'void', 'cancel']);
@@ -236,7 +313,7 @@ describe('cashier probe: each failing step', () => {
     const report = await run(db, invoke);
     expect(report.ok).toBe(false);
     expect(report.failures.map((f) => f.code)).toEqual(['LEFTOVER_ENTRY']);
-    expect(invoke.calls).toEqual(['void', 'cancel', 'scan', 'register', 'void', 'cancel']);
+    expect(invoke.calls).toEqual(['void', 'cancel', 'scan', 'register', 'void', 'cancel', ...CAGE_CALLS]);
     expect(db.tables.commander_tournament_entries.find((e) => e.id === leftover).status).toBe('cancelled');
     expect(db.tables.commander_cash_transactions.find((c) => c.id === 'old-cash').voided_at).toBeTruthy();
   });
@@ -247,5 +324,127 @@ describe('cashier probe: each failing step', () => {
     invoke.scan = vi.fn(async () => { throw new Error('boom'); });
     const report = await run(db, invoke);
     expect(report.failures[0]).toMatchObject({ name: 'scan_member', code: 'PROBE_EXCEPTION', detail: 'boom' });
+  });
+});
+
+describe('cashier probe: the cage operations', () => {
+  const clean = money(seed());
+  const failing = async (at, extra) => {
+    const db = seed();
+    const invoke = invokers(db, { at });
+    return { db, invoke, report: await run(db, invoke, extra) };
+  };
+
+  for (const name of ['buy_in', 'cash_out', 'chip_fill', 'table_credit', 'sellTime', 'sellMembership']) {
+    it(`${name}: refused, or written and never answered, the books end as they were and the rest still runs`, async () => {
+      for (const how of ['refused', 'lost']) {
+        const { db, invoke, report } = await failing({ name, how });
+        expect(report.ok).toBe(false);
+        expect(report.failures).toHaveLength(1);
+        expect(money(db)).toEqual(clean);
+        expect(invoke.calls.at(-1)).toBe(name === 'sellMembership' && how === 'refused' ? 'sellMembership' : 'voidMembership');
+      }
+    });
+  }
+
+  it('an undo that does not land stops the run and the next run finishes it', async () => {
+    for (const [at, stopped] of [['voidTime', ['membership']], ['voidMembership', []], ['void cage', ['cash_out', 'chip_fill', 'table_credit', 'add_time', 'membership']]]) {
+      const { db, report } = await failing({ name: at, how: 'refused' });
+      expect(report.failures.map((f) => f.code)).toEqual(['VOID_FAILED', 'UNDO_INCOMPLETE']);
+      expect(report.skipped.map((s) => s.name)).toEqual(stopped);
+      // The fake always makes the same entry id; forget the first run's.
+      db.tables.commander_tournament_entries = [];
+      db.tables.commander_cash_transactions = db.tables.commander_cash_transactions.filter((r) => !r.idempotency_key.startsWith('tournament_register:'));
+      const next = await run(db, invokers(db));
+      expect(next.failures.map((f) => f.code)).toEqual(['LEFTOVER_LEDGER_ROW']);
+      expect(money(db)).toEqual(clean);
+    }
+  });
+
+  it('a leftover that cannot be voided: the registration is still checked, no cage operation starts', async () => {
+    const db = seed({ cash: [{ id: 'old', venue_id: VENUE, type: 'time_purchase', amount: 12, processed_by: STAFF, notes: memberTagFor(MEMBER), idempotency_key: `cashier:${VENUE}:prepaid_${PLAN}`, voided_at: null }] });
+    const invoke = invokers(db, { at: { name: 'voidTime', how: 'refused' } });
+    const report = await run(db, invoke);
+    expect(report.failures.map((f) => f.code)).toEqual(['LEFTOVER_LEDGER_ROW', 'VOID_FAILED', 'LEFTOVER_NOT_CLEANED']);
+    expect(invoke.calls).toEqual(['voidTime', 'scan', 'register', 'void', 'cancel']);
+  });
+
+  it('a retry that charges again is caught, even under another key', async () => {
+    const db = seed();
+    const report = await run(db, invokers(db, { doubleCharge: true }));
+    expect(report.failures.map((f) => `${f.name} ${f.code}`)).toEqual([
+      'cash_buy_in_retry RETRY_REFUSED', 'cash_buy_in_confirm OPERATION_WRONG', 'cash_buy_in_undo_confirm UNDO_INCOMPLETE',
+    ]);
+    expect(report.failures[1].detail).toMatch(/2 new live ledger row\(s\), expected 1; drawer net 20, expected 10/);
+  });
+
+  it('a void that does not give the time back is caught', async () => {
+    const db = seed();
+    const invoke = invokers(db);
+    const real = invoke.voidTime;
+    invoke.voidTime = vi.fn(async (...args) => { const r = await real(...args); db.tables.commander_members[0].time_balance_minutes += 60; return r; });
+    const report = await run(db, invoke);
+    expect(report.failures).toEqual([expect.objectContaining({ name: 'add_time_undo_confirm', code: 'UNDO_INCOMPLETE' })]);
+    expect(report.failures[0].detail).toMatch(/time_balance_minutes is 75, expected 15/);
+  });
+
+  it('an unprovisioned room passes with named skips; once marked extended the same gap fails', async () => {
+    const bare = { settings: [], plans: [], rotations: [] };
+    const report = await run(...((db) => [db, invokers(db)])(seed(bare)));
+    expect(report.ok).toBe(true);
+    expect(report.skipped.map((s) => s.name)).toEqual(['table_credit', 'add_time', 'membership']);
+    const marked = seed({ ...bare, tournament: { settings: { cashier_probe_extended: true } } });
+    const strict = await run(marked, invokers(marked));
+    expect(strict.failures.map((f) => `${f.name} ${f.code}`)).toEqual([
+      'table_credit PREREQUISITE_MISSING', 'add_time PREREQUISITE_MISSING', 'membership PREREQUISITE_MISSING',
+    ]);
+  });
+
+  it('a run too slow to finish starts no further operation and says which it left out', async () => {
+    const db = seed();
+    const invoke = invokers(db);
+    let clock = 0;
+    const real = invoke.postCash;
+    invoke.postCash = vi.fn(async (...args) => { if (args[1].type === 'cash_out') clock = LAST_OPERATION_START_MS + 1; return real(...args); });
+    const report = await run(db, invoke, { now: () => clock });
+    expect(report.failures).toEqual([expect.objectContaining({ code: 'TIME_BUDGET', detail: expect.stringMatching(/chip_fill, table_credit, add_time, membership/) })]);
+    expect(money(db)).toEqual(clean);
+  });
+
+  it('another run in progress: refused, nothing called', async () => {
+    const db = seed({ cash: [{ id: 'x', venue_id: VENUE, type: 'cash_out', amount: 10, processed_by: STAFF, idempotency_key: `cashier:${VENUE}:cashier-probe:a:cash_out`, voided_at: null, created_at: new Date().toISOString() }] });
+    const invoke = invokers(db);
+    const report = await run(db, invoke);
+    expect(report).toMatchObject({ ok: false, refused: true });
+    expect(report.failures[0].code).toBe('RUN_IN_PROGRESS');
+    expect(invoke.calls).toEqual([]);
+  });
+
+  it('owns only rows it can prove: venue, staff row, key shape and member tag together', () => {
+    const cfg = parseProbeConfig(rawConfig).config;
+    const tag = memberTagFor(MEMBER);
+    const row = (o) => ({ venue_id: VENUE, processed_by: STAFF, type: 'buy_in', notes: tag, idempotency_key: `cashier:${VENUE}:cashier-probe:1:buy_in`, ...o });
+    const sale = { type: 'membership', idempotency_key: `cashier:${VENUE}:membership_${PLAN}` };
+    expect([row(), row(sale), row({ tournament_id: TOURNEY, idempotency_key: 'tournament_register:e' })].map((x) => isProbeLedgerRow(x, cfg, tag))).toEqual([true, true, true]);
+    for (const no of [
+      { venue_id: 1 }, { processed_by: MEMBER }, { processed_by: null }, { idempotency_key: null }, { idempotency_key: `cashier:${VENUE}:buyin-1` },
+      { ...sale, notes: '' }, { ...sale, type: 'buy_in' }, { ...sale, idempotency_key: `cashier:${VENUE}:membership_x` },
+      { tournament_id: ENTRY, idempotency_key: 'tournament_register:e' },
+    ]) expect(isProbeLedgerRow(row(no), cfg, tag)).toBe(false);
+  });
+
+  it('every void carries the probe reason', async () => {
+    const db = seed();
+    await run(db, invokers(db));
+    expect(new Set(db.tables.commander_cash_transactions.map((r) => r.void_reason))).toEqual(new Set([PROBE_VOID_REASON]));
+  });
+});
+
+describe('cashier sandbox SQL', () => {
+  it('the extension for the existing room is the same block a new room is provisioned with', () => {
+    const block = (name) => readFileSync(`scripts/sandbox/${name}`, 'utf8').match(/DO \$extend\$[\s\S]*?END \$extend\$;/)?.[0];
+    expect(block('extend-cashier-sandbox.sql')).toBeTruthy();
+    expect(block('provision-cashier-sandbox.sql')).toBe(block('extend-cashier-sandbox.sql'));
+    expect(block('extend-cashier-sandbox.sql')).toContain(PROBE_PLAN_NAME);
   });
 });

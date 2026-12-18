@@ -1,6 +1,6 @@
 /**
  * The cashier probe end to end through the REAL route handlers (2026-12-18):
- * members/scan, tournaments/[id]/register, cashier PATCH and
+ * members/scan, tournaments/[id]/register, cashier POST and PATCH and
  * tournaments/[id]/entries DELETE, each reached by the probe route's own
  * callRoute with the staff session it signs. Only the database (in-memory),
  * the audit writer and side channels are stand-ins. This proves the wiring the
@@ -74,20 +74,28 @@ describe('cashier probe through the real handlers', () => {
     const { runCashierProbe } = await import('../../src/lib/probe/cashierProbe.mjs');
     const route = await import('../../pages/api/internal/cashier-probe.js');
     const { memberTagFor } = await import('../../pages/api/cashier/title31');
+    const { classifyCashTxType, summarizeCashierDay } = await import('../../pages/api/cashier');
     const { signStaffSession } = await import('../../src/lib/commander/auth');
     const report = await runCashierProbe({
       db: state.db.client,
       rawConfig: { venueId: String(VENUE), memberId: MEMBER, tournamentId: TOURNEY, staffId: STAFF },
       memberTagFor,
+      classify: classifyCashTxType,
+      summarize: summarizeCashierDay,
       runId: 'integration-1',
       invoke: withEmbeddedTournament(route.buildInvokers('integration-1')),
       prepareStaff: async (row) => signStaffSession({ id: row.id, role: row.role, venue_id: row.venue_id, user_id: null, venue_name: 'Cage Sandbox' }),
     });
     expect(report.failures).toEqual([]);
     expect(report.ok).toBe(true);
+    // The cage operations this room has the rows for ran through the real
+    // cashier handler too; the settlement functions are proved on PostgreSQL.
+    expect(report.steps.map((s) => s.name)).toEqual(expect.arrayContaining(['cash_buy_in_retry', 'cash_out_undo_confirm', 'chip_fill_undo_confirm']));
+    expect(report.skipped.map((s) => s.name)).toEqual(['table_credit', 'add_time', 'membership']);
+    expect(state.db.tables.commander_cash_transactions.filter((r) => !r.voided_at)).toEqual([]);
     const entry = state.db.tables.commander_tournament_entries[0];
     expect(entry.status).toBe('cancelled');
-    const buyIns = state.db.tables.commander_cash_transactions.filter((r) => r.type === 'buy_in');
+    const buyIns = state.db.tables.commander_cash_transactions.filter((r) => r.type === 'buy_in' && r.tournament_id);
     expect(buyIns).toHaveLength(1);
     expect(buyIns[0]).toMatchObject({ venue_id: VENUE, amount: 6, idempotency_key: `tournament_register:${entry.id}`, void_reason: 'Cashier Probe Undo' });
     expect(buyIns[0].voided_at).toBeTruthy();
