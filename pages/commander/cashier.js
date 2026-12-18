@@ -35,7 +35,7 @@ import CobaltCashierActions, { CashierMoreTools } from '../../src/components/com
 import cashierStyles from '../../src/components/commander/cashier/CobaltCashier.module.css';
 import { resolveCashierVenueMode } from '../../src/lib/commander/cashierVenueMode';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
-import { createPinBurst } from '../../src/lib/commander/pinBurst';
+import { usePinPadKeys } from '../../src/lib/commander/usePinPadKeys';
 import { ATTEMPT_RECORDED_TEXT, ATTEMPT_UNKNOWN_TEXT, createMoneyAttempts } from '../../src/lib/commander/moneyAttempt';
 import { extractErrorMessage as apiMessage, apiData, asArray, asObject, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
 import { IDLE_LOOKUP, canOpenFlow, dismissCashierMessage, expireCashierMessages, flowSurface, nextCashierMessageExpiry, normalizeScanMode, parseCashierDeepLink, pushCashierMessage, settleLookup, startLookup, unpromptedScanFlow, withoutClubOnlyTarget, mergeLedgerPages, realMemberId } from '../../src/lib/commander/cashierFlow';
@@ -1264,42 +1264,13 @@ export default function Cashier() {
     setPinVerifying(false);
   };
 
-  const pinBurstRef = useRef(null);
-  if (!pinBurstRef.current) pinBurstRef.current = createPinBurst();
-  useEffect(() => {
-    if (!pinStep) return undefined;
-    const onPinKeyDown = (e) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (pinVerifying) return;
-      const next = pinBurstRef.current.read(String(e.key || ''), pinDigitsRef.current, isHardwareWedgeBurstActive());
-      if (next !== null) {
-        e.preventDefault();
-        if (next !== pinDigitsRef.current) {
-          pinDigitsRef.current = next;
-          setPinDigits(next);
-          setPinError('');
-        }
-      } else if (/^[0-9]$/.test(e.key)) {
-        e.preventDefault();
-      } else if (e.key === 'Backspace') {
-        e.preventDefault();
-        const next = pinDigitsRef.current.slice(0, -1);
-        pinDigitsRef.current = next;
-        setPinDigits(next);
-        setPinError('');
-      } else if (e.key === 'Delete') {
-        e.preventDefault();
-        pinDigitsRef.current = '';
-        setPinDigits('');
-        setPinError('');
-      } else if (e.key === 'Enter' && pinDigitsRef.current.length === 4) {
-        e.preventDefault();
-        verifyPinAndExecute(pinDigitsRef.current);
-      }
-    };
-    window.addEventListener('keydown', onPinKeyDown);
-    return () => window.removeEventListener('keydown', onPinKeyDown);
-  }, [pinStep, pinVerifying, pinDigits]);
+  usePinPadKeys({
+    active: pinStep,
+    busy: pinVerifying,
+    digits: pinDigits,
+    onDigits: (next) => { pinDigitsRef.current = next; setPinDigits(next); setPinError(''); },
+    onSubmit: verifyPinAndExecute,
+  });
 
   // === Execute Actions ===
   const executeAction = async (action, staff) => {

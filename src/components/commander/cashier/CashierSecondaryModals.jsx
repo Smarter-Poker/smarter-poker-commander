@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS, cashTxPaymentMethodLabel } from '../../../lib/commander/paymentMethods';
 import { resolveTxType, getTxDisplayMeta, displayTxNotes } from './cashierUtils';
+import { PIN_PAD_KEYS } from '../../../lib/commander/usePinPadKeys';
 
 
 /** Shared satin chrome for the cashier dialogs. The scrim keeps the legacy
@@ -475,6 +476,7 @@ export function CashierPinKeypad({ pinDigits, pinError, pinVerifying, onDigit, o
                 {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((d) => (
                   <SatinButton
                     key={d}
+                    {...PIN_PAD_KEYS}
                     variant="secondary"
                     size="lg"
                     disabled={pinVerifying || pinDigits.length >= 4}
@@ -493,6 +495,7 @@ export function CashierPinKeypad({ pinDigits, pinError, pinVerifying, onDigit, o
                   Cancel
                 </SatinButton>
                 <SatinButton
+                  {...PIN_PAD_KEYS}
                   variant="secondary"
                   size="lg"
                   disabled={pinVerifying || pinDigits.length >= 4}
@@ -504,6 +507,7 @@ export function CashierPinKeypad({ pinDigits, pinError, pinVerifying, onDigit, o
                 <SatinButton
                   variant="ghost"
                   size="lg"
+                  {...PIN_PAD_KEYS}
                   aria-label="Delete Digit"
                   onClick={onDelete}
                   className={dlg.pinKey}
