@@ -35,6 +35,7 @@
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { resolveFloorCallOnScreen } from './floorCallScreen';
 import { assertProbeSecrets, HAVE_PROBE_SECRETS, passwordGrant } from './probeSession';
 import {
   assertSandbox, runFloorSandbox, teardownFloorSandbox,
@@ -173,28 +174,9 @@ function screens(page: Page) {
       }
       await shot(page, name);
     },
-    // Claim and resolve on the real Floor Calls screen.
+    // Take and resolve it on the real Floor Calls screen (the same steps run on every pull request).
     async resolveFloorCall({ description }: { description: string }) {
-      await page.goto('/commander/floor-calls', { waitUntil: 'domcontentloaded', timeout: 60_000 });
-      const card = page.locator('div')
-        .filter({ has: page.getByText(description, { exact: true }) })
-        .filter({ has: page.getByRole('button', { name: 'Claim', exact: true }) })
-        .last();
-      await expect(card, 'the new floor call is on the screen').toBeVisible({ timeout: 45_000 });
-      await shot(page, 'floor-call-open');
-      await card.getByRole('button', { name: 'Claim', exact: true }).click();
-      const claimed = page.locator('div')
-        .filter({ has: page.getByText(description, { exact: true }) })
-        .filter({ has: page.getByRole('button', { name: /Resolve/ }) })
-        .last();
-      await expect(claimed.getByText(/Claimed/).first(), 'the call shows as claimed').toBeVisible({ timeout: 30_000 });
-      await claimed.getByRole('button', { name: /Resolve/ }).first().click();
-      await page.getByPlaceholder('How Was It Resolved?').fill('Issue Resolved');
-      await shot(page, 'floor-call-resolve');
-      const modal = page.locator('div').filter({ has: page.getByRole('heading', { name: 'Resolve Call' }) }).last();
-      await modal.getByRole('button', { name: 'Resolve', exact: true }).click();
-      await expect(page.getByText(description, { exact: true }), 'the resolved call leaves the open queue').toHaveCount(0, { timeout: 30_000 });
-      await shot(page, 'floor-call-resolved');
+      await resolveFloorCallOnScreen(page, description, (name) => shot(page, name));
     },
   };
 }
