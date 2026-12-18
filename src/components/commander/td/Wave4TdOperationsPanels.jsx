@@ -907,7 +907,7 @@ export function TdPayoutsWave4Section({
                 disabled={tenders.length <= 1}
                 onClick={() => setTenders((prev) => prev.filter((_, i) => i !== idx))}
                 aria-label="Remove Tender Line"
-                className="col-span-1 py-2 flex items-center justify-center"
+                className="col-span-1 px-0 py-2 flex items-center justify-center"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </SatinButton>
@@ -1708,7 +1708,7 @@ export function TdRegisterWave4Panel({
                   disabled={tenders.length <= 1}
                   onClick={() => setTenders((prev) => prev.filter((_, i) => i !== idx))}
                   aria-label="Remove Buy-In Tender"
-                  className="col-span-1 py-1.5 flex items-center justify-center"
+                  className="col-span-1 px-0 py-1.5 flex items-center justify-center"
                 >
                   <X className="w-3.5 h-3.5" />
                 </SatinButton>

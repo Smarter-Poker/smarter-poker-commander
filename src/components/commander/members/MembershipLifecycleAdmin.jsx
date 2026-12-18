@@ -100,6 +100,7 @@ export default function MembershipLifecycleAdmin({ venueId, plans = [], canManag
             {GRACE_HOUR_CHOICES.map((h) => (
               <SatinChip
                 key={h}
+                className="px-2 text-xs"
                 selected={expiring.grace_hours === h}
                 disabled={!canManage || busy}
                 onClick={() => send('/api/commander/memberships/lifecycle', { action: 'grace_hours', hours: h })}

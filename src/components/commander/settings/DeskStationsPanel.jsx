@@ -403,7 +403,7 @@ export default function DeskStationsPanel({ canManageSettings }) {
                 Reset
               </SatinButton>
             )}
-            <SatinButton
+            <SatinButton className="text-xs"
               type="button"
               variant="secondary"
               size="sm"
@@ -414,7 +414,7 @@ export default function DeskStationsPanel({ canManageSettings }) {
               <Plus className="w-3.5 h-3.5 mr-1 inline" aria-hidden="true" />
               Add Station
             </SatinButton>
-            <SatinButton
+            <SatinButton className="text-xs"
               type="button"
               variant="primary"
               size="sm"

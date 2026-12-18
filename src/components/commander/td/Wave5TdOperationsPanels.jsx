@@ -623,19 +623,19 @@ export function Wave5ClockCommandBar({
 
       {/* Focused Pill Navigation */}
       <div className="flex flex-wrap gap-1.5">
-        <SatinButton size="sm" variant={activeTab === 'dispatch' ? 'primary' : 'secondary'} aria-pressed={activeTab === 'dispatch'} onClick={() => toggleTab('dispatch')}>
+        <SatinButton className="text-xs" size="sm" variant={activeTab === 'dispatch' ? 'primary' : 'secondary'} aria-pressed={activeTab === 'dispatch'} onClick={() => toggleTab('dispatch')}>
           <Bell className="w-3.5 h-3.5" /> Floor Dispatch ({dispatchSummary.open_count})
         </SatinButton>
-        <SatinButton size="sm" variant={activeTab === 'penalties' ? 'primary' : 'secondary'} aria-pressed={activeTab === 'penalties'} onClick={() => toggleTab('penalties')}>
+        <SatinButton className="text-xs" size="sm" variant={activeTab === 'penalties' ? 'primary' : 'secondary'} aria-pressed={activeTab === 'penalties'} onClick={() => toggleTab('penalties')}>
           <ShieldAlert className="w-3.5 h-3.5" /> TDA Penalties ({activePenaltyCount})
         </SatinButton>
-        <SatinButton size="sm" variant={activeTab === 'mixed' ? 'primary' : 'secondary'} aria-pressed={activeTab === 'mixed'} onClick={() => toggleTab('mixed')}>
+        <SatinButton className="text-xs" size="sm" variant={activeTab === 'mixed' ? 'primary' : 'secondary'} aria-pressed={activeTab === 'mixed'} onClick={() => toggleTab('mixed')}>
           <Shuffle className="w-3.5 h-3.5" /> Mixed Rotation
         </SatinButton>
-        <SatinButton size="sm" variant={activeTab === 'voice' ? 'primary' : 'secondary'} aria-pressed={activeTab === 'voice'} onClick={() => toggleTab('voice')}>
+        <SatinButton className="text-xs" size="sm" variant={activeTab === 'voice' ? 'primary' : 'secondary'} aria-pressed={activeTab === 'voice'} onClick={() => toggleTab('voice')}>
           <Volume2 className="w-3.5 h-3.5" /> Voice &amp; Hotkeys
         </SatinButton>
-        <SatinButton size="sm" variant={activeTab === 'offline' ? 'primary' : 'secondary'} aria-pressed={activeTab === 'offline'} onClick={() => toggleTab('offline')}>
+        <SatinButton className="text-xs" size="sm" variant={activeTab === 'offline' ? 'primary' : 'secondary'} aria-pressed={activeTab === 'offline'} onClick={() => toggleTab('offline')}>
           <HardDrive className="w-3.5 h-3.5" /> Offline &amp; Hardware
         </SatinButton>
       </div>
@@ -694,7 +694,7 @@ export function Wave5ClockCommandBar({
             />
           </div>
           <div className="flex justify-end">
-            <SatinButton size="sm" variant="primary" disabled={dispatchSaving} onClick={handleAddDispatchTicket}>
+            <SatinButton className="text-xs" size="sm" variant="primary" disabled={dispatchSaving} onClick={handleAddDispatchTicket}>
               <Plus className="w-3.5 h-3.5" /> {dispatchSaving ? 'Logging...' : 'Log Ticket'}
             </SatinButton>
           </div>
@@ -714,7 +714,7 @@ export function Wave5ClockCommandBar({
                       {t.notes || t.ruling_summary || 'Active Floor Call'} · {t.elapsed_seconds}s Elapsed
                     </p>
                   </div>
-                  <SatinButton size="sm" variant="secondary" onClick={() => handleResolveTicket(t.id)}>
+                  <SatinButton className="text-xs" size="sm" variant="secondary" onClick={() => handleResolveTicket(t.id)}>
                     Resolve
                   </SatinButton>
                 </div>
@@ -755,7 +755,7 @@ export function Wave5ClockCommandBar({
                 <option key={p.id} value={p.id}>{p.label}</option>
               ))}
             </select>
-            <SatinButton size="sm" variant="primary" disabled={penaltySaving} onClick={handleAddPenalty}>
+            <SatinButton className="text-xs" size="sm" variant="primary" disabled={penaltySaving} onClick={handleAddPenalty}>
               {penaltySaving ? 'Saving...' : 'Issue Penalty'}
             </SatinButton>
           </div>
@@ -780,7 +780,7 @@ export function Wave5ClockCommandBar({
                     <p className="text-[11px] text-[#A9BDD1]">{p.state.sitting_out_banner}</p>
                   </div>
                   {p.state.mode === 'hands' && p.state.is_active && (
-                    <SatinButton size="sm" variant="secondary" onClick={() => handleAdvancePenaltyHand(p.id)}>
+                    <SatinButton className="text-xs" size="sm" variant="secondary" onClick={() => handleAdvancePenaltyHand(p.id)}>
                       +1 Hand Dealt
                     </SatinButton>
                   )}
@@ -843,10 +843,10 @@ export function Wave5ClockCommandBar({
               <p className="text-[11px] text-[#A9BDD1]">{mixedState.orbit_label}</p>
             </div>
             <div className="flex items-center gap-1.5">
-              <SatinButton size="sm" variant="secondary" disabled={mixedSaving} onClick={() => handleSyncMixedGame(Math.max(1, currentHandNumber - 1))}>
+              <SatinButton className="text-xs" size="sm" variant="secondary" disabled={mixedSaving} onClick={() => handleSyncMixedGame(Math.max(1, currentHandNumber - 1))}>
                 Prev Hand
               </SatinButton>
-              <SatinButton size="sm" variant="primary" disabled={mixedSaving} onClick={() => handleSyncMixedGame(currentHandNumber + 1)}>
+              <SatinButton className="text-xs" size="sm" variant="primary" disabled={mixedSaving} onClick={() => handleSyncMixedGame(currentHandNumber + 1)}>
                 Next Hand
               </SatinButton>
             </div>
@@ -861,7 +861,7 @@ export function Wave5ClockCommandBar({
             <div className="flex items-center gap-1.5 text-xs font-bold text-[#F2F7FF]">
               <Keyboard className="w-3.5 h-3.5" /> TD Keyboard Hotkeys
             </div>
-            <SatinButton
+            <SatinButton className="text-xs"
               size="sm"
               variant={hotkeysEnabled ? 'primary' : 'secondary'}
               onClick={() => setHotkeysEnabled((v) => !v)}
@@ -886,7 +886,7 @@ export function Wave5ClockCommandBar({
             </div>
             <div className="flex flex-wrap gap-1.5">
               {TD_VOICE_ANNOUNCEMENT_TEMPLATES.map((tpl) => (
-                <SatinButton
+                <SatinButton className="text-xs"
                   key={tpl.id}
                   size="sm"
                   variant={speakingId === tpl.id ? 'primary' : 'secondary'}
@@ -905,7 +905,7 @@ export function Wave5ClockCommandBar({
                 aria-label="Custom Voice Announcement"
                 className="flex-1 px-2.5 py-1.5 rounded-lg bg-[#0A1829] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
               />
-              <SatinButton
+              <SatinButton className="text-xs"
                 size="sm"
                 variant="primary"
                 disabled={!customVoiceText.trim()}
@@ -930,7 +930,7 @@ export function Wave5ClockCommandBar({
                 {offlineReconciled.replay_batch.length} Ready · {offlineReconciled.deduplicated_count} Deduplicated · {offlineReconciled.conflict_count} Conflicts
               </p>
             </div>
-            <SatinButton
+            <SatinButton className="text-xs"
               size="sm"
               variant="primary"
               disabled={replaying || offlineQueue.length === 0}
@@ -1144,7 +1144,7 @@ export function Wave5TablesLogisticsPanel({
             </span>
           )}
         </div>
-        <SatinButton size="sm" variant="secondary" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
+        <SatinButton className="text-xs" size="sm" variant="secondary" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
           {expanded ? <><ChevronUp className="w-3.5 h-3.5" /> Hide Logistics</> : <><ChevronDown className="w-3.5 h-3.5" /> Expand Logistics</>}
         </SatinButton>
       </div>
@@ -1282,10 +1282,10 @@ export function Wave5TablesLogisticsPanel({
                 aria-label="Conflict Player B ID"
                 className="flex-1 min-w-[120px] px-2.5 py-1.5 rounded bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
               />
-              <SatinButton size="sm" variant="primary" disabled={savingLogistics} onClick={handleAddConflictPair}>
+              <SatinButton className="text-xs" size="sm" variant="primary" disabled={savingLogistics} onClick={handleAddConflictPair}>
                 {savingLogistics ? 'Saving...' : 'Add Separation Pair'}
               </SatinButton>
-              <SatinButton size="sm" variant="secondary" disabled={savingLogistics || !tournamentId} onClick={handleSaveZoneSettings}>
+              <SatinButton className="text-xs" size="sm" variant="secondary" disabled={savingLogistics || !tournamentId} onClick={handleSaveZoneSettings}>
                 Save Zone Settings
               </SatinButton>
             </div>
@@ -1501,10 +1501,10 @@ export function Wave5DealNegotiationPanel({
           </span>
         </div>
         <div className="flex items-center gap-2">
-          <SatinButton size="sm" variant="secondary" disabled={activePlayers.length < 2} onClick={handleCopyDealSummary}>
+          <SatinButton className="text-xs" size="sm" variant="secondary" disabled={activePlayers.length < 2} onClick={handleCopyDealSummary}>
             <Copy className="w-3.5 h-3.5" /> Copy Deal Sheet
           </SatinButton>
-          <SatinButton size="sm" variant="secondary" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
+          <SatinButton className="text-xs" size="sm" variant="secondary" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
             {expanded ? <><ChevronUp className="w-3.5 h-3.5" /> Collapse</> : <><ChevronDown className="w-3.5 h-3.5" /> Open Negotiation Suite</>}
           </SatinButton>
         </div>
@@ -1555,7 +1555,7 @@ export function Wave5DealNegotiationPanel({
           ) : (
             <>
               <div className="flex justify-end">
-                <SatinButton size="sm" variant="primary" disabled={!tournamentId || verifyingDeal} onClick={handleVerifyDealOnServer}>
+                <SatinButton className="text-xs" size="sm" variant="primary" disabled={!tournamentId || verifyingDeal} onClick={handleVerifyDealOnServer}>
                   <Scale className="w-3.5 h-3.5" /> {verifyingDeal ? 'Verifying...' : 'Verify Deal On Server'}
                 </SatinButton>
               </div>
@@ -1634,7 +1634,7 @@ export function Wave5DealNegotiationPanel({
                 aria-label="Action Swap Share Percentage"
                 className="px-2.5 py-1.5 rounded bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
               />
-              <SatinButton size="sm" variant="primary" disabled={savingSwap} onClick={handleAddSwap}>
+              <SatinButton className="text-xs" size="sm" variant="primary" disabled={savingSwap} onClick={handleAddSwap}>
                 <Plus className="w-3.5 h-3.5" /> {savingSwap ? 'Saving...' : 'Add Form 5754 Share'}
               </SatinButton>
             </div>
@@ -1829,7 +1829,7 @@ export function Wave5ReportsOwnerPnlPanel({
             Grade {ownerPnl.grade} · {formatMoney(ownerPnl.net_per_table_hour)}/Tbl-Hr
           </span>
         </div>
-        <SatinButton size="sm" variant="secondary" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
+        <SatinButton className="text-xs" size="sm" variant="secondary" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
           {expanded ? <><ChevronUp className="w-3.5 h-3.5" /> Hide Scorecards</> : <><ChevronDown className="w-3.5 h-3.5" /> Open Scorecards</>}
         </SatinButton>
       </div>
@@ -1920,7 +1920,7 @@ export function Wave5ReportsOwnerPnlPanel({
             </p>
           </div>
           <div className="md:col-span-2 flex justify-end">
-            <SatinButton size="sm" variant="primary" disabled={!tournamentId || savingReport} onClick={handleSaveShiftHandoffAndPnl}>
+            <SatinButton className="text-xs" size="sm" variant="primary" disabled={!tournamentId || savingReport} onClick={handleSaveShiftHandoffAndPnl}>
               {savingReport ? 'Saving...' : 'Save Shift Handoff & P&L'}
             </SatinButton>
           </div>
@@ -2006,13 +2006,13 @@ export function Wave5ResultsMediaExportPanel({
           </span>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
-          <SatinButton size="sm" variant="primary" onClick={handleDownloadHendonCsv}>
+          <SatinButton className="text-xs" size="sm" variant="primary" onClick={handleDownloadHendonCsv}>
             <FileSpreadsheet className="w-3.5 h-3.5" /> Hendon Mob CSV
           </SatinButton>
-          <SatinButton size="sm" variant="secondary" onClick={handleDownloadGpiJson}>
+          <SatinButton className="text-xs" size="sm" variant="secondary" onClick={handleDownloadGpiJson}>
             <Download className="w-3.5 h-3.5" /> GPI JSON
           </SatinButton>
-          <SatinButton size="sm" variant="secondary" onClick={handleDownloadMediaPack}>
+          <SatinButton className="text-xs" size="sm" variant="secondary" onClick={handleDownloadMediaPack}>
             <Share2 className="w-3.5 h-3.5" /> Media Pack JSON
           </SatinButton>
         </div>
@@ -2022,10 +2022,10 @@ export function Wave5ResultsMediaExportPanel({
         <p className="text-xs font-bold text-[#F2F7FF]">{mediaPack.headline}</p>
         <p className="text-xs text-[#A9BDD1]">{mediaPack.press_release_text}</p>
         <div className="flex items-center gap-2 flex-wrap pt-1">
-          <SatinButton size="sm" variant="secondary" onClick={() => copyText(mediaPack.press_release_text, 'Press Release', onToast)}>
+          <SatinButton className="text-xs" size="sm" variant="secondary" onClick={() => copyText(mediaPack.press_release_text, 'Press Release', onToast)}>
             <FileText className="w-3.5 h-3.5" /> Copy Press Release
           </SatinButton>
-          <SatinButton size="sm" variant="secondary" onClick={() => copyText(mediaPack.social_caption, 'Social Caption', onToast)}>
+          <SatinButton className="text-xs" size="sm" variant="secondary" onClick={() => copyText(mediaPack.social_caption, 'Social Caption', onToast)}>
             <Copy className="w-3.5 h-3.5" /> Copy Social Caption
           </SatinButton>
         </div>

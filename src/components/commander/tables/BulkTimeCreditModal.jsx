@@ -380,7 +380,7 @@ export default function BulkTimeCreditModal({
                       setMinutesInput(String(preset.minutes));
                       setErrorMsg('');
                     }}
-                    className="py-2 justify-center text-xs font-bold"
+                    className="px-1.5 py-2 justify-center text-xs font-bold"
                   >
                     {preset.label}
                   </SatinChip>

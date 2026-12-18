@@ -1659,7 +1659,7 @@ export default function TournamentSettingsPage() {
                                         <SatinButton variant={shotClockSeconds === s ? 'danger' : 'secondary'}
                                             key={s}
                                             onClick={() => setShotClockSeconds(s)}
-                                            className={`py-2.5 rounded-lg text-sm font-semibold transition-colors ${shotClockSeconds === s
+                                            className={`px-1.5 py-2.5 rounded-lg text-sm font-semibold transition-colors ${shotClockSeconds === s
                                                 ? 'text-white'
                                                 : 'text-[#A9BDD1] hover:bg-[#132240]'
                                                 }`}

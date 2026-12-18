@@ -1241,7 +1241,7 @@ export default function TablesDisplay() {
             </div>
             <SatinButton variant="danger"
               onClick={() => { setShowPinModal(true); setPinValue(''); setPinError(''); }}
-              style={{ width: 40, height: 40, borderRadius: 10, border: '1px solid rgba(239,68,68,0.35)', color: '#EF4444', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+              style={{ width: 40, height: 40, padding: 0, borderRadius: 10, border: '1px solid rgba(239,68,68,0.35)', color: '#EF4444', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
               aria-label="Unlock Display"
             >
               <Unlock size={18} aria-hidden="true" />

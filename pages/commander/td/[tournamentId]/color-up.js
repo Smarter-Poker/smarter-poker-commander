@@ -1172,7 +1172,7 @@ ${raceOrder.map(r => `<tr>
                     key={d}
                     type="button"
                     onClick={() => handleSelectRemoveDenom(d)}
-                    className={`min-h-[44px] rounded-lg text-xs font-bold border transition-colors ${calcRemoveDenom === d
+                    className={`px-1.5 min-h-[44px] rounded-lg text-xs font-bold border transition-colors ${calcRemoveDenom === d
                       ? 'border-[#1054AE] text-white'
                       : 'border-[#445E77] text-[#A9BDD1] active:bg-[#1E3A5F]'}`}
                   >
@@ -1193,7 +1193,7 @@ ${raceOrder.map(r => `<tr>
                       type="button"
                       disabled={invalid}
                       onClick={() => setCalcReplaceDenom(d)}
-                      className={`min-h-[44px] rounded-lg text-xs font-bold border transition-colors disabled:opacity-30 ${calcReplaceDenom === d
+                      className={`px-1.5 min-h-[44px] rounded-lg text-xs font-bold border transition-colors disabled:opacity-30 ${calcReplaceDenom === d
                         ? 'border-[#1054AE] text-[#040D18]'
                         : 'border-[#445E77] text-[#A9BDD1] active:bg-[#1E3A5F]'}`}
                     >
