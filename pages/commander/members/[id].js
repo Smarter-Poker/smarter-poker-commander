@@ -1818,7 +1818,9 @@ function MemberProfileView({ id, staffSession }) {
   const hasWaiverImage = Boolean(m?.waiver_signature_storage_path || m?.has_waiver_signature);
   const hasIdCardImages = Boolean(hasFrontIdImage || hasBackIdImage || m?.id_images_captured_at);
   const hasAnyIdImages = Boolean(hasIdCardImages || hasWaiverImage);
-  const isMemberIdExpired = Boolean(m?.id_expiry && isIsoDateInPast(String(m.id_expiry).slice(0, 10)));
+  // The server decides expiry by the venue's calendar day (id_expired,
+  // src/lib/commander/memberIdExpiry.js); the device date is not the room's.
+  const isMemberIdExpired = m?.id_expired === true;
   const isPassportMember = String(m?.id_type || '').toLowerCase() === 'passport';
   const isMissingRequiredIdImages = Boolean(
     m

@@ -11,6 +11,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { memberRowFor } from '../../../src/lib/commander/memberPrivacy';
+import { withIdExpired, venueTodayKey } from '../../../src/lib/commander/memberIdExpiry';
 import {
   parseScanPayload,
   lookupVenueMemberByScan,
@@ -281,9 +282,11 @@ export default async function handler(req, res) {
       }
     } catch { /* non-fatal */ }
 
-    const scannedPayload = memberRowFor(_authResult, record_visit !== false
+    // id_expired by the venue's calendar day (memberIdExpiry.js) so the cage
+    // and the door can warn before taking money from an expired ID.
+    const scannedPayload = withIdExpired(memberRowFor(_authResult, record_visit !== false
       ? { ...visitedMember, comp_balance: latestCompBalance }
-      : member);
+      : member), await venueTodayKey(getSupabase(), effectiveVenueId));
     if (scannedPayload) {
       if (!scannedPayload.effective_photo_url) {
         scannedPayload.effective_photo_url = member.photo_url || member.avatar_url || null;
