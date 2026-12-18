@@ -36,6 +36,7 @@
  */
 
 import { LIVE_IDENTITY_STATUSES } from './liveEntryIdentity';
+import { memberTagFor } from './cashMemberTag';
 
 export const MEMBER_REFERENCE_INVENTORY = Object.freeze([
   // Comps, rewards and loyalty
@@ -136,7 +137,8 @@ export const LIVE_TOURNAMENT_ENTRY_STATUSES = LIVE_IDENTITY_STATUSES;
 export function referenceValue(entry, memberId) {
   const id = String(memberId);
   if (entry.kind === 'player_key') return `m:${id}`;
-  if (entry.kind === 'note_tag') return `[MEMBER:${id}]`;
+  // The read-side builder: a search for the tag, never a note (cashMemberTag law).
+  if (entry.kind === 'note_tag') return memberTagFor(id);
   return id;
 }
 
