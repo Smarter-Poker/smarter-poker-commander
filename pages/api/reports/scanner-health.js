@@ -12,6 +12,8 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { CASHIER_FAILURE_EVENT, summarizeCashierFailures } from '../../../src/lib/commander/cashierFailureLog';
+import { SCAN_TELEMETRY_EVENT_TYPES } from '../../../src/lib/commander/scanFeedback';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -25,6 +27,17 @@ function getSupabase() {
 }
 
 const SLOW_HID_KEY_MS_THRESHOLD = 55;
+/**
+ * The activity log also holds dealer pushes, floor calls, transfers and more.
+ * Until 2026-12-18 every row counted as a "scan" at the Front Desk, so a desk
+ * whose scanner had been dead all day still showed Healthy with hundreds of
+ * scans. Only rows a scan wrote are scans.
+ */
+const SCAN_EVENTS = new Set(SCAN_TELEMETRY_EVENT_TYPES);
+export function isScanEvent(eventType) {
+  return SCAN_EVENTS.has(String(eventType || ''));
+}
+const CASHIER_FAILURE_LIMIT = 1000;
 const STALE_STATION_MS = 4 * 60 * 60 * 1000;
 
 export default async function handler(req, res) {
@@ -52,11 +65,12 @@ export default async function handler(req, res) {
     const sinceIso = new Date(nowMs - hours * 60 * 60 * 1000).toISOString();
     const sb = getSupabase();
 
-    const [activityRes, displaysRes] = await Promise.all([
+    const [activityRes, displaysRes, cashierRes] = await Promise.all([
       sb
         .from('commander_activity_log')
         .select('id, event_type, table_number, metadata, created_at')
         .eq('venue_id', venueId)
+        .neq('event_type', CASHIER_FAILURE_EVENT)
         .gte('created_at', sinceIso)
         .order('created_at', { ascending: false })
         .limit(1000),
@@ -65,13 +79,27 @@ export default async function handler(req, res) {
         .select('id, device_name, device_type, display_mode, is_online, last_heartbeat, table_id')
         .eq('venue_id', venueId)
         .limit(100),
+      sb
+        .from('commander_activity_log')
+        .select('event_type, message, detail, metadata, created_at')
+        .eq('venue_id', venueId)
+        .eq('event_type', CASHIER_FAILURE_EVENT)
+        .gte('created_at', sinceIso)
+        .order('created_at', { ascending: false })
+        .limit(CASHIER_FAILURE_LIMIT),
     ]);
 
     if (activityRes.error) throw activityRes.error;
     if (displaysRes.error) {
       console.warn('[reports/scanner-health] display query warning:', displaysRes.error.message || displaysRes.error);
     }
-    const rows = Array.isArray(activityRes.data) ? activityRes.data : [];
+    const rows = (Array.isArray(activityRes.data) ? activityRes.data : []).filter((r) => isScanEvent(r?.event_type));
+    if (cashierRes.error) console.warn('[reports/scanner-health] cashier failures unavailable:', cashierRes.error.message || cashierRes.error);
+    // Unreadable is null and says so on the panel; it is never shown as zero failures.
+    const cashier = cashierRes.error ? null : {
+      ...summarizeCashierFailures(cashierRes.data),
+      truncated: (cashierRes.data || []).length >= CASHIER_FAILURE_LIMIT,
+    };
     const displays = Array.isArray(displaysRes.data) ? displaysRes.data : [];
 
     const stationMap = new Map();
@@ -159,6 +187,7 @@ export default async function handler(req, res) {
         },
         stations,
         displays,
+        cashier,
       },
     });
   } catch (err) {

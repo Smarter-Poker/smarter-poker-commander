@@ -561,3 +561,45 @@ mutation of the real source (13 mutations, all caught, all reverted).
   tests/unit/cashRowsCarryMember.law.test.js and two real-PostgreSQL proofs.
 - Marker credit limits stored under a typed name can only lower a cap (#745).
 
+
+## Follow-up, 2026-12-18 (second pass)
+
+**38. Cancelling a registration could refund a different player.**
+- Saw: nothing yet; no staff screen called the route.
+- How: the refund voided the newest live buy-in under the player's name.
+- Why: C1, a display name used as an identity. The first sweep read the Cashier
+  and the register route, not the unregister route.
+- Fix: refunds follow the entry id. A buy-in that names no entry is reported.
+- Guard: `cancelRegistrationMoney` (same-name players; rows never picked by name).
+
+**39. A failed refund was reported as success, and a retry refunded nothing.**
+- How: the entry was cancelled first, then the money voided, and a void error
+  was only logged. The retry found a cancelled entry and stopped.
+- Why: the step that cannot be repeated ran before the step that can fail.
+- Fix: judge, void the money, cancel the entry last; every step is repeatable.
+- Guard: `cancelRegistrationMoney` (half-finished cancel; order law).
+
+**40. A second unregister had no role check and no refund.**
+- How: `register.js` DELETE kept its own copy of the rule.
+- Why: two copies of one rule. Same class as defect 11.
+- Fix: it hands over to the one `unregisterPlayer`.
+- Guard: `cancelRegistrationMoney` (one unregister).
+
+**41. Cage refusals were invisible to the venue.**
+- How: a refused cage request left a server log line and nothing else. The
+  health panel also counted dealer pushes and floor calls as scans.
+- Why: the panel read every event type instead of naming the ones it means.
+- Fix: refusals are counted by code; the panel names its event types.
+- Guard: `cashierFailureLog`.
+
+**42. Cashier buttons had no padding.**
+- How: the base reset beats the primitive's zero-specificity padding.
+- Why: a shared default that never applied, and no test read a computed style.
+- Fix: the cashier's buttons state their padding.
+- Guard: `cashierButtonPadding.law`, and computed padding in `cobalt-cashier`.
+
+**Still open.** Seeding a player who already has a live entry, and seating league
+finalists in one transaction, are built and proven on a local PostgreSQL (PR
+#757) but not installed. The cashier probe and nightly drawer check (hub PR
+#4313) have no sandbox room yet. Until then nothing exercises the live cage
+between real customers.

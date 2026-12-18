@@ -244,7 +244,7 @@ export function CashierTransactionLogPanel({
             disabled={loadingMore}
             onClick={onLoadMore}
             data-testid="cashier-log-load-more"
-            className="inline-flex items-center gap-1.5 text-xs"
+            className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5"
           >
             {loadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
             {loadingMore ? 'Loading...' : 'Load More'}

@@ -9,6 +9,7 @@
  *
  * Auth: STAFF (`guardStaff` + venue scoping + supervisor/floor report access)
  */
+import { CASHIER_FAILURE_EVENT } from '../../../src/lib/commander/cashierFailureLog';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
@@ -364,6 +365,7 @@ export default async function handler(req, res) {
       .from('commander_activity_log')
       .select('id, venue_id, event_type, message, detail, actor_id, actor_name, table_number, metadata, created_at')
       .eq('venue_id', venueId)
+      .neq('event_type', CASHIER_FAILURE_EVENT)
       .gte('created_at', sinceIso)
       .order('created_at', { ascending: false })
       .limit(MAX_FLOOR_AUDIT_LIMIT);

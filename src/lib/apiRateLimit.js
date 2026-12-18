@@ -16,6 +16,7 @@
 import crypto from 'crypto';
 import { signStaffSession } from './commander/auth';
 import { attachVenuePush } from './commander/venuePush';
+import { attachCashierFailureLog } from './commander/cashierFailureLog';
 
 const MAX_STORE_ENTRIES = 10_000;
 const store = new Map();
@@ -75,6 +76,17 @@ function staffSessionIsAuthentic(parsed) {
     return a.length === b.length && crypto.timingSafeEqual(a, b);
   } catch {
     return false;
+  }
+}
+
+/** The venue of this request's signed staff session, or null when there is none we signed. */
+function signedSessionVenueId(req) {
+  try {
+    const parsed = JSON.parse(req.headers?.['x-staff-session'] || 'null');
+    const venueId = Number(parsed?.venue_id);
+    return Number.isInteger(venueId) && venueId > 0 && staffSessionIsAuthentic(parsed) ? venueId : null;
+  } catch {
+    return null;
   }
 }
 
@@ -193,6 +205,8 @@ export function applyRateLimit(req, res, opts = {}) {
   // Every mutating route passes through here, which makes it the one place to
   // arrange the venue's live-update push (see commander/venuePush.js).
   try { attachVenuePush(req, res); } catch { /* a push must never block a request */ }
+  // And the one place to count cage requests the server turns away.
+  try { attachCashierFailureLog(req, res, { verifiedVenueId: signedSessionVenueId }); } catch { /* a metric must never block a request */ }
   return true;
 }
 
