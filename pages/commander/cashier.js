@@ -41,10 +41,9 @@ import { useCashierMoneyAttempts } from '../../src/components/commander/cashier/
 import { useMembershipQuote } from '../../src/components/commander/cashier/useMembershipQuote';
 import { openDrawerNoSale, recordBuyIn, recordCageOperation } from '../../src/components/commander/cashier/cashierChipActions';
 import { sellTime, sellMembership } from '../../src/components/commander/cashier/cashierMemberSales';
-import { reverseTransaction } from '../../src/components/commander/cashier/cashierVoidAction';
-import CashierVoidReasonDialog from '../../src/components/commander/cashier/CashierVoidReasonDialog';
 import CashierMessages from '../../src/components/commander/cashier/CashierMessages';
 import CashierCameraView from '../../src/components/commander/cashier/CashierCameraView';
+import { useThermalPrinterLink } from '../../src/components/commander/cashier/useThermalPrinterLink';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { usePinPadKeys } from '../../src/lib/commander/usePinPadKeys';
 import { apiData, asArray, asObject, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
@@ -52,6 +51,7 @@ import { IDLE_LOOKUP, canOpenFlow, dismissCashierMessage, expireCashierMessages,
 
 import { expectedDrawerCashFromSummary } from '../../src/lib/commander/expectedDrawerCash';
 import { isMemberIdExpired } from '../../src/lib/commander/memberIdExpired';
+const loadVoidAction = () => import('../../src/components/commander/cashier/cashierVoidAction');
 const loadCashierDeviceActions = () => import('../../src/components/commander/cashier/cashierDeviceActions');
 const playCommanderSuccess = () => {
   import('../../src/lib/commander/soundEngine')
@@ -99,6 +99,10 @@ const CashierPlayerEntries = dynamic(
 const CashierUnconfirmed = dynamic(
   () => import('../../src/components/commander/cashier/CashierUnconfirmed'),
   { ssr: false, loading: () => null }
+);
+const CashierVoidReasonDialog = dynamic(
+  () => import('../../src/components/commander/cashier/CashierVoidReasonDialog'),
+  { ssr: false }
 );
 const CashierCancelRegistrationModal = dynamic(
   () => import('../../src/components/commander/cashier/CashierCancelRegistrationModal'),
@@ -227,27 +231,9 @@ export default function Cashier() {
   const [showVaultMarkersDrawer, setShowVaultMarkersDrawer] = useState(false);
   const [showLeagueEscrowPanel, setShowLeagueEscrowPanel] = useState(false);
   const [nfcListening, setNfcListening] = useState(false);
-  const [thermalConnected, setThermalConnected] = useState(false);
   const stopNfcRef = useRef(null);
 
-  useEffect(() => {
-    let active = true;
-    let unsub = null;
-    import('../../src/lib/commander/escposPrinter').then((mod) => {
-      if (!active) return;
-      if (mod.isThermalPrinterConnected()) setThermalConnected(true);
-      unsub = mod.subscribeThermalPrinter((info) => {
-        if (active) setThermalConnected(Boolean(info?.connected));
-      });
-      mod.tryReconnectThermalPrinter().then((res) => {
-        if (active && res?.connected) setThermalConnected(true);
-      }).catch(() => {});
-    }).catch(() => {});
-    return () => {
-      active = false;
-      if (unsub) unsub();
-    };
-  }, []);
+  const { thermalConnected, setThermalConnected } = useThermalPrinterLink();
   const [title31AlertCount, setTitle31AlertCount] = useState(0);
   const [dualCustodyRequired, setDualCustodyRequired] = useState(false);
   const [printCardInitialPlayer, setPrintCardInitialPlayer] = useState(null);
@@ -1025,6 +1011,7 @@ export default function Cashier() {
 
   // Void or Refund a transaction
   const voidTransaction = (txId, type, details) => {
+    loadVoidAction().catch(() => {}); // in hand before the reason is typed
     setVoidDraft({ txId, type, details });
     setVoidReason('');
   };
@@ -1056,10 +1043,20 @@ export default function Cashier() {
     await executeVoid(txId, type, details, actionLabel, verifiedStaff, reason);
   };
 
-  const executeVoid = (txId, type, details, actionLabel, staff, reason) => reverseTransaction(txId, type, details, actionLabel, staff, reason, {
-    club, requestConfirm, venueId, venueName, receiptOptions, setMessage, actionLoading, setActionLoading,
-    selectedPlayer, setSelectedPlayer, emitCustomerDisplay, fetchData, playSuccessSound, showSuccessPopup,
-  });
+  const executeVoid = async (txId, type, details, actionLabel, staff, reason) => {
+    let reverseTransaction;
+    try {
+      ({ reverseTransaction } = await loadVoidAction());
+    } catch {
+      // Nothing was sent: the code for it never arrived.
+      setMessage({ type: 'error', text: 'Transaction Failed, Please Try Again' });
+      return;
+    }
+    await reverseTransaction(txId, type, details, actionLabel, staff, reason, {
+      club, requestConfirm, venueId, venueName, receiptOptions, setMessage, actionLoading, setActionLoading,
+      selectedPlayer, setSelectedPlayer, emitCustomerDisplay, fetchData, playSuccessSound, showSuccessPopup,
+    });
+  };
 
   // Cash register sound via shared leak-free soundEngine
   const playSuccessSound = () => {

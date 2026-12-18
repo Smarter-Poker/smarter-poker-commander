@@ -17,7 +17,7 @@ export const CASHIER_WINDOWS = {
   page: ['pages/commander/cashier.js', ...own(
     'cashierPageBasics.js', 'cashierChipActions.js', 'cashierMemberSales.js', 'cashierVoidAction.js',
     'useCashierPricing.js', 'usePlayerHistory.js', 'useCustomerDisplayMirror.js', 'useCashierShortcuts.js',
-    'useCashierMoneyAttempts.js', 'useMembershipQuote.js',
+    'useCashierMoneyAttempts.js', 'useMembershipQuote.js', 'useThermalPrinterLink.js',
     'CashierMessages.jsx', 'CashierCameraView.jsx', 'CashierVoidReasonDialog.jsx',
   )],
   registration: own(
