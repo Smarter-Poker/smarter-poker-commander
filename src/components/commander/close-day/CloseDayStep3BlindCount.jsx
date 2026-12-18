@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
 import { formatDateKey } from '../../../lib/commander/businessDate';
+import { PIN_PAD_KEYS } from '../../../lib/commander/usePinPadKeys';
 import { formatClientDate } from '../../../hooks/useClientNow';
 import {
   BILL_DENOMINATIONS,
@@ -448,7 +449,7 @@ export default function CloseDayStep3BlindCount({ ctx }) {
           ))}
         </div>
 
-        <div className="grid grid-cols-3 gap-3 max-w-xs mx-auto">
+        <div className="grid grid-cols-3 gap-3 max-w-xs mx-auto" {...PIN_PAD_KEYS}>
           {[1, 2, 3, 4, 5, 6, 7, 8, 9, null, 0, 'del'].map((key, i) => {
             if (key === null) return <div key={i} />;
             return (

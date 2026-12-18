@@ -41,13 +41,14 @@ import { SatinButton, SatinChip } from '../../src/components/commander/shared/Sa
 import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../src/lib/commander/apiShape';
 import { browserTimeZone, businessDateKey, zonedParts } from '../../src/lib/commander/businessDate';
 import useClientNow from '../../src/hooks/useClientNow';
+import useEscapeToClose from '../../src/hooks/useEscapeToClose';
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 import {
   HARDWARE_SCAN_EVENT,
-  isHardwareWedgeBurstActive,
   isMemberCardScan,
   isStaffBadgeScan,
 } from '../../src/lib/commander/hardwareWedge';
+import { PIN_PAD_KEYS, usePinPadKeys } from '../../src/lib/commander/usePinPadKeys';
 import { playScanTone, recordScanTelemetry } from '../../src/lib/commander/scanFeedback';
 
 const TokePoolModal = dynamic(
@@ -443,27 +444,19 @@ export default function TimeClock() {
     });
   }, []);
 
-  // Keyboard support for PIN keypad when PIN tab is active and no input/modal is open
-  // Guarded by isHardwareWedgeBurstActive() so STAFF-<venueId>-... QR bursts never auto-submit digits as a PIN!
-  useEffect(() => {
-    if (punchMode !== 'pin' || editingEntry || showTokePoolModal) return undefined;
-    const onKeyDown = (e) => {
-      if (isHardwareWedgeBurstActive()) return;
-      const tag = (e.target?.tagName || '').toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
-      if (/^[0-9]$/.test(e.key)) {
-        e.preventDefault();
-        appendPinDigit(e.key);
-      } else if (e.key === 'Backspace') {
-        e.preventDefault();
-        setPinDigits((prev) => prev.slice(0, -1));
-      } else if (e.key === 'Escape') {
-        setPinDigits('');
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [punchMode, editingEntry, showTokePoolModal, appendPinDigit]);
+  // Keyboard support for the PIN keypad when the PIN tab is active and no modal is open.
+  // A badge or card scan never leaves digits here and never punches the clock (usePinPadKeys).
+  const pinPadActive = punchMode === 'pin' && !editingEntry && !showTokePoolModal;
+  usePinPadKeys({
+    active: pinPadActive,
+    busy: submitting,
+    digits: pinDigits,
+    onDigits: (next) => { setError(''); setPinDigits(next); },
+    onSubmit: (pin) => handlePunchRef.current({ pin_code: pin }),
+    autoSubmit: true,
+    restart: Boolean(error),
+  });
+  useEscapeToClose([[pinPadActive && pinDigits.length > 0, () => setPinDigits('')]]);
 
   const handleManualSubmit = (e) => {
     e.preventDefault();
@@ -821,7 +814,7 @@ export default function TimeClock() {
                 </div>
 
                 {/* Tablet 3x4 Touch Keypad */}
-                <div className="grid grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-3 gap-2.5" {...PIN_PAD_KEYS}>
                   {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
                     <SatinButton
                       key={digit}

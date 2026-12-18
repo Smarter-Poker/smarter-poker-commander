@@ -212,6 +212,7 @@ export function SatinDialog({
   onDismiss,
   disableEscape = false,
   pauseFocusTrap = false,
+  focusSheet = false,
   labelledBy,
   label,
   tone = 'info',
@@ -221,7 +222,7 @@ export function SatinDialog({
   scrimRef,
   children,
 }) {
-  const sheetRef = useDialogFocus({ open, onDismiss, disableEscape, pauseFocusTrap });
+  const sheetRef = useDialogFocus({ open, onDismiss, disableEscape, pauseFocusTrap, focusSheet });
 
   if (!open) return null;
   // The sheet, not the scrim, is the dialog: assistive technology reads the
