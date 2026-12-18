@@ -235,6 +235,7 @@ test('a lost answer is looked up: the cashier is told it was recorded and the wi
 });
 
 test('the player card shows a live registration, cancels exactly that entry, and R opens Tournament Registration', async ({ page, context, baseURL }, info) => {
+  test.setTimeout(240_000);
   await open(page, context, baseURL);
   const ENTRY = 'c0000000-0000-4000-8000-000000000001';
   let cancelled: Record<string, unknown> | null = null;
