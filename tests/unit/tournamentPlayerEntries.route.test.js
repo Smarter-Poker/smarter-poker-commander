@@ -59,6 +59,17 @@ describe('tournaments/player-entries', () => {
     expect(post.statusCode).toBe(405);
   });
 
+  it('open=1 reads the open events of the room itself and names them (2026-12-18)', async () => {
+    seed([entry('mine', T1, { metadata: { member_id: M1 } }), entry('done', T2, { metadata: { member_id: M1 } })]);
+    const rows = harness.db.tables.commander_tournaments;
+    Object.assign(rows.find((r) => r.id === T1), { name: 'Friday Open', status: 'registration' });
+    Object.assign(rows.find((r) => r.id === T2), { name: 'Yesterday', status: 'completed' });
+    Object.assign(rows.find((r) => r.id === T_OTHER), { name: 'Other Room', status: 'registration' });
+    const res = await get({ venue_id: 12, member_id: M1, open: '1' });
+    expect(res.body.data.tournaments).toEqual({ [T1]: { name: 'Friday Open', status: 'registration' } });
+    expect(Object.keys(res.body.data.entries)).toEqual([T1]);
+  });
+
   it('validates its parameters', async () => {
     expect((await get({ venue_id: 12, tournament_ids: T1 })).statusCode).toBe(400);
     expect((await get({ venue_id: 12, member_id: M1 })).statusCode).toBe(400);

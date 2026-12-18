@@ -142,6 +142,9 @@ test('money actions send the right operation once, even when the answer is lost,
   const recorded = new Map<string, Record<string, unknown>>();
   let lose = true;
   await context.route((url) => /\/api\/(commander\/)?cashier$/.test(url.pathname), async (route) => {
+    const asked = new URL(route.request().url()).searchParams.get('attempt_key');
+    // Not yet: the first request may still be running, so the cashier may press again.
+    if (asked) return route.fulfill({ json: { success: true, data: { recorded: false } } });
     if (route.request().method() !== 'POST') return route.fallback();
     const body = route.request().postDataJSON();
     const key = route.request().headers()['x-idempotency-key'];
@@ -197,4 +200,146 @@ test('money actions send the right operation once, even when the answer is lost,
   await dialogs.first().getByRole('button', { name: /Cash-Out/ }).last().click();
   await pin();
   await expect.poll(() => recorded.size).toBe(5);
+});
+
+const typePin = async (page: Page) => {
+  const pad = page.getByRole('dialog', { name: 'Enter Employee PIN' });
+  if (!(await pad.waitFor({ timeout: 2_000 }).then(() => true, () => false))) return;
+  for (const digit of '1234') { await page.keyboard.press(digit); await page.waitForTimeout(90); }
+  await page.keyboard.press('Enter');
+  await expect(pad).toHaveCount(0);
+};
+
+test('a lost answer is looked up: the cashier is told it was recorded and the window closes', async ({ page, context, baseURL }) => {
+  await open(page, context, baseURL);
+  let posts = 0;
+  await context.route((url) => /\/api\/(commander\/)?cashier$/.test(url.pathname), async (route) => {
+    if (new URL(route.request().url()).searchParams.get('attempt_key')) return route.fulfill({ json: { success: true, data: { recorded: true } } });
+    if (route.request().method() !== 'POST') return route.fallback();
+    posts += 1;
+    return route.abort('connectionreset');
+  });
+  await page.locator('body').click({ position: { x: 5, y: 400 } });
+  await page.keyboard.press('o');
+  const dialog = page.getByRole('dialog', { name: 'Cash-Out Chips' });
+  await dialog.getByLabel('Custom Amount').fill('300');
+  await dialog.getByRole('button', { name: /Record Cash-Out/ }).click();
+  await typePin(page);
+  await expect(page.getByTestId('cashier-unconfirmed')).toContainText('Cash-Out $300, Alex Rivera');
+  await expect(page.getByText('Cash-Out $300, Alex Rivera Is Recorded')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('[role="dialog"]:visible')).toHaveCount(0);
+  await expect(page.getByTestId('cashier-unconfirmed')).toHaveCount(0);
+  expect(posts).toBe(1);
+});
+
+test('the player card shows a live registration, cancels exactly that entry, and R opens Tournament Registration', async ({ page, context, baseURL }, info) => {
+  await open(page, context, baseURL);
+  const ENTRY = 'c0000000-0000-4000-8000-000000000001';
+  let cancelled: Record<string, unknown> | null = null;
+  await context.route('**/api/commander/tournaments/player-entries**', (route) => route.fulfill({ json: { success: true, data: cancelled
+    ? { entries: {}, tournaments: {} }
+    : { entries: { [TOURNAMENT_ID]: { entry_id: ENTRY, status: 'registered' } }, tournaments: { [TOURNAMENT_ID]: { name: 'Friday Open', status: 'registration' } } } } }));
+  await context.route(`**/api/commander/tournaments/${TOURNAMENT_ID}/entries**`, (route) => {
+    if (route.request().method() === 'DELETE') {
+      cancelled = route.request().postDataJSON();
+      return route.fulfill({ json: { success: true, data: { refund: { voided_count: 1, refunded_amount: 100 } } } });
+    }
+    return route.fulfill({ json: { success: true, data: { entries: cancelled ? [] : [
+      { id: 'c0000000-0000-4000-8000-000000000002', player_name: 'Alex Rivera', status: 'registered', metadata: {} },
+      { id: ENTRY, player_name: 'Alex Rivera', status: 'registered', metadata: { member_id: MEMBER_ID } },
+    ] } } });
+  });
+  for (const width of [390, 1280]) {
+    cancelled = null;
+    await page.setViewportSize({ width, height: 900 });
+    await load(page);
+    const card = page.getByRole('region', { name: 'Selected Player Status' });
+    await expect(card.getByText('Friday Open')).toBeVisible();
+    await card.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath(`cashier-player-card-${width}.png`) });
+    await card.getByRole('button', { name: 'Cancel Registration For Friday Open' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Cancel A Registration' });
+    await dialog.getByRole('button', { name: 'Wrong Event' }).click();
+    await dialog.getByRole('button', { name: 'Cancel Registration', exact: true }).click();
+    await expect(page.getByText('Alex Rivera Cancelled. Return $100 To The Player').first()).toBeVisible();
+    expect(cancelled).toMatchObject({ entry_id: ENTRY, reason: 'Wrong Event' });
+    await page.keyboard.press('Escape');
+    await expect(card.getByText('Friday Open')).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+  }
+  for (const group of ['Chips', 'Players And Tournaments', 'Cage And Compliance', 'Cards And Printing']) await expect(page.getByRole('region', { name: group, exact: true })).toBeVisible();
+  await page.getByRole('region', { name: 'Additional Cashier Tools' }).screenshot({ path: info.outputPath('cashier-tools.png') });
+  await page.locator('body').click({ position: { x: 5, y: 400 } });
+  await page.keyboard.press('r');
+  await expect(page.getByRole('dialog', { name: 'Tournament Registration' })).toBeVisible();
+});
+
+test('Add Time, Membership and a tournament payout are submitted once with the right player, price and receipt', async ({ page, context, baseURL }) => {
+  test.setTimeout(300_000);
+  await open(page, context, baseURL);
+  const PLAN = 'a0000000-0000-4000-8000-0000000000aa';
+  const ENTRY = 'c0000000-0000-4000-8000-000000000001';
+  type Sent = { key: string; body: Record<string, any> };
+  const time: Sent[] = []; const plans: Sent[] = []; const paid: Array<Record<string, any>> = [];
+  const read = (route: any): Sent => ({ key: route.request().headers()['x-idempotency-key'], body: route.request().postDataJSON() });
+  const lostOnce = (list: Sent[], ok: (sent: Sent) => unknown) => async (route: any) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    list.push(read(route));
+    return list.length === 1 ? route.fulfill({ status: 502, body: 'Bad Gateway' }) : route.fulfill({ json: ok(list[list.length - 1]) });
+  };
+  await context.route('**/api/commander/cashier/prepaid', lostOnce(time, ({ body }) => ({
+    success: true, prepaid_settled: true, prepaid_balance: 180, data: { id: 'e1', type: 'time_purchase', amount: body.amount, player_name: body.player_name },
+  })));
+  await context.route('**/api/commander/cashier/membership', lostOnce(plans, ({ body }) => ({
+    success: true, membership_settled: true, membership_plan_name: 'Gold', membership_expires_at: '2027-01-18T00:00:00Z', membership: { membership_tier: 'gold', membership_status: 'active' },
+    data: { id: 'e2', type: 'membership', amount: body.amount, player_name: body.player_name },
+  })));
+  await context.route('**/api/commander/membership-plans**', (route) => route.fulfill({ json: { success: true, data: { plans: [{ id: PLAN, name: 'Gold', tier: 'gold', price: 25, is_active: true, duration_days: 30 }] } } }));
+  await context.route('**/api/commander/memberships/lifecycle**', (route) => route.fulfill({ json: { success: true, data: { quote: { plan_id: PLAN, list_price: 25, final_price: 20, kind: 'renewal', expires_at: '2027-01-18T00:00:00Z' } } } }));
+  const winner = () => ({ id: ENTRY, member_id: MEMBER_ID, player_name: 'Alex Rivera', status: 'eliminated', payout_amount: 400, finish_position: 1, ...(paid.length ? { payout_status: 'paid', paid_at: new Date().toISOString(), payout_paid_at: new Date().toISOString() } : {}) });
+  await context.route(`**/api/commander/tournaments/${TOURNAMENT_ID}`, (route) => route.fulfill({ json: { success: true, data: { tournament: { ...tournament, status: 'completed' } } } }));
+  await context.route(`**/api/commander/tournaments/${TOURNAMENT_ID}/entries?**`, (route) => route.fulfill({ json: { success: true, data: { entries: [winner()] } } }));
+  await context.route(`**/api/commander/tournaments/${TOURNAMENT_ID}/entries/${ENTRY}/pay`, (route) => { paid.push(route.request().postDataJSON()); return route.fulfill({ json: { success: true, data: { message: 'Alex Rivera Paid' } } }); });
+  await load(page);
+
+  await test.step('Add Time', async () => {
+    await page.getByRole('button', { name: 'Add Time', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Add Time' });
+    await dialog.getByRole('button', { name: /^1 Hour/ }).click();
+    const submit = dialog.getByRole('button', { name: /Collect \$12/ });
+    await submit.click(); await typePin(page);
+    await expect.poll(() => time.length).toBe(1);
+    await expect(submit).toBeEnabled();
+    await submit.click(); await typePin(page);
+    await expect(dialog).toHaveCount(0);
+    expect(time).toHaveLength(2);
+    expect(time[1].key).toBe(time[0].key);
+    expect(time[0].body).toMatchObject({ venue_id: VENUE_ID, type: 'time_purchase', amount: 12, payment_method: 'cash', prepaid_card: { member_id: MEMBER_ID, minutes: 60 } });
+    await expect(page.getByRole('region', { name: 'Selected Player Status' })).toContainText('3h 0m');
+  });
+  await test.step('Membership', async () => {
+    await page.getByRole('button', { name: 'Update Membership', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Update Membership' });
+    await dialog.getByRole('button', { name: /Gold/ }).first().click();
+    const submit = dialog.getByRole('button', { name: /\$20/ }).last();
+    await submit.click(); await typePin(page);
+    await expect.poll(() => plans.length).toBe(1);
+    await expect(submit).toBeEnabled();
+    await submit.click(); await typePin(page);
+    await expect(dialog).toHaveCount(0);
+    expect(plans).toHaveLength(2);
+    expect(plans[1].key).toBe(plans[0].key);
+    expect(plans[0].body).toMatchObject({ venue_id: VENUE_ID, member_id: MEMBER_ID, plan_id: PLAN, amount: 20, payment_method: 'cash' });
+  });
+  await test.step('Tournament payout', async () => {
+    await page.getByRole('button', { name: 'Tournament Cash Out', exact: true }).click();
+    const sheet = page.locator('[data-satin-dialog="cashier-tournament-cash-out"]');
+    await sheet.getByRole('combobox', { name: 'Tournament', exact: true }).selectOption(TOURNAMENT_ID);
+    await sheet.getByRole('button', { name: 'Pay', exact: true }).click();
+    await page.getByRole('button', { name: /Confirm Pay \$400/ }).click();
+    await expect.poll(() => paid.length).toBe(1);
+    expect(Number(paid[0].amount)).toBe(400);
+    await expect(sheet.getByRole('button', { name: 'Pay', exact: true })).toHaveCount(0);
+  });
+  expect(new URL(page.url()).pathname).toBe('/commander/cashier');
 });

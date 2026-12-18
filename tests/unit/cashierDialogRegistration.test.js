@@ -564,7 +564,8 @@ describe('Unprompted scan with no open tournament', () => {
     expect(page).toContain('useEffect(() => { if (!seatOrTournMode) setScanOpenedDialog(false); }, [seatOrTournMode]);');
     expect(page).toContain("openedByUnpromptedScan={scanOpenedDialog && seatOrTournMode === 'register_tournament'}");
     expect(page).toContain("setMessage({ type: 'success', text: 'No Open Tournaments - Player Pulled Up' });");
-    expect(page).toContain('<option value="register_tournament">Tournament Registration</option>');
-    expect(page).toContain('data-testid="cashier-station-scan-mode"');
+    const tools = readFileSync(resolve(__dirname, '../../src/components/commander/cashier/CashierToolsPanel.jsx'), 'utf8');
+    expect(tools).toContain('<option value="register_tournament">Tournament Registration</option>');
+    expect(tools).toContain('data-testid="cashier-station-scan-mode"');
   });
 });

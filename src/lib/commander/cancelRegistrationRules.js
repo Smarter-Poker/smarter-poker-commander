@@ -32,6 +32,18 @@ export function cancellableEntries(entries, { selectedPlayer = null, filter = ''
       || String(b.registered_at || b.created_at || '').localeCompare(String(a.registered_at || a.created_at || '')));
 }
 
+/** The player card's lines: live entries only, from the /player-entries?open=1 answer. */
+export function playerEntryLines(entries, tournaments) {
+  return Object.entries(entries || {})
+    .filter(([id, e]) => e?.entry_id && CANCELLABLE.has(e.status) && tournaments?.[id])
+    .map(([id, e]) => ({
+      tournamentId: id,
+      entryId: e.entry_id,
+      tournament: tournaments[id].name,
+      detail: [STATUS_LABEL[e.status], e.table_number && e.seat_number ? `Table ${e.table_number} Seat ${e.seat_number}` : ''].filter(Boolean).join(' · '),
+    }));
+}
+
 const money = (n) => `$${Number(n).toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(Number(n)) ? 0 : 2, maximumFractionDigits: 2 })}`;
 
 /** What the cashier is told once the server has answered. It never implies money moved when it did not. */

@@ -417,6 +417,21 @@ describe('pages/api/cashier.js: venue scoping, chip fill/credit, and atomic doub
     expect(resMissingTable.statusCode).toBe(400);
   });
 
+  it('answers whether one press was recorded, by its own key and venue only (2026-12-18)', async () => {
+    const { default: handler } = await import('../../pages/api/cashier.js');
+    mockSingleTxRow = { id: 'tx-9', type: 'cash_out', amount: 300 };
+    const yes = makeRes();
+    await handler({ method: 'GET', headers: {}, query: { venue_id: '101', attempt_key: 'cashier_attempt-0001' } }, yes);
+    expect(yes.body).toMatchObject({ success: true, data: { recorded: true, transaction: { id: 'tx-9' } } });
+    mockSingleTxRow = null;
+    const no = makeRes();
+    await handler({ method: 'GET', headers: {}, query: { venue_id: '101', attempt_key: 'cashier_attempt-0002' } }, no);
+    expect(no.body.data).toEqual({ recorded: false, transaction: null });
+    const bad = makeRes();
+    await handler({ method: 'GET', headers: {}, query: { venue_id: '101', attempt_key: 'x y' } }, bad);
+    expect(bad.statusCode).toBe(400);
+  });
+
   it('prevents double-voids (both already-voided and concurrent race condition)', async () => {
     const { default: handler } = await import('../../pages/api/cashier.js');
 

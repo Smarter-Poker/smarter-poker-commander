@@ -31,7 +31,7 @@ function eventLabel(event) {
   return [event.name || 'Tournament', when].filter(Boolean).join(' · ');
 }
 
-export default function CashierCancelRegistrationModal({ venueId, selectedPlayer, onClose, onNotify, onCancelled }) {
+export default function CashierCancelRegistrationModal({ venueId, selectedPlayer, initial = null, onClose, onNotify, onCancelled }) {
   const [events, setEvents] = useState([]);
   const [eventsState, setEventsState] = useState('loading');
   const [eventId, setEventId] = useState('');
@@ -46,6 +46,8 @@ export default function CashierCancelRegistrationModal({ venueId, selectedPlayer
   const [askManager, setAskManager] = useState(false);
   const entriesRequest = useRef(0);
   const busyRef = useRef(false);
+  // Opened from the player card: that entry, once. After it, the dialog is the ordinary one.
+  const initialRef = useRef(initial);
 
   const loadEvents = useCallback(async (signal) => {
     setEventsState('loading');
@@ -58,7 +60,9 @@ export default function CashierCancelRegistrationModal({ venueId, selectedPlayer
       if (apiFailed(res, json) || !Array.isArray(rows)) throw new Error(extractErrorMessage(json, 'Could Not Load Tournaments'));
       setEvents(rows);
       setEventsState('ready');
-      if (rows.length === 1) setEventId(String(rows[0].id));
+      const wanted = rows.find((row) => String(row.id) === String(initialRef.current?.tournamentId));
+      if (wanted) setEventId(String(wanted.id));
+      else if (rows.length === 1) setEventId(String(rows[0].id));
     } catch (err) {
       if (signal?.aborted) return;
       setLoadError(err?.message || 'Could Not Load Tournaments');
@@ -85,6 +89,10 @@ export default function CashierCancelRegistrationModal({ venueId, selectedPlayer
       if (apiFailed(res, json) || !Array.isArray(rows)) throw new Error(extractErrorMessage(json, 'Could Not Load Registrations'));
       setEntries(rows);
       setEntriesState('ready');
+      const wanted = initialRef.current?.tournamentId === eventId
+        && cancellableEntries(rows, {}).find((row) => String(row.id) === String(initialRef.current.entryId));
+      initialRef.current = null;
+      if (wanted) setEntry(wanted);
     } catch (err) {
       if (request !== entriesRequest.current) return;
       setEntries([]);

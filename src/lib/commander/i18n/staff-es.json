@@ -18090,5 +18090,17 @@
   "Buy-In Was Already Recorded Once, {{1}}, {{2}}": "La Entrada Ya Estaba Registrada Una Vez, {{1}}, {{2}}",
   "Was Already Recorded Once": "Ya Estaba Registrado Una Vez",
   "No Answer From The Server. Confirm The Same Entry Again To Finish It. It Will Not Be Recorded Twice": "El Servidor No Respondió. Confirma La Misma Operación De Nuevo Para Terminarla. No Se Registrará Dos Veces",
-  "The Transaction Is Recorded. Check The Transaction Log And Print Station Before Reprinting": "La Transacción Está Registrada. Revisa El Registro De Transacciones Y La Estación De Impresión Antes De Reimprimir"
+  "The Transaction Is Recorded. Check The Transaction Log And Print Station Before Reprinting": "La Transacción Está Registrada. Revisa El Registro De Transacciones Y La Estación De Impresión Antes De Reimprimir",
+  "{{1}} Is Recorded": "{{1}} Está Registrada",
+  "Cage Operation": "Operación De Caja",
+  "Checking Whether It Was Recorded...": "Comprobando Si Se Registró...",
+  "Not Recorded. Enter It Again To Record It": "No Se Registró. Ingrésala De Nuevo Para Registrarla",
+  "No Connection To The Server Yet. Check The Transaction Log Before You Enter It Again": "Aún No Hay Conexión Con El Servidor. Revisa El Registro De Transacciones Antes De Ingresarla De Nuevo",
+  "Open Transaction Log": "Abrir Registro De Transacciones",
+  "Could Not Check Tournament Registrations": "No Se Pudieron Comprobar Los Registros De Torneo",
+  "Tournament Registrations": "Registros De Torneo",
+  "Cancel Registration For {{1}}": "Cancelar Registro Para {{1}}",
+  "Players And Tournaments": "Jugadores Y Torneos",
+  "Cage And Compliance": "Caja Y Cumplimiento",
+  "Cards And Printing": "Tarjetas E Impresión"
 }
