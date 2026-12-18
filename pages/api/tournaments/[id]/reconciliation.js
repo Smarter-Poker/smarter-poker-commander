@@ -34,6 +34,7 @@
  *
  * Auth: STAFF, venue-scoped.
  */
+import { noteBody } from '../../../../src/lib/commander/cashMemberTag';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
@@ -997,8 +998,8 @@ async function loadTransactions(tournament, tournamentId, entryById) {
     const idMatch = notes.match(ENTRY_ID_IN_NOTES);
     const entryId = idMatch ? idMatch[1] : null;
     let kind = row.type;
-    if (/^Tournament Rebuy/i.test(notes)) kind = 'rebuy';
-    else if (/^Tournament Add-?on/i.test(notes)) kind = 'addon';
+    if (/^Tournament Rebuy/i.test(noteBody(notes))) kind = 'rebuy';
+    else if (/^Tournament Add-?on/i.test(noteBody(notes))) kind = 'addon';
     else if (row.type === 'buy_in') kind = 'buyin';
     else if (row.type === 'add_on') kind = 'addon';
     else if (row.type === 'cash_out') kind = 'payout';

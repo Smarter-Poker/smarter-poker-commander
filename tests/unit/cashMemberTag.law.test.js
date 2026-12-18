@@ -311,4 +311,36 @@ describe('3. nobody else builds a member tag', () => {
       .filter((file) => /notes\s*[:=][^;\n]*memberTagFor\(/.test(stripComments(read(file))));
     expect(offenders).toEqual([]);
   });
+
+  it('a reader that tests how a note BEGINS removes the member tag first (2026-12-18)', () => {
+    // A regex anchored at ^ on a word (not a classifying "[...]" prefix, which
+    // the writers keep first) tested against a note must be given noteBody(...).
+    // "/^Tournament Rebuy:/".test(notes) missed every tagged rebuy and the
+    // charge replay check answered "Maximum Rebuys Reached" for a paid retry.
+    const ANCHORED_ON_NOTES = /\/\^[A-Za-z][^/\n]*\/[a-z]*\.test\(\s*(?!noteBody\()[^)]*notes/;
+    const offenders = SOURCES
+      .filter((file) => !file.startsWith('tests/'))
+      .flatMap((file) => stripComments(read(file)).split('\n')
+        .map((line, i) => ({ file, line: i + 1, text: line.trim() }))
+        .filter(({ text }) => ANCHORED_ON_NOTES.test(text)))
+      .map(({ file, line }) => `${file}:${line}`);
+    expect(offenders).toEqual([]);
+    expect(ANCHORED_ON_NOTES.test("if (/^Tournament Rebuy/i.test(notes)) kind = 'rebuy';")).toBe(true);
+    expect(ANCHORED_ON_NOTES.test("/^Time Purchase:/i.test(existing.notes || '')")).toBe(true);
+    expect(ANCHORED_ON_NOTES.test('/^Time Purchase:/i.test(noteBody(existing.notes))')).toBe(false);
+  });
+
+  it('noteBody lets the kind readers see a tagged note', async () => {
+    const { noteBody } = await import('../../src/lib/commander/cashMemberTag');
+    const { isReplayedTournamentCharge } = await import('../../src/lib/commander/tournamentChargeReplay');
+    const id = 'aaaaaaaa-0000-4000-8000-000000000001';
+    const entry = 'bbbbbbbb-0000-4000-8000-000000000002';
+    const tagged = `[MEMBER:${id}] Tournament Rebuy: Ann (ID: ${entry})`;
+    expect(noteBody(tagged)).toBe(`Tournament Rebuy: Ann (ID: ${entry})`);
+    const row = { id: 'tx', amount: 50, notes: tagged, voided_at: null };
+    const q = { select: () => q, eq: () => q, limit: () => q, maybeSingle: async () => ({ data: row, error: null }) };
+    const sb = { from: () => q };
+    await expect(isReplayedTournamentCharge(sb, { tournamentId: 't', entryId: entry, kind: 'rebuy', idempotencyKey: 'k' })).resolves.toBe(true);
+    await expect(isReplayedTournamentCharge(sb, { tournamentId: 't', entryId: entry, kind: 'addon', idempotencyKey: 'k' })).resolves.toBe(false);
+  });
 });

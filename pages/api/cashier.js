@@ -19,7 +19,7 @@ import {
   readCashierStaffAttribution, readCashierTenderDetails, readCashierVoidReference, readPreviousCreditDealer,
 } from '../../src/lib/commander/cashierReceiptDetails.server';
 import { PROMO_PAYOUT_PREFIX } from '../../src/lib/commander/cageTags';
-import { resolveMemberCashTag, placeMemberTag, stripMemberTags, noteRoomBesideTag } from '../../src/lib/commander/cashMemberTag';
+import { resolveMemberCashTag, placeMemberTag, stripMemberTags, noteRoomBesideTag, noteBody } from '../../src/lib/commander/cashMemberTag';
 import { refuseIfDayClosed, transactionDayIsClosed, CLOSED_DAY_VOID_MESSAGE } from '../../src/lib/commander/closedDayGuard';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { normalizePromoCode } from '../../src/lib/commander/membershipLifecycle';
@@ -1071,7 +1071,7 @@ export async function handlePatch(req, res, staff, operation) {
     }
 
     const cardSale = existing.type === 'time_purchase' && !existing.session_id &&
-      (existing.prepaid_receipt_id || /^Time Purchase:/i.test(existing.notes || ''));
+      (existing.prepaid_receipt_id || /^Time Purchase:/i.test(noteBody(existing.notes)));
     if (req.body.prepaid_void === true && !cardSale) {
       return res.status(409).json({ success:false,error:'This Transaction Is Not A Prepaid Card Purchase' });
     }

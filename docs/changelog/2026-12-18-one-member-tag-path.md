@@ -76,3 +76,26 @@ use). A Bad Beat Jackpot payout has several winners and passes no id.
 `placeMemberTag`; its untagged-writer list is empty and its ceiling is 0. The
 in-memory test database (`tests/unit/helpers/memoryDb.js`) emulates
 `commander_member_cash_tag` as the migration defines it.
+
+## Readers that look at how a note begins (found in review, same change)
+
+Tagged notes start with the member tag, so three readers that tested the raw
+note against a pattern anchored at its start stopped recognising tagged rows:
+
+- `src/lib/commander/tournamentChargeReplay.js` (`/^Tournament Rebuy:/`,
+  `/^Tournament Add-?on:/`): since 20261218024235 put the tag first on rebuy
+  and add-on rows, a retried paid rebuy or add-on for a member was no longer
+  recognised as already charged, so the route answered "Maximum Rebuys
+  Reached" / "Already Taken Their Add-On" instead of replaying it. The
+  database still never charged twice, but the cashier was told the charge
+  failed.
+- `pages/api/tournaments/[id]/reconciliation.js`: tagged rebuys and add-ons
+  were classed by row type instead of kind.
+- `pages/api/cashier.js` and `pages/commander/cashier.js` (`/^Time Purchase:/`):
+  a tagged prepaid card sale was not recognised as one when voided.
+
+Root cause: the tag's position was a writer's choice that readers depended on
+without saying so. Fix: `noteBody(notes)` (the note without its tag) is what
+every start-anchored reader tests. Guard: `cashMemberTag.law.test.js` fails on
+any `/^Word.../.test(...notes...)` in pages/ or src/ that is not given
+`noteBody(...)`, and a behaviour test replays a tagged rebuy.

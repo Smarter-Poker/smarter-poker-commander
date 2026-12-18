@@ -82,6 +82,16 @@ export function stripMemberTags(notes) {
   return String(notes || '').replace(ANY_MEMBER_TAG_RE, '').trim();
 }
 
+/**
+ * The note as written, with any member tag removed: the text a reader that
+ * looks at how a note BEGINS must test (2026-12-18). Writers put the tag first
+ * on most notes, so "/^Tournament Rebuy:/" tested on the raw note misses every
+ * tagged row. tests/unit/cashMemberTag.law.test.js requires it.
+ */
+export function noteBody(notes) {
+  return stripMemberTags(notes);
+}
+
 /** True when the note must keep its first characters (a classifying prefix). */
 export function tagGoesLast(text) {
   const s = String(text || '');
