@@ -22,7 +22,7 @@ Proof: the backfill section of scripts/ci/test-cash-rows-carry-member.sh
 row, audits the old note, a second run changes nothing).
 
 ## 2. Seeding adopts a live entry (reviewed, NOT installed)
-`docs/database/pending/commander_seeding_adopts_live_entry.sql`.
+`supabase/migrations/20261218160712_commander_seeding_adopts_live_entry.sql`.
 
 Why it broke: the freeroll seeders (seed_entry, seed_batch, podium_autoseat)
 and the league Championship Final inserted one entry per qualifier without

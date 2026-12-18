@@ -598,8 +598,16 @@ mutation of the real source (13 mutations, all caught, all reverted).
 - Fix: the cashier's buttons state their padding.
 - Guard: `cashierButtonPadding.law`, and computed padding in `cobalt-cashier`.
 
-**Still open.** Seeding a player who already has a live entry, and seating league
-finalists in one transaction, are built and proven on a local PostgreSQL (PR
-#757) but not installed. The cashier probe and nightly drawer check (hub PR
-#4313) have no sandbox room yet. Until then nothing exercises the live cage
-between real customers.
+**43. Seeding could give one person two seats, and a league final could be half seated.**
+- How: the freeroll and league seeders inserted an entry per qualifier without
+  looking for that person's own registration, and the league final wrote 200
+  rows at a time, then marked the event in a separate write.
+- Why: C10, look-then-insert with no database rule behind it; the one-entry
+  indexes had to exempt seeded rows because of these callers.
+- Fix: seeding adopts the person's own entry; a final is seated in one
+  transaction; the indexes have no exemption (migration 20261218160712,
+  installed 2026-12-18 with the owner's approval and read back).
+- Guard: `test-seeding-adopts-live-entry.sh`, `leagueFinalSeating.law`.
+
+The cashier probe's sandbox room (venue 3712) was provisioned the same day. Its
+hourly run and the nightly drawer check are scheduled by hub PR #4313.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Real PostgreSQL proves seeding adopts a qualifier's own live entry, never
 # seats one person twice, and that the one-live-entry rule now covers seeded
-# entries (pending: docs/database/pending/commander_seeding_adopts_live_entry.sql).
+# entries (supabase/migrations/20261218160712_commander_seeding_adopts_live_entry.sql).
 set -euo pipefail
 : "${TMPDIR:?Set TMPDIR to task-owned scratch}"
 pg="${PG_BIN:-/usr/lib/postgresql/17/bin}"
@@ -18,7 +18,7 @@ trap '"$pg/pg_ctl" -D "$data/db" -m fast -w stop >/dev/null' EXIT
 psql=("$pg/psql" -XAtq -v ON_ERROR_STOP=1 -U postgres "${connection[@]}")
 "${psql[@]}" -c 'CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS'
 "${psql[@]}" -f tests/fixtures/seeding-adopts-live-entry.sql
-migration='docs/database/pending/commander_seeding_adopts_live_entry.sql'
+migration='supabase/migrations/20261218160712_commander_seeding_adopts_live_entry.sql'
 "${psql[@]}" -f "$migration"
 proof="$(sed -n '1s/^-- @live-proof: //p' "$migration")"
 [[ "$("${psql[@]}" -c "select $proof")" = t ]]

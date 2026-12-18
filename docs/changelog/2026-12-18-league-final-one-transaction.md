@@ -1,7 +1,7 @@
 # The league final seats everyone or nobody, and adopts registrations
 
 Date: 2026-12-18. Ships with the install of
-`docs/database/pending/commander_seeding_adopts_live_entry.sql`.
+`supabase/migrations/20261218160712_commander_seeding_adopts_live_entry.sql`.
 
 ## What was wrong
 - `seed_championship` inserted one entry per qualifier without looking for the
@@ -29,3 +29,9 @@ caller; a taken seat answers `SEAT_OCCUPIED` and nobody is seated.
   return to season.js; a partial answer is never reported as seated.
 - `tests/unit/tournamentEntryLiveIdentity.test.js`: the rule has no
   seeded-entry exception.
+
+## Installed
+2026-12-18 at 10:07 Central as 20261218160712, with the owner's approval.
+Pre-flight: 484 live entries, no duplicate live pair. Read back: all five
+function bodies equal this file, service_role only, both indexes unique and valid
+with no seeded-entry exception.

@@ -294,7 +294,7 @@ describe('isLiveEntryIdentityConflict', () => {
 describe('law: the migration and the JS lists describe the same constraint', () => {
   const root = join(__dirname, '..', '..');
   const read = (p) => readFileSync(join(root, p), 'utf8');
-  const sql = read('docs/database/pending/commander_seeding_adopts_live_entry.sql');
+  const sql = read('supabase/migrations/20261218160712_commander_seeding_adopts_live_entry.sql');
   const body = sql.replace(/--[^\n]*/g, '');
   const statements = body.split(';').map((s) => s.trim()).filter((s) => /^CREATE UNIQUE INDEX/i.test(s));
   const statusList = (statement) => statement.match(/status IN \(([^)]*)\)/i)[1].split(',').map((s) => s.trim().replace(/'/g, ''));
