@@ -646,3 +646,12 @@ hourly run and the nightly drawer check are scheduled by hub PR #4313.
   grants, so "refused" passed for a reason production does not share.
 - Fix: 20261218194532, installed 1:45 PM Central and read back.
 - Guard: the proof now starts from Supabase's default grants and tries both deletes.
+
+**48. The drawers release did not publish on its first merge.**
+- Saw: the production build stopped; the previous version kept serving.
+- How: the private drawer helper was listed as a server function. The release
+  check asks production that the server may call everything on that list.
+- Why: the list was filled by hand, and only the production build could tell.
+- Fix: the helper is off the list.
+- Guard: the manifest check, which runs on every pull request, rejects a listed
+  function that a migration keeps from the server role.
