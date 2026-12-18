@@ -320,6 +320,7 @@ jobs:
           bash scripts/ci/test-tournament-operations.sh
           bash scripts/ci/test-tournament-prereg-atomic.sh
           bash scripts/ci/test-cash-rows-carry-member.sh
+          bash scripts/ci/test-seeding-adopts-live-entry.sh
           bash scripts/ci/test-mystery-chests.sh
           bash scripts/ci/test-home-announcements.sh
           bash scripts/ci/test-r5-rg-rls-and-indexes.sh
