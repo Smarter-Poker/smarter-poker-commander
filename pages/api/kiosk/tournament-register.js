@@ -17,6 +17,7 @@ import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '.
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
+import { isLiveEntryIdentityConflict } from '../../../src/lib/commander/liveEntryIdentity';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -259,7 +260,17 @@ export default async function handler(req, res) {
       .select('id, tournament_id, player_name, status, registered_at, current_chips, total_invested, metadata')
       .maybeSingle();
 
-    if (insErr) throw insErr;
+    if (insErr) {
+      // The member card already holds a live entry: a second kiosk or the
+      // cage registered them between the check above and this insert.
+      if (isLiveEntryIdentityConflict(insErr)) {
+        return res.status(409).json({
+          success: false,
+          error: 'Player Is Already Registered For This Tournament',
+        });
+      }
+      throw insErr;
+    }
 
     // Increment current_entries safely
     noteWrite(await supabase

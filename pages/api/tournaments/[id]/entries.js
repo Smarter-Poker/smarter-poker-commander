@@ -28,6 +28,7 @@ import { resolveMemberTournamentDiscount } from '../../../../src/lib/commander/t
 import { denyUnlessRole, hasRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { publicAlias } from '../../../../src/lib/commander/publicAlias';
 import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
+import { isLiveEntryIdentityConflict } from '../../../../src/lib/commander/liveEntryIdentity';
 import { awardTournamentEntryComp, voidTournamentEntryComp } from '../../../../src/lib/commander/compRateEarning';
 
 
@@ -475,6 +476,11 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
     // uq_commander_entries_live_seat in place that chair may already be held,
     // and the insert is now rejected with 23505 instead of double-booking it.
     if (error) {
+      // Another request registered this player between the check above and
+      // this insert; the database kept one live entry.
+      if (isLiveEntryIdentityConflict(error)) {
+        return res.status(400).json({ success: false, error: { code: 'ALREADY_REGISTERED', message: 'Player Is Already Registered' } });
+      }
       if (seatConflictResponse(res, error, {
         tableNumber: assignedTable,
         seatNumber: assignedSeat,
