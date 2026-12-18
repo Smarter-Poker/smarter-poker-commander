@@ -1,5 +1,5 @@
 /** Local synthetic room only. All APIs and external traffic are intercepted. */
-import { test, expect, type BrowserContext } from '@playwright/test';
+import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 import { fakeRoom, settle, unlockIfGated, MEMBER_ID, TOURNAMENT_ID, VENUE_ID } from './staffDeviceFixtures';
 import { expectSettledStaffMenu } from './staffMenuGeometry';
 
@@ -58,6 +58,11 @@ async function cashierRoom(context: BrowserContext, baseURL: string | undefined,
   await context.addInitScript(() => localStorage.setItem('commander_cashier_scan_mode_v1', 'profile_only'));
 }
 
+/** Visible satin buttons whose words or icon sit against their own edge (the base reset zeroes the primitive's padding). */
+const flushButtons = (page: Page) => page.locator('.cmd-satin-btn:visible').evaluateAll(nodes => nodes
+  .filter(node => node.textContent?.trim() && parseFloat(getComputedStyle(node).paddingLeft) < 6)
+  .map(node => node.textContent!.trim().slice(0, 40)));
+
 test('scanner status keeps its own space below cashier controls and still re-arms after focus loss', async ({ page, context, baseURL }, info) => {
   await cashierRoom(context, baseURL, { type: 'club' });
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -68,6 +73,7 @@ test('scanner status keeps its own space below cashier controls and still re-arm
   const workspace = page.locator('[data-cashier-mode]').locator('..');
   await expect(page.getByRole('region', { name: 'Daily Cage Drawer Reconciliation' })).toBeVisible();
   await expect(status).toHaveText('S740 Ready');
+  expect(await flushButtons(page)).toEqual([]);
   for (const width of [1440, 1024]) {
     await page.setViewportSize({ width, height: 900 });
     for (const position of ['top', 'bottom']) {
@@ -124,6 +130,8 @@ for (const width of [1440, 390]) {
     const selected = page.getByRole('region', { name: 'Selected Player Status' });
     await expect(selected).toContainText('Alex Rivera');
     await expect(selected).toContainText('Time:');
+    expect(await flushButtons(page)).toEqual([]);
+    await selected.screenshot({ path: info.outputPath(`cashier-selected-player-${width}.png`) });
     await page.getByRole('button', { name: 'Add Time', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Add Time', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Close Add Time Modal' }).click();

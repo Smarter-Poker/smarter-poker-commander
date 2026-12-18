@@ -151,7 +151,7 @@ export default function CashierPreorderPickupBanner({ venueId, venueName = '', s
         disabled={dispensingPreorder || (!matchedPreorder.confirmed && !preorderIdentityConfirmed)}
         onClick={handleDispensePreorder}
         data-testid="cashier-preorder-dispense"
-        className="text-xs font-bold"
+        className="text-xs font-bold px-3 py-1.5"
       >
         {dispensingPreorder ? 'Dispensing...' : 'Dispense Pre-Order & Print Receipt'}
       </SatinButton>

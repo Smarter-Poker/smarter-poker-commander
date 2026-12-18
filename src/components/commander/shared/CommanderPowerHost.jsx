@@ -2644,7 +2644,7 @@ export default function CommanderPowerHost() {
               setWindowFocused(true);
             }}
             title={windowFocused ? 'Socket Mobile S740 Keyboard Wedge Is Armed On This Tab' : 'Click To Re-Arm Socket Mobile S740 Scanner Focus On This Tab'}
-            className={`items-center gap-1.5 text-xs font-semibold transition-opacity ${
+            className={`px-3 py-1.5 items-center gap-1.5 text-xs font-semibold transition-opacity ${
               windowFocused
                 ? 'text-[#BDD0E2] opacity-80 pointer-events-none'
                 : 'text-[#F2F7FF] opacity-100 pointer-events-auto'

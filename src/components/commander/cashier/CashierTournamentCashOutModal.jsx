@@ -132,11 +132,11 @@ export default function CashierTournamentCashOutModal({ venueId, selectedPlayer,
           <h2 id="cashier-tournament-cash-out-title">Tournament Cash Out</h2>
           <p>Select A Tournament To Review Recorded Winnings And Payment Status.</p>
         </div>
-        <SatinButton variant="ghost" size="sm" onClick={onClose} aria-label="Close Tournament Cash Out"><X size={20} /></SatinButton>
+        <SatinButton className="px-2.5 py-1.5" variant="ghost" size="sm" onClick={onClose} aria-label="Close Tournament Cash Out"><X size={20} /></SatinButton>
       </header>
 
       {eventsLoading ? <div className={styles.sheetStatus} role="status"><Loader2 size={18} className="animate-spin" /> Loading Tournaments...</div>
-        : eventsError ? <div role="alert" className={styles.sheetError}>{eventsError} <SatinButton onClick={() => loadEvents()} size="sm">Retry Tournaments</SatinButton></div>
+        : eventsError ? <div role="alert" className={styles.sheetError}>{eventsError} <SatinButton className="px-3 py-1.5" onClick={() => loadEvents()} size="sm">Retry Tournaments</SatinButton></div>
           : events.length === 0 ? <p className={styles.sheetStatus}>No Tournaments Are Available At This Venue.</p>
             : <label className={styles.eventField} htmlFor="cashier-payout-tournament">
               Tournament
@@ -150,11 +150,11 @@ export default function CashierTournamentCashOutModal({ venueId, selectedPlayer,
         <div className={styles.sheetTools}>
           {selectedPlayer ? <div>
             <p>{showAllPlayers ? 'Showing All Players' : `Selected Player: ${selectedPlayer.player_name || 'Player'}`}</p>
-            <SatinButton size="sm" pressed={showAllPlayers} onClick={() => setShowAllPlayers(value => !value)}>
+            <SatinButton className="px-3 py-1.5" size="sm" pressed={showAllPlayers} onClick={() => setShowAllPlayers(value => !value)}>
               {showAllPlayers ? 'Show Selected Player' : 'Show All Players'}
             </SatinButton>
           </div> : <p>Showing All Players</p>}
-          <SatinButton size="sm" disabled={loading} onClick={() => loadPayouts()}><RefreshCw size={15} /> Refresh Payouts</SatinButton>
+          <SatinButton className="px-3 py-1.5" size="sm" disabled={loading} onClick={() => loadPayouts()}><RefreshCw size={15} /> Refresh Payouts</SatinButton>
         </div>
         {error ? <p role="alert" className={styles.sheetError}>{error}</p>
           : loading && !allRows.length ? <div className={styles.sheetStatus} role="status"><Loader2 size={18} className="animate-spin" /> Loading Recorded Payouts...</div>
