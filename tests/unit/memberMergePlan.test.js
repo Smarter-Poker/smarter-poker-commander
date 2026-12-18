@@ -67,7 +67,9 @@ describe('GET /api/members/merge-plan', () => {
     expect(checkins).toMatchObject({ merge_count: 2, keep_count: 1, available: true, in_merge_function: true });
     expect(d.references.find((r) => r.table === 'commander_member_comp_log').merge_count).toBe(1);
     expect(d.rows_to_move).toBe(3);
-    expect(d.action).toEqual({ name: 'merge_members', ready: false });
+    // No blocker applies to this pair, so the merge action is offered.
+    expect(d.blockers).toEqual([]);
+    expect(d.action).toEqual({ name: 'merge_members', ready: true });
     expect(JSON.stringify(d)).not.toContain('Q1234567');
     expect(harness.db.writes).toEqual([]);
     // the note tag and array kinds are queried with their own operators
@@ -121,12 +123,17 @@ describe('GET /api/members/merge-plan', () => {
     expect(blockers.map((b) => b.code)).toEqual(['BOTH_IN_SAME_LIVE_TOURNAMENT']);
   });
 
-  it('the duplicate panel shows the plan and leaves a named, empty slot for the merge action', () => {
+  it('the duplicate panel shows the plan; its one write is the confirmed merge (2026-12-18)', () => {
     const src = fs.readFileSync(path.resolve(__dirname, '../../src/components/commander/members/DuplicateMembersPanel.jsx'), 'utf8');
     expect(src).toMatch(/data-slot="merge-members-action"/);
     expect(src).toMatch(/\/api\/commander\/members\/merge-plan\?/);
     expect(src).not.toMatch(/Available Soon/i);
-    expect(src).not.toMatch(/method: 'POST'/);
+    // Exactly one write, to the merge route, offered only on a ready plan and
+    // sent only with a reason and the "cannot be undone" confirmation.
+    expect(src.match(/method: 'POST'/g)).toHaveLength(1);
+    expect(src).toMatch(/commanderFetch\('\/api\/commander\/members\/merge',/);
+    expect(src).toMatch(/if \(!plan\?\.action\?\.ready\) return null;/);
+    expect(src).toMatch(/mergeRequestReady\(\{ reason, confirmed, busy \}\)/);
     const page = fs.readFileSync(path.resolve(__dirname, '../../pages/commander/members.js'), 'utf8');
     expect(page).toMatch(/canManageMembers && showDuplicates && venueId &&/);
   });

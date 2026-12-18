@@ -7,14 +7,17 @@
  * points at the member being merged, with counts, and what would stop the
  * merge. It never writes.
  *
- * The merge action itself goes in the `renderMergeAction` slot
- * (data-slot="merge-members-action"). It renders nothing until a page passes
- * the slot, which happens once the database merge function and its route
- * exist; the plan's `action.ready` says the same thing from the server.
+ * The merge action sits in the `renderMergeAction` slot
+ * (data-slot="merge-members-action"). By default it is MergeMembersAction:
+ * shown only when the server's plan says `action.ready` (no blocker), it asks
+ * for a reason and an explicit "cannot be undone" confirmation, then POSTs
+ * /api/commander/members/merge once. The database function decides and makes
+ * every refusal; its message is shown as it is.
  *
  * Satin primitives only (docs/design/COMMANDER-SATIN-STANDARD.md section 5).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { mergeRequestReady } from '../../../lib/commander/memberMergeAction';
 import { AlertTriangle, ChevronLeft, ChevronRight, GitMerge, Loader2, RefreshCw, Users } from 'lucide-react';
 import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
@@ -127,6 +130,61 @@ export function MergePlanView({ plan, renderMergeAction }) {
   );
 }
 
+/** The merge button: one request, a reason and a confirmation first. */
+export function MergeMembersAction({ plan, venueId, onMerged }) {
+  const [reason, setReason] = useState('');
+  const [confirmed, setConfirmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  if (!plan?.action?.ready) return null;
+  const ready = mergeRequestReady({ reason, confirmed, busy });
+  const submit = async () => {
+    if (!ready) return;
+    setBusy(true);
+    setError('');
+    try {
+      const res = await commanderFetch('/api/commander/members/merge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, keep: plan.keep?.id, merge: plan.merge?.id, reason: reason.trim() }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setError(extractErrorMessage(json, 'The Merge Could Not Be Completed'));
+        setBusy(false);
+        return;
+      }
+      onMerged?.(apiData(json));
+    } catch {
+      setError('The Merge Result Is Unknown. Refresh The List Before Trying Again.');
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-2" data-testid="merge-members-action">
+      <label className="block text-xs text-[#BDD0E2]">
+        Reason For The Merge
+        <input
+          type="text"
+          value={reason}
+          maxLength={300}
+          onChange={(e) => setReason(e.target.value)}
+          className="mt-1 w-full px-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-lg text-[#F2F7FF] text-sm"
+          data-testid="merge-members-reason"
+        />
+      </label>
+      <label className="flex items-start gap-2 text-xs text-[#FCA5A5]">
+        <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} data-testid="merge-members-confirm" />
+        <span>I Understand {fullName(plan.merge)} Will Be Removed And Everything Moves To {fullName(plan.keep)}. This Cannot Be Undone.</span>
+      </label>
+      {error && <p role="alert" className="text-xs text-[#FCA5A5]">{error}</p>}
+      <SatinButton variant="danger" size="sm" disabled={!ready} onClick={submit} data-testid="merge-members-submit" className="gap-1.5 px-3 text-xs font-semibold">
+        {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <GitMerge className="w-3.5 h-3.5" aria-hidden="true" />} Merge Into {fullName(plan.keep)}
+      </SatinButton>
+    </div>
+  );
+}
+
 export const COLLISION_LABELS = Object.freeze({
   move: 'Move',
   drop_merged: 'Keep Kept Row',
@@ -140,6 +198,7 @@ export default function DuplicateMembersPanel({ venueId, renderMergeAction = nul
   const [keepByGroup, setKeepByGroup] = useState({});
   const [review, setReview] = useState(null); // { groupKey, keep, merge }
   const [plan, setPlan] = useState({ loading: false, error: '', data: null });
+  const [merged, setMerged] = useState('');
   const listReq = useRef(0);
   const planReq = useRef(0);
 
@@ -207,6 +266,7 @@ export default function DuplicateMembersPanel({ venueId, renderMergeAction = nul
       </div>
 
       {state.error && <p role="alert" className="text-sm text-[#FCA5A5]">{state.error}</p>}
+      {merged && <p role="status" className="text-sm text-[#F2F7FF]" data-testid="merge-members-done">{merged}</p>}
       {data?.scan_truncated && (
         <p role="status" className="text-xs text-[#FCA5A5]">
           This Club Has More Members Than One Check Reads. The Oldest {data.scanned} Records Were Compared.
@@ -242,7 +302,21 @@ export default function DuplicateMembersPanel({ venueId, renderMergeAction = nul
                 ) : plan.error ? (
                   <p role="alert" className="text-xs text-[#FCA5A5]">{plan.error}</p>
                 ) : plan.data ? (
-                  <MergePlanView plan={plan.data} renderMergeAction={renderMergeAction} />
+                  <MergePlanView
+                    plan={plan.data}
+                    renderMergeAction={renderMergeAction || ((p) => (
+                      <MergeMembersAction
+                        plan={p}
+                        venueId={venueId}
+                        onMerged={() => {
+                          setMerged(`${fullName(p.merge)} Was Merged Into ${fullName(p.keep)}`);
+                          planReq.current += 1;
+                          setReview(null);
+                          load();
+                        }}
+                      />
+                    ))}
+                  />
                 ) : null
               )}
             </SatinPanel>

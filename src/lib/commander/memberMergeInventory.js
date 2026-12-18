@@ -70,8 +70,8 @@ export const MEMBER_REFERENCE_INVENTORY = Object.freeze([
   { table: 'commander_activity_log', column: 'member_id', kind: 'column', venue_column: 'venue_id', label: 'Activity Log', on_collision: 'move', in_merge_function: true },
   { table: 'commander_player_reputation', column: 'member_id', kind: 'column', venue_column: 'venue_id', label: 'Reputation Notes', on_collision: 'move', in_merge_function: true },
   { table: 'commander_player_reputation', column: 'player_id', kind: 'player_id', venue_column: 'venue_id', label: 'Reputation Notes (Player)', on_collision: 'move', in_merge_function: true },
-  { table: 'commander_incidents', column: 'player_id', kind: 'player_id', venue_column: 'venue_id', label: 'Incident Reports', on_collision: 'move', in_merge_function: false },
-  { table: 'commander_notifications', column: 'player_id', kind: 'player_id', venue_column: 'venue_id', label: 'Win-Back Notifications', on_collision: 'move', in_merge_function: false },
+  { table: 'commander_incidents', column: 'player_id', kind: 'player_id', venue_column: 'venue_id', label: 'Incident Reports', on_collision: 'move', in_merge_function: true },
+  { table: 'commander_notifications', column: 'player_id', kind: 'player_id', venue_column: 'venue_id', label: 'Win-Back Notifications', on_collision: 'move', in_merge_function: true },
   { table: 'commander_player_stats', column: 'player_id', kind: 'player_id', venue_column: 'venue_id', label: 'Player Stats', on_collision: 'drop_merged', in_merge_function: true },
   { table: 'commander_player_preferences', column: 'player_id', kind: 'player_id', venue_column: 'venue_id', label: 'Player Preferences', on_collision: 'drop_merged', in_merge_function: true },
 
@@ -90,8 +90,10 @@ export const MEMBER_REFERENCE_INVENTORY = Object.freeze([
   { table: 'commander_sister_exclusion_hashes', column: 'member_id', kind: 'column', venue_column: 'source_venue_id', label: 'Sister Club Exclusions', on_collision: 'move', in_merge_function: true },
 
   // Tournaments, leagues and boards
-  { table: 'commander_tournament_entries', column: 'metadata', kind: 'jsonb_key', venue_column: 'tournament', label: 'Tournament Entries (Member Card)', on_collision: 'refuse', in_merge_function: false },
-  { table: 'commander_tournament_entries', column: 'player_id', kind: 'player_id', venue_column: 'tournament', label: 'Tournament Entries (Player)', on_collision: 'refuse', in_merge_function: false },
+  { table: 'commander_tournament_entries', column: 'metadata', kind: 'jsonb_key', venue_column: 'tournament', label: 'Tournament Entries (Member Card)', on_collision: 'refuse', in_merge_function: true },
+  // An entry on a linked account follows the account, which the kept member
+  // takes over; the merge checks it for the same-event refusal (2026-12-18).
+  { table: 'commander_tournament_entries', column: 'player_id', kind: 'player_id', venue_column: 'tournament', label: 'Tournament Entries (Player)', on_collision: 'refuse', in_merge_function: true },
   { table: 'commander_freeroll_qualifications', column: 'player_id', kind: 'player_id', venue_column: null, label: 'Freeroll Qualifications', on_collision: 'drop_merged', in_merge_function: true },
   { table: 'commander_leaderboard_entries', column: 'member_id', kind: 'column', venue_column: null, label: 'Leaderboard Entries', on_collision: 'drop_merged', in_merge_function: true },
   { table: 'commander_leaderboard_entries', column: 'player_id', kind: 'player_id', venue_column: null, label: 'Leaderboard Entries (Player)', on_collision: 'drop_merged', in_merge_function: true },

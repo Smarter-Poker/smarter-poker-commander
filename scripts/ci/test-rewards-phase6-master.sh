@@ -196,4 +196,11 @@ for p6 in \
   [[ "$("${psql[@]}" -c "select $predicate")" = t ]]
 done
 
-printf '%s\n' 'Passed Phase 6 Master PostgreSQL 17 proof, @live-proof predicates, and repeat installs.'
+# 2026-12-18: the merge covers tournament entries, incidents and notifications
+# and refuses to seat one person twice.
+merge_ext='supabase/migrations/20261218043817_commander_member_merge_entries_and_refusal.sql'
+"${psql[@]}" -f "$merge_ext" >/dev/null
+"${psql[@]}" -f tests/fixtures/member-merge-entries-proof.sql >/dev/null
+[[ "$("${psql[@]}" -c "select $(sed -n '1s/^-- @live-proof: //p' "$merge_ext")")" = t ]]
+
+printf '%s\n' 'Passed Phase 6 Master PostgreSQL 17 proof, @live-proof predicates, repeat installs, and merge of entries, incidents and notifications.'

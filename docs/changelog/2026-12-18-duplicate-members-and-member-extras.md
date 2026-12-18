@@ -88,3 +88,25 @@ client change it needs is in that lane's handoff.
 - `tests/unit/memberIdExpiryAndLostCard.test.js`: venue-day expiry, absent
   for roles without the date, every payload wired, the page reads the server
   flag, the lost-card call, confirm-before-call and no retry.
+
+## Merge wired (same change, 2026-12-18 evening)
+
+- The live `commander_merge_duplicate_members` left three references on a
+  deleted member: the member card on tournament entries, incidents and
+  win-back notifications. It also did not look at live tournament entries, so
+  merging two records that were both entered in one event seated one person
+  twice. Migration `20261218043817` (installed; production function identical
+  to the file) refuses that case (23505) and moves the three references,
+  counted in `moved`. Proof: `tests/fixtures/member-merge-entries-proof.sql`,
+  run by `scripts/ci/test-rewards-phase6-master.sh`.
+- `POST /api/commander/members/merge` (managers only, this venue, reason
+  required) calls that function once and passes its refusals through. An
+  unknown error answers 503 and never claims a merge.
+- The plan's `action.ready` is true when no blocker applies. The panel then
+  shows Merge Into <kept member> behind a reason and a "cannot be undone"
+  confirmation (`mergeRequestReady`), and refreshes the list after a merge.
+- The inventory now marks those references as handled by the merge function;
+  its law keeps that true.
+
+Guards: `tests/unit/memberMergeRoute.test.js`, the panel contract in
+`memberMergePlan.test.js`, the inventory law and the Postgres proof.

@@ -18,8 +18,8 @@
  *   rows_to_move: sum of merge_count over available references
  *   unavailable: number of references whose count could not be read
  *   blockers[]: { code, message }  (MERGE_REFUSALS)
- *   action: { name: 'merge_members', ready: false }  the slot for the merge
- *     action; ready becomes true only when the merge function route exists.
+ *   action: { name: 'merge_members', ready }  ready when no blocker applies;
+ *     the merge is POST /api/commander/members/merge.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
@@ -217,7 +217,7 @@ export default async function handler(req, res) {
         rows_to_move: counted.reduce((sum, r) => sum + (r.available ? r.merge_count : 0), 0),
         unavailable: counted.filter((r) => !r.available).length,
         blockers,
-        action: { name: 'merge_members', ready: false },
+        action: { name: 'merge_members', ready: blockers.length === 0 },
       },
     });
   } catch (err) {

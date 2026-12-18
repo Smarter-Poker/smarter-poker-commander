@@ -4344,7 +4344,19 @@
         "p_player_id"
       ],
       "sourceMigration": "20261218024235_commander_cash_rows_carry_member.sql"
+    },
+    "commander_merge_duplicate_members": {
+      "params": [
+        "p_venue_id",
+        "p_source_id",
+        "p_target_id",
+        "p_actor_staff_id",
+        "p_actor_name",
+        "p_merge_reason",
+        "p_target_patch"
+      ],
+      "sourceMigration": "20261218043817_commander_member_merge_entries_and_refusal.sql"
     }
   },
-  "rpcCount": 141
+  "rpcCount": 142
 }
