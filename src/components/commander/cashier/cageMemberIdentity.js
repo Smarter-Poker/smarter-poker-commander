@@ -9,7 +9,7 @@
  * was handed the box of whoever shared their name.
  *
  * The rule here, the same one the chip pre-order match uses
- * (cashierFlow.matchChipPreorder): a record belongs to a member only by id. A
+ * (cashierDialogRules.matchChipPreorder): a record belongs to a member only by id. A
  * record with no member that carries the same name is reported apart, as
  * unconfirmed, and nothing is done with it until the cashier confirms identity.
  * A record tied to ANOTHER member is never offered, whatever its name.

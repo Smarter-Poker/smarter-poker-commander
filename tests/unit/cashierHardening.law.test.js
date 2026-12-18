@@ -129,7 +129,7 @@ function nameComparisons(raw) {
 
 // Reviewed sites on the cashier screen. Ceiling below; it only goes down.
 const NAME_MATCH_CLIENT = [
-  { file: 'src/lib/commander/cashierFlow.js', has: 'sameName(order.player_name, playerName)', count: 1,
+  { file: 'src/lib/commander/cashierDialogRules.js', has: 'sameName(order.player_name, playerName)', count: 1,
     why: 'Waitlist-only (wl-) player and name-only pre-orders: no member record exists to match by id. The result is always confirmed:false and cannot be dispensed without the cashier confirming identity.' },
   { file: 'src/components/commander/cashier/CashierSeatAndTournamentModal.jsx', has: 'walkup:${String(walkUpName', count: 1,
     why: 'Retry-key scope for a name-only walk-up: the name is the only thing the entrant has. It scopes the idempotency key, it selects no data.' },
