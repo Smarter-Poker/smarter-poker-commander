@@ -3106,11 +3106,22 @@
       ]
     },
     "commander_update_tv_observations": {
-      "params": ["p_venue_id", "p_device_id", "p_expected", "p_next"],
+      "params": [
+        "p_venue_id",
+        "p_device_id",
+        "p_expected",
+        "p_next"
+      ],
       "sourceMigration": "20261216200310_commander_tv_assignment.sql"
     },
     "commander_swap_tv_screens": {
-      "params": ["p_venue_id", "p_first", "p_second", "p_first_version", "p_second_version"],
+      "params": [
+        "p_venue_id",
+        "p_first",
+        "p_second",
+        "p_first_version",
+        "p_second_version"
+      ],
       "sourceMigration": "20261216200310_commander_tv_assignment.sql"
     },
     "commander_home_announce": {
@@ -3440,7 +3451,7 @@
         "p_tournament_id",
         "p_venue_id"
       ],
-      "sourceMigration": "20261214183836_commander_freerolls_phase4_master_suite.sql"
+      "sourceMigration": "20261218160712_commander_seeding_adopts_live_entry.sql"
     },
     "commander_freeroll_record_sponsor_metric": {
       "params": [
@@ -3467,7 +3478,7 @@
         "p_tournament_id",
         "p_venue_id"
       ],
-      "sourceMigration": "20261213230000_commander_freerolls_phase3_master_suite.sql"
+      "sourceMigration": "20261218160712_commander_seeding_adopts_live_entry.sql"
     },
     "commander_freeroll_seed_entry": {
       "params": [
@@ -3477,7 +3488,7 @@
         "p_tournament_id",
         "p_venue_id"
       ],
-      "sourceMigration": "20261213220000_commander_freerolls_phase2_atomic_rpcs.sql"
+      "sourceMigration": "20261218160712_commander_seeding_adopts_live_entry.sql"
     },
     "commander_fulfill_mobile_membership_checkout": {
       "params": [
@@ -4356,7 +4367,36 @@
         "p_target_patch"
       ],
       "sourceMigration": "20261218043817_commander_member_merge_entries_and_refusal.sql"
+    },
+    "hg_note_address_view": {
+      "params": [
+        "p_game",
+        "p_viewer",
+        "p_source"
+      ],
+      "sourceMigration": "20261218041100_home_game_round3.sql"
+    },
+    "commander_seat_league_qualifiers": {
+      "params": [
+        "p_league_id",
+        "p_release_entry_id",
+        "p_rows",
+        "p_tournament_id"
+      ],
+      "sourceMigration": "20261218160712_commander_seeding_adopts_live_entry.sql"
+    },
+    "commander_adopt_live_entry": {
+      "params": [
+        "p_chips",
+        "p_markers",
+        "p_member_id",
+        "p_player_id",
+        "p_seat",
+        "p_table",
+        "p_tournament_id"
+      ],
+      "sourceMigration": "20261218160712_commander_seeding_adopts_live_entry.sql"
     }
   },
-  "rpcCount": 142
+  "rpcCount": 145
 }

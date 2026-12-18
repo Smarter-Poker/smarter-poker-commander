@@ -16,6 +16,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { respondToHomeGamesDbError } from '../../../src/lib/home-games/homeGamesDbError';
+import { noteHomeGameAddressViews } from '../../../src/lib/commander/homeGameAddressViews';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -252,6 +253,9 @@ export default async function handler(req, res) {
     // Return the guest-scoped shielded view of the game so callers immediately see
     // whether exact address + gate notes are now unlocked for this guest
     const guestGameView = applyHomeGameAddressShield(game, updatedRsvp, { isHost: false });
+    // This answer goes to the manager, so the manager is who has now seen the
+    // address. The guest is recorded when a route or message sends it to them.
+    await noteHomeGameAddressViews(supabase, { viewerId: user.id, games: guestGameView, source: 'route' });
     // The database is the last word on capacity (another approval can land
     // between the count above and this write): report what it kept.
     if (isApproving && !(updatedRsvp.response === 'yes' && updatedRsvp.is_confirmed === true)) {

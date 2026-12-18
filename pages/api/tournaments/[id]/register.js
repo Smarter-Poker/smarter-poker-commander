@@ -33,7 +33,7 @@ import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEnt
 import { isUnpaidSelfRegistration } from '../../../../src/lib/commander/checkinCode';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { resolveMemberCashTag, placeMemberTag } from '../../../../src/lib/commander/cashMemberTag';
-import { awardTournamentEntryComp, voidTournamentEntryComp } from '../../../../src/lib/commander/compRateEarning';
+import { awardTournamentEntryComp } from '../../../../src/lib/commander/compRateEarning';
 import { lookupVenueMemberByScan, checkMemberScanEligibility } from '../../../../src/lib/commander/memberQrLookup';
 import { emitBlockedScanSecurityAlert } from '../../../../src/lib/commander/blockedScanAlert';
 import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
@@ -57,6 +57,7 @@ import {
   evaluateEarlyBirdAndBubbleProtection,
   evaluateAlternatesQueue,
 } from '../../../../src/lib/commander/tournamentOperationsWave8';
+import { unregisterPlayer } from './entries';
 import { applyTournamentSettingsPatch } from '../../../../src/lib/commander/tournamentSettingsPatch';
 
 
@@ -2112,105 +2113,27 @@ async function handleUnregister(req, res, tournamentId, staff) {
       });
     }
 
-    // 2026-08-20: alternates can cancel too (they were stuck before, the
-    // filter only matched status 'registered'). Include 'seated' as well so
-    // pre-start auto-seated cage registrations can be unregistered cleanly.
-    const { data: cancelledEntries, error } = await getSupabase()
+    // One unregister (2026-12-18). This route used to cancel the entry with its
+    // own copy: no role check, and the buy-in stayed live in the drawer. It now
+    // only finds the player's live entry and hands it to the entries route's
+    // unregister, which refunds, checks custody, promotes and records.
+    const { data: entry, error } = await getSupabase()
       .from('commander_tournament_entries')
-      .update({
-        status: 'cancelled',
-        cancelled_at: new Date().toISOString(),
-        notes: 'Registration cancelled'
-      })
+      .select('id')
       .eq('tournament_id', tournamentId)
       .eq('player_id', player_id)
       .in('status', ['registered', 'seated', 'alternate'])
-      .select('id, player_id, table_number, metadata');
-
+      .limit(1)
+      .maybeSingle();
     if (error) throw error;
-
-    // Reverse any tournament entry comp awarded for the cancelled entry row(s).
-    for (const cancelledEntry of Array.isArray(cancelledEntries) ? cancelledEntries : []) {
-      try {
-        await voidTournamentEntryComp(getSupabase(), {
-          tournamentId,
-          venueId: tournament.venue_id,
-          entry: cancelledEntry,
-          playerId: cancelledEntry.player_id || player_id,
-          processedBy: staff?.id || null,
-          authorizedBy: staff?.display_name || 'Auto-Comp',
-          reason: 'Tournament Registration Cancelled',
-        });
-      } catch (compVoidErr) {
-        console.warn('[register.js] Tournament comp reversal skipped:', compVoidErr?.message || compVoidErr);
-      }
-    }
-
-    // A cancellation can free a spot in a previously full field: promote the
-    // longest-waiting alternate to 'registered' (seat comes at the draw).
-    let promotedAlternate = null;
-    try {
-      const { data: alternates, error: alternatesErr } = await getSupabase()
-        .from('commander_tournament_entries')
-        .select('id, player_name')
-        .eq('tournament_id', tournamentId)
-        .eq('status', 'alternate')
-        .order('registered_at', { ascending: true, nullsFirst: false })
-        .order('created_at', { ascending: true })
-        .limit(1);
-      if (alternatesErr) throw alternatesErr;
-      const next = alternates && alternates[0];
-      if (next) {
-        const { data: flipped, error: flippedErr } = await getSupabase()
-          .from('commander_tournament_entries')
-          .update({ status: 'registered' })
-          .eq('id', next.id)
-          .eq('status', 'alternate')
-          .select('id, player_name, status')
-          .maybeSingle();
-        if (flippedErr) throw flippedErr;
-        if (flipped) promotedAlternate = flipped;
-      }
-    } catch (altErr) {
-      console.warn('[register.js] Alternate promotion after cancel failed:', altErr.message);
-    }
-
-    // Audit log
-    const auditActor = await resolveAuditActor(getSupabase(), staff);
-    await logAction({ action: 'unregister_player', category: 'tournament' }, {
-      venueId: tournament.venue_id,
-      staffId: auditActor.staffId,
-      userId: auditActor.userId,
-      actorType: auditActor.actorType,
-      targetId: player_id,
-      targetType: 'commander_tournament_entries',
-      metadata: { tournament_id: tournamentId },
-      req
-    });
-
-    const vacatedTables = new Set();
-    for (const cancelledEntry of Array.isArray(cancelledEntries) ? cancelledEntries : []) {
-      if (cancelledEntry?.table_number != null) {
-        const tblNum = Number(cancelledEntry.table_number);
-        if (Number.isInteger(tblNum) && tblNum > 0) vacatedTables.add(tblNum);
-      }
-    }
-    for (const tblNum of vacatedTables) {
-      broadcastTableSync({
-        venueId: tournament.venue_id,
-        tournamentId,
-        tableNumber: tblNum,
-        reason: 'cage_unregister',
+    if (!entry) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'This Player Has No Registration To Cancel' }
       });
     }
-
-    return res.status(200).json({
-      success: true,
-      data: {
-        message: 'Registration Cancelled',
-        promoted_alternate: promotedAlternate || undefined
-      }
-    });
+    req.body = { ...(req.body || {}), entry_id: entry.id };
+    return await unregisterPlayer(req, res, tournamentId, { staff });
   } catch (error) {
       try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Unregister error:', error);

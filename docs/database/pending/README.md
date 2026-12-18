@@ -8,10 +8,4 @@ DDL freeze, verify with the post-install query, then move it into
 `supabase/migrations/` with a fresh timestamp in the same change that records
 the installation.
 
-- `commander_seeding_adopts_live_entry.sql`: freeroll and league seeding adopt
-  a qualifier's own live entry, and the one-live-entry indexes then cover
-  seeded entries. Rehearsed (local result identical to this file); install
-  held for the owner's approval on 2026-12-18 because it drops and rebuilds the
-  two indexes. Pre-flight: no live seeded entries, no duplicate live pairs.
-  Proof: scripts/ci/test-seeding-adopts-live-entry.sh. Install outside the
-  23:45-04:15 America/Chicago DDL freeze.
+Nothing is waiting.

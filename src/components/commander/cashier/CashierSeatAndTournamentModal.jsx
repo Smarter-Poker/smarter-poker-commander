@@ -1732,7 +1732,7 @@ export default function CashierSeatAndTournamentModal({
         </div>
       ) : loadFailed ? (
         <div className={`${dlg.status} ${dlg.tMain}`}>
-          <SatinButton variant="secondary" size="lg" onClick={loadData} data-testid="cashier-seat-tourn-retry">
+          <SatinButton className="px-5 py-2.5" variant="secondary" size="lg" onClick={loadData} data-testid="cashier-seat-tourn-retry">
             <RefreshCw className="w-4 h-4 mr-1.5 inline" aria-hidden="true" /> Try Again
           </SatinButton>
         </div>
@@ -1845,7 +1845,7 @@ export default function CashierSeatAndTournamentModal({
           {tournaments.length === 0 ? (
             <div className={`${dlg.status} ${dlg.statusColumn} ${dlg.tList}`}>
               <p>No Open Tournaments Available For Registration.</p>
-              <SatinButton
+              <SatinButton className="px-5 py-2.5"
                 variant="secondary"
                 size="lg"
                 onClick={() => {

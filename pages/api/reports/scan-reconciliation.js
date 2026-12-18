@@ -7,6 +7,7 @@
  * payouts, and blocked/anomaly security alerts, then signs a deterministic
  * SHA-256 + HMAC-SHA256 digest with key-ID (`kid`) metadata.
  */
+import { CASHIER_FAILURE_EVENT } from '../../../src/lib/commander/cashierFailureLog';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
@@ -87,6 +88,7 @@ export default async function handler(req, res) {
         .from('commander_activity_log')
         .select('id, event_type, detail, actor_name, table_number, metadata, created_at')
         .eq('venue_id', venueId)
+        .neq('event_type', CASHIER_FAILURE_EVENT)
         .gte('created_at', fromIso)
         .lte('created_at', toIso)
         .order('created_at', { ascending: false })

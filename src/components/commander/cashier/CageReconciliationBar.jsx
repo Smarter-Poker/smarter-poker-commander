@@ -75,7 +75,7 @@ export default function CageReconciliationBar({
           variant="ghost"
           size="sm"
           onClick={() => setExpanded(prev => !prev)}
-          className="flex items-center gap-2 text-left min-w-0"
+          className="flex items-center gap-2 text-left min-w-0 px-3 py-1.5"
           aria-expanded={expanded}
         >
           <DollarSign className="w-4 h-4 text-[#F2F7FF] shrink-0" aria-hidden="true" />

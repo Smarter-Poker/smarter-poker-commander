@@ -61,6 +61,7 @@ Codes are returned as `error.code` (tournament routes) or top-level `code`
 - `PLAYER_HAS_LIVE_ENTRY` (`entries/<entryId>/restore`): undoing an elimination would give a player who already re-entered two stacks. Cancel or eliminate the re-entry first.
 - `ID_EXPIRY_REQUIRED` (member records, `src/lib/commander/memberIdTypes.js`): a temporary paper ID needs its expiry date.
 - `REFUND_CHECK_UNAVAILABLE` (`entries` DELETE): the buy-in to refund could not be read; nothing was cancelled. Retry.
+- Cancel A Registration answers: section 4.
 
 ## 2. The cashier probe
 
@@ -92,7 +93,12 @@ Reading the answer: `steps[]` has `name`, `ok`, `ms`, `detail`, `code`.
 
 The probe sandbox must be its own venue: the floor sandbox probe refuses any
 venue with money or tournaments in it. A venue with real history cannot be
-turned into a sandbox (database trigger), so create the cashier sandbox fresh.
+turned into a sandbox (database trigger), so create the cashier sandbox fresh
+with `scripts/sandbox/provision-cashier-sandbox.sql`, which prints the four env
+values.
+
+Between probe runs, System Info, Venue Scanner & Station Health, Cashier
+Failures lists every cage request the server turned away, by code.
 
 ## 3. The nightly cage reconciliation
 
@@ -125,15 +131,20 @@ required. The original row is marked voided and a matching void audit row and
 receipt are written. Day closed already: the void is refused (`DAY_CLOSED`);
 record a manager adjustment on the open day instead.
 
-**A wrong registration** (wrong player or wrong event):
-1. Void the buy-in on the Cashier page as above, so the drawer is right.
-2. Cancel the entry. As of 2026-12-18 no staff screen calls the unregister
-   route; the Players page offers Eliminate, which is NOT a cancellation (it
-   assigns a finishing place). Until a Cancel Registration control exists, a
-   manager cancels the entry with the staff unregister route
-   `DELETE /api/commander/tournaments/<tournament id>/entries` with body
-   `{ "entry_id": "<entry id>" }`, signed in as a cage or floor role. Before
-   the start it also voids the entry's live buy-in if step 1 was skipped, and
-   it reverses any comp the entry earned. This is the path the cashier probe
-   exercises every hour.
-3. Register the right player or event as a new registration.
+**A wrong registration** (wrong player or wrong event): Cashier page, More
+Cashier Tools, Cancel A Registration. Pick the event and the player, choose the
+reason, Cancel Registration. Before the start every cage payment for THAT entry
+(buy-in and add-ons, matched by the entry, never by name) is voided and the
+message says how much to hand back. Above the Dual Custody Threshold it asks for
+a manager or owner PIN. Then register the right player as a new registration.
+
+| Answer | Meaning | What to do |
+|---|---|---|
+| `DAY_CLOSED` | The buy-in is on a closed business day. | Reopen that day with the Owner PIN, or Cancel Without A Refund and record the payout on the open day. |
+| `REFUND_NOT_LINKED` | A live buy-in under this name does not say which entry it paid for (recorded before 2026-12-17). Nothing was changed. | Find it on the Transaction Log, void it if it is this player's, then Cancel Without A Refund. |
+| `ENTRY_NOT_LIVE` | The entry is busted, paid or won. That is a result, not a registration. | Use the Tournament Director pages. |
+| `ENTRY_CHANGED` | Another screen changed the entry first. | Refresh and check it. |
+| No answer, or a 500 | The request may have stopped half way. | Press Cancel Registration again. It finishes what is left and never refunds twice. |
+
+After the event has started the seat is freed but the buy-in is NOT refunded;
+void it on the Transaction Log if money goes back.

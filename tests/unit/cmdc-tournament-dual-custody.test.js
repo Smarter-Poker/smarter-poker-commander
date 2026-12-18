@@ -62,7 +62,7 @@ function seed({ threshold, settingsFail = false } = {}) {
     commander_cash_transactions: [
       payRow('tx-big', 'e-big', 5000),
       payRow('tx-small', 'e-small', 300, { player_name: 'Tia Third' }),
-      { id: 'tx-buyin', venue_id: 12, tournament_id: 't-2', type: 'buy_in', amount: 1100, player_name: 'Rae Registered', voided_at: null, created_at: '2026-12-10T17:00:00Z' },
+      { id: 'tx-buyin', venue_id: 12, tournament_id: 't-2', type: 'buy_in', amount: 1100, player_name: 'Rae Registered', idempotency_key: 'tournament_register:e-reg', voided_at: null, created_at: '2026-12-10T17:00:00Z' },
     ],
   });
   if (settingsFail) db.failTables.commander_venue_settings = true;
