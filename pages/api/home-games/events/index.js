@@ -13,6 +13,7 @@ import { addDaysToKey, businessDateKey, venueTimeZone } from '../../../../src/li
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { homeGameForViewer } from '../../../../src/lib/commander/homeGameLocation';
+import { noteHomeGameAddressViews } from '../../../../src/lib/commander/homeGameAddressViews';
 
 let _supabase = null;
 function getSupabase() {
@@ -146,6 +147,8 @@ async function listEvents(req, res) {
         my_confirmed: myRsvp?.response === 'yes' && myRsvp.is_confirmed === true,
       };
     });
+
+    await noteHomeGameAddressViews(getSupabase(), { viewerId: user.id, games: events, source: 'event' });
 
     return res.status(200).json({ events });
   } catch (error) {
@@ -292,6 +295,8 @@ async function createEvent(req, res) {
         response: 'yes',
         is_confirmed: true
       }), 'home-games/events/index:commander_home_rsvps.insert');
+
+    await noteHomeGameAddressViews(getSupabase(), { viewerId: user.id, games: event, source: 'event' });
 
     return res.status(201).json({ event });
   } catch (error) {
