@@ -19,7 +19,7 @@ import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { authorizeInternalProbe, recordCronRun } from '../../../src/lib/probe/internalJobAuth';
 import { runCageReconciliation, RUNBOOK_PATH } from '../../../src/lib/commander/cageReconciliationCheck';
-import { classifyCashTxType } from '../cashier';
+import { classifyCashTxType, summarizeCashierDay } from '../cashier';
 
 export const CRON_JOB_NAME = '/commander/internal/cage-reconciliation';
 export const config = { maxDuration: 60 };
@@ -48,9 +48,7 @@ export default async function handler(req, res) {
 
   let report;
   try {
-    // The Cashier page summary leg joins when pages/api/cashier.js exports
-    // its summary builder; until then it is reported in legs_unavailable.
-    report = await runCageReconciliation(db, { classify: classifyCashTxType, cashierSummary: null });
+    report = await runCageReconciliation(db, { classify: classifyCashTxType, cashierSummary: summarizeCashierDay });
   } catch (err) {
     const error = `Reconciliation Could Not Run: ${String(err?.message || err).slice(0, 200)} (runbook ${RUNBOOK_PATH})`;
     console.error('[cage-reconciliation] could not run', requestId, err?.message || err);

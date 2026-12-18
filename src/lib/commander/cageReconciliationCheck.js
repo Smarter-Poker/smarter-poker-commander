@@ -102,11 +102,11 @@ export async function drawerFiguresForDay(db, venueId, dayKey, deps) {
 
   // Cashier page: GET /api/cashier summary for the day.
   if (typeof deps.cashierSummary === 'function') {
-    const normalized = rows.map((r) => ({ ...r, type: classify(r) }));
-    const summary = deps.cashierSummary(normalized);
+    // The raw rows: the Cashier summary classifies them its own way.
+    const summary = deps.cashierSummary(rows);
     figures.cashier_summary = expectedDrawerCash({ openingBank: bank ?? 0, netCashFlow: summary?.net_cash_flow });
   } else {
-    unavailable.cashier_summary = 'pages/api/cashier.js does not export its summary builder (buildDailySummary)';
+    unavailable.cashier_summary = 'no cashier summary builder was given';
   }
 
   // Close Day: the day's money summary, then the reconciliation with the

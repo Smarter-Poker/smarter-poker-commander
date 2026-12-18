@@ -143,6 +143,16 @@ function normalizeRow(tx) {
   };
 }
 
+/**
+ * The Cashier page's day summary from raw ledger rows, exactly as GET builds
+ * it (normalizeRow, then buildDailySummary). The nightly cage reconciliation
+ * (src/lib/commander/cageReconciliationCheck.js) uses it so the Cashier leg is
+ * the screen's own number, not a copy of its arithmetic.
+ */
+export function summarizeCashierDay(rawTransactions) {
+  return buildDailySummary((rawTransactions || []).map(normalizeRow));
+}
+
 function buildDailySummary(transactions) {
   const active = transactions.filter(t => !t.voided_at && t.type !== 'void');
   const voided = transactions.filter(t => !!t.voided_at && t.type !== 'void');

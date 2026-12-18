@@ -9,7 +9,7 @@ import { createMemoryDb } from './helpers/memoryDb';
 import {
   compareDrawerFigures, rawLedgerDrawer, runCageReconciliation, TOLERANCE_CENTS,
 } from '../../src/lib/commander/cageReconciliationCheck';
-import { classifyCashTxType } from '../../pages/api/cashier';
+import { classifyCashTxType, summarizeCashierDay } from '../../pages/api/cashier';
 
 const NOW = Date.parse('2026-12-18T11:10:00Z'); // 05:10 in Chicago
 const DAY = '2026-12-17';
@@ -137,3 +137,24 @@ describe('runCageReconciliation', () => {
     await expect(runCageReconciliation(dbFor([]).client, { now: () => NOW })).rejects.toThrow(/classifier/);
   });
 });
+
+describe('the four screens agree on a real mixed day (2026-12-18)', () => {
+  it('cashier summary, close day, Z report and raw ledger give one expected drawer', async () => {
+    const rows = [
+      tx(9, 'buy_in', 300),
+      tx(9, 'time_purchase', 40),
+      tx(9, 'membership', 25),
+      tx(9, 'cash_out', 120),
+      tx(9, 'cash_out', 75, { notes: '[PROMO PAYOUT] High Hand' }),
+      tx(9, 'cash_out', 200, { notes: '[CHIP FILL] Table #2' }),
+      tx(9, 'buy_in', 999, { voided_at: AT }),
+      tx(9, 'buy_in', 60, { notes: '[MEMBER:aaaaaaaa-0000-4000-8000-000000000001] Tournament Rebuy: Ann (ID: bbbbbbbb-0000-4000-8000-000000000002)' }),
+    ];
+    const r = await runCageReconciliation(dbFor(rows, { 9: 1000 }).client, deps({ cashierSummary: summarizeCashierDay }));
+    expect(r.legs_unavailable).toEqual({});
+    expect(r.errors).toEqual([]);
+    expect(r.findings).toEqual([]);
+    expect(r.ok).toBe(true);
+  });
+});
+
