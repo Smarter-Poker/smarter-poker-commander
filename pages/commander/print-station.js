@@ -3753,7 +3753,7 @@ export default function PrintStation() {
                   </div>
                 </div>
               </div>
-              <SatinButton variant="primary" type="submit" className="w-full min-h-[44px] rounded-xl text-white text-sm font-bold">
+              <SatinButton variant="primary" type="submit" className="w-full px-2 min-h-[44px] rounded-xl text-white text-sm font-bold">
                 Print 80mm Tournament Seat + Dealer Add-On Receipt
               </SatinButton>
             </form>
