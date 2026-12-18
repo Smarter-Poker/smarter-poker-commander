@@ -26,9 +26,9 @@ async function open(page: Page, route: string) {
   await page.goto(route, { waitUntil: 'domcontentloaded' });
   await settle(page);
   await unlockIfGated(page);
-  // The scan detector is loaded after the page.
-  await page.waitForFunction(() => (window as unknown as { __commanderPowerHostActive?: boolean }).__commanderPowerHostActive, undefined, { timeout: 30_000 });
 }
+/** The scan detector of a staff page is loaded after it; the dealer tablet runs its own. */
+const detectorReady = (page: Page) => page.waitForFunction(() => (window as unknown as { __commanderPowerHostActive?: boolean }).__commanderPowerHostActive, undefined, { timeout: 30_000 });
 const staff = { id: 's1', user_id: 's1', venue_id: VENUE_ID, display_name: 'Pin Owner', role: 'owner' };
 
 test('the shared staff PIN window keeps every digit, ignores a scan, and Enter never presses a digit', async ({ page, context, baseURL }) => {
@@ -40,6 +40,7 @@ test('the shared staff PIN window keeps every digit, ignores a scan, and Enter n
     return undefined;
   });
   await open(page, '/commander/time-billing');
+  await detectorReady(page);
   const pins = await pinsSentTo(context, /\/staff\/verify-pin$/, { valid: true, staff });
   await page.getByRole('button', { name: /^Stop/ }).first().click();
   const pad: Locator = page.getByRole('dialog', { name: 'Enter Staff PIN' });
@@ -76,6 +77,7 @@ test('the time clock punches once for a fast PIN, and never for a scan', async (
   await fakeRoom(context, baseURL);
   const pins = await pinsSentTo(context, /\/time-clock$/, { action: 'clock_in', staff_name: 'Pin Owner' });
   await open(page, '/commander/time-clock');
+  await detectorReady(page);
   await expect(page.getByRole('heading', { name: 'Enter Your 4-Digit Staff PIN' })).toBeVisible();
   // The scan's first four digits are a whole PIN; they must not punch.
   await type(page, '0123456789', 15);
@@ -97,6 +99,7 @@ test('the dealer tablet lock screen takes the keyboard and a fast PIN', async ({
   await expect(pad).toBeVisible();
   await expect.poll(() => pad.evaluate((node) => node.contains(document.activeElement))).toBe(true);
   await type(page, '2468', 90);
+  expect(await page.evaluate(() => (window as unknown as { __commanderWedgeBurstUntil?: number }).__commanderWedgeBurstUntil || 0), 'the tablet took it for a scan burst').toBeGreaterThan(0);
   await page.keyboard.press('Enter');
   await expect.poll(() => pins).toEqual(['2468']);
   await expect(pad).toHaveCount(0);
