@@ -2,7 +2,7 @@
  * One live tournament entry per person (2026-12-17).
  *
  * Two partial unique indexes on commander_tournament_entries
- * (supabase/migrations/20261217222000_commander_tournament_entry_live_identity.sql)
+ * (supabase/migrations/20261218023535_commander_tournament_entry_live_identity.sql)
  * make the database refuse a second live entry for the same person in the
  * same tournament:
  *
@@ -20,13 +20,11 @@
  * cancelled entries are outside it, so a re-entry, a paid finish and an
  * unregister never meet the index.
  *
- * Entries seated by a qualifier seeding function carry one of the markers
- * below and are outside the index too: those functions insert one row per
- * qualifier inside one statement or one database function without looking for
- * the player's own registration, and a single collision would abort the whole
- * seeding. They keep today's behaviour until they adopt an existing entry.
+ * Seeded qualifiers are inside the rule like everyone else (2026-12-18): the
+ * freeroll seeders and the league final adopt the person's own live entry
+ * (commander_adopt_live_entry) instead of inserting a second one.
  *
- * tests/unit/tournamentEntryLiveIdentity.law.test.js keeps these lists equal
+ * tests/unit/tournamentEntryLiveIdentity.test.js keeps these lists equal
  * to the migration.
  */
 import { LIVE_ENTRY_STATUSES } from './tournamentEntryStatus';
@@ -36,8 +34,6 @@ export const LIVE_PLAYER_ENTRY_INDEX = 'uq_commander_entries_live_player';
 export const LIVE_MEMBER_ENTRY_INDEX = 'uq_commander_entries_live_member';
 
 export const LIVE_IDENTITY_STATUSES = Object.freeze([...LIVE_ENTRY_STATUSES, 'alternate']);
-
-export const SEEDED_ENTRY_MARKERS = Object.freeze(['qualification_id', 'league_qualifier_of']);
 
 function errorText(error) {
   if (!error) return '';
@@ -65,7 +61,6 @@ export function isLiveEntryIdentityConflict(error) {
 export function liveIdentityKeys(row) {
   if (!row || !LIVE_IDENTITY_STATUSES.includes(String(row.status || ''))) return [];
   const meta = row.metadata && typeof row.metadata === 'object' && !Array.isArray(row.metadata) ? row.metadata : {};
-  if (SEEDED_ENTRY_MARKERS.some((key) => Object.prototype.hasOwnProperty.call(meta, key))) return [];
   if (row.player_id) return [[LIVE_PLAYER_ENTRY_INDEX, `${row.tournament_id}|${row.player_id}`]];
   const member = meta.member_id;
   if (member !== null && member !== undefined && String(member) !== '') return [[LIVE_MEMBER_ENTRY_INDEX, `${row.tournament_id}|${member}`]];

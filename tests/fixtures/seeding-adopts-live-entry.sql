@@ -11,8 +11,10 @@ CREATE TABLE public.commander_tournament_entries (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tournament_id uuid REFERENCES public.commander_tournaments,
   player_id uuid, player_name text, current_chips integer, status text NOT NULL, registration_method text,
   registered_at timestamptz, addon_taken boolean DEFAULT false, total_invested numeric DEFAULT 0,
-  table_number integer, seat_number integer, metadata jsonb DEFAULT '{}'
+  table_number integer, seat_number integer, payment_method text, cancelled_at timestamptz, notes text, metadata jsonb DEFAULT '{}'
 );
+CREATE UNIQUE INDEX uq_commander_entries_live_seat ON public.commander_tournament_entries (tournament_id, table_number, seat_number)
+  WHERE status IN ('registered', 'seated', 'active') AND table_number IS NOT NULL AND seat_number IS NOT NULL;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO service_role;
 
 INSERT INTO public.commander_freerolls (id, venue_id) VALUES ('f0000000-0000-4000-8000-000000000001', 1);
