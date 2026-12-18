@@ -1,0 +1,181 @@
+/**
+ * /api/internal/cashier-probe and /api/internal/cage-reconciliation: the
+ * contract the Open Claw dispatcher relies on (2026-12-18). Cores are mocked;
+ * under test are auth (hub ticket or CRON_SECRET, loud 503 when neither is
+ * configured), the cron_execution_log record, 200/500 by outcome with the
+ * runbook named, and how the probe calls the real route handlers.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { mintProbeTicket } from '../../src/lib/probe/ticket.js';
+import { promiseLike } from './helpers/memoryDb';
+
+const probe = { report: null, deps: null, throws: null };
+const recon = { report: null, deps: null, throws: null };
+vi.mock('../../src/lib/probe/cashierProbe.mjs', async (orig) => ({
+  ...await orig(),
+  runCashierProbe: vi.fn(async (deps) => {
+    probe.deps = deps;
+    if (probe.throws) throw probe.throws;
+    return probe.report;
+  }),
+}));
+vi.mock('../../src/lib/commander/cageReconciliationCheck', async (orig) => ({
+  ...await orig(),
+  runCageReconciliation: vi.fn(async (_db, deps) => {
+    recon.deps = deps;
+    if (recon.throws) throw recon.throws;
+    return recon.report;
+  }),
+}));
+const db = { inserts: [] };
+vi.mock('../../src/lib/supabaseServerClient', () => ({
+  createClient: () => ({
+    from: (table) => ({ insert: (row) => { db.inserts.push({ table, row }); return promiseLike({ error: null }); } }),
+  }),
+}));
+
+function mockRes() {
+  const res = { statusCode: 200, headers: {}, body: null };
+  res.setHeader = (k, v) => { res.headers[k] = v; };
+  res.status = (c) => { res.statusCode = c; return res; };
+  res.json = (b) => { res.body = b; return res; };
+  return res;
+}
+const ticketReq = () => ({ method: 'GET', headers: { 'x-probe-ticket': mintProbeTicket('jwt-secret') } });
+
+beforeEach(() => {
+  vi.resetModules();
+  db.inserts = [];
+  recon.throws = null;
+  probe.throws = null;
+  process.env.SUPABASE_JWT_SECRET = 'jwt-secret';
+  process.env.CRON_SECRET = 'cron-secret';
+  process.env.COMMANDER_STAFF_SESSION_SECRET = 'unit-staff-session-secret';
+  probe.report = { ok: true, refused: false, steps: [{ name: 'register', ok: true, ms: 3, detail: '' }], failures: [], elapsed_ms: 3 };
+  recon.report = { ok: true, venues_seen: 2, checked: 2, findings: [], errors: [], legs_unavailable: {} };
+});
+
+for (const [route, jobName] of [
+  ['cashier-probe', '/commander/internal/cashier-probe'],
+  ['cage-reconciliation', '/commander/internal/cage-reconciliation'],
+]) {
+  describe(`/api/internal/${route}: auth and run record`, () => {
+    const load = async () => (await import(`../../pages/api/internal/${route}.js`)).default;
+
+    it('rejects non-GET', async () => {
+      const res = mockRes();
+      await (await load())({ method: 'POST', headers: {} }, res);
+      expect(res.statusCode).toBe(405);
+    });
+
+    it('503 (never a silent pass) when neither secret is configured', async () => {
+      delete process.env.SUPABASE_JWT_SECRET;
+      delete process.env.CRON_SECRET;
+      const res = mockRes();
+      await (await load())(ticketReq(), res);
+      expect(res.statusCode).toBe(503);
+    });
+
+    it('401 without a ticket or bearer, and runs nothing', async () => {
+      const res = mockRes();
+      await (await load())({ method: 'GET', headers: { authorization: 'Bearer wrong' } }, res);
+      expect(res.statusCode).toBe(401);
+      expect(db.inserts).toEqual([]);
+    });
+
+    it('accepts the hub ticket and the CRON_SECRET bearer; 200 records success', async () => {
+      const res = mockRes();
+      await (await load())(ticketReq(), res);
+      expect(res.statusCode).toBe(200);
+      expect(res.body.auth).toBe('hub-ticket');
+      expect(db.inserts).toEqual([expect.objectContaining({ table: 'cron_execution_log', row: expect.objectContaining({ job_name: jobName, status: 'success' }) })]);
+      const res2 = mockRes();
+      await (await load())({ method: 'GET', headers: { authorization: 'Bearer cron-secret' } }, res2);
+      expect(res2.body.auth).toBe('cron-secret');
+    });
+  });
+}
+
+describe('/api/internal/cashier-probe: outcome and wiring', () => {
+  const load = async () => import('../../pages/api/internal/cashier-probe.js');
+
+  it('a failing step answers 500 with the code, the step and the runbook, and records the error', async () => {
+    probe.report = {
+      ok: false, refused: true, elapsed_ms: 1,
+      steps: [{ name: 'sandbox_guard', ok: false, ms: 1, detail: 'venue 5 is not flagged sandbox', code: 'SANDBOX_REFUSED' }],
+      failures: [{ name: 'sandbox_guard', ok: false, ms: 1, detail: 'venue 5 is not flagged sandbox', code: 'SANDBOX_REFUSED' }],
+    };
+    const res = mockRes();
+    await (await load()).default(ticketReq(), res);
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toMatchObject({ ok: false, failure_code: 'SANDBOX_REFUSED', failed_steps: ['sandbox_guard SANDBOX_REFUSED'], runbook: 'docs/runbooks/cashier.md' });
+    expect(res.body.message).toMatch(/docs\/runbooks\/cashier\.md/);
+    expect(db.inserts[0].row).toMatchObject({ status: 'error' });
+    expect(db.inserts[0].row.error).toMatch(/runbook docs\/runbooks\/cashier\.md/);
+  });
+
+  it('reads config only from the four env var names and signs a staff session for the probe staff row', async () => {
+    process.env.CASHIER_PROBE_VENUE_ID = '77';
+    const res = mockRes();
+    await (await load()).default(ticketReq(), res);
+    expect(Object.keys(probe.deps.rawConfig)).toEqual(['venueId', 'memberId', 'tournamentId', 'staffId']);
+    expect(probe.deps.rawConfig.venueId).toBe('77');
+    const session = await probe.deps.prepareStaff({ id: 's-1', role: 'cashier', venue_id: 77, display_name: 'Probe' });
+    expect(session).toMatchObject({ id: 's-1', role: 'cashier', venue_id: 77, user_id: null });
+    expect(typeof session.sig).toBe('string');
+    // The session never appears in the response.
+    expect(JSON.stringify(res.body)).not.toContain(session.sig);
+  });
+
+  it('a probe that cannot run at all is a 500, never a pass', async () => {
+    probe.throws = new Error('no signing secret');
+    const res = mockRes();
+    await (await load()).default(ticketReq(), res);
+    expect(res.statusCode).toBe(500);
+    expect(res.body.failure_code).toBe('PROBE_UNAVAILABLE');
+    expect(db.inserts[0].row.status).toBe('error');
+  });
+
+  it('callRoute hands the handler the session header, method, url and query, and returns its answer', async () => {
+    const { callRoute } = await load();
+    let seen = null;
+    const out = await callRoute(async (req, res) => { seen = req; res.status(201).json({ success: true }); }, {
+      method: 'POST', url: '/api/commander/tournaments/t-1/register', query: { id: 't-1' }, body: { a: 1 }, session: { id: 's' }, requestId: 'r',
+    });
+    expect(out).toEqual({ status: 201, body: { success: true } });
+    expect(JSON.parse(seen.headers['x-staff-session'])).toEqual({ id: 's' });
+    expect(seen.query).toEqual({ id: 't-1' });
+  });
+});
+
+describe('/api/internal/cage-reconciliation: outcome', () => {
+  const load = async () => (await import('../../pages/api/internal/cage-reconciliation.js')).default;
+
+  it('passes the ledger classifier to the check', async () => {
+    await (await load())(ticketReq(), mockRes());
+    expect(typeof recon.deps.classify).toBe('function');
+  });
+
+  it('findings answer 500 with each venue-day, the four numbers and the runbook', async () => {
+    recon.report = {
+      ok: false, venues_seen: 1, checked: 1, errors: [], legs_unavailable: {},
+      findings: [{ venue_id: 7, business_date: '2026-12-17', figures: { close_day: 600, z_report: 600, raw_ledger: 595 }, disagreeing: ['raw_ledger'], reference: 'close_day', spread: 5 }],
+    };
+    const res = mockRes();
+    await (await load())(ticketReq(), res);
+    expect(res.statusCode).toBe(500);
+    expect(res.body.failure_code).toBe('DRAWER_FIGURES_DISAGREE');
+    expect(res.body.findings).toHaveLength(1);
+    expect(db.inserts[0].row.error).toMatch(/venue 7 2026-12-17: raw_ledger disagree \(close_day 600, z_report 600, raw_ledger 595\)/);
+    expect(db.inserts[0].row.error).toMatch(/docs\/runbooks\/cashier\.md/);
+  });
+
+  it('a check that cannot run is a 500, never a pass', async () => {
+    recon.throws = new Error('db down');
+    const res = mockRes();
+    await (await load())(ticketReq(), res);
+    expect(res.statusCode).toBe(500);
+    expect(res.body.failure_code).toBe('RECONCILIATION_UNAVAILABLE');
+    expect(db.inserts[0].row.status).toBe('error');
+  });
+});
