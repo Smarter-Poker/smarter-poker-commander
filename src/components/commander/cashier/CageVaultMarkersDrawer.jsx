@@ -28,6 +28,7 @@ import {
 } from '../../../lib/commander/cageVault';
 import { extractErrorMessage, formatCurrency } from './cashierUtils';
 import { UNCONFIRMED_SAME_NAME, cageMemberId, isNameOnlyRecord, markerExposure } from './cageMemberIdentity';
+import { useDialogFocus } from '../shared/Satin';
 
 const TABS = [
   { key: 'vault', label: 'Main Vault', Icon: Vault },
@@ -104,6 +105,7 @@ export default function CageVaultMarkersDrawer({
   onClose,
   onNotify,
 }) {
+  const sheetRef = useDialogFocus({ onDismiss: onClose });
   const [activeTab, setActiveTab] = useState(
     TABS.some((t) => t.key === initialTab) ? initialTab : 'vault'
   );
@@ -545,6 +547,7 @@ export default function CageVaultMarkersDrawer({
       onClick={onClose}
     >
       <div
+        ref={sheetRef} tabIndex={-1}
         className="w-full max-w-2xl bg-[#040D18] border-l-2 border-[#445E77] h-full flex flex-col text-[#F2F7FF] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >

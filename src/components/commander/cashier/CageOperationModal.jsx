@@ -6,7 +6,7 @@ import { useConfirmationClub } from '../../../lib/commander/clubConfirmation';
  */
 import { useState, useEffect } from 'react';
 import { Banknote, DollarSign, Users, Layers, ArrowDownLeft, ArrowUpRight, Lock, CheckCircle2, Loader2, X } from 'lucide-react';
-import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
+import { SatinButton, SatinChip, SatinPanel, useDialogFocus } from '../shared/Satin';
 import { SatinInput } from '../shared/SatinForms';
 import dlg from './CashierDialogs.module.css';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
@@ -62,6 +62,8 @@ export default function CageOperationModal({
   verifiedStaff = null,
   onLockPin,
 }) {
+  // The page owns Escape: it closes the windows in order.
+  const sheetRef = useDialogFocus({ disableEscape: true });
   const club = useConfirmationClub();
   const cfg = MODE_CONFIG[mode] || MODE_CONFIG.cash_out;
   const ModeIcon = cfg.Icon;
@@ -122,7 +124,7 @@ export default function CageOperationModal({
 
   return (
     <div className={`fixed inset-0 z-50 ${dlg.scrim}`} onClick={onClose}>
-      <div className={`cmd-satin-sheet ${dlg.sheet} ${dlg.sheetWide}`} onClick={e => e.stopPropagation()}>
+      <div ref={sheetRef} role="dialog" aria-modal="true" aria-label={cfg.title} tabIndex={-1} className={`cmd-satin-sheet ${dlg.sheet} ${dlg.sheetWide}`} onClick={e => e.stopPropagation()}>
         <div className={dlg.head}>
           <div className={dlg.headText}>
             <span className={dlg.headIcon} aria-hidden="true"><ModeIcon size={21} /></span>

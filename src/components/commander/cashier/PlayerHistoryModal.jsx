@@ -3,7 +3,7 @@
  * Lazy-loaded via next/dynamic on /commander/cashier.
  */
 import { Users, Loader2, Receipt, X, History } from 'lucide-react';
-import { SatinButton, SatinPanel } from '../shared/Satin';
+import { SatinButton, SatinPanel, useDialogFocus } from '../shared/Satin';
 import dlg from './CashierDialogs.module.css';
 import { cashTxPaymentMethodLabel } from '../../../lib/commander/paymentMethods';
 import { getTxDisplayMeta, resolveTxType, formatCurrency, displayTxNotes } from './cashierUtils';
@@ -16,6 +16,8 @@ export default function PlayerHistoryModal({
   onClose,
   onPreviewReceipt,
 }) {
+  // The page owns Escape: it closes the windows in order.
+  const sheetRef = useDialogFocus({ disableEscape: true });
   // Rows tied to this player by id, and rows that only share the name
   // (matched_by: 'name'). The second kind may be another person: it is listed
   // apart and is never part of the totals.
@@ -77,7 +79,7 @@ export default function PlayerHistoryModal({
 
   return (
     <div className={`fixed inset-0 z-50 ${dlg.scrim} ${dlg.scrimCover}`} onClick={onClose}>
-      <div className={`cmd-satin-sheet ${dlg.sheet} ${dlg.sheetMedium}`} onClick={e => e.stopPropagation()}>
+      <div ref={sheetRef} role="dialog" aria-modal="true" aria-label="Transaction History" tabIndex={-1} className={`cmd-satin-sheet ${dlg.sheet} ${dlg.sheetMedium}`} onClick={e => e.stopPropagation()}>
         <div className={dlg.head}>
           <div className={dlg.headText}>
             <span className={dlg.headIcon} aria-hidden="true"><History size={21} /></span>

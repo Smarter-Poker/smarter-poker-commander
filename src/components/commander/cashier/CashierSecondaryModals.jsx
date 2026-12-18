@@ -1,5 +1,5 @@
 import { useConfirmationClub } from '../../../lib/commander/clubConfirmation';
-import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
+import { SatinButton, SatinChip, SatinPanel, useDialogFocus } from '../shared/Satin';
 import { SatinInput } from '../shared/SatinForms';
 import dlg from './CashierDialogs.module.css';
 /**
@@ -280,6 +280,8 @@ export function CashierAddTimeModal({
   timeRateUnavailableLabel = 'Time Rate Unavailable',
   retryPricingLabel = 'Retry Pricing',
 }) {
+  // The page owns Escape: it closes the windows in order.
+  const sheetRef = useDialogFocus({ disableEscape: true });
   const selectedOpt = selectedTime
     ? (timeOptions.find((o) => o.key === selectedTime)
       || timeOptions.find((o) => o.minutes === selectedTime)
@@ -289,7 +291,7 @@ export function CashierAddTimeModal({
 
   return (
     <div className={`fixed inset-0 z-50 ${dlg.scrim}`} onClick={onClose}>
-      <div className={`cmd-satin-sheet ${dlg.sheet} ${dlg.sheetWide}`} onClick={(e) => e.stopPropagation()}>
+      <div ref={sheetRef} role="dialog" aria-modal="true" aria-label="Add Time" tabIndex={-1} className={`cmd-satin-sheet ${dlg.sheet} ${dlg.sheetWide}`} onClick={(e) => e.stopPropagation()}>
         <DialogHead title="Add Time" closeLabel="Close Add Time Modal" onClose={onClose} Icon={Clock} />
         <div className={`${dlg.body} ${dlg.split}`}>
           <div className={`${dlg.stack} ${dlg.splitLead}`}>
@@ -440,11 +442,13 @@ export function CashierAddTimeModal({
 }
 
 export function CashierPinKeypad({ pinDigits, pinError, pinVerifying, onDigit, onDelete, onSubmit, onClose }) {
+  // The page owns Escape: it closes the windows in order.
+  const sheetRef = useDialogFocus({ disableEscape: true, focusSheet: true });
   const club = useConfirmationClub();
   const canSubmit = !pinVerifying && pinDigits.length === 4;
   return (
     <div className={`fixed inset-0 z-[60] ${dlg.scrim} ${dlg.scrimKeypad}`} onClick={onClose}>
-      <div className={`cmd-satin-sheet ${dlg.sheet} ${dlg.sheetNarrow} ${dlg.sheetKeypad}`} onClick={(e) => e.stopPropagation()}>
+      <div ref={sheetRef} role="dialog" aria-modal="true" aria-label="Enter Employee PIN" tabIndex={-1} className={`cmd-satin-sheet ${dlg.sheet} ${dlg.sheetNarrow} ${dlg.sheetKeypad}`} onClick={(e) => e.stopPropagation()}>
         <div className={dlg.body}>
           <div className={dlg.pinHead}>
             <span className={dlg.pinTitle}>
@@ -538,12 +542,14 @@ export function CashierPlayerSearchModal({
   onScanResult,
   onSelectMember,
 }) {
+  // The page owns Escape: it closes the windows in order.
+  const sheetRef = useDialogFocus({ disableEscape: true });
   return (
     <div
       className={`fixed inset-0 z-50 ${dlg.scrim} ${dlg.scrimCover}`}
       onClick={onClose}
     >
-      <div className={`cmd-satin-sheet ${dlg.sheet} ${dlg.sheetMedium}`} onClick={(e) => e.stopPropagation()}>
+      <div ref={sheetRef} role="dialog" aria-modal="true" aria-label="Find Player" tabIndex={-1} className={`cmd-satin-sheet ${dlg.sheet} ${dlg.sheetMedium}`} onClick={(e) => e.stopPropagation()}>
         <DialogHead title="Find Player" closeLabel="Close Find Player" onClose={onClose} Icon={Search} />
         <div className={dlg.body}>
           <SatinButton variant="primary" size="lg" onClick={onStartScan} className={dlg.submit}>
@@ -674,10 +680,12 @@ export function CashierBuyInModal({
   onLockPin,
   onRequestPin,
 }) {
+  // The page owns Escape: it closes the windows in order.
+  const sheetRef = useDialogFocus({ disableEscape: true });
   const parsedAmount = parseFloat(buyInAmount);
   return (
     <div className={`fixed inset-0 z-50 ${dlg.scrim}`} onClick={onClose}>
-      <div className={`cmd-satin-sheet ${dlg.sheet} ${dlg.sheetWide}`} onClick={(e) => e.stopPropagation()}>
+      <div ref={sheetRef} role="dialog" aria-modal="true" aria-label="Cash Game Buy-In" tabIndex={-1} className={`cmd-satin-sheet ${dlg.sheet} ${dlg.sheetWide}`} onClick={(e) => e.stopPropagation()}>
         <DialogHead title="Cash Game Buy-In" closeLabel="Close Buy-In Modal" onClose={onClose} Icon={Receipt} />
         <div className={`${dlg.body} ${dlg.split}`}>
           <div className={`${dlg.stack} ${dlg.splitLead}`}>
@@ -778,6 +786,8 @@ export function CashierMembershipModal({
   onLockPin,
   onRequestPin,
 }) {
+  // The page owns Escape: it closes the windows in order.
+  const sheetRef = useDialogFocus({ disableEscape: true });
   const activeTier = selectedTier ? membershipTiers.find((t) => t.planId === selectedTier) : null;
   const quote = membershipQuote && activeTier && membershipQuote.plan_id === activeTier.planId ? membershipQuote : null;
   const dueAmount = quote ? Number(quote.final_price) : (activeTier?.price || 0);
@@ -789,7 +799,7 @@ export function CashierMembershipModal({
   const quoteMissing = Boolean(activeTier && selectedPlayer?.id && !String(selectedPlayer.id).startsWith('wl-') && !quote);
   return (
     <div className={`fixed inset-0 z-50 ${dlg.scrim}`} onClick={onClose}>
-      <div className={`cmd-satin-sheet ${dlg.sheet} ${dlg.sheetWide}`} onClick={(e) => e.stopPropagation()}>
+      <div ref={sheetRef} role="dialog" aria-modal="true" aria-label="Update Membership" tabIndex={-1} className={`cmd-satin-sheet ${dlg.sheet} ${dlg.sheetWide}`} onClick={(e) => e.stopPropagation()}>
         <DialogHead title="Update Membership" closeLabel="Close Membership Modal" onClose={onClose} Icon={Crown} />
         <div className={`${dlg.body} ${dlg.split}`}>
           <div className={`${dlg.stack} ${dlg.splitLead}`}>
