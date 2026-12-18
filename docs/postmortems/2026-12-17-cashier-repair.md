@@ -655,3 +655,30 @@ hourly run and the nightly drawer check are scheduled by hub PR #4313.
 - Fix: the helper is off the list.
 - Guard: the manifest check, which runs on every pull request, rejects a listed
   function that a migration keeps from the server role.
+
+**49. A PIN typed quickly lost digits on every other pad too.**
+- Saw: the Cashier's pad was fixed; five more screens had the same listener.
+- Why: each pad had its own copy of the rule for telling a card scan from typing.
+- Fix: one keyboard handler, `usePinPadKeys`, for every pad, the Cashier included.
+- Guard: `pinPads.law` fails on any page that reads PIN digits its own way.
+
+**50. Buttons had no padding across Commander, not only in the Cashier.**
+- Why: the shared style had no precedence, so the browser reset always won. The
+  first fix padded the cashier's buttons one by one and left the cause.
+- Fix: the shared style ties the reset and loads after it.
+- Guard: `satinButtonPadding.law`, and every staff page measured in a browser.
+
+**51. The hourly check could pass while most cage operations were broken.**
+- Why: it only registered a player and undid it.
+- Fix: every cage operation, its retry and its undo, with the books compared to
+  the start each time. First run 1:42 PM Central, 40 of 40.
+- Guard: the check itself, and `test-cashier-probe.sh`, which kills it at every step.
+
+**52. A finished sale left its own "Unconfirmed" warning on screen.**
+- Why: messages had no link to the sale they were about.
+- Fix: a message names its sale, and that sale's success clears it.
+- Guard: `cashierMessageStack`, and the lost-answer browser tests.
+
+**53. The cashier page was 2,498 lines, where these defects hid.**
+- Fix: split by job, text moved unchanged.
+- Guard: `cashierFileSize.law`; its ceiling only goes down.
