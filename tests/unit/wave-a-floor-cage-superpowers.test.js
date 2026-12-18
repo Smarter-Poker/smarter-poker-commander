@@ -443,7 +443,7 @@ describe('Wave A — Behavioral API Handlers (Title 31, Player Vault, Auto-Comp 
     // Overdraft attempt ($6,000 > $5,000) returns 400 Insufficient Box Balance
     const overdraft = makeReqRes({
       method: 'POST',
-      body: { venue_id: 77, action: 'withdraw', box_number: '12', amount: 6000 },
+      body: { venue_id: 77, action: 'withdraw', identity_confirmed: true, box_number: '12', amount: 6000 },
     });
     await handler(overdraft.req, overdraft.res);
     expect(overdraft.res.statusCode).toBe(400);
@@ -452,7 +452,7 @@ describe('Wave A — Behavioral API Handlers (Title 31, Player Vault, Auto-Comp 
     // Valid withdrawal ($2,000) updates balance to $3,000 and appends history
     const wd = makeReqRes({
       method: 'POST',
-      body: { venue_id: 77, action: 'withdraw', box_number: '12', amount: 2000, note: 'Cash Game Buy-In' },
+      body: { venue_id: 77, action: 'withdraw', identity_confirmed: true, box_number: '12', amount: 2000, note: 'Cash Game Buy-In' },
     });
     await handler(wd.req, wd.res);
     expect(wd.res.statusCode).toBe(200);

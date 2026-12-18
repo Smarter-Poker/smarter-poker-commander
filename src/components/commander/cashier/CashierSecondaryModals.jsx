@@ -499,6 +499,8 @@ export function CashierPlayerSearchModal({
   searchResults,
   searchLoading,
   searchLoadedOnce,
+  searchError = false,
+  onRetrySearch,
   onClose,
   onStartScan,
   onScanResult,
@@ -604,13 +606,22 @@ export function CashierPlayerSearchModal({
           </div>
         )}
 
-        {searchQuery.length >= 2 && searchResults.length === 0 && !searchLoading && (
+        {searchError && !searchLoading && (
+          <div role="alert" data-testid="cashier-player-search-error" className="text-center py-6">
+            <p className="text-sm font-semibold text-[#EF4444] mb-3">Could Not Search Players</p>
+            <SatinButton variant="secondary" onClick={onRetrySearch} className="min-h-[44px] px-4 text-xs font-bold">
+              Retry
+            </SatinButton>
+          </div>
+        )}
+
+        {!searchError && searchQuery.length >= 2 && searchResults.length === 0 && !searchLoading && (
           <div className="text-center py-6">
             <p className="text-sm text-[#BDD0E2]">No Players Found For &quot;{searchQuery}&quot;</p>
           </div>
         )}
 
-        {searchResults.length === 0 && !searchQuery && !searchLoading && searchLoadedOnce && (
+        {!searchError && searchResults.length === 0 && !searchQuery && !searchLoading && searchLoadedOnce && (
           <div className="text-center py-6">
             <p className="text-sm text-[#BDD0E2]">No Recent Members Found</p>
           </div>
@@ -733,6 +744,7 @@ export function CashierMembershipModal({
   membershipQuote = null,
   membershipQuoteError = '',
   membershipQuoteLoading = false,
+  onRetryMembershipQuote,
   membershipPromoInput = '',
   setMembershipPromoInput = () => {},
   membershipPromo = '',
@@ -763,6 +775,9 @@ export function CashierMembershipModal({
   const credit = quote ? Number(quote.upgrade_credit || 0) : 0;
   const promoOff = quote ? Number(quote.promo_discount || 0) : 0;
   const promoBlocked = Boolean(membershipPromo) && !quote;
+  // A member's price comes from the server quote (credit and promo applied).
+  // With no quote there is no price to collect: the list price is not shown as due.
+  const quoteMissing = Boolean(activeTier && selectedPlayer?.id && !String(selectedPlayer.id).startsWith('wl-') && !quote);
   return (
     <div className="fixed inset-0 bg-black/90 z-50 flex flex-col" onClick={onClose}>
       <div className="bg-[#040D18] w-full h-full overflow-y-auto p-5" onClick={(e) => e.stopPropagation()}>
@@ -852,7 +867,14 @@ export function CashierMembershipModal({
               )}
             </div>
             {membershipQuoteError && (
-              <p role="alert" className="mt-1.5 text-xs font-semibold text-[#EF4444]">{membershipQuoteError}</p>
+              <div role="alert" data-testid="membership-quote-error" className="mt-1.5 flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-[#EF4444]">{membershipQuoteError}</p>
+                {quoteMissing && !membershipQuoteLoading && typeof onRetryMembershipQuote === 'function' && (
+                  <SatinButton variant="secondary" onClick={onRetryMembershipQuote} className="min-h-[44px] px-4 text-xs font-bold shrink-0">
+                    Retry
+                  </SatinButton>
+                )}
+              </div>
             )}
           </div>
         )}
@@ -879,7 +901,7 @@ export function CashierMembershipModal({
             )}
             <div className="flex items-center justify-between pt-1">
               <span className="text-sm font-semibold text-[#F2F7FF]">Total Due</span>
-              <span className="text-2xl font-black text-[#F2F7FF]">{membershipQuoteLoading ? '...' : formatCurrency(dueAmount)}</span>
+              <span className="text-2xl font-black text-[#F2F7FF]">{membershipQuoteLoading ? '...' : (quoteMissing ? 'Unavailable' : formatCurrency(dueAmount))}</span>
             </div>
             {quote?.expires_at && (
               <div className="flex items-center justify-between text-xs text-[#BDD0E2]">
@@ -930,9 +952,11 @@ export function CashierMembershipModal({
             label={
               membershipPricingUnavailable
                 ? 'Pricing Unavailable'
-                : `Collect ${formatCurrency(dueAmount)} - ${activeTier?.label || '...'}`
+                : quoteMissing
+                  ? (membershipQuoteLoading ? 'Checking Price...' : 'Price Unavailable')
+                  : `Collect ${formatCurrency(dueAmount)} - ${activeTier?.label || '...'}`
             }
-            disabled={membershipPricingUnavailable || !selectedTier || !selectedPlayer?.id || membershipQuoteLoading || promoBlocked}
+            disabled={membershipPricingUnavailable || !selectedTier || !selectedPlayer?.id || membershipQuoteLoading || promoBlocked || quoteMissing}
             pinCached={pinCached}
             verifiedStaff={verifiedStaff}
             actionLoading={actionLoading}
@@ -1032,6 +1056,8 @@ export default function CashierSecondaryModals(props) {
           searchResults={props.searchResults}
           searchLoading={props.searchLoading}
           searchLoadedOnce={props.searchLoadedOnce}
+          searchError={props.searchError}
+          onRetrySearch={props.onRetrySearch}
           onClose={props.onClosePlayerSearch}
           onStartScan={props.onStartScan}
           onScanResult={props.onScanResult}
@@ -1095,6 +1121,7 @@ export default function CashierSecondaryModals(props) {
           membershipQuote={props.membershipQuote}
           membershipQuoteError={props.membershipQuoteError}
           membershipQuoteLoading={props.membershipQuoteLoading}
+          onRetryMembershipQuote={props.onRetryMembershipQuote}
           membershipPromoInput={props.membershipPromoInput}
           setMembershipPromoInput={props.setMembershipPromoInput}
           membershipPromo={props.membershipPromo}

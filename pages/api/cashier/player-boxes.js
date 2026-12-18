@@ -324,6 +324,57 @@ export default async function handler(req, res) {
 
     const actor = staff.display_name || staff.name || staff.email || 'Staff';
     const nowIso = new Date().toISOString();
+
+    // Whose box (2026-12-17). A box is found by its id or number, never by a
+    // name. The member a box belongs to is written once, from a member of this
+    // venue, and a later request cannot change or clear it. A box with no
+    // member carries a name only: money leaves it, and a member is attached to
+    // it, only after the cashier says they confirmed whose box it is.
+    const existingBox = matchIndex >= 0 ? currentBoxes[matchIndex] : null;
+    const existingMemberId = toUuidOrNull(existingBox?.member_id);
+    const identityConfirmed = req.body?.identity_confirmed === true;
+    const offeredMember = member_id !== undefined && member_id !== null && String(member_id).trim() !== '';
+    let requestMemberId = null;
+    if (action === 'deposit' && offeredMember) {
+      requestMemberId = toUuidOrNull(String(member_id).trim());
+      if (!requestMemberId) {
+        return res.status(400).json({ success: false, code: 'INVALID_MEMBER', error: 'Invalid Member Card' });
+      }
+      const { data: memberRow, error: memberErr } = await supabase
+        .from('commander_members')
+        .select('id, venue_id')
+        .eq('id', requestMemberId)
+        .eq('venue_id', venue_id)
+        .maybeSingle();
+      if (memberErr) {
+        console.error('[Player Boxes] Member lookup error:', memberErr.message || memberErr);
+        return res.status(503).json({ success: false, code: 'MEMBER_LOOKUP_UNAVAILABLE', error: 'Could Not Verify Member Record - Please Try Again' });
+      }
+      if (!memberRow) {
+        return res.status(404).json({ success: false, code: 'MEMBER_NOT_FOUND', error: 'Member Not Found At This Venue' });
+      }
+      requestMemberId = String(memberRow.id).toLowerCase();
+    }
+    if (existingBox && existingMemberId && requestMemberId && existingMemberId.toLowerCase() !== requestMemberId) {
+      return res.status(409).json({
+        success: false,
+        code: 'BOX_BELONGS_TO_ANOTHER_MEMBER',
+        error: 'This Box Belongs To Another Member. Check The Box Number.',
+      });
+    }
+    const nameOnlyBox = Boolean(existingBox) && !existingMemberId;
+    const movesMoneyOut = action === 'withdraw' || action === 'close';
+    const attachesMember = action === 'deposit' && nameOnlyBox && Boolean(requestMemberId);
+    if (nameOnlyBox && (movesMoneyOut || attachesMember) && !identityConfirmed) {
+      return res.status(409).json({
+        success: false,
+        code: 'IDENTITY_CONFIRMATION_REQUIRED',
+        error: 'This Box Has A Name Only. Confirm The Player\'s Identity First.',
+      });
+    }
+    const confirmedIdentityTag = nameOnlyBox && identityConfirmed && (movesMoneyOut || attachesMember)
+      ? { identity_confirmed_by: actor }
+      : {};
     const nextBoxes = [...currentBoxes];
     let updatedBox = null;
     let newEntry = null;
@@ -341,11 +392,12 @@ export default async function handler(req, res) {
           note: cleanNote,
           chips_breakdown: cleanBreakdown,
           ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+          ...confirmedIdentityTag,
         };
         updatedBox = {
           ...existing,
-          player_name: cleanPlayerName || existing.player_name,
-          member_id: member_id !== undefined ? (member_id || null) : (existing.member_id || null),
+          player_name: existingMemberId ? existing.player_name : (cleanPlayerName || existing.player_name),
+          member_id: existingMemberId || requestMemberId || null,
           balance: nextBalance,
           status: 'active',
           chips_breakdown: cleanBreakdown || existing.chips_breakdown || null,
@@ -369,12 +421,13 @@ export default async function handler(req, res) {
           note: cleanNote,
           chips_breakdown: cleanBreakdown,
           ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+          ...confirmedIdentityTag,
         };
         updatedBox = {
           id: crypto.randomUUID(),
           box_number: cleanBoxNumber,
           player_name: cleanPlayerName,
-          member_id: member_id || null,
+          member_id: requestMemberId || null,
           balance: parsedAmount,
           status: 'active',
           opened_at: nowIso,
@@ -403,6 +456,7 @@ export default async function handler(req, res) {
         note: cleanNote,
         chips_breakdown: cleanBreakdown,
         ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+        ...confirmedIdentityTag,
       };
       updatedBox = {
         ...existing,
@@ -428,6 +482,7 @@ export default async function handler(req, res) {
         note: cleanNote || 'Box Closed',
         chips_breakdown: cleanBreakdown,
         ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+        ...confirmedIdentityTag,
       };
       updatedBox = {
         ...existing,

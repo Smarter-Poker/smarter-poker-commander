@@ -77,8 +77,9 @@ export default function KioskAccountPanel({ venueId, staffHeader, cardToken, tab
     const qs = new URLSearchParams();
     if (member.id) qs.set('member_id', member.id);
     if (member.user_id) qs.set('user_id', member.user_id);
+    // A member is identified by id; the server reads the name it needs.
     const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim();
-    if (fullName) qs.set('name', fullName);
+    if (!member.id && fullName) qs.set('name', fullName);
     if (![...qs.keys()].length) return undefined;
     commanderFetch(`/api/commander/leagues/player-badges?${qs.toString()}`, {
       headers: { 'x-staff-session': staffHeader },

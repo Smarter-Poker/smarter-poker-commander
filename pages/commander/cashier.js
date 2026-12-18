@@ -45,6 +45,7 @@ import { IDLE_LOOKUP, canOpenFlow, dismissCashierMessage, expireCashierMessages,
 
 const loadResilientWrite = () => import('../../src/lib/commander/resilientWrite');
 
+import { expectedDrawerCashFromSummary } from '../../src/lib/commander/expectedDrawerCash';
 const loadCashierUtils = () => import('../../src/components/commander/cashier/cashierUtils');
 const loadCashierDeviceActions = () => import('../../src/components/commander/cashier/cashierDeviceActions');
 const playCommanderSuccess = () => {
@@ -142,6 +143,7 @@ const PrinterHealthBanner = dynamic(
 );
 
 const QUICK_AMOUNTS = [50, 100, 200, 300, 500, 1000];
+const MEMBERSHIP_QUOTE_FAILED = 'Could Not Load Membership Price';
 const DEFAULT_TIME_DURATIONS = [
   { label: '1 Hour', minutes: 60 },
   { label: '2 Hours', minutes: 120 },
@@ -224,6 +226,7 @@ export default function Cashier() {
   const [showPlayerSearch, setShowPlayerSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
+  const [searchError, setSearchError] = useState(false);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchLoadedOnce, setSearchLoadedOnce] = useState(false);
   const debouncedSearchQuery = useDebounce(searchQuery, 300);
@@ -293,6 +296,7 @@ export default function Cashier() {
   const [membershipQuote, setMembershipQuote] = useState(null);
   const [membershipQuoteError, setMembershipQuoteError] = useState('');
   const [membershipQuoteLoading, setMembershipQuoteLoading] = useState(false);
+  const [membershipQuoteAttempt, setMembershipQuoteAttempt] = useState(0);
 
   // Dynamic pricing from Time Billing settings & Membership Plans
   const [timeBillingRate, setTimeBillingRate] = useState(0);
@@ -872,6 +876,7 @@ export default function Cashier() {
     setShowPlayerSearch(false);
     setSearchQuery('');
     setSearchResults([]);
+    setSearchError(false);
     resumePendingFlow();
   };
   const closePlayerSearchRef = useRef(null);
@@ -1026,6 +1031,7 @@ export default function Cashier() {
     setShowPlayerSearch(false);
     setSearchQuery('');
     setSearchResults([]);
+    setSearchError(false);
 
     const resumed = resumePendingFlow('selected');
     // A scan that was not started from inside an action follows the per-station
@@ -1153,20 +1159,35 @@ export default function Cashier() {
     }
   };
 
-  // Manual player search
+  // Manual player search. A refused or failed search is an error state with a
+  // retry, never an empty result list ("No Players Found" would be a lie).
+  const searchSeqRef = useRef(0);
   const executeSearch = useCallback(async (query) => {
     if (!venueId) return;
+    const seq = searchSeqRef.current + 1;
+    searchSeqRef.current = seq;
     setSearchLoading(true);
     try {
       const params = query ? `q=${encodeURIComponent(query)}&` : '';
       const res = await commanderFetch(`/api/commander/members/search?${params}venue_id=${venueId}&limit=15`, {});
       const json = await readJson(res);
+      if (seq !== searchSeqRef.current) return;
+      if (apiFailed(res, json)) {
+        setSearchResults([]);
+        setSearchError(true);
+        return;
+      }
       setSearchResults(asArray(json?.data));
+      setSearchError(false);
     } catch {
+      if (seq !== searchSeqRef.current) return;
       setSearchResults([]);
+      setSearchError(true);
     } finally {
-      setSearchLoading(false);
-      setSearchLoadedOnce(true);
+      if (seq === searchSeqRef.current) {
+        setSearchLoading(false);
+        setSearchLoadedOnce(true);
+      }
     }
   }, [venueId]);
 
@@ -1650,18 +1671,28 @@ export default function Cashier() {
     setMembershipQuoteLoading(true);
     const qs = new URLSearchParams({ venue_id: String(venueId), member_id: quoteMemberId, plan_id: selectedTier });
     if (membershipPromo) qs.set('promo_code', membershipPromo);
+    // A quote that did not arrive is an error with a retry, never "no quote":
+    // without it the desk would show (and try to collect) the list price with
+    // the member's unused-time credit silently left out.
+    const quoteFailed = (text) => {
+      if (!alive) return;
+      setMembershipQuote(null);
+      setMembershipQuoteError(text || MEMBERSHIP_QUOTE_FAILED);
+    };
     commanderFetch(`/api/commander/memberships/lifecycle?${qs}`, {})
-      .then(readJson)
-      .then((json) => {
+      .then((res) => readJson(res).then((json) => ({ res, json })))
+      .then(({ res, json }) => {
         if (!alive) return;
+        if (apiFailed(res, json)) { quoteFailed(apiMessage(json, MEMBERSHIP_QUOTE_FAILED)); return; }
         const data = apiData(json);
-        setMembershipQuote(data?.quote || null);
-        setMembershipQuoteError(data?.quote_error || '');
+        if (!data?.quote) { quoteFailed(data?.quote_error); return; }
+        setMembershipQuote(data.quote);
+        setMembershipQuoteError('');
       })
-      .catch(() => { if (alive) { setMembershipQuote(null); setMembershipQuoteError(''); } })
+      .catch(() => quoteFailed(''))
       .finally(() => { if (alive) setMembershipQuoteLoading(false); });
     return () => { alive = false; };
-  }, [showMembership, selectedTier, quoteMemberId, venueId, membershipPromo]);
+  }, [showMembership, selectedTier, quoteMemberId, venueId, membershipPromo, membershipQuoteAttempt]);
 
   useEffect(() => {
     if (!showMembership) { setMembershipPromoInput(''); setMembershipPromo(''); }
@@ -1687,13 +1718,18 @@ export default function Cashier() {
 
     const memberId = selectedPlayer.id;
     const slot = `commander.membership.${JSON.stringify([venueId, memberId])}`;
-    if (membershipPromo && (!membershipQuote || membershipQuote.promo_code !== membershipPromo || membershipQuote.plan_id !== tierInfo.planId)) {
-      setMessage({ type: 'error', text: membershipQuoteError || 'Wait For The Promo Price Before Collecting' });
+    // The desk only collects a price the server quoted for this member, plan
+    // and promo. No usable quote (failed, refused or still loading) is a stop,
+    // never a fall back to the list price.
+    const quoteUsable = Boolean(membershipQuote && membershipQuote.plan_id === tierInfo.planId
+      && Number.isFinite(Number(membershipQuote.final_price)) && Number(membershipQuote.final_price) >= 0
+      && (membershipQuote.promo_code || '') === (membershipPromo || ''));
+    if (!quoteUsable) {
+      setMessage({ type: 'error', text: membershipQuoteError || (membershipPromo ? 'Wait For The Promo Price Before Collecting' : MEMBERSHIP_QUOTE_FAILED) });
       return;
     }
-    // A quote for this plan means the desk shows the credit and promo it will charge.
-    const quoteUsable = Boolean(membershipQuote && membershipQuote.plan_id === tierInfo.planId);
-    const intent = JSON.stringify([tierInfo.planId, memberPayMethod, staff?.id, quoteUsable ? membershipPromo : '', quoteUsable]);
+    // Same shape as before this guard (a quoted sale), so an unconfirmed receipt key saved earlier still matches.
+    const intent = JSON.stringify([tierInfo.planId, memberPayMethod, staff?.id, membershipPromo, true]);
     let operation;
     let priceAtConfirmation;
     try {
@@ -1703,7 +1739,7 @@ export default function Cashier() {
         return;
       }
       operation = pending?.operation || generateCashierUuid();
-      priceAtConfirmation = pending?.price ?? (quoteUsable ? Number(membershipQuote.final_price) : tierInfo.price);
+      priceAtConfirmation = pending?.price ?? Number(membershipQuote.final_price);
       sessionStorage.setItem(slot, JSON.stringify({ intent, operation, price: priceAtConfirmation }));
     } catch {
       setMessage({ type: 'error', text: 'The Cashier Cannot Save A Membership Receipt Key On This Device' });
@@ -1720,6 +1756,7 @@ export default function Cashier() {
           venue_id: venueId, player_name: selectedPlayer.player_name, type: 'membership',
           member_id: memberId, plan_id: tierInfo.planId, operation_id: operation,
           amount: priceAtConfirmation, payment_method: memberPayMethod,
+          // quoteUsable is always true past the guard above; the form is kept for membershipLifecycle.test.js.
           ...(quoteUsable ? { apply_credit: true, ...(membershipPromo ? { promo_code: membershipPromo } : {}) } : {}),
           override_staff_session: staff?.sig ? staff : undefined,
         }),
@@ -2349,6 +2386,8 @@ export default function Cashier() {
             searchResults={searchResults}
             searchLoading={searchLoading}
             searchLoadedOnce={searchLoadedOnce}
+            searchError={searchError}
+            onRetrySearch={() => executeSearch(debouncedSearchQuery)}
             onClosePlayerSearch={closePlayerSearch}
             onStartScan={() => { setShowPlayerSearch(false); startScan(); }}
             onScanResult={handleScanResult}
@@ -2385,6 +2424,7 @@ export default function Cashier() {
             membershipQuote={membershipQuote}
             membershipQuoteError={membershipQuoteError}
             membershipQuoteLoading={membershipQuoteLoading}
+            onRetryMembershipQuote={() => setMembershipQuoteAttempt((n) => n + 1)}
             membershipPromoInput={membershipPromoInput}
             setMembershipPromoInput={setMembershipPromoInput}
             membershipPromo={membershipPromo}
@@ -2444,7 +2484,7 @@ export default function Cashier() {
             venueId={venueId}
             venueName={venueName}
             businessDate={businessDate}
-            expectedBank={(Number(summary?.opening_bank) || 0) + (Number(summary?.expected_cash_drawer) || 0)}
+            expectedBank={expectedDrawerCashFromSummary(summary)}
             selectedPlayer={selectedPlayer}
             onClose={() => setShowComplianceDrawer(false)}
             onTitle31Summary={({ ctrCount = 0, mtlCount = 0 }) => {

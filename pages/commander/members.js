@@ -1248,9 +1248,9 @@ export default function MembersPage() {
 
   const handleScanWaitlist = useCallback((m) => {
     if (!m) return;
-    const memberName = `${m.first_name || ''} ${m.last_name || ''}`.trim();
     setShowScanModal(false);
-    router.push(`/commander/waitlist/desk?member=${encodeURIComponent(memberName)}&member_id=${m.id}`);
+    // The desk loads the member (name and phone) by id; no name in the address.
+    router.push(`/commander/waitlist/desk?member_id=${encodeURIComponent(m.id)}`);
   }, [router]);
 
   const handleScanViewProfile = useCallback((m) => {

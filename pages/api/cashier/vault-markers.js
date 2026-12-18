@@ -318,6 +318,10 @@ async function resolveAndCheckMarkerPatron(
   const candidateMembers = [];
   const seenCandidateIds = new Set();
   const extraLinkedIds = [];
+  // The ONLY id a marker may be attributed to: the member the cashier
+  // selected, re-read at this venue. Every name-matched candidate below feeds
+  // the refusals (ban, self-exclusion, cap, outstanding) and nothing else.
+  let verifiedMemberId = null;
 
   const addCandidate = (row) => {
     if (!row || row.id === undefined || row.id === null) return;
@@ -349,6 +353,7 @@ async function resolveAndCheckMarkerPatron(
       };
     }
     addCandidate(lookup.member);
+    verifiedMemberId = String(lookup.member.id);
   } else {
     const byName = await findVenueMembersByName(supabase, venueId, rawPlayerName);
     if (byName.error) {
@@ -566,6 +571,7 @@ async function resolveAndCheckMarkerPatron(
     memberRow,
     canonicalMemberId,
     canonicalPlayerName,
+    verifiedMemberId,
     error: null,
   };
 }
@@ -1224,8 +1230,14 @@ export default async function handler(req, res) {
           error: patronCheck.error.message,
         });
       }
+      // memberId: the strictest same-name candidate, used for caps and
+      // exposure only (fail closed). linkedMemberId: the member this marker is
+      // attributed to, set only when the cashier selected that member. A typed
+      // name never attributes a marker to a member (2026-12-17; it used to
+      // link the marker to whichever same-name member sorted first).
       const memberId = patronCheck.canonicalMemberId;
       const playerName = patronCheck.canonicalPlayerName;
+      const linkedMemberId = patronCheck.verifiedMemberId || null;
 
       // 2026-12-08 (wave 2): the amount above which a manager PIN is needed
       // came from the request, so it could be raised past any marker. A
@@ -1359,7 +1371,8 @@ export default async function handler(req, res) {
         id: markerId,
         marker_number: buildMarkerNumber(),
         venue_id,
-        member_id: memberId ? String(memberId) : null,
+        member_id: linkedMemberId ? String(linkedMemberId) : null,
+        member_link: linkedMemberId ? 'member_id' : 'name_only',
         player_name: playerName,
         member_limit_usd: evaluation.memberLimitUsd,
         server_policy_limit_usd: serverLimitPolicy.serverPolicyLimitUsd,
@@ -1398,6 +1411,7 @@ export default async function handler(req, res) {
         business_date: businessDate,
         marker_number: savedMarker.marker_number,
         member_id: savedMarker.member_id,
+        member_link: savedMarker.member_link,
         player_name: playerName,
         member_limit_usd: savedMarker.member_limit_usd,
         server_policy_limit_usd: savedMarker.server_policy_limit_usd,
@@ -1438,6 +1452,18 @@ export default async function handler(req, res) {
       const existing = nextMarkers[idx];
       const existingStatus = String(existing.status || 'active').toLowerCase();
       const existingRemaining = roundMoney(Number(existing.remaining_usd ?? 0));
+
+      // A marker tied to no member carries a name only. Money is taken against
+      // it only after the cashier says they confirmed whose marker it is.
+      const nameOnlyMarker = !normalizeIdentityToken(existing.member_id);
+      const identityConfirmed = body.identity_confirmed === true;
+      if (nameOnlyMarker && !identityConfirmed) {
+        return res.status(409).json({
+          success: false,
+          code: 'IDENTITY_CONFIRMATION_REQUIRED',
+          error: 'This Marker Has A Name Only. Confirm The Player\'s Identity Before Recording A Repayment.',
+        });
+      }
 
       if (existingStatus === 'paid' || existingRemaining <= 0) {
         return res.status(400).json({
@@ -1480,6 +1506,7 @@ export default async function handler(req, res) {
         recorded_by: actor,
         recorded_at: nowIso,
         note: cleanNote,
+        ...(nameOnlyMarker ? { identity_confirmed_by: actor } : {}),
       };
 
       const updatedMarker = {
@@ -1509,6 +1536,8 @@ export default async function handler(req, res) {
         business_date: businessDate,
         marker_number: updatedMarker.marker_number,
         player_name: updatedMarker.player_name,
+        member_id: updatedMarker.member_id || null,
+        identity_confirmed_by_cashier: nameOnlyMarker,
         repayment_usd: repayAmount,
         payment_method: paymentMethod,
         repaid_usd: newRepaidUsd,
