@@ -18106,5 +18106,19 @@
   "Cashier Drawers": "Cajones De Cajeros",
   "Drawer Closed, {{1}} Counted, {{2}} Difference": "Cajón Cerrado, {{1}} Contado, {{2}} De Diferencia",
   "Drawer Open, {{1}} Opening Cash": "Cajón Abierto, {{1}} De Efectivo Inicial",
-  "Prepaid Purchase Unconfirmed. Press Collect Again: It Records Once": "Compra Prepagada Sin Confirmar. Presione Cobrar De Nuevo: Se Registra Una Sola Vez"
+  "Prepaid Purchase Unconfirmed. Press Collect Again: It Records Once": "Compra Prepagada Sin Confirmar. Presione Cobrar De Nuevo: Se Registra Una Sola Vez",
+  "Practice Cashier": "Caja De Práctica",
+  "Nothing Here Is Real": "Nada Aquí Es Real",
+  "Practice PIN {{1}}": "PIN De Práctica {{1}}",
+  "Tasks {{1}}/{{2}}": "Tareas {{1}}/{{2}}",
+  "Start Over": "Empezar De Nuevo",
+  "Leave Practice": "Salir De La Práctica",
+  "Tasks To Try": "Tareas Para Probar",
+  "Sell A Cash Game Buy-In": "Vender Una Entrada De Cash",
+  "Register A Player For A Tournament": "Registrar A Un Jugador En Un Torneo",
+  "Void Or Refund A Transaction": "Anular O Reembolsar Una Transacción",
+  "Open, Count And Close A Drawer": "Abrir, Contar Y Cerrar Un Cajón",
+  "Printing Is Off In Practice": "La Impresión Está Desactivada En La Práctica",
+  "Not Available In Practice": "No Disponible En La Práctica",
+  "Practice Room": "Sala De Práctica"
 }

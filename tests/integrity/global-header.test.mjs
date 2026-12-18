@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
@@ -33,6 +33,16 @@ const pageRoute = (file) => {
   return route || '/';
 };
 
+/** The layout, in the page itself or in another page it renders whole (the practice cashier). */
+const ownsLayout = (file) => {
+  const source = readFileSync(file, 'utf8');
+  if (/<(?:CommanderLayout|CommanderPageShell)\b/.test(source)) return true;
+  return [...source.matchAll(/^import (\w+) from '(\.{1,2}\/[\w/[\]-]+)';$/gm)]
+    .filter(([, name]) => new RegExp(`(?:<|=\\{)${name}\\b`).test(source))
+    .map(([, , path]) => `${join(dirname(file), path)}.js`)
+    .some((target) => target.startsWith(join(root, 'pages/commander')) && existsSync(target) && ownsLayout(target));
+};
+
 test('all discovered Commander staff routes own the shared layout or the app-root global header', () => {
   const pages = walk(join(root, 'pages/commander'));
   assert.ok(pages.length > 0, 'the Commander route inventory must not be empty');
@@ -62,7 +72,7 @@ test('all discovered Commander staff routes own the shared layout or the app-roo
   const fallbackRoutes = new Set(policy.fallback);
   const uncovered = pages
     .filter((file, index) => !policy.publicFlags[index])
-    .filter((file) => !/<(?:CommanderLayout|CommanderPageShell)\b/.test(readFileSync(file, 'utf8')))
+    .filter((file) => !ownsLayout(file))
     .map(pageRoute)
     .filter((route) => !fallbackRoutes.has(route));
 
