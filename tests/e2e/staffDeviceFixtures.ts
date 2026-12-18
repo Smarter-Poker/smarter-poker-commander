@@ -337,12 +337,9 @@ export async function unlockIfGated(page: Page) {
  * px-1 set these. Add a line only with its reason.
  */
 const CLOSE_SET_KEYS: { route: RegExp; keys: RegExp; why: string }[] = [
-  { route: /^\/commander\/announcements$/, keys: /^(15m|30m|1h|End Of Day|No Expiry)$/, why: 'five equal expiry cells' },
-  { route: /^\/commander\/(clock-setup|displays)$/, keys: /^(Starter Themes|My Presets|Before Start|Level 1|Bubble|Break|Final Table|Large Numbers|Hide Preview|Show Preview|Rehearse|Customize Preset)$/, why: 'equal cells in the preset grid' },
   { route: /^\/commander\/tablet\//, keys: /./, why: 'the felt tray: equal cells on a fixed tablet screen' },
   { route: /^\/commander\/td\/[^/]+\/clock$/, keys: /^(Pause|Start|Resume)$/, why: 'a 96px square key' },
   { route: /^\/commander\/tournament-settings$/, keys: /^\d+$/, why: 'one-digit step keys 52px wide' },
-  { route: /^\/commander\/tournaments$/, keys: /^(Refresh|From Template|Copy A Day|POTS & Last Call|Calendar & Embed|Create|Open Director)$/, why: 'equal cells in the action bar' },
 ];
 
 /**

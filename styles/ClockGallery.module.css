@@ -65,7 +65,7 @@
 }
 .segment.moments { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 @container (max-width: 560px) { .segment.moments { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-.frame .segment.moments button[data-variant] { overflow-wrap: normal; font-size: calc(var(--label) * .84); padding-inline: 2px; }
+.frame .segment.moments button[data-variant] { overflow-wrap: normal; font-size: calc(var(--label) * .84); padding-inline: 6px; }
 .segment {
   padding: 2px;
   border-radius: 12px;
@@ -83,7 +83,7 @@
   font-weight: 700;
   color: white;
   text-shadow: 0 2px 4px #0009;
-  padding: 7px 4px;
+  padding: 7px 8px;
   border-radius: 9px;
   min-height: clamp(43px, 9cqw, 53px);
   overflow-wrap: anywhere;

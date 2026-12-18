@@ -34,6 +34,8 @@ gave up its width before the words wrapped.
 - Four keys fixed by an inline width say `padding: 0`. Keys in tight four and
   five column grids say `px-1.5`. The two tender bin keys say `px-0`.
 - An icon directly inside a key no longer shrinks.
+- Clock preset, tournament action and announcement expiry keys set 2 to 4px of
+  their own in page styles; they now set 6 to 8px.
 - The dealer screen's header keys wrap on a phone instead of pushing the page
   sideways.
 
