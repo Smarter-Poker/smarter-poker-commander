@@ -644,6 +644,13 @@
           "join-by-code",
           "broadcast"
         ]
+      },
+      "ONBOARDING_REQUIRED": {
+        "status": 403,
+        "routes": [
+          "members-join",
+          "join-by-code"
+        ]
       }
     }
   }

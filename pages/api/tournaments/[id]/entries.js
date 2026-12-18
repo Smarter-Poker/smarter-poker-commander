@@ -9,7 +9,7 @@ import { createClient } from '../../../../src/lib/supabaseServerClient';
 // 2026-07-25 audit fix: POST and DELETE support both staff sessions (PIN & owner)
 // and authenticated players (self-registration / self-unregister); GET redacts PII
 // for non-staff callers and enforces denyCrossVenue for staff callers.
-import { verifyStaffSession, getUser } from '../../../../src/lib/commander/auth';
+import { verifyStaffSession, getUser, guardCageSecondFactor } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { claimOpenSeat, promoteNextAlternate } from '../../../../src/lib/commander/tournamentSeating';
@@ -20,7 +20,11 @@ import { isPublicTournamentRow } from '../../../../src/lib/commander/publicVisib
 import { fetchVenueBusinessContext } from '../../../../src/lib/commander/venueTimeZone';
 import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../../src/lib/commander/selfExclusionGuard';
 import { displayPlayLevelNumber } from '../../../../src/lib/parseBlindStructure';
-import { isPreStart, refundTournamentMoney, findTournamentRefundRows } from '../../../../src/lib/commander/tournamentRefunds';
+import { isPreStart, readEntryRefund, sumRows, voidCageRows, UNREGISTER_REFUND_REASON } from '../../../../src/lib/commander/tournamentRefunds';
+import { transactionDayIsClosed } from '../../../../src/lib/commander/closedDayGuard';
+import { logAction } from '../../../../src/lib/commander/audit';
+import { resolveAuditActor } from '../../../../src/lib/commander/auditActor';
+import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
 import { resolveApprovingStaff, refuseWithoutDualCustody } from '../../../../src/lib/commander/dualCustody';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
@@ -567,9 +571,29 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
   }
 }
 
-async function unregisterPlayer(req, res, tournamentId, auth = {}) {
+// Entries a cancellation may end: still in the event, or waiting for a seat.
+// A busted, paid or winning entry is a result, not a registration.
+const CANCELLABLE_ENTRY_STATUSES = [...LIVE_ENTRY_STATUSES, 'alternate'];
+
+/**
+ * Cancel one registration. The only unregister: DELETE here, and the staff
+ * DELETE in register.js, which names the player instead of the entry.
+ *
+ * Before the start a staff cancellation hands the buy-in back. Order matters
+ * (2026-12-18): the cage rows are voided FIRST and the entry is cancelled
+ * LAST, and every step can be repeated, so a request that stops half way is
+ * finished by pressing the button again. It used to cancel first and only log
+ * a failed void: the money stayed in the drawer totals, and a retry found the
+ * entry already cancelled and refunded nothing.
+ *
+ * `keep_buy_in: true` cancels without touching the cage (money from a closed
+ * day, or a buy-in recorded without its entry); the answer says so.
+ */
+export async function unregisterPlayer(req, res, tournamentId, auth = {}) {
   try {
     const entry_id = req.body?.entry_id || req.query?.entry_id;
+    const keepBuyIn = req.body?.keep_buy_in === true;
+    const staffReason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 120) : '';
 
     if (!entry_id) {
       return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Entry ID Required' } });
@@ -632,14 +656,22 @@ async function unregisterPlayer(req, res, tournamentId, auth = {}) {
       return res.status(401).json({ success: false, error: { code: 'AUTH_REQUIRED', message: 'Authentication Required' } });
     }
 
+    if (entry.status !== 'cancelled' && !CANCELLABLE_ENTRY_STATUSES.includes(entry.status)) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'ENTRY_NOT_LIVE', message: 'This Entry Already Has A Result. Only A Live Registration Can Be Cancelled' }
+      });
+    }
+
     // 2026-12-10 (lane CMD-C). A staff unregister before the start voids the
     // player's buy-in in the cage ledger. That is a cage void, so the room's
-    // Dual Custody Threshold applies to it exactly as it does on the cashier
-    // route: above it, a manager or owner (their session, or their PIN
-    // override). Judged BEFORE the entry is cancelled, so a refused request
-    // changes nothing. A ledger that cannot be read is a refusal.
+    // Dual Custody Threshold and the closed-day rule apply to it exactly as
+    // they do on the cashier route. Judged BEFORE anything is written, so a
+    // refused request changes nothing. A ledger that cannot be read refuses.
     let refundVoidedBy = auth.staff?.id || linkedStaff?.id || null;
-    if (isAuthorizedStaff && entry.status !== 'cancelled' && isPreStart(tournament.status)) {
+    let refund = null;
+    const handsMoneyBack = isAuthorizedStaff && isPreStart(tournament.status) && !keepBuyIn;
+    if (handsMoneyBack && entry.status !== 'cancelled') {
       const approving = await resolveApprovingStaff(req, auth.staff || linkedStaff);
       if (approving.error) {
         return res.status(approving.error.status).json({
@@ -647,11 +679,9 @@ async function unregisterPlayer(req, res, tournamentId, auth = {}) {
           error: { code: 'INVALID_OVERRIDE', message: approving.error.message }
         });
       }
-      let refundRows;
+      let money;
       try {
-        refundRows = await findTournamentRefundRows(getSupabase(), {
-          tournamentId, venueId: tournament.venue_id, playerName: entry.player_name
-        });
+        money = await readEntryRefund(getSupabase(), { tournamentId, venueId: tournament.venue_id, entry });
       } catch (rowsErr) {
         console.error('[entries.js] unregister refund lookup failed', rowsErr?.message || rowsErr);
         return res.status(503).json({
@@ -659,7 +689,26 @@ async function unregisterPlayer(req, res, tournamentId, auth = {}) {
           error: { code: 'REFUND_CHECK_UNAVAILABLE', message: 'Could Not Read The Buy-In To Refund, Try Again' }
         });
       }
-      const refundAmount = refundRows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+      if (money.live.length === 0 && money.returned.length === 0 && money.unlinked.length > 0) {
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'REFUND_NOT_LINKED',
+            message: 'A Buy-In Under This Name Does Not Say Which Entry It Paid For. Void It On The Transaction List If It Is This Player\'s, Then Cancel Without A Refund'
+          }
+        });
+      }
+      for (const row of money.live) {
+        if (row.created_at && await transactionDayIsClosed(getSupabase(), tournament.venue_id, row.created_at)) {
+          return res.status(409).json({
+            success: false,
+            error: {
+              code: 'DAY_CLOSED',
+              message: 'This Buy-In Belongs To A Closed Business Day. Reopen That Day With The Owner PIN, Or Cancel Without A Refund And Record The Payout Today'
+            }
+          });
+        }
+      }
       const refusal = {
         statusCode: 200,
         body: null,
@@ -667,7 +716,7 @@ async function unregisterPlayer(req, res, tournamentId, auth = {}) {
         json(body) { this.body = body; return this; }
       };
       if (await refuseWithoutDualCustody(getSupabase(), refusal, {
-        venueId: tournament.venue_id, amount: refundAmount, actorStaff: approving.staff, what: 'Refunding A Buy-In'
+        venueId: tournament.venue_id, amount: sumRows(money.live), actorStaff: approving.staff, what: 'Refunding A Buy-In'
       })) {
         return res.status(refusal.statusCode).json({
           success: false,
@@ -677,53 +726,64 @@ async function unregisterPlayer(req, res, tournamentId, auth = {}) {
           }
         });
       }
+      // The room's second-factor policy for cage money (lane X3), as on the
+      // cashier void: OFF unless the owner turned it on; unreadable refuses.
+      if (money.live.length > 0 && !(await guardCageSecondFactor(req, res, auth.staff || linkedStaff))) return;
       if (approving.staff && approving.staff.id) refundVoidedBy = approving.staff.id;
+
+      const voided = await voidCageRows(getSupabase(), {
+        rows: money.live,
+        venueId: tournament.venue_id,
+        staffId: refundVoidedBy,
+        reason: staffReason ? `${UNREGISTER_REFUND_REASON}: ${staffReason}` : UNREGISTER_REFUND_REASON,
+      });
+      refund = {
+        voided_count: voided.voided_count + money.returned.length,
+        refunded_amount: sumRows([...money.live, ...money.returned]),
+      };
     }
 
     // 2026-08-20: soft cancel instead of hard delete. A deleted row orphaned
-    // the entry's cash-transaction history and audit trail; register.js
-    // DELETE already cancels, so both unregister paths now agree.
-    const { error } = await getSupabase()
+    // the entry's cash-transaction history and audit trail. The status filter
+    // keeps a result recorded a moment ago from being overwritten.
+    const { data: cancelledRows, error } = await getSupabase()
       .from('commander_tournament_entries')
-      .update({ status: 'cancelled', cancelled_at: new Date().toISOString(), notes: 'Registration cancelled' })
+      .update({ status: 'cancelled', cancelled_at: new Date().toISOString(), notes: staffReason ? `Registration cancelled: ${staffReason}` : 'Registration cancelled' })
       .eq('id', entry_id)
-      .neq('status', 'cancelled');
+      .in('status', CANCELLABLE_ENTRY_STATUSES)
+      .select('id');
 
     if (error) throw error;
-
-    // 2026-12-07 QA sweep (money): a staff unregister before play hands the
-    // buy-in back, so the drawer row is voided with it.
-    let refund = null;
-    if (isAuthorizedStaff && entry.status !== 'cancelled' && isPreStart(tournament.status)) {
-      try {
-        refund = await refundTournamentMoney(getSupabase(), {
-          tournamentId,
-          venueId: tournament.venue_id,
-          playerName: entry.player_name,
-          staffId: refundVoidedBy,
-          reason: 'Registration Cancelled Before Start'
-        });
-      } catch (refundErr) {
-        console.error('[entries.js] unregister refund failed', refundErr?.message || refundErr);
-      }
+    const cancelledNow = Array.isArray(cancelledRows) && cancelledRows.length > 0;
+    if (!cancelledNow && entry.status !== 'cancelled') {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'ENTRY_CHANGED', message: 'This Entry Just Changed On Another Screen. Refresh And Check It' }
+      });
+    }
+    if (!cancelledNow) {
+      return res.status(200).json({
+        success: true,
+        message: 'Registration Was Already Cancelled',
+        data: { message: 'Registration Was Already Cancelled', already_cancelled: true, refund: null },
+        refund: null,
+      });
     }
 
     // Reverse any tournament entry comp awarded for this cancelled entry so
     // repeated register -> cancel -> register cycles cannot farm comps.
-    if (entry.status !== 'cancelled') {
-      try {
-        await voidTournamentEntryComp(getSupabase(), {
-          tournamentId,
-          venueId: tournament.venue_id,
-          entry,
-          playerId: entry.player_id || null,
-          processedBy: refundVoidedBy,
-          authorizedBy: auth.staff?.display_name || linkedStaff?.display_name || 'Auto-Comp',
-          reason: 'Tournament Registration Cancelled',
-        });
-      } catch (compVoidErr) {
-        console.warn('[entries.js] Tournament comp reversal skipped:', compVoidErr?.message || compVoidErr);
-      }
+    try {
+      await voidTournamentEntryComp(getSupabase(), {
+        tournamentId,
+        venueId: tournament.venue_id,
+        entry,
+        playerId: entry.player_id || null,
+        processedBy: refundVoidedBy,
+        authorizedBy: auth.staff?.display_name || linkedStaff?.display_name || 'Auto-Comp',
+        reason: 'Tournament Registration Cancelled',
+      });
+    } catch (compVoidErr) {
+      console.warn('[entries.js] Tournament comp reversal skipped:', compVoidErr?.message || compVoidErr);
     }
 
     // A cancellation can free a spot in a previously full field. Promote the
@@ -769,16 +829,42 @@ async function unregisterPlayer(req, res, tournamentId, auth = {}) {
       console.warn('[entries.js] Alternate promotion after cancel failed:', altErr.message);
     }
 
+    const staffActor = auth.staff || linkedStaff;
+    if (staffActor) {
+      const auditActor = await resolveAuditActor(getSupabase(), staffActor);
+      await logAction({ action: 'unregister_player', category: 'tournament' }, {
+        venueId: tournament.venue_id,
+        staffId: auditActor.staffId,
+        userId: auditActor.userId,
+        actorType: auditActor.actorType,
+        targetId: entry.id,
+        targetType: 'commander_tournament_entries',
+        metadata: {
+          tournament_id: tournamentId, player_name: entry.player_name || null, reason: staffReason || null,
+          refunded_amount: refund?.refunded_amount || 0, buy_in_kept: keepBuyIn, approved_by: refundVoidedBy,
+        },
+        req
+      });
+    }
+
+    const vacatedTable = Number(entry.table_number);
+    if (Number.isInteger(vacatedTable) && vacatedTable > 0) {
+      broadcastTableSync({ venueId: tournament.venue_id, tournamentId, tableNumber: vacatedTable, reason: 'cage_unregister' });
+    }
+
+    const promoted = promotedAlternate ? {
+      id: promotedAlternate.id,
+      entry_id: promotedAlternate.id,
+      player_name: promotedAlternate.player_name,
+      table_number: promotedAlternate.table_number,
+      seat_number: promotedAlternate.seat_number
+    } : undefined;
     return res.status(200).json({
       success: true,
       message: 'Player Unregistered',
       refund,
-      promoted_alternate: promotedAlternate ? {
-        entry_id: promotedAlternate.id,
-        player_name: promotedAlternate.player_name,
-        table_number: promotedAlternate.table_number,
-        seat_number: promotedAlternate.seat_number
-      } : undefined
+      promoted_alternate: promoted,
+      data: { message: 'Registration Cancelled', refund, buy_in_kept: keepBuyIn, promoted_alternate: promoted },
     });
   } catch (error) {
       try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
