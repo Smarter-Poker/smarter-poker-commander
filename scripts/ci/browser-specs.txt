@@ -81,3 +81,4 @@ tests/e2e/tournament-suite-wave4-6.spec.ts
 tests/e2e/qr-wave7-ecosystem.spec.ts
 tests/e2e/floor-call-screen.spec.ts
 tests/e2e/cashier-every-window.spec.ts
+tests/e2e/pin-pads-fast-typing.spec.ts

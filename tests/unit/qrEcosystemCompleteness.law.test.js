@@ -332,7 +332,7 @@ describe('7. Structural laws — shortcut burst guards, consumers, and bundle-bu
     ];
     for (const rel of shortcutFiles) {
       const src = read(rel);
-      expect(src, `${rel} must guard keyboard shortcuts with isHardwareWedgeBurstActive`).toContain('isHardwareWedgeBurstActive');
+      expect(src, `${rel} must guard keyboard shortcuts with isHardwareWedgeBurstActive (PIN pads: usePinPadKeys)`).toMatch(/isHardwareWedgeBurstActive|usePinPadKeys\(/);
     }
   });
 
