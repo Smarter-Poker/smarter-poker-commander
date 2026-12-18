@@ -12,6 +12,7 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { homeGameForViewer } from '../../../../src/lib/commander/homeGameLocation';
+import { noteHomeGameAddressViews } from '../../../../src/lib/commander/homeGameAddressViews';
 
 let _supabase = null;
 function getSupabase() {
@@ -135,6 +136,7 @@ async function getEvent(req, res, id) {
     // The exact location (address, location notes, notes for attendees)
     // follows the host's address rule: see homeGameLocation.js.
     const viewerEvent = homeGameForViewer(event, user.id, myRsvp, { mayEdit: isAdmin });
+    await noteHomeGameAddressViews(getSupabase(), { viewerId: user.id, games: viewerEvent, source: 'event' });
 
     return res.status(200).json({
       event: viewerEvent,
@@ -216,6 +218,7 @@ async function updateEvent(req, res, id) {
       if (error) throw error;
 
       if (!updated) return res.status(409).json({ success: false, error: 'Game Is No Longer Scheduled' });
+      await noteHomeGameAddressViews(getSupabase(), { viewerId: user.id, games: updated, source: 'event' });
       return res.status(200).json({ event: updated, message: 'Game Started' });
     }
 
@@ -276,6 +279,7 @@ async function updateEvent(req, res, id) {
         console.warn(`increment_home_game_stats failed for game ${id}:`, e?.message || e);
       }
 
+      await noteHomeGameAddressViews(getSupabase(), { viewerId: user.id, games: updated, source: 'event' });
       return res.status(200).json({ event: updated, message: 'Game Completed' });
     }
 
@@ -371,6 +375,7 @@ async function updateEvent(req, res, id) {
 
     if (error) throw error;
 
+    await noteHomeGameAddressViews(getSupabase(), { viewerId: user.id, games: updated, source: 'event' });
     return res.status(200).json({ event: updated });
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
