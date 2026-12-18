@@ -18,6 +18,7 @@ import { logAction } from '../../../../src/lib/commander/audit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { claimOpenSeat, LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
 import { isUniqueViolation, conflictError } from '../../../../src/lib/commander/dbErrors';
+import { isLiveEntryIdentityConflict } from '../../../../src/lib/commander/liveEntryIdentity';
 import {
   CASH_TX_PAYMENT_METHODS,
   normalizeCashTxPaymentMethod
@@ -1522,7 +1523,8 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         const racedReplay = await replayKeyedRegistration(replayContext);
         if (racedReplay) return racedReplay;
       }
-      if (conversionError?.code === 'P0001' && conversionError.message === 'PREREGISTRATION_CHANGED') {
+      if ((conversionError?.code === 'P0001' && conversionError.message === 'PREREGISTRATION_CHANGED')
+          || isLiveEntryIdentityConflict(conversionError)) {
         return _result(400, { success: false, error: { code: 'ALREADY_REGISTERED', message: 'Already Registered' } });
       }
       if (conversionError?.code === 'P0001' && ['TOURNAMENT_CHANGED', 'REGISTRATION_CLOSED'].includes(conversionError.message)) {
@@ -1541,6 +1543,17 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       if (operation && isUniqueViolation(error)) {
         const racedReplay = await replayKeyedRegistration(replayContext);
         if (racedReplay) return racedReplay;
+      }
+      // The database refused a second live entry for this person
+      // (uq_commander_entries_live_player / _live_member): another request
+      // registered them between this request's check and its insert. Nothing
+      // was written for this request and no buy-in row follows, so it is the
+      // same answer the check gives when it sees the entry first.
+      if (isLiveEntryIdentityConflict(error)) {
+        return _result(400, {
+          success: false,
+          error: { code: 'ALREADY_REGISTERED', message: 'Already Registered' }
+        });
       }
       if (ticketId && isUniqueViolation(error)) {
         const { data: saved, error: lookupError } = await getSupabase().from('commander_tournament_entries')

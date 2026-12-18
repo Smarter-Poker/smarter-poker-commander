@@ -18,6 +18,7 @@ import { claimOpenSeat } from '../../../../../../src/lib/commander/tournamentSea
 import { isUniqueViolation, conflictError } from '../../../../../../src/lib/commander/dbErrors';
 import { reverseKnockoutBounty } from '../../../../../../src/lib/commander/tournamentBounty';
 import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
+import { isLiveEntryIdentityConflict } from '../../../../../../src/lib/commander/liveEntryIdentity';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../../../src/lib/commander/tournamentRoles';
 
@@ -205,6 +206,17 @@ export default async function handler(req, res) {
           error: {
             code: 'MYSTERY_PRIZE_SETTLED',
             message: 'A Mystery Prize Has Already Been Awarded For This Knockout. The Bust Cannot Be Undone.',
+          },
+        });
+      }
+      // The player re-entered after this bust and that entry is still in
+      // the event. Bringing this one back would give one player two stacks.
+      if (isLiveEntryIdentityConflict(restoreError)) {
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'PLAYER_HAS_LIVE_ENTRY',
+            message: 'This Player Has Re-Entered And Is Still In The Tournament. Cancel Or Eliminate The Re-Entry Before Undoing This Elimination.',
           },
         });
       }

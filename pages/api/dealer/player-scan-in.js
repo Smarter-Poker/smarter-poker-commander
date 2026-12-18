@@ -51,6 +51,7 @@ import {
   broadcastTableSync,
 } from '../../../src/lib/commander/tableTabletAuth';
 import { resolveAuditActor } from '../../../src/lib/commander/auditActor';
+import { isLiveEntryIdentityConflict } from '../../../src/lib/commander/liveEntryIdentity';
 import { beginPromoIdempotency } from '../../../src/lib/commander/promotionCompliance';
 
 let _supabase = null;
@@ -787,6 +788,13 @@ export async function seatOrVerifyTournamentMember(
     .maybeSingle();
 
   if (createErr) {
+    // Two tablets scanned the same card at once: the database kept one entry.
+    if (isLiveEntryIdentityConflict(createErr)) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'ALREADY_REGISTERED', message: `${playerName} Is Already Registered In This Tournament. Scan Again To Check In.` },
+      });
+    }
     if (isUniqueViolation(createErr)) {
       return res.status(409).json({
         success: false,
