@@ -2400,6 +2400,11 @@ test('cashier membership retries the same receipt intent after a lost response a
   });
   await page.route(/\/api\/commander\/members\/search\?/, route => route.fulfill({ json: { success: true, data: [member] } }));
   await page.route(/\/api\/commander\/membership-plans\?/, route => route.fulfill({ json: { success: true, data: { plans: [plan] } } }));
+  // The server always prices a member's plan (unused-time credit, promo); the
+  // cashier collects only that quoted price (2026-12-17). No credit here.
+  await page.route(/\/api\/commander\/memberships\/lifecycle\?/, route => route.fulfill({ json: { success: true, data: {
+    member_id: member.id, quote: { plan_id: plan.id, final_price: 25, upgrade_credit: 0, promo_discount: 0, promo_code: null }, quote_error: null,
+  } } }));
   await page.route(/\/api\/commander\/staff\/verify-pin$/, route => route.fulfill({
     json: { success: true, data: { valid: true, staff: { id: 'fixture-cashier', role: 'cashier', display_name: 'Fixture Cashier' } } },
   }));
