@@ -3,6 +3,8 @@ import { test, expect } from '@playwright/test';
 import { fakeRoom, settle, VENUE_ID } from './staffDeviceFixtures';
 import { resolveFloorCallOnScreen } from './floorCallScreen';
 
+test.use({ video: 'off' });
+
 for (const width of [1280, 390]) {
   test(`a floor call is taken and resolved on the Floor Calls screen at ${width}px`, async ({ page, context, baseURL }) => {
     const description = 'Fixture Floor Call';
