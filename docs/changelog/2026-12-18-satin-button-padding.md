@@ -27,6 +27,10 @@ gave up its width before the words wrapped.
   longer touches the rim.
 - Two kinds of key get none, by rule: `variant="card"`, whose content owns its
   spacing, and a key with a fixed width class (`w-11`, `size-8`).
+- Rows that the wider keys made wrap or overflow were set to fit: the print
+  station, TD operations, staff and calendar keys use `text-xs` like their
+  neighbours, the preset weekday row says `px-0.5`, and a text field beside a key
+  gives way (`min-w-0`) instead of pushing the key out.
 - Four keys fixed by an inline width say `padding: 0`. Keys in tight four and
   five column grids say `px-1.5`. The two tender bin keys say `px-0`.
 - An icon directly inside a key no longer shrinks.
