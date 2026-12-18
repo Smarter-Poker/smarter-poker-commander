@@ -346,3 +346,47 @@ test('the camera scans inside Tournament Registration: the player is selected, t
   await expect(page.getByRole('heading', { name: 'Find Player', exact: true })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+for (const width of [1440, 390]) {
+  test(`Cancel A Registration undoes one entry and reports the money at ${width}px`, async ({ page, context, baseURL }, info) => {
+    await cashierRoom(context, baseURL, { type: 'club' });
+    const open = { ...tournament, status: 'registration' };
+    const entries = [
+      { id: 'cancel-fixture-one', player_name: 'Alex Rivera', status: 'registered', registered_at: '2026-12-14T17:00:00Z', metadata: { member_id: MEMBER_ID } },
+      { id: 'cancel-fixture-two', player_name: 'Alex Rivera', status: 'seated', table_number: 2, seat_number: 4, registered_at: '2026-12-14T17:30:00Z', metadata: {} },
+    ];
+    const cancelled: unknown[] = [];
+    await context.route((url) => url.pathname.endsWith('/commander/tournaments'), (route) => route.fulfill({ json: { success: true, data: { tournaments: [open], next_cursor: null } } }));
+    await context.route((url) => url.pathname.endsWith(`/tournaments/${TOURNAMENT_ID}/entries`), (route) => {
+      if (route.request().method() !== 'DELETE') return route.fulfill({ json: { success: true, data: { entries } } });
+      const body = route.request().postDataJSON();
+      cancelled.push(body);
+      entries.splice(entries.findIndex((entry) => entry.id === body.entry_id), 1);
+      return route.fulfill({ json: { success: true, data: { refund: { voided_count: 1, refunded_amount: 100 } } } });
+    });
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/commander/cashier', { waitUntil: 'domcontentloaded' });
+    await settle(page);
+    await unlockIfGated(page);
+    await page.getByRole('button', { name: 'More Cashier Tools', exact: true }).click();
+    await page.getByRole('button', { name: 'Cancel A Registration', exact: true }).click();
+    const dialog = page.locator('[data-satin-dialog="cashier-cancel-registration"]');
+    await expect(dialog.getByRole('button', { name: /^Cancel Alex Rivera/ })).toHaveCount(2);
+    await page.screenshot({ path: info.outputPath(`cancel-registration-list-${width}.png`) });
+    await dialog.getByRole('button', { name: /^Cancel Alex Rivera, Registered/ }).click();
+    const confirm = dialog.getByRole('button', { name: 'Cancel Registration', exact: true });
+    await expect(confirm).toBeDisabled();
+    await dialog.getByRole('button', { name: 'Wrong Player', exact: true }).click();
+    const box = (await confirm.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    await page.screenshot({ path: info.outputPath(`cancel-registration-confirm-${width}.png`) });
+    await confirm.click();
+    await expect(page.getByText('Alex Rivera Cancelled. Return $100 To The Player')).toBeVisible();
+    await page.screenshot({ path: info.outputPath(`cancel-registration-done-${width}.png`) });
+    expect(cancelled).toEqual([{ entry_id: 'cancel-fixture-one', reason: 'Wrong Player' }]);
+    await expect(dialog.getByRole('button', { name: /^Cancel Alex Rivera/ })).toHaveCount(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+  });
+}
