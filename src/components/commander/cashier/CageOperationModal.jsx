@@ -5,7 +5,10 @@ import { useConfirmationClub } from '../../../lib/commander/clubConfirmation';
  * Uses canonical payment methods from src/lib/commander/paymentMethods.
  */
 import { useState, useEffect } from 'react';
-import { Banknote, DollarSign, Users, Layers, ArrowDownLeft, ArrowUpRight, Lock, CheckCircle2, Loader2 } from 'lucide-react';
+import { Banknote, DollarSign, Users, Layers, ArrowDownLeft, ArrowUpRight, Lock, CheckCircle2, Loader2, X } from 'lucide-react';
+import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
+import { SatinInput } from '../shared/SatinForms';
+import dlg from './CashierDialogs.module.css';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { realMemberId } from '../../../lib/commander/cashierFlow';
@@ -118,207 +121,203 @@ export default function CageOperationModal({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/90 z-50 flex flex-col" onClick={onClose}>
-      <div className="bg-[#0A1829] w-full h-full overflow-y-auto p-5" onClick={e => e.stopPropagation()}>
-        <div className="flex items-center justify-between mb-4 pb-3 border-b border-[#445E77]">
-          <div className="flex items-center gap-2">
-            <ModeIcon className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
+    <div className={`fixed inset-0 z-50 ${dlg.scrim}`} onClick={onClose}>
+      <div className={`cmd-satin-sheet ${dlg.sheet} ${dlg.sheetWide}`} onClick={e => e.stopPropagation()}>
+        <div className={dlg.head}>
+          <div className={dlg.headText}>
+            <span className={dlg.headIcon} aria-hidden="true"><ModeIcon size={21} /></span>
             <div>
-              <h3 className="text-lg font-bold text-[#F2F7FF]">{cfg.title}</h3>
-              <p className="text-xs text-[#BDD0E2]">{cfg.subtitle}</p><p className="normal-case">{club.name}</p>
+              <h3 className={dlg.title}>{cfg.title}</h3>
+              <p className={dlg.subtitle}>{cfg.subtitle}</p><p className={`normal-case ${dlg.subtitle}`}>{club.name}</p>
             </div>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close Modal" className="text-[#BDD0E2] text-2xl leading-none">
-            &times;
-          </button>
+          <SatinButton variant="secondary" size="lg" onClick={onClose} aria-label="Close Modal" className={dlg.close}>
+            <X size={20} aria-hidden="true" />
+          </SatinButton>
         </div>
 
-        {/* Player Strip (Cash-Out) or Table Picker (Fill / Credit) */}
-        {!cfg.isTableOp ? (
-          <div className="bg-[#132A42]/40 border border-[#445E77] rounded-xl p-3 mb-4 flex items-center gap-2">
-            <Users className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
-            <span className="text-sm text-[#F2F7FF] font-medium">
-              {selectedPlayer?.player_name || 'Walk-Up Player'}
-            </span>
-            <button
-              type="button"
-              onClick={onFindPlayer}
-              className="text-xs text-[#F2F7FF] ml-auto font-semibold"
-            >
-              {selectedPlayer ? 'Change Player' : 'Find Player'}
-            </button>
-          </div>
-        ) : (
-          <div className="mb-4">
-            <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">
-              Select Table Number
-            </p>
-            {tables.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 mb-2.5">
-                {tables.slice(0, 16).map(t => (
-                  <button
-                    key={t.id || t.table_number}
-                    type="button"
-                    onClick={() => setTableNumber(String(t.table_number))}
-                    className={`px-3 py-2 rounded-lg text-xs font-bold border ${
-                      tableNumber === String(t.table_number)
-                        ? 'bg-[#0C55C0] border-[#1054AE] text-white'
-                        : 'bg-[#132A42] border-[#445E77] text-[#F2F7FF]'
-                    }`}
-                  >
-                    Table {t.table_number}
-                  </button>
-                ))}
+        <div className={`${dlg.body} ${dlg.split}`}>
+          <div className={`${dlg.stack} ${dlg.splitLead}`}>
+            {/* Player Strip (Cash-Out) or Table Picker (Fill / Credit) */}
+            {!cfg.isTableOp ? (
+              <SatinPanel depth="inset" className={dlg.player}>
+                <span className={dlg.avatar} aria-hidden="true"><Users className="w-5 h-5" /></span>
+                <div className={dlg.playerCopy}>
+                  <span className={dlg.playerName}>
+                    {selectedPlayer?.player_name || 'Walk-Up Player'}
+                  </span>
+                </div>
+                <SatinButton variant="secondary" onClick={onFindPlayer} className={dlg.touch}>
+                  {selectedPlayer ? 'Change Player' : 'Find Player'}
+                </SatinButton>
+              </SatinPanel>
+            ) : (
+              <div className={dlg.group}>
+                <p className={dlg.label}>
+                  Select Table Number
+                </p>
+                {tables.length > 0 && (
+                  <div className={dlg.chipGrid}>
+                    {tables.slice(0, 16).map(t => (
+                      <SatinChip
+                        key={t.id || t.table_number}
+                        selected={tableNumber === String(t.table_number)}
+                        onClick={() => setTableNumber(String(t.table_number))}
+                        className={dlg.chip}
+                      >
+                        Table {t.table_number}
+                      </SatinChip>
+                    ))}
+                  </div>
+                )}
+                <div className={dlg.fieldPair}>
+                  <SatinInput
+                    type="number"
+                    min="1"
+                    value={tableNumber}
+                    onChange={e => setTableNumber(e.target.value)}
+                    placeholder="Table Number"
+                    aria-label="Table Number"
+                    className={dlg.field}
+                  />
+                  <SatinInput
+                    type="text"
+                    value={runnerName}
+                    onChange={e => setRunnerName(e.target.value)}
+                    placeholder="Runner Or Floor Name"
+                    aria-label="Runner Or Floor Name"
+                    className={dlg.field}
+                  />
+                </div>
               </div>
             )}
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                type="number"
-                min="1"
-                value={tableNumber}
-                onChange={e => setTableNumber(e.target.value)}
-                placeholder="Table Number"
-                aria-label="Table Number"
-                className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-3.5 py-2.5 text-[#F2F7FF] text-sm font-bold outline-none focus:border-[#1054AE] placeholder:text-[#7F97B0]"
-              />
-              <input
-                type="text"
-                value={runnerName}
-                onChange={e => setRunnerName(e.target.value)}
-                placeholder="Runner Or Floor Name"
-                aria-label="Runner Or Floor Name"
-                className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-3.5 py-2.5 text-[#F2F7FF] text-sm font-medium outline-none focus:border-[#1054AE] placeholder:text-[#7F97B0]"
-              />
+
+            {/* Optional Table # for Cash-Out */}
+            {!cfg.isTableOp && (
+              <div className={dlg.fieldLabel}>
+                <label htmlFor="cashout-table-num" className={dlg.label}>
+                  Table Number (Optional)
+                </label>
+                <SatinInput
+                  id="cashout-table-num"
+                  type="number"
+                  min="1"
+                  value={tableNumber}
+                  onChange={e => setTableNumber(e.target.value)}
+                  placeholder="Optional Table #"
+                  className={dlg.field}
+                />
+              </div>
+            )}
+
+            {/* Quick Amounts */}
+            <div className={dlg.group}>
+              <p className={dlg.label}>
+                Select Amount
+              </p>
+              <div className={dlg.tiles}>
+                {cfg.quickAmounts.map(qa => (
+                  <SatinButton
+                    key={qa}
+                    variant="secondary"
+                    size="lg"
+                    pressed={amount === String(qa)}
+                    onClick={() => setAmount(String(qa))}
+                    className={dlg.tile}
+                  >
+                    ${qa.toLocaleString()}
+                  </SatinButton>
+                ))}
+              </div>
+
+              <div className={dlg.fieldIcon}>
+                <DollarSign className="w-5 h-5" aria-hidden="true" />
+                <SatinInput
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={amount}
+                  onChange={e => setAmount(e.target.value)}
+                  placeholder="Custom Amount"
+                  aria-label="Custom Amount"
+                  className={`${dlg.field} ${dlg.fieldLarge}`}
+                />
+              </div>
             </div>
           </div>
-        )}
 
-        {/* Optional Table # for Cash-Out */}
-        {!cfg.isTableOp && (
-          <div className="mb-4">
-            <label htmlFor="cashout-table-num" className="block text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-1.5">
-              Table Number (Optional)
+          {/* Payout Method (Cash-Out only; Fill/Credit are always Chips) */}
+          {!cfg.isTableOp && (
+            <div className={dlg.group}>
+              <p className={dlg.label}>
+                Payout Method
+              </p>
+              <div className={dlg.methods}>
+                {CASH_TX_PAYMENT_METHOD_OPTIONS.map(opt => (
+                  <SatinChip
+                    key={opt.value}
+                    selected={paymentMethod === opt.value}
+                    onClick={() => setPaymentMethod(opt.value)}
+                    className={dlg.method}
+                  >
+                    {opt.value === 'cash' && <Banknote className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+                    {opt.label}
+                  </SatinChip>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Notes */}
+          <div className={dlg.fieldLabel}>
+            <label htmlFor="cage-op-notes" className={dlg.label}>
+              Cage Notes (Optional)
             </label>
-            <input
-              id="cashout-table-num"
-              type="number"
-              min="1"
-              value={tableNumber}
-              onChange={e => setTableNumber(e.target.value)}
-              placeholder="Optional Table #"
-              className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-3.5 py-2.5 text-[#F2F7FF] text-sm font-medium outline-none focus:border-[#1054AE] placeholder:text-[#7F97B0]"
+            <SatinInput
+              id="cage-op-notes"
+              type="text"
+              value={notes}
+              onChange={e => setNotes(e.target.value)}
+              placeholder="Denomination Breakdown Or Cage Note..."
+              className={dlg.field}
             />
           </div>
-        )}
 
-        {/* Quick Amounts */}
-        <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">
-          Select Amount
-        </p>
-        <div className="grid grid-cols-3 gap-2 mb-3">
-          {cfg.quickAmounts.map(qa => (
-            <button
-              key={qa}
-              type="button"
-              onClick={() => setAmount(String(qa))}
-              className={`py-3 rounded-xl text-sm font-bold ${
-                amount === String(qa)
-                  ? 'bg-[#0C55C0] text-white'
-                  : 'bg-[#132A42] text-[#F2F7FF] active:bg-[#1B3753]'
-              }`}
-            >
-              ${qa.toLocaleString()}
-            </button>
-          ))}
-        </div>
-
-        <div className="relative mb-4">
-          <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-[#BDD0E2]" aria-hidden="true" />
-          <input
-            type="number"
-            min="0"
-            step="0.01"
-            value={amount}
-            onChange={e => setAmount(e.target.value)}
-            placeholder="Custom Amount"
-            aria-label="Custom Amount"
-            className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl pl-10 pr-4 py-3 text-[#F2F7FF] text-lg font-bold outline-none focus:border-[#1054AE] placeholder:text-[#7F97B0]"
-          />
-        </div>
-
-        {/* Payout Method (Cash-Out only; Fill/Credit are always Chips) */}
-        {!cfg.isTableOp && (
-          <div className="mb-4">
-            <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">
-              Payout Method
-            </p>
-            <div className="grid grid-cols-4 gap-1.5">
-              {CASH_TX_PAYMENT_METHOD_OPTIONS.map(opt => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setPaymentMethod(opt.value)}
-                  className={`py-2 px-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1 ${
-                    paymentMethod === opt.value
-                      ? 'bg-[#0C55C0] text-white'
-                      : 'bg-[#132A42] text-[#BDD0E2]'
-                  }`}
-                >
-                  {opt.value === 'cash' && <Banknote className="w-3.5 h-3.5" aria-hidden="true" />}
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Notes */}
-        <div className="mb-4">
-          <label htmlFor="cage-op-notes" className="block text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-1.5">
-            Cage Notes (Optional)
-          </label>
-          <input
-            id="cage-op-notes"
-            type="text"
-            value={notes}
-            onChange={e => setNotes(e.target.value)}
-            placeholder="Denomination Breakdown Or Cage Note..."
-            className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-3.5 py-2.5 text-[#F2F7FF] text-sm outline-none focus:border-[#1054AE] placeholder:text-[#7F97B0]"
-          />
-        </div>
-
-        {/* PIN Cached Indicator & Submit */}
-        {isPinCached && (
-          <div className="flex items-center justify-between p-2 rounded-lg bg-[#0C55C0]/10 mb-2">
-            <div className="flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
-              <span className="text-xs text-[#F2F7FF] font-medium">
-                Verified As {verifiedStaff?.display_name || 'Staff'}
-              </span>
-            </div>
-            {onLockPin && (
-              <button type="button" onClick={onLockPin} className="text-xs text-[#BDD0E2] flex items-center gap-1">
-                <Lock className="w-3 h-3" aria-hidden="true" /> Lock
-              </button>
+          {/* PIN Cached Indicator & Submit */}
+          <div className={dlg.submitBlock}>
+            {isPinCached && (
+              <SatinPanel depth="row" className={dlg.verified}>
+                <div>
+                  <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    Verified As {verifiedStaff?.display_name || 'Staff'}
+                  </span>
+                </div>
+                {onLockPin && (
+                  <SatinButton variant="ghost" size="sm" onClick={onLockPin} className={dlg.touch}>
+                    <Lock className="w-3.5 h-3.5" aria-hidden="true" /> Lock
+                  </SatinButton>
+                )}
+              </SatinPanel>
             )}
-          </div>
-        )}
 
-        <button
-          type="button"
-          onClick={handleConfirm}
-          disabled={!canSubmit || actionLoading}
-          className="w-full py-3.5 rounded-xl text-base font-bold flex items-center justify-center gap-2 text-white active:opacity-80 disabled:opacity-50"
-          style={{ backgroundColor: cfg.color }}
-        >
-          {actionLoading ? (
-            <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
-          ) : (
-            !isPinCached && <Lock className="w-4 h-4" aria-hidden="true" />
-          )}
-          {cfg.submitPrefix}
-          {Number.isFinite(parsedAmount) && parsedAmount > 0 ? ` - $${parsedAmount.toLocaleString()}` : ''}
-        </button>
+            <SatinButton
+              variant={mode === 'cash_out' ? 'danger' : 'primary'}
+              size="lg"
+              onClick={handleConfirm}
+              disabled={!canSubmit || actionLoading}
+              className={dlg.submit}
+            >
+              {actionLoading ? (
+                <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+              ) : (
+                !isPinCached && <Lock className="w-4 h-4" aria-hidden="true" />
+              )}
+              {cfg.submitPrefix}
+              {Number.isFinite(parsedAmount) && parsedAmount > 0 ? ` - $${parsedAmount.toLocaleString()}` : ''}
+            </SatinButton>
+          </div>
+        </div>
       </div>
     </div>
   );

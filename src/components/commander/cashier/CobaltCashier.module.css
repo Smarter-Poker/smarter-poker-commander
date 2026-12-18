@@ -83,6 +83,12 @@
 .sheetTools { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 14px; }
 .sheetTools p { margin: 0; font-size: 13px; color: var(--sd-silver, #bdd0e2); }
 .sheetError { color: #ef4444; font-size: 14px; line-height: 1.5; }
+.toast { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 10px 8px 12px; color: var(--sd-text, #f2f7ff); font-size: 14px; font-weight: 600; line-height: 1.35; }
+.toastIcon { display: grid; place-items: center; width: 32px; height: 32px; flex: 0 0 32px; border-radius: 50%; background-image: var(--sd-cobalt); box-shadow: var(--sd-row-depth); color: #fff; }
+.toast[data-message-type="error"] .toastIcon { background-image: var(--sd-danger-key); color: #fff4f5; }
+.toast[data-message-type="warning"] .toastIcon { background-image: var(--sd-control); color: #ffd27a; }
+.toastText { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.toastDismiss { flex: 0 0 auto; min-height: 44px; padding: 6px 12px; font-size: 12.5px; font-weight: 700; }
 @media (max-width: 700px) {
   .workspace { padding-top: 12px; }
   .scanHero { min-height: 100px; padding: 18px 16px; gap: 12px; }
