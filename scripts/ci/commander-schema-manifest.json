@@ -4398,5 +4398,5 @@
       "sourceMigration": "20261218160712_commander_seeding_adopts_live_entry.sql"
     }
   },
-  "rpcCount": 143
+  "rpcCount": 145
 }
