@@ -22,7 +22,7 @@ import {
   QrCode, Loader2, CheckCircle2, AlertTriangle,
   Users, Printer,
   ListOrdered, ArrowDownLeft, Layers, History, X,
-  ShieldAlert, Coins, Nfc, Vault, Armchair, Trophy,
+  ShieldAlert, Coins, Nfc, Vault, Armchair, Trophy, TicketX,
 } from 'lucide-react';
 import { HARDWARE_SCAN_EVENT, isHardwareWedgeBurstActive } from '../../src/lib/commander/hardwareWedgeState';
 import { busEmit } from '../../src/engine/EventBus';
@@ -109,6 +109,10 @@ const CashierSeatAndTournamentModal = dynamic(
 );
 const CashierTournamentCashOutModal = dynamic(
   () => import('../../src/components/commander/cashier/CashierTournamentCashOutModal'),
+  { ssr: false }
+);
+const CashierCancelRegistrationModal = dynamic(
+  () => import('../../src/components/commander/cashier/CashierCancelRegistrationModal'),
   { ssr: false }
 );
 const PlayerHistoryModal = dynamic(
@@ -249,6 +253,7 @@ export default function Cashier() {
   const [scanOpenedDialog, setScanOpenedDialog] = useState(false);
   useEffect(() => { if (!seatOrTournMode) setScanOpenedDialog(false); }, [seatOrTournMode]);
   const [showTournamentCashOut, setShowTournamentCashOut] = useState(false);
+  const [showCancelRegistration, setShowCancelRegistration] = useState(false);
   const [showPlayerHistory, setShowPlayerHistory] = useState(false);
   const [showPrintCard, setShowPrintCard] = useState(false);
   const [showComplianceDrawer, setShowComplianceDrawer] = useState(false);
@@ -466,13 +471,13 @@ export default function Cashier() {
         if (showAddTime) { setShowAddTime(false); return; }
         if (showMembership) { setShowMembership(false); return; }
         if (seatOrTournMode) { setSeatOrTournMode(null); return; }
-        // The Satin payout dialog owns Escape, including its nested payment sheet.
-        if (showTournamentCashOut) return;
+        // These satin dialogs own Escape, including the sheet or PIN pad nested in them.
+        if (showTournamentCashOut || showCancelRegistration) return;
         return;
       }
       const tag = String(e.target?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
-      const anyOpen = pinStep || showComplianceDrawer || receiptPreviewTx || showPrintCard || showPlayerHistory || showPlayerSearch || cageOpMode || showBuyIn || showAddTime || showMembership || seatOrTournMode || showTournamentCashOut
+      const anyOpen = pinStep || showComplianceDrawer || receiptPreviewTx || showPrintCard || showPlayerHistory || showPlayerSearch || cageOpMode || showBuyIn || showAddTime || showMembership || seatOrTournMode || showTournamentCashOut || showCancelRegistration
         || scanning || voidDraft || showChipFillsDrawer || showVaultMarkersDrawer
         // Any satin dialog (confirmations included) owns the keyboard while it is open.
         || Boolean(document.querySelector('[data-satin-scrim]'));
@@ -499,7 +504,7 @@ export default function Cashier() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pinStep, pinVerifying, showComplianceDrawer, receiptPreviewTx, showPrintCard, showPlayerHistory, showPlayerSearch, cageOpMode, showBuyIn, showAddTime, showMembership, seatOrTournMode, showTournamentCashOut, showClubFeatures, scanning, voidDraft, showChipFillsDrawer, showVaultMarkersDrawer]);
+  }, [pinStep, pinVerifying, showComplianceDrawer, receiptPreviewTx, showPrintCard, showPlayerHistory, showPlayerSearch, cageOpMode, showBuyIn, showAddTime, showMembership, seatOrTournMode, showTournamentCashOut, showCancelRegistration, showClubFeatures, scanning, voidDraft, showChipFillsDrawer, showVaultMarkersDrawer]);
 
   const fetchData = useCallback(async () => {
     if (!venueId) return;
@@ -1059,7 +1064,7 @@ export default function Cashier() {
     const scanFlow = unpromptedScanFlow({
       fromQrScan,
       resumed,
-      anyFlowOpen: Boolean(showBuyIn || showAddTime || showMembership || cageOpMode || seatOrTournMode || showTournamentCashOut),
+      anyFlowOpen: Boolean(showBuyIn || showAddTime || showMembership || cageOpMode || seatOrTournMode || showTournamentCashOut || showCancelRegistration),
       defaultScanMode,
     });
     if (scanFlow) {
@@ -2206,6 +2211,7 @@ export default function Cashier() {
                 {[
                   { label: 'Table Chip Fill', Icon: Layers, onClick: () => setCageOpMode('chip_fill') },
                   { label: 'Table Chip Credit', Icon: ArrowDownLeft, onClick: () => setCageOpMode('table_credit') },
+                  { label: 'Cancel A Registration', Icon: TicketX, onClick: () => setShowCancelRegistration(true) },
                   { label: 'Seat In Cash Game', Icon: Armchair, onClick: () => setSeatOrTournMode('seat_cash') },
                   { label: showLog ? 'Hide Transaction Log' : 'Transaction Log', Icon: ListOrdered, onClick: () => setShowLog(!showLog), pressed: showLog },
                   { label: 'Chip Fills', Icon: Coins, onClick: () => setShowChipFillsDrawer(true), pressed: showChipFillsDrawer },
@@ -2444,6 +2450,11 @@ export default function Cashier() {
         {showTournamentCashOut && (
           <CashierTournamentCashOutModal key={venueId} venueId={venueId} selectedPlayer={selectedPlayer}
             onClose={() => setShowTournamentCashOut(false)} onNotify={setMessage} onPaid={fetchData} />
+        )}
+
+        {showCancelRegistration && (
+          <CashierCancelRegistrationModal key={venueId} venueId={venueId} selectedPlayer={selectedPlayer}
+            onClose={() => setShowCancelRegistration(false)} onNotify={setMessage} onCancelled={fetchData} />
         )}
 
         {voidDraft && (

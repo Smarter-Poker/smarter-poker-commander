@@ -10,6 +10,10 @@
  *                             house cut or fee (DETAIL names the problem)
  *   AGE_CONFIRMATION_REQUIRED joining or requesting a seat before confirming age
  *   RATE_LIMITED              the daily allowance is spent (DETAIL is the kind)
+ * and the older onboarding gate (fn_hg_require_onboarded_on_write) refuses with
+ *   ONBOARDING_REQUIRED       a write by an account with neither onboarding nor a
+ *                             current terms or age acceptance (2026-12-18: the
+ *                             join route answered it with HTTP 500)
  * PostgREST hands these to the route as { code: 'P0001', message: '<CODE>',
  * details, hint }. The routes threw them, so the player saw HTTP 500 and
  * "Internal Server Error" for a refusal they could act on. Every Home Games
@@ -23,6 +27,7 @@ export const TRUST_DB_ERRORS = Object.freeze({
   LISTING_TEXT_NOT_ALLOWED: 400,
   AGE_CONFIRMATION_REQUIRED: 403,
   RATE_LIMITED: 429,
+  ONBOARDING_REQUIRED: 403,
 });
 
 const text = (value) => (typeof value === 'string' && value.trim() ? value.trim().slice(0, 500) : null);

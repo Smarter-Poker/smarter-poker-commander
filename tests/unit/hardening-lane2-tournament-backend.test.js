@@ -1123,6 +1123,8 @@ describe('5. Audit Actor FK Safety, register.js late_reg_open & unregister broad
 
     // 2. Unregister a pre-start seated player (Alice at Table 3) -> cancels & broadcasts Table 3!
     tourn.status = 'registration';
+    // The unregister reads the event through an embed; the in-memory database does not join.
+    db.tables.commander_tournament_entries.find((e) => e.id === ENTRY_SEATED).commander_tournaments = { venue_id: VENUE_A, status: 'registration' };
     broadcastFetchSpy.mockClear();
     const unregRes = await call(registerHandler, {
       method: 'DELETE',
