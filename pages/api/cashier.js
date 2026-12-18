@@ -226,6 +226,11 @@ function buildDailySummary(transactions) {
     net_table_chips: roundMoney(totalTableCredits - totalChipFills),
     void_count: voided.length,
     void_total: sum(voided),
+    // Net cash flow of the day (cash in, less cash paid out and cash promo
+    // payouts). expected_cash_drawer is set from it once the day's opening bank
+    // is known, below: it means bank + net flow here, as in every other cage
+    // summary (cageReport.buildCageZReport, shift handoff, close day).
+    net_cash_flow: expectedCashDrawer,
     expected_cash_drawer: expectedCashDrawer,
     by_payment_method: {
       cash_in: cashIn,
@@ -444,6 +449,12 @@ async function handleGet(req, res, staff) {
       const bank = rec && rec.business_date === dayKey ? Number(rec.opening_bank) : NaN;
       summary.opening_bank = Number.isFinite(bank) && bank >= 0 ? roundMoney(bank) : null;
     }
+    // One meaning for expected_cash_drawer across Commander: the opening bank
+    // plus the net flow (2026-12-17). It used to be the net flow alone here,
+    // under the same name other summaries use for bank + flow, and the blind
+    // count showed a variance equal to the bank. With no recorded bank the
+    // bank counts as 0, as in buildCageZReport.
+    summary.expected_cash_drawer = roundMoney((Number(summary.opening_bank) || 0) + summary.net_cash_flow);
 
     return res.status(200).json({
       success: true,

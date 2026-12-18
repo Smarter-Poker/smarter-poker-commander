@@ -278,8 +278,10 @@ export function computeDrawerReconciliation(transactions = [], serverSummary = n
   const otherIn = byMethod?.other_in !== undefined ? roundMoney(byMethod.other_in) : roundMoney(clientOtherIn);
 
   const bank = roundMoney(openingBank);
-  const netCashFlow = s?.expected_cash_drawer !== undefined
-    ? roundMoney(s.expected_cash_drawer)
+  // net_cash_flow, never expected_cash_drawer: the latter includes the
+  // recorded bank, and this function adds the bank the cashier is using.
+  const netCashFlow = s?.net_cash_flow !== undefined
+    ? roundMoney(s.net_cash_flow)
     : roundMoney(cashIn - cashOutCash - clientPromoPayoutCash);
 
   return {
