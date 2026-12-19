@@ -682,3 +682,37 @@ hourly run and the nightly drawer check are scheduled by hub PR #4313.
 **53. The cashier page was 2,498 lines, where these defects hid.**
 - Fix: split by job, text moved unchanged.
 - Guard: `cashierFileSize.law`; its ceiling only goes down.
+
+**54. The Members page PIN box could take digits from a card scan.**
+- How: it read keys its own way, in the shared library, where no pad rule looked.
+- Why: the rule that holds every pad to one keyboard only read this repository.
+- Fix: the keyboard moved to the shared library; the panel uses it, and a scan
+  empties both PIN boxes.
+- Guard: `pinPads.law` reads the shared library too and fails on the old panel.
+
+**55. The page behind a window could take a card scan first.**
+- Saw: scanning in Station Check also looked the player up on the cashier.
+- How: scans were sent at `window` itself. There the browser runs listeners in the
+  order they were added, so the page, which was listening first, always won.
+- Why a test missed it: the unit test added the page's listener last.
+- Fix: scans are sent at the document, so the window on top can ask to go first.
+- Guard: `stationCheck` (page listening first) and the browser test, which both
+  fail on the old way.
+
+**56. Nineteen cashier files showed English to Spanish-speaking staff.**
+- Why: the coverage check read a hand-kept list of files, and nobody added the new
+  ones. It reported nothing missing while 165 phrases were.
+- Fix: every phrase has Spanish; the check reads the cashier folder itself.
+- Guard: `staffSpanishCoverage.law` fails for a new window from its first commit.
+
+**57. Nobody could tell whether a given iPad, printer or drawer worked.**
+- Why: everything was proven in browsers on servers, nothing in the room.
+- Fix: Station Check, one minute per device, saved with who and when.
+- Guard: `stationCheck`, `cashier-station-check` in Chrome and Safari's engine.
+
+**58. Station Check would have failed every iPad's printer.**
+- Saw: in the screenshots from Safari's engine, before any room used it.
+- Why: the first version asked for a directly connected printer. An iPad cannot
+  have one; its receipts print through the device's own print sheet.
+- Fix: the test slip goes through the same function as a sale's receipt.
+- Guard: `stationCheck` fails unless the slip carries both forms.

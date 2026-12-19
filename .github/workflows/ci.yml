@@ -500,7 +500,7 @@ jobs:
         env:
           CI: '1'
           PLAYWRIGHT_BASE_URL: http://127.0.0.1:3199
-        run: npx playwright test tests/e2e/cashier-every-window.spec.ts tests/e2e/cobalt-cashier.spec.ts --project=webkit --reporter=line,html --shard=${{ matrix.shard }}/4
+        run: npx playwright test tests/e2e/cashier-every-window.spec.ts tests/e2e/cashier-station-check.spec.ts tests/e2e/cobalt-cashier.spec.ts --project=webkit --reporter=line,html --shard=${{ matrix.shard }}/4
       - name: Keep the browser evidence when a check fails
         if: failure()
         run: mkdir -p test-results && cp /tmp/next-start.log test-results/next-start.log 2>/dev/null || true
