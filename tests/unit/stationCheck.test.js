@@ -8,15 +8,15 @@ import { createMemoryDb } from './helpers/memoryDb';
 import { STATION_STEPS, deviceName, latestByStation, readStationCheck } from '../../src/lib/commander/stationCheck';
 import { HARDWARE_SCAN_EVENT } from '../../src/lib/commander/hardwareWedgeState';
 
-const boundary = vi.hoisted(() => ({ client: null, staff: null, fetch: null, printed: { printed: true }, linked: { connected: true }, kicks: [] }));
+const boundary = vi.hoisted(() => ({ client: null, staff: null, fetch: null, printed: { printed: true }, job: null, kicks: [] }));
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => ({ from: (...a) => boundary.client.from(...a) }) }));
 vi.mock('../../src/lib/commander/serviceRoleKey', () => ({ requireServiceRoleKey: () => 'k' }));
 vi.mock('../../src/lib/commander/auth', () => ({ guardStaff: async () => boundary.staff }));
 vi.mock('../../src/lib/commander/commanderFetch', () => ({ commanderFetch: (...a) => boundary.fetch(...a) }));
 vi.mock('../../src/lib/commander/escposPrinter', () => ({
-  isThermalPrinterConnected: () => false, connectThermalPrinter: async () => boundary.linked, printEscPosReceipt: async () => boundary.printed,
   kickLanCashDrawer: async () => { boundary.kicks.push(1); return { kicked: true }; }, recordServerPrintAudit: async () => ({}),
 }));
+vi.mock('../../src/lib/commander/receiptTemplates', () => ({ autoPrintReceipt: async (job) => { boundary.job = job; return boundary.printed; } }));
 vi.mock('../../src/components/commander/shared/StaffPinModal', () => ({
   // The real one closes itself after it verifies; a late close must not undo the answer.
   default: ({ open, onVerified, onClose }) => (open ? h('button', { onClick: () => { onVerified({ id: 's', display_name: 'Sam' }); onClose(); } }, 'Verify PIN') : null),
@@ -78,7 +78,7 @@ describe('the window', () => {
   beforeEach(() => {
     // The page was listening long before its window opened.
     behind = vi.fn(); window.addEventListener(HARDWARE_SCAN_EVENT, behind);
-    localStorage.clear(); saved = []; display = vi.fn(); saveStatus = 201; boundary.kicks.length = 0; boundary.printed = { printed: true }; boundary.linked = { connected: true };
+    localStorage.clear(); saved = []; display = vi.fn(); saveStatus = 201; boundary.kicks.length = 0; boundary.printed = { printed: true }; boundary.job = null;
     boundary.fetch = async (url, opts = {}) => {
       if (opts.method === 'POST') { saved.push(JSON.parse(opts.body)); return new Response(JSON.stringify(saveStatus === 201 ? { success: true, data: {} } : { success: false, error: { message: 'The Station Check Was Not Saved. Try Again' } }), { status: saveStatus }); }
       return new Response(JSON.stringify({ success: true, data: { stations: [] } }), { status: 200 });
@@ -97,7 +97,11 @@ describe('the window', () => {
   it('walks every step on a working station and saves it', async () => {
     await start(); await pin();
     expect(await scan(), 'the cashier behind does not open the scanned player').not.toHaveBeenCalled();
-    await click('Print Test Slip'); await click('It Printed'); await step('drawer');
+    await click('Print Test Slip');
+    // An iPad prints from the page itself, a station with a printer from the ticket.
+    expect(boundary.job.html).toContain('Front Desk iPad');
+    expect(boundary.job.thermalReceipts).toHaveLength(1);
+    await click('It Printed'); await step('drawer');
     await click('Open The Drawer'); await click('Verify PIN');
     await screen.findByText('Open Signal Sent.');
     expect(boundary.kicks).toHaveLength(1);
@@ -116,7 +120,7 @@ describe('the window', () => {
   });
 
   it('says what the printer said, records what is broken or unused, and can save again', async () => {
-    boundary.linked = { connected: false, error: 'No Printer Found' }; saveStatus = 500;
+    boundary.printed = { printed: false, error: 'No Printer Found' }; saveStatus = 500;
     await start(); await pin(); await scan();
     await click('Print Test Slip');
     expect((await screen.findByRole('alert')).textContent).toBe('No Printer Found');
@@ -132,7 +136,7 @@ describe('the window', () => {
   });
 
   it('a printer that never answers can still be reported', async () => {
-    boundary.linked = new Promise(() => {});
+    boundary.printed = new Promise(() => {});
     await start(); await pin(); await scan();
     await click('Print Test Slip'); await click('Nothing Came Out'); await step('drawer');
   });
