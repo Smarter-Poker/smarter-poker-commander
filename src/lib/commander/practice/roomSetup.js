@@ -51,6 +51,6 @@ export function setUpRoom({ newId, at }) {
 
   return {
     cashier, plans, members, tables, dealers, sessions, tournaments: [nightly, turbo], entries, newEntry,
-    vouchers: [voucher('SAT-PRACTICE', 'Chip Stackwell'), voucher('SAT-USED', 'Winnie Testwinner', { status: 'redeemed' })],
+    vouchers: [voucher('SAT-PRACTICE1', 'Chip Stackwell'), voucher('SAT-USED1', 'Winnie Testwinner', { status: 'redeemed' })],
   };
 }

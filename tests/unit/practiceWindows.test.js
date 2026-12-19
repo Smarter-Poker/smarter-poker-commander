@@ -136,11 +136,11 @@ describe('every cage window works', () => {
     const [nightly] = room.tournaments;
     const rows = room.ledger.length;
     const redeem = (token, extra) => ask('POST', 'tournaments/satellite-voucher', { body: { token, target_tournament_id: nightly.id, ...extra } });
-    expect(ask('GET', 'tournaments/satellite-voucher', { query: { token: 'sat-practice' } }).body.data.eligible_tournaments).toHaveLength(2);
-    expect(code(redeem('SAT-PRACTICE', { target_tournament_id: undefined }))).toBe('TARGET_TOURNAMENT_REQUIRED');
-    expect(redeem('SAT-PRACTICE').body.data.entry.player_name).toBe('Chip Stackwell');
-    expect(code(redeem('SAT-PRACTICE'))).toBe('VOUCHER_ALREADY_REDEEMED');
-    expect(code(redeem('SAT-USED'))).toBe('VOUCHER_ALREADY_REDEEMED');
+    expect(ask('GET', 'tournaments/satellite-voucher', { query: { token: 'sat-practice1' } }).body.data.eligible_tournaments).toHaveLength(2);
+    expect(code(redeem('SAT-PRACTICE1', { target_tournament_id: undefined }))).toBe('TARGET_TOURNAMENT_REQUIRED');
+    expect(redeem('SAT-PRACTICE1').body.data.entry.player_name).toBe('Chip Stackwell');
+    expect(code(redeem('SAT-PRACTICE1'))).toBe('VOUCHER_ALREADY_REDEEMED');
+    expect(code(redeem('SAT-USED1'))).toBe('VOUCHER_ALREADY_REDEEMED');
     expect(code(redeem('SAT-NOWHERE'))).toBe('VOUCHER_NOT_FOUND');
     expect(code(redeem(`SAT1.${'a'.repeat(20)}.${'b'.repeat(30)}`)), 'a real signed voucher is refused here').toBe('INVALID_VOUCHER_SIGNATURE');
     expect(room.ledger).toHaveLength(rows);
@@ -248,7 +248,7 @@ describe('the books hold through random work', () => {
       leave: () => { const e = pick(room.entries); return took(ask('DELETE', `tournaments/${e.tournament_id}/entries`, { signed: signed(), body: { entry_id: e.id, reason: 'Practice' } }), (b) => { if (b.data.refund) expected.cash -= cents(b.data.refund.refunded_amount) - cents(cardPart(e)); }); },
       charge: () => { const e = pick(room.entries); const kind = pick(['rebuy', 'addon']); return took(ask('POST', `tournaments/${e.tournament_id}/entries/${e.id}/${kind}`, { body: { idempotency_key: key() } }), (b) => cash(b.data.transaction, 1)); },
       prize: () => { const e = room.entries[1]; const action = pick([undefined, 'void']); return took(ask('POST', `tournaments/${e.tournament_id}/entries/${e.id}/pay`, { body: { action } }), (b) => { expected.cash += action ? cents(b.data.voided_transaction?.amount || 0) : -cents(150); }); },
-      voucher: () => took(ask('POST', 'tournaments/satellite-voucher', { body: { token: pick(['SAT-PRACTICE', 'SAT-USED']), target_tournament_id: pick(room.tournaments).id, member_id: who().id } }), () => {}),
+      voucher: () => took(ask('POST', 'tournaments/satellite-voucher', { body: { token: pick(['SAT-PRACTICE1', 'SAT-USED1']), target_tournament_id: pick(room.tournaments).id, member_id: who().id } }), () => {}),
       seat: () => took(ask('POST', 'dealer/player-scan-in', { body: { qr_code: who().qr_code, table_number: pick([1, 2, 3]) } }), () => {}),
       drawerOpen: () => took(ask('POST', 'cashier/drawers', { key: key(), body: { action: 'open', opening_cash: money(800) } }), () => {}),
       drawerMove: () => took(ask('POST', 'cashier/drawers', { key: key(), body: { action: 'move', drawer_id: drawer()?.id, direction: pick(['add', 'drop']), amount: money(300) } }), () => {}),

@@ -75,7 +75,12 @@ function desk(page: Page, info: TestInfo, width: number) {
     await expect(card).toContainText(name);
     await expect(dialogs).toHaveCount(0);
   };
-  return { bar, dialogs, dialog, tile, card, shot, fits, find };
+  /** On a phone a message can lie over a window until it is dismissed. */
+  const quiet = async () => {
+    const gone = page.getByTestId('cashier-toast-dismiss').first();
+    for (let i = 0; i < 6 && (await gone.count()); i += 1) await gone.click({ timeout: 2_000 }).catch(() => {});
+  };
+  return { bar, dialogs, dialog, tile, card, shot, fits, find, quiet };
 }
 
 /** Nothing left the browser, printed, opened a window, reached another tab or was refused. */
@@ -303,14 +308,16 @@ for (const width of [390, 1280]) {
 
 for (const width of [390, 1280]) {
   test(`every other cage window opens and finishes at ${width} wide, and nothing leaves the browser`, async ({ page, context, baseURL }, info) => {
+    page.setDefaultTimeout(20_000);
     test.setTimeout(420_000);
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await page.setViewportSize({ width, height: 844 });
     const api = await open(page, context, baseURL);
-    const { bar, dialogs, dialog, tile, card, fits, find } = desk(page, info, width);
+    const { bar, dialogs, dialog, tile, card, fits, find, quiet } = desk(page, info, width);
     const tools = page.getByRole('region', { name: 'Additional Cashier Tools' });
     const tool = (name: string) => tools.getByRole('button', { name: new RegExp(`^${name}`) }).first();
+    const openTool = async (name: string) => { await tool(name).click(); await quiet(); };
     const close = async () => { await page.keyboard.press('Escape'); await expect(dialogs).toHaveCount(0); };
     const tasks = () => bar.getByRole('button', { name: /^Tasks/ }).textContent();
 
@@ -321,14 +328,14 @@ for (const width of [390, 1280]) {
         await page.keyboard.press('Enter');
       };
       const sheet = dialog('Tournament Registration');
-      await scan('SAT-PRACTICE');
+      await scan('SAT-PRACTICE1');
       const banner = sheet.getByTestId('cashier-satellite-voucher-banner');
       await expect(banner).toContainText('Chip Stackwell');
       await fits('voucher');
       await sheet.getByTestId('cashier-redeem-satellite-voucher-btn').click();
-      await expect(page.getByText(/Redeemed SAT-PRACTICE - Registered Chip Stackwell In Practice/).first()).toBeVisible();
+      await expect(page.getByText(/Redeemed SAT-PRACTICE1 - Registered Chip Stackwell In Practice/).first()).toBeVisible();
       if (await dialogs.count()) await close();
-      await scan('SAT-USED');
+      await scan('SAT-USED1');
       await expect(banner).toContainText(/redeemed/i);
       await expect(sheet.getByTestId('cashier-redeem-satellite-voucher-btn')).toHaveCount(0);
       await close();
@@ -338,7 +345,7 @@ for (const width of [390, 1280]) {
 
     await test.step('Seat In Cash Game', async () => {
       await find('Penny');
-      await tool('Seat In Cash Game').click();
+      await openTool('Seat In Cash Game');
       const sheet = dialogs.last();
       await sheet.getByRole('button', { name: /^Table 1/ }).click();
       await sheet.getByRole('button', { name: 'Seat 4', exact: true }).click();
@@ -371,7 +378,7 @@ for (const width of [390, 1280]) {
     });
 
     await test.step('Chip Fills: the whole way, with a wrong PIN first, and a new one', async () => {
-      await tool('Chip Fills').click();
+      await openTool('Chip Fills');
       const sheet = dialog('Chip Fills And Runner Dispatch');
       await sheet.getByRole('button', { name: 'Dispatch', exact: true }).click();
       await sheet.getByRole('button', { name: 'Mark In Transit' }).click();
@@ -394,7 +401,7 @@ for (const width of [390, 1280]) {
     });
 
     await test.step('Vault & Markers: count, drop box, marker and repayment', async () => {
-      await tool('Vault & Markers').click();
+      await openTool('Vault & Markers');
       const sheet = dialog('Cage Vault And Player Markers');
       await sheet.getByLabel(/Cash Bills/).fill('24000');
       await sheet.getByRole('button', { name: 'Save Main Vault Snapshot' }).click();
@@ -430,10 +437,11 @@ for (const width of [390, 1280]) {
       await dialog('Cash Game Buy-In').getByRole('button', { name: /Print Buy-In Receipt/ }).click();
       await page.getByRole('dialog', { name: /PIN/ }).last().waitFor();
       for (const digit of '1234') { await page.keyboard.press(digit); await page.waitForTimeout(90); }
+      await page.keyboard.press('Enter');
       await expect(page.getByText(/Buy-In Recorded, \$3,200, Winnie/)).toBeVisible();
       await expect(dialogs).toHaveCount(0);
       await expect(page.locator('h2').filter({ hasText: /Recorded$/ })).toHaveCount(0, { timeout: 8_000 });
-      await tool('Cage Tools & Title 31').click();
+      await openTool('Cage Tools & Title 31');
       const sheet = dialog('Cage Compliance And Tools Drawer');
       await expect(sheet.getByText('Winnie Testwinner').first()).toBeVisible();
       await fits('title31');
@@ -526,7 +534,7 @@ for (const width of [390, 1280]) {
     test.setTimeout(420_000);
     await page.setViewportSize({ width, height: 844 });
     const api = await open(page, context, baseURL);
-    const { bar, dialogs, tile, find } = desk(page, info, width);
+    const { bar, dialogs, tile, find, quiet } = desk(page, info, width);
     await tile('More Cashier Tools').click();
     const tools = page.getByRole('region', { name: 'Additional Cashier Tools' });
     await expect(tools.getByRole('button', { name: 'Chip Fills' })).toBeVisible();
@@ -548,7 +556,7 @@ for (const width of [390, 1280]) {
         // Inside a window: each of its own tabs.
         for (const tab of ['Denomination Counter', 'Player Chip Vault', 'Drop Reconciliation', 'Player Markers', 'New Fill / Runner']) {
           const inner = dialogs.getByRole('button', { name: new RegExp(`^${tab}`) }).first();
-          if (await inner.count()) { await inner.click(); await page.waitForTimeout(250); }
+          if (await inner.count()) { await quiet(); await inner.click({ timeout: 15_000 }); await page.waitForTimeout(250); }
         }
         for (let i = 0; i < 4 && (await dialogs.count()); i += 1) { await page.keyboard.press('Escape'); await page.waitForTimeout(250); }
         await expect(dialogs, `${name} closes`).toHaveCount(0);

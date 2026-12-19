@@ -86,6 +86,8 @@ export default function PrintMemberCardModal({
       const updatedMember = d.member || { ...selectedMember, qr_code: d.qr_code || selectedMember.qr_code, card_version: d.card_version ?? ((selectedMember.card_version || 1) + 1) };
       if (oldQr) invalidateMemberScanCache(venueId, oldQr);
       invalidateMemberScanCache(venueId, updatedMember.qr_code);
+      // The details loaded earlier carry the revoked code; left in place they were put back on the card.
+      hydratedMembersRef.current.delete(updatedMember.id);
       setSelectedMember(updatedMember);
       broadcastChange('members');
       onNotify?.({ type: 'success', text: 'Old Card Revoked Instantly - Ready To Print New Card' });
