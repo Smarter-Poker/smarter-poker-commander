@@ -117,6 +117,7 @@ import { lateRegistrationFeed, loadClockExtras, requestedClockExtras } from '../
 import { loadScreenClockPreset } from '../../../../src/lib/commander/screenClockPreset';
 import { describeNextColorUp } from '../../../../src/lib/commander/colorUpDisplay';
 import { sanitizePaSchedule } from '../../../../src/lib/commander/paScheduler';
+import { isStaleWrite } from '../../../../src/lib/commander/dbErrors';
 
 /**
  * Whether the caller of the public clock may see full player names on the
@@ -5701,7 +5702,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         p_action: action
       });
 
-    if (updateError?.code === '40001') {
+    if (isStaleWrite(updateError)) {
       return res.status(409).json({
         success: false,
         error: { code: 'CLOCK_CONFLICT', message: 'Clock Changed On Another Device. Review The Current Clock Before Retrying.' }
