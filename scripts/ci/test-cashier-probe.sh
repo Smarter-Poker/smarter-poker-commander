@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # The cashier probe against a real PostgreSQL: the installed prepaid and
-# membership functions, the sandbox provisioning and extension SQL, the real
+# membership functions, the installed cashier drawer migrations, the sandbox
+# provisioning and extension SQL, the real
 # cage route handlers and the probe itself (tests/postgres/cashierProbe.test.js).
 # Proves every operation and its undo leave the books exactly as they were,
-# one row per retried key, cleanup after a crash at every point, and that rows
-# which are not the probe's are never touched.
+# one row per retried key, one closed drawer per business day, cleanup after a
+# crash at every point, that the nightly reconciliation agrees, and that what is
+# not the probe's is never touched.
 set -euo pipefail
 : "${TMPDIR:?Set TMPDIR to task-owned scratch}"
 pg="${PG_BIN:-/usr/lib/postgresql/17/bin}"
@@ -18,7 +20,7 @@ trap cleanup EXIT
 "$pg/pg_ctl" -D "$scratch/db" -l "$scratch/server.log" -o "-c listen_addresses='' -k '$scratch' -c timezone=UTC" -w start >/dev/null
 export PGOPTIONS='-c client_min_messages=warning'
 psql=("$pg/psql" -XAtq -v ON_ERROR_STOP=1 -U postgres -h "$scratch")
-"${psql[@]}" -c 'CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;'
+"${psql[@]}" -c 'CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS; CREATE SCHEMA auth;'
 "${psql[@]}" \
   -f tests/fixtures/cashier-settlement-schema.sql \
   -f supabase/migrations/20261211001000_commander_card_time_receipts.sql \
@@ -30,12 +32,18 @@ psql=("$pg/psql" -XAtq -v ON_ERROR_STOP=1 -U postgres -h "$scratch")
   -f supabase/migrations/20261211203500_commander_floor_sandbox_flag.sql \
   -f supabase/migrations/20261213160000_commander_adjust_card_minutes_replayed_and_user_id.sql \
   -f supabase/migrations/20261214033649_commander_membership_lifecycle.sql \
-  -f supabase/migrations/20261214034243_commander_membership_credit_from_sale.sql >/dev/null
+  -f supabase/migrations/20261214034243_commander_membership_credit_from_sale.sql \
+  -f supabase/migrations/20261218191243_commander_cashier_drawers.sql \
+  -f supabase/migrations/20261218194532_commander_cashier_drawers_access.sql >/dev/null
 # The ledger tag rule, exactly as its migration defines it.
 awk '/FUNCTION public.commander_member_cash_tag\(/{f=1} f{print} f&&/^\$(function)?\$;/{exit}' \
   supabase/migrations/20261218024235_commander_cash_rows_carry_member.sql > "$scratch/tag.sql"
 [[ -s "$scratch/tag.sql" ]] || { echo 'commander_member_cash_tag not found in its migration' >&2; exit 1; }
-"${psql[@]}" -f "$scratch/tag.sql"
+# The one writer of the room settings value (the chip runner tickets), as production has it.
+awk '/FUNCTION (auth.role|public.fn_caller_is_engine|public.fn_commander_desk_patch)\(/{f=1} f{print} f&&/^\$function\$;/{f=0}' \
+  tests/fixtures/commander-room-opening-owner-preimages.sql > "$scratch/desk.sql"
+grep -q fn_commander_desk_patch "$scratch/desk.sql" || { echo 'fn_commander_desk_patch not found in its fixture' >&2; exit 1; }
+"${psql[@]}" -f "$scratch/tag.sql" -f "$scratch/desk.sql"
 
 # The extension refuses to run where there is no cashier sandbox, and writes nothing.
 if "${psql[@]}" -f scripts/sandbox/extend-cashier-sandbox.sql >/dev/null 2>&1; then

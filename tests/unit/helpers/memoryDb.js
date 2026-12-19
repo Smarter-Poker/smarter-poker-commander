@@ -5,7 +5,7 @@
  * Rows live in db.tables[name]; filters are applied for real, so a handler
  * that forgets a filter changes rows a test can see. Supports the builder
  * calls the security handlers use: select / insert / update / delete / upsert,
- * eq / neq / ilike / in / is / or / gt / gte / lt / limit / order /
+ * eq / neq / like / ilike / in / is / or / gt / gte / lt / limit / order /
  * maybeSingle, rpc, and auth.getUser / auth.admin.*.
  *
  * fn_commander_desk_patch and fn_commander_record_tournament_payouts are
@@ -151,6 +151,7 @@ function evalPgImatch(cell, pattern) {
     if (kind === 'eq') return cell !== null && cell !== undefined && String(cell) === String(val);
     if (kind === 'neq') return String(cell) !== String(val);
     if (kind === 'ilike') return typeof cell === 'string' && cell.toLowerCase() === String(val).toLowerCase();
+    if (kind === 'like') return typeof cell === 'string' && new RegExp(`^${String(val).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*')}$`, 's').test(cell);
     if (kind === 'in') return val.map(String).includes(String(cell));
     if (kind === 'not') {
       if (val === 'is') return extra === null ? cell != null : cell !== extra;
@@ -251,6 +252,7 @@ function evalPgImatch(cell, pattern) {
       delete() { ctx.op = 'delete'; return b; },
       eq(c, v) { ctx.filters.push(['eq', c, v]); return b; },
       neq(c, v) { ctx.filters.push(['neq', c, v]); return b; },
+      like(c, v) { ctx.filters.push(['like', c, v]); return b; },
       ilike(c, v) { ctx.filters.push(['ilike', c, v]); return b; },
       filter(c, op, v) { ctx.filters.push(['filter', c, op, v]); return b; },
       in(c, v) { ctx.filters.push(['in', c, v]); return b; },
