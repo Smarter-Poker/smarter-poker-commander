@@ -24,32 +24,25 @@
  *   node scripts/staff-spanish-coverage.mjs --json     the same, as JSON
  *   node scripts/staff-spanish-coverage.mjs [files...] other files
  */
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ROOT, astUnits, looksLikeCode, wordCount } from './title-case-scan.mjs';
 import { translateString, splitCore } from '../src/lib/commander/staffTranslate.js';
 
+/**
+ * Whole folders, so a new window cannot be left off a list (2026-12-18: the
+ * list below missed Cashier Drawers and seven older cashier windows).
+ */
+const everyFileIn = (dir) => readdirSync(join(ROOT, dir), { recursive: true }).map((name) => `${dir}/${name}`.replaceAll('\\', '/'))
+  .filter((file) => /\.jsx?$/.test(file)).sort();
+
 /** The screens (and the components only they render) whose every visible string must have Spanish. */
 export const SPANISH_COVERED_FILES = [
-  'src/components/commander/cashier/CobaltCashierActions.jsx',
-  'src/components/commander/cashier/CashierTournamentCashOutModal.jsx',
-  'src/components/commander/cashier/CashierCancelRegistrationModal.jsx',
-  'src/components/commander/cashier/PracticeCashier.jsx',
-  'src/components/commander/cashier/CageReconciliationBar.jsx',
-  'src/components/commander/cashier/CashierSecondaryModals.jsx',
-  'src/components/commander/cashier/CashierSeatAndTournamentModal.jsx',
-  'src/components/commander/cashier/CashierPlayerLookup.jsx',
-  'src/components/commander/cashier/CashierTournamentCard.jsx',
-  'src/components/commander/cashier/CashierTitle31Notices.jsx',
-  'src/components/commander/cashier/CashierWalkUpFields.jsx',
-  'src/components/commander/cashier/CashierVoucherBanner.jsx',
-  'src/components/commander/cashier/CashierCashSeatPicker.jsx',
-  'src/components/commander/cashier/cashierRegistrationRules.js',
-  'src/components/commander/cashier/useTitle31Watch.js',
-  'src/components/commander/cashier/useSatelliteVoucher.js',
-  'src/components/commander/cashier/CashierPreorderPickupBanner.jsx',
-  'src/components/commander/cashier/PrintMemberCardModal.jsx',
+  'pages/commander/cashier.js',
+  ...everyFileIn('pages/commander/cashier'),
+  ...everyFileIn('src/components/commander/cashier'),
+  'src/lib/commander/stationCheck.js',
   'src/components/commander/displays/DisplayWorkflowTabs.jsx',
   'src/components/commander/displays/CobaltDisplayPreviewTools.jsx',
   'src/components/commander/shared/CobaltWorkspace.jsx',
@@ -104,19 +97,6 @@ export const SPANISH_COVERED_FILES = [
   'pages/commander/staff.js',
   'pages/commander/announcements.js',
   'pages/commander/shift-handoff.js',
-  'pages/commander/cashier.js',
-  'src/components/commander/cashier/cashierPageBasics.js',
-  'src/components/commander/cashier/cashierChipActions.js',
-  'src/components/commander/cashier/cashierMemberSales.js',
-  'src/components/commander/cashier/cashierVoidAction.js',
-  'src/components/commander/cashier/useCashierPricing.js',
-  'src/components/commander/cashier/usePlayerHistory.js',
-  'src/components/commander/cashier/useCustomerDisplayMirror.js',
-  'src/components/commander/cashier/useCashierMoneyAttempts.js',
-  'src/components/commander/cashier/useMembershipQuote.js',
-  'src/components/commander/cashier/CashierMessages.jsx',
-  'src/components/commander/cashier/CashierCameraView.jsx',
-  'src/components/commander/cashier/CashierVoidReasonDialog.jsx',
   'pages/commander/comps.js',
   'pages/commander/waitlist/desk.js',
   'pages/commander/promotions.js',
@@ -223,6 +203,8 @@ export const SPANISH_COVERED_WHEN_PRESENT = [
  * belongs here.
  */
 export const SAME_IN_SPANISH = new Set([
+  // Device and browser names on a station's saved check.
+  'Mac', 'Edge', 'Chrome', 'Firefox', 'Safari',
   'Club Commander', 'Smarter.Poker', 'Club Arena', 'commander.smarter.poker/tv', 'CSV', 'JSON', 'PDF', 'QuickBooks', 'QuickBooks Online', 'Xero',
   'Hendon Mob', 'macOS', 'Windows', 'Linux', 'iPad', 'iPhone', 'Android', 'Twilio', 'Stripe',
   'NLH', 'PLO', 'PIN', 'SMS', 'URL', 'ID', 'OK', 'Email', 'Logo', 'Online', 'Total', 'Plan', 'Error',

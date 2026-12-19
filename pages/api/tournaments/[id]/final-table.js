@@ -7,7 +7,7 @@ import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardWriteStaff, guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
-import { rowConflict, countCollisions } from '../../../../src/lib/commander/dbErrors';
+import { rowConflict, countCollisions, isStaleWrite } from '../../../../src/lib/commander/dbErrors';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
@@ -336,6 +336,12 @@ export default async function handler(req, res) {
         uErr = rpcRes.error;
       }
 
+      if (isStaleWrite(uErr)) {
+        return res.status(409).json({
+          success: false,
+          error: { code: 'CLOCK_CONFLICT', message: 'Clock Changed On Another Device. Review The Current Clock Before Retrying.' }
+        });
+      }
       if (uErr) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Set Final Table Status' } });
 
       // Release all other assigned tournament tables back to available once

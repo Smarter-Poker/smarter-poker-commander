@@ -316,8 +316,10 @@ describe('law: practice teaches the real rules', () => {
     // Every address a cashier file asks for, with the method where the file names one.
     const dir = 'src/components/commander/cashier/';
     const sources = ['pages/commander/cashier.js', ...readdirSync(dir).filter((name) => /\.jsx?$/.test(name)).map((name) => dir + name)];
+    // Station Check tests this computer's own printer and link: its key is not shown in practice.
+    expect(readFileSync(`${dir}CashierToolsPanel.jsx`, 'utf8')).toMatch(/window\.__cashierPractice \? \[\] : \[\{ label: 'Station Check'/);
     const asked = new Set();
-    for (const file of sources) for (const [, path] of readFileSync(file, 'utf8').replace(/^\s*(\*|\/\/).*$/gm, '').matchAll(/['"`]\/api\/commander\/([^'"`?]+)/g)) asked.add(path);
+    for (const file of sources.filter((name) => !name.endsWith('CashierStationCheckModal.jsx'))) for (const [, path] of readFileSync(file, 'utf8').replace(/^\s*(\*|\/\/).*$/gm, '').matchAll(/['"`]\/api\/commander\/([^'"`?]+)/g)) asked.add(path);
     expect(asked.size).toBeGreaterThan(25);
     const [nightly] = room.tournaments;
     const real = (path) => path.replace(/tournaments\/\$\{[^}]*\}/, `tournaments/${nightly.id}`).replace(/entries\/\$\{[^}]*\}/, `entries/${room.entries[0].id}`).replace(/leagues\/\$\{[^}]*\}/, `leagues/${ask('GET', 'leagues').body.data.leagues[0].id}`).replace(/members\/\$\{[^}]*\}/, `members/${room.members[0].id}`);

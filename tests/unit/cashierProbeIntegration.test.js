@@ -1,7 +1,8 @@
 /**
  * The cashier probe end to end through the REAL route handlers (2026-12-18):
  * members/scan, tournaments/[id]/register, cashier POST and PATCH and
- * tournaments/[id]/entries DELETE, each reached by the probe route's own
+ * tournaments/[id]/entries DELETE, tournaments/[id]/payout PUT, the entry pay
+ * and void, cashier/drawers GET and cashier/fills, each reached by the probe route's own
  * callRoute with the staff session it signs. Only the database (in-memory),
  * the audit writer and side channels are stand-ins. This proves the wiring the
  * fakes in cashierProbe.test.js assume: the session verifies, the response
@@ -26,6 +27,8 @@ vi.mock('../../src/lib/commander/tableTabletAuth', async (orig) => ({ ...await o
 const VENUE = 9001;
 const MEMBER = '11111111-1111-4111-8111-111111111111';
 const TOURNEY = '22222222-2222-4222-8222-222222222222';
+// Working a drawer needs the database's own triggers (tests/postgres); here the day's is already checked.
+const TODAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(new Date());
 const STAFF = '33333333-3333-4333-8333-333333333333';
 
 // The in-memory database does not resolve PostgREST embeds; the entries
@@ -60,6 +63,11 @@ beforeEach(() => {
     commander_cash_transactions: [],
     commander_tables: [],
     commander_self_exclusions: [],
+    commander_cashier_drawer_moves: [],
+    commander_cashier_drawers: [{
+      id: '77777777-7777-4777-8777-777777777777', venue_id: VENUE, staff_id: STAFF, staff_name: 'Probe', business_date: TODAY, status: 'closed',
+      opening_cash: 100, expected_cash: 130, counted_cash: 130, variance: 0, variance_note: 'Cashier Probe Passed', idempotency_key: `drawer:${VENUE}:cashier-probe:1:drawer:open`,
+    }],
     commander_venue_settings: [{ venue_id: VENUE, desk_customization: {} }],
   });
   state.db.uniqueKeys = { commander_cash_transactions: ['idempotency_key'] };
@@ -90,8 +98,13 @@ describe('cashier probe through the real handlers', () => {
     expect(report.ok).toBe(true);
     // The cage operations this room has the rows for ran through the real
     // cashier handler too; the settlement functions are proved on PostgreSQL.
-    expect(report.steps.map((s) => s.name)).toEqual(expect.arrayContaining(['cash_buy_in_retry', 'cash_out_undo_confirm', 'chip_fill_undo_confirm']));
-    expect(report.skipped.map((s) => s.name)).toEqual(['table_credit', 'add_time', 'membership']);
+    expect(report.steps.map((s) => s.name)).toEqual(expect.arrayContaining(['cash_buy_in_retry', 'cash_buy_in_lookup', 'cash_out_undo_confirm', 'chip_fill_undo_confirm', 'payout_pay_again', 'payout_undo_confirm', 'fill_ticket_undo_confirm']));
+    expect(report.skipped.map((s) => s.name)).toEqual(['cashier_drawer', 'table_credit', 'add_time', 'membership']);
+    const payouts = state.db.tables.commander_cash_transactions.filter((r) => String(r.idempotency_key).startsWith('tournament-payout:'));
+    expect(payouts).toEqual([expect.objectContaining({ type: 'cash_out', amount: 5, payment_method: 'cash', processed_by: STAFF, void_reason: 'Cashier Probe Undo' })]);
+    expect(state.db.tables.commander_tournament_entries[0]).toMatchObject({ payout_amount: 0, payout_position: null, payout_status: 'voided', paid_at: null });
+    expect(state.db.tables.commander_tournaments[0].final_payouts).toEqual([]);
+    expect(state.db.tables.commander_venue_settings[0].desk_customization.tc_config.chip_fills ?? []).toEqual([]);
     expect(state.db.tables.commander_cash_transactions.filter((r) => !r.voided_at)).toEqual([]);
     const entry = state.db.tables.commander_tournament_entries[0];
     expect(entry.status).toBe('cancelled');

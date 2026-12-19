@@ -1226,7 +1226,7 @@ export default function Cashier() {
             <CashierMoreTools expanded={showMoreTools} onToggle={() => { setToolsOpened(true); setShowMoreTools(value => !value); }} alertCount={title31AlertCount}>
               {toolsOpened && (
                 <CashierToolsPanel
-                  venueId={venueId}
+                  venueId={venueId} venueName={venueName} emitCustomerDisplay={emitCustomerDisplay}
                   selectedPlayer={selectedPlayer}
                   nfcListening={nfcListening}
                   onNfcTap={handleNfcTap}

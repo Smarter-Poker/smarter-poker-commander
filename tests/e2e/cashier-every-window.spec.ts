@@ -74,6 +74,7 @@ const WINDOWS: Array<[key: string, dialog: string]> = [
   ['Chip Fills', 'Chip Fills And Runner Dispatch'],
   ['Vault & Markers', 'Cage Vault And Player Markers'],
   ['Cage Tools & Title 31', 'Cage Compliance And Tools Drawer'],
+  ['Station Check', 'Station Check'],
 ];
 
 test('every cashier window opens its own job, holds the keyboard, and Escape returns to the cashier', async ({ page, context, baseURL }) => {
