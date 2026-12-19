@@ -8,6 +8,13 @@ connection). The machine judges what it can; a person answers for paper, a drawe
 and a second screen. The result is saved per station, with who and when. A card
 scanned during the check does not open that player and is not stored.
 
+**A scan reaches the window on top first.** Building this showed that the page
+behind a window could take a scan before the window did: scans were sent at
+`window` itself, where the browser runs listeners in the order they were added.
+They are now sent at the document, so a window that asks for scans first gets
+them first. Found by the browser test; a unit test that added its listeners in a
+kinder order had passed.
+
 **Spanish.** The coverage check read a hand-kept list of files, so every cashier
 window added after the list was written shipped in English only: 165 phrases in 19
 files. The check now reads the folder itself, so a new window is covered from its

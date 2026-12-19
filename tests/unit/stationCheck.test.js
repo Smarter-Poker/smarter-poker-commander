@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 /** Station Check (2026-12-18): the rules, the route and the window. */
+import { readFileSync } from 'node:fs';
 import { createElement as h, act } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -71,10 +72,12 @@ describe('the route', () => {
 });
 
 describe('the window', () => {
-  let saved; let display; let saveStatus;
+  let saved; let display; let saveStatus; let behind;
   const click = async (name) => { await act(async () => { fireEvent.click(await screen.findByRole('button', { name })); }); };
   const step = (id) => waitFor(() => expect(screen.getByTestId('station-step').dataset.step).toBe(id));
   beforeEach(() => {
+    // The page was listening long before its window opened.
+    behind = vi.fn(); window.addEventListener(HARDWARE_SCAN_EVENT, behind);
     localStorage.clear(); saved = []; display = vi.fn(); saveStatus = 201; boundary.kicks.length = 0; boundary.printed = { printed: true }; boundary.linked = { connected: true };
     boundary.fetch = async (url, opts = {}) => {
       if (opts.method === 'POST') { saved.push(JSON.parse(opts.body)); return new Response(JSON.stringify(saveStatus === 201 ? { success: true, data: {} } : { success: false, error: { message: 'The Station Check Was Not Saved. Try Again' } }), { status: saveStatus }); }
@@ -82,13 +85,11 @@ describe('the window', () => {
     };
     render(h(Modal, { venueId: 7, venueName: 'Room', emitCustomerDisplay: display, onClose: vi.fn() }));
   });
-  afterEach(cleanup);
+  afterEach(() => { cleanup(); window.removeEventListener(HARDWARE_SCAN_EVENT, behind); });
   const start = async () => { fireEvent.change(screen.getByLabelText('Station Name'), { target: { value: 'Front Desk iPad' } }); await click('Start'); await step('pin'); };
   const pin = async () => { for (const d of '1234') await click(d); await step('scan'); };
   const scan = async () => {
-    const behind = vi.fn(); window.addEventListener(HARDWARE_SCAN_EVENT, behind);
-    await act(async () => { window.dispatchEvent(new CustomEvent(HARDWARE_SCAN_EVENT, { detail: { kind: 'member_card', code: 'M1010' }, cancelable: true })); });
-    window.removeEventListener(HARDWARE_SCAN_EVENT, behind);
+    await act(async () => { document.dispatchEvent(new CustomEvent(HARDWARE_SCAN_EVENT, { detail: { kind: 'member_card', code: 'M1010' }, cancelable: true, bubbles: true })); });
     await step('printer');
     return behind;
   };
@@ -139,4 +140,12 @@ describe('the window', () => {
     await step('scan');
     expect(screen.getByLabelText('Results').textContent).toContain('To Fix, 2 Misses');
   });
+});
+
+it('scans are sent through the document, so a window on top hears them before the page behind it', () => {
+  for (const file of ['src/components/commander/shared/CommanderPowerHost.jsx', 'src/lib/commander/hardwareWedge.js']) {
+    const source = readFileSync(file, 'utf8');
+    expect(source).toMatch(/document\.dispatchEvent\((ev|new CustomEvent\(HARDWARE_SCAN_EVENT[^)]*bubbles: true)/);
+    expect(source).not.toMatch(/window\.dispatchEvent\((ev\)|new CustomEvent\(HARDWARE_SCAN_EVENT)/);
+  }
 });

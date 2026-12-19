@@ -1416,8 +1416,10 @@ export default function CommanderPowerHost() {
         }
         let handledByActivePage = false;
         try {
-          const ev = new CustomEvent(HARDWARE_SCAN_EVENT, { detail: parsed, cancelable: true });
-          window.dispatchEvent(ev);
+          // Sent at the document so it reaches window from below: sent at window
+          // itself, capture listeners get no turn before the page behind them.
+          const ev = new CustomEvent(HARDWARE_SCAN_EVENT, { detail: parsed, cancelable: true, bubbles: true });
+          document.dispatchEvent(ev);
           handledByActivePage = ev.defaultPrevented;
         } catch {
           // ignore
