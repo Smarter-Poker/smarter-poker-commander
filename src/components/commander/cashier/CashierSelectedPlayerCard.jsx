@@ -40,11 +40,7 @@ export default function CashierSelectedPlayerCard({
               <p className={styles.playerName}>{selectedPlayer.player_name}</p>
               <div className={styles.playerDetails}>
                 {selectedPlayer.member_number && <span>Card #{selectedPlayer.member_number}</span>}
-                {isMemberIdExpired(selectedPlayer) && (
-                  <span className={styles.idExpired} data-testid="cashier-id-expired" role="status">
-                    ID Expired · Capture An Updated ID
-                  </span>
-                )}
+                {isMemberIdExpired(selectedPlayer) && <span className={styles.idExpired} data-testid="cashier-id-expired" role="status">ID Expired · Capture An Updated ID</span>}
                 {selectedMembershipInfo && (
                   <span>
                     {selectedMembershipInfo.isSuspended

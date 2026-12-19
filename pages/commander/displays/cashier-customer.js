@@ -591,7 +591,7 @@ export default function CashierCustomerDisplay() {
                               className="px-2.5 py-0.5 rounded-lg border border-[#46627D] text-xs font-bold text-[#F2F7FF]"
                               style={{ backgroundImage: 'var(--sd-control)', boxShadow: 'var(--sd-row-depth)' }}
                             >
-                              x{item.qty}
+                              ×{item.qty}
                             </span>
                           )}
                         </div>

@@ -47,23 +47,23 @@ export function useCashierPlayerSearch({
     return settled.resume;
   }, [showClubFeatures]);
 
-  const resumePendingFlow = useCallback((outcome = 'cancelled') => {
+  const resumePendingFlow = (outcome = 'cancelled') => {
     const flow = settlePendingLookup(outcome);
     return flow ? openCashierFlow(flow) : false;
-  }, [settlePendingLookup, openCashierFlow]);
+  };
 
   const openPlayerSearch = useCallback((returnTo = null) => {
     pendingModalRef.current = startLookup(returnTo);
     setShowPlayerSearch(true);
   }, []);
 
-  const closePlayerSearch = useCallback(() => {
+  const closePlayerSearch = () => {
     setShowPlayerSearch(false);
     setSearchQuery('');
     setSearchResults([]);
     setSearchError(false);
     resumePendingFlow();
-  }, [resumePendingFlow]);
+  };
 
   // Manual player search. A refused or failed search is an error state with a
   // retry, never an empty result list ("No Players Found" would be a lie).

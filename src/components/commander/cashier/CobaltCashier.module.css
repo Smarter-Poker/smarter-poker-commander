@@ -522,8 +522,8 @@
   box-shadow: 0 0 7px rgba(255, 210, 122, 0.9);
 }
 .walkupDot[data-scan-tone="success"] {
-  background: #34d399;
-  box-shadow: 0 0 7px rgba(52, 211, 153, 0.9);
+  background: #1054AE;
+  box-shadow: 0 0 7px rgba(16, 84, 174, 0.9);
 }
 .walkupDot[data-scan-tone="error"] {
   background: #ef4444;
