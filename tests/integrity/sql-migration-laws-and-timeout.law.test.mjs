@@ -1,0 +1,129 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import {
+  checkMigrationLaws,
+  collectMigrationsToCheck,
+} from '../../scripts/ci/check-sql-migration-laws.mjs';
+import {
+  DEFAULT_SUPABASE_FETCH_TIMEOUT_MS,
+  MAX_SUPABASE_FETCH_TIMEOUT_MS,
+  resolveSupabaseFetchTimeoutMs,
+  withSupabaseFetchTimeout,
+} from '../../src/lib/supabaseFetchTimeout.mjs';
+
+const ROOT = resolve(import.meta.dirname, '../..');
+
+test('SQL law gate rejects PostgREST 40001 / serialization_failure raises', () => {
+  const bad = `
+    BEGIN;
+    SET LOCAL lock_timeout = '3s';
+    SET LOCAL statement_timeout = '8s';
+    CREATE OR REPLACE FUNCTION public.fn_bad_clock()
+    RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+    BEGIN
+      RAISE EXCEPTION 'clock_conflict' USING ERRCODE = '40001';
+    END;
+    $$;
+    REVOKE ALL ON FUNCTION public.fn_bad_clock() FROM PUBLIC;
+    COMMIT;
+  `;
+  const findings = checkMigrationLaws(bad);
+  assert.ok(findings.some((f) => f.rule === 'postgrest-rerun-40001'));
+});
+
+test('SQL law gate enforces bounded lock_timeout (<=5s) and statement_timeout (<=12s)', () => {
+  const noTimeouts = `
+    BEGIN;
+    ALTER TABLE public.commander_tables ADD COLUMN IF NOT EXISTS note text;
+    COMMIT;
+  `;
+  const f1 = checkMigrationLaws(noTimeouts);
+  assert.ok(f1.some((f) => f.rule === 'missing-statement-timeout'));
+  assert.ok(f1.some((f) => f.rule === 'missing-lock-timeout'));
+
+  const tooSlow = `
+    BEGIN;
+    SET LOCAL lock_timeout = '10s';
+    SET LOCAL statement_timeout = '30s';
+    SELECT 1;
+    COMMIT;
+  `;
+  const f2 = checkMigrationLaws(tooSlow);
+  assert.ok(f2.some((f) => f.rule === 'excessive-statement-timeout'));
+  assert.ok(f2.some((f) => f.rule === 'excessive-lock-timeout'));
+});
+
+test('SQL law gate requires SET search_path and REVOKE FROM PUBLIC on SECURITY DEFINER functions', () => {
+  const unguarded = `
+    BEGIN;
+    SET LOCAL lock_timeout = '2s';
+    SET LOCAL statement_timeout = '8s';
+    CREATE OR REPLACE FUNCTION public.fn_leaky_definer()
+    RETURNS int LANGUAGE sql SECURITY DEFINER AS $$ SELECT 1; $$;
+    COMMIT;
+  `;
+  const findings = checkMigrationLaws(unguarded);
+  assert.ok(findings.some((f) => f.rule === 'definer-without-search-path'));
+  assert.ok(findings.some((f) => f.rule === 'definer-missing-revoke-public'));
+
+  const clean = `
+    BEGIN;
+    SET LOCAL lock_timeout = '2s';
+    SET LOCAL statement_timeout = '8s';
+    CREATE OR REPLACE FUNCTION public.fn_safe_definer()
+    RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path = public AS $$ SELECT 1; $$;
+    REVOKE ALL ON FUNCTION public.fn_safe_definer() FROM PUBLIC;
+    GRANT EXECUTE ON FUNCTION public.fn_safe_definer() TO service_role;
+    COMMIT;
+  `;
+  assert.deepEqual(checkMigrationLaws(clean), []);
+});
+
+test('SQL law gate protects union-oversight policies, RLS, and triggers against silent drops', () => {
+  const dropPolicy = `
+    BEGIN;
+    SET LOCAL lock_timeout = '2s';
+    SET LOCAL statement_timeout = '8s';
+    DROP POLICY IF EXISTS union_overseer_read ON public.club_members;
+    ALTER TABLE public.tables DISABLE ROW LEVEL SECURITY;
+    DROP TRIGGER IF EXISTS trg_tables_union_ownership ON public.tables;
+    COMMIT;
+  `;
+  const findings = checkMigrationLaws(dropPolicy);
+  assert.ok(findings.some((f) => f.rule === 'union-oversight-policy-dropped'));
+  assert.ok(findings.some((f) => f.rule === 'union-oversight-rls-disabled'));
+  assert.ok(findings.some((f) => f.rule === 'union-oversight-trigger-dropped'));
+});
+
+test('every post-cutoff or changed migration in Commander satisfies checkMigrationLaws', () => {
+  const paths = collectMigrationsToCheck({ repoRoot: ROOT });
+  for (const rel of paths) {
+    const sql = readFileSync(join(ROOT, rel), 'utf8');
+    assert.deepEqual(checkMigrationLaws(sql), [], `${rel} violated SQL migration laws`);
+  }
+});
+
+test('withSupabaseFetchTimeout aborts hung PostgREST calls and preserves caller aborts', async () => {
+  assert.equal(resolveSupabaseFetchTimeoutMs(undefined, {}), DEFAULT_SUPABASE_FETCH_TIMEOUT_MS);
+  assert.equal(resolveSupabaseFetchTimeoutMs(999_999, {}), MAX_SUPABASE_FETCH_TIMEOUT_MS);
+
+  const hungFetch = (_url, init) =>
+    new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        const e = new Error('The operation was aborted');
+        e.name = 'AbortError';
+        reject(e);
+      });
+    });
+
+  const timed = withSupabaseFetchTimeout(hungFetch, 1_000);
+  await assert.rejects(
+    () => timed('https://kuklfnapbkmacvwxktbh.supabase.co/rest/v1/tables?select=*'),
+    (err) => err.code === 'SUPABASE_FETCH_TIMEOUT' && /exceeded 1000ms/i.test(err.message)
+  );
+
+  const clientShim = readFileSync(join(ROOT, 'src/lib/supabaseServerClient.js'), 'utf8');
+  assert.match(clientShim, /withSupabaseFetchTimeout\(restOptions\.global\?\.fetch,\s*timeoutMs\)/);
+});
