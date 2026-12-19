@@ -5,7 +5,11 @@
  */
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaffSecondFactor, verifyManagerSession } from '../../../src/lib/commander/auth';
+import {
+  guardStaffSecondFactor,
+  invalidateCommanderStaffCache,
+  verifyManagerSession,
+} from '../../../src/lib/commander/auth';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { isDealerEligibleRole } from '../../../src/lib/commander/staffQrResolver';
 import { syncStaffDealerLifecycle } from '../../../src/lib/commander/dealerRosterSync';
@@ -529,6 +533,12 @@ async function handlePost(req, res) {
       });
     }
 
+    invalidateCommanderStaffCache({
+      staffId: staff?.id,
+      userId: user_id || staff?.user_id || staff?.linked_user_id,
+      venueId: venue_id,
+    });
+
     // Unified Staff -> commander_dealers lifecycle sync (create/reactivate/link employee_id)
     if (staff && isDealerEligibleRole(role) && display_name) {
       await syncStaffDealerLifecycle(getSupabase(), {
@@ -618,6 +628,11 @@ async function handlePatch(req, res) {
       .select('id, display_name, qr_code')
       .maybeSingle();
     if (updErr) throw updErr;
+
+    invalidateCommanderStaffCache({
+      staffId: existing.id,
+      venueId,
+    });
 
     await logAction(
       { action: 'staff_qr_rotated', category: 'staff' },

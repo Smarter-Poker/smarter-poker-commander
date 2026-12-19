@@ -441,6 +441,7 @@ export function renewOwnerSession(sessionData, userId, platformSessionId = null)
 // remembered; "revoked" and "could not tell" are asked again every time.
 const PLATFORM_SESSION_ALIVE_TTL_MS = 30 * 1000;
 const _platformSessionAlive = new Map();
+const _platformSessionInFlight = new Map();
 
 /** 'alive' | 'revoked' | 'unknown' for the platform session a staff session is bound to. */
 export async function platformSessionVerdict(userId, sid, now = Date.now()) {
@@ -449,26 +450,263 @@ export async function platformSessionVerdict(userId, sid, now = Date.now()) {
   const key = `${userId}|${sessionId}`;
   const remembered = _platformSessionAlive.get(key);
   if (remembered && remembered > now) return 'alive';
-  try {
-    const { data, error } = await getAdminClient().rpc('fn_ca_player_session_live', {
-      p_user_id: userId,
-      p_session_id: sessionId,
-    });
-    if (error || typeof data !== 'boolean') {
-      console.error('[commander-auth] platform session check unavailable:', error?.message || error || 'no answer');
+  const pending = _platformSessionInFlight.get(key);
+  if (pending) return pending;
+
+  const task = (async () => {
+    try {
+      const { data, error } = await getAdminClient().rpc('fn_ca_player_session_live', {
+        p_user_id: userId,
+        p_session_id: sessionId,
+      });
+      if (error || typeof data !== 'boolean') {
+        console.error('[commander-auth] platform session check unavailable:', error?.message || error || 'no answer');
+        return 'unknown';
+      }
+      if (!data) {
+        _platformSessionAlive.delete(key);
+        return 'revoked';
+      }
+      if (_platformSessionAlive.size > 5000) _platformSessionAlive.clear();
+      _platformSessionAlive.set(key, Date.now() + PLATFORM_SESSION_ALIVE_TTL_MS);
+      return 'alive';
+    } catch (e) {
+      console.error('[commander-auth] platform session check unavailable:', e?.message || e);
       return 'unknown';
+    } finally {
+      if (_platformSessionInFlight.get(key) === task) {
+        _platformSessionInFlight.delete(key);
+      }
     }
-    if (!data) {
-      _platformSessionAlive.delete(key);
-      return 'revoked';
+  })();
+
+  _platformSessionInFlight.set(key, task);
+  return task;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Bounded short-TTL positive staff verification cache + in-flight coalescer
+// ─────────────────────────────────────────────────────────────────────────────
+
+const MAX_CACHE_ENTRIES = 512;
+export const STAFF_VERIFY_CACHE_MAX_ENTRIES = MAX_CACHE_ENTRIES;
+export const STAFF_VERIFY_CACHE_TTL_MS = 15_000;
+const MAX_INVALIDATION_LOG = 64;
+
+// Map preserves insertion order; hits delete+reinsert at MRU tail, evictions pop head.
+const _staffVerifyCache = new Map();
+const _staffVerifyInFlight = new Map();
+const _invalidationLog = [];
+let _staffCacheSeq = 0;
+let _lastAdminClientFrom = null;
+
+function normalizeSelector(val) {
+  if (val === undefined || val === null) return null;
+  const str = String(val).trim();
+  return str ? str : null;
+}
+
+function ensureCacheMatchesAdminClient() {
+  try {
+    const admin = getAdminClient();
+    const currentFrom = admin && admin.from;
+    if (_lastAdminClientFrom && currentFrom !== _lastAdminClientFrom) {
+      _staffVerifyCache.clear();
+      _staffVerifyInFlight.clear();
+      _invalidationLog.length = 0;
+      _staffCacheSeq += 1;
     }
-    if (_platformSessionAlive.size > 5000) _platformSessionAlive.clear();
-    _platformSessionAlive.set(key, now + PLATFORM_SESSION_ALIVE_TTL_MS);
-    return 'alive';
-  } catch (e) {
-    console.error('[commander-auth] platform session check unavailable:', e?.message || e);
-    return 'unknown';
+    _lastAdminClientFrom = currentFrom;
+  } catch {
+    // Missing service-role key is surfaced by the actual DB call path.
   }
+}
+
+function cloneStaffRecord(staff) {
+  if (!staff || typeof staff !== 'object') return staff;
+  if (typeof structuredClone === 'function') {
+    try {
+      return structuredClone(staff);
+    } catch {
+      // Fall through to explicit clone if an unexpected non-cloneable value appears.
+    }
+  }
+  const copy = { ...staff };
+  if (copy.permissions && typeof copy.permissions === 'object') {
+    copy.permissions = Array.isArray(copy.permissions)
+      ? [...copy.permissions]
+      : { ...copy.permissions };
+  }
+  if (copy.profiles && typeof copy.profiles === 'object') {
+    copy.profiles = Array.isArray(copy.profiles)
+      ? copy.profiles.map((p) => (p && typeof p === 'object' ? { ...p } : p))
+      : { ...copy.profiles };
+  }
+  return copy;
+}
+
+function buildEntryMetadata({ staff = null, staffId = null, userId = null, venueId = null } = {}) {
+  const staffIds = new Set();
+  const userIds = new Set();
+  const addId = (set, v) => {
+    const norm = normalizeSelector(v);
+    if (norm) set.add(norm);
+  };
+  addId(staffIds, staffId);
+  addId(staffIds, staff?.id);
+  addId(userIds, userId);
+  addId(userIds, staff?.user_id);
+  addId(userIds, staff?.linked_user_id);
+  const resolvedVenueId = normalizeSelector(venueId ?? staff?.venue_id);
+  return { staffIds, userIds, venueId: resolvedVenueId };
+}
+
+function entryMatchesSelector(meta, selector) {
+  if (!meta) return false;
+  if (selector.all) return true;
+  if (selector.staffId && meta.staffIds && meta.staffIds.has(selector.staffId)) return true;
+  if (selector.userId && meta.userIds && meta.userIds.has(selector.userId)) return true;
+  if (selector.venueId && meta.venueId && meta.venueId === selector.venueId) return true;
+  return false;
+}
+
+function wasInvalidatedSince(startSeq, meta) {
+  if (_staffCacheSeq === startSeq) return false;
+  if (_invalidationLog.length === 0 || _invalidationLog[0].seq > startSeq + 1) {
+    return true;
+  }
+  for (let i = _invalidationLog.length - 1; i >= 0; i -= 1) {
+    const inv = _invalidationLog[i];
+    if (inv.seq <= startSeq) break;
+    if (entryMatchesSelector(meta, inv)) return true;
+  }
+  return false;
+}
+
+function readStaffVerifyCache(key, now = Date.now()) {
+  ensureCacheMatchesAdminClient();
+  const entry = _staffVerifyCache.get(key);
+  if (!entry) return null;
+  if (now >= entry.expiresAt) {
+    _staffVerifyCache.delete(key);
+    return null;
+  }
+  // Refresh LRU order
+  _staffVerifyCache.delete(key);
+  _staffVerifyCache.set(key, entry);
+  return entry;
+}
+
+function writeStaffVerifyCache(key, value, meta, now = Date.now()) {
+  if (_staffVerifyCache.has(key)) {
+    _staffVerifyCache.delete(key);
+  }
+  if (_staffVerifyCache.size >= MAX_CACHE_ENTRIES) {
+    for (const [k, existing] of _staffVerifyCache) {
+      if (now >= existing.expiresAt) _staffVerifyCache.delete(k);
+      if (_staffVerifyCache.size < MAX_CACHE_ENTRIES) break;
+    }
+  }
+  while (_staffVerifyCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = _staffVerifyCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    _staffVerifyCache.delete(oldestKey);
+  }
+  _staffVerifyCache.set(key, {
+    value,
+    meta,
+    expiresAt: now + STAFF_VERIFY_CACHE_TTL_MS,
+  });
+}
+
+function coalesceStaffVerifyLookup(key, seedMeta, loader) {
+  ensureCacheMatchesAdminClient();
+  const existing = _staffVerifyInFlight.get(key);
+  if (existing && !existing.invalidated) {
+    return existing.promise;
+  }
+
+  const startSeq = _staffCacheSeq;
+  const inFlightEntry = {
+    meta: seedMeta,
+    invalidated: false,
+    promise: null,
+  };
+
+  inFlightEntry.promise = (async () => {
+    try {
+      const outcome = await loader();
+      if (
+        outcome &&
+        outcome.cacheable === true &&
+        !inFlightEntry.invalidated &&
+        _staffVerifyInFlight.get(key) === inFlightEntry &&
+        !wasInvalidatedSince(startSeq, outcome.meta)
+      ) {
+        writeStaffVerifyCache(key, outcome.cacheValue, outcome.meta);
+      }
+      return outcome;
+    } finally {
+      if (_staffVerifyInFlight.get(key) === inFlightEntry) {
+        _staffVerifyInFlight.delete(key);
+      }
+    }
+  })();
+
+  _staffVerifyInFlight.set(key, inFlightEntry);
+  return inFlightEntry.promise;
+}
+
+/**
+ * Immediately evict cached staff/subscription verification entries matching any
+ * supplied selector (`staffId`, `userId`, or `venueId`), or clear all entries
+ * when called with no non-empty selector. Also detaches matching in-flight
+ * lookups so concurrent pre-mutation reads can never repopulate stale data.
+ */
+export function invalidateCommanderStaffCache({ staffId, userId, venueId } = {}) {
+  const sid = normalizeSelector(staffId);
+  const uid = normalizeSelector(userId);
+  const vid = normalizeSelector(venueId);
+  const all = !sid && !uid && !vid;
+
+  _staffCacheSeq += 1;
+  const selector = { seq: _staffCacheSeq, all, staffId: sid, userId: uid, venueId: vid };
+  _invalidationLog.push(selector);
+  if (_invalidationLog.length > MAX_INVALIDATION_LOG) {
+    _invalidationLog.splice(0, _invalidationLog.length - MAX_INVALIDATION_LOG);
+  }
+
+  if (all) {
+    _staffVerifyCache.clear();
+    for (const entry of _staffVerifyInFlight.values()) {
+      entry.invalidated = true;
+    }
+    _staffVerifyInFlight.clear();
+    return;
+  }
+
+  for (const [key, entry] of _staffVerifyCache) {
+    if (entryMatchesSelector(entry.meta, selector)) {
+      _staffVerifyCache.delete(key);
+    }
+  }
+  for (const [key, entry] of _staffVerifyInFlight) {
+    if (entryMatchesSelector(entry.meta, selector)) {
+      entry.invalidated = true;
+      _staffVerifyInFlight.delete(key);
+    }
+  }
+}
+
+/** Test seam: unconditionally clear staff verification cache and in-flight state. */
+export function clearCommanderStaffCacheForTests() {
+  _staffVerifyCache.clear();
+  for (const entry of _staffVerifyInFlight.values()) {
+    entry.invalidated = true;
+  }
+  _staffVerifyInFlight.clear();
+  _invalidationLog.length = 0;
+  _staffCacheSeq += 1;
 }
 
 function verifySessionSignature(sessionData) {
@@ -550,21 +788,44 @@ export async function requireStaff(req, res, venueId, allowedRoles = null) {
   const user = await requireAuth(req, res);
   if (!user) return null;
 
-  const { data: staff, error } = await getAdminClient()
-    .from('commander_staff')
-    .select('*')
-    .eq('venue_id', venueId)
-    .or(userMatchFilter(user.id))
-    .eq('is_active', true)
-    .limit(1)
-    .maybeSingle();
+  const cacheKey = `reqstaff:${String(user.id)}|venue:${String(venueId ?? '')}`;
+  const cached = readStaffVerifyCache(cacheKey);
+  let staff = cached ? cloneStaffRecord(cached.value.staff) : null;
 
-  if (error || !staff) {
-    res.status(403).json({
-      success: false,
-      error: { code: 'FORBIDDEN', message: 'Staff Access Required' },
+  if (!staff) {
+    const seedMeta = buildEntryMetadata({ userId: user.id, venueId });
+    const outcome = await coalesceStaffVerifyLookup(cacheKey, seedMeta, async () => {
+      const { data: row, error } = await getAdminClient()
+        .from('commander_staff')
+        .select('*')
+        .eq('venue_id', venueId)
+        .or(userMatchFilter(user.id))
+        .eq('is_active', true)
+        .limit(1)
+        .maybeSingle();
+
+      if (error || !row) {
+        return { cacheable: false, staff: null, error };
+      }
+      const cloned = cloneStaffRecord(row);
+      const meta = buildEntryMetadata({ staff: cloned, userId: user.id, venueId });
+      return {
+        cacheable: true,
+        cacheValue: { staff: cloned },
+        meta,
+        staff: cloned,
+        error: null,
+      };
     });
-    return null;
+
+    if (!outcome || outcome.error || !outcome.staff) {
+      res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'Staff Access Required' },
+      });
+      return null;
+    }
+    staff = cloneStaffRecord(outcome.staff);
   }
 
   if (allowedRoles && !allowedRoles.includes(staff.role)) {
@@ -612,6 +873,58 @@ export async function getStaffVenues(userId) {
 // Staff-session verification (x-staff-session header, HMAC-verified)
 // ─────────────────────────────────────────────────────────────────────────────
 
+function evaluatePinStaffClaims(staffRow, sessionData) {
+  const staff = cloneStaffRecord(staffRow);
+
+  // 2026-08-20 audit fix: every venue-ownership check added across the API
+  // is written as "if the session has a venue_id, it must match", so a staff
+  // row with a NULL venue_id would silently skip ALL of them. Such a row can
+  // never legitimately reach this point anyway - fn_verify_staff_pin filters
+  // on `s.venue_id::text = p_venue_id`, so a venueless row cannot produce a
+  // PIN session - but failing closed here means the downstream checks can
+  // never be defeated by a row that lost its venue.
+  if (staff.venue_id === undefined || staff.venue_id === null) {
+    return { error: { status: 403, code: 'NO_VENUE', message: 'This Staff Account Is Not Assigned To A Venue' } };
+  }
+
+  // Phase 4: Immediately revoke PIN and override tokens minted before the
+  // staff member's latest PIN reset/rotation. Override sessions backdate
+  // session_ts by (PIN_SESSION_TTL_MS - OVERRIDE_TTL_MS) so TTL expires in
+  // OVERRIDE_TTL_MS; reconstruct the actual issuance timestamp for override
+  // tokens (signed via `|ovr:1` in canonicalSessionString).
+  if (staff.pin_updated_at) {
+    const pinUpdatedMs = new Date(staff.pin_updated_at).getTime();
+    const rawSessionTs = Number(sessionData.session_ts);
+    if (Number.isFinite(pinUpdatedMs) && Number.isFinite(rawSessionTs)) {
+      const effectiveIssuedAt = sessionData.override === true
+        ? rawSessionTs + PIN_SESSION_TTL_MS - OVERRIDE_TTL_MS
+        : rawSessionTs;
+      if (effectiveIssuedAt < pinUpdatedMs) {
+        return {
+          error: {
+            status: 401,
+            code: 'SESSION_EXPIRED',
+            message: 'Staff PIN Was Changed - Please Re-Enter Your PIN',
+          },
+        };
+      }
+    }
+  }
+
+  const receiptAuthorization = receiptAuthorizationClaim(sessionData);
+  return receiptAuthorization ? { staff, receiptAuthorization } : { staff };
+}
+
+function materializeOwnerSessionStaff(entryValue, sessionData) {
+  const staff = cloneStaffRecord(entryValue.staff);
+  if (entryValue.source === 'subscription') {
+    staff.display_name = (typeof sessionData.display_name === 'string' && sessionData.display_name.trim())
+      ? sessionData.display_name.trim()
+      : 'Owner';
+  }
+  return { staff };
+}
+
 export async function verifyStaffSession(req) {
   const staffSession = req.headers['x-staff-session'];
   if (!staffSession) {
@@ -624,17 +937,34 @@ export async function verifyStaffSession(req) {
   } catch {
     return { error: { status: 401, code: 'INVALID_SESSION', message: 'Invalid Session Format' } };
   }
+  if (!sessionData || typeof sessionData !== 'object') {
+    return { error: { status: 401, code: 'INVALID_SESSION', message: 'Invalid Session Format' } };
+  }
 
-  // Signature gate - unsigned/forged sessions are rejected. Sessions issued
-  // before the 2026-07-25 deploy lack `sig`; those users must log in again.
+  // Signature gate - unsigned/forged sessions are rejected synchronously
+  // BEFORE any cache read or database/RPC call. Sessions issued before the
+  // 2026-07-25 deploy lack `sig`; those users must log in again.
   if (!verifySessionSignature(sessionData)) {
     return { error: { status: 401, code: 'SESSION_EXPIRED', message: 'Session Expired - Please Sign In Again' } };
+  }
+
+  // Synchronous TTL gate - expired tokens fail immediately BEFORE any
+  // platform-session RPC, cache lookup, or commander_staff query.
+  const now = Date.now();
+  if (sessionData.id) {
+    if (now - sessionData.session_ts > PIN_SESSION_TTL_MS) {
+      return { error: { status: 401, code: 'SESSION_EXPIRED', message: 'PIN Session Expired - Please Re-Enter Your PIN' } };
+    }
+  } else if (sessionData.user_id && sessionData.venue_id) {
+    if (now - sessionData.session_ts > OWNER_SESSION_TTL_MS) {
+      return { error: { status: 401, code: 'SESSION_EXPIRED', message: 'Session Expired - Please Sign In Again' } };
+    }
   }
 
   // 2026-12-08 (F2.8): a session minted from a platform sign-in carries that
   // sign-in's session id inside the signature. It ends when the sign-in ends.
   if (sessionData.sid) {
-    const verdict = await platformSessionVerdict(sessionData.user_id, sessionData.sid);
+    const verdict = await platformSessionVerdict(sessionData.user_id, sessionData.sid, now);
     if (verdict === 'revoked') {
       return { error: { status: 401, code: 'SESSION_EXPIRED', message: 'Session Expired - Please Sign In Again' } };
     }
@@ -645,124 +975,149 @@ export async function verifyStaffSession(req) {
 
   // Path 1: PIN-based staff terminal - session contains staff row `id`
   if (sessionData.id) {
-    if (Date.now() - sessionData.session_ts > PIN_SESSION_TTL_MS) {
-      return { error: { status: 401, code: 'SESSION_EXPIRED', message: 'PIN Session Expired - Please Re-Enter Your PIN' } };
+    const cacheKey = `pin:${String(sessionData.id)}`;
+    const cached = readStaffVerifyCache(cacheKey);
+    if (cached) {
+      return evaluatePinStaffClaims(cached.value.staff, sessionData);
     }
 
-    const { data: staff, error: staffError } = await getAdminClient()
-      .from('commander_staff')
-      .select('id, venue_id, role, is_active, linked_user_id, user_id, display_name, permissions, pin_updated_at')
-      .eq('id', sessionData.id)
-      .eq('is_active', true)
-      .maybeSingle();
-
-    if (staffError || !staff) {
-      return { error: { status: 401, code: 'INVALID_STAFF', message: 'Staff Member Not Found Or Inactive' } };
-    }
-
-    // 2026-08-20 audit fix: every venue-ownership check added across the API
-    // is written as "if the session has a venue_id, it must match", so a staff
-    // row with a NULL venue_id would silently skip ALL of them. Such a row can
-    // never legitimately reach this point anyway - fn_verify_staff_pin filters
-    // on `s.venue_id::text = p_venue_id`, so a venueless row cannot produce a
-    // PIN session - but failing closed here means the downstream checks can
-    // never be defeated by a row that lost its venue.
-    if (staff.venue_id === undefined || staff.venue_id === null) {
-      return { error: { status: 403, code: 'NO_VENUE', message: 'This Staff Account Is Not Assigned To A Venue' } };
-    }
-
-    // Phase 4: Immediately revoke PIN and override tokens minted before the
-    // staff member's latest PIN reset/rotation. Override sessions backdate
-    // session_ts by (PIN_SESSION_TTL_MS - OVERRIDE_TTL_MS) so TTL expires in
-    // OVERRIDE_TTL_MS; reconstruct the actual issuance timestamp for override
-    // tokens (signed via `|ovr:1` in canonicalSessionString).
-    if (staff.pin_updated_at) {
-      const pinUpdatedMs = new Date(staff.pin_updated_at).getTime();
-      const rawSessionTs = Number(sessionData.session_ts);
-      if (Number.isFinite(pinUpdatedMs) && Number.isFinite(rawSessionTs)) {
-        const effectiveIssuedAt = sessionData.override === true
-          ? rawSessionTs + PIN_SESSION_TTL_MS - OVERRIDE_TTL_MS
-          : rawSessionTs;
-        if (effectiveIssuedAt < pinUpdatedMs) {
-          return {
-            error: {
-              status: 401,
-              code: 'SESSION_EXPIRED',
-              message: 'Staff PIN Was Changed - Please Re-Enter Your PIN',
-            },
-          };
-        }
-      }
-    }
-
-    const receiptAuthorization = receiptAuthorizationClaim(sessionData);
-    return receiptAuthorization ? { staff, receiptAuthorization } : { staff };
-  }
-
-  // Path 2: Owner login - session contains `user_id` + `venue_id`
-  if (sessionData.user_id && sessionData.venue_id) {
-    if (Date.now() - sessionData.session_ts > OWNER_SESSION_TTL_MS) {
-      return { error: { status: 401, code: 'SESSION_EXPIRED', message: 'Session Expired - Please Sign In Again' } };
-    }
-
-    // 2026-08-20 fix: a user can have MULTIPLE staff rows at one venue
-    // (e.g. an owner row plus a linked floor/brush test row). The old
-    // .limit(1).maybeSingle() picked whichever row Postgres returned first,
-    // silently DOWNGRADING owner sessions to a lesser role (surfaced as
-    // random 'Manager Role Required' 403s). The session role is HMAC-signed,
-    // so prefer the row matching it; a session claiming a role the user has
-    // no row for still falls back to their real row (no escalation: a
-    // forged role cannot be signed, and an unmatched signed role only
-    // matters for owners, which the subscription check below verifies).
-    const { data: staffRows, error: staffRowsError } = await getAdminClient()
-      .from('commander_staff')
-      .select('id, venue_id, role, is_active, linked_user_id, user_id, display_name, permissions')
-      .or(userMatchFilter(sessionData.user_id))
-      .eq('venue_id', sessionData.venue_id)
-      .eq('is_active', true)
-      .limit(10);
-
-    if (staffRowsError) {
-      console.error('[commander/auth] Staff lookup error:', staffRowsError.message || staffRowsError);
-      return { error: { status: 503, code: 'SESSION_CHECK_UNAVAILABLE', message: 'Could Not Verify Your Session - Try Again' } };
-    }
-
-    const staff = (staffRows || []).find(s => s.role === sessionData.role)
-      || (staffRows || [])[0]
-      || null;
-
-    if (staff) return { staff };
-
-    if (sessionData.role === 'owner') {
-      const { data: sub, error: subError } = await getAdminClient()
-        .from('commander_subscriptions')
-        .select('id, venue_id, owner_id, status')
-        .eq('owner_id', sessionData.user_id)
-        .eq('venue_id', sessionData.venue_id)
-        .in('status', ['active', 'trialing'])
+    const seedMeta = buildEntryMetadata({ staffId: sessionData.id, venueId: sessionData.venue_id });
+    const outcome = await coalesceStaffVerifyLookup(cacheKey, seedMeta, async () => {
+      const { data: staff, error: staffError } = await getAdminClient()
+        .from('commander_staff')
+        .select('id, venue_id, role, is_active, linked_user_id, user_id, display_name, permissions, pin_updated_at')
+        .eq('id', sessionData.id)
+        .eq('is_active', true)
         .maybeSingle();
 
-      if (subError) {
-        console.error('[commander/auth] Owner subscription lookup error:', subError.message || subError);
-        return { error: { status: 503, code: 'SESSION_CHECK_UNAVAILABLE', message: 'Could Not Verify Your Session - Try Again' } };
+      if (staffError || !staff) {
+        return {
+          cacheable: false,
+          error: { status: 401, code: 'INVALID_STAFF', message: 'Staff Member Not Found Or Inactive' },
+        };
+      }
+      if (staff.venue_id === undefined || staff.venue_id === null) {
+        return {
+          cacheable: false,
+          error: { status: 403, code: 'NO_VENUE', message: 'This Staff Account Is Not Assigned To A Venue' },
+        };
       }
 
-      if (sub) {
+      const cloned = cloneStaffRecord(staff);
+      const meta = buildEntryMetadata({ staff: cloned, staffId: sessionData.id, venueId: cloned.venue_id });
+      return {
+        cacheable: true,
+        cacheValue: { staff: cloned },
+        meta,
+        staff: cloned,
+      };
+    });
+
+    if (outcome.error) return { error: outcome.error };
+    return evaluatePinStaffClaims(outcome.staff, sessionData);
+  }
+
+  // Path 2: Owner/user login - session contains `user_id` + `venue_id`
+  if (sessionData.user_id && sessionData.venue_id) {
+    const cacheKey = `owner:${String(sessionData.user_id)}|venue:${String(sessionData.venue_id)}|role:${String(sessionData.role || '')}`;
+    const cached = readStaffVerifyCache(cacheKey);
+    if (cached) {
+      return materializeOwnerSessionStaff(cached.value, sessionData);
+    }
+
+    const seedMeta = buildEntryMetadata({ userId: sessionData.user_id, venueId: sessionData.venue_id });
+    const outcome = await coalesceStaffVerifyLookup(cacheKey, seedMeta, async () => {
+      // 2026-08-20 fix: a user can have MULTIPLE staff rows at one venue
+      // (e.g. an owner row plus a linked floor/brush test row). The old
+      // .limit(1).maybeSingle() picked whichever row Postgres returned first,
+      // silently DOWNGRADING owner sessions to a lesser role (surfaced as
+      // random 'Manager Role Required' 403s). The session role is HMAC-signed,
+      // so prefer the row matching it; a session claiming a role the user has
+      // no row for still falls back to their real row (no escalation: a
+      // forged role cannot be signed, and an unmatched signed role only
+      // matters for owners, which the subscription check below verifies).
+      const { data: staffRows, error: staffRowsError } = await getAdminClient()
+        .from('commander_staff')
+        .select('id, venue_id, role, is_active, linked_user_id, user_id, display_name, permissions')
+        .or(userMatchFilter(sessionData.user_id))
+        .eq('venue_id', sessionData.venue_id)
+        .eq('is_active', true)
+        .limit(10);
+
+      if (staffRowsError) {
+        console.error('[commander/auth] Staff lookup error:', staffRowsError.message || staffRowsError);
         return {
-          staff: {
+          cacheable: false,
+          error: { status: 503, code: 'SESSION_CHECK_UNAVAILABLE', message: 'Could Not Verify Your Session - Try Again' },
+        };
+      }
+
+      const staff = (staffRows || []).find((s) => s.role === sessionData.role)
+        || (staffRows || [])[0]
+        || null;
+
+      if (staff) {
+        const cloned = cloneStaffRecord(staff);
+        const meta = buildEntryMetadata({
+          staff: cloned,
+          userId: sessionData.user_id,
+          venueId: sessionData.venue_id,
+        });
+        return {
+          cacheable: true,
+          cacheValue: { source: 'staff', staff: cloned },
+          meta,
+        };
+      }
+
+      if (sessionData.role === 'owner') {
+        const { data: sub, error: subError } = await getAdminClient()
+          .from('commander_subscriptions')
+          .select('id, venue_id, owner_id, status')
+          .eq('owner_id', sessionData.user_id)
+          .eq('venue_id', sessionData.venue_id)
+          .in('status', ['active', 'trialing'])
+          .maybeSingle();
+
+        if (subError) {
+          console.error('[commander/auth] Owner subscription lookup error:', subError.message || subError);
+          return {
+            cacheable: false,
+            error: { status: 503, code: 'SESSION_CHECK_UNAVAILABLE', message: 'Could Not Verify Your Session - Try Again' },
+          };
+        }
+
+        if (sub) {
+          const syntheticStaff = {
             id: sessionData.user_id,
             user_id: sessionData.user_id,
             linked_user_id: sessionData.user_id,
             venue_id: sub.venue_id,
             role: 'owner',
-            display_name: (typeof sessionData.display_name === 'string' && sessionData.display_name.trim())
-              ? sessionData.display_name.trim()
-              : 'Owner',
+            display_name: 'Owner',
             is_active: true,
-          },
-        };
+          };
+          const meta = buildEntryMetadata({
+            staff: syntheticStaff,
+            userId: sessionData.user_id,
+            venueId: sub.venue_id ?? sessionData.venue_id,
+          });
+          return {
+            cacheable: true,
+            cacheValue: { source: 'subscription', staff: syntheticStaff },
+            meta,
+          };
+        }
       }
-    }
+
+      return {
+        cacheable: false,
+        error: { status: 401, code: 'INVALID_STAFF', message: 'Staff Member Not Found Or Inactive' },
+      };
+    });
+
+    if (outcome.error) return { error: outcome.error };
+    return materializeOwnerSessionStaff(outcome.cacheValue, sessionData);
   }
 
   return { error: { status: 401, code: 'INVALID_STAFF', message: 'Staff Member Not Found Or Inactive' } };

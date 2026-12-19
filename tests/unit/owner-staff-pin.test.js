@@ -5,7 +5,11 @@ const f = vi.hoisted(() => ({
   guardUser: vi.fn(), verifyManagerSession: vi.fn(), verifyPinSession: vi.fn(),
   createClient: vi.fn(), logAction: vi.fn(), query: vi.fn(), rpc: vi.fn(), writes: [],
 }));
-vi.mock('../../src/lib/commander/auth', () => ({ guardUser: f.guardUser, verifyManagerSession: f.verifyManagerSession }));
+vi.mock('../../src/lib/commander/auth', () => ({
+  guardUser: f.guardUser,
+  verifyManagerSession: f.verifyManagerSession,
+  invalidateCommanderStaffCache: vi.fn(),
+}));
 vi.mock('../../src/lib/auth/pinSession.js', () => ({ verifyPinSession: f.verifyPinSession, readSessionCookieFromHeader: x => x }));
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: f.createClient }));
 vi.mock('../../src/lib/commander/audit', () => ({ logAction: f.logAction, AuditActions: { STAFF_UPDATE: 'staff.update' } }));
