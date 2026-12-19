@@ -17,6 +17,7 @@ import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEnt
 import { collectedPrizePool } from './payout';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { readTournamentRows } from '../../../../src/lib/commander/readTournamentRows';
+import { isStaleWrite } from '../../../../src/lib/commander/dbErrors';
 
 // Preview of how duplicate Day 1 bags will merge. Uses the same player matching
 // (playerMatchKey) and chip rules as the POST merge so the preview never disagrees.
@@ -1143,7 +1144,7 @@ async function commitDay2Seating(supabase, target, sourceIds, sourceEntries, ent
 }
 
 function returnSeatingError(res, error) {
-  if (error.code === '23505' || error.code === '40P01' || error.code === '40001') {
+  if (error.code === '23505' || error.code === '40P01' || isStaleWrite(error)) {
     if (error.message === 'TABLE_CHANGED') {
       return res.status(409).json({ success: false, error: { code: 'TABLE_CHANGED', message: 'Table Assignment Changed. Refresh The Draw.' } });
     }
