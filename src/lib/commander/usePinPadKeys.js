@@ -51,6 +51,9 @@ export function usePinPadKeys(pad) {
       const { busy, onDigits, onSubmit, length = 4, autoSubmit, restart } = latest.current;
       const target = e.target;
       if (busy || target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/i.test(target?.tagName || '')) return;
+      // A window open over the pad has the keyboard; the pad is behind it.
+      const front = target?.closest?.('[aria-modal="true"]');
+      if (front && !front.querySelector('[data-pin-pad]')) return;
       const pending = settle !== null;
       clearTimeout(settle);
       settle = null;

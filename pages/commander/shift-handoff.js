@@ -794,7 +794,7 @@ export default function ShiftHandoff() {
                           {Number(livePreview.tv_fleet.hdmi_off) > 0 ? ` · ${livePreview.tv_fleet.hdmi_off} HDMI Off` : ''}
                         </span>
                       </div>
-                      <a href="/commander/displays" className="underline text-[#F2F7FF] font-semibold">
+                      <a href="/commander/displays" className="min-h-[44px] inline-flex items-center underline text-[#F2F7FF] font-semibold">
                         Manage TVs
                       </a>
                     </div>
@@ -855,10 +855,10 @@ export default function ShiftHandoff() {
                   ))}
                   <p>{liveCage.outstanding_card_minutes} Outstanding Card Minutes · {livePreview.tables_count} Open Tables · {devicePending ?? 'Unknown'} Pending Actions On This Device</p>
                   <nav aria-label="Review Handoff Details" className="flex flex-wrap gap-4 underline">
-                    <a href="/commander/cashier">Cash Transactions</a>
-                    <a href="/commander/members">Member Cards</a>
-                    <a href="/commander/tables">Tables</a>
-                    <a href="/commander/system-info#offline-actions">This Device’s Offline Actions</a>
+                    <a href="/commander/cashier" className="min-h-[44px] inline-flex items-center">Cash Transactions</a>
+                    <a href="/commander/members" className="min-h-[44px] inline-flex items-center">Member Cards</a>
+                    <a href="/commander/tables" className="min-h-[44px] inline-flex items-center">Tables</a>
+                    <a href="/commander/system-info#offline-actions" className="min-h-[44px] inline-flex items-center">This Device’s Offline Actions</a>
                   </nav>
                 </section>
               )}
@@ -893,7 +893,7 @@ export default function ShiftHandoff() {
                     </div>
                     <Link
                       href="/commander/reports/daily-summary?section=card-time"
-                      className="text-xs font-semibold text-[#F2F7FF] underline decoration-[#445E77] hover:decoration-[#F2F7FF]"
+                      className="min-h-[44px] inline-flex items-center text-xs font-semibold text-[#F2F7FF] underline decoration-[#445E77] hover:decoration-[#F2F7FF]"
                     >
                       Inspect Full Report
                     </Link>
@@ -1306,7 +1306,7 @@ export default function ShiftHandoff() {
                               </div>
                               <Link
                                 href="/commander/reports/daily-summary?section=card-time"
-                                className="underline text-[#F2F7FF] font-semibold"
+                                className="min-h-[44px] inline-flex items-center underline text-[#F2F7FF] font-semibold"
                               >
                                 Inspect Full Report
                               </Link>
