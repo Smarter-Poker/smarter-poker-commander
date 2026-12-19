@@ -87,7 +87,7 @@
     "lib/commander/tournamentOperationsWave6.js": "37032a996dd4edcb8ba79cf2c5c707610328893c",
     "lib/commander/tournamentOperationsWave7.js": "37032a996dd4edcb8ba79cf2c5c707610328893c",
     "lib/commander/tournamentOperationsWave8.js": "37032a996dd4edcb8ba79cf2c5c707610328893c",
-    "lib/commander/twilio.js": "337718da3a9152b31174cc33ef4c603c6f990446",
+    "lib/commander/twilio.js": "baad9925f36cce513a32f04285348457ea8ae740",
     "lib/commander/useCommanderSync.js": "66261c0bf86976691ad99533b40607b2b8216def",
     "lib/commander/usePinPadKeys.js": "a7b9a4781cd56391ad34af36ee5face9f6c0f505",
     "lib/gates/premiumFeatureGate.js": "e375b7030d28a3cf3b76432af4e40c83705c0746",

@@ -23,21 +23,21 @@ const ROOT = join(__dirname, '..', '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
 const stripComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
 
-/** Top-level blocks of a stylesheet as [prelude, body] pairs. */
+/** Top-level blocks of a stylesheet as [selector, body] pairs. */
 function topLevelBlocks(css) {
   const src = stripComments(css);
   const out = [];
   let depth = 0;
   let start = 0;
-  let prelude = '';
+  let selectorText = '';
   for (let i = 0; i < src.length; i += 1) {
     const c = src[i];
     if (c === '{') {
-      if (depth === 0) { prelude = src.slice(start, i).trim(); start = i + 1; }
+      if (depth === 0) { selectorText = src.slice(start, i).trim(); start = i + 1; }
       depth += 1;
     } else if (c === '}') {
       depth -= 1;
-      if (depth === 0) { out.push([prelude, src.slice(start, i)]); start = i + 1; }
+      if (depth === 0) { out.push([selectorText, src.slice(start, i)]); start = i + 1; }
     } else if (c === ';' && depth === 0) {
       start = i + 1;
     }
@@ -168,10 +168,10 @@ describe('staff-relief materials paint only on screen', () => {
   for (const sheet of ['styles/commander-staff-relief.css']) {
     it(sheet, () => {
       const offScreen = topLevelBlocks(read(sheet))
-        .filter(([prelude]) => !/^@media screen\b/.test(prelude))
-        .filter(([prelude]) => !/^@media \(forced-colors: active\)/.test(prelude))
+        .filter(([selectorText]) => !/^@media screen\b/.test(selectorText))
+        .filter(([selectorText]) => !/^@media \(forced-colors: active\)/.test(selectorText))
         .filter(([, body]) => PAINT.test(body))
-        .map(([prelude]) => prelude);
+        .map(([selectorText]) => selectorText);
       expect(offScreen).toEqual([]);
     });
   }
