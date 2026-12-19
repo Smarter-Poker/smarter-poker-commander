@@ -1,43 +1,78 @@
 import {
-  QrCode, Clock, Crown, Trophy, Receipt, ArrowUpRight, Banknote,
-  ChevronRight, ChevronDown, SlidersHorizontal,
+  ArrowRight, ChevronDown, SlidersHorizontal,
 } from 'lucide-react';
 import { SatinButton, SatinPanel } from '../shared/Satin';
 import styles from './CobaltCashier.module.css';
 
 const ACTIONS = [
-  { id: 'addtime', label: 'Add Time', detail: "Add To A Player's Seat Time Balance", Icon: Clock, clubOnly: true },
-  { id: 'register_tournament', label: 'Tournament Registration', detail: 'Enter, Re-Enter, Rebuy Or Add On', Icon: Trophy },
-  { id: 'membership', label: 'Update Membership', detail: 'Renew Or Change A Membership Plan', Icon: Crown, clubOnly: true },
-  { id: 'buyin', label: 'Cash Game Buy In', detail: 'Issue Chips And Print A Receipt', Icon: Receipt },
-  { id: 'cash_out', label: 'Cash Out Chips', detail: 'Redeem Cash Game Chips', Icon: ArrowUpRight },
-  { id: 'tournament_cash_out', label: 'Tournament Cash Out', detail: 'Review And Pay Recorded Tournament Winnings', Icon: Banknote },
+  { id: 'addtime', label: 'Add Time', detail: "Add To Player's Seat Time Balance.", image: 'tool-add-time.webp', clubOnly: true },
+  { id: 'register_tournament', label: 'Tournament Registration', detail: 'Enter, Re-Enter, Rebuy Or Add On.', image: 'tool-tournament-registration.webp' },
+  { id: 'membership', label: 'Update Membership', detail: 'Renew Or Change Membership Plan.', image: 'tool-update-membership.webp', clubOnly: true },
+  { id: 'buyin', label: 'Cash Game Buy In', detail: 'Issue Chips And Print A Receipt.', image: 'tool-cash-buyin.webp' },
+  { id: 'cash_out', label: 'Cash Out Chips', detail: 'Redeem Cash Game Chips.', image: 'tool-cash-out-chips.webp' },
+  { id: 'tournament_cash_out', label: 'Tournament Cash Out', detail: 'Review & Pay Tournament Winnings.', image: 'tool-tournament-cash-out.webp' },
 ];
 
-export default function CobaltCashierActions({ showClubFeatures, scanning, onScan, onAction, children }) {
+const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
+const STATION_ART_ROOT = `${ASSET_PREFIX}/images/commander/cashier-station`;
+
+export default function CobaltCashierActions({
+  showClubFeatures,
+  scanning,
+  onScan,
+  onAction,
+  children,
+  preorderBanner,
+  scanCamera,
+}) {
   const actions = ACTIONS.filter(action => !action.clubOnly || showClubFeatures);
   return (
     <section className={styles.actions} aria-label="Cashier Actions" data-cashier-mode={showClubFeatures ? 'club' : 'standard'}>
-      <SatinButton
-        variant={scanning ? 'danger' : 'primary'}
-        size="lg"
-        className={styles.scanHero}
-        onClick={onScan}
-        aria-label={scanning ? 'Stop Scanning' : 'Scan Player Card'}
-        data-cashier-action="scan"
-        data-priority="1"
-      >
-        <span className={styles.scanNumber} aria-hidden="true">01</span>
-        <QrCode className={styles.scanIcon} aria-hidden="true" />
-        <span className={styles.scanText}>
-          <strong>{scanning ? 'Stop Scanning' : 'Scan Player Card'}</strong>
-          <span>Scan A Card Or Find A Player To Get Started</span>
-        </span>
-        <ChevronRight className={styles.scanArrow} aria-hidden="true" />
-      </SatinButton>
-      {children}
+      <SatinPanel depth="raised" className={styles.scanCard} aria-label="Scan Player Card" data-cashier-part="scan-card">
+        <div className={styles.scanMain}>
+          <span className={styles.artWell} aria-hidden="true">
+            <img
+              className={styles.scanIllustration}
+              src={`${STATION_ART_ROOT}/scan-player-card.webp`}
+              alt=""
+              width="86"
+              height="80"
+              fetchPriority="high"
+              decoding="async"
+            />
+          </span>
+          <div className={styles.scanCopy}>
+            <div className={styles.scanHeading}>
+              <span className={styles.scanNumber} aria-hidden="true">01</span>
+              <h2>Scan Player Card</h2>
+            </div>
+            <p className={styles.scanLead}>Scan Player Card, Phone, Or Find Player To Get Started</p>
+            {children && <div className={styles.scanChildren}>{children}</div>}
+          </div>
+          <SatinButton
+            variant={scanning ? 'danger' : 'primary'}
+            size="sm"
+            className={styles.scanOpen}
+            onClick={onScan}
+            aria-label={scanning ? 'Stop Scanning' : 'Scan Player Card'}
+            data-cashier-action="scan"
+            data-priority="1"
+          >
+            <span>{scanning ? 'Stop Scanning' : 'Open Scanner'}</span>
+            <ArrowRight size={14} aria-hidden="true" />
+          </SatinButton>
+        </div>
+        {preorderBanner}
+        {scanCamera}
+      </SatinPanel>
+
+      <div className={styles.toolHeading} data-cashier-part="tool-heading">
+        <h2>Choose A Tool</h2>
+        <span>{actions.length} {actions.length === 1 ? 'Tool' : 'Tools'}</span>
+      </div>
+
       <div className={styles.priorityGrid}>
-        {actions.map(({ id, label, detail, Icon }, index) => (
+        {actions.map(({ id, label, detail, image }, index) => (
           <SatinButton
             key={id}
             variant="card"
@@ -48,10 +83,25 @@ export default function CobaltCashierActions({ showClubFeatures, scanning, onSca
             data-cashier-action={id}
             data-priority={index + 2}
           >
-            <span className={styles.actionIcon} aria-hidden="true"><Icon size={27} /></span>
-            <span className={styles.actionCopy}><strong>{label}</strong><span>{detail}</span></span>
-            <span className={styles.priorityNumber} aria-hidden="true">{String(index + 2).padStart(2, '0')}</span>
-            <ChevronRight className={styles.actionArrow} size={18} aria-hidden="true" />
+            <span className={styles.tileArtWell} aria-hidden="true">
+              <img
+                className={styles.actionImage}
+                src={`${STATION_ART_ROOT}/${image}`}
+                alt=""
+                width="74"
+                height="74"
+                loading="eager"
+                decoding="async"
+              />
+            </span>
+            <span className={styles.actionContent}>
+              <strong>{label}</strong>
+              <span className={styles.actionDetail}>{detail}</span>
+              <span className={styles.actionOpen} data-dark-surface="">
+                <span>Open Tool</span>
+                <ArrowRight size={13} aria-hidden="true" />
+              </span>
+            </span>
           </SatinButton>
         ))}
       </div>
@@ -62,7 +112,7 @@ export default function CobaltCashierActions({ showClubFeatures, scanning, onSca
 /** Keep tools mounted while folded so an in-progress drawer/queue draft is retained. */
 export function CashierMoreTools({ expanded, onToggle, children, alertCount = 0 }) {
   return (
-    <SatinPanel as="section" className={styles.moreTools} aria-label="Additional Cashier Tools">
+    <SatinPanel as="section" className={styles.moreTools} aria-label="Additional Cashier Tools" data-cashier-part="more-tools">
       <SatinButton
         variant="secondary"
         size="lg"
@@ -71,10 +121,10 @@ export function CashierMoreTools({ expanded, onToggle, children, alertCount = 0 
         aria-controls="cashier-more-tools"
         className={styles.moreToggle}
       >
-        <SlidersHorizontal size={21} aria-hidden="true" />
+        <SlidersHorizontal size={18} aria-hidden="true" />
         <span>More Cashier Tools</span>
         {alertCount > 0 && <span className={styles.alertCount}>{alertCount} Alerts</span>}
-        <ChevronDown className={expanded ? styles.expandedChevron : ''} size={20} aria-hidden="true" />
+        <ChevronDown className={expanded ? styles.expandedChevron : ''} size={18} aria-hidden="true" />
       </SatinButton>
       <div id="cashier-more-tools" className={styles.moreBody} hidden={!expanded}>
         {children}

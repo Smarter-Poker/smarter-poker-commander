@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import { createElement as h, useEffect, useState } from 'react';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import CobaltCashierActions, { CashierMoreTools } from '../../src/components/commander/cashier/CobaltCashierActions';
+import CashierStationShell from '../../src/components/commander/cashier/CashierStationShell';
 import CageReconciliationBar from '../../src/components/commander/cashier/CageReconciliationBar';
 import CashierSecondaryModals, { CashierPlayerSearchModal } from '../../src/components/commander/cashier/CashierSecondaryModals';
 import { cashierPlayerAlerts, resolveCashierVenueMode } from '../../src/lib/commander/cashierVenueMode';
@@ -116,5 +119,30 @@ describe('Cobalt cashier action deck', () => {
     unmount();
     const { container } = render(h(CashierSecondaryModals, { showClubFeatures: false, showAddTime: true, showMembership: true }));
     expect(container.textContent).toBe('');
+  });
+
+  it('renders the Cashier Station hero, wires Close Cashier Station outside practice, and ships all station WebP artworks', () => {
+    const onClose = vi.fn();
+    const { rerender } = render(h(CashierStationShell, { onClose, practice: false }, h('div', null, 'Body')));
+    expect(screen.getByRole('heading', { level: 1, name: 'Cashier Station' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Close Cashier Station' }));
+    expect(onClose).toHaveBeenCalledOnce();
+    rerender(h(CashierStationShell, { onClose, practice: true }, h('div', null, 'Body')));
+    expect(screen.queryByRole('button', { name: 'Close Cashier Station' })).toBeNull();
+
+    for (const asset of [
+      'hero-cage-desk.webp',
+      'hero-cage-desk-640.webp',
+      'scan-player-card.webp',
+      'tool-add-time.webp',
+      'tool-tournament-registration.webp',
+      'tool-update-membership.webp',
+      'tool-cash-buyin.webp',
+      'tool-cash-out-chips.webp',
+      'tool-tournament-cash-out.webp',
+      'daily-cage-drawer.webp',
+    ]) {
+      expect(existsSync(resolve(process.cwd(), 'public/images/commander/cashier-station', asset)), asset).toBe(true);
+    }
   });
 });

@@ -110,7 +110,9 @@ async function visit(ctx, route, mode) {
   // A page settles when it draws its header, the PIN gate, or sign-in.
   const headerSelector = route === '/commander/dashboard'
     ? '[data-cobalt-page-header]'
-    : route === '/commander/choose-club' ? '[data-club-picker]' : '[data-page-image-header]';
+    : route === '/commander/choose-club' ? '[data-club-picker]'
+      : route === '/commander/cashier' ? '[data-cashier-station]'
+        : '[data-page-image-header]';
   const settled = page.locator(`${headerSelector}, [data-pin-gate], input[type="password"]`);
   await settled.first().waitFor({ state: 'attached', timeout: 12000 }).catch(() => {});
   await page.waitForTimeout(1500); // late fetches that throw after first paint
