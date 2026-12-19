@@ -26,6 +26,8 @@ import { checkSmsDestination, globalSendAllowed, preludeSignalsFor } from '../..
 import { normalizePhone, signPhoneProof } from '../../../src/lib/commander/phoneProof';
 
 const SMS_CODE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+export const OTP_RESEND_SECONDS = 60;
+const OTP_RESEND_MS = OTP_RESEND_SECONDS * 1000;
 const HASH_TOKEN_RE = /^(\d{10,16})\.([0-9a-f]{64})$/;
 const PRELUDE_TOKEN_RE = /^prelude\.(\d{10,16})\.([0-9a-f]{64})$/;
 const PRELUDE_API_BASE = 'https://api.prelude.dev';
@@ -82,14 +84,43 @@ async function sendPreludeOtp(apiKey, formattedPhone, signals = {}) {
   if (!res.ok) {
     const err = new Error(body?.message || body?.error || `Prelude HTTP ${res.status}`);
     err.status = res.status;
+    err.code = body?.code || null;
+    err.retryAfter = Number(res.headers?.get?.('retry-after')) || null;
     throw err;
   }
   if (body?.status === 'blocked') {
     const err = new Error(`Prelude blocked verification (${body?.reason || 'policy'})`);
     err.status = 400;
+    err.code = 'blocked';
     throw err;
   }
   return body;
+}
+
+function activePreludeResendCooldown(hmacKey, formattedPhone, suppliedHash) {
+  if (typeof suppliedHash !== 'string' || !suppliedHash.trim()) return null;
+  const trimmed = suppliedHash.trim();
+  const match = PRELUDE_TOKEN_RE.exec(trimmed);
+  if (!match) return null;
+  const expiresAt = Number(match[1]);
+  const suppliedDigest = match[2];
+  const now = Date.now();
+  if (!Number.isFinite(expiresAt) || now >= expiresAt || expiresAt > now + SMS_CODE_TTL_MS + 60_000) {
+    return null;
+  }
+  const expectedDigest = computePreludeTokenDigest(hmacKey, formattedPhone, expiresAt);
+  const a = Buffer.from(suppliedDigest, 'hex');
+  const b = Buffer.from(expectedDigest, 'hex');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  const sentAt = expiresAt - SMS_CODE_TTL_MS;
+  const elapsedMs = now - sentAt;
+  if (elapsedMs < 0 || elapsedMs >= OTP_RESEND_MS) return null;
+  const retryAfter = Math.max(1, Math.ceil((OTP_RESEND_MS - elapsedMs) / 1000));
+  return {
+    hash: trimmed,
+    retryAfter,
+    expires_in_seconds: Math.max(1, Math.round((expiresAt - now) / 1000)),
+  };
 }
 
 async function checkPreludeOtp(apiKey, formattedPhone, cleanCode) {
@@ -219,6 +250,20 @@ export default async function handler(req, res) {
         });
       }
 
+      // Repeat-tap guard (2026-12-18): if the caller already holds a fresh
+      // (<60s) HMAC-verified Prelude token for this number, keep the code
+      // already sent without spending durable quota or triggering a Prelude 429.
+      const recent = activePreludeResendCooldown(hmacKey, formattedPhone, hash);
+      if (recent) {
+        return res.status(200).json({
+          hash: recent.hash,
+          alreadySent: true,
+          retryAfter: recent.retryAfter,
+          expires_in_seconds: recent.expires_in_seconds,
+          message: 'Code Already Sent. Check Your Messages.',
+        });
+      }
+
       // Additional per-phone throttle to prevent SMS toll pumping
       if (!applyRateLimit(req, res, { max: 3, windowMs: 10 * 60_000, scope: `:sms-send:${formattedPhone}` })) {
         return;
@@ -248,8 +293,31 @@ export default async function handler(req, res) {
       const expiresAt = Date.now() + SMS_CODE_TTL_MS;
       const digest = computePreludeTokenDigest(hmacKey, formattedPhone, expiresAt);
       const tokenHash = `prelude.${expiresAt}.${digest}`;
-      await sendPreludeOtp(preludeApiKey, formattedPhone, preludeSignalsFor(req));
-      return res.status(200).json({ hash: tokenHash, expires_in_seconds: SMS_CODE_TTL_MS / 1000 });
+      try {
+        await sendPreludeOtp(preludeApiKey, formattedPhone, preludeSignalsFor(req));
+      } catch (preludeErr) {
+        if (preludeErr?.status === 429 || preludeErr?.code === 'too_many_requests') {
+          const retryAfter = Math.max(1, Math.min(OTP_RESEND_SECONDS, Number(preludeErr.retryAfter) || OTP_RESEND_SECONDS));
+          return res.status(200).json({
+            hash: tokenHash,
+            alreadySent: true,
+            retryAfter,
+            expires_in_seconds: SMS_CODE_TTL_MS / 1000,
+            message: 'Code Already Sent. Check Your Messages.',
+          });
+        }
+        if (preludeErr?.status === 400 || preludeErr?.code === 'blocked') {
+          return res.status(400).json({
+            error: 'This Number Cannot Receive Verification Codes. Please Use A Personal Mobile Number In A Supported Country.',
+          });
+        }
+        throw preludeErr;
+      }
+      return res.status(200).json({
+        hash: tokenHash,
+        retryAfter: OTP_RESEND_SECONDS,
+        expires_in_seconds: SMS_CODE_TTL_MS / 1000,
+      });
     }
 
     if (action === 'verify') {
