@@ -44,6 +44,8 @@ import FloorAttention from '../../src/components/commander/floor/FloorAttention'
 import { currentClubOfflineActions, OFFLINE_QUEUE_EVENT } from '../../src/lib/commander/offlineQueue';
 import { useConfirmationClub, CLUB_CHANGED } from '../../src/lib/commander/clubConfirmation';
 import { SUBSCRIPTION_UPDATED_EVENT } from '../../src/lib/commander/routeGate';
+import LostAnswerNotice, { useLostAnswer } from '../../src/components/commander/shared/LostAnswer';
+import { createMoneyAttempts } from '../../src/lib/commander/moneyAttempt';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip, SatinDialog, SatinPanel } from '../../src/components/commander/shared/Satin';
 
@@ -97,6 +99,13 @@ function formatSignedMinutes(val) {
   if (n > 0) return `+${n}m`;
   if (n < 0) return `${n}m`;
   return '0m';
+}
+
+/** Whose cash it is. An open drawer says only what it opened with: its count is still to come, blind. */
+function drawerLine(d) {
+  return d.status === 'closed'
+    ? `Drawer Closed, ${formatMoney(d.counted_cash)} Counted, ${formatMoney(d.variance)} Difference`
+    : `Drawer Open, ${formatMoney(d.opening_cash)} Opening Cash`;
 }
 
 export default function ShiftHandoff() {
@@ -154,6 +163,14 @@ export default function ShiftHandoff() {
   const [ackModalHandoff, setAckModalHandoff] = useState(null);
   const [ackPin, setAckPin] = useState('');
   const [ackPinError, setAckPinError] = useState('');
+
+  // The key of a press is the id of the handoff it files, kept until its answer is known.
+  const attempts = useRef(null);
+  if (!attempts.current) attempts.current = createMoneyAttempts(() => crypto.randomUUID(), () => 0);
+  const lost = useLostAnswer();
+  const askLost = lost.ask;
+  const clearLost = lost.clear;
+  const attemptUrl = (id) => `/api/commander/shift-handoff?venue_id=${encodeURIComponent(staff.venue_id)}&attempt_key=${encodeURIComponent(id)}`;
 
   // Single Toast auto-dismiss (SH-P0-6: removed competing manual setTimeouts)
   useEffect(() => {
@@ -296,6 +313,26 @@ export default function ShiftHandoff() {
       return;
     }
     setSubmitting(true);
+    clearLost();
+    let key = null;
+    const filed = () => {
+      setToast({ type: 'success', msg: 'Shift Handoff Submitted' });
+      setNotes('');
+      setIssues('');
+      setVipAlerts('');
+      setPendingActions('');
+      setSelectedIncomingId('');
+      setCustomIncomingName('');
+      setCashDrawerCount('');
+      setChipRackCount('');
+      setMode('history');
+      fetchHandoffs();
+      broadcastChange('staff');
+    };
+    const answerLost = () => askLost({
+      kind: 'create', label: 'Submit Handoff', url: attemptUrl(key),
+      onRecorded: () => { attempts.current.confirm(key); filed(); },
+    });
     try {
       const selectedStaff = staffRoster.find((s) => String(s.id) === String(selectedIncomingId));
       const resolvedIncomingName = selectedIncomingId === '__custom__'
@@ -303,9 +340,13 @@ export default function ShiftHandoff() {
         : (selectedStaff?.display_name || customIncomingName.trim() || null);
       const resolvedIncomingId = selectedStaff?.id || null;
 
+      key = attempts.current.key([
+        staff.venue_id, notes.trim(), issues.trim(), vipAlerts.trim(), pendingActions.trim(),
+        resolvedIncomingId, resolvedIncomingName, cashDrawerCount.trim(), chipRackCount.trim(),
+      ]);
       const res = await commanderFetch('/api/commander/shift-handoff', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': key },
         body: JSON.stringify({
           venue_id: staff.venue_id,
           staff_name: staff.name || staff.display_name || 'Floor Staff',
@@ -324,26 +365,17 @@ export default function ShiftHandoff() {
       });
       // SH-P0-6: Parse JSON before checking !res.ok
       const json = await readJson(res);
-      if (apiFailed(res, json)) {
+      const refused = apiFailed(res, json);
+      if (!attempts.current.settle(res.status, !refused)) { answerLost(); return; }
+      if (refused) {
         setToast({ type: 'error', msg: extractErrorMessage(json, `Failed To Submit Handoff (${res.status})`) });
         return;
       }
-
-      setToast({ type: 'success', msg: 'Shift Handoff Submitted' });
-      setNotes('');
-      setIssues('');
-      setVipAlerts('');
-      setPendingActions('');
-      setSelectedIncomingId('');
-      setCustomIncomingName('');
-      setCashDrawerCount('');
-      setChipRackCount('');
-      setMode('history');
-      fetchHandoffs();
-      broadcastChange('staff');
+      filed();
     } catch (err) {
       console.warn('[ShiftHandoff] Submit error:', err);
-      setToast({ type: 'error', msg: 'Network Error. Please Try Again.' });
+      if (key) answerLost();
+      else setToast({ type: 'error', msg: 'Could Not Submit The Handoff. Please Try Again.' });
     } finally {
       setSubmitting(false);
     }
@@ -354,6 +386,19 @@ export default function ShiftHandoff() {
     if (!ackModalHandoff || ackPin.length !== 4 || acknowledgingId) return;
     setAcknowledgingId(ackModalHandoff.id);
     setAckPinError('');
+    clearLost();
+    const signed = (handoff) => {
+      setAckModalHandoff(null);
+      setAckPin('');
+      setToast({ type: 'success', msg: `Handoff Acknowledged By ${handoff?.incoming_staff_name || 'Incoming Floor'}` });
+      fetchHandoffs();
+      broadcastChange('staff');
+    };
+    const answerLost = () => askLost({
+      kind: 'acknowledge', label: 'Acknowledge Handoff', url: attemptUrl(ackModalHandoff.id),
+      recorded: (found) => found.handoff?.status === 'acknowledged',
+      onRecorded: (found) => signed(found.handoff),
+    });
     try {
       const res = await commanderFetch('/api/commander/shift-handoff', {
         method: 'PATCH',
@@ -365,6 +410,7 @@ export default function ShiftHandoff() {
         }),
       });
       const json = await readJson(res);
+      if (res.status >= 500 || res.status === 408 || (res.ok && apiFailed(res, json))) { answerLost(); return; }
       if (apiFailed(res, json)) {
         const msg = extractErrorMessage(json, res.status === 409 ? 'Handoff Already Acknowledged' : 'Could Not Acknowledge Handoff');
         setAckPinError(msg);
@@ -377,19 +423,14 @@ export default function ShiftHandoff() {
         return;
       }
 
-      const verifiedName = apiData(json)?.handoff?.incoming_staff_name || 'Incoming Floor';
-      setAckModalHandoff(null);
-      setAckPin('');
-      setToast({ type: 'success', msg: `Handoff Acknowledged By ${verifiedName}` });
-      fetchHandoffs();
-      broadcastChange('staff');
+      signed(apiData(json).handoff);
     } catch (err) {
       console.warn('[ShiftHandoff] Acknowledge error:', err);
-      setAckPinError('Connection Error. Please Try Again.');
+      answerLost();
     } finally {
       setAcknowledgingId(null);
     }
-  }, [ackModalHandoff, ackPin, acknowledgingId, staff, fetchHandoffs]);
+  }, [ackModalHandoff, ackPin, acknowledgingId, staff, fetchHandoffs, askLost, clearLost]);
 
   // Keyboard digit/enter support for PIN Counter-Signature Modal (Escape handled by SatinDialog)
   usePinPadKeys({
@@ -399,6 +440,8 @@ export default function ShiftHandoff() {
     onDigits: (next) => { setAckPinError(''); setAckPin(next); },
     onSubmit: () => submitAcknowledgeWithPin(),
   });
+
+  const closeAck = () => { clearLost(); setAckModalHandoff(null); setAckPin(''); setAckPinError(''); };
 
   const handlePrintHandoff = (h) => {
     const cage = asObject(h.cage_snapshot);
@@ -447,6 +490,7 @@ export default function ShiftHandoff() {
     <tr><td>Manual Card Time Adjustments (Count / Added / Deducted / Reversed / Net)</td><td class="val">${escapeHtml(h.card_time_adjustments_snapshot.count ?? 0)} / +${escapeHtml(h.card_time_adjustments_snapshot.added_minutes ?? 0)}m / -${escapeHtml(h.card_time_adjustments_snapshot.deducted_minutes ?? 0)}m / ${escapeHtml(h.card_time_adjustments_snapshot.reversed_minutes ?? 0)}m / ${escapeHtml(formatSignedMinutes(h.card_time_adjustments_snapshot.net_minutes))}</td></tr>
     ` : ''}
   </table>
+  ${asArray(cage.drawers).length > 0 ? `<h2>Cashier Drawers</h2><table>${asArray(cage.drawers).map((d) => `<tr><td>${escapeHtml(d.staff_name)}</td><td class="val">${escapeHtml(drawerLine(d))}</td></tr>`).join('')}</table>` : ''}
   ${tables.length > 0 ? `<h2>Tables (${tables.length})</h2><table>${tables.map((t) => `<tr><td>T${escapeHtml(t.table_number)} - ${escapeHtml(t.game)}</td><td class="val">${escapeHtml(t.players)}/${escapeHtml(t.max_seats)}</td></tr>`).join('')}</table>` : ''}
   ${pausedTourneys.length > 0 ? `<h2>Paused Tournaments (${pausedTourneys.length})</h2><table>${pausedTourneys.map((pt) => `<tr><td>${escapeHtml(pt.name)} (${escapeHtml(describePausedTournamentStatus(pt))}) - ${escapeHtml(pt.pause_reason || 'No Reason Recorded')}</td><td class="val">${escapeHtml(asNumber(pt.paused_minutes, 0))}m</td></tr>`).join('')}</table>` : ''}
   ${promos.length > 0 ? `<h2>Active Promotions</h2><div class="box">${escapeHtml(promos.map((p) => p.name).join(', '))}</div>` : ''}
@@ -458,7 +502,7 @@ export default function ShiftHandoff() {
 </body>
 </html>`;
     const win = window.open('', '_blank', 'width=800,height=900');
-    if (!win) return;
+    if (!win) { setToast({ type: 'error', msg: 'Pop-Up Blocked. Allow Pop-Ups To Print The Handoff.' }); return; }
     win.document.write(html);
     win.document.close();
     win.focus();
@@ -483,6 +527,7 @@ export default function ShiftHandoff() {
         chipBuyIns: asNumber(cage.total_buy_ins, 0),
         chipCashOuts: asNumber(cage.total_cash_outs, 0),
         expectedDrawer: expected,
+        counted: h ? cage.cash_drawer_count != null : hasCashCount,
         actualDrawer: actual,
         variance,
         notes: h?.notes || notes || '',
@@ -583,11 +628,13 @@ export default function ShiftHandoff() {
             <LoadError message={loadError} onRetry={() => fetchHandoffs()} />
           )}
 
+          {mode !== 'create' && <LostAnswerNotice lost={lost} kind="create" />}
+
           {/* Back to Menu button in create/history modes */}
           {mode !== 'menu' && (
             <button
               onClick={() => setMode('menu')}
-              className="flex items-center gap-2 text-[#BDD0E2] hover:text-white text-sm font-medium transition-colors"
+              className="min-h-[44px] flex items-center gap-2 text-[#BDD0E2] hover:text-white text-sm font-medium transition-colors"
             >
               <ArrowLeft size={16} /> Back To Menu
             </button>
@@ -630,7 +677,7 @@ export default function ShiftHandoff() {
                       <SatinButton
                         variant="primary"
                         onClick={() => { setExpandedId(h.id); setMode('history'); }}
-                        className="mt-3 w-full py-2.5 text-sm font-bold justify-center"
+                        className="min-h-[44px] mt-3 w-full py-2.5 text-sm font-bold justify-center"
                       >
                         Review &amp; Acknowledge With PIN
                       </SatinButton>
@@ -687,7 +734,7 @@ export default function ShiftHandoff() {
                         variant="secondary"
                         size="sm"
                         onClick={handleCopyLiveIssues}
-                        className="px-2.5 py-1 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1"
+                        className="min-h-[44px] px-2.5 py-1 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1"
                       >
                         <Copy size={12} /> Copy Open Issues Into Form
                       </SatinButton>
@@ -768,7 +815,7 @@ export default function ShiftHandoff() {
                           variant="secondary"
                           size="sm"
                           onClick={() => router.push('/commander/tournaments')}
-                          className="px-2.5 py-1 text-xs font-semibold"
+                          className="min-h-[44px] px-2.5 py-1 text-xs font-semibold"
                         >
                           Open Tournaments
                         </SatinButton>
@@ -804,7 +851,7 @@ export default function ShiftHandoff() {
                 <section className="space-y-2" aria-label="Handoff Reconciliation">
                   <p>Opening Bank {liveCage.opening_bank_recorded ? formatMoney(liveCage.opening_bank) : 'unrecorded'} · Cash In {formatMoney(liveCage.cash_in)} · Cash Paid Out {formatMoney(liveCage.cash_out_cash)} · Promotions Paid In Cash {formatMoney(liveCage.promo_payout_cash)}</p>
                   {asArray(liveCage.drawers).map((d, i) => (
-                    <p key={`${d.staff_name}-${i}`} data-testid="handoff-drawer">{d.staff_name}: {d.status === 'closed' ? `Drawer Closed, ${formatMoney(d.counted_cash)} Counted, ${formatMoney(d.variance)} Difference` : `Drawer Open, ${formatMoney(d.opening_cash)} Opening Cash`}</p>
+                    <p key={`${d.staff_name}-${i}`} data-testid="handoff-drawer">{d.staff_name}: {drawerLine(d)}</p>
                   ))}
                   <p>{liveCage.outstanding_card_minutes} Outstanding Card Minutes · {livePreview.tables_count} Open Tables · {devicePending ?? 'Unknown'} Pending Actions On This Device</p>
                   <nav aria-label="Review Handoff Details" className="flex flex-wrap gap-4 underline">
@@ -913,7 +960,7 @@ export default function ShiftHandoff() {
                     size="sm"
                     data-testid="shift-handoff-print-ztape-btn"
                     onClick={() => handlePrintThermalZTape(null)}
-                    className="px-2.5 py-1 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1"
+                    className="min-h-[44px] px-2.5 py-1 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1"
                   >
                     <Printer size={12} /> Print Cage Z-Tape
                   </SatinButton>
@@ -938,10 +985,11 @@ export default function ShiftHandoff() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="text-xs text-[#BDD0E2] font-semibold block mb-1">Cash Drawer Count ($ Optional)</label>
+                    <label htmlFor="handoff-cash-count" className="text-xs text-[#BDD0E2] font-semibold block mb-1">Cash Drawer Count ($ Optional)</label>
                     <input
                       type="number"
                       step="0.01"
+                      id="handoff-cash-count"
                       value={cashDrawerCount}
                       onChange={(e) => setCashDrawerCount(e.target.value)}
                       placeholder="Physical Cash Count..."
@@ -949,10 +997,11 @@ export default function ShiftHandoff() {
                     />
                   </div>
                   <div>
-                    <label className="text-xs text-[#BDD0E2] font-semibold block mb-1">Chip Rack Count ($ Optional)</label>
+                    <label htmlFor="handoff-chip-count" className="text-xs text-[#BDD0E2] font-semibold block mb-1">Chip Rack Count ($ Optional)</label>
                     <input
                       type="number"
                       step="0.01"
+                      id="handoff-chip-count"
                       value={chipRackCount}
                       onChange={(e) => setChipRackCount(e.target.value)}
                       placeholder="Cage Chip Rack Value..."
@@ -977,12 +1026,13 @@ export default function ShiftHandoff() {
 
               {/* SH-P1-2: Incoming Manager / Floor Dropdown (with free-text fallback) */}
               <div className="bg-[#0A1829] rounded-xl p-4 border border-[#445E77] space-y-2">
-                <label className="text-[#BDD0E2] font-semibold text-xs flex items-center gap-1.5">
+                <label htmlFor="handoff-incoming" className="text-[#BDD0E2] font-semibold text-xs flex items-center gap-1.5">
                   <Users size={14} /> Incoming Manager / Floor (Optional)
                 </label>
                 {staffRoster.length > 0 ? (
                   <>
                     <select
+                      id="handoff-incoming"
                       value={selectedIncomingId}
                       onChange={(e) => setSelectedIncomingId(e.target.value)}
                       className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm focus:outline-none focus:border-[#1054AE]"
@@ -997,6 +1047,7 @@ export default function ShiftHandoff() {
                     </select>
                     {selectedIncomingId === '__custom__' && (
                       <input
+                        aria-label="Incoming Manager Name"
                         value={customIncomingName}
                         onChange={(e) => setCustomIncomingName(e.target.value)}
                         placeholder="Enter Incoming Manager Name..."
@@ -1006,6 +1057,7 @@ export default function ShiftHandoff() {
                   </>
                 ) : (
                   <input
+                    id="handoff-incoming"
                     value={customIncomingName}
                     onChange={(e) => setCustomIncomingName(e.target.value)}
                     placeholder="Who Is Taking Over?"
@@ -1016,10 +1068,11 @@ export default function ShiftHandoff() {
 
               {/* General notes */}
               <div className="bg-[#0A1829] rounded-xl p-4 border border-[#445E77]">
-                <label className="text-[#BDD0E2] font-semibold text-xs flex items-center gap-1.5 mb-2">
+                <label htmlFor="handoff-notes" className="text-[#BDD0E2] font-semibold text-xs flex items-center gap-1.5 mb-2">
                   <MessageSquare size={14} /> Floor Notes *
                 </label>
                 <textarea
+                  id="handoff-notes"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   rows={4}
@@ -1031,10 +1084,11 @@ export default function ShiftHandoff() {
 
               {/* Active issues */}
               <div className="bg-[#0A1829] rounded-xl p-4 border border-[#445E77]">
-                <label className="text-[#EF4444] font-semibold text-xs flex items-center gap-1.5 mb-2">
+                <label htmlFor="handoff-issues" className="text-[#EF4444] font-semibold text-xs flex items-center gap-1.5 mb-2">
                   <AlertTriangle size={14} /> Active Issues
                 </label>
                 <textarea
+                  id="handoff-issues"
                   value={issues}
                   onChange={(e) => setIssues(e.target.value)}
                   rows={3}
@@ -1046,10 +1100,11 @@ export default function ShiftHandoff() {
 
               {/* VIP alerts */}
               <div className="bg-[#0A1829] rounded-xl p-4 border border-[#445E77]">
-                <label className="text-[#F2F7FF] font-semibold text-xs flex items-center gap-1.5 mb-2">
+                <label htmlFor="handoff-vip" className="text-[#F2F7FF] font-semibold text-xs flex items-center gap-1.5 mb-2">
                   <Star size={14} /> VIP / Player Alerts
                 </label>
                 <textarea
+                  id="handoff-vip"
                   value={vipAlerts}
                   onChange={(e) => setVipAlerts(e.target.value)}
                   rows={2}
@@ -1061,10 +1116,11 @@ export default function ShiftHandoff() {
 
               {/* Pending actions */}
               <div className="bg-[#0A1829] rounded-xl p-4 border border-[#445E77]">
-                <label className="text-[#F2F7FF] font-semibold text-xs flex items-center gap-1.5 mb-2">
+                <label htmlFor="handoff-actions" className="text-[#F2F7FF] font-semibold text-xs flex items-center gap-1.5 mb-2">
                   <ListChecks size={14} /> Pending Actions
                 </label>
                 <textarea
+                  id="handoff-actions"
                   value={pendingActions}
                   onChange={(e) => setPendingActions(e.target.value)}
                   rows={2}
@@ -1074,12 +1130,13 @@ export default function ShiftHandoff() {
                 />
               </div>
 
+              <LostAnswerNotice lost={lost} kind="create" />
               <SatinButton
                 variant="primary"
                 size="lg"
                 onClick={handleSubmit}
                 disabled={submitting}
-                className="w-full py-3.5 text-base font-bold flex items-center justify-center gap-2"
+                className="min-h-[44px] w-full py-3.5 text-base font-bold flex items-center justify-center gap-2"
               >
                 {submitting ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} />}
                 Submit Handoff
@@ -1099,6 +1156,7 @@ export default function ShiftHandoff() {
                 <div className="relative flex-1 min-w-[180px]">
                   <Search size={15} className="text-[#9FB3C8] absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
+                    aria-label="Search Handoffs"
                     value={historySearch}
                     onChange={(e) => setHistorySearch(e.target.value)}
                     placeholder="Search Handoffs By Staff Or Notes..."
@@ -1115,7 +1173,7 @@ export default function ShiftHandoff() {
                       key={tab.value}
                       selected={historyFilter === tab.value}
                       onClick={() => setHistoryFilter(tab.value)}
-                      className="px-3 py-2 text-xs font-semibold"
+                      className="min-h-[44px] px-3 py-2 text-xs font-semibold"
                     >
                       {tab.label}
                     </SatinChip>
@@ -1179,7 +1237,7 @@ export default function ShiftHandoff() {
                             variant="secondary"
                             size="sm"
                             onClick={() => handlePrintThermalZTape(h)}
-                            className="px-3 py-1.5 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5"
+                            className="min-h-[44px] px-3 py-1.5 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5"
                           >
                             <Printer size={13} /> Print Cage Z-Tape
                           </SatinButton>
@@ -1187,7 +1245,7 @@ export default function ShiftHandoff() {
                             variant="secondary"
                             size="sm"
                             onClick={() => handlePrintHandoff(h)}
-                            className="px-3 py-1.5 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5"
+                            className="min-h-[44px] px-3 py-1.5 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5"
                           >
                             <Printer size={13} /> Print Handoff
                           </SatinButton>
@@ -1224,6 +1282,9 @@ export default function ShiftHandoff() {
                               {cage.chip_rack_count != null && (
                                 <div className="text-[#BDD0E2]">Chip Rack: <strong className="text-white">{formatMoney(cage.chip_rack_count)}</strong></div>
                               )}
+                              {asArray(cage.drawers).map((d, i) => (
+                                <div key={`${d.staff_name}-${i}`} data-testid="saved-handoff-drawer" className="text-[#BDD0E2] col-span-full">{d.staff_name}: {drawerLine(d)}</div>
+                              ))}
                               {cage.cash_variance != null && (
                                 <div className={Number(cage.cash_variance) === 0 ? 'text-[#F2F7FF]' : Number(cage.cash_variance) < 0 ? 'text-[#EF4444]' : 'text-[#F2F7FF]'}>
                                   Variance: <strong>{Number(cage.cash_variance) > 0 ? '+' : ''}{formatMoney(cage.cash_variance)}</strong>
@@ -1382,7 +1443,7 @@ export default function ShiftHandoff() {
                             variant="primary"
                             disabled={acknowledgingId === h.id}
                             onClick={() => { setAckModalHandoff(h); setAckPin(''); setAckPinError(''); }}
-                            className="w-full py-3 text-sm font-bold flex items-center justify-center gap-2"
+                            className="min-h-[44px] w-full py-3 text-sm font-bold flex items-center justify-center gap-2"
                           >
                             {acknowledgingId === h.id ? <Loader2 size={18} className="animate-spin" /> : <Lock size={16} />}
                             Acknowledge Handoff (PIN Sign-Off)
@@ -1409,7 +1470,7 @@ export default function ShiftHandoff() {
         <SatinDialog
           id="shift-handoff-pin"
           open
-          onDismiss={() => { if (!acknowledgingId) { setAckModalHandoff(null); setAckPin(''); setAckPinError(''); } }}
+          onDismiss={() => { if (!acknowledgingId) { closeAck(); } }}
           disableEscape={Boolean(acknowledgingId)}
           focusSheet
           labelledBy="shift-handoff-pin-title"
@@ -1420,6 +1481,7 @@ export default function ShiftHandoff() {
             Enter Incoming Staff 4-Digit PIN To Counter-Sign Custody Transfer From {ackModalHandoff.outgoing_staff_name}
           </p>
 
+          <LostAnswerNotice lost={lost} kind="acknowledge" />
           {ackPinError && (
             <div className="p-2.5 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 text-xs text-[#EF4444] font-semibold">
               {ackPinError}
@@ -1453,7 +1515,7 @@ export default function ShiftHandoff() {
                     if (key === 'del') setAckPin((p) => p.slice(0, -1));
                     else if (ackPin.length < 4) setAckPin((p) => p + key);
                   }}
-                  className="py-3 text-lg font-semibold justify-center"
+                  className="min-h-[44px] py-3 text-lg font-semibold justify-center"
                 >
                   {key === 'del' ? 'Del' : key}
                 </SatinButton>
@@ -1465,8 +1527,8 @@ export default function ShiftHandoff() {
             <SatinButton
               variant="secondary"
               disabled={Boolean(acknowledgingId)}
-              onClick={() => { setAckModalHandoff(null); setAckPin(''); setAckPinError(''); }}
-              className="flex-1 py-2.5 text-sm font-semibold justify-center"
+              onClick={() => { closeAck(); }}
+              className="min-h-[44px] flex-1 py-2.5 text-sm font-semibold justify-center"
             >
               Cancel
             </SatinButton>
@@ -1474,7 +1536,7 @@ export default function ShiftHandoff() {
               variant="primary"
               disabled={ackPin.length !== 4 || Boolean(acknowledgingId)}
               onClick={submitAcknowledgeWithPin}
-              className="flex-1 py-2.5 text-sm font-bold flex items-center justify-center gap-1.5"
+              className="min-h-[44px] flex-1 py-2.5 text-sm font-bold flex items-center justify-center gap-1.5"
             >
               {acknowledgingId ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
               Confirm PIN

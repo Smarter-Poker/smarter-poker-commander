@@ -20,6 +20,8 @@ import CobaltWorkspace from '../../src/components/commander/shared/CobaltWorkspa
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinDialog } from '../../src/components/commander/shared/Satin';
+import LostAnswerNotice, { useLostAnswer } from '../../src/components/commander/shared/LostAnswer';
+import { createMoneyAttempts } from '../../src/lib/commander/moneyAttempt';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -143,6 +145,10 @@ export default function CloseDay() {
   const [actualCashCount, setActualCashCount] = useState('');
   const [varianceThreshold, setVarianceThreshold] = useState(DEFAULT_VARIANCE_THRESHOLD_USD);
   const [varianceReason, setVarianceReason] = useState('');
+  // The server asked for a reason this screen did not know was needed.
+  const [reasonDemanded, setReasonDemanded] = useState(false);
+  // A refused close, shown on whatever step the refusal sends staff back to.
+  const [closeRefusal, setCloseRefusal] = useState('');
   const [notes, setNotes] = useState('');
 
   const [periodLock, setPeriodLock] = useState(null);
@@ -203,6 +209,18 @@ export default function CloseDay() {
   const [digestPreview, setDigestPreview] = useState('');
   const [toast, setToast] = useState(null);
   const [currencyRefresh, setCurrencyRefresh] = useState(0);
+
+  // One key per press, kept until its answer is known: what is filed is dated and
+  // never twice, so unlike a cash amount the same entry later is the same entry.
+  const attemptsRef = useRef(null);
+  if (!attemptsRef.current) {
+    const makeKey = () => crypto.randomUUID();
+    attemptsRef.current = { close: createMoneyAttempts(makeKey, () => 0), adjustment: createMoneyAttempts(makeKey, () => 0) };
+  }
+  const lost = useLostAnswer();
+  const askLost = lost.ask;
+  const clearLost = lost.clear;
+  const attemptUrl = useCallback((key) => `/api/commander/close-day?venue_id=${encodeURIComponent(venueId)}&attempt_key=${key}`, [venueId]);
 
   useEffect(() => {
     if (!toast) return undefined;
@@ -366,7 +384,8 @@ export default function CloseDay() {
   const todayClose = todayKey ? closeHistory.find((c) => c.close_date === todayKey) : null;
   const isDayLocked = Boolean(todayClose && !roomOpen);
 
-  const parsedStartingBank = startingBankInput.trim() === ''
+  // The server reconciles against the bank recorded at Open Day, so this does too.
+  const parsedStartingBank = cageStats.opening_bank_recorded || startingBankInput.trim() === ''
     ? asNumber(cageStats.opening_bank, 0)
     : (Number.isFinite(Number(startingBankInput)) ? Number(startingBankInput) : asNumber(cageStats.opening_bank, 0));
   const parsedActualCash = actualCashCount.trim() === '' ? null : Number(actualCashCount);
@@ -381,6 +400,8 @@ export default function CloseDay() {
   });
   const expectedDrawer = cageReconciliation.expected_closing_cash;
   const cashVariance = cageReconciliation.variance;
+  useEffect(() => { setReasonDemanded(false); }, [actualCashCount]);
+  if (reasonDemanded) cageReconciliation.requires_reason = true;
   const varianceReasonMissing = Boolean(cageReconciliation.requires_reason && !varianceReason.trim());
   const blindPhysicalTotal = calculateDenominationTotal(blindDenomCounts);
   const blindBlocked = blindMode && (!blindSubmitted || (Boolean(blindResult?.requiresManagerSignoff) && !blindManagerCoSign));
@@ -451,7 +472,7 @@ export default function CloseDay() {
       setToast({ type: 'success', text: summaryParts.length > 0 ? `Room Force Closed: ${summaryParts.join(', ')}` : 'Room Force Closed Successfully' });
       broadcastChange('tables'); broadcastChange('games'); broadcastChange('waitlist'); broadcastChange('settings');
       await fetchStatus();
-    } catch (err) { console.warn('[CloseDay] Force close error:', err); setToast({ type: 'error', text: 'Force Close Failed. Please Check Your Connection And Try Again.' }); }
+    } catch (err) { console.warn('[CloseDay] Force close error:', err); setToast({ type: 'error', text: 'No Answer From The Server. Check The Room Below Before Trying Again.' }); fetchStatus(); }
     finally { forceClosingRef.current = false; setClosing(false); }
   };
 
@@ -466,7 +487,7 @@ export default function CloseDay() {
       if (apiFailed(res, json)) { setToast({ type: 'error', text: extractErrorMessage(json, 'Failed To Clock Out Remaining Staff') }); return; }
       setToast({ type: 'success', text: `Clocked Out ${asNumber(apiData(json).staff_clocked_out, 0)} Staff Member(s)` });
       broadcastChange('staff'); await fetchStatus();
-    } catch { setToast({ type: 'error', text: 'Could Not Clock Out Staff. Please Try Again.' }); }
+    } catch { setToast({ type: 'error', text: 'No Answer From The Server. Check The Staff List Below Before Trying Again.' }); fetchStatus(); }
     finally { clockingOutStaffRef.current = false; setClockingOutStaff(false); }
   };
 
@@ -497,7 +518,7 @@ export default function CloseDay() {
       setRestoreOffer(null);
       setToast({ type: 'success', text: `Room Restored: ${c.games_reopened || 0} Games, ${c.seats_restored || 0} Players, ${c.waitlist_restored || 0} On The Waitlist` });
       broadcastChange('tables'); broadcastChange('waitlist'); await fetchStatus();
-    } catch { setToast({ type: 'error', text: 'Connection Error. Please Try Again.' }); }
+    } catch { setToast({ type: 'error', text: 'No Answer From The Server. Check The Room Below Before Trying Again.' }); fetchStatus(); }
     finally { restoringRef.current = false; setRestoring(false); }
   };
 
@@ -505,7 +526,29 @@ export default function CloseDay() {
     if (loadError || loading) return;
     if (checklistBlocking > 0) return;
     if (pin.length !== 4 || verifying) return;
-    setVerifying(true); setPinError('');
+    setVerifying(true); setPinError(''); setCloseRefusal(''); clearLost();
+    const attempts = attemptsRef.current.close;
+    const before = attempts.openKey();
+    let sentKey = null;
+    const closed = ({ close: filedClose, room_open: stillOpen }) => {
+      const close = asObject(filedClose);
+      if (stillOpen) {
+        // That close was filed, and an owner has reopened the room since.
+        setPin(''); setPinError('This Close Was Filed And The Room Was Reopened After It. Confirm With An Owner PIN To Amend It.');
+        fetchStatus();
+        return;
+      }
+      if (close.id || close.close_date) setLastClose(close);
+      setRoomOpen(false); setPin(''); setPinError(''); setReasonDemanded(false); setStep(4);
+      broadcastChange('settings'); broadcastChange('tables'); broadcastChange('games'); broadcastChange('waitlist');
+      busEmit.sessionEnd('commander-close-day'); busEmit.celebration('confetti');
+      fetchStatus();
+    };
+    const answerLost = () => askLost({
+      kind: 'close', label: 'Close The Business Day',
+      url: attemptUrl(sentKey),
+      onRecorded: (found) => { attempts.confirm(sentKey); closed(found); },
+    });
     try {
       const res = await commanderFetch('/api/commander/staff/verify-pin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin_code: pin, venue_id: venueId }) });
       const json = await readJson(res);
@@ -524,7 +567,10 @@ export default function CloseDay() {
         const msg = 'Owner Or Manager PIN Required To Close The Day';
         setPinError(msg); setToast({ type: 'error', text: msg }); setPin(''); return;
       }
-      if (todayClose && pinRole !== 'owner') {
+      const key = attempts.key([venueId, hasActualCash ? parsedActualCash : null, parsedStartingBank, varianceReason.trim(), notes.trim()]);
+      // Confirming the close whose answer was lost is not an amendment of it.
+      const repeated = key === before;
+      if (todayClose && pinRole !== 'owner' && !repeated) {
         const msg = 'Business Day Already Closed. Owner PIN Required To Amend.';
         setPinError(msg); setToast({ type: 'error', text: msg }); setPin(''); return;
       }
@@ -534,12 +580,13 @@ export default function CloseDay() {
         expected_cash_drawer: expectedDrawer,
         ...(hasActualCash ? { actual_cash_count: parsedActualCash, cash_variance: cashVariance } : {}),
       };
+      sentKey = key;
       const saveRes = await commanderFetch('/api/commander/close-day', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': key },
         body: JSON.stringify({
           venue_id: venueId, closed_by_name: pinStaff.display_name || pinStaff.name || null,
           override_staff_session: pinStaff && pinStaff.sig ? pinStaff : undefined, closed_by_role: pinRole,
-          override_owner_pin: todayClose ? pin : undefined, shift_notes: notes.trim() || null,
+          override_owner_pin: todayClose && !repeated ? pin : undefined, shift_notes: notes.trim() || null,
           starting_bank: parsedStartingBank, counted_cash: hasActualCash ? parsedActualCash : null,
           variance_reason: varianceReason.trim() || null, actual_cash_count: hasActualCash ? parsedActualCash : null,
           cash_variance: cashVariance,
@@ -554,27 +601,31 @@ export default function CloseDay() {
         }),
       });
       const saveJson = await readJson(saveRes);
-      if (apiFailed(saveRes, saveJson)) {
+      const refused = apiFailed(saveRes, saveJson);
+      if (!attempts.settle(saveRes.status, !refused)) { answerLost(); return; }
+      if (refused) {
         const msg = extractErrorMessage(saveJson, `Could Not Save Day Close (${saveRes.status})`);
+        const code = saveJson?.error?.code;
         setPinError(msg); setToast({ type: 'error', text: msg }); setPin('');
-        if (saveJson?.error?.code === 'ROOM_NOT_CLEAR') fetchStatus();
+        if (code === 'VARIANCE_REASON_REQUIRED') setReasonDemanded(true);
+        // These are answered on an earlier step: go there and say why. The count stays.
+        if (['VARIANCE_REASON_REQUIRED', 'COUNTED_CASH_REQUIRED', 'INVALID_CASH_COUNT', 'INVALID_STARTING_BANK'].includes(code)) { setCloseRefusal(msg); setStep(2); }
+        if (code === 'ROOM_NOT_CLEAR') { setCloseRefusal(msg); setStep(1); }
+        // What this screen showed is out of date, or the server would have agreed.
+        if (saveRes.status !== 403 && saveRes.status !== 429) fetchStatus();
         return;
       }
-      const savedClose = asObject(apiData(saveJson).close);
-      if (savedClose.id || savedClose.close_date) setLastClose(savedClose);
-      setRoomOpen(false); setPin(''); setStep(4);
-      broadcastChange('settings'); broadcastChange('tables'); broadcastChange('games'); broadcastChange('waitlist');
-      busEmit.sessionEnd('commander-close-day'); busEmit.celebration('confetti');
-      fetchStatus();
+      closed(apiData(saveJson));
     } catch (err) {
       console.warn('[CloseDay] Submit close error:', err);
-      setToast({ type: 'error', text: 'Could Not Save The Day Close. Please Check Your Connection And Try Again.' });
+      if (sentKey) answerLost();
+      else setPinError('Connection Error. The Day Was Not Closed. Please Try Again.');
     } finally { setVerifying(false); }
   }, [
     loadError, loading, checklistBlocking, pin, verifying, venueId, todayClose, dayStats, cageStats, expectedDrawer,
     parsedStartingBank, varianceReason, hasActualCash, parsedActualCash, cashVariance, notes, openTables.length,
     activeSessions.length, waitlistCount, activeTournaments.length, clockedInStaff.length, openFloorCalls.length,
-    pendingHandoffs.length, blindMode, blindManagerCoSign, cardTimeAdjustments, fetchStatus,
+    pendingHandoffs.length, blindMode, blindManagerCoSign, cardTimeAdjustments, fetchStatus, askLost, clearLost, attemptUrl,
   ]);
 
   const handleSubmitAdjustment = async (e) => {
@@ -586,18 +637,29 @@ export default function CloseDay() {
     if (!adjCloseDate) { setAdjustmentError('Select A Closed Business Date'); return; }
     if (!Number.isFinite(delta) || delta === 0) { setAdjustmentError('Enter A Non-Zero Dollar Delta'); return; }
     if (trimmedReason.length < 10) { setAdjustmentError('Adjusting Entry Reason Must Be At Least 10 Characters'); return; }
-    setSavingAdjustment(true);
+    setSavingAdjustment(true); clearLost();
+    const attempts = attemptsRef.current.adjustment;
+    const key = attempts.key([venueId, adjCloseDate, adjCategory, delta, trimmedReason]);
+    const recorded = () => {
+      setAdjDelta(''); setAdjReason(''); setShowAdjustmentPanel(false);
+      setToast({ type: 'success', text: `Manager Adjusting Entry Recorded For ${adjCloseDate}` });
+      fetchStatus();
+    };
+    const answerLost = () => askLost({
+      kind: 'adjustment', label: `Adjusting Entry For ${adjCloseDate}`, url: attemptUrl(key),
+      onRecorded: () => { attempts.confirm(key); recorded(); },
+    });
     try {
       const res = await commanderFetch('/api/commander/close-day', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': key },
         body: JSON.stringify({ venue_id: venueId, action: 'record_adjustment', close_date: adjCloseDate, category: adjCategory, amount_delta: delta, reason: trimmedReason }),
       });
       const json = await readJson(res);
-      if (apiFailed(res, json)) { setAdjustmentError(extractErrorMessage(json, 'Could Not Record Adjusting Entry')); return; }
-      setAdjDelta(''); setAdjReason(''); setShowAdjustmentPanel(false);
-      setToast({ type: 'success', text: `Manager Adjusting Entry Recorded For ${adjCloseDate}` });
-      await fetchStatus();
-    } catch { setAdjustmentError('Connection Error. Please Try Again.'); }
+      const refused = apiFailed(res, json);
+      if (!attempts.settle(res.status, !refused)) { answerLost(); return; }
+      if (refused) { setAdjustmentError(extractErrorMessage(json, 'Could Not Record Adjusting Entry')); return; }
+      recorded();
+    } catch { answerLost(); }
     finally { setSavingAdjustment(false); }
   };
 
@@ -651,6 +713,7 @@ export default function CloseDay() {
         membershipSales: t.membership_revenue ?? dayStats.membership_revenue ?? 0,
         voidsTotal: t.void_total ?? cageStats.void_total ?? 0,
         expectedDrawer: t.expected_cash_drawer ?? expectedDrawer,
+        counted: record ? t.actual_cash_count != null : hasActualCash,
         actualDrawer: t.actual_cash_count ?? (hasActualCash ? parsedActualCash : expectedDrawer),
         variance: t.cash_variance ?? (hasActualCash ? cashVariance : 0),
         notes: record?.shift_notes || notes || '',
@@ -733,7 +796,7 @@ export default function CloseDay() {
     periodLock, showAdjustmentPanel, setShowAdjustmentPanel, openAdjustmentForm, adjCloseDate, setAdjCloseDate,
     setReopenPin, setReopenError, setShowReopenModal, closeHistory, adjustmentFormRef, handleSubmitAdjustment,
     adjCategory, setAdjCategory, adjDeltaInputRef, adjDelta, setAdjDelta, adjReason, setAdjReason, adjustmentError,
-    savingAdjustment, restoreOffer, setRestoreOffer, restoring, handleRestoreRoom, showHistory, setShowHistory,
+    savingAdjustment, lost, restoreOffer, setRestoreOffer, restoring, handleRestoreRoom, showHistory, setShowHistory,
   };
 
   return (
@@ -772,6 +835,9 @@ export default function CloseDay() {
 
         <main className="p-4 max-w-2xl mx-auto space-y-4">
           {loadError && <LoadError message={loadError} onRetry={() => fetchStatus()} />}
+          {closeRefusal && step < 3 && <p role="alert" data-testid="close-refusal" className="p-3 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/40 text-sm text-[#EF4444] font-semibold">{closeRefusal}</p>}
+          {step !== 3 && <LostAnswerNotice lost={lost} kind="close" />}
+          {!(showAdjustmentPanel && closeHistory.length > 0) && <LostAnswerNotice lost={lost} kind="adjustment" />}
           <CloseDayLockAndAdjustments ctx={stepCtx} />
 
           {!loadError && step === 1 && <CloseDayStep1Tables ctx={stepCtx} />}

@@ -4,6 +4,7 @@
  * POST /api/commander/close-day - Atomic force-close, clock-out remaining staff, reopen day, or persist day close
  */
 import crypto from 'crypto';
+import { readAttemptKey } from '../../src/lib/commander/attemptKey';
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { hasRecordedRoomOpening, OPEN_DAY_REQUIRED } from '../../src/lib/commander/roomOpening';
 import { guardStaff, guardManager, verifyPin } from '../../src/lib/commander/auth';
@@ -386,6 +387,7 @@ async function recordAdjustingEntry(req, res, staff) {
     });
   }
   const { closeDate, category, amountDelta, reason } = validated.value;
+  const attemptKey = readAttemptKey(req);
 
   try {
     const supabase = getSupabase();
@@ -415,13 +417,28 @@ async function recordAdjustingEntry(req, res, staff) {
       const existingAdjustments = Array.isArray(existingTotals.adjustments)
         ? existingTotals.adjustments
         : [];
+      // 2026-12-18: a press whose answer was lost is sent again with the same
+      // key, which is the entry's id. It is money: it is never posted twice.
+      const posted = attemptKey ? existingAdjustments.find((entry) => entry?.id === attemptKey) : null;
+      if (posted) {
+        return res.status(200).json({
+          success: true,
+          replayed: true,
+          data: {
+            adjustment: posted,
+            adjustments: existingAdjustments,
+            adjustments_net_delta: existingTotals.adjustments_net_delta ?? null,
+            close: lockState.closeRow,
+          },
+        });
+      }
       const expectedVersion = Number.isInteger(existingTotals.adjustments_version)
         ? existingTotals.adjustments_version
         : existingAdjustments.length;
 
       const nowIso = new Date().toISOString();
       const candidateAdjustment = {
-        id: typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `adj-${Date.now()}-${existingAdjustments.length + 1}`,
+        id: attemptKey || (typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `adj-${Date.now()}-${existingAdjustments.length + 1}`),
         close_date: closeDate,
         category,
         amount_delta: amountDelta,
@@ -1156,6 +1173,15 @@ async function closeDay(req, res, staff) {
     const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venueId);
     const todayDateKey = businessDateKey(new Date(), timeZone, rolloverHour);
 
+    // 2026-12-18: the same press sent again because its answer was lost. It is
+    // looked up first: by now the day is locked, and every check below would
+    // refuse the person who locked it.
+    const attemptKey = readAttemptKey(req);
+    if (attemptKey) {
+      const filed = await findCloseByAttempt(supabase, venueId, attemptKey);
+      if (filed) return answerFiledClose(req, res, { supabase, venueId, staff, close: filed, timeZone, rolloverHour });
+    }
+
     let targetCloseDate = todayDateKey;
     if (close_date !== undefined && close_date !== null && String(close_date).trim() !== '') {
       const requestedCloseDate = String(close_date).trim();
@@ -1423,6 +1449,7 @@ async function closeDay(req, res, staff) {
     delete safeClientTotals.adjustments_updated_at;
     delete safeClientTotals.period_locked;
     delete safeClientTotals.period_locked_at;
+    delete safeClientTotals.close_attempt_key;
 
     const mergedTotals = {
       ...safeClientTotals,
@@ -1445,6 +1472,7 @@ async function closeDay(req, res, staff) {
         : {}),
       period_locked: true,
       period_locked_at: new Date().toISOString(),
+      ...(attemptKey ? { close_attempt_key: attemptKey } : {}),
       adjustments: existingAdjustments,
       adjustments_net_delta: existingAdjSummary.adjustments_net_delta,
       adjustments_version: existingAdjVersion,
@@ -1499,6 +1527,8 @@ async function closeDay(req, res, staff) {
       const { data: casRow, error: casErr } = await casQuery.select().maybeSingle();
       if (casErr) throw casErr;
       if (!casRow) {
+        const filed = attemptKey ? await findCloseByAttempt(supabase, venueId, attemptKey) : null;
+        if (filed) return answerFiledClose(req, res, { supabase, venueId, staff, close: filed, timeZone, rolloverHour });
         return res.status(409).json({
           success: false,
           error: {
@@ -1511,108 +1541,198 @@ async function closeDay(req, res, staff) {
     } else {
       const { data: upsertedClose, error } = await supabase
         .from('commander_day_closes')
-        .upsert(closeRowToWrite, { onConflict: 'venue_id,close_date' })
+        // The first close of a day wins. Two closes sent together (two devices,
+        // or a retry while the first still runs) both read "not closed" above;
+        // the second used to overwrite the first without a word.
+        .upsert(closeRowToWrite, { onConflict: 'venue_id,close_date', ignoreDuplicates: true })
         .select()
         .maybeSingle();
 
       if (error) throw error;
+      if (!upsertedClose) {
+        const filed = attemptKey ? await findCloseByAttempt(supabase, venueId, attemptKey) : null;
+        if (filed) return answerFiledClose(req, res, { supabase, venueId, staff, close: filed, timeZone, rolloverHour });
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'PERIOD_LOCKED',
+            legacy_code: 'DAY_ALREADY_CLOSED',
+            message: 'Business Day Already Closed And Period Locked. Submit A Manager Adjusting Entry Instead.',
+            close_date: targetCloseDate,
+          },
+        });
+      }
       close = upsertedClose;
     }
 
-    // Loyalty catch-up: session bonuses for every member session that ended this
-    // business day by any route (stop, seat-hold, must-move, expiry). Idempotent.
-    try {
-      const loyaltyRange = businessDayRange(targetCloseDate, timeZone, rolloverHour);
-      if (loyaltyRange) await sweepSessionBonuses(supabase, venueId, { sinceIso: loyaltyRange.start, untilIso: loyaltyRange.end });
-    } catch (loyaltyErr) {
-      console.warn('[close-day] loyalty sweep skipped:', loyaltyErr?.message || loyaltyErr);
-    }
-
-    // CD-P0-7: Mark the room closed in commander_venue_settings ONLY when closing today's live business day.
-    // Closing an unlocked historical day (targetCloseDate < todayDateKey) must NEVER close today's live room.
-    let resultingRoomOpen = venueSettingsRow?.room_open ?? false;
-    if (!isHistoricalClose) {
-      const { error: roomCloseErr } = await supabase
-        .from('commander_venue_settings')
-        .upsert({
-          venue_id: venueId,
-          room_open: false,
-          updated_at: new Date().toISOString(),
-          updated_by: verifiedCloserId,
-        }, { onConflict: 'venue_id' });
-      if (roomCloseErr) throw roomCloseErr;
-      resultingRoomOpen = false;
-    }
-
-    await logAudit({
-      venueId,
-      staffId,
-      actorType: 'staff',
-      action: existingToday ? 'amend_close_day' : 'close_day',
-      actionCategory: 'settings',
-      targetType: 'day_close',
-      targetId: close?.id || targetCloseDate,
-      changes: {
-        close_date: targetCloseDate,
-        historical_close: isHistoricalClose,
-        closed_by_name: close?.closed_by_name || closed_by_name,
-        net_drop: mergedTotals.net_drop ?? null,
-        actual_cash_count: mergedTotals.actual_cash_count ?? null,
-        cash_variance: mergedTotals.cash_variance ?? null,
-        reconciliation: serverReconciliation,
-        period_locked: true,
-        room_open: resultingRoomOpen,
-      },
-      req,
-    });
-
-    // Daily scheduled owner reports (Settings > Notifications) go out once the
-    // day is closed. Bounded and never fails the close; each day is sent once
-    // (src/lib/commander/scheduledReports.js). Always pass targetCloseDate.
-    let scheduledReports = null;
-    try {
-      const sent = await sendDailyReportsAfterClose(supabase, venueId, targetCloseDate);
-      scheduledReports = { sent: sent.sent || 0, skipped: sent.skipped || null };
-    } catch (reportErr) {
-      console.warn('[close-day] scheduled reports failed:', reportErr?.message || reportErr);
-    }
-
-    // Phase 6: Auto-refund expired unhonored kiosk vouchers (>24h) and archive
-    // the previous season if a cadence boundary rolled over (best-effort, never blocks close).
-    let rewardsMaintenance = null;
-    try {
-      if (typeof supabase.rpc === 'function') {
-        const [vRes, aRes] = await Promise.all([
-          supabase.rpc('commander_refund_expired_kiosk_vouchers', { p_venue: Number(venueId), p_max_age_hours: 24 }),
-          supabase.rpc('commander_archive_previous_season', { p_venue: Number(venueId) }),
-        ]);
-        rewardsMaintenance = {
-          expired_vouchers_refunded: vRes?.data?.refunded_count || 0,
-          season_archived: aRes?.data?.archived || 0,
-        };
-      }
-    } catch (maintErr) {
-      console.warn('[close-day] rewards maintenance warning:', maintErr?.message || maintErr);
-    }
-
-    return res.status(200).json({
-      success: true,
-      data: {
-        close,
-        reconciliation: serverReconciliation,
-        freeroll_reconciliation: freerollReconciliation,
-        period_locked: true,
-        room_open: resultingRoomOpen,
-        historical_close: isHistoricalClose,
-        scheduled_reports: scheduledReports,
-        ...(rewardsMaintenance ? { rewards_maintenance: rewardsMaintenance } : {}),
-      },
+    return finishClose(req, res, {
+      supabase, venueId, staffId, close, targetCloseDate, timeZone, rolloverHour, isHistoricalClose,
+      amended: Boolean(existingToday), closedByName: verifiedCloserName, verifiedCloserId,
+      roomOpen: venueSettingsRow?.room_open ?? false, mergedTotals, serverReconciliation, freerollReconciliation,
     });
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Close day error:', error);
     return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Internal Server Error' } });
   }
+}
+
+/** Everything a close does after its row is written. */
+async function finishClose(req, res, {
+  supabase, venueId, staffId, close, targetCloseDate, timeZone, rolloverHour, isHistoricalClose, amended, closedByName,
+  verifiedCloserId, roomOpen, mergedTotals, serverReconciliation, freerollReconciliation, replayed = false,
+}) {
+  // Loyalty catch-up: session bonuses for every member session that ended this
+  // business day by any route (stop, seat-hold, must-move, expiry). Idempotent.
+  try {
+    const loyaltyRange = businessDayRange(targetCloseDate, timeZone, rolloverHour);
+    if (loyaltyRange) await sweepSessionBonuses(supabase, venueId, { sinceIso: loyaltyRange.start, untilIso: loyaltyRange.end });
+  } catch (loyaltyErr) {
+    console.warn('[close-day] loyalty sweep skipped:', loyaltyErr?.message || loyaltyErr);
+  }
+
+  // CD-P0-7: Mark the room closed in commander_venue_settings ONLY when closing today's live business day.
+  // Closing an unlocked historical day (targetCloseDate < todayDateKey) must NEVER close today's live room.
+  let resultingRoomOpen = roomOpen;
+  if (!isHistoricalClose) {
+    const { error: roomCloseErr } = await supabase
+      .from('commander_venue_settings')
+      .upsert({
+        venue_id: venueId,
+        room_open: false,
+        updated_at: new Date().toISOString(),
+        updated_by: verifiedCloserId,
+      }, { onConflict: 'venue_id' });
+    if (roomCloseErr) throw roomCloseErr;
+    resultingRoomOpen = false;
+  }
+
+  await logAudit({
+    venueId,
+    staffId,
+    actorType: 'staff',
+    action: amended ? 'amend_close_day' : 'close_day',
+    actionCategory: 'settings',
+    targetType: 'day_close',
+    targetId: close?.id || targetCloseDate,
+    changes: {
+      close_date: targetCloseDate,
+      historical_close: isHistoricalClose,
+      closed_by_name: close?.closed_by_name || closedByName,
+      net_drop: mergedTotals.net_drop ?? null,
+      actual_cash_count: mergedTotals.actual_cash_count ?? null,
+      cash_variance: mergedTotals.cash_variance ?? null,
+      reconciliation: serverReconciliation,
+      period_locked: true,
+      room_open: resultingRoomOpen,
+      ...(replayed ? { finished_on_retry: true } : {}),
+    },
+    req,
+  });
+
+  // Daily scheduled owner reports (Settings > Notifications) go out once the
+  // day is closed. Bounded and never fails the close; each day is sent once
+  // (src/lib/commander/scheduledReports.js). Always pass targetCloseDate.
+  let scheduledReports = null;
+  try {
+    const sent = await sendDailyReportsAfterClose(supabase, venueId, targetCloseDate);
+    scheduledReports = { sent: sent.sent || 0, skipped: sent.skipped || null };
+  } catch (reportErr) {
+    console.warn('[close-day] scheduled reports failed:', reportErr?.message || reportErr);
+  }
+
+  // Phase 6: Auto-refund expired unhonored kiosk vouchers (>24h) and archive
+  // the previous season if a cadence boundary rolled over (best-effort, never blocks close).
+  let rewardsMaintenance = null;
+  try {
+    if (typeof supabase.rpc === 'function') {
+      const [vRes, aRes] = await Promise.all([
+        supabase.rpc('commander_refund_expired_kiosk_vouchers', { p_venue: Number(venueId), p_max_age_hours: 24 }),
+        supabase.rpc('commander_archive_previous_season', { p_venue: Number(venueId) }),
+      ]);
+      rewardsMaintenance = {
+        expired_vouchers_refunded: vRes?.data?.refunded_count || 0,
+        season_archived: aRes?.data?.archived || 0,
+      };
+    }
+  } catch (maintErr) {
+    console.warn('[close-day] rewards maintenance warning:', maintErr?.message || maintErr);
+  }
+
+  return res.status(200).json({
+    success: true,
+    ...(replayed ? { replayed: true } : {}),
+    data: {
+      close,
+      reconciliation: serverReconciliation,
+      freeroll_reconciliation: freerollReconciliation,
+      period_locked: true,
+      room_open: resultingRoomOpen,
+      historical_close: isHistoricalClose,
+      scheduled_reports: scheduledReports,
+      ...(rewardsMaintenance ? { rewards_maintenance: rewardsMaintenance } : {}),
+    },
+  });
+}
+
+/** The close one press filed, by that press's own key, or null. */
+async function findCloseByAttempt(supabase, venueId, attemptKey) {
+  const { data, error } = await supabase
+    .from('commander_day_closes')
+    .select('*')
+    .eq('venue_id', venueId)
+    .eq('totals->>close_attempt_key', attemptKey)
+    .limit(1)
+    .maybeSingle();
+  if (error) throw error;
+  return data || null;
+}
+
+/**
+ * Did the close stop between writing its row and closing the room? Only while
+ * nobody has touched the room's settings since: a room an owner reopened
+ * afterwards is open on purpose.
+ */
+async function readCloseProgress(supabase, venueId, close, { timeZone, rolloverHour }) {
+  const { data: settings, error } = await supabase
+    .from('commander_venue_settings').select('room_open, updated_at').eq('venue_id', venueId).maybeSingle();
+  if (error) throw error;
+  const lockedAt = Date.parse(close.totals?.period_locked_at || close.created_at || '');
+  const isHistoricalClose = close.close_date < businessDateKey(new Date(lockedAt || Date.now()), timeZone, rolloverHour);
+  const touchedAt = Date.parse(settings?.updated_at || '');
+  return {
+    isHistoricalClose,
+    roomOpen: Boolean(settings?.room_open),
+    unfinished: Boolean(settings?.room_open) && !isHistoricalClose && !(touchedAt > lockedAt),
+  };
+}
+
+/** The answer to a close that is already filed: the same one, never a second. */
+async function answerFiledClose(req, res, { supabase, venueId, staff, close, timeZone, rolloverHour }) {
+  const progress = await readCloseProgress(supabase, venueId, close, { timeZone, rolloverHour });
+  const reconciliation = close.totals?.reconciliation || null;
+  const freerolls = close.report_snapshot?.freeroll_reconciliation || null;
+  if (progress.unfinished) {
+    return finishClose(req, res, {
+      supabase, venueId, staffId: staff?.id || null, close, targetCloseDate: close.close_date, timeZone, rolloverHour,
+      isHistoricalClose: false, amended: Boolean(close.report_snapshot?.amended), closedByName: close.closed_by_name,
+      verifiedCloserId: close.closed_by, roomOpen: true, mergedTotals: close.totals || {}, serverReconciliation: reconciliation,
+      freerollReconciliation: freerolls, replayed: true,
+    });
+  }
+  return res.status(200).json({
+    success: true,
+    replayed: true,
+    data: {
+      close,
+      reconciliation,
+      freeroll_reconciliation: freerolls,
+      period_locked: true,
+      room_open: progress.roomOpen,
+      historical_close: progress.isHistoricalClose,
+      scheduled_reports: null,
+    },
+  });
 }
 
 async function listCloses(req, res, staff) {
@@ -1629,6 +1749,28 @@ async function listCloses(req, res, staff) {
     const supabase = getSupabase();
     const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
     const todayKey = businessDateKey(new Date(), timeZone, rolloverHour);
+
+    // "Was it recorded?" (2026-12-18): one press, close or adjusting entry,
+    // asked about by its own key when its answer never arrived.
+    if (req.query.attempt_key !== undefined) {
+      const attemptKey = readAttemptKey({ body: { idempotency_key: req.query.attempt_key } });
+      if (!attemptKey) return res.status(400).json({ success: false, error: { code: 'INVALID_ATTEMPT_KEY', message: 'Invalid Attempt Key' } });
+      const filed = await findCloseByAttempt(supabase, venueId, attemptKey);
+      if (filed) {
+        // A close that stopped before the room was closed is finished by confirming it again.
+        const { unfinished, roomOpen } = await readCloseProgress(supabase, venueId, filed, { timeZone, rolloverHour });
+        return res.status(200).json({ success: true, data: { recorded: !unfinished, close: filed, room_open: roomOpen } });
+      }
+      const { data: adjusted, error: adjustedErr } = await supabase
+        .from('commander_day_closes')
+        .select('id, close_date')
+        .eq('venue_id', venueId)
+        .contains('totals', { adjustments: [{ id: attemptKey }] })
+        .limit(1)
+        .maybeSingle();
+      if (adjustedErr) throw adjustedErr;
+      return res.status(200).json({ success: true, data: { recorded: Boolean(adjusted), close: null } });
+    }
 
     let query = supabase
       .from('commander_day_closes')

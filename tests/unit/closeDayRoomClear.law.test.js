@@ -81,6 +81,7 @@ describe('the route and the screen use it', () => {
 
   it('reloads the checklist when the server finds activity the screen missed', () => {
     expect(ROOM_NOT_CLEAR).toBe('ROOM_NOT_CLEAR');
-    expect(page).toContain("saveJson?.error?.code === 'ROOM_NOT_CLEAR') fetchStatus()");
+    expect(page).toContain("if (code === 'ROOM_NOT_CLEAR') { setCloseRefusal(msg); setStep(1); }");
+    expect(page).toContain('if (saveRes.status !== 403 && saveRes.status !== 429) fetchStatus();');
   });
 });
