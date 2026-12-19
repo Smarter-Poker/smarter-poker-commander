@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import { isSmsNumberSuppressed, smsStatusCallbackUrl } from './smsSafety';
-import { twilioSenderOptions } from './twilio';
+import { sendSMS, smsTransport, twilioSenderOptions } from './twilio';
 
 const permanentErrors = new Set([30004, 30005, 30006, 21211, 21610, 21614]);
 
@@ -61,14 +61,25 @@ async function calledWithReceipts(db, venueId, called) {
 }
 
 async function sendSeatSms(db, phone, body) {
-  const sid = process.env.TWILIO_ACCOUNT_SID;
-  const token = process.env.TWILIO_AUTH_TOKEN;
-  const sender = twilioSenderOptions();
-  if (!sid || !token || !sender) return { status: 'failed', retryable: true };
+  const transport = smsTransport();
+  if (!transport) return { status: 'failed', retryable: true };
   const digits = String(phone || '').replace(/\D/g, '');
   const to = digits.length === 10 ? '+1' + digits : '+' + digits;
   if (!/^\+[1-9]\d{9,14}$/.test(to)) return { status: 'failed', retryable: false };
   if (await isSmsNumberSuppressed(db, to)) return { status: 'suppressed' };
+  if (transport === 'relay') {
+    const res = await sendSMS(to, body, { isSuppressed: async () => false });
+    if (res?.success && res.messageId) return { status: 'sent', sid: res.messageId };
+    if (res?.suppressed || res?.relayReason === 'sms_opted_out' || permanentErrors.has(Number(res?.code))) {
+      return { status: 'suppressed' };
+    }
+    if (res?.reason === 'SMS relay unreachable') return { status: 'unknown' };
+    return { status: 'failed', retryable: true };
+  }
+  const sid = process.env.TWILIO_ACCOUNT_SID;
+  const token = process.env.TWILIO_AUTH_TOKEN;
+  const sender = twilioSenderOptions();
+  if (!sid || !token || !sender) return { status: 'failed', retryable: true };
   try {
     const response = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, {
       method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(`${sid}:${token}`).toString('base64'),
