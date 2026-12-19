@@ -54,6 +54,7 @@ async function load(page: Page) {
   // The member link is consumed and removed from the address.
   await expect.poll(() => new URL(page.url()).pathname + new URL(page.url()).search).toBe('/commander/cashier');
   await page.getByRole('button', { name: 'More Cashier Tools', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Practice Cashier', exact: true })).toBeVisible();
 }
 
 const WINDOWS: Array<[key: string, dialog: string]> = [
