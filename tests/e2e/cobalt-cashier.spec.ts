@@ -63,6 +63,79 @@ const flushButtons = (page: Page) => page.locator('.cmd-satin-btn:visible').eval
   .filter(node => node.textContent?.trim() && parseFloat(getComputedStyle(node).paddingLeft) < 6)
   .map(node => node.textContent!.trim().slice(0, 40)));
 
+test('cashier station landing matches the approved 522x864 reference layout, decodes all 9 artworks, and closes to staff tools', async ({ page, context, baseURL }, info) => {
+  await cashierRoom(context, baseURL, { type: 'club' });
+  await page.setViewportSize({ width: 522, height: 864 });
+  await page.goto('/commander/cashier', { waitUntil: 'domcontentloaded' });
+  await settle(page);
+  await unlockIfGated(page);
+
+  const station = page.locator('[data-cashier-station]');
+  await expect(station).toBeVisible();
+  await expect(station.getByRole('heading', { level: 1, name: 'Cashier Station', exact: true })).toBeVisible();
+  await expect(station.getByText('Room Tools · Cashier', { exact: true })).toBeVisible();
+  await expect(station.getByText('Cage Operations, Player Accounts & Transactions', { exact: true })).toBeVisible();
+  await expect(station.getByText('Walk-Up Mode')).toBeVisible();
+  await expect(station.getByText('Choose A Tool', { exact: true })).toBeVisible();
+  await expect(station.getByText('6 Tools', { exact: true })).toBeVisible();
+
+  // Every Cashier Station WebP illustration (hero + scan + 6 tools + drawer = 9) must decode cleanly.
+  const images = station.locator('img');
+  await expect(images).toHaveCount(9);
+  await expect.poll(() => images.evaluateAll(nodes => nodes.every(node => (node as HTMLImageElement).complete && (node as HTMLImageElement).naturalWidth > 0))).toBe(true);
+
+  const box = async (selector: string) => {
+    const value = await station.locator(selector).boundingBox();
+    expect(value, `${selector} is rendered`).not.toBeNull();
+    return value!;
+  };
+  const hero = await box('[data-cashier-part="hero"]');
+  const scan = await box('[data-cashier-part="scan-card"]');
+  const heading = await box('[data-cashier-part="tool-heading"]');
+  const drawer = await box('[data-cashier-part="drawer"]');
+  const more = await box('[data-cashier-part="more-tools"]');
+
+  const clientWidth = await page.evaluate(() => document.documentElement.clientWidth);
+  expect(clientWidth).toBeGreaterThanOrEqual(504);
+  expect(hero.x).toBeGreaterThanOrEqual(8);
+  expect(hero.width).toBeGreaterThanOrEqual(clientWidth - 24);
+  expect(hero.width).toBeLessThanOrEqual(clientWidth - 16);
+  expect(hero.height).toBeGreaterThanOrEqual(180);
+  expect(hero.height).toBeLessThanOrEqual(190);
+
+  expect(scan.y).toBeGreaterThan(hero.y + hero.height);
+  expect(scan.height).toBeGreaterThanOrEqual(92);
+  expect(scan.height).toBeLessThanOrEqual(106);
+
+  expect(heading.y).toBeGreaterThan(scan.y + scan.height);
+
+  const tiles = station.locator('[data-cashier-action]:not([data-cashier-action="scan"])');
+  await expect(tiles).toHaveCount(6);
+  const tileBoxes = await Promise.all((await tiles.all()).map(tile => tile.boundingBox()));
+  for (const tb of tileBoxes) {
+    expect(tb).not.toBeNull();
+    expect(tb!.width).toBeGreaterThanOrEqual((hero.width - 52) / 2);
+    expect(tb!.width).toBeLessThanOrEqual((hero.width - 36) / 2);
+    expect(tb!.height).toBeGreaterThanOrEqual(82);
+    expect(tb!.height).toBeLessThanOrEqual(96);
+  }
+  // Strict 2-column x 3-row alignment
+  expect(tileBoxes[0]!.y).toBeCloseTo(tileBoxes[1]!.y, 0);
+  expect(tileBoxes[2]!.y).toBeCloseTo(tileBoxes[3]!.y, 0);
+  expect(tileBoxes[4]!.y).toBeCloseTo(tileBoxes[5]!.y, 0);
+
+  expect(drawer.y).toBeGreaterThan(tileBoxes[4]!.y + tileBoxes[4]!.height);
+  expect(more.y).toBeGreaterThan(drawer.y + drawer.height);
+  // Zero viewport clipping at 522x864 reference size and zero horizontal overflow
+  expect(more.y + more.height).toBeLessThanOrEqual(864);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+  expect(await flushButtons(page)).toEqual([]);
+  await page.screenshot({ path: info.outputPath('cashier-station-522x864.png') });
+
+  await station.getByRole('button', { name: 'Close Cashier Station', exact: true }).click();
+  await expect(page).toHaveURL(/\/commander\/dashboard\?card=staff$/);
+});
+
 test('scanner status keeps its own space below cashier controls and still re-arms after focus loss', async ({ page, context, baseURL }, info) => {
   await cashierRoom(context, baseURL, { type: 'club' });
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -108,7 +181,7 @@ for (const width of [1440, 390]) {
     await expect(actions).toHaveCount(7, { timeout: 30_000 });
     expect(await actions.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')))).toEqual(clubLabels);
     expect(await actions.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-priority')))).toEqual(['1', '2', '3', '4', '5', '6', '7']);
-    await expect(page.locator('.cmd-sd-header')).toHaveCount(1);
+    await expect(page.locator('[data-cashier-part="hero"]')).toHaveCount(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
     await page.screenshot({ path: info.outputPath(`cashier-club-${width}.png`), fullPage: true });
 

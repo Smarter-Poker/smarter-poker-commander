@@ -2609,12 +2609,12 @@ test('cashier totals and game and leaderboard actions fit the phone and desktop'
     await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
     await page.goto('/commander/cashier');
     const drawer = page.getByRole('region', { name: 'Daily Cage Drawer Reconciliation' });
-    const metrics = drawer.locator('.cmd-metric-card');
+    const metrics = drawer.locator('dl > div');
     await expect(metrics).toHaveCount(6);
-    for (const card of await metrics.all()) {
-      const size = await card.locator('.cmd-metric-value').evaluate(el => getComputedStyle(el).fontSize);
-      await expect(card.locator('.cmd-metric-label')).toHaveCSS('font-size', size);
-      await expect(card).toHaveCSS('text-align', 'center');
+    await expect.poll(() => drawer.locator('img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+    for (const metric of await metrics.all()) {
+      const box = (await metric.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
     }
     await drawer.scrollIntoViewIfNeeded();
     await page.screenshot({ path: info.outputPath('cage-metrics-' + width + '.jpg') });
@@ -2935,7 +2935,7 @@ for (const width of [390, 1440]) {
         sessionStorage.setItem('pin_unlock_' + path, 'true');
       }
     });
-    for (const path of ['/commander/staff', '/commander/members', '/commander/cashier', '/commander/reports/tournament-results']) {
+    for (const path of ['/commander/staff', '/commander/members', '/commander/tournaments', '/commander/reports/tournament-results']) {
       await page.goto(path);
       const header = page.locator('.cmd-sd-header');
       await expect(header).toBeVisible();

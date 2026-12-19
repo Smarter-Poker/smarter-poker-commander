@@ -18,7 +18,8 @@ export const CASHIER_WINDOWS = {
     'cashierPageBasics.js', 'cashierChipActions.js', 'cashierMemberSales.js', 'cashierVoidAction.js',
     'useCashierPricing.js', 'usePlayerHistory.js', 'useCustomerDisplayMirror.js', 'useCashierShortcuts.js',
     'useCashierMoneyAttempts.js', 'useMembershipQuote.js', 'useThermalPrinterLink.js',
-    'CashierMessages.jsx', 'CashierCameraView.jsx', 'CashierVoidReasonDialog.jsx',
+    'CashierMessages.jsx', 'CashierCameraView.jsx', 'CashierVoidReasonDialog.jsx', 'CashierStationShell.jsx',
+    'CashierPlayerEntries.jsx', 'CashierUnconfirmed.jsx', 'CashierToolsPanel.jsx', 'CashierPreorderPickupBanner.jsx',
   )],
   registration: own(
     'CashierSeatAndTournamentModal.jsx', 'CashierPlayerLookup.jsx', 'CashierTournamentCard.jsx',

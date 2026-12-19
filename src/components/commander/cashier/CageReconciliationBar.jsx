@@ -6,10 +6,12 @@
  * and one-tap link to /commander/close-day).
  */
 import { useState, useEffect } from 'react';
-import { ChevronDown, RefreshCw, ArrowRight, DollarSign, Layers } from 'lucide-react';
+import { ChevronDown, RefreshCw, ArrowRight, Layers } from 'lucide-react';
 import { SatinButton, SatinPanel } from '../shared/Satin';
-import CommanderMetricCard from '../shared/CommanderMetricCard';
+import styles from './CobaltCashier.module.css';
 import { computeDrawerReconciliation, formatCurrency, resolveOpeningBank } from './cashierUtils';
+
+const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
 
 export default function CageReconciliationBar({
   transactions,
@@ -64,34 +66,33 @@ export default function CageReconciliationBar({
   };
 
   return (
-    <SatinPanel as="section"
-      className="overflow-hidden"
+    <SatinPanel
+      as="section"
+      className={styles.drawerPanel}
       aria-label="Daily Cage Drawer Reconciliation"
+      data-cashier-part="drawer"
     >
-      {/* Compact KPI Header Row */}
-      <div className="px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-[#445E77]/60">
+      <div className={styles.drawerHead}>
         <SatinButton
           type="button"
           variant="ghost"
           size="sm"
           onClick={() => setExpanded(prev => !prev)}
-          className="flex items-center gap-2 text-left min-w-0 px-3 py-1.5"
+          className={styles.drawerToggle}
           aria-expanded={expanded}
         >
-          <DollarSign className="w-4 h-4 text-[#F2F7FF] shrink-0" aria-hidden="true" />
-          <span className="text-sm font-bold">
-            Daily Cage Drawer
-          </span>
+          <span>Daily Cage Drawer</span>
           <ChevronDown
-            className={`w-4 h-4 text-[#BDD0E2] transition-transform ${expanded ? 'rotate-180' : ''}`}
+            className={`${styles.drawerChevron} ${expanded ? styles.expandedChevron : ''}`}
+            size={15}
             aria-hidden="true"
           />
         </SatinButton>
 
-        <div className="flex items-center gap-2">
-          <div className="px-2.5 py-1 rounded-lg bg-[#0C55C0]/20 border border-[#1054AE]/40 flex items-center gap-1.5">
-            <span className="text-[10px] font-semibold text-[#BDD0E2] uppercase">Expected Cash</span>
-            <span className="text-sm font-black text-[#F2F7FF]">{formatCurrency(rec.expectedCashDrawer)}</span>
+        <div className={styles.drawerActions}>
+          <div className={styles.expectedCash}>
+            <span>Expected Cash</span>
+            <strong>{formatCurrency(rec.expectedCashDrawer)}</strong>
           </div>
           {onRefresh && (
             <SatinButton
@@ -101,7 +102,7 @@ export default function CageReconciliationBar({
               aria-label="Refresh Cage Totals"
               variant="secondary"
               size="sm"
-              className="p-1.5"
+              className={styles.drawerRefresh}
             >
               <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
             </SatinButton>
@@ -109,20 +110,35 @@ export default function CageReconciliationBar({
         </div>
       </div>
 
-      {/* Primary Summary Metrics Strip */}
-      <div className={`grid grid-cols-2 ${showClubFeatures ? 'md:grid-cols-3 xl:grid-cols-6' : 'xl:grid-cols-4'} gap-2 p-2`}>
-        {[
-          ['Buy-Ins', formatCurrency(rec.buyIns), '#F2F7FF'],
-          ['Cash-Outs', formatCurrency(rec.cashOuts), '#EF4444'],
-          ['Net Chip Drop', formatCurrency(rec.netChipDrop), rec.netChipDrop >= 0 ? '#F2F7FF' : '#EF4444'],
-          ...(showClubFeatures ? [
-            ['Time', formatCurrency(rec.timeCollected), '#F2F7FF'],
-            ['Memberships', formatCurrency(rec.memberships), '#F2F7FF'],
-          ] : []),
-          ['Voids', rec.voidCount > 0 ? `${rec.voidCount} (${formatCurrency(rec.voidTotal)})` : '0', '#EF4444'],
-        ].map(([label, value, color]) => (
-          <CommanderMetricCard key={label} className="text-sm p-2" label={label} value={value} color={color} labelFirst />
-        ))}
+      <div className={styles.drawerSummary}>
+        <span className={styles.drawerArtWell} aria-hidden="true">
+          <img
+            className={styles.drawerIllustration}
+            src={`${ASSET_PREFIX}/images/commander/cashier-station/daily-cage-drawer.webp`}
+            alt=""
+            width="108"
+            height="86"
+            loading="eager"
+            decoding="async"
+          />
+        </span>
+        <dl className={styles.drawerMetrics}>
+          {[
+            { label: 'Buy-Ins', value: formatCurrency(rec.buyIns) },
+            { label: 'Cash-Outs', value: formatCurrency(rec.cashOuts), negative: rec.cashOuts > 0 },
+            { label: 'Net Chip Drop', value: formatCurrency(rec.netChipDrop), negative: rec.netChipDrop < 0 },
+            ...(showClubFeatures ? [
+              { label: 'Time', value: formatCurrency(rec.timeCollected) },
+              { label: 'Memberships', value: formatCurrency(rec.memberships) },
+            ] : []),
+            { label: 'Voids', value: rec.voidCount > 0 ? String(rec.voidCount) : '0', negative: true },
+          ].map(({ label, value, negative }) => (
+            <div className={styles.drawerMetric} key={label}>
+              <dt>{label}</dt>
+              <dd data-negative={negative || undefined}>{value}</dd>
+            </div>
+          ))}
+        </dl>
       </div>
 
       {/* Expandable Full Drawer Breakdown */}

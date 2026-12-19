@@ -17,7 +17,8 @@ import { CLUB_CHANGED, useConfirmationClub } from '../../src/lib/commander/clubC
 import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
-import { Loader2, Users, Printer, History, X } from 'lucide-react';
+import { Loader2, Printer, History, X } from 'lucide-react';
+import { PageHeaderSlotContext } from '@smarter-poker/commander-shared/components/commander/shared/PageHeaderSlot';
 import { HARDWARE_SCAN_EVENT } from '../../src/lib/commander/hardwareWedgeState';
 import { busEmit } from '../../src/engine/EventBus';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -31,7 +32,9 @@ import useDebounce from '../../src/hooks/useDebounce';
 import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAuth';
 import { hasRole, CASHIER_ROLES, MANAGER_ROLES } from '../../src/lib/commander/roleGuard';
 import CobaltCashierActions, { CashierMoreTools } from '../../src/components/commander/cashier/CobaltCashierActions';
+import CashierStationShell from '../../src/components/commander/cashier/CashierStationShell';
 import cashierStyles from '../../src/components/commander/cashier/CobaltCashier.module.css';
+const noImageHeader = () => null;
 import { extractErrorMessage, practiceOn, staysInPractice, formatCurrency } from '../../src/components/commander/cashier/cashierPageBasics';
 import { useCashierPricing } from '../../src/components/commander/cashier/useCashierPricing';
 import { usePlayerHistory } from '../../src/components/commander/cashier/usePlayerHistory';
@@ -39,11 +42,11 @@ import { useCustomerDisplayMirror } from '../../src/components/commander/cashier
 import { useCashierShortcuts } from '../../src/components/commander/cashier/useCashierShortcuts';
 import { useCashierMoneyAttempts } from '../../src/components/commander/cashier/useCashierMoneyAttempts';
 import { useMembershipQuote } from '../../src/components/commander/cashier/useMembershipQuote';
-import { openDrawerNoSale, recordBuyIn, recordCageOperation } from '../../src/components/commander/cashier/cashierChipActions';
-import { sellTime, sellMembership } from '../../src/components/commander/cashier/cashierMemberSales';
-import CashierMessages from '../../src/components/commander/cashier/CashierMessages';
-import CashierCameraView from '../../src/components/commander/cashier/CashierCameraView';
 import { useThermalPrinterLink } from '../../src/components/commander/cashier/useThermalPrinterLink';
+const loadChipActions = () => import('../../src/components/commander/cashier/cashierChipActions');
+const loadMemberSales = () => import('../../src/components/commander/cashier/cashierMemberSales');
+const CashierMessages = dynamic(() => import('../../src/components/commander/cashier/CashierMessages'), { ssr: false });
+const CashierCameraView = dynamic(() => import('../../src/components/commander/cashier/CashierCameraView'), { ssr: false });
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { usePinPadKeys } from '../../src/lib/commander/usePinPadKeys';
 import { apiData, asArray, asObject, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
@@ -843,7 +846,12 @@ export default function Cashier() {
     if (!club.current()) return setMessage({ type: 'error', text: CLUB_CHANGED });
     const needsManager = requiresManagerDualCustody(action);
     if (isPinCached() && (!needsManager || isManagerOrOwner(verifiedStaff))) {
-      await executeAction(action, verifiedStaff);
+      try {
+        await executeAction(action, verifiedStaff);
+      } catch (actionErr) {
+        console.warn('Action execution error:', actionErr);
+        setMessage({ type: 'error', text: 'Transaction Failed, Please Try Again' });
+      }
       return;
     }
     if (needsManager && isPinCached() && !isManagerOrOwner(verifiedStaff)) {
@@ -966,17 +974,17 @@ export default function Cashier() {
     }
   };
 
-  const doOpenDrawerNoSale = (staff) => openDrawerNoSale(staff, { setMessage, actionLoading, setActionLoading });
+  const doOpenDrawerNoSale = async (staff) => (await loadChipActions()).openDrawerNoSale(staff, { setMessage, actionLoading, setActionLoading });
 
   const { unconfirmed, moneyAttemptsRef, rememberUnconfirmed, trackAttempt, attemptRecorded } = useCashierMoneyAttempts({ venueId, setMessage, setShowBuyIn, setCageOpMode, fetchData });
 
-  const doBuyIn = (staff) => recordBuyIn(staff, {
+  const doBuyIn = async (staff) => (await loadChipActions()).recordBuyIn(staff, {
     venueId, showClubFeatures, receiptOptions, setMessage, actionLoading, setActionLoading, selectedPlayer,
     setShowBuyIn, buyInAmount, setBuyInAmount, payMethod, emitCustomerDisplay, fetchData, moneyAttemptsRef,
     trackAttempt, playSuccessSound, showSuccessPopup,
   });
 
-  const doCageOperation = (payload, staff) => recordCageOperation(payload, staff, {
+  const doCageOperation = async (payload, staff) => (await loadChipActions()).recordCageOperation(payload, staff, {
     venueId, receiptOptions, setMessage, actionLoading, setActionLoading, setCageOpMode, emitCustomerDisplay,
     fetchData, moneyAttemptsRef, trackAttempt, playSuccessSound, showSuccessPopup,
   });
@@ -989,7 +997,7 @@ export default function Cashier() {
       || null;
   };
 
-  const doAddTime = (staff) => sellTime(staff, {
+  const doAddTime = async (staff) => (await loadMemberSales()).sellTime(staff, {
     venueId, receiptOptions, timePricingUnavailable, setMessage, actionLoading, setActionLoading,
     selectedPlayer, setSelectedPlayer, setShowAddTime, setSelectedTime, timePayMethod, emitCustomerDisplay,
     fetchData, getSelectedTimeOption, playSuccessSound, showSuccessPopup,
@@ -1002,7 +1010,7 @@ export default function Cashier() {
     membershipQuoteError, membershipQuoteLoading, setMembershipQuoteAttempt,
   } = useMembershipQuote({ venueId, selectedPlayer, showMembership, selectedTier });
 
-  const doUpdateMembership = (staff) => sellMembership(staff, {
+  const doUpdateMembership = async (staff) => (await loadMemberSales()).sellMembership(staff, {
     club, venueId, receiptOptions, membershipPricingUnavailable, MEMBERSHIP_TIERS, setMessage, actionLoading,
     setActionLoading, selectedPlayer, setSelectedPlayer, setShowMembership, selectedTier, memberPayMethod,
     emitCustomerDisplay, fetchData, membershipPromo, membershipQuote, membershipQuoteError, playSuccessSound,
@@ -1128,6 +1136,7 @@ export default function Cashier() {
   };
 
   return (
+    <PageHeaderSlotContext.Provider value={noImageHeader}>
     <CommanderLayout title="Cashier" backHref="/commander/dashboard">
       <SEOHead title="Commander - Cashier" description="Club Commander Poker Room Management Tool." noindex={true} />
       <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
@@ -1142,6 +1151,7 @@ export default function Cashier() {
           <CashierMessages messages={messages} dismissMessage={dismissMessage} />
         )}
 
+        <CashierStationShell practice={practiceOn()} onClose={() => { if (!staysInPractice()) router.push('/commander/dashboard?card=staff'); }}>
         {loading ? (
           <div className="flex items-center justify-center py-20">
             <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" aria-hidden="true" />
@@ -1159,6 +1169,10 @@ export default function Cashier() {
               scanning={scanning}
               onScan={() => { if (scanning) cancelScan(); else openPlayerSearch(); }}
               onAction={openPriorityAction}
+              preorderBanner={selectedPlayer && venueId && (
+                <CashierPreorderPickupBanner venueId={venueId} venueName={venueName} selectedPlayer={selectedPlayer} onNotify={setMessage} />
+              )}
+              scanCamera={scanning && <CashierCameraView videoRef={videoRef} cancelScan={cancelScan} />}
             >
               <SatinPanel as="section" depth="inset" className={cashierStyles.player} aria-label="Selected Player Status">
                 {selectedPlayer ? (
@@ -1191,24 +1205,9 @@ export default function Cashier() {
                       onCancel={openCancelRegistration} />
                   </div>
                 ) : (
-                  <div className={cashierStyles.playerEmpty}><Users size={20} aria-hidden="true" /><span>No Player Selected · Walk-Up Mode Available</span></div>
+                  <div className={cashierStyles.playerEmpty}><span className={cashierStyles.walkupDot} aria-hidden="true" /><span><strong className={cashierStyles.walkupMode}>Walk-Up Mode</strong> · No Player Selected</span></div>
                 )}
               </SatinPanel>
-            {/* Chip pre-order pickup (lazy-loaded with its lookup and dispense) */}
-            {selectedPlayer && venueId && (
-              <CashierPreorderPickupBanner
-                venueId={venueId}
-                venueName={venueName}
-                selectedPlayer={selectedPlayer}
-                onNotify={setMessage}
-              />
-            )}
-
-            {/* Camera view when scanning */}
-            {scanning && (
-              <CashierCameraView videoRef={videoRef} cancelScan={cancelScan} />
-            )}
-
             </CobaltCashierActions>
 
             {!venueMode.known && <div className={cashierStyles.configurationNotice} role="status">
@@ -1268,6 +1267,7 @@ export default function Cashier() {
             </CashierMoreTools>
           </div>
         )}
+        </CashierStationShell>
 
         {/* === CASH-OUT / CHIP FILL / TABLE CREDIT MODAL (Lazy-Loaded) === */}
         {cageOpMode && (
@@ -1490,5 +1490,6 @@ export default function Cashier() {
         <ConfirmDialog />
       </div>
     </CommanderLayout>
+    </PageHeaderSlotContext.Provider>
   );
 }

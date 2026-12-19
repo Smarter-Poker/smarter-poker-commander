@@ -255,16 +255,41 @@ export async function settle(page: Page) {
   const pathname = new URL(page.url()).pathname;
   const readySelector = /^\/commander\/(kiosk|tablet\/)/.test(pathname)
     ? 'main, h1, button, [data-cobalt-page-header]'
-    : '.cmd-sd-header, .cmd-pin-gate-overlay, main[data-admin-pin-gate], [data-cobalt-page-header]';
+    : '.cmd-sd-header, .cmd-pin-gate-overlay, main[data-admin-pin-gate], [data-cobalt-page-header], [data-cashier-station]';
   await page.locator(readySelector)
     .first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {});
   // Fonts and the scene image change the geometry; wait for both.
   await page.evaluate(async () => {
     await document.fonts?.ready;
-    const scene = document.querySelector('.cmd-sd-header__scene') as HTMLImageElement | null;
+    const scene = document.querySelector('.cmd-sd-header__scene, [data-cashier-part="hero"] img') as HTMLImageElement | null;
     if (scene && !scene.complete) await new Promise((r) => { scene.addEventListener('load', r, { once: true }); scene.addEventListener('error', r, { once: true }); setTimeout(r, 5000); });
   });
   await page.waitForTimeout(300);
+}
+
+/**
+ * The Cashier Station replaces the legacy scene masthead with its own framed
+ * cage hero, close control and six tool cards. Verify the real hero artwork,
+ * heading and viewport fit directly so device checks never skip it.
+ */
+export async function expectCashierStation(page: Page) {
+  const station = page.locator('[data-cashier-station]');
+  await expect(station).toHaveCount(1);
+  await expect(station).toBeVisible();
+  await expect(page.locator('.cmd-sd-header')).toHaveCount(0);
+  await expect(station.getByRole('heading', { level: 1, name: 'Cashier Station' })).toBeVisible();
+  await expect(station.getByRole('button', { name: 'Close Cashier Station', exact: true })).toBeVisible();
+  const hero = station.locator('[data-cashier-part="hero"]');
+  const scene = hero.locator('img').first();
+  await expect.poll(() => scene.evaluate((image: HTMLImageElement) => {
+    const r = image.getBoundingClientRect();
+    const h = image.closest('[data-cashier-part="hero"]')!.getBoundingClientRect();
+    return image.complete && image.naturalWidth > 0 && r.width > 8 && r.height > 8
+      && r.left >= h.left - 1 && r.right <= h.right + 1
+      && r.top >= h.top - 1 && r.bottom <= h.bottom + 1
+      && h.left >= -1 && h.right <= document.documentElement.clientWidth + 1
+      && getComputedStyle(image).objectFit === 'cover';
+  }), { message: 'Cashier Station hero scene fits its frame and viewport' }).toBe(true);
 }
 
 /**
