@@ -76,35 +76,54 @@ registers them into the probe tournament, checks the entry and its buy-in row
 `[MEMBER:<member id>]`), voids the buy-in with the Cashier void, cancels the
 entry with the staff unregister and checks both took.
 
+Before that undo it pays the same entry a prize: the payout (5) is recorded as a
+deal (`PUT payout`, which leaves the entry's status alone), paid with Pay, a
+second Pay must be refused, the payment is voided and the recorded payout
+cleared. The single payout form is not used: it marks the entry `cashed`, and a
+cashed entry can never be cancelled again before the start.
+
+Once per business day it works a cash drawer of its own: opens one with 100,
+sends the same open again (one drawer) and a different open (refused), takes a
+10 buy-in and voids it (the row joins the drawer and comes back out of it), adds
+50 (sent twice, one move), drops 20, and closes with 130 counted, nothing over
+or short. A closed drawer cannot be deleted, so this is one row a day. The other
+hours say `cashier_drawer ... DONE_TODAY` under `skipped[]`; that is not a
+failure. A drawer whose check failed is closed with the note `Cashier Probe
+Incomplete` and does not count, so the next hour checks again and the alert
+(two failures in a row) still goes out. Expect one extra row an hour until the
+fault is fixed.
+
 Then it does one of each cage operation, and voids each through its own void
 before the next starts:
 
 | Operation | Through | Amount |
 |---|---|---|
-| `cash_buy_in` (sent twice with one key) | Cashier POST, Cashier void | 10 cash |
+| `cash_buy_in` (sent twice with one key, then looked up by that key) | Cashier POST, `GET cashier?attempt_key=`, Cashier void | 10 cash |
 | `cash_out` | Cashier POST, Cashier void | 10 cash |
 | `chip_fill`, `table_credit` (table 1) | Cashier POST, Cashier void | 10 chips |
 | `add_time` (60 minutes) | `cashier/prepaid` POST and PATCH | the room's hourly rate (10) |
 | `membership` (weekly plan) | `cashier/membership` POST and PATCH | 10 cash |
+| `fill_ticket` (chip runner ticket, table 1) | `cashier/fills` POST, moves no money | 10 |
 
 Each has the steps `<name>` (the route accepted it), `<name>_confirm` (exactly
 one ledger row, right type, amount, method and member or table; the drawer net
 of the Cashier summary and the member moved by exactly that), `<name>_undo`
 (the void) and `<name>_undo_confirm` (live ledger rows, drawer net, card
-minutes, comps and membership exactly as before the run). The chip runner
-tickets (`cashier/fills`) are not used: a cancelled ticket stays in the room's
-settings, so it cannot be undone cleanly.
+minutes, comps and membership exactly as before the run). A cancelled ticket
+stays in the room's settings, so after cancelling its own the probe takes it out
+of that list again; tickets anyone else asked for are never touched.
 
 It calls the real route handlers in-process with a staff session for
-`CASHIER_PROBE_STAFF_ID`. No operation starts later than 24 seconds in; the
-hub relay gives up at 55.
+`CASHIER_PROBE_STAFF_ID`. A run is expected to take about 25 seconds, about 32
+when the day's drawer is due. The drawer check does not start later than 22
+seconds in, and no operation later than 38; the hub relay gives up at 55.
 
 Reading the answer: `steps[]` has `name`, `ok`, `ms`, `detail`, `code`.
 `failure_code` and `failed_steps` lead the 500 body. `skipped[]` names every
 step that was not checked and why; a skipped step alone never fails the run.
 
 A room provisioned before 2026-12-18 has no time rate, plan or dealer
-rotation, so `table_credit`, `add_time` and `membership` are skipped with
+rotation, so `table_credit`, `add_time`, `membership` and `fill_ticket` are skipped with
 `PREREQUISITE_MISSING`. Running `scripts/sandbox/extend-cashier-sandbox.sql`
 once adds them and marks the room; after that a missing one is a failure.
 
@@ -115,6 +134,9 @@ once adds them and marks the room; after that a missing one is a failure.
 | `no_run_in_progress` (`RUN_IN_PROGRESS`) | Another run wrote within the last 90 seconds and may still be going. Nothing was written. Run it again in two minutes. |
 | `no_leftover_ledger_row` (`LEFTOVER_LEDGER_ROW`) | An earlier run was cut off with a cage operation live. This run voided it (`leftover_void_ledger_row`); look at that earlier run. Only rows processed by the probe's staff row, in the sandbox, with a key the probe makes are touched. |
 | `read_books` (`LEFTOVER_NOT_CLEANED`) | That cleanup void was refused, so no cage operation was started. The `leftover_void_ledger_row` detail has the route's reason; void the row on the sandbox's Transaction Log if it does not clear. |
+| `no_leftover_drawer` (`LEFTOVER_DRAWER`) | An earlier run was cut off with its drawer open. This run closed it at what it should hold (`leftover_close_drawer`, note `Cashier Probe Recovery`). Look at that earlier run. |
+| `no_leftover_drawer` (`DRAWER_NOT_OURS`), `drawer_day` (`DRAWER_STILL_OPEN`) | The probe's staff row holds a drawer the probe did not open, or one that would not close. It was left alone and no drawer was checked; everything else was. Nobody can sign in as that staff row, so find out who wrote it, then close it on Cashier Drawers with a manager's PIN. |
+| `no_leftover_ticket` (`LEFTOVER_TICKET`) | An earlier run was cut off with its chip runner ticket in the list. This run cancelled and removed it. |
 | `no_leftover_entry` (`LEFTOVER_ENTRY`) | An earlier run did not undo itself. This run undid it; look at that earlier run's failure. |
 | `scan_member` | The cashier scan is broken (or the probe card changed). |
 | `register_left_nothing` (`REGISTER_LEFT_ENTRY`) | Registration answered with an error after writing the entry. It was undone; treat as a registration incident. |
@@ -124,10 +146,20 @@ once adds them and marks the room; after that a missing one is a failure.
 | `undo_cancel_entry`, `confirm_undo` | The unregister did not cancel the entry or the buy-in stayed live. |
 | `cash_buy_in`, `cash_out`, `chip_fill`, `table_credit`, `add_time`, `membership` | That cage operation is broken; `code` is the route's own (section 1). `PREREQUISITE_MISSING`: the extended room lost its rate, plan or rotation; run the extension SQL again. |
 | `cash_buy_in_retry` | The same buy-in sent again was not answered with the original transaction. A double tap can charge twice: treat as an incident. |
+| `cash_buy_in_lookup` (`LOOKUP_WRONG`, `LOOKUP_FAILED`) | "Was it recorded?" answers wrongly. After a lost answer the Cashier page would tell the cashier the wrong thing: treat as an incident. |
+| `payout_record`, `payout_pay`, `payout_confirm` | A prize cannot be recorded or paid, or paying it did not write one tagged cash-out row and mark the entry paid. |
+| `payout_pay_again` (`PAYOUT_PAID_TWICE`) | A second Pay was not refused. A prize can leave the drawer twice: treat as an incident. |
+| `payout_undo_void`, `payout_undo_clear`, `payout_undo_confirm` | The payment could not be voided, or the entry is still paid or owed. The next run finishes it. |
+| `payout` (skipped, `STOPPED`) | Not started because the registration or the books before it were already wrong; see the failing step. |
+| `drawer_open`, `drawer_open_retry`, `drawer_second_open` | A drawer cannot be opened; a repeated press made a second one; one person could hold two. |
+| `drawer_buy_in_confirm`, `drawer_buy_in_undo_confirm` | A sale did not join the open drawer of the person who took it, or its void did not come back out of it. A cashier's count would be wrong: treat as an incident. Check the two triggers on `commander_cash_transactions` (migration 20261218191243). |
+| `drawer_add`, `drawer_add_retry`, `drawer_drop`, `drawer_moves_confirm` | Cash to or from the bank is refused, counted twice or wrong. |
+| `drawer_close`, `drawer_close_confirm` (`DRAWER_CLOSE_WRONG`) | The close was refused, or an exact count came out over or short. |
+| `fill_ticket`, `fill_ticket_confirm`, `fill_ticket_undo`, `fill_ticket_undo_confirm` | Chip runner tickets cannot be created, listed or cancelled. No money is involved. |
 | `<operation>_confirm` (`LEDGER_ROW_COUNT`, `OPERATION_WRONG`) | The route said yes but the ledger, the drawer net or the member is not what it should be. Money-affecting: treat as an incident. |
 | `<operation>_undo`, `<operation>_undo_confirm` | The void was refused, or did not put the ledger, drawer, card minutes or membership back. Later operations are skipped as `STOPPED`, and the next run cleans up first. |
 | `books_after_registration` | The registration's undo left money live; the cage operations were not started. |
-| `time_budget` (`TIME_BUDGET`) | The run reached 24 seconds; the detail names the operations not checked. The cage or the database is slow. |
+| `time_budget`, `drawer_time_budget` (`TIME_BUDGET`) | The run reached its limit (38 seconds, 22 for starting the drawer); the detail names the operations not checked. The cage or the database is slow. |
 
 The probe sandbox must be its own venue: the floor sandbox probe refuses any
 venue with money or tournaments in it. A venue with real history cannot be
