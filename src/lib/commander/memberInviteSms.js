@@ -47,6 +47,7 @@ function resolveExplicitRelayStatusCallback(env = process.env) {
   try {
     const parsed = new URL(explicit);
     if (parsed.protocol === 'https:' && parsed.pathname.replace(/\/+$/, '') === '/api/webhooks/twilio-status') {
+      parsed.pathname = '/api/webhooks/twilio-status';
       return parsed.toString();
     }
   } catch { /* ignore invalid callback URL */ }

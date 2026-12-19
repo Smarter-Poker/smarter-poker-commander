@@ -49,6 +49,7 @@ const UNAVAILABLE_ERROR = 'SMS Verification Service Is Unavailable.';
 // number's fault): service unavailable rather than a bad gateway.
 const UNAVAILABLE_RELAY_REASONS = new Set([
   'twilio_unconfigured',
+  'twilio_account_unavailable',
   'suppression_check_unavailable',
   'opt_out_check_unavailable',
 ]);

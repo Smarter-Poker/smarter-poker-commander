@@ -65,7 +65,7 @@ export function smsStatusCallbackUrl() {
     return process.env.TWILIO_STATUS_CALLBACK_URL;
   }
   const base = (process.env.NEXT_PUBLIC_SITE_URL || 'https://smarter.poker').replace(/\/+$/, '');
-  return `${base}/api/webhooks/twilio/sms-status`;
+  return `${base}/api/webhooks/twilio-status`;
 }
 
 /**
@@ -194,7 +194,15 @@ async function relaySms(formattedPhone, body, options = {}) {
       return { success: true, messageId: data.sid, status: data.status || 'queued', transport: 'relay' };
     }
     if (data.suppressed === true) {
-      return { success: false, suppressed: true, reason: data.error || 'Recipient number is suppressed', transport: 'relay' };
+      return {
+        success: false,
+        suppressed: true,
+        optedOut: data.optedOut === true,
+        reason: data.error || 'Recipient number is suppressed',
+        relayReason: data.reason || null,
+        code: data.code ?? null,
+        transport: 'relay',
+      };
     }
     return {
       success: false,
