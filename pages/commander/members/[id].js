@@ -2037,7 +2037,7 @@ function MemberProfileView({ id, staffSession }) {
                           setTab('overview');
                           handleRequestIdCapture();
                         }}
-                        className="min-h-[40px] px-3 text-xs font-semibold shrink-0"
+                        className="min-h-[44px] sm:min-h-[40px] px-3 text-xs font-semibold shrink-0"
                       >
                         <ScanLine className="w-3.5 h-3.5" /> Scan / Update ID
                       </SatinButton>

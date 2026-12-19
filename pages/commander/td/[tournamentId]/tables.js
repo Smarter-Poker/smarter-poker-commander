@@ -1435,7 +1435,7 @@ export default function TDTablesMap() {
                   type="button"
                   onClick={handleQuickSeatNextAlternate}
                   disabled={seatingAlternate}
-                  className="min-h-[40px] px-3 rounded-lg text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 disabled:opacity-50 flex-shrink-0"
+                  className="min-h-[44px] sm:min-h-[40px] px-3 rounded-lg text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 disabled:opacity-50 flex-shrink-0"
                 >
                   {seatingAlternate
                     ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -2006,7 +2006,7 @@ export default function TDTablesMap() {
                   <SatinButton variant="primary"
                     onClick={() => updateBreakOrder(selectedTable.table_number, 'first')}
                     disabled={breakOrderBusy}
-                    className="flex-1 min-h-[40px] px-3 py-2 rounded-xl border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-1.5 active:bg-[#1054AE]/25 disabled:opacity-50"
+                    className="flex-1 min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-1.5 active:bg-[#1054AE]/25 disabled:opacity-50"
                   >
                     <ListOrdered className="w-3.5 h-3.5" />
                     Set Break 1st
@@ -2015,7 +2015,7 @@ export default function TDTablesMap() {
                     <SatinButton variant="secondary"
                       onClick={() => updateBreakOrder(selectedTable.table_number, 'remove')}
                       disabled={breakOrderBusy}
-                      className="min-h-[40px] px-3 py-2 rounded-xl border border-[#445E77] text-[#BDD0E2] text-xs font-bold active:bg-[#1B3753] disabled:opacity-50"
+                      className="min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-[#445E77] text-[#BDD0E2] text-xs font-bold active:bg-[#1B3753] disabled:opacity-50"
                     >
                       Remove Order
                     </SatinButton>
@@ -2023,7 +2023,7 @@ export default function TDTablesMap() {
                     <SatinButton variant="secondary"
                       onClick={() => updateBreakOrder(selectedTable.table_number, 'add')}
                       disabled={breakOrderBusy}
-                      className="min-h-[40px] px-3 py-2 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-bold active:bg-[#1B3753] disabled:opacity-50"
+                      className="min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-bold active:bg-[#1B3753] disabled:opacity-50"
                     >
                       Queue Next
                     </SatinButton>

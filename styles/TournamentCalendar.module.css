@@ -31,6 +31,7 @@
   padding:7px 15px;min-width:38px;min-height:39px;white-space:normal;
   color:var(--txt);font-size:15px;font-weight:600;text-decoration:none;
 }
+@media(max-width:639px){.calendar button,.dialog button,.dialog a{min-height:44px}}
 .calendar button:not([data-variant="ghost"]),.dialog button,.dialog a{
   border-radius:8px;border:1px solid var(--rim);
   background:linear-gradient(#213d59,#11253c 55%,#08192d);

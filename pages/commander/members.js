@@ -1918,7 +1918,7 @@ export default function MembersPage() {
                   data-testid="test-all-desk-hardware-button"
                   disabled={hardwareStatus.testing}
                   onClick={handleTestAllDeskHardware}
-                  className="min-h-[38px] px-3 text-xs font-semibold shrink-0"
+                  className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-semibold shrink-0"
                 >
                   {hardwareStatus.testing
                     ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
@@ -1937,7 +1937,7 @@ export default function MembersPage() {
                       setComplianceFilter((prev) => (prev === 'missing_id' ? '' : 'missing_id'));
                       setPage(1);
                     }}
-                    className="min-h-[38px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+                    className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
                   >
                     <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" /> Missing ID
                   </SatinChip>
@@ -1951,7 +1951,7 @@ export default function MembersPage() {
                     if (next === 'unlinked') setLinkedFilter('all');
                     setPage(1);
                   }}
-                  className="min-h-[38px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+                  className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
                 >
                   <Users className="w-3.5 h-3.5" aria-hidden="true" /> Pending Invite
                 </SatinChip>

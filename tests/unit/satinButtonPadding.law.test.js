@@ -7,6 +7,11 @@
  * against its edge. The rule that applies the padding must therefore tie the
  * reset and come later, and must still lose to any single class.
  * docs/changelog/2026-12-18-satin-button-padding.md
+ *
+ * The same reset also makes a button inherit the page's font size, weight,
+ * line height and colour, so a key without a text class showed 16px regular
+ * words. The second half pins those four the same way.
+ * docs/changelog/2026-12-18-satin-key-text.md
  */
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -97,5 +102,79 @@ describe('satin key padding', () => {
     }
     expect(tags).toBeGreaterThan(2000);
     expect(squeezed).toEqual([]);
+  });
+});
+
+const TEXT = { 'font-size': '--cmd-satin-size', 'font-weight': '--cmd-satin-weight', 'line-height': '--cmd-satin-leading', color: '--cmd-satin-ink' };
+const isKey = (selector) => /\.cmd-satin-(btn|chip)\b/.test(selector);
+/** The last value `prop` gets from exactly this selector. */
+function named(selector, prop) {
+  let value;
+  primitives.walkDecls(prop, (d) => { if (d.parent.selector === selector) value = d.value; });
+  return value;
+}
+
+describe('satin key words', () => {
+  it('the reset that makes a button inherit the page words is still an element rule, as the fix assumes', async () => {
+    const { root } = await postcss([tailwind({ content: [{ raw: '' }] })]).process('@tailwind base;', { from: undefined });
+    for (const prop of Object.keys(TEXT)) {
+      const resets = [];
+      root.walkDecls(prop, (d) => { if (/^(inherit|100%)$/.test(d.value) && d.parent.selectors?.includes('button')) resets.push(d.value); });
+      expect(resets.length, prop).toBeGreaterThan(0);
+    }
+  });
+
+  it.each(Object.entries(TEXT))('a rule that ties the reset applies %s from %s to keys and chips', (prop, name) => {
+    const applied = [];
+    primitives.walkDecls(prop, (d) => { if (d.value === `var(${name})`) applied.push(...d.parent.selectors); });
+    expect(applied).toContain('button:where(.cmd-satin-btn, .cmd-satin-chip)');
+    expect(specificity('button:where(.cmd-satin-btn, .cmd-satin-chip)')).toEqual([0, 1]);
+    // The reset takes a link's colour too.
+    if (prop === 'color') expect(applied).toContain('a:where(.cmd-satin-btn, .cmd-satin-chip)');
+  });
+
+  it('a size or variant names its words; none writes them where the reset wins', () => {
+    primitives.walkDecls((d) => {
+      const selectors = d.parent.selectors || [];
+      if (!(d.prop in TEXT) || !selectors.some(isKey)) return;
+      for (const selector of selectors) {
+        if (specificity(selector).join() === '0,0') expect(d.value, `${selector} { ${d.prop} }`).toBe(`var(${TEXT[d.prop]})`);
+      }
+    });
+  });
+
+  it('only a lit key outranks a caller for size, weight, leading or colour', () => {
+    // The cobalt and garnet materials own their weight, and a lit key its white words.
+    const strong = [];
+    primitives.walkDecls((d) => {
+      if (!(d.prop in TEXT)) return;
+      for (const selector of d.parent.selectors || []) if (isKey(selector) && specificity(selector)[0] > 0) strong.push(`${d.prop} ${selector}`);
+    });
+    expect(strong.filter((s) => !/^color .*\[aria-pressed="true"\]/.test(s))).toEqual([
+      'font-weight .cmd-satin-btn[data-variant="primary"]', 'font-weight .cmd-satin-btn[data-variant="danger"]',
+    ]);
+  });
+
+  it('the sizes are the ones the standard documents', () => {
+    const sizes = {
+      sm: named(':where(.cmd-satin-btn[data-size="sm"])', '--cmd-satin-size'), md: named(':where(.cmd-satin-btn)', '--cmd-satin-size'),
+      lg: named(':where(.cmd-satin-btn[data-size="lg"])', '--cmd-satin-size'), chip: named(':where(.cmd-satin-chip)', '--cmd-satin-size'),
+    };
+    expect(sizes).toEqual({ sm: '.8125rem', md: '.875rem', lg: '1rem', chip: '.8125rem' });
+    for (const base of [':where(.cmd-satin-btn)', ':where(.cmd-satin-chip)']) {
+      expect(named(base, '--cmd-satin-weight'), base).toBe('600');
+      expect(named(base, '--cmd-satin-leading'), base).toBe('1.2');
+      expect(named(base, '--cmd-satin-ink'), base).toMatch(/^var\(--sd-(text|silver), #/);
+    }
+    const standard = read('docs/design/COMMANDER-SATIN-STANDARD.md');
+    expect(standard).toContain('`sm` 13px, `md` 14px, `lg` 16px, chips 13px');
+  });
+
+  it('on a phone every key and chip is at least 44px tall unless its caller says otherwise', () => {
+    const tall = [];
+    primitives.walkDecls('min-height', (d) => {
+      if (d.value === '44px' && d.parent.parent.type === 'atrule' && d.parent.parent.params === '(max-width: 639px)') tall.push(d.parent.selector);
+    });
+    expect(tall).toEqual(expect.arrayContaining([':where(.cmd-satin-btn)', ':where(.cmd-satin-btn[data-size="sm"])', ':where(.cmd-satin-chip)']));
   });
 });

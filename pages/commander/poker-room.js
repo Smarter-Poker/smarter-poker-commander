@@ -594,13 +594,9 @@ export default function PokerRoomFunctions() {
         <div className="px-4 py-2">
           <div className="flex items-center justify-between mb-2">
             <h3 className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider">Table Floor</h3>
-            <button
-              type="button"
-              onClick={() => fetchData()}
-              className="flex items-center gap-1 text-xs text-[#F2F7FF] active:text-[#0A4AA8]"
-            >
-              <RefreshCw className="w-3 h-3" /> Refresh
-            </button>
+            <SatinButton size="sm" onClick={() => fetchData()}>
+              <RefreshCw className="w-3.5 h-3.5" /> Refresh
+            </SatinButton>
           </div>
 
           {sortedTables.length > 0 ? (
@@ -620,7 +616,7 @@ export default function PokerRoomFunctions() {
                     key={table.id || table.table_number}
                     type="button"
                     onClick={() => router.push(`/commander/table/${table.id || table.table_number}`)}
-                    className={`rounded-xl border p-3 text-center active:scale-[0.97] transition-transform relative ${
+                    className={`flex-col gap-0.5 rounded-xl border p-3 text-center active:scale-[0.97] transition-transform relative ${
                       isActive
                         ? isTournament
                           ? 'border-[#1054AE]/40'
@@ -653,7 +649,7 @@ export default function PokerRoomFunctions() {
                             {stakes}
                           </div>
                         )}
-                        <div className="mt-1.5 h-1 bg-[#132A42] rounded-full overflow-hidden">
+                        <div className="mt-1 h-1 w-full bg-[#132A42] rounded-full overflow-hidden">
                           <div
                             className={`h-full rounded-full ${
                               fillPct >= 90 ? 'bg-[#EF4444]' : fillPct >= 60 ? 'bg-[#1054AE]' : 'bg-[#0C55C0]'

@@ -978,7 +978,7 @@ export default function OpenGame() {
               <SatinButton variant="secondary"
                 type="button"
                 onClick={() => setStep(s => Math.max(1, s - 1))}
-                className="px-3 py-1.5 min-h-[36px] rounded-lg text-[#F2F7FF] text-xs font-semibold flex items-center gap-1 hover:bg-[#1B3753]"
+                className="px-3 py-1.5 min-h-[44px] sm:min-h-[36px] rounded-lg text-[#F2F7FF] text-xs font-semibold flex items-center gap-1 hover:bg-[#1B3753]"
               >
                 <ChevronLeft className="w-4 h-4" /> Back
               </SatinButton>

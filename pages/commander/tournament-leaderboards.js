@@ -556,7 +556,7 @@ export default function TournamentLeaderboards() {
                         <SatinButton variant={activeTab === 'seasons' ? 'primary' : 'secondary'}
                             type="button"
                             onClick={() => setActiveTab('seasons')}
-                            className={`flex-1 min-h-[40px] px-3 rounded-lg text-xs font-bold transition-colors ${
+                            className={`flex-1 min-h-[44px] sm:min-h-[40px] px-3 rounded-lg text-xs font-bold transition-colors ${
                                 activeTab === 'seasons'
                                     ? 'text-[#FFFFFF]'
                                     : 'text-[#BDD0E2] hover:text-[#FFFFFF]'
@@ -567,7 +567,7 @@ export default function TournamentLeaderboards() {
                         <SatinButton variant={activeTab === 'poy' ? 'primary' : 'secondary'}
                             type="button"
                             onClick={() => setActiveTab('poy')}
-                            className={`flex-1 min-h-[40px] px-3 rounded-lg text-xs font-bold transition-colors ${
+                            className={`flex-1 min-h-[44px] sm:min-h-[40px] px-3 rounded-lg text-xs font-bold transition-colors ${
                                 activeTab === 'poy'
                                     ? 'text-[#FFFFFF]'
                                     : 'text-[#BDD0E2] hover:text-[#FFFFFF]'
@@ -748,13 +748,13 @@ export default function TournamentLeaderboards() {
                                     <div className="flex gap-2">
                                         <SatinButton variant="secondary"
                                             onClick={removePlace}
-                                            className="h-10 px-3 rounded-xl text-[#F2F7FF] text-xs font-medium active:bg-[#1B3753]"
+                                            className="h-11 sm:h-10 px-3 rounded-xl text-[#F2F7FF] text-xs font-medium active:bg-[#1B3753]"
                                         >
                                             Remove Place
                                         </SatinButton>
                                         <SatinButton variant="secondary"
                                             onClick={addPlace}
-                                            className="h-10 px-3 rounded-xl text-[#F2F7FF] text-xs font-medium active:bg-[#1B3753]"
+                                            className="h-11 sm:h-10 px-3 rounded-xl text-[#F2F7FF] text-xs font-medium active:bg-[#1B3753]"
                                         >
                                             Add Place
                                         </SatinButton>
@@ -824,7 +824,7 @@ export default function TournamentLeaderboards() {
                                 <div className="p-4 flex items-center gap-2 flex-wrap">
                                     <button
                                         onClick={() => toggleExpandBoard(board.id)}
-                                        className="flex-1 min-w-[200px] text-left"
+                                        className="flex-1 min-w-[200px] px-3 py-2 text-left"
                                     >
                                         <div className="flex items-center gap-2 flex-wrap">
                                             <h3 className="text-base font-semibold text-white truncate">{board.name}</h3>

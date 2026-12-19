@@ -543,7 +543,7 @@ export function TdDealersStringAndTokesPanel({
             variant="primary"
             disabled={advancing || combinedRoster.length === 0}
             onClick={handleAdvanceString}
-            className="min-h-[42px] px-3 py-2 text-xs font-bold flex items-center justify-center gap-1.5"
+            className="min-h-[44px] sm:min-h-[42px] px-3 py-2 text-xs font-bold flex items-center justify-center gap-1.5"
           >
             {advancing ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRightLeft className="w-4 h-4" />}
             {advancing ? 'Advancing String...' : 'Advance Dealer String'}
@@ -552,7 +552,7 @@ export function TdDealersStringAndTokesPanel({
             variant="secondary"
             disabled={settling || rotationPlan.tokeSettlement.length === 0 || rotationPlan.tokePool <= 0}
             onClick={handleSettleTokes}
-            className="min-h-[42px] px-3 py-2 text-xs font-bold flex items-center justify-center gap-1.5"
+            className="min-h-[44px] sm:min-h-[42px] px-3 py-2 text-xs font-bold flex items-center justify-center gap-1.5"
           >
             {settling ? <Loader2 className="w-4 h-4 animate-spin" /> : <DollarSign className="w-4 h-4" />}
             {settling ? 'Settling Tokes...' : `Settle Toke Pool ($${rotationPlan.totalDistributed.toFixed(2)})`}

@@ -1114,7 +1114,7 @@ export default function TDControlCenter() {
                 <p className="text-sm font-semibold text-white truncate">{clock.clock_state.current_message.text}</p>
               </div>
               <SatinButton variant="secondary" onClick={() => setMessageModal(true)}
-                className="min-h-[36px] px-3 rounded-lg border border-[#445E77] text-[#F2F7FF] text-xs font-bold active:bg-[#1E3A5F] flex-shrink-0">
+                className="min-h-[44px] sm:min-h-[36px] px-3 rounded-lg border border-[#445E77] text-[#F2F7FF] text-xs font-bold active:bg-[#1E3A5F] flex-shrink-0">
                 Update
               </SatinButton>
             </div>
@@ -1504,7 +1504,7 @@ export default function TDControlCenter() {
                   onClick={() => fetchHandForHand()}
                   disabled={!!h4hBusy}
                   aria-label="Refresh Hand-For-Hand Tracker"
-                  className="min-h-[36px] px-2.5 rounded-lg border border-[#445E77] text-[#BDD0E2] text-xs font-bold flex items-center gap-1.5 active:bg-[#1B3753]"
+                  className="min-h-[44px] sm:min-h-[36px] px-2.5 rounded-lg border border-[#445E77] text-[#BDD0E2] text-xs font-bold flex items-center gap-1.5 active:bg-[#1B3753]"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   Sync

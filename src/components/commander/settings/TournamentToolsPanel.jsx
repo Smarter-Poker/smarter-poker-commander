@@ -130,7 +130,7 @@ export default function TournamentToolsPanel() {
               {Array.isArray(tool.guide) && tool.guide.length > 0 && (
                 <button
                   type="button"
-                  className="mt-1 min-h-[44px] text-xs font-semibold text-[#9CC3FF] underline underline-offset-2"
+                  className="mt-1 min-h-[44px] px-3 text-xs font-semibold text-[#9CC3FF] underline underline-offset-2"
                   aria-expanded={guideOpen}
                   aria-controls={guideId}
                   onClick={() => setOpenGuide(guideOpen ? null : tool.key)}

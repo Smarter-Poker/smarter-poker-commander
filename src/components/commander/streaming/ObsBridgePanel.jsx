@@ -496,7 +496,7 @@ export default function ObsBridgePanel({
               disabled={!targetStream || !selectedDeviceId || savingBridge}
               onClick={() => saveBridgeConfigPatch(!autoSwitchLobbyTv)}
               aria-label="Toggle Auto-Switch Lobby TV"
-              className="min-h-[36px] px-2.5 text-xs font-semibold"
+              className="min-h-[44px] sm:min-h-[36px] px-2.5 text-xs font-semibold"
             >
               Auto-Switch Lobby TV: {autoSwitchLobbyTv ? 'On' : 'Off'}
             </SatinChip>

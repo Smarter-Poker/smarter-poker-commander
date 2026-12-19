@@ -687,7 +687,7 @@ export default function SystemDiagnosticsPanels({
                   syncCurrentDocumentTheme();
                   setThemeDiag(getThemeDiagnosticsSnapshot('/commander/system-info'));
                 }}
-                className="min-h-[38px] px-3 text-xs font-semibold"
+                className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-semibold"
               >
                 Reset Device To Room Default
               </SatinButton>

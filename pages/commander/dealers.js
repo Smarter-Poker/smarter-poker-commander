@@ -253,7 +253,7 @@ function DealerCard({
                 size="sm"
                 disabled={busy}
                 onClick={() => onReturn(dealer)}
-                className="min-h-[40px] px-3 py-2 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1"
+                className="min-h-[44px] sm:min-h-[40px] px-3 py-2 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 {isOffDuty ? 'Clock On' : 'Return'}
@@ -264,7 +264,7 @@ function DealerCard({
                 size="sm"
                 disabled={busy}
                 onClick={() => onBreak(dealer)}
-                className="min-h-[40px] px-3 py-2 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1"
+                className="min-h-[44px] sm:min-h-[40px] px-3 py-2 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1"
               >
                 <Coffee className="w-3.5 h-3.5" />
                 Break
@@ -315,7 +315,7 @@ function DealerCard({
             onClick={() => onDelete(dealer)}
             title="Delete Dealer"
             aria-label={`Delete ${dealer.name}`}
-            className="min-h-[40px] px-3 py-2 flex items-center justify-center"
+            className="min-h-[44px] sm:min-h-[40px] px-3 py-2 flex items-center justify-center"
           >
             <Trash2 className="w-4 h-4" />
           </SatinButton>

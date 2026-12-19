@@ -1819,7 +1819,7 @@ function ChipFillHandoffStepper({
         </div>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 6, marginBottom: currentStep.nextStage ? 8 : 0 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 6, marginBottom: currentStep.nextStage ? 8 : 0 }}>
         {FILL_HANDOFF_STEPS.map((step, idx) => {
           const reached = idx <= activeIdx;
           const isCurrent = idx === activeIdx;

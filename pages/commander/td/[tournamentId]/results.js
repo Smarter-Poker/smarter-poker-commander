@@ -1126,7 +1126,7 @@ export default function TDResults() {
                                 </div>
                                 <SatinButton variant="danger"
                                     onClick={() => router.push('/commander/reports/tax-compliance')}
-                                    className="no-print min-h-[34px] px-2.5 rounded-lg text-white text-xs font-bold flex items-center gap-1"
+                                    className="no-print min-h-[44px] sm:min-h-[34px] px-2.5 rounded-lg text-white text-xs font-bold flex items-center gap-1"
                                 >
                                     <ExternalLink className="w-3.5 h-3.5" /> Open W-2G Forms
                                 </SatinButton>
@@ -1548,7 +1548,7 @@ function CloseoutChecklistRow({ checked, title, detail, onToggle, actionLabel, o
                 type="button"
                 onClick={onToggle}
                 aria-pressed={checked}
-                className="flex-1 min-w-0 flex items-center gap-2.5 text-left min-h-[36px]"
+                className="flex-1 min-w-0 flex items-center gap-2.5 px-2.5 text-left min-h-[44px]"
             >
                 <span
                     className={`w-5 h-5 rounded-md flex items-center justify-center border flex-shrink-0 transition-colors ${checked
@@ -1568,7 +1568,7 @@ function CloseoutChecklistRow({ checked, title, detail, onToggle, actionLabel, o
                 <SatinButton variant="secondary"
                     type="button"
                     onClick={onAction}
-                    className="min-h-[36px] px-2.5 py-1 rounded-lg border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex-shrink-0 active:bg-[#1E3A5F]"
+                    className="min-h-[44px] sm:min-h-[36px] px-2.5 py-1 rounded-lg border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex-shrink-0 active:bg-[#1E3A5F]"
                 >
                     {actionLabel}
                 </SatinButton>

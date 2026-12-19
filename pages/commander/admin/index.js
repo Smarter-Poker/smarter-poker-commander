@@ -237,7 +237,7 @@ function ApiKeysModal({ isOpen, onClose, venues, initialVenueId, requestConfirm,
             <p className="text-xs text-[#F2F7FF]">Scoped To: {targetVenueObj.name}</p>
           )}
         </div>
-        <SatinButton variant="ghost" size="sm" disabled={creating} onClick={onClose} aria-label="Close API Keys" className="min-h-[40px] min-w-[40px] p-2">
+        <SatinButton variant="ghost" size="sm" disabled={creating} onClick={onClose} aria-label="Close API Keys" className="min-h-[44px] sm:min-h-[40px] min-w-[40px] p-2">
           <X className="w-5 h-5 text-[#BDD0E2]" />
         </SatinButton>
       </div>
@@ -501,7 +501,7 @@ function VenueSettingsModal({ isOpen, onClose, venue, onSave, onSuccess }) {
     >
       <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
         <h3 id="admin-venue-settings-title" className="text-lg font-semibold text-white">{venue.name} Settings</h3>
-        <SatinButton variant="ghost" size="sm" disabled={saving} onClick={onClose} aria-label="Close Settings" className="min-h-[40px] min-w-[40px] p-2">
+        <SatinButton variant="ghost" size="sm" disabled={saving} onClick={onClose} aria-label="Close Settings" className="min-h-[44px] sm:min-h-[40px] min-w-[40px] p-2">
           <X className="w-5 h-5 text-[#BDD0E2]" />
         </SatinButton>
       </div>
@@ -1397,7 +1397,7 @@ export default function AdminDashboard() {
                 {[detailVenue.city, detailVenue.state].filter(Boolean).join(', ') || `Venue #${detailVenue.id}`}
               </p>
             </div>
-            <SatinButton variant="ghost" size="sm" disabled={switchingVenue} onClick={() => setDetailVenue(null)} aria-label="Close Venue Details" className="min-h-[36px] min-w-[36px] p-1">
+            <SatinButton variant="ghost" size="sm" disabled={switchingVenue} onClick={() => setDetailVenue(null)} aria-label="Close Venue Details" className="min-h-[44px] sm:min-h-[36px] min-w-[36px] p-1">
               <X className="w-5 h-5" />
             </SatinButton>
           </div>

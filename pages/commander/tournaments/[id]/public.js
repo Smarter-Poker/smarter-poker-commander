@@ -1663,7 +1663,7 @@ export default function TournamentPublic() {
                   size="sm"
                   type="submit"
                   data-testid="public-generate-prereg-qr-btn"
-                  className="w-full min-h-[40px] rounded-xl text-xs font-extrabold text-[#FFFFFF]"
+                  className="w-full min-h-[44px] sm:min-h-[40px] rounded-xl text-xs font-extrabold text-[#FFFFFF]"
                 >
                   Generate Fast-Track Pre-Reg QR
                 </SatinButton>
@@ -2008,7 +2008,7 @@ export default function TournamentPublic() {
                         type="button"
                         pressed={Boolean(isSelected)}
                         onClick={() => loadPlayerCareerStats(entry)}
-                        className="min-h-[36px] px-3 text-xs font-bold"
+                        className="min-h-[44px] sm:min-h-[36px] px-3 text-xs font-bold"
                       >
                         {getName(entry)}
                       </SatinButton>
@@ -2142,7 +2142,7 @@ export default function TournamentPublic() {
               type="button"
               data-testid="public-download-win-loss-csv-btn"
               onClick={handleDownloadAnnualWinLossCsv}
-              className="w-full min-h-[40px] rounded-xl text-xs font-extrabold text-[#F2F7FF]"
+              className="w-full min-h-[44px] sm:min-h-[40px] rounded-xl text-xs font-extrabold text-[#F2F7FF]"
             >
               Download Annual Win/Loss CSV
             </SatinButton>
@@ -2240,7 +2240,7 @@ export default function TournamentPublic() {
               type="button"
               data-testid="public-wallet-pass-download-btn"
               onClick={handleDownloadWalletPass}
-              className="w-full min-h-[40px] rounded-xl text-xs font-extrabold text-[#FFFFFF]"
+              className="w-full min-h-[44px] sm:min-h-[40px] rounded-xl text-xs font-extrabold text-[#FFFFFF]"
             >
               Download Apple / Google Wallet Pass (.json)
             </SatinButton>
@@ -2280,7 +2280,7 @@ export default function TournamentPublic() {
               type="button"
               data-testid="public-finisher-copy-btn"
               onClick={handleCopyFinisherShare}
-              className="w-full min-h-[40px] rounded-xl text-xs font-extrabold text-[#FFFFFF]"
+              className="w-full min-h-[44px] sm:min-h-[40px] rounded-xl text-xs font-extrabold text-[#FFFFFF]"
             >
               {finisherCopied ? 'Share Text Copied!' : 'Copy Share Text'}
             </SatinButton>
@@ -2349,7 +2349,7 @@ export default function TournamentPublic() {
               type="button"
               data-testid="public-satisfaction-submit-btn"
               onClick={handleSubmitSatisfactionPulse}
-              className="w-full min-h-[40px] rounded-xl text-xs font-extrabold text-[#FFFFFF]"
+              className="w-full min-h-[44px] sm:min-h-[40px] rounded-xl text-xs font-extrabold text-[#FFFFFF]"
             >
               {pulseSubmitted ? 'Rating Recorded · Tap To Submit Another' : 'Submit 1-Tap Rating'}
             </SatinButton>

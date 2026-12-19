@@ -971,7 +971,7 @@ export default function TDPayouts() {
                                         type="button"
                                         onClick={handleDownloadTournamentTaxPacket}
                                         disabled={downloadingTaxPacket}
-                                        className="min-h-[36px] px-3 rounded-lg text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 flex-shrink-0 disabled:opacity-50"
+                                        className="min-h-[44px] sm:min-h-[36px] px-3 rounded-lg text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 flex-shrink-0 disabled:opacity-50"
                                     >
                                         {downloadingTaxPacket ? (
                                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -983,7 +983,7 @@ export default function TDPayouts() {
                                     <SatinButton variant="danger"
                                         type="button"
                                         onClick={() => router.push('/commander/reports/tax-compliance')}
-                                        className="min-h-[36px] px-3 rounded-lg text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 flex-shrink-0"
+                                        className="min-h-[44px] sm:min-h-[36px] px-3 rounded-lg text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 flex-shrink-0"
                                     >
                                         <ExternalLink className="w-3.5 h-3.5" /> Open W-2G Forms
                                     </SatinButton>
@@ -1472,7 +1472,7 @@ td.date { width: 14%; }
                             disabled={clockToggleBusy}
                             data-testid="deal-modal-clock-toggle"
                             onClick={onToggleDealClock}
-                            className="min-h-[36px] px-3 rounded-lg text-white text-xs font-bold flex items-center gap-1.5"
+                            className="min-h-[44px] sm:min-h-[36px] px-3 rounded-lg text-white text-xs font-bold flex items-center gap-1.5"
                         >
                             {clockToggleBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : isClockPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
                             {isClockPaused ? 'Resume Clock' : 'Pause Clock For Deal Discussion'}

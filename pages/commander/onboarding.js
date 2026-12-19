@@ -553,7 +553,7 @@ export default function VenueOnboardingPage() {
                                       role="checkbox"
                                       aria-checked={isDone}
                                       onClick={() => handleToggleDrillStep(drill.id, drillStep.id)}
-                                      className={`w-full text-left px-2.5 py-2 rounded-lg border flex items-start gap-2 transition-colors ${
+                                      className={`w-full text-left font-normal px-2.5 py-2 rounded-lg border flex items-start gap-2 transition-colors ${
                                         isDone
                                           ? 'border-[#1054AE]/40 text-[#F2F7FF]'
                                           : 'border-[#132A42] hover:border-[#445E77] text-[#BDD0E2]'

@@ -311,7 +311,7 @@ export default function TvCardPhaseBControls({
         </div>
 
         {otherTvs.length > 0 && (
-          <label className="inline-flex items-center gap-1.5 text-xs text-[#BDD0E2]">
+          <label className="inline-flex max-w-full items-center gap-1.5 text-xs text-[#BDD0E2]">
             <Copy className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
             <span>Clone From:</span>
             <select
@@ -323,7 +323,7 @@ export default function TvCardPhaseBControls({
                 const srcId = e.target.value;
                 if (srcId) onCloneFrom?.(device, srcId);
               }}
-              className="px-2 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-semibold text-white"
+              className="min-w-0 px-2 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-semibold text-white"
             >
               <option value="">Copy Another TV...</option>
               {otherTvs.map((other) => (

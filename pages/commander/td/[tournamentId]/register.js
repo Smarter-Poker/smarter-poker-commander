@@ -1744,7 +1744,7 @@ export default function TDRegisterPlayer() {
                         onClick={toggleWaitlistOpen}
                         style={{
                             width: '100%', minHeight: 44, background: 'none', border: 'none', cursor: 'pointer',
-                            display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: 0, color: '#F2F7FF' }}>
+                            display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 12px', color: '#F2F7FF' }}>
                         <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                             <ListChecks size={16} color="#F2F7FF" />
                             <span style={{ fontSize: 13, fontWeight: 700 }}>Convert From Cash Waitlist</span>
@@ -1861,7 +1861,7 @@ export default function TDRegisterPlayer() {
                                     key={opt.value}
                                     type="button"
                                     onClick={() => setPaymentMethod(opt.value)}
-                                    style={{ minHeight: 38, padding: '6px 12px', borderRadius: 8, cursor: 'pointer', fontSize: 12, fontWeight: 700, border: `1px solid ${active ? '#1054AE' : '#3A5873'}`, color: active ? '#fff' : '#BDD0E2' }}>
+                                    style={{ minHeight: 44, padding: '6px 12px', borderRadius: 8, cursor: 'pointer', fontSize: 12, fontWeight: 700, border: `1px solid ${active ? '#1054AE' : '#3A5873'}`, color: active ? '#fff' : '#BDD0E2' }}>
                                     {opt.label}
                                 </SatinButton>
                             );

@@ -145,7 +145,7 @@ export default function HighHandsLiveBoard({ ctx }) {
                 onClick={handleBlastCurrentHighToTvs}
                 disabled={publishingTv || !canPublishTv}
                 title={canPublishTv ? undefined : reasonFor('highhand.tv_publish')}
-                className="min-h-[40px] px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5"
+                className="min-h-[44px] sm:min-h-[40px] px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5"
               >
                 {publishingTv ? <Loader2 className="w-4 h-4 animate-spin" /> : <Tv className="w-4 h-4 text-[#F2F7FF]" />}
                 1-Tap Publish To All TVs

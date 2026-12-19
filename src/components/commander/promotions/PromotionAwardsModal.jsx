@@ -280,7 +280,7 @@ export default function PromotionAwardsModal({
                           title: `Felt Proof - ${playerLabel}`,
                           subtitle: award.prize_description || selectedPromoForAwards.name,
                         })}
-                        className="min-h-[36px] px-2 text-xs flex items-center gap-1"
+                        className="min-h-[44px] sm:min-h-[36px] px-2 text-xs flex items-center gap-1"
                       >
                         <Camera className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
                         View Photo

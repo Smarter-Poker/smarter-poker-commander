@@ -743,7 +743,7 @@ td.num, th.num { text-align: right; }
                                     setLoading(true);
                                     setTab(t.key);
                                 }}
-                                    className={`flex-1 min-w-[72px] min-h-[44px] py-2 px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1 transition-colors ${tab === t.key ? 'text-white' : 'text-[#BDD0E2] active:bg-[#1B3753]'
+                                    className={`flex-1 min-w-[96px] min-h-[44px] py-2 px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1 transition-colors ${tab === t.key ? 'text-white' : 'text-[#BDD0E2] active:bg-[#1B3753]'
                                         }`}>
                                     <Icon className="w-4 h-4 flex-shrink-0" />
                                     <span>{t.label}</span>
@@ -998,7 +998,7 @@ td.num, th.num { text-align: right; }
                                             <SatinButton variant={activityFilter === f.key ? 'primary' : 'secondary'}
                                                 key={f.key}
                                                 onClick={() => { setActivityFilter(f.key); setActivityLimit(100); }}
-                                                className={`px-3 min-h-[36px] rounded-lg text-xs font-semibold flex-shrink-0 ${activityFilter === f.key
+                                                className={`px-3 min-h-[44px] sm:min-h-[36px] rounded-lg text-xs font-semibold flex-shrink-0 ${activityFilter === f.key
                                                     ? 'text-white'
                                                     : 'text-[#BDD0E2]'}`}
                                             >
@@ -1390,7 +1390,7 @@ function ReconciliationSection({ data, onOpenCageWindow, onOpenTaxCompliance }) 
                                 </span>
                                 <SatinButton variant="primary"
                                     onClick={onOpenCageWindow}
-                                    className="min-h-[36px] px-3 rounded-lg text-white text-xs font-bold flex items-center gap-1 flex-shrink-0 active:opacity-90"
+                                    className="min-h-[44px] sm:min-h-[36px] px-3 rounded-lg text-white text-xs font-bold flex items-center gap-1 flex-shrink-0 active:opacity-90"
                                 >
                                     <DollarSign className="w-3.5 h-3.5" /> Pay
                                 </SatinButton>
@@ -1424,7 +1424,7 @@ function ReconciliationSection({ data, onOpenCageWindow, onOpenTaxCompliance }) 
                                 </span>
                                 <SatinButton variant="danger"
                                     onClick={onOpenTaxCompliance}
-                                    className="min-h-[36px] px-3 rounded-lg text-white text-xs font-bold flex items-center gap-1 flex-shrink-0 active:opacity-90"
+                                    className="min-h-[44px] sm:min-h-[36px] px-3 rounded-lg text-white text-xs font-bold flex items-center gap-1 flex-shrink-0 active:opacity-90"
                                 >
                                     <ExternalLink className="w-3.5 h-3.5" /> Record W-2G
                                 </SatinButton>

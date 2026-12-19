@@ -582,7 +582,7 @@ export default function LeadManagementPage() {
                   aria-label="Close Lead Details"
                   disabled={savingNotes || updatingStatus}
                   onClick={() => setSelectedLead(null)}
-                  className="min-h-[36px] min-w-[36px] p-1"
+                  className="min-h-[44px] sm:min-h-[36px] min-w-[36px] p-1"
                 >
                   <XCircle className="w-6 h-6" />
                 </SatinButton>

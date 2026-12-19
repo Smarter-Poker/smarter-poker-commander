@@ -462,7 +462,7 @@ export default function TDDealers() {
                   key={mins}
                   onClick={() => push({ action: 'set_interval', downTimeLimitMinutes: mins })}
                   disabled={busy === 'interval'}
-                  className={`min-h-[36px] px-2.5 rounded-lg text-xs font-bold transition-colors ${limit === mins
+                  className={`min-h-[44px] sm:min-h-[36px] px-2.5 rounded-lg text-xs font-bold transition-colors ${limit === mins
                     ? 'text-white'
                     : 'text-[#BDD0E2] active:bg-[#1B3753]'}`}
                 >
@@ -576,14 +576,14 @@ export default function TDDealers() {
                     <SatinButton variant="primary"
                       onClick={() => push({ action: 'send_on_break', tableNumber: t.table_number })}
                       disabled={isBusy}
-                      className="flex-1 min-h-[40px] rounded-lg border border-[#1054AE]/30 text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1054AE]/20 disabled:opacity-40"
+                      className="flex-1 min-h-[44px] sm:min-h-[40px] rounded-lg border border-[#1054AE]/30 text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1054AE]/20 disabled:opacity-40"
                     >
                       <Coffee className="w-3.5 h-3.5" /> Send On Break
                     </SatinButton>
                     <SatinButton variant="secondary"
                       onClick={() => push({ action: 'clear_table', tableNumber: t.table_number })}
                       disabled={isBusy}
-                      className="flex-1 min-h-[40px] rounded-lg border border-[#445E77] text-[#BDD0E2] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-40"
+                      className="flex-1 min-h-[44px] sm:min-h-[40px] rounded-lg border border-[#445E77] text-[#BDD0E2] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-40"
                     >
                       <PauseCircle className="w-3.5 h-3.5" /> Dead Spread
                     </SatinButton>

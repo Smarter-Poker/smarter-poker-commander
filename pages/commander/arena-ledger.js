@@ -491,7 +491,7 @@ export default function ArenaLedgerPage() {
                           key={tab.id}
                           selected={active}
                           onClick={() => setCategory(tab.id)}
-                          className="min-h-[40px] px-3.5 text-xs font-semibold"
+                          className="min-h-[44px] sm:min-h-[40px] px-3.5 text-xs font-semibold"
                         >
                           {tab.label} ({count})
                         </SatinChip>
@@ -505,7 +505,7 @@ export default function ArenaLedgerPage() {
                         key={preset.id}
                         selected={datePreset === preset.id}
                         onClick={() => applyDatePreset(preset)}
-                        className="min-h-[38px] px-3 text-xs font-semibold"
+                        className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-semibold"
                       >
                         {preset.label}
                       </SatinChip>

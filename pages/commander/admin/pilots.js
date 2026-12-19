@@ -146,7 +146,7 @@ function AddPilotModal({ isOpen, onClose, onAdded }) {
     >
       <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
         <h3 id="admin-add-pilot-title" className="text-lg font-semibold text-white">Add Pilot Venue</h3>
-        <SatinButton variant="ghost" size="sm" disabled={saving} onClick={onClose} aria-label="Close Add Pilot Modal" className="min-h-[36px] min-w-[36px] p-1">
+        <SatinButton variant="ghost" size="sm" disabled={saving} onClick={onClose} aria-label="Close Add Pilot Modal" className="min-h-[44px] sm:min-h-[36px] min-w-[36px] p-1">
           <XCircle className="w-5 h-5" />
         </SatinButton>
       </div>
@@ -328,7 +328,7 @@ export default function PilotVenuesPage() {
           <button
             type="button"
             onClick={() => fetchPilots()}
-            className="cmd-btn flex items-center gap-2 text-sm"
+            className="cmd-btn min-h-[44px] px-3 flex items-center gap-2 text-sm"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             Refresh
@@ -733,7 +733,7 @@ function PilotDetailModal({ pilot, onClose, onUpdated, requestConfirm }) {
             {[pilot.city, normalizePilotStateCode(pilot.state) || pilot.state].filter(Boolean).join(', ')}
           </p>
         </div>
-        <SatinButton variant="ghost" size="sm" disabled={saving || deleting} onClick={onClose} aria-label="Close Pilot Modal" className="min-h-[36px] min-w-[36px] p-1">
+        <SatinButton variant="ghost" size="sm" disabled={saving || deleting} onClick={onClose} aria-label="Close Pilot Modal" className="min-h-[44px] sm:min-h-[36px] min-w-[36px] p-1">
           <XCircle className="w-5 h-5" />
         </SatinButton>
       </div>

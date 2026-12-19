@@ -357,3 +357,54 @@ export async function flushSatinKeys(page: Page): Promise<string[]> {
     .filter((key) => key.side < 6));
   return keys.filter((key) => !CLOSE_SET_KEYS.some((c) => c.route.test(path) && c.keys.test(key.name))).map((key) => `${key.name} (${key.side}px)`);
 }
+
+/** The words of a satin key, from docs/design/COMMANDER-SATIN-STANDARD.md section 5. */
+const KEY_WORDS = { size: { sm: '13px', md: '14px', lg: '16px', chip: '13px' } as Record<string, string>, weight: '600', leading: 1.2 };
+
+/**
+ * Visible satin keys whose words are not the standard's and whose caller never
+ * asked for that. Any rule or inline style that sets the property counts as
+ * asking; the primitive's own sheet and Tailwind's button reset do not. The
+ * reset put 16px regular words on every key without a text class until
+ * 2026-12-18. It checks the size, the weight, the line height and the colour.
+ */
+export async function unstandardKeyWords(page: Page): Promise<string[]> {
+  return page.evaluate((standard) => {
+    type Prop = 'font-size' | 'font-weight' | 'line-height' | 'color';
+    const asked: Record<Prop, string[]> = { 'font-size': [], 'font-weight': [], 'line-height': [], color: [] };
+    const props = Object.keys(asked) as Prop[];
+    const collect = (rules: CSSRuleList) => {
+      for (const rule of Array.from(rules)) {
+        if (rule instanceof CSSMediaRule && !matchMedia(rule.conditionText).matches) continue;
+        if (rule instanceof CSSStyleRule) {
+          // The reset is the element list that starts with button; the primitive's base rules are all :where().
+          const selectors = rule.selectorText.split(/,(?![^(]*\))/).map((s) => s.trim())
+            .filter((s) => !/^(button|input|optgroup|select|textarea|a|\*)$/.test(s) && !/^(button|a)?:where\(\.cmd-satin-/.test(s));
+          if (selectors.length) for (const prop of props) if (rule.style.getPropertyValue(prop)) asked[prop].push(selectors.join(','));
+        }
+        if ('cssRules' in rule) collect((rule as CSSGroupingRule).cssRules);
+      }
+    };
+    for (const sheet of Array.from(document.styleSheets)) { try { collect(sheet.cssRules); } catch { /* another origin */ } }
+    const wrong: string[] = [];
+    for (const key of Array.from(document.querySelectorAll<HTMLElement>('button.cmd-satin-btn, button.cmd-satin-chip'))) {
+      if (!key.offsetParent || !key.innerText.trim() || key.dataset.variant === 'card') continue;
+      const style = getComputedStyle(key);
+      const chip = key.classList.contains('cmd-satin-chip');
+      const size = standard.size[chip ? 'chip' : key.dataset.size || 'md'];
+      const probe = key.parentElement!.appendChild(document.createElement('i'));
+      probe.style.color = key.dataset.variant === 'primary' ? '#fff' : key.dataset.variant === 'danger' ? '#fff4f5' : chip ? 'var(--sd-silver, #bdd0e2)' : 'var(--sd-text, #f2f7ff)';
+      const want: Record<Prop, string> = {
+        'font-size': size, 'font-weight': standard.weight, 'line-height': `${parseFloat(style.fontSize) * standard.leading}px`, color: getComputedStyle(probe).color,
+      };
+      probe.remove();
+      for (const prop of props) {
+        const is = style.getPropertyValue(prop);
+        const same = prop === 'line-height' ? Math.abs(parseFloat(is) - parseFloat(want[prop])) < 0.1 : is === want[prop];
+        if (same || key.style.getPropertyValue(prop) || asked[prop].some((selector) => key.matches(selector))) continue;
+        wrong.push(`${key.innerText.trim().replace(/\s+/g, ' ').slice(0, 40)}: ${prop} ${is}, not ${want[prop]}`);
+      }
+    }
+    return wrong;
+  }, KEY_WORDS);
+}
