@@ -32,6 +32,7 @@ import { translateString, splitCore } from '../src/lib/commander/staffTranslate.
 
 /** The screens (and the components only they render) whose every visible string must have Spanish. */
 export const SPANISH_COVERED_FILES = [
+  'src/components/commander/cashier/CashierStationShell.jsx',
   'src/components/commander/cashier/CobaltCashierActions.jsx',
   'src/components/commander/cashier/CashierTournamentCashOutModal.jsx',
   'src/components/commander/cashier/CashierCancelRegistrationModal.jsx',
