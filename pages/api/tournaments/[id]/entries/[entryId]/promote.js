@@ -219,17 +219,11 @@ export default async function handler(req, res) {
 
 
     // SMS notification when the player has a phone number on the entry.
-    // 2026-08-20 fix: the first version of this block called
-    // sendSeatNotification without importing it, which threw a ReferenceError
-    // and 500'd every promotion for a player with a phone. Import added, real
-    // venue name fetched, and the send made fire-and-forget so a Twilio
-    // outage can never fail the seating itself.
+    // Awaited inside a non-fatal try/catch so Vercel serverless never freezes
+    // before the relay HTTP request completes, while a Twilio outage still
+    // cannot fail the seating itself.
     if (promoted.player_phone) {
-      (async () => {
-        // 2026-08-20 audit fix: this read `venues`, whose id is a UUID and which
-        // holds zero rows. commander_tournaments.venue_id is an INTEGER FK to
-        // poker_venues, so the comparison was a type error, the error was
-        // discarded, and every seat-ready SMS said "Your Poker Room".
+      try {
         const { data: venue, error: venueErr } = await getSupabase()
           .from('poker_venues')
           .select('name')
@@ -244,7 +238,9 @@ export default async function handler(req, res) {
           `${tournament.name} (Table ${tableNumber}, Seat ${seatNumber})`,
           { timeout: 5 }
         );
-      })().catch(err => console.warn('[promote.js] SMS notification failed:', err?.message || err));
+      } catch (err) {
+        console.warn('[promote.js] SMS notification failed:', err?.message || err);
+      }
     }
 
 

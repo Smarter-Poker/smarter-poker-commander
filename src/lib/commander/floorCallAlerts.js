@@ -413,7 +413,6 @@ async function deliverStage2SmsFallback(sb, call, candidates, {
       const result = await sendSms(target.phone, body, {
         sb,
         env,
-        from: env?.TWILIO_PHONE_NUMBER,
         statusCallback,
       });
       if (result?.success || result?.ok) {

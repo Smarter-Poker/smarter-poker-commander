@@ -14,6 +14,8 @@
  *   7. Go-Live readiness `texts` check (`pages/api/readiness.js`)
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 import { harness, call, installPinLimiter, staffHeader, staffRow } from './helpers/w2cHarness';
 import { createRelayStub, RELAY_URL } from './helpers/smsRelayStub';
 
@@ -175,5 +177,49 @@ describe('LAW: all Club Commander SMS paths work via World Hub signed Twilio rel
     expect(readyRes.statusCode).toBe(200);
     const textsItem = readyRes.body.data.items.find((i) => i.key === 'texts');
     expect(textsItem).toMatchObject({ ok: true });
+  });
+
+  it('anti-regression: zero Prelude references and zero direct-only TWILIO_ACCOUNT_SID bypasses anywhere in pages/ or src/', () => {
+    const root = path.resolve(__dirname, '../..');
+    const files = [];
+    const walk = (dir) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (/\.(js|jsx|mjs|cjs|ts|tsx)$/.test(entry.name)) files.push(full);
+      }
+    };
+    walk(path.join(root, 'pages'));
+    walk(path.join(root, 'src'));
+
+    const preludeHits = [];
+    const directOnlyBypassHits = [];
+    for (const file of files) {
+      const rel = path.relative(root, file);
+      const src = fs.readFileSync(file, 'utf8');
+      if (/\bPRELUDE_API_KEY\b|\bPRELUDE_WEBHOOK_PUBLIC_KEY\b|api\.prelude\.dev|prelude\.so/i.test(src)) {
+        preludeHits.push(rel);
+      }
+      if (src.includes('TWILIO_ACCOUNT_SID')) {
+        const supportsRelay = /\bsmsTransport\b|\bsmsInviteTransport\b|\bisTwilioConfigured\b/.test(src);
+        if (!supportsRelay) {
+          directOnlyBypassHits.push(rel);
+        }
+      }
+    }
+    expect(preludeHits).toEqual([]);
+    expect(directOnlyBypassHits).toEqual([]);
+
+    const verifySrc = fs.readFileSync(path.join(root, 'pages/api/commander/verify-sms.js'), 'utf8');
+    expect(verifySrc).toContain("'twilio_account_unavailable'");
+
+    const promoteSrc = fs.readFileSync(path.join(root, 'pages/api/tournaments/[id]/entries/[entryId]/promote.js'), 'utf8');
+    expect(promoteSrc).toContain('await sendSeatNotification(');
+    expect(promoteSrc).not.toMatch(/\(async \(\) => \{[\s\S]*?sendSeatNotification/);
+
+    const twilioSrc = fs.readFileSync(path.join(root, 'vendor/commander-shared/src/lib/commander/twilio.js'), 'utf8');
+    expect(twilioSrc).toContain('`${base}/api/webhooks/twilio-status`');
+    expect(twilioSrc).not.toContain('`${base}/api/webhooks/twilio/sms-status`');
   });
 });
