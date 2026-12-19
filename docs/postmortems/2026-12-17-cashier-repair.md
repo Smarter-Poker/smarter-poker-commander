@@ -709,3 +709,10 @@ hourly run and the nightly drawer check are scheduled by hub PR #4313.
 - Why: everything was proven in browsers on servers, nothing in the room.
 - Fix: Station Check, one minute per device, saved with who and when.
 - Guard: `stationCheck`, `cashier-station-check` in Chrome and Safari's engine.
+
+**58. Station Check would have failed every iPad's printer.**
+- Saw: in the screenshots from Safari's engine, before any room used it.
+- Why: the first version asked for a directly connected printer. An iPad cannot
+  have one; its receipts print through the device's own print sheet.
+- Fix: the test slip goes through the same function as a sale's receipt.
+- Guard: `stationCheck` fails unless the slip carries both forms.
