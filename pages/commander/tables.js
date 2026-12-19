@@ -840,7 +840,7 @@ export default function CommanderTablesPage() {
                                     {activeCallCount > 0 && (
                                       <span style={{
                                         padding: '4px 10px', borderRadius: 20, fontSize: 11, fontWeight: 800,
-                                        background: '#EF4444', color: '#fff',
+                                        background: '#DC2626', color: '#fff',
                                         display: 'flex', alignItems: 'center', gap: 4,
                                       }}>
                                         <Bell size={12} /> Floor Call ({activeCallCount})

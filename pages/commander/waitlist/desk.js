@@ -1652,7 +1652,8 @@ export default function WaitlistDesk() {
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                                   <span style={{
                                     fontSize: `${c.playerFontSize}px`, fontWeight: 700, letterSpacing: '0.2px',
-                                    color: isCalled ? c.accentColor : c.textColor,
+                                    // The stock cobalt is unreadable as words on the dark row; a color the desk chose stays.
+                                    color: isCalled && String(c.accentColor).toUpperCase() !== '#1054AE' ? c.accentColor : c.textColor,
                                     lineHeight: 1.15
                                   }}>
                                     {isCalled ? 'Called · ' : `${entry.place_in_line ?? (waiting.indexOf(entry) + 1)}. `}{titleCase(entry.player_name)}

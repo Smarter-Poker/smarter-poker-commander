@@ -187,7 +187,7 @@ function DealerCard({
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-0.5 flex-shrink-0" aria-label={`Skill Level ${dealer.skill_level || 3} Of 5`}>
+        <div role="img" className="flex items-center gap-0.5 flex-shrink-0" aria-label={`Skill Level ${dealer.skill_level || 3} Of 5`}>
           {[1, 2, 3, 4, 5].map(level => (
             <Star
               key={level}

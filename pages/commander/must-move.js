@@ -1239,7 +1239,7 @@ export default function MustMoveManager() {
                             </div>
 
                             {/* Card Body */}
-                            <div style={{ flex: 1, padding: '10px 12px', overflowY: 'auto', maxHeight: 320 }}>
+                            <div tabIndex={0} role="group" aria-label="Seated Players" style={{ flex: 1, padding: '10px 12px', overflowY: 'auto', maxHeight: 320 }}>
                               {isMain ? (
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                                   {/* Open Seats At Main */}

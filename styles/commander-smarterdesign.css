@@ -1134,3 +1134,6 @@ html[data-tv-display-active="1"] time {
     transform: none !important;
   }
 }
+
+/* White words on the alert red read at 3.8 to 1; on this deeper red, 4.8 to 1. */
+.cmd-sd .bg-\[\#EF4444\]:is(.text-white, .text-\[\#FFFFFF\], .text-\[\#F2F7FF\]) { background-color: #dc2626; }

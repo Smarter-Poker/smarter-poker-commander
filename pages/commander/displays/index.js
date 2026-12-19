@@ -3304,14 +3304,14 @@ export default function DisplayManagement() {
               onOpen={openDisplay}
               color="#1054AE"
               extraAction={
-                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                   {leagues.length > 0 && (
                     <select
                       aria-label="Select League For TV Display"
                       data-testid="displays-league-tv-picker"
                       value={selectedLeagueId}
                       onChange={(e) => setSelectedLeagueId(e.target.value)}
-                      className="h-9 w-full min-w-0 sm:w-auto sm:max-w-full px-2.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF]"
+                      className="h-9 min-w-0 max-w-full sm:max-w-[260px] px-2.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF]"
                     >
                       {leagues.map((lg) => (
                         <option key={lg.id} value={lg.id}>
@@ -3591,8 +3591,8 @@ function DisplayCard({ icon: Icon, title, description, url, path, venueId = null
   // One row per screen: what it is on the left, the three things staff do
   // with it on the right. On a phone the actions wrap under the text.
   return (
-    <div className={`cmd-display-card bg-[#0A1829] rounded-xl border border-[#445E77] px-4 py-3 flex flex-col gap-3 ${clockCard ? 'min-w-0 break-words' : 'md:flex-row md:items-center'}`}>
-      <div className="flex items-start gap-3 flex-1 min-w-0">
+    <div className={`cmd-display-card bg-[#0A1829] rounded-xl border border-[#445E77] px-4 py-3 flex flex-col gap-3 ${clockCard ? 'min-w-0 break-words' : 'md:flex-row md:flex-wrap md:items-center'}`}>
+      <div className={`flex items-start gap-3 flex-1 min-w-0 ${clockCard ? '' : 'md:min-w-[240px]'}`}>
         <div
           className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
           style={{ backgroundColor: `${color}15` }}
@@ -3605,7 +3605,7 @@ function DisplayCard({ icon: Icon, title, description, url, path, venueId = null
           <code className="block text-[11px] text-[#7F97B0] truncate mt-1" title={effectiveUrl}>{effectiveUrl}</code>
         </div>
       </div>
-      <div className={`flex flex-wrap items-start gap-2 ${clockCard ? 'min-w-0 [&>*]:max-w-full' : 'md:flex-nowrap md:shrink-0'}`}>
+      <div className={`flex flex-wrap items-start gap-2 ${clockCard ? 'min-w-0 [&>*]:max-w-full' : 'min-w-0 max-w-full'}`}>
         {extraAction}
         {send && <SendToTvControl {...send} title={send.title || title} />}
         <SatinButton variant="secondary"

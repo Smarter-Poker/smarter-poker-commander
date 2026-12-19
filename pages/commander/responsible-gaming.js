@@ -1755,7 +1755,7 @@ export default function ResponsibleGaming() {
                             </p>
                           </div>
                         ) : (
-                          <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+                          <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1" tabIndex={0} role="group" aria-label="Alerts">
                             {coalitionAlerts.map((alert) => {
                               const sevMeta = COALITION_SEVERITY_OPTIONS.find((s) => s.value === alert.severity)
                                 || COALITION_SEVERITY_OPTIONS[1];

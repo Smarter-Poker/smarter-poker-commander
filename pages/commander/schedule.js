@@ -859,7 +859,7 @@ export default function StaffSchedule() {
                                 <p className="text-sm font-semibold text-white truncate max-w-[125px]">
                                   {titleCase(person.display_name || 'Staff')}
                                 </p>
-                                <p className="text-xs font-semibold" style={{ color: roleColor }}>
+                                <p className="text-xs font-semibold text-[#BDD0E2]">
                                   {formatRoleLabel(person.role)}
                                 </p>
                               </div>

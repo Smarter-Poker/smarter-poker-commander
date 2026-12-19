@@ -503,7 +503,7 @@ export default function PushStringPanel({
             No Active Tables In Push String
           </div>
         ) : (
-          <div className="flex items-stretch gap-2 overflow-x-auto pb-1">
+          <div className="flex items-stretch gap-2 overflow-x-auto pb-1" tabIndex={0} role="group" aria-label="Push String">
             {/* On Deck Card */}
             <div className="min-w-[136px] shrink-0 rounded-xl border border-[#1054AE] bg-[#040D18] px-3 py-2">
               <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#9FB3C8] uppercase">

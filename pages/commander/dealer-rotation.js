@@ -994,12 +994,12 @@ export default function DealerRotation() {
         .dr-avatar { width: 44px; height: 44px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 15px; flex-shrink: 0; }
         .dr-avatar.dealing { background: rgba(16, 84, 174, 0.16); color: var(--sd-text, #F2F7FF); }
         .dr-avatar.warning { background: rgba(16, 84, 174, 0.16); color: var(--sd-text, #F2F7FF); }
-        .dr-avatar.overdue { background: rgba(239, 68, 68, 0.18); color: var(--sd-danger-ink, #EF4444); }
+        .dr-avatar.overdue { background: rgba(239, 68, 68, 0.18); color: var(--sd-danger-ink, #F87171); }
         .dr-name { font-size: 15px; font-weight: 700; color: var(--sd-text, #fff); }
         .dr-meta { font-size: 12px; color: var(--sd-muted, #9FB3C8); margin-top: 2px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
         .dr-badge { font-size: 11px; font-weight: 800; padding: 3px 8px; border-radius: 6px; text-transform: uppercase; letter-spacing: 0.4px; margin-left: auto; flex-shrink: 0; }
         .dr-badge.push { background: rgba(16, 84, 174, 0.16); color: var(--sd-text, #F2F7FF); border: 1px solid rgba(16, 84, 174, 0.4); }
-        .dr-badge.overdue-badge { background: rgba(239, 68, 68, 0.18); color: var(--sd-danger-ink, #EF4444); border: 1px solid rgba(239, 68, 68, 0.45); }
+        .dr-badge.overdue-badge { background: rgba(239, 68, 68, 0.18); color: var(--sd-danger-ink, #F87171); border: 1px solid rgba(239, 68, 68, 0.45); }
 
         .dr-actions { display: flex; border-top: 1px solid var(--sd-border, #2A4560); }
         .dr-action-btn { flex: 1; min-height: 44px; padding: 10px 8px; font-size: 12px; font-weight: 700; background: none; border: none; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 5px; transition: background 0.15s; }

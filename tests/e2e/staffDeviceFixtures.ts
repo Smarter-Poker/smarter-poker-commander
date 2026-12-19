@@ -380,7 +380,10 @@ export async function unstandardKeyWords(page: Page): Promise<string[]> {
           // The reset is the element list that starts with button; the primitive's base rules are all :where().
           const selectors = rule.selectorText.split(/,(?![^(]*\))/).map((s) => s.trim())
             .filter((s) => !/^(button|input|optgroup|select|textarea|a|\*)$/.test(s) && !/^(button|a)?:where\(\.cmd-satin-/.test(s));
-          if (selectors.length) for (const prop of props) if (rule.style.getPropertyValue(prop)) asked[prop].push(selectors.join(','));
+          if (selectors.length) for (const prop of props) {
+            // A `font` shorthand holding a var() only answers to its own name.
+            if (rule.style.getPropertyValue(prop) || (prop !== 'color' && rule.style.getPropertyValue('font'))) asked[prop].push(selectors.join(','));
+          }
         }
         if ('cssRules' in rule) collect((rule as CSSGroupingRule).cssRules);
       }

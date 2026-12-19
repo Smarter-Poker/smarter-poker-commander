@@ -196,6 +196,7 @@ export default function TvDeviceCard({
                   ? 'bg-[#0C55C0]'
                   : 'bg-[#EF4444]'
             }`}
+            role="img"
             aria-label={tvHealth.status === 'degraded' ? 'Degraded' : (dev.is_online ? 'Online' : 'Offline')}
           />
           <div className="min-w-0 flex-1 space-y-1">

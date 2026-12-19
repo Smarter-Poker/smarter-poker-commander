@@ -76,7 +76,7 @@ const punches = () => staff().slice(0, 5).map((s, i) => ({
   break_minutes: 15, hours_worked: 5.25, regular_hours: 5.25, overtime_hours: i === 4 ? 1.5 : 0, total_hours: 5.25, status: i > 2 ? 'completed' : i === 1 ? 'on_break' : 'on_shift', entries: 1,
 }));
 const dealers = () => range(5, (i) => ({
-  ...person(i + 2), id: uid('d', i), dealer_id: uid('d', i), employee_id: `E${100 + i}`, dealer_name: who(i + 2).full, skill_level: ['novice', 'experienced', 'expert'][i % 3],
+  ...person(i + 2), id: uid('d', i), dealer_id: uid('d', i), employee_id: `E${100 + i}`, dealer_name: who(i + 2).full, skill_level: (i % 5) + 1,
   certified_games: ['nlh', 'plo', 'mixed'].slice(0, (i % 3) + 1), is_active: true, status: ['dealing', 'on_break', 'available'][i % 3], current_status: ['dealing', 'on_break', 'available'][i % 3],
   current_table: i % 3 === 0 ? i + 1 : null, current_table_id: i % 3 === 0 ? uid('7', i + 1) : null, rotation_started: ago(25), break_started_at: i % 3 === 1 ? ago(12) : null, qr_code: `DEALER-${i}`, hourly_rate: 45,
 }));

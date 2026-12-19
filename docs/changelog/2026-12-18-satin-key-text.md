@@ -36,12 +36,19 @@ and their keys were never drawn, and no check read a key's words.
 - Membership Plans on a phone: four-line keys. They wrap onto a second row.
 - Poker Room: table tiles ran table, seats and stakes together in one line under
   the game badge. They stack again.
-- TV Displays on a phone: two long pick lists pushed the page 99px sideways.
+- TV Displays: long pick lists and unbreakable key rows pushed the page 99px
+  sideways on a phone and 164px on a tablet.
 - Floor Calls on a phone: "Requested" touched both edges of its step.
 - TD Reports on a phone: "Corrections" was wider than its tab.
 - Plain buttons with a satin face and no padding, now padded or satin keys: the
   guides' previous and next keys, Refresh on Pilots and Poker Room, Sample CSV
   Template, and the table heading on Tables.
+
+- Accessibility, on rows no check had drawn before: white words on the alert red
+  (a deeper red now), cobalt names of called players and staff roles on dark
+  rows, overdue badges on Dealer Rotation, lists that scroll but could not be
+  reached by keyboard, unnamed price fields on Time Billing, and names on
+  status dots and skill stars that a screen reader ignored.
 
 ## Guards
 - `tests/unit/satinButtonPadding.law.test.js`: the four text rules tie the reset

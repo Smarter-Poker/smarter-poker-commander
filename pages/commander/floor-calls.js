@@ -1139,7 +1139,7 @@ export default function FloorCalls() {
             <p style={{ fontSize: 13, fontWeight: 700, color: '#BDD0E2', margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
               <Bell size={18} color={pendingCount > 0 ? '#EF4444' : '#1054AE'} aria-hidden="true" />
               {loading ? 'Loading Calls' : loadError ? 'Queue Unavailable' : pendingCount > 0 ? (
-                <span style={{ fontSize: 13, fontWeight: 700, background: '#EF4444', color: '#fff', borderRadius: 12, padding: '2px 10px', minWidth: 22, textAlign: 'center' }}>
+                <span style={{ fontSize: 13, fontWeight: 700, background: '#DC2626', color: '#fff', borderRadius: 12, padding: '2px 10px', minWidth: 22, textAlign: 'center' }}>
                   {pendingCount} Pending
                 </span>
               ) : 'No Pending Calls'}
