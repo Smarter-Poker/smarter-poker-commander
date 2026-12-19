@@ -21,6 +21,8 @@ import IdCaptureModal from './IdCaptureModal';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getVenueId } from '../../../lib/commander/clientAuth';
 import { legibleText } from '../../../lib/commander/sdBlue';
+import { PIN_PAD_KEYS, usePinPadKeys } from '../../../lib/commander/usePinPadKeys';
+import { HARDWARE_SCAN_EVENT } from '../../../lib/commander/hardwareWedgeState';
 
 const TIER_COLORS = { daily: '#1054AE', weekly: '#1054AE', monthly: '#1054AE', yearly: '#1054AE' };
 const TIER_LABELS = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', yearly: 'Yearly' };
@@ -1112,36 +1114,32 @@ export default function MemberDetailPanel({
     // (seamlessly works alongside the on-screen touch 0-9 keypad).
     useEffect(() => {
         if (!showPinModal || typeof window === 'undefined') return undefined;
-        const onPinModalKeyDown = (e) => {
-            if (e.metaKey || e.ctrlKey || e.altKey) return;
-            if (e.key === 'Escape') {
-                if (!pinLoading) {
-                    e.preventDefault();
-                    setShowPinModal(false);
-                    setPinValue('');
-                    setPinError('');
-                }
-                return;
-            }
-            // When focus is inside the PIN <input>, let native input onChange/onKeyDown handle typing.
-            if (pinInputRef.current && e.target === pinInputRef.current) return;
-            if (pinLoading) return;
-            if (/^\d$/.test(e.key)) {
-                e.preventDefault();
-                setPinValue((prev) => sanitizePinDigits(`${prev}${e.key}`));
-                setPinError('');
-            } else if (e.key === 'Backspace') {
-                e.preventDefault();
-                setPinValue((prev) => prev.slice(0, -1));
-                setPinError('');
-            } else if (e.key === 'Enter') {
-                e.preventDefault();
-                verifyPinAndSaveRef.current?.();
-            }
+        const onEscape = (e) => {
+            if (e.key !== 'Escape' || pinLoading) return;
+            e.preventDefault();
+            setShowPinModal(false);
+            setPinValue('');
+            setPinError('');
         };
-        window.addEventListener('keydown', onPinModalKeyDown);
-        return () => window.removeEventListener('keydown', onPinModalKeyDown);
+        window.addEventListener('keydown', onEscape);
+        return () => window.removeEventListener('keydown', onEscape);
     }, [showPinModal, pinLoading]);
+    // Digits typed while the PIN box is not focused. One keyboard for every PIN pad:
+    // a card or badge scan never leaves digits here (usePinPadKeys).
+    usePinPadKeys({
+        active: showPinModal,
+        busy: pinLoading,
+        digits: pinValue,
+        onDigits: (next) => { setPinValue(next); setPinError(''); },
+        onSubmit: () => verifyPinAndSaveRef.current?.(),
+        length: PIN_LENGTH,
+    });
+    // A card scanned into a focused PIN box types its digits there: the scan takes them back.
+    useEffect(() => {
+        const clearPins = () => { setPinValue(''); setIdViewPin(''); };
+        window.addEventListener(HARDWARE_SCAN_EVENT, clearPins);
+        return () => window.removeEventListener(HARDWARE_SCAN_EVENT, clearPins);
+    }, []);
 
     const handleAuthorizeIdView = useCallback(async () => {
         if (!canViewIdImages || !activeMemberId || idViewPinLoading) return;
@@ -2374,7 +2372,7 @@ export default function MemberDetailPanel({
                         )}
 
                         {/* Touch-Friendly 0-9 Numeric Keypad */}
-                        <div data-testid="member-detail-pin-keypad" className="grid grid-cols-3 gap-2 mb-3">
+                        <div data-testid="member-detail-pin-keypad" {...PIN_PAD_KEYS} className="grid grid-cols-3 gap-2 mb-3">
                             {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((digit) => (
                                 <button
                                     key={digit}

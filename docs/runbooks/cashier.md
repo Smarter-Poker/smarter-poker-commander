@@ -234,3 +234,12 @@ void it on the Transaction Log if money goes back.
   longer follows from its rows. A row was changed outside the cage's routes.
   Compare the drawer's `expected_cash` with its rows (`drawer_id`,
   `void_drawer_id`) and moves. Never edit the closed drawer.
+
+## Station Check (2026-12-18)
+
+- More Cashier Tools, Station Check: one minute on each device that takes money.
+  Ask for it first when a room says a printer, scanner, drawer or PIN pad "does
+  not work": the answer names the part and the device.
+- Results are `commander_activity_log` rows, event type `station_check`
+  (`metadata.station`, `device`, `results`). No card number or PIN is kept.
+- Opening the drawer needs a staff PIN and is logged as No Sale, as always.
