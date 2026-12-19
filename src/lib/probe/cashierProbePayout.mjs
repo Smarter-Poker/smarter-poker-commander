@@ -27,7 +27,7 @@ export function payoutEntryOf(row) {
 
 export function payoutCheck({ db, invoke, staff, config, tournament, memberTag, step, booksNow }) {
   const at = (entryId) => ({ tournament_id: config.tournamentId, entry_id: entryId });
-  const readEntry = (entryId) => single(db.from('commander_tournament_entries')
+  const readEntry = async (entryId) => await single(db.from('commander_tournament_entries')
     .select('id, status, payout_amount, payout_status, paid_at').eq('id', entryId).maybeSingle());
   const readRows = async (entryId) => await single(db.from('commander_cash_transactions')
     .select('id, type, amount, payment_method, tournament_id, notes, voided_at, void_reason')

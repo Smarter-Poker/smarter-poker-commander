@@ -24,7 +24,7 @@ export function isProbeTicket(ticket, config) {
 }
 
 export function ticketCheck({ db, invoke, staff, config, step, amount, tableNumber }) {
-  const readDesk = () => single(db.from('commander_venue_settings').select(DESK_VERSION_COLUMNS).eq('venue_id', config.venueId).maybeSingle());
+  const readDesk = async () => await single(db.from('commander_venue_settings').select(DESK_VERSION_COLUMNS).eq('venue_id', config.venueId).maybeSingle());
   const listOf = (desk) => {
     const list = desk?.desk_customization?.tc_config?.chip_fills;
     return Array.isArray(list) ? list : [];
