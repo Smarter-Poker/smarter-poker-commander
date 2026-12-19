@@ -19,6 +19,7 @@ import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { ensureVenueSocialPage } from '../../../../src/lib/commander/clubAccountLink';
+import { invalidateCommanderStaffCache } from '../../../../src/lib/commander/auth';
 
 const MAX_RAW_BODY_BYTES = 1024 * 1024; // 1 MB
 
@@ -300,6 +301,7 @@ async function handleCheckoutCompleted(session) {
   if (error) {
     throw error;
   }
+  invalidateCommanderStaffCache({ userId: metadata.user_id, venueId: metadata.venue_id });
 }
 
 async function handleSubscriptionUpdate(subscription) {
@@ -362,6 +364,7 @@ async function handleSubscriptionUpdate(subscription) {
       throw bySubIdErr;
     }
     if (updatedBySubId && updatedBySubId.length > 0) {
+      invalidateCommanderStaffCache({ venueId: metadata.venue_id });
       return;
     }
   }
@@ -375,6 +378,7 @@ async function handleSubscriptionUpdate(subscription) {
   if (subError) {
     throw subError;
   }
+  invalidateCommanderStaffCache({ venueId: metadata.venue_id });
 }
 
 async function handleSubscriptionCancelled(subscription) {
@@ -409,6 +413,7 @@ async function handleSubscriptionCancelled(subscription) {
       throw bySubIdErr;
     }
     if (updatedBySubId && updatedBySubId.length > 0) {
+      invalidateCommanderStaffCache({ venueId: metadata.venue_id });
       return;
     }
   }
@@ -421,6 +426,7 @@ async function handleSubscriptionCancelled(subscription) {
   if (subError) {
     throw subError;
   }
+  invalidateCommanderStaffCache({ venueId: metadata.venue_id });
 }
 
 // Disable default body parser - we need raw body for signature verification

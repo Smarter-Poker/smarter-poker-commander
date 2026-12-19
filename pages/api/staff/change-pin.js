@@ -18,6 +18,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import {
   DEFAULT_PERMISSIONS,
   STAFF_SESSION_TTLS,
+  invalidateCommanderStaffCache,
   signStaffSession,
   verifyStaffSession,
 } from '../../../src/lib/commander/auth';
@@ -230,6 +231,12 @@ export default async function handler(req, res) {
         error: { code: 'DATABASE_ERROR', message: 'Failed To Update Staff PIN' },
       });
     }
+
+    invalidateCommanderStaffCache({
+      staffId: staffRow.id,
+      userId: updatedStaff.user_id || updatedStaff.linked_user_id || staffRow.user_id || staffRow.linked_user_id,
+      venueId: staffRow.venue_id,
+    });
 
     const displayName = updatedStaff.display_name || staffRow.display_name || 'Staff';
 

@@ -13,6 +13,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { verifyRelayTicket, RELAY_PURPOSE_BILLING_EVENT } from '../../../src/lib/relay/relayTicket.js';
 import { applySubscription, applyInvoice } from '../../../src/lib/commander/billingState';
+import { invalidateCommanderStaffCache } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 
 function admin() {
@@ -85,6 +86,7 @@ export default async function handler(req, res) {
           .update({ stripe_customer_id: ev.session.customer_id, updated_at: new Date().toISOString() })
           .eq('venue_id', Number(ev.venue_id));
         if (error) throw error;
+        invalidateCommanderStaffCache({ venueId: Number(ev.venue_id) });
       }
       out = { ok: true, status: 'linked' };
     } else {

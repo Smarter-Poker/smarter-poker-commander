@@ -23,6 +23,7 @@ import { callBilling } from '../../src/lib/commander/billingRelay';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { verifyPhoneProof } from '../../src/lib/commander/phoneProof';
 import { ensureVenueSocialPage } from '../../src/lib/commander/clubAccountLink';
+import { invalidateCommanderStaffCache } from '../../src/lib/commander/auth';
 // Note: No auth guard - this route is called during REGISTRATION before any session exists.
 // It creates the user account itself, so no pre-existing auth is possible.
 // What it may NOT do is attach a room that already has an owner to the caller:
@@ -832,6 +833,12 @@ export default async function handler(req, res) {
           .update({ linked_user_id: userId })
           .eq('id', existingStaff.id), 'create-subscription:commander_staff.update');
       }
+
+      invalidateCommanderStaffCache({
+        staffId: existingStaff?.id,
+        userId,
+        venueId,
+      });
 
       // ─── 5.5 Auto-provision tables ─────────────────────────────────
       const tableCount = parseInt(clubInfo.tables) || 0;
