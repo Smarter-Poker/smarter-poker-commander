@@ -124,7 +124,175 @@ export async function drawerFiguresForDay(db, venueId, dayKey, deps) {
 
   figures.raw_ledger = roundMoney(rawLedgerDrawer(rows, bank ?? 0, classify));
 
-  return { activity: true, rows: rows.length, opening_bank: bank, figures, unavailable };
+  return {
+    activity: true,
+    rows: rows.length,
+    opening_bank: bank,
+    figures,
+    unavailable,
+    desk_customization: settingsRes?.data?.desk_customization || null,
+  };
+}
+
+function isFiniteNonBool(val) {
+  if (val === null || val === undefined || val === '' || typeof val === 'boolean') return false;
+  return Number.isFinite(Number(val));
+}
+
+/**
+ * Pure audit of desk_customization custody invariants:
+ *  1. Cage Vault (`cage_vault` / `vault_state`): balance / cash_bills_usd / chip_counts finite and >= 0
+ *  2. Player Markers (`player_markers`): no active marker has remaining < -0.01, original < 0, or remaining - original > 0.01
+ *  3. Player Safe-Deposit Chip Boxes (`player_boxes` / `player_chip_boxes` / `chip_boxes`):
+ *     balance >= -0.01 and, when complete history/entries array is present, matches signed deposit/withdrawal sum within 1 cent.
+ */
+export function auditDeskCustodyInvariants(deskCustomization) {
+  if (!deskCustomization || typeof deskCustomization !== 'object' || Array.isArray(deskCustomization)) {
+    return [];
+  }
+  const tc = deskCustomization.tc_config && typeof deskCustomization.tc_config === 'object'
+    ? deskCustomization.tc_config
+    : {};
+  const issues = [];
+
+  // 1. Cage Vault
+  const vault = tc.cage_vault ?? deskCustomization.cage_vault ?? tc.vault_state ?? deskCustomization.vault_state ?? null;
+  if (vault && typeof vault === 'object' && !Array.isArray(vault)) {
+    let vaultBroken = false;
+    let recordedVal = 0;
+    if (vault.balance !== undefined && vault.balance !== null) {
+      if (!isFiniteNonBool(vault.balance) || Number(vault.balance) < 0) {
+        vaultBroken = true;
+        recordedVal = isFiniteNonBool(vault.balance) ? Number(vault.balance) : -1;
+      }
+    }
+    if (!vaultBroken && vault.cash_bills_usd !== undefined && vault.cash_bills_usd !== null) {
+      if (!isFiniteNonBool(vault.cash_bills_usd) || Number(vault.cash_bills_usd) < 0) {
+        vaultBroken = true;
+        recordedVal = isFiniteNonBool(vault.cash_bills_usd) ? Number(vault.cash_bills_usd) : -1;
+      }
+    }
+    if (!vaultBroken && vault.chip_counts && typeof vault.chip_counts === 'object' && !Array.isArray(vault.chip_counts)) {
+      for (const countVal of Object.values(vault.chip_counts)) {
+        if (!isFiniteNonBool(countVal) || Number(countVal) < 0) {
+          vaultBroken = true;
+          recordedVal = isFiniteNonBool(countVal) ? Number(countVal) : -1;
+          break;
+        }
+      }
+    }
+    if (vaultBroken) {
+      issues.push({
+        figures: { recorded: roundMoney(recordedVal), minimum: 0 },
+        disagreeing: ['cage_vault'],
+        reference: 'minimum',
+        spread: roundMoney(Math.abs(recordedVal)),
+      });
+    }
+  }
+
+  // 2. Player Markers
+  const markers = tc.player_markers ?? deskCustomization.player_markers ?? null;
+  if (Array.isArray(markers)) {
+    const inactiveStatuses = new Set(['paid', 'settled', 'void', 'cancelled']);
+    for (const m of markers) {
+      if (!m || typeof m !== 'object') continue;
+      const status = String(m.status || 'active').trim().toLowerCase();
+      if (inactiveStatuses.has(status)) continue;
+      const rawOriginal = m.original_amount ?? m.amount_usd ?? m.amount ?? 0;
+      const rawRemaining = m.remaining_amount ?? m.remaining_usd ?? m.remaining ?? 0;
+      const origOk = isFiniteNonBool(rawOriginal);
+      const remOk = isFiniteNonBool(rawRemaining);
+      const orig = origOk ? Number(rawOriginal) : -1;
+      const rem = remOk ? Number(rawRemaining) : -1;
+      if (!origOk || !remOk || rem < -0.01 || orig < 0 || rem - orig > 0.01) {
+        const spread = roundMoney(Math.max(Math.abs(Math.min(0, rem)), Math.abs(Math.min(0, orig)), Math.max(0, rem - orig)));
+        issues.push({
+          ...(m.id ? { marker_id: m.id } : {}),
+          figures: { remaining_amount: roundMoney(rem), original_amount: roundMoney(orig) },
+          disagreeing: ['player_markers'],
+          reference: 'original_amount',
+          spread,
+        });
+      }
+    }
+  }
+
+  // 3. Player Safe-Deposit Chip Boxes
+  const boxes =
+    tc.player_boxes ??
+    tc.player_chip_boxes ??
+    tc.chip_boxes ??
+    deskCustomization.player_boxes ??
+    deskCustomization.player_chip_boxes ??
+    deskCustomization.chip_boxes ??
+    null;
+  if (Array.isArray(boxes)) {
+    for (const box of boxes) {
+      if (!box || typeof box !== 'object') continue;
+      const balOk = isFiniteNonBool(box.balance ?? 0);
+      const bal = balOk ? Number(box.balance ?? 0) : -1;
+      if (!balOk || bal < -0.01) {
+        issues.push({
+          ...(box.id ? { box_id: box.id } : {}),
+          ...(box.box_number ? { box_number: box.box_number } : {}),
+          figures: { recorded: roundMoney(bal), minimum: 0 },
+          disagreeing: ['player_chip_boxes'],
+          reference: 'minimum',
+          spread: roundMoney(Math.abs(bal)),
+        });
+        continue;
+      }
+
+      const rawEntries = Array.isArray(box.history)
+        ? box.history
+        : (Array.isArray(box.entries) ? box.entries : null);
+      const isTruncated =
+        box.history_truncated === true ||
+        box.entries_truncated === true ||
+        box.truncated === true;
+
+      if (rawEntries && !isTruncated) {
+        let sumCents = isFiniteNonBool(box.opening_balance) ? cents(box.opening_balance) : 0;
+        let malformedEntry = false;
+        for (const entry of rawEntries) {
+          if (!entry || typeof entry !== 'object') continue;
+          if (entry.signed_amount !== undefined) {
+            if (!isFiniteNonBool(entry.signed_amount)) {
+              malformedEntry = true;
+              break;
+            }
+            sumCents += cents(entry.signed_amount);
+            continue;
+          }
+          const act = String(entry.action ?? entry.type ?? '').trim().toLowerCase();
+          if (!isFiniteNonBool(entry.amount ?? 0)) {
+            malformedEntry = true;
+            break;
+          }
+          const amtCents = cents(entry.amount ?? 0);
+          if (act === 'deposit') {
+            sumCents += amtCents;
+          } else if (act === 'withdraw' || act === 'withdrawal' || act === 'close') {
+            sumCents -= amtCents;
+          }
+        }
+        const recomputed = sumCents / 100;
+        if (malformedEntry || Math.abs(cents(bal) - sumCents) > TOLERANCE_CENTS) {
+          issues.push({
+            ...(box.id ? { box_id: box.id } : {}),
+            ...(box.box_number ? { box_number: box.box_number } : {}),
+            figures: { recorded: roundMoney(bal), recomputed: roundMoney(recomputed) },
+            disagreeing: ['player_chip_boxes'],
+            reference: 'recomputed',
+            spread: roundMoney(Math.abs(bal - recomputed)),
+          });
+        }
+      }
+    }
+  }
+
+  return issues;
 }
 
 /** Venues with any cage row in the look-back window. */
@@ -188,6 +356,13 @@ export async function runCageReconciliation(db, deps = {}) {
         disagreeing: r.verdict.disagreeing,
         reference: r.verdict.reference,
         spread: r.verdict.spread,
+      });
+    }
+    for (const custodyIssue of auditDeskCustodyInvariants(r.day.desk_customization)) {
+      findings.push({
+        venue_id: r.venueId,
+        business_date: r.dayKey,
+        ...custodyIssue,
       });
     }
   }

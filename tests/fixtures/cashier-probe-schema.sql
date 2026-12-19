@@ -75,6 +75,80 @@ CREATE TABLE public.commander_staff (
 );
 CREATE TABLE public.commander_games (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), venue_id integer);
 CREATE TABLE public.commander_subscriptions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), venue_id integer);
+CREATE TABLE public.commander_self_exclusions (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  player_id uuid,
+  member_id uuid,
+  venue_id integer,
+  exclusion_type text NOT NULL DEFAULT 'self_exclusion',
+  exclusion_status text DEFAULT 'active',
+  scope text NOT NULL DEFAULT 'venue',
+  reason text,
+  duration_days integer,
+  expires_at timestamptz,
+  lifted_at timestamptz,
+  lifted_by uuid,
+  acknowledged boolean DEFAULT false,
+  created_at timestamptz DEFAULT now()
+);
+CREATE TABLE public.commander_spending_limits (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  player_id uuid,
+  member_id uuid,
+  daily_limit numeric,
+  weekly_limit numeric,
+  monthly_limit numeric,
+  session_limit numeric,
+  loss_limit numeric,
+  session_duration_limit integer,
+  time_limit_hours numeric,
+  enabled boolean DEFAULT true,
+  alerts_enabled boolean DEFAULT true,
+  cooling_off_enabled boolean DEFAULT false,
+  created_at timestamptz DEFAULT now(),
+  updated_at timestamptz DEFAULT now()
+);
+CREATE TABLE public.commander_floor_calls (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  venue_id integer NOT NULL REFERENCES public.poker_venues,
+  table_number integer NOT NULL DEFAULT 0,
+  reason text NOT NULL,
+  description text,
+  priority text DEFAULT 'normal',
+  status text DEFAULT 'pending',
+  called_by text,
+  responded_by uuid,
+  responded_at timestamptz,
+  resolved_at timestamptz,
+  resolution text,
+  urgent_alert_stage smallint NOT NULL DEFAULT 0,
+  created_at timestamptz DEFAULT now()
+);
+CREATE TABLE public.commander_player_boxes (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  venue_id integer NOT NULL REFERENCES public.poker_venues,
+  member_id uuid,
+  box_number text NOT NULL,
+  holder_name text NOT NULL,
+  deposit_balance_cents bigint NOT NULL DEFAULT 0,
+  status text NOT NULL DEFAULT 'active',
+  opened_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (venue_id, box_number)
+);
+CREATE TABLE public.commander_activity_log (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  venue_id integer,
+  table_number integer,
+  member_id uuid,
+  actor_id uuid,
+  actor_name text,
+  event_type text NOT NULL,
+  message text NOT NULL,
+  detail text,
+  metadata jsonb,
+  created_at timestamptz DEFAULT now()
+);
 GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
 REVOKE ALL ON public.commander_card_time_receipts, public.commander_cashier_memberships FROM service_role;
 GRANT SELECT ON public.commander_card_time_receipts TO service_role;

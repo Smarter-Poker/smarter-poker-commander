@@ -28,8 +28,10 @@ vi.mock('../../src/lib/commander/tableTabletAuth', async (orig) => ({ ...await o
 process.env.COMMANDER_STAFF_SESSION_SECRET = 'postgres-proof-session-secret';
 
 const { runCashierProbe, PROBE_VOID_REASON } = await import('../../src/lib/probe/cashierProbe.mjs');
-const { buildInvokers } = await import('../../pages/api/internal/cashier-probe.js');
-const { classifyCashTxType, summarizeCashierDay } = await import('../../pages/api/cashier');
+const { buildInvokers, callRoute } = await import('../../pages/api/internal/cashier-probe.js');
+const { default: cashierHandler, classifyCashTxType, summarizeCashierDay } = await import('../../pages/api/cashier');
+const { default: chipPreorderHandler } = await import('../../pages/api/cashier/chip-preorder');
+const { default: playerBoxesHandler } = await import('../../pages/api/cashier/player-boxes');
 const { memberTagFor } = await import('../../pages/api/cashier/title31');
 const { signStaffSession } = await import('../../src/lib/commander/auth');
 const { runCageReconciliation } = await import('../../src/lib/commander/cageReconciliationCheck');
@@ -52,7 +54,11 @@ const books = () => json(`SELECT json_build_object(
   'owed', (SELECT count(*) FROM commander_tournament_entries WHERE status <> 'cancelled' AND (payout_amount > 0 OR paid_at IS NOT NULL)),
   'deals', (SELECT count(*) FROM commander_tournaments WHERE jsonb_array_length(coalesce(final_payouts, '[]')) > 0),
   'open_drawers', (SELECT count(*) FROM commander_cashier_drawers WHERE status <> 'closed'),
-  'tickets', (SELECT json_agg(desk_customization->'tc_config'->'chip_fills' ORDER BY venue_id) FROM commander_venue_settings))`);
+  'tickets', (SELECT json_agg(desk_customization->'tc_config'->'chip_fills' ORDER BY venue_id) FROM commander_venue_settings),
+  'opening_banks', (SELECT json_agg(desk_customization->'tc_config'->'last_open_day' ORDER BY venue_id) FROM commander_venue_settings),
+  'player_boxes', (SELECT json_agg(desk_customization->'tc_config'->'player_boxes' ORDER BY venue_id) FROM commander_venue_settings),
+  'dedicated_boxes', (SELECT count(*) FROM commander_player_boxes),
+  'preorders', (SELECT count(*) FROM commander_floor_calls WHERE reason='chip_fill'))`);
 const drawers = () => json(`SELECT coalesce(json_agg(d ORDER BY opened_at), '[]') FROM commander_cashier_drawers d WHERE venue_id=${ids.venue}`);
 /** Closed drawers become yesterday's, so the next run has its own to check. */
 const aNewDay = () => sql(`UPDATE commander_cashier_drawers SET business_date = business_date - 1 WHERE status='closed'`);
@@ -81,13 +87,42 @@ function tournamentStandIns() {
 function deps(extra = {}) {
   const client = psqlClient();
   const alive = () => { if (gate.dead) throw new Error('the function was killed'); };
-  const raw = { ...buildInvokers('postgres-proof'), ...tournamentStandIns() };
+  const extendedInvokers = {
+    setOpeningBank: (s, body) => callRoute(cashierHandler, { method: 'PATCH', url: '/api/commander/cashier', body, session: s, requestId: 'postgres-proof' }),
+    readCashierSummary: (s, query) => callRoute(cashierHandler, { method: 'GET', url: '/api/commander/cashier', query, session: s, requestId: 'postgres-proof' }),
+    createChipPreorder: (s, body) => callRoute(chipPreorderHandler, { method: 'POST', url: '/api/commander/cashier/chip-preorder', body, session: s, requestId: 'postgres-proof' }),
+    listChipPreorders: (s, query) => callRoute(chipPreorderHandler, { method: 'GET', url: '/api/commander/cashier/chip-preorder', query, session: s, requestId: 'postgres-proof' }),
+    cancelChipPreorder: (s, body) => callRoute(chipPreorderHandler, { method: 'PATCH', url: '/api/commander/cashier/chip-preorder', body, session: s, requestId: 'postgres-proof' }),
+    playerBox: (s, body) => callRoute(playerBoxesHandler, { method: 'POST', url: '/api/commander/cashier/player-boxes', body, session: s, requestId: 'postgres-proof' }),
+    listPlayerBoxes: (s, query) => callRoute(playerBoxesHandler, { method: 'GET', url: '/api/commander/cashier/player-boxes', query, session: s, requestId: 'postgres-proof' }),
+  };
+  const raw = { ...buildInvokers('postgres-proof'), ...extendedInvokers, ...tournamentStandIns() };
   const invoke = {};
   for (const [name, fn] of Object.entries(raw)) {
     invoke[name] = async (...args) => { alive(); return extra.onCall ? extra.onCall(name, (patch) => fn(args[0], { ...args[1], ...patch }), args[1]) : fn(...args); };
   }
+  const withDelete = (t, base) => {
+    base.delete = () => {
+      const filters = [];
+      const esc = (v) => `'${String(v).replaceAll("'", "''")}'`;
+      const col = (c) => `"${String(c).replace(/[^a-z0-9_]/gi, '')}"`;
+      const del = {
+        eq(c, v) { filters.push(`${col(c)} = ${esc(v)}`); return del; },
+        like(c, v) { filters.push(`${col(c)} LIKE ${esc(v)}`); return del; },
+        then(ok, bad) {
+          alive();
+          const where = filters.length ? ` WHERE ${filters.join(' AND ')}` : '';
+          return sql(`DELETE FROM public."${String(t).replace(/[^a-z0-9_]/gi, '')}"${where}`, { role: 'service_role' })
+            .then(() => ({ data: [], error: null }), (e) => ({ data: null, error: { message: e.message } }))
+            .then(ok, bad);
+        },
+      };
+      return del;
+    };
+    return base;
+  };
   return {
-    db: { from: (t) => { alive(); return client.from(t); }, rpc: (f, a) => { alive(); return client.rpc(f, a); } },
+    db: { from: (t) => { alive(); return withDelete(t, client.from(t)); }, rpc: (f, a) => { alive(); return client.rpc(f, a); } },
     rawConfig: { venueId: String(ids.venue), memberId: ids.member, tournamentId: ids.tournament, staffId: ids.staff },
     invoke, memberTagFor, classify: classifyCashTxType, summarize: summarizeCashierDay,
     prepareStaff: async (row) => signStaffSession({ id: row.id, role: row.role, venue_id: row.venue_id, user_id: null, display_name: 'Cashier Probe', auth_type: 'pin' }),
@@ -113,7 +148,9 @@ describe('before the extension is run', () => {
     const report = await probe();
     expect(report.failures).toEqual([]);
     expect(report.skipped.map((s) => `${s.name} ${s.code}`).sort()).toEqual([
-      'add_time PREREQUISITE_MISSING', 'fill_ticket PREREQUISITE_MISSING', 'membership PREREQUISITE_MISSING', 'table_credit PREREQUISITE_MISSING',
+      'add_time PREREQUISITE_MISSING', 'chip_preorder_check PREREQUISITE_MISSING', 'fill_ticket PREREQUISITE_MISSING',
+      'membership PREREQUISITE_MISSING', 'opening_bank_check PREREQUISITE_MISSING', 'player_box_check PREREQUISITE_MISSING',
+      'table_credit PREREQUISITE_MISSING',
     ]);
     expect(report.steps.map((s) => s.name)).toEqual(expect.arrayContaining([
       'cash_buy_in_retry', 'cash_buy_in_receipt', 'title31_check', 'cash_buy_in_receipt_voided', 'cash_out_undo_confirm', 'chip_fill_undo_confirm',
@@ -146,6 +183,9 @@ describe('the extended sandbox', () => {
     for (const name of OPERATIONS) {
       expect(report.steps.map((s) => s.name)).toEqual(expect.arrayContaining([name, `${name}_confirm`, `${name}_undo`, `${name}_undo_confirm`]));
     }
+    expect(report.steps.map((s) => s.name)).toEqual(expect.arrayContaining([
+      'opening_bank_check', 'chip_preorder_check', 'player_box_check',
+    ]));
     expect(await books()).toEqual(start);
     // The prepaid and membership functions wrote their own void audit rows.
     expect(await json(`SELECT json_agg(kind ORDER BY kind) FROM (SELECT DISTINCT split_part(notes, ' ', 5) kind FROM commander_cash_transactions WHERE type='void') x`)).toEqual(['Membership:', 'Time']);
@@ -220,7 +260,7 @@ describe('a run that breaks part way', () => {
   it('a run killed after any cage or tournament call is cleaned by the next one', async () => {
     let total = 0;
     await probe({ onCall: (_n, go) => { total += 1; return go(); } });
-    expect(total).toBe(46);
+    expect(total).toBe(56);
     await aNewDay();
     const start = await books();
     for (let stop = 1; stop <= total; stop += 1) {
@@ -238,7 +278,10 @@ describe('a run that breaks part way', () => {
       expect(killed.ok).toBe(false);
       const next = await probe({ now: later });
       // The next run says so when it had to clean up, and finishes its own checks.
-      expect(next.failures.map((f) => f.code).every((c) => ['LEFTOVER_ENTRY', 'LEFTOVER_LEDGER_ROW', 'LEFTOVER_DRAWER', 'LEFTOVER_TICKET'].includes(c)), `killed after call ${stop}`).toBe(true);
+      expect(next.failures.map((f) => f.code).every((c) => [
+        'LEFTOVER_ENTRY', 'LEFTOVER_LEDGER_ROW', 'LEFTOVER_DRAWER', 'LEFTOVER_TICKET',
+        'LEFTOVER_OPENING_BANK', 'LEFTOVER_PREORDER', 'LEFTOVER_PLAYER_BOX',
+      ].includes(c)), `killed after call ${stop}`).toBe(true);
       expect(next.ok).toBe(!dirty);
       // The drawer was checked to the end by one of the two runs, never by neither and never twice.
       expect(next.skipped.filter((s) => s.code !== 'DONE_TODAY')).toEqual([]);

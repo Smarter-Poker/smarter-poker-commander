@@ -18,14 +18,19 @@ export const CASHIER_WINDOWS = {
     'cashierPageBasics.js', 'cashierChipActions.js', 'cashierMemberSales.js', 'cashierVoidAction.js',
     'useCashierPricing.js', 'useCashierLedger.js', 'useCashierDeepLinks.js', 'useCashierPlayerSearch.js',
     'usePlayerHistory.js', 'useCustomerDisplayMirror.js', 'useCashierShortcuts.js',
-    'useCashierMoneyAttempts.js', 'useMembershipQuote.js', 'useThermalPrinterLink.js',
+    'useCashierMoneyAttempts.js', 'useMembershipQuote.js', 'useThermalPrinterLink.js', 'CashierRuntimeEffects.jsx',
     'CashierMessages.jsx', 'CashierCameraView.jsx', 'CashierVoidReasonDialog.jsx', 'CashierStationShell.jsx',
     'CashierSelectedPlayerCard.jsx', 'CageDrawerLoadingShell.jsx', 'CashierPlayerEntries.jsx', 'CashierUnconfirmed.jsx',
     'CashierToolsPanel.jsx', 'CashierPreorderPickupBanner.jsx',
   )],
+  secondary: own(
+    'CashierSecondaryModals.jsx', 'CashierDialogParts.jsx', 'CashierTransactionLogPanel.jsx',
+    'CashierAddTimeModal.jsx', 'CashierBuyInModal.jsx', 'CashierMembershipModal.jsx',
+  ),
   registration: own(
     'CashierSeatAndTournamentModal.jsx', 'CashierPlayerLookup.jsx', 'CashierTournamentCard.jsx',
     'CashierTitle31Notices.jsx', 'CashierWalkUpFields.jsx', 'CashierVoucherBanner.jsx', 'CashierCashSeatPicker.jsx',
+    'CashierRegistrationSelectedBanner.jsx', 'useRegistrationCatalogAndSearch.js',
     'cashierRegistrationRules.js', 'cashierScanSignal.js', 'useTitle31Watch.js', 'useSatelliteVoucher.js',
   ),
   vault: own(

@@ -16,8 +16,9 @@ import { CASHIER_WINDOWS } from './helpers/cashierSource.js';
 
 const ROOT = join(__dirname, '..', '..');
 const DIR = 'src/components/commander/cashier';
-const CEILING = 1350;
-const PAGE_CEILING = 1150;
+const CEILING = 1300;
+const COMPONENT_JS_CEILING = 1000;
+const PAGE_CEILING = 1140;
 
 const listed = (dir) => readdirSync(join(ROOT, dir), { recursive: true }).map((name) => `${dir}/${name}`);
 const files = [
@@ -33,7 +34,10 @@ const cashierImports = (file) => [...read(file).matchAll(/^import [^;]*? from '(
   .filter((path) => path.startsWith(`${DIR}/`) && !path.endsWith('.css'));
 
 // Shared by several windows, and read by their own laws.
-const SHARED = ['cashierUtils', 'cageMemberIdentity', 'CobaltCashierActions', 'CashierOperationalAlerts'].map((name) => `${DIR}/${name}`);
+const SHARED = [
+  'cashierUtils', 'cageMemberIdentity', 'CobaltCashierActions', 'CashierOperationalAlerts',
+  'useTitle31Watch', 'CashierTitle31Notices',
+].map((name) => `${DIR}/${name}`);
 
 describe('cashier files stay readable', () => {
   it('reads the cashier pages and components', () => {
@@ -42,9 +46,17 @@ describe('cashier files stay readable', () => {
     expect(files.length).toBeGreaterThan(40);
   });
 
-  it(`no file is longer than ${CEILING} lines`, () => {
+  it(`no file is longer than ${CEILING} lines and no component JS/JSX exceeds ${COMPONENT_JS_CEILING} lines`, () => {
     expect(files.map((file) => [file, lines(read(file))]).filter(([, count]) => count > CEILING)).toEqual([]);
+    const componentJs = files.filter((file) => file.startsWith(`${DIR}/`) && /\.(jsx?|tsx?)$/.test(file));
+    expect(componentJs.map((file) => [file, lines(read(file))]).filter(([, count]) => count > COMPONENT_JS_CEILING)).toEqual([]);
     expect(lines(read('pages/commander/cashier.js'))).toBeLessThanOrEqual(PAGE_CEILING);
+    expect(lines(read('pages/commander/shift-handoff.js'))).toBeLessThanOrEqual(1050);
+    expect(lines(read('pages/api/cashier.js'))).toBeLessThanOrEqual(1300);
+    const backendSubroutes = listed('pages/api/cashier').filter((file) => /\.(jsx?|tsx?)$/.test(file));
+    expect(backendSubroutes.map((file) => [file, lines(read(file))]).filter(([, count]) => count > 1050)).toEqual([]);
+    const backendLibs = listed('src/lib/commander/cashier').filter((file) => /\.(jsx?|tsx?)$/.test(file));
+    expect(backendLibs.map((file) => [file, lines(read(file))]).filter(([, count]) => count > 950)).toEqual([]);
   });
 
   it('every file a window was split into is in the list the source laws read', () => {

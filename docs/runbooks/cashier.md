@@ -51,9 +51,14 @@ Codes are returned as `error.code` (tournament routes) or top-level `code`
 | `DAY_CLOSED` | The transaction's business day is closed. | Correct it with a manager adjustment on the open day instead. |
 | `INVALID_OPENING_BANK` | The opening bank entered on `PATCH /api/commander/cashier` (`set_opening_bank`) is missing, negative, or above $10,000,000. | Enter a valid opening bank between $0 and $10,000,000. |
 | `BUSINESS_DATE_CHANGED` | The room rolled over to a new business day before the opening bank save arrived. | Refresh the Cashier page and confirm the current business day before saving. |
-| `MANAGER_APPROVAL_REQUIRED`, `DUAL_CUSTODY_CHECK_UNAVAILABLE` | Above the room's Dual Custody Threshold a manager or owner must approve. | Manager PIN. |
+| `MANAGER_APPROVAL_REQUIRED`, `DUAL_CUSTODY_CHECK_UNAVAILABLE` | Above the room's Dual Custody Threshold (or high-dollar cash-out threshold, default $5,000) a manager or owner must approve. | Manager PIN. |
 | `SECOND_FACTOR_REQUIRED` | The room's policy requires an authenticator code for cage money. | Sign in with the linked account and code. |
 | `MEMBER_NOT_FOUND`, `INVALID_MEMBER`, `MEMBER_CHECK_UNAVAILABLE` | The member id on the transaction could not be verified. | Reselect the member. |
+| `SELF_EXCLUDED`, `MEMBER_BANNED`, `MEMBER_SUSPENDED`, `LIMIT_EXCEEDED`, `EXCLUSION_CHECK_UNAVAILABLE` | Responsible Gaming check blocked the member-linked inflow (`buy_in`, `add_on`, `time_purchase`, `membership`, or `/api/commander/cashier/chip-preorder`), or could not be read (503 fail-closed). Cash-outs and voids are never blocked. | Do not take money in from an excluded, banned, suspended, or over-limit member; retry on 503. |
+| `COMP_REQUIRES_MEMBER` | A `comp` buy-in or split-tender comp leg was submitted with no member card selected. | Select the member card before redeeming comps. |
+| `INSUFFICIENT_COMP_BALANCE` | The member's `comp_balance` is lower than the comp amount requested (or was spent concurrently). | Reduce the comp amount or use another tender. |
+| `UNBALANCED_SPLIT_TENDER` | A two-leg `split_tender` buy-in or add-on did not have two distinct valid payment methods summing to the transaction total. | Balance the two tender legs to match the total. |
+| `INVALID_DENOMINATIONS` | The optional strap/bill and chip `denominations` breakdown on `/api/commander/cashier/drawers` open or close contained negative, unknown, or non-numeric entries. | Enter valid non-negative counts for each denomination. |
 | `BOX_BELONGS_TO_ANOTHER_MEMBER` (player boxes) | The box number is another member's box. | Check the box number. |
 | `IDENTITY_CONFIRMATION_REQUIRED` (player boxes, markers) | The box or marker is under a name only; money out needs the cashier to confirm who the player is. | Confirm identity in the dialog. |
 | `MEMBERSHIP_NOT_POSTED` | A membership sale or refund did not post. | Retry the same request. |
@@ -106,6 +111,9 @@ before the next starts:
 | `add_time` (60 minutes) | `cashier/prepaid` POST and PATCH | the room's hourly rate (10) |
 | `membership` (weekly plan) | `cashier/membership` POST and PATCH | 10 cash |
 | `fill_ticket` (chip runner ticket, table 1, `src/lib/probe/cashierProbeTicket.mjs`) | `cashier/fills` POST and GET, moves no money | 10 |
+| `opening_bank_check` (sandbox opening bank round-trip, `src/lib/probe/cashierProbeExtended.mjs`) | `PATCH /api/commander/cashier` (`set_opening_bank`), `GET /api/commander/cashier`, restores prior `last_open_day` | 250 |
+| `chip_preorder_check` (sandbox chip pre-order round-trip, `src/lib/probe/cashierProbeExtended.mjs`) | `/api/commander/cashier/chip-preorder` POST, GET and PATCH, removes sandbox pre-order | 10 |
+| `player_box_check` (sandbox box `PROBE-BOX-1` deposit, idempotent replay, withdrawal and cleanup, `src/lib/probe/cashierProbeExtended.mjs`) | `/api/commander/cashier/player-boxes` POST and GET, removes `PROBE-BOX-1` | 10 |
 
 Each has the steps `<name>` (the route accepted it), `<name>_confirm` (exactly
 one ledger row, right type, amount, method and member or table; the drawer net
@@ -131,7 +139,8 @@ Reading the answer: `steps[]` has `name`, `ok`, `ms`, `detail`, `code`.
 step that was not checked and why; a skipped step alone never fails the run.
 
 A room provisioned before 2026-12-18 has no time rate, plan or dealer
-rotation, so `table_credit`, `add_time`, `membership` and `fill_ticket` are skipped with
+rotation, so `table_credit`, `add_time`, `membership`, `fill_ticket`,
+`opening_bank_check`, `chip_preorder_check` and `player_box_check` are skipped with
 `PREREQUISITE_MISSING`. Running `scripts/sandbox/extend-cashier-sandbox.sql`
 once adds them and marks the room; after that a missing one is a failure.
 
@@ -145,6 +154,9 @@ once adds them and marks the room; after that a missing one is a failure.
 | `no_leftover_drawer` (`LEFTOVER_DRAWER`) | An earlier run was cut off with its drawer open. This run closed it at what it should hold (`leftover_close_drawer`, note `Cashier Probe Recovery`). Look at that earlier run. |
 | `no_leftover_drawer` (`DRAWER_NOT_OURS`), `drawer_day` (`DRAWER_STILL_OPEN`) | The probe's staff row holds a drawer the probe did not open, or one that would not close. It was left alone and no drawer was checked; everything else was. Nobody can sign in as that staff row, so find out who wrote it, then close it on Cashier Drawers with a manager's PIN. |
 | `no_leftover_ticket` (`LEFTOVER_TICKET`) | An earlier run was cut off with its chip runner ticket in the list. This run cancelled and removed it. |
+| `no_leftover_opening_bank` (`LEFTOVER_OPENING_BANK`) | An earlier run was cut off before restoring the sandbox opening bank. This run cleared the leftover probe record. |
+| `no_leftover_preorder` (`LEFTOVER_PREORDER`) | An earlier run was cut off with a sandbox chip pre-order still present. This run cancelled and deleted it. |
+| `no_leftover_player_box` (`LEFTOVER_PLAYER_BOX`) | An earlier run was cut off with `PROBE-BOX-1` still present. This run removed `PROBE-BOX-1`. |
 | `no_leftover_entry` (`LEFTOVER_ENTRY`) | An earlier run did not undo itself. This run undid it; look at that earlier run's failure. |
 | `scan_member` | The cashier scan is broken (or the probe card changed). |
 | `register_left_nothing` (`REGISTER_LEFT_ENTRY`) | Registration answered with an error after writing the entry. It was undone; treat as a registration incident. |
@@ -167,6 +179,9 @@ once adds them and marks the room; after that a missing one is a failure.
 | `drawer_add`, `drawer_add_retry`, `drawer_drop`, `drawer_moves_confirm` | Cash to or from the bank is refused, counted twice or wrong. |
 | `drawer_close`, `drawer_close_confirm` (`DRAWER_CLOSE_WRONG`) | The close was refused, or an exact count came out over or short. |
 | `fill_ticket`, `fill_ticket_confirm`, `fill_ticket_undo`, `fill_ticket_undo_confirm` | Chip runner tickets cannot be created, listed or cancelled. No money is involved. |
+| `opening_bank_check` (`OPENING_BANK_SET_FAILED`, `OPENING_BANK_READ_FAILED`, `OPENING_BANK_WRONG`) | Saving `set_opening_bank` failed, `GET /api/commander/cashier` `summary.opening_bank` did not reflect it, or restoring the prior opening bank state did not complete. |
+| `chip_preorder_check` (`PREORDER_CREATE_FAILED`, `PREORDER_LIST_FAILED`, `PREORDER_WRONG`, `PREORDER_CANCEL_FAILED`) | Creating, listing, cancelling or cleaning up a sandbox chip pre-order failed. |
+| `player_box_check` (`PLAYER_BOX_DEPOSIT_FAILED`, `PLAYER_BOX_REPLAY_FAILED`, `PLAYER_BOX_REPLAY_WRONG`, `PLAYER_BOX_WITHDRAW_FAILED`, `PLAYER_BOX_WRONG`, `PLAYER_BOX_LIST_FAILED`) | Depositing into `PROBE-BOX-1`, replaying the same idempotency key without double-crediting, withdrawing back to zero or cleaning up `PROBE-BOX-1` failed. |
 | `<operation>_confirm` (`LEDGER_ROW_COUNT`, `OPERATION_WRONG`) | The route said yes but the ledger, the drawer net or the member is not what it should be. Money-affecting: treat as an incident. |
 | `<operation>_undo`, `<operation>_undo_confirm` | The void was refused, or did not put the ledger, drawer, card minutes or membership back. Later operations are skipped as `STOPPED`, and the next run cleans up first. |
 | `books_after_registration` | The registration's undo left money live; the cage operations were not started. |
@@ -191,7 +206,12 @@ expected drawer four ways: `cashier_summary` (`summarizeCashierDay` exported fro
 `pages/api/cashier.js`), `close_day` (Close Day), `z_report` (Shift Handoff / Z
 tape) and `raw_ledger` (a direct sum). More than one cent apart is a finding:
 `venue_id`, `business_date`, `figures`, `disagreeing` (legs away from the
-majority), `reference`, `spread`. A venue that cannot be read is in `errors`.
+majority), `reference`, `spread`. It also runs `auditDeskCustodyInvariants`
+(`src/lib/commander/cageReconciliationCheck.js`) over each checked venue's
+`desk_customization` to verify non-negative Cage Vault balances (`cage_vault`),
+valid active Player Marker bounds (`player_markers`), and non-negative Player
+Safe-Deposit Chip Box balances matching their complete signed history within one
+cent (`player_chip_boxes`). A venue that cannot be read is in `errors`.
 Either fails the run.
 
 What a finding means: two screens are telling the cage different numbers for

@@ -9,7 +9,7 @@ import { generateCashierUuid, buildStaffOverrideHeaders, extractErrorMessage, fo
 export async function sellTime(staff, {
   venueId, receiptOptions, timePricingUnavailable, setMessage, actionLoading, setActionLoading, selectedPlayer,
   setSelectedPlayer, setShowAddTime, setSelectedTime, timePayMethod, emitCustomerDisplay, fetchData,
-  getSelectedTimeOption, playSuccessSound, showSuccessPopup,
+  getSelectedTimeOption, playSuccessSound, showSuccessPopup, onPrintFailed = null, onNetworkRetryAvailable = null,
 }) {
   if (actionLoading) return;
   if (timePricingUnavailable) {
@@ -58,9 +58,13 @@ export async function sellTime(staff, {
     });
     const json = await readJson(res);
     if (!res.ok || !json?.prepaid_settled) {
+      if (res.status >= 500) {
+        onNetworkRetryAvailable?.({ key: `prepaid_${operation}`, label: `Table Time (${timeLabelPkg})`, action: 'addtime', staff });
+      }
       setMessage({ type: 'error', text: extractErrorMessage(json, 'Prepaid Purchase Unconfirmed. Press Collect Again: It Records Once.'), about: operation });
       return;
     }
+    onNetworkRetryAvailable?.(null);
     if (apiData(json).voided_at) {
       sessionStorage.removeItem(purchaseSlot);
       setMessage({ type: 'warning', text: 'This Purchase Was Already Voided. Review Its Cashier Receipt.' });
@@ -80,6 +84,7 @@ export async function sellTime(staff, {
     if (wasReplayed) {
       setMessage({ type: 'success', text: 'Purchase Already Recorded - Balance Confirmed', about: operation });
       fetchData();
+      broadcastChange('cashier');
       broadcastChange('members');
       return;
     }
@@ -93,6 +98,8 @@ export async function sellTime(staff, {
       detail: `${timeLabel} - ${selectedPlayer.player_name}`,
       balance: `New Balance: ${newHrs}h ${newRm > 0 ? `${newRm}m` : ''}`.trim(),
     });
+    const { autoPrintThermalReceipt, signCashierReceiptUrl } = await loadCashierUtils();
+    const receiptVerificationUrl = await signCashierReceiptUrl(commanderFetch, transaction?.id, venueId);
     emitCustomerDisplay({
       title: 'Table Time Purchase',
       playerName: selectedPlayer.player_name,
@@ -101,20 +108,28 @@ export async function sellTime(staff, {
       items: [{ label: `Table Time (${timeLabelPkg})`, amount: price }],
       total: price,
       status: 'completed',
+      ...(receiptVerificationUrl ? { receiptVerificationUrl } : {}),
     });
     setMessage({ type: 'success', text: `Added ${timeLabel}, ${formatCurrency(price)}, ${selectedPlayer.player_name}`, about: operation });
     fetchData();
+    broadcastChange('cashier');
     broadcastChange('members');
 
-    const { autoPrintThermalReceipt } = await loadCashierUtils();
-    await autoPrintThermalReceipt({
+    const printTx = {
       ...transaction,
       type: 'time_purchase',
       timeLabel,
       new_balance_minutes: newBalance,
-    }, receiptOptions);
+    };
+    const printed = await autoPrintThermalReceipt(printTx, receiptOptions);
+    if (!printed) {
+      onPrintFailed?.(printTx);
+    } else {
+      onPrintFailed?.(null);
+    }
   } catch (err) {
     console.warn('Add time error:', err);
+    onNetworkRetryAvailable?.({ key: `prepaid_${operation}`, label: `Table Time (${timeLabelPkg})`, action: 'addtime', staff });
     setMessage({ type: 'error', text: 'Add Time Failed, Please Try Again', about: operation });
   } finally {
     setActionLoading(false);
@@ -125,7 +140,7 @@ export async function sellMembership(staff, {
   club, venueId, receiptOptions, membershipPricingUnavailable, MEMBERSHIP_TIERS, setMessage, actionLoading,
   setActionLoading, selectedPlayer, setSelectedPlayer, setShowMembership, selectedTier, memberPayMethod,
   emitCustomerDisplay, fetchData, membershipPromo, membershipQuote, membershipQuoteError, playSuccessSound,
-  showSuccessPopup,
+  showSuccessPopup, onPrintFailed = null, onNetworkRetryAvailable = null,
 }) {
   if (actionLoading) return;
   if (membershipPricingUnavailable) {
@@ -193,15 +208,20 @@ export async function sellMembership(staff, {
     if (!res.ok || !json?.membership_settled) {
       // Only an explicit database refusal proves this operation made no write.
       if (json?.code === 'MEMBERSHIP_NOT_POSTED') sessionStorage.removeItem(slot);
+      else if (res.status >= 500) {
+        onNetworkRetryAvailable?.({ key: `membership_${operation}`, label: `${tierInfo.label} Membership`, action: 'membership', staff });
+      }
       setMessage({ type: 'error', text: extractErrorMessage(json, 'Membership Receipt Unconfirmed. Retry The Same Request.'), about: operation });
       return;
     }
+    onNetworkRetryAvailable?.(null);
     const transaction = apiData(json);
     sessionStorage.removeItem(slot);
     if (!club.current()) return;
     const membership = json.membership;
     setSelectedPlayer(prev => prev?.id === memberId ? { ...prev, ...membership } : prev);
     fetchData();
+    broadcastChange('cashier');
     broadcastChange('members');
     if (transaction.voided_at) {
       setMessage({ type: 'warning', text: 'This Membership Receipt Was Already Voided.' });
@@ -219,17 +239,26 @@ export async function sellMembership(staff, {
       title: 'Membership Updated', amount: formatCurrency(price),
       detail: `${planName} Membership - ${name}`, balance: `Expires: ${expires}`,
     });
+    const { autoPrintThermalReceipt, signCashierReceiptUrl } = await loadCashierUtils();
+    const receiptVerificationUrl = await signCashierReceiptUrl(commanderFetch, transaction?.id, venueId);
     emitCustomerDisplay({
       title: 'Membership Updated', playerName: name,
       items: [{ label: `${planName} Membership`, amount: price }], total: price, status: 'completed',
+      ...(receiptVerificationUrl ? { receiptVerificationUrl } : {}),
     });
     setMessage({ type: 'success', text: `${planName} Membership, ${formatCurrency(price)}, ${name}`, about: operation });
-    const { autoPrintThermalReceipt } = await loadCashierUtils();
-    await autoPrintThermalReceipt({
+    const printTx = {
       ...transaction, tier: planName, expires,
-    }, receiptOptions);
+    };
+    const printed = await autoPrintThermalReceipt(printTx, receiptOptions);
+    if (!printed) {
+      onPrintFailed?.(printTx);
+    } else {
+      onPrintFailed?.(null);
+    }
   } catch (err) {
     console.warn('Membership settlement error:', err);
+    onNetworkRetryAvailable?.({ key: `membership_${operation}`, label: `${tierInfo.label} Membership`, action: 'membership', staff });
     setMessage({ type: 'error', text: 'Check The Cashier Receipt. If Unconfirmed, Retry The Same Membership Request.', about: operation });
   } finally {
     setActionLoading(false);

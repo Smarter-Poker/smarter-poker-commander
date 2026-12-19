@@ -45,11 +45,77 @@ function sanitizeDisplayQrUrl(raw) {
 }
 
 export const CASHIER_DISPLAY_CHANNEL = 'commander_cashier_customer_display';
+export const CASHIER_DISPLAY_LANG_KEY = 'commander_cashier_display_lang';
 
 export const CASHIER_MIRROR_EVENT = 'cashier_snapshot';
 export function getCashierMirrorChannelName(venueId) {
   return `commander-cashier-mirror-${venueId}`;
 }
+
+const DISPLAY_COPY = {
+  en: {
+    cageMonitor: 'Poker Cage Monitor',
+    liveStatus: 'Cross-Device Live',
+    localStatus: 'Local Mirror',
+    welcomeHeading: 'Welcome To The Poker Cage',
+    welcomeBody: 'Your Live Buy-In, Chip Cash-Out, Time Purchase, And Comp Balance Summary Will Appear Here Automatically.',
+    displayReady: 'Cashier Display Ready',
+    missingVenueAlert: 'Open With ?venue_id=<ID> Or Sign In On This Cashier Terminal',
+    compBalance: 'Comp Balance',
+    tableTimeRemaining: 'Table Time Remaining',
+    inProgress: 'Transaction In Progress At The Cashier Counter',
+    receiptQrAlt: 'Digital Receipt QR',
+    receiptQrHeading: 'Paperless Receipt QR',
+    receiptQrHint: 'Scan With Phone Camera To Save Verified Receipt',
+    passQrAlt: 'Digital Member Pass QR',
+    passQrHeading: 'Digital Member Pass',
+    passQrHint: 'Scan To Open Your Mobile Poker Room Card',
+    totalAmount: 'Total Amount',
+    footerVerify: 'Please Verify Your Receipt Before Leaving The Cage',
+    poweredBy: 'Powered By Smarter.Poker',
+    defaultTxTitle: 'Cage Transaction',
+    statuses: {
+      completed: 'Transaction Complete',
+      paid: 'Paid',
+      processing: 'Processing',
+      pending: 'Pending Confirmation',
+      voided: 'Voided',
+      cancelled: 'Cancelled',
+      active: 'Live Cage Summary',
+    },
+  },
+  es: {
+    cageMonitor: 'Monitor De Caja De Poker',
+    liveStatus: 'En Vivo Multi-Pantalla',
+    localStatus: 'Espejo Local',
+    welcomeHeading: 'Bienvenido A La Caja De Poker',
+    welcomeBody: 'Su Resumen En Vivo De Compra De Fichas, Cobro, Tiempo De Mesa Y Saldo De Comps Aparecerá Aquí Automáticamente.',
+    displayReady: 'Pantalla De Caja Lista',
+    missingVenueAlert: 'Abra Con ?venue_id=<ID> O Inicie Sesión En Esta Terminal De Caja',
+    compBalance: 'Saldo De Comps',
+    tableTimeRemaining: 'Tiempo De Mesa Restante',
+    inProgress: 'Transacción En Curso En La Ventanilla De Caja',
+    receiptQrAlt: 'Código QR De Recibo Digital',
+    receiptQrHeading: 'Recibo Digital Sin Papel',
+    receiptQrHint: 'Escanee Para Recibo Digital Verificado',
+    passQrAlt: 'Código QR De Pase Digital',
+    passQrHeading: 'Pase Digital De Miembro',
+    passQrHint: 'Escanee Para Guardar Tarjeta Digital',
+    totalAmount: 'Monto Total',
+    footerVerify: 'Verifique Su Recibo Antes De Retirarse De La Caja',
+    poweredBy: 'Impulsado Por Smarter.Poker',
+    defaultTxTitle: 'Transacción De Caja',
+    statuses: {
+      completed: 'Transacción Completada',
+      paid: 'Pagado',
+      processing: 'Procesando',
+      pending: 'Confirmación Pendiente',
+      voided: 'Anulado',
+      cancelled: 'Cancelado',
+      active: 'Resumen De Caja En Vivo',
+    },
+  },
+};
 
 function formatCurrency(val) {
   if (val === null || val === undefined || val === '') return '';
@@ -69,23 +135,49 @@ function formatDurationMinutes(minutes) {
   return rem > 0 ? `${hrs} Hr ${rem} Min` : `${hrs} Hr`;
 }
 
-function resolveSnapshotIllustration(snapshot) {
-  const signal = [
-    snapshot?.type,
-    snapshot?.title,
-    ...asArray(snapshot?.items).map((item) => item?.label),
-  ].filter(Boolean).join(' ').toLowerCase();
-
-  if (signal.includes('tournament') && (signal.includes('cash') || signal.includes('payout') || signal.includes('winning'))) {
+export function resolveSnapshotIllustration(snapshot) {
+  const rawType = String(snapshot?.type || snapshot?.transactionType || '').trim().toLowerCase();
+  if (rawType === 'chip_fill' || rawType === 'table_credit' || rawType === 'fill' || rawType === 'credit' || rawType === 'drawer') {
+    return 'daily-cage-drawer.webp';
+  }
+  if (rawType === 'tournament_payout' || rawType === 'payout') {
     return 'tool-tournament-cash-out.webp';
   }
-  if (signal.includes('tournament') || signal.includes('rebuy') || signal.includes('re-entry') || signal.includes('registration')) {
+  if (rawType === 'tournament_reg' || rawType === 'register' || rawType === 'tournament_registration') {
+    return 'tool-tournament-registration.webp';
+  }
+  if (rawType === 'cash_out' || rawType === 'cash-out') {
+    return 'tool-cash-out-chips.webp';
+  }
+  if (rawType === 'add_time' || rawType === 'time' || rawType === 'time_purchase') {
+    return 'tool-add-time.webp';
+  }
+  if (rawType === 'membership' || rawType === 'membership_fee' || rawType === 'update_membership') {
+    return 'tool-update-membership.webp';
+  }
+  if (rawType === 'buy_in' || rawType === 'buy-in' || rawType === 'buyin') {
+    return 'tool-cash-buyin.webp';
+  }
+
+  const signal = [
+    rawType,
+    snapshot?.title,
+    ...asArray(snapshot?.items).map((item) => (typeof item === 'string' ? item : item?.label)),
+  ].filter(Boolean).join(' ').toLowerCase();
+
+  if (signal.includes('chip_fill') || signal.includes('chip fill') || signal.includes('table_credit') || signal.includes('table credit') || signal.includes('cage drawer')) {
+    return 'daily-cage-drawer.webp';
+  }
+  if (signal.includes('tournament_payout') || signal.includes('payout') || (signal.includes('tournament') && (signal.includes('cash') || signal.includes('winning')))) {
+    return 'tool-tournament-cash-out.webp';
+  }
+  if (signal.includes('tournament') || signal.includes('tournament_reg') || signal.includes('register') || signal.includes('rebuy') || signal.includes('re-entry') || signal.includes('registration')) {
     return 'tool-tournament-registration.webp';
   }
   if (signal.includes('cash_out') || signal.includes('cash-out') || signal.includes('cash out') || signal.includes('redeem')) {
     return 'tool-cash-out-chips.webp';
   }
-  if (signal.includes('time') || signal.includes('seat hour')) {
+  if (signal.includes('add_time') || signal.includes('time') || signal.includes('seat hour')) {
     return 'tool-add-time.webp';
   }
   if (signal.includes('membership') || signal.includes('tier') || signal.includes('member card') || signal.includes('renewal')) {
@@ -134,6 +226,7 @@ function normalizeSnapshot(payload) {
     venueName: payload.venueName ? String(payload.venueName) : '',
     playerName: payload.playerName ? String(payload.playerName) : '',
     type: payload.type || payload.transactionType ? String(payload.type || payload.transactionType).toLowerCase() : '',
+    defaultTitle: !payload.title,
     title: payload.title ? String(payload.title) : 'Cage Transaction',
     items,
     total: hasTotal ? formatCurrency(rawTotal) : '',
@@ -172,7 +265,31 @@ export default function CashierCustomerDisplay() {
   const [receivedSnapshot, setReceivedSnapshot] = useState(null);
   const [resolvedVenueId, setResolvedVenueId] = useState('');
   const [realtimeConnected, setRealtimeConnected] = useState(false);
+  const [lang, setLang] = useState('en');
   const wakeLockRef = useRef(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      if (window.localStorage.getItem(CASHIER_DISPLAY_LANG_KEY) === 'es') {
+        setLang('es');
+      }
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const toggleLang = () => {
+    setLang((prev) => {
+      const next = prev === 'es' ? 'en' : 'es';
+      try {
+        window.localStorage.setItem(CASHIER_DISPLAY_LANG_KEY, next);
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  };
 
   const snapshot = receivedSnapshot?.venueId === resolvedVenueId ? receivedSnapshot.data : null;
 
@@ -339,8 +456,11 @@ export default function CashierCustomerDisplay() {
     }
   };
 
+  const copy = DISPLAY_COPY[lang] || DISPLAY_COPY.en;
   const displayVenue = snapshot?.venueName || clubName || 'Club Commander Poker Room';
-  const statusMeta = STATUS_STYLES[snapshot?.status] || STATUS_STYLES.active;
+  const baseStatusMeta = STATUS_STYLES[snapshot?.status] || STATUS_STYLES.active;
+  const statusKey = STATUS_STYLES[snapshot?.status] ? snapshot.status : 'active';
+  const statusMeta = { ...baseStatusMeta, label: copy.statuses[statusKey] || baseStatusMeta.label };
   const activeIllustration = snapshot ? resolveSnapshotIllustration(snapshot) : 'scan-player-card.webp';
 
   return (
@@ -379,7 +499,7 @@ export default function CashierCustomerDisplay() {
             </div>
             <div className="min-w-0 flex-1">
               <p className="text-[11px] sm:text-xs font-bold uppercase tracking-widest text-[#BDD0E2]">
-                Poker Cage Monitor
+                {copy.cageMonitor}
               </p>
               <h1 className="text-xl sm:text-2xl font-extrabold text-[#F2F7FF] truncate">
                 {displayVenue}
@@ -387,37 +507,52 @@ export default function CashierCustomerDisplay() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-5 sm:shrink-0">
+          <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-4 sm:shrink-0">
             <div
               role="status"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border border-[#46627D] text-[#F2F7FF]"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-bold border border-[#46627D] text-[#F2F7FF]"
               style={{
                 backgroundImage: realtimeConnected ? 'var(--sd-cobalt)' : 'var(--sd-control)',
                 boxShadow: 'var(--sd-row-depth)',
               }}
             >
               <Wifi className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>{realtimeConnected ? 'Cross-Device Live' : 'Local Mirror'}</span>
+              <span>{realtimeConnected ? copy.liveStatus : copy.localStatus}</span>
             </div>
-            <div className="text-right">
-              <p className="text-sm sm:text-2xl font-mono font-bold tabular-nums text-[#F2F7FF]">
-                {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
-              </p>
-              <p className="text-[11px] sm:text-xs text-[#9FB3C8]">
-                {formatClientDate(now, { weekday: 'short', month: 'short', day: 'numeric' })}
-              </p>
+            <div className="flex items-center gap-2 sm:gap-3 ml-auto">
+              <div className="text-right">
+                <p className="text-xs sm:text-2xl font-mono font-bold tabular-nums text-[#F2F7FF]">
+                  {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
+                </p>
+                <p className="text-[11px] sm:text-xs text-[#9FB3C8]">
+                  {formatClientDate(now, { weekday: 'short', month: 'short', day: 'numeric' })}
+                </p>
+              </div>
+              <SatinButton
+                variant="secondary"
+                type="button"
+                pressed={lang === 'es'}
+                onClick={toggleLang}
+                data-testid="cashier-display-lang-toggle"
+                aria-label="Switch Display Language"
+                title="Switch Display Language"
+                style={{ minWidth: 48, minHeight: 48 }}
+                className="w-12 h-12 sm:w-16 sm:h-16 p-0 rounded-xl font-extrabold text-xs sm:text-sm flex items-center justify-center shrink-0"
+              >
+                {lang === 'es' ? 'EN' : 'ES'}
+              </SatinButton>
+              <SatinButton
+                variant="secondary"
+                type="button"
+                onClick={toggleFullscreen}
+                aria-label="Toggle Fullscreen"
+                title="Toggle Fullscreen"
+                style={{ minWidth: 48, minHeight: 48 }}
+                className="w-12 h-12 sm:w-16 sm:h-16 p-0 rounded-xl flex items-center justify-center shrink-0"
+              >
+                <Maximize2 className="w-5 h-5" aria-hidden="true" />
+              </SatinButton>
             </div>
-            <SatinButton
-              variant="secondary"
-              type="button"
-              onClick={toggleFullscreen}
-              aria-label="Toggle Fullscreen"
-              title="Toggle Fullscreen"
-              style={{ minWidth: 48, minHeight: 48 }}
-              className="w-12 h-12 sm:w-16 sm:h-16 p-0 rounded-xl flex items-center justify-center shrink-0"
-            >
-              <Maximize2 className="w-5 h-5" aria-hidden="true" />
-            </SatinButton>
           </div>
         </header>
 
@@ -465,10 +600,10 @@ export default function CashierCustomerDisplay() {
                   {displayVenue}
                 </p>
                 <h2 className="text-2xl sm:text-5xl cmd-tv-desktop-text-5xl font-extrabold text-[#F2F7FF] tracking-tight mb-3 sm:mb-4">
-                  Welcome To The Poker Cage
+                  {copy.welcomeHeading}
                 </h2>
                 <p className="text-sm sm:text-lg text-[#BDD0E2] max-w-xl mx-auto mb-5 sm:mb-8">
-                  Your Live Buy-In, Chip Cash-Out, Time Purchase, And Comp Balance Summary Will Appear Here Automatically.
+                  {copy.welcomeBody}
                 </p>
                 {resolvedVenueId ? (
                   <div
@@ -476,14 +611,14 @@ export default function CashierCustomerDisplay() {
                     style={{ backgroundImage: 'var(--sd-cobalt)', boxShadow: 'var(--sd-key-depth)' }}
                   >
                     <CheckCircle2 className="w-4 h-4 text-[#FFFFFF]" aria-hidden="true" />
-                    Cashier Display Ready
+                    {copy.displayReady}
                   </div>
                 ) : (
                   <div
                     role="alert"
                     className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-full bg-[#EF4444]/15 border border-[#EF4444]/45 text-xs sm:text-sm font-semibold text-[#F2F7FF]"
                   >
-                    Open With ?venue_id=&lt;ID&gt; Or Sign In On This Cashier Terminal
+                    {copy.missingVenueAlert}
                   </div>
                 )}
               </div>
@@ -512,7 +647,7 @@ export default function CashierCustomerDisplay() {
                   />
                   <div className="min-w-0">
                     <p className="text-xs font-bold uppercase tracking-widest text-[#BDD0E2] mb-1">
-                      {snapshot.title}
+                      {snapshot.defaultTitle ? copy.defaultTxTitle : snapshot.title}
                     </p>
                     {snapshot.playerName && (
                       <h2 className="text-2xl sm:text-3xl font-extrabold text-[#F2F7FF] truncate">
@@ -547,7 +682,7 @@ export default function CashierCustomerDisplay() {
                       </div>
                       <div>
                         <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">
-                          Comp Balance
+                          {copy.compBalance}
                         </p>
                         <p className="text-2xl font-mono font-extrabold text-[#F2F7FF] tabular-nums">
                           {snapshot.compBalance}
@@ -565,7 +700,7 @@ export default function CashierCustomerDisplay() {
                       </div>
                       <div>
                         <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">
-                          Table Time Remaining
+                          {copy.tableTimeRemaining}
                         </p>
                         <p className="text-2xl font-mono font-extrabold text-[#F2F7FF] tabular-nums">
                           {formatDurationMinutes(snapshot.timeRemainingMinutes)}
@@ -606,7 +741,7 @@ export default function CashierCustomerDisplay() {
                 ) : (
                   <SatinPanel depth="inset" className="rounded-2xl px-6 py-8 text-center">
                     <p className="text-base font-semibold text-[#BDD0E2]">
-                      Transaction In Progress At The Cashier Counter
+                      {copy.inProgress}
                     </p>
                   </SatinPanel>
                 )}
@@ -622,16 +757,16 @@ export default function CashierCustomerDisplay() {
                     <SatinPanel depth="inset" className="rounded-2xl p-4 flex items-center gap-4">
                       <img
                         src={qrImageUrl(snapshot.receiptVerificationUrl, { quietZone: 2 })}
-                        alt="Digital Receipt QR"
+                        alt={copy.receiptQrAlt}
                         data-testid="cashier-customer-receipt-qr"
                         className="w-24 h-24 rounded-xl bg-white p-1.5 shrink-0"
                       />
                       <div className="min-w-0">
                         <p className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
-                          Paperless Receipt QR
+                          {copy.receiptQrHeading}
                         </p>
                         <p className="text-xs text-[#BDD0E2] mt-1">
-                          Scan With Phone Camera To Save Verified Receipt
+                          {copy.receiptQrHint}
                         </p>
                       </div>
                     </SatinPanel>
@@ -640,16 +775,16 @@ export default function CashierCustomerDisplay() {
                     <SatinPanel depth="inset" className="rounded-2xl p-4 flex items-center gap-4">
                       <img
                         src={qrImageUrl(snapshot.digitalPassUrl, { quietZone: 2 })}
-                        alt="Digital Member Pass QR"
+                        alt={copy.passQrAlt}
                         data-testid="cashier-customer-pass-qr"
                         className="w-24 h-24 rounded-xl bg-white p-1.5 shrink-0"
                       />
                       <div className="min-w-0">
                         <p className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
-                          Digital Member Pass
+                          {copy.passQrHeading}
                         </p>
                         <p className="text-xs text-[#BDD0E2] mt-1">
-                          Scan To Open Your Mobile Poker Room Card
+                          {copy.passQrHint}
                         </p>
                       </div>
                     </SatinPanel>
@@ -664,7 +799,7 @@ export default function CashierCustomerDisplay() {
                   style={{ backgroundImage: 'var(--sd-cobalt)', boxShadow: 'var(--sd-key-depth)' }}
                 >
                   <span className="text-lg sm:text-xl font-bold uppercase tracking-wider text-[#F2F7FF]">
-                    Total Amount
+                    {copy.totalAmount}
                   </span>
                   <span className="text-3xl sm:text-4xl font-mono font-extrabold text-[#FFFFFF] tabular-nums">
                     {snapshot.total}
@@ -681,10 +816,10 @@ export default function CashierCustomerDisplay() {
           style={{ backgroundImage: 'var(--sd-navy)', boxShadow: 'var(--sd-panel-depth)' }}
         >
           <p className="text-xs sm:text-sm text-[#BDD0E2]">
-            Please Verify Your Receipt Before Leaving The Cage
+            {copy.footerVerify}
           </p>
           <p className="text-xs font-semibold tracking-wider text-[#A9BDD1]">
-            Powered By Smarter.Poker
+            {copy.poweredBy}
           </p>
         </footer>
       </div>

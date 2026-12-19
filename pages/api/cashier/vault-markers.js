@@ -9,86 +9,58 @@
  * (`vault_state`, `drop_reconciliations`, `player_markers`) and logs every write
  * to `commander_audit_logs` with a tamper-evident SHA-256 `computeAuditEntryHash`.
  */
-import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardCageSecondFactor, guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
 import { denyUnlessRole, CASHIER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { openPinGate } from '../../../src/lib/commander/pinGuessBudget';
-import { normalizeDualApprovalThresholds } from '../../../src/lib/commander/auditChain';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { computeAuditEntryHash } from '../../../src/lib/commander/auditChain';
 import { businessDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
-import {
-  DEFAULT_VAULT_DENOMINATIONS,
-  DEFAULT_DROP_TOLERANCE_USD,
-  DEFAULT_MARKER_DUAL_SIGNOFF_USD,
-  calculateVaultBalance,
-  reconcileDropBox,
-  evaluateMarkerRequest,
-  computeMarkerAgeing,
-} from '../../../src/lib/commander/cageVault';
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
 import { refuseIfDayClosed } from '../../../src/lib/commander/closedDayGuard';
 import {
-  evaluateMemberExclusionRecord,
-  exclusionAppliesToVenue,
-  checkPlayerSelfExclusion,
-  EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
-} from '../../../src/lib/commander/selfExclusionGuard';
+  DEFAULT_MEMBER_MARKER_LIMIT_USD,
+  MANAGER_SIGNOFF_ROLES,
+  MAX_MARKER_AMOUNT_USD,
+  MAX_OPEN_MARKERS,
+  MEMBER_SELECT_COLUMNS,
+  boundedMoney,
+  buildVaultGetPayload,
+  escapeIlikeLiteral,
+  evaluateCandidateMemberExclusions,
+  extractVaultDeskState,
+  fetchVenueMemberById,
+  isOpenMarker,
+  isSameStaffPerson,
+  normalizeIdentityToken,
+  parsePolicyLimit,
+  roundMoney,
+  trimMarkerLedger,
+} from '../../../src/lib/commander/cashier/vaultMarkersHelpers';
+import {
+  buildNewMarkerObject,
+  buildReconcileDropMutation,
+  buildRepayMarkerMutation,
+  buildUpdateVaultMutation,
+  evaluateIssueMarkerApproval,
+  finalizeIssuedMarkerRecord,
+} from '../../../src/lib/commander/cashier/vaultMarkersActions';
 
-const MAX_DROP_RECONCILIATIONS = 200;
-const MAX_PLAYER_MARKERS = 500;
-const MAX_MONEY_USD = 50000000;
-// 2026-12-09: bounds on one marker request. A single marker may not exceed
-// the cashier's per-transaction ceiling (pages/api/cashier.js MAX_TXN_AMOUNT),
-// and the room may not carry more open markers than the ledger keeps: the
-// list used to be cut to its newest 500 entries, so the 501st marker silently
-// erased the oldest one, paid or not.
-export const MAX_MARKER_AMOUNT_USD = 1000000;
-export const MAX_OPEN_MARKERS = MAX_PLAYER_MARKERS;
-export const DEFAULT_MEMBER_MARKER_LIMIT_USD = 5000;
-
-function parsePolicyLimit(raw) {
-  if (raw === undefined || raw === null || raw === '') return null;
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n < 0) return null;
-  return roundMoney(Math.min(n, MAX_MARKER_AMOUNT_USD));
-}
-
-const MEMBER_SELECT_COLUMNS =
-  'id, venue_id, user_id, first_name, last_name, phone, email, membership_status, membership_active, notes';
-
-const EXCLUSION_SELECT_COLUMNS =
-  'id, member_id, player_id, venue_id, exclusion_type, exclusion_status, scope, reason, expires_at, lifted_at';
-
-const GLOBAL_EXCLUSION_SCOPES = new Set(['network', 'global', 'all']);
-
-function exclusionAppliesToVenueOrGlobal(row, venueId) {
-  if (!row) return false;
-  const scope = String(row.scope || '').trim().toLowerCase();
-  if (GLOBAL_EXCLUSION_SCOPES.has(scope)) return true;
-  if (!scope && (row.venue_id === null || row.venue_id === undefined || row.venue_id === '')) {
-    return true;
-  }
-  return exclusionAppliesToVenue(row, venueId);
-}
+export {
+  MAX_MARKER_AMOUNT_USD,
+  MAX_OPEN_MARKERS,
+  DEFAULT_MEMBER_MARKER_LIMIT_USD,
+  isSameStaffPerson,
+  trimMarkerLedger,
+};
 
 function normalizeLookupName(value) {
   return String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
-}
-
-function normalizeIdentityToken(value) {
-  if (value === undefined || value === null) return '';
-  return String(value).trim().toLowerCase();
-}
-
-function escapeIlikeLiteral(value) {
-  return String(value || '').replace(/[\\%_]/g, '\\$&');
 }
 
 /**
@@ -180,71 +152,6 @@ export function resolveServerMarkerLimit(tcConfig, memberId, playerName) {
   };
 }
 
-/**
- * Fail-closed, case-insensitive dual-custody identity check.
- * Returns true (same person / unverifiable -> refuse) if either requester or
- * co-signer lacks a verifiable identity token or if any normalized identity
- * token overlaps between them.
- */
-export function isSameStaffPerson(staff, pinCheck) {
-  const reqIds = new Set(
-    [staff?.id, staff?.user_id, staff?.linked_user_id]
-      .map(normalizeIdentityToken)
-      .filter(Boolean)
-  );
-  const coIds = new Set(
-    [pinCheck?.staffId, pinCheck?.userId, pinCheck?.linkedUserId]
-      .map(normalizeIdentityToken)
-      .filter(Boolean)
-  );
-
-  if (reqIds.size === 0 || coIds.size === 0) {
-    return true;
-  }
-
-  for (const id of reqIds) {
-    if (coIds.has(id)) return true;
-  }
-  return false;
-}
-
-async function fetchVenueMemberById(supabase, venueId, rawId) {
-  const cleanId = String(rawId || '').trim();
-  if (!cleanId) return { member: null, error: null, invalidSyntax: false };
-
-  let { data: memberRow, error: memberErr } = await supabase
-    .from('commander_members')
-    .select(MEMBER_SELECT_COLUMNS)
-    .eq('venue_id', venueId)
-    .eq('id', cleanId)
-    .maybeSingle();
-
-  if (memberErr) {
-    if (String(memberErr.code || '') === '22P02') {
-      return { member: null, error: null, invalidSyntax: true };
-    }
-    return { member: null, error: memberErr, invalidSyntax: false };
-  }
-
-  if (!memberRow && cleanId !== cleanId.toLowerCase()) {
-    const lowerRes = await supabase
-      .from('commander_members')
-      .select(MEMBER_SELECT_COLUMNS)
-      .eq('venue_id', venueId)
-      .eq('id', cleanId.toLowerCase())
-      .maybeSingle();
-    if (lowerRes.error) {
-      if (String(lowerRes.error.code || '') === '22P02') {
-        return { member: null, error: null, invalidSyntax: true };
-      }
-      return { member: null, error: lowerRes.error, invalidSyntax: false };
-    }
-    memberRow = lowerRes.data;
-  }
-
-  return { member: memberRow || null, error: null, invalidSyntax: false };
-}
-
 async function findVenueMembersByName(supabase, venueId, playerName) {
   const cleanName = String(playerName || '').trim().replace(/\s+/g, ' ');
   const targetNorm = normalizeLookupName(cleanName);
@@ -299,8 +206,6 @@ function selectCanonicalCandidate(candidates, tcConfig) {
   if (!Array.isArray(candidates) || candidates.length === 0) return null;
   if (candidates.length === 1) return candidates[0];
 
-  // Conservatively prefer any member carrying the strictest explicit stored limit,
-  // then active membership, breaking ties deterministically by canonical id.
   return [...candidates].sort((a, b) => {
     const limA = lookupMemberStoredLimit(tcConfig, a?.id, '')?.limit ?? null;
     const limB = lookupMemberStoredLimit(tcConfig, b?.id, '')?.limit ?? null;
@@ -316,19 +221,11 @@ function selectCanonicalCandidate(candidates, tcConfig) {
 }
 
 /**
- * Resolves and validates the patron for marker issuance:
- *  - Explicit member_id MUST exist in `commander_members` at `venueId` (404 otherwise; 503 on DB error).
- *  - Omitted member_id collects ALL exact normalized-name matches in `commander_members` at `venueId`
- *    plus any prior venue marker `member_id` for that name so omitting `member_id` or name collisions
- *    can NEVER bypass stored caps, bans, or self-exclusions.
- *  - Enforces member status (`banned`/`suspended`/`self_excluded`/`is_self_excluded`), note tags, AND
- *    `commander_self_exclusions` across BOTH `player_id` (including linked `commander_members.user_id`
- *    and member IDs) AND `member_id`, plus phone/email checks — respecting scope (`network`/`global`/`all`
- *    or matching `venue_id`) and active expiry/lifted state. Fails closed with 503 on any DB error.
+ * Resolves and validates the patron for marker issuance.
  */
 async function resolveAndCheckMarkerPatron(
   supabase,
-  { venueId, rawMemberId, rawPlayerName, existingMarkers, tcConfig }
+  { venueId, rawMemberId, rawPlayerName, existingMarkers, tcConfig },
 ) {
   const cleanRawMemberId = rawMemberId !== undefined && rawMemberId !== null
     ? String(rawMemberId).trim()
@@ -336,9 +233,6 @@ async function resolveAndCheckMarkerPatron(
   const candidateMembers = [];
   const seenCandidateIds = new Set();
   const extraLinkedIds = [];
-  // The ONLY id a marker may be attributed to: the member the cashier
-  // selected, re-read at this venue. Every name-matched candidate below feeds
-  // the refusals (ban, self-exclusion, cap, outstanding) and nothing else.
   let verifiedMemberId = null;
 
   const addCandidate = (row) => {
@@ -386,15 +280,14 @@ async function resolveAndCheckMarkerPatron(
     }
     for (const m of byName.members) addCandidate(m);
 
-    // Also inspect prior venue markers matching this normalized player_name for any linked member_id
     const targetNorm = normalizeLookupName(rawPlayerName);
     const priorLinkedIds = Array.from(
       new Set(
         (Array.isArray(existingMarkers) ? existingMarkers : [])
           .filter((m) => m && m.member_id && normalizeLookupName(m.player_name) === targetNorm)
           .map((m) => String(m.member_id).trim())
-          .filter(Boolean)
-      )
+          .filter(Boolean),
+      ),
     );
     for (const linkedId of priorLinkedIds) {
       if (seenCandidateIds.has(normalizeIdentityToken(linkedId))) continue;
@@ -417,163 +310,13 @@ async function resolveAndCheckMarkerPatron(
     }
   }
 
-  const nowMs = Date.now();
-
-  // 1. Check ALL candidate member rows for ban/suspension/self-exclusion before issuing credit
-  for (const candidate of candidateMembers) {
-    if (candidate?.is_self_excluded === true) {
-      return {
-        error: {
-          status: 403,
-          code: 'PLAYER_SELF_EXCLUDED',
-          message: 'Active Self-Exclusion On File',
-        },
-      };
-    }
-    const memberVerdict = evaluateMemberExclusionRecord({ member: candidate, nowMs });
-    if (memberVerdict.excluded) {
-      return {
-        error: {
-          status: 403,
-          code: 'PLAYER_SELF_EXCLUDED',
-          message: memberVerdict.reason || 'Player Is Excluded From Marker Issuance',
-        },
-      };
-    }
-  }
-
-  // 2. Query commander_self_exclusions across BOTH player_id (member.id + linked member.user_id)
-  //    AND member_id (matching compRedemptionGuard.js & promotionCompliance.js), failing closed
-  //    with 503 on any DB error.
-  const uniqueMemberIds = Array.from(
-    new Set(
-      [
-        ...candidateMembers.map((m) => (m?.id !== undefined && m?.id !== null ? String(m.id).trim() : '')),
-        ...extraLinkedIds,
-      ].filter(Boolean)
-    )
-  );
-  const uniquePlayerIds = Array.from(
-    new Set(
-      [
-        ...uniqueMemberIds,
-        ...candidateMembers.map((m) =>
-          m?.user_id !== undefined && m?.user_id !== null ? String(m.user_id).trim() : ''
-        ),
-      ].filter(Boolean)
-    )
-  );
-
-  const exclusionQueries = [];
-  if (uniquePlayerIds.length > 0) {
-    exclusionQueries.push(
-      supabase
-        .from('commander_self_exclusions')
-        .select(EXCLUSION_SELECT_COLUMNS)
-        .in('player_id', uniquePlayerIds)
-        .is('lifted_at', null)
-        .limit(50)
-    );
-  }
-  if (uniqueMemberIds.length > 0) {
-    exclusionQueries.push(
-      supabase
-        .from('commander_self_exclusions')
-        .select(EXCLUSION_SELECT_COLUMNS)
-        .in('member_id', uniqueMemberIds)
-        .is('lifted_at', null)
-        .limit(50)
-    );
-  }
-
-  if (exclusionQueries.length > 0) {
-    try {
-      const results = await Promise.all(exclusionQueries);
-      for (const res of results) {
-        if (res?.error) {
-          console.warn('[Vault Markers] Self-exclusion lookup error:', res.error.message || res.error);
-          return {
-            error: {
-              status: 503,
-              code: 'EXCLUSION_CHECK_UNAVAILABLE',
-              message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
-            },
-          };
-        }
-        for (const row of Array.isArray(res?.data) ? res.data : []) {
-          if (!exclusionAppliesToVenueOrGlobal(row, venueId)) continue;
-          const verdict = evaluateMemberExclusionRecord({ exclusionRow: row, nowMs });
-          if (verdict.excluded) {
-            return {
-              error: {
-                status: 403,
-                code: 'PLAYER_SELF_EXCLUDED',
-                message: verdict.reason || 'Active Self-Exclusion On File',
-              },
-            };
-          }
-        }
-      }
-    } catch (err) {
-      console.warn('[Vault Markers] Self-exclusion evaluation error:', err?.message || err);
-      return {
-        error: {
-          status: 503,
-          code: 'EXCLUSION_CHECK_UNAVAILABLE',
-          message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
-        },
-      };
-    }
-  }
-
-  // 3. Preserve phone/email cross-row self-exclusion checks across all candidate members
-  const uniquePhones = Array.from(
-    new Set(candidateMembers.map((m) => (m?.phone ? String(m.phone).trim() : '')).filter(Boolean))
-  );
-  const uniqueEmails = Array.from(
-    new Set(candidateMembers.map((m) => (m?.email ? String(m.email).trim() : '')).filter(Boolean))
-  );
-  for (const playerPhone of uniquePhones) {
-    const phoneVerdict = await checkPlayerSelfExclusion(supabase, { venueId, playerPhone });
-    if (phoneVerdict.excluded) {
-      return {
-        error: {
-          status: 403,
-          code: 'PLAYER_SELF_EXCLUDED',
-          message: phoneVerdict.reason || 'Active Self-Exclusion On File',
-        },
-      };
-    }
-    if (phoneVerdict.unavailable) {
-      return {
-        error: {
-          status: 503,
-          code: 'EXCLUSION_CHECK_UNAVAILABLE',
-          message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
-        },
-      };
-    }
-  }
-  for (const playerEmail of uniqueEmails) {
-    const emailVerdict = await checkPlayerSelfExclusion(supabase, { venueId, playerEmail });
-    if (emailVerdict.excluded) {
-      return {
-        error: {
-          status: 403,
-          code: 'PLAYER_SELF_EXCLUDED',
-          message: emailVerdict.reason || 'Active Self-Exclusion On File',
-        },
-      };
-    }
-    if (emailVerdict.unavailable) {
-      return {
-        error: {
-          status: 503,
-          code: 'EXCLUSION_CHECK_UNAVAILABLE',
-          message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
-        },
-      };
-    }
+  const exclusionError = await evaluateCandidateMemberExclusions(supabase, {
+    venueId,
+    candidateMembers,
+    extraLinkedIds,
+  });
+  if (exclusionError) {
+    return { error: exclusionError };
   }
 
   const memberRow = selectCanonicalCandidate(candidateMembers, tcConfig);
@@ -594,35 +337,6 @@ async function resolveAndCheckMarkerPatron(
   };
 }
 
-function isOpenMarker(m) {
-  if (!m || typeof m !== 'object') return false;
-  const status = String(m.status || 'active').trim().toLowerCase();
-  if (status === 'paid' || status === 'settled' || status === 'void' || status === 'cancelled') return false;
-  return roundMoney(Number(m.remaining_usd ?? 0)) > 0;
-}
-
-/**
- * Keep the ledger within MAX_PLAYER_MARKERS without ever dropping an open
- * marker: only the oldest settled ones make room. The list is newest first.
- */
-export function trimMarkerLedger(markers) {
-  if (markers.length <= MAX_PLAYER_MARKERS) return markers;
-  let excess = markers.length - MAX_PLAYER_MARKERS;
-  const keep = new Array(markers.length).fill(true);
-  for (let i = markers.length - 1; i >= 0 && excess > 0; i -= 1) {
-    if (!isOpenMarker(markers[i])) { keep[i] = false; excess -= 1; }
-  }
-  return markers.filter((_, i) => keep[i]);
-}
-
-function boundedMoney(value) {
-  const n = Number(value);
-  return Number.isFinite(n) && n >= 0 && n <= MAX_MONEY_USD;
-}
-const VALID_PAYMENT_METHODS = new Set(['cash', 'chips', 'wire', 'check']);
-const MANAGER_SIGNOFF_ROLES = new Set(['owner', 'manager', 'admin']);
-const VALID_DENOM_KEYS = new Set(DEFAULT_VAULT_DENOMINATIONS.map((d) => String(d.denom)));
-
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -633,40 +347,6 @@ function getSupabase() {
   return _supabase;
 }
 
-function roundMoney(value) {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return 0;
-  const rounded = Math.round((n + Number.EPSILON) * 100) / 100;
-  return Object.is(rounded, -0) ? 0 : rounded;
-}
-
-function sanitizeChipCounts(raw) {
-  const clean = {};
-  for (const { denom } of DEFAULT_VAULT_DENOMINATIONS) {
-    clean[String(denom)] = 0;
-  }
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return clean;
-  }
-  for (const [k, v] of Object.entries(raw)) {
-    const normalizedKey = String(k).replace(/^chip_/i, '').replace(/[$,\s]/g, '');
-    if (!VALID_DENOM_KEYS.has(normalizedKey)) continue;
-    const qty = Number(v);
-    if (Number.isFinite(qty) && qty >= 0) {
-      clean[normalizedKey] = Math.min(10000000, Math.round(qty));
-    }
-  }
-  return clean;
-}
-
-function buildMarkerNumber() {
-  const suffix = crypto.randomBytes(2).toString('hex').toUpperCase();
-  return `MRK-${suffix}`;
-}
-
-// 2026-12-08 (wave 2): every wrong sign-off PIN is counted against the
-// signed-in staff member's guess budget (src/lib/commander/pinGuessBudget.js).
-// `staff` is the verified session row; `venueId` is already bound to it.
 async function verifyManagerPin(supabase, venueId, pinCode, staff) {
   const cleanPin = String(pinCode || '').trim();
   if (!cleanPin) {
@@ -716,7 +396,6 @@ async function verifyManagerPin(supabase, venueId, pinCode, staff) {
 
   const role = String(managerRow.role || '').toLowerCase();
   if (!MANAGER_SIGNOFF_ROLES.has(role)) {
-    // A valid PIN of somebody who may not sign off is a failure too.
     return failed('Manager Or Owner PIN Required');
   }
 
@@ -744,7 +423,7 @@ async function logVaultAudit(
     previousHash,
     entryHash,
     metadata = {},
-  }
+  },
 ) {
   try {
     let staffId = null;
@@ -801,7 +480,7 @@ export function findPlayerOutstandingUsd(markers, memberId, playerName, extraNam
   const nameCandidates = new Set(
     [playerName, ...(Array.isArray(extraNames) ? extraNames : [])]
       .map(normalizeLookupName)
-      .filter(Boolean)
+      .filter(Boolean),
   );
   let sum = 0;
 
@@ -820,10 +499,6 @@ export function findPlayerOutstandingUsd(markers, memberId, playerName, extraNam
     const matchesMember = Boolean(cleanMemberId && markerMemberId && markerMemberId === cleanMemberId);
     const matchesName = Boolean(markerName && nameCandidates.has(markerName));
 
-    // Include matching canonical member_id (case-insensitive), plus:
-    //  - any unlinked marker (!markerMemberId) matching normalized player name, OR
-    //  - when cleanMemberId is empty, any marker matching normalized player name
-    //    regardless of whether the prior marker carried a member_id.
     if (matchesMember || (matchesName && (!cleanMemberId || !markerMemberId))) {
       sum = roundMoney(sum + remaining);
     }
@@ -852,8 +527,6 @@ export default async function handler(req, res) {
         : await guardWriteStaff(req, res);
     if (!staff) return;
     if (denyUnlessRole(res, staff, CASHIER_ROLES, 'The Vault')) return;
-    // Cage money asks for the second factor when the role's policy row is ON
-    // (all Commander rows installed OFF; 2026-12-11, security lane X3).
     if (req.method !== 'GET' && !(await guardCageSecondFactor(req, res, staff))) return;
 
     const venue_id =
@@ -880,88 +553,30 @@ export default async function handler(req, res) {
       return res.status(500).json({ success: false, error: 'Database Error' });
     }
 
-    const currentDesk =
-      settingsRow?.desk_customization && typeof settingsRow.desk_customization === 'object'
-        ? { ...settingsRow.desk_customization }
-        : {};
-    const currentTcConfig =
-      currentDesk.tc_config && typeof currentDesk.tc_config === 'object'
-        ? { ...currentDesk.tc_config }
-        : {};
-
-    const currentVaultState =
-      currentTcConfig.vault_state && typeof currentTcConfig.vault_state === 'object'
-        ? {
-            chip_counts: sanitizeChipCounts(currentTcConfig.vault_state.chip_counts),
-            cash_bills_usd: roundMoney(Math.max(0, Number(currentTcConfig.vault_state.cash_bills_usd) || 0)),
-            updated_at: currentTcConfig.vault_state.updated_at || null,
-            updated_by: currentTcConfig.vault_state.updated_by || null,
-            note: currentTcConfig.vault_state.note || '',
-          }
-        : {
-            chip_counts: sanitizeChipCounts({}),
-            cash_bills_usd: 0,
-            updated_at: null,
-            updated_by: null,
-            note: '',
-          };
-
-    const currentDrops = Array.isArray(currentTcConfig.drop_reconciliations)
-      ? currentTcConfig.drop_reconciliations.filter((item) => item && typeof item === 'object')
-      : [];
-
-    const currentMarkers = Array.isArray(currentTcConfig.player_markers)
-      ? currentTcConfig.player_markers
-          .filter((item) => item && typeof item === 'object')
-          .map((m) => ({
-            ...m,
-            repayments: Array.isArray(m.repayments) ? [...m.repayments] : [],
-          }))
-      : [];
-
-    const previousAuditHash =
-      typeof currentTcConfig.vault_audit_head_hash === 'string' && currentTcConfig.vault_audit_head_hash
-        ? currentTcConfig.vault_audit_head_hash
-        : 'GENESIS';
+    const {
+      currentTcConfig,
+      currentVaultState,
+      currentDrops,
+      currentMarkers,
+      previousAuditHash,
+    } = extractVaultDeskState(settingsRow);
 
     if (req.method === 'GET') {
-      const markerAgeing = computeMarkerAgeing(currentMarkers);
-      const vaultBalance = calculateVaultBalance({
-        chipCounts: currentVaultState.chip_counts,
-        cashBillsUsd: currentVaultState.cash_bills_usd,
-        markerReceivablesUsd: markerAgeing.totalOutstandingUsd,
-      });
-
-      const sortedDrops = [...currentDrops].sort(
-        (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
-      );
-      const sortedMarkers = [...currentMarkers].sort(
-        (a, b) => new Date(b.issued_at || b.created_at || 0).getTime() - new Date(a.issued_at || a.created_at || 0).getTime()
-      );
-
       return res.status(200).json({
         success: true,
-        data: {
+        data: buildVaultGetPayload({
           venue_id,
-          business_date: businessDate,
-          vault_state: currentVaultState,
-          vault_balance: vaultBalance,
-          drop_reconciliations: sortedDrops,
-          player_markers: sortedMarkers,
-          marker_ageing: markerAgeing,
-          default_denominations: DEFAULT_VAULT_DENOMINATIONS,
-          default_member_limit_usd: resolveServerMarkerLimit(currentTcConfig, null, '').serverPolicyLimitUsd,
-          dual_signoff_threshold_usd: DEFAULT_MARKER_DUAL_SIGNOFF_USD,
-          drop_tolerance_usd: DEFAULT_DROP_TOLERANCE_USD,
-        },
+          businessDate,
+          currentVaultState,
+          currentDrops,
+          currentMarkers,
+          defaultMemberLimitUsd: resolveServerMarkerLimit(currentTcConfig, null, '').serverPolicyLimitUsd,
+        }),
       });
     }
 
-    // Refuse mutating vault, drop-reconciliation, and marker writes when the
-    // venue's business day has been closed (consistent with all cashier money routes).
     if (await refuseIfDayClosed(supabase, res, venue_id)) return;
 
-    // POST mutations
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const action = String(body.action || '').trim().toLowerCase();
     const actor = staff.display_name || staff.name || staff.email || 'Staff';
@@ -981,223 +596,58 @@ export default async function handler(req, res) {
     let responseExtras = {};
 
     if (action === 'update_vault') {
-      const rawCash = body.cash_bills_usd ?? body.cashBillsUsd ?? currentVaultState.cash_bills_usd;
-      const parsedCash = Number(rawCash);
-      if (!Number.isFinite(parsedCash) || parsedCash < 0 || parsedCash > MAX_MONEY_USD) {
-        return res.status(400).json({
-          success: false,
-          error: 'Cash Bills Amount Must Be Zero Or Greater',
-        });
-      }
-
-      const rawCounts = body.chip_counts ?? body.chipCounts ?? currentVaultState.chip_counts;
-      const cleanCounts = sanitizeChipCounts(rawCounts);
-      const cleanCash = roundMoney(parsedCash);
-
-      nextVaultState = {
-        chip_counts: cleanCounts,
-        cash_bills_usd: cleanCash,
-        updated_at: nowIso,
-        updated_by: actor,
-        note: cleanNote,
-      };
-
-      const markerAgeing = computeMarkerAgeing(nextMarkers);
-      const vaultBalance = calculateVaultBalance({
-        chipCounts: nextVaultState.chip_counts,
-        cashBillsUsd: nextVaultState.cash_bills_usd,
-        markerReceivablesUsd: markerAgeing.totalOutstandingUsd,
-      });
-
-      auditAction = 'cage_vault_updated';
-      auditTargetType = 'cage_vault';
-      auditTargetId = String(venue_id);
-      auditTargetName = 'Main Cage Vault';
-      auditMetadata = {
-        business_date: businessDate,
-        total_chips_usd: vaultBalance.totalChipsUsd,
-        cash_bills_usd: vaultBalance.cashBillsUsd,
-        marker_receivables_usd: vaultBalance.markerReceivablesUsd,
-        total_cage_bankroll_usd: vaultBalance.totalCageBankrollUsd,
-        chip_counts: cleanCounts,
-        note: cleanNote || null,
-      };
-
-      responseExtras = {
-        vault_state: nextVaultState,
-        vault_balance: vaultBalance,
-        marker_ageing: markerAgeing,
-      };
-    } else if (action === 'reconcile_drop') {
-      const expectedTableDropUsd = Number(
-        body.expected_table_drop_usd ?? body.expectedTableDropUsd ?? 0
-      );
-      const countedDropUsd = Number(body.counted_drop_usd ?? body.countedDropUsd ?? 0);
-      const tableOpenersUsd = Number(body.table_openers_usd ?? body.tableOpenersUsd ?? 0);
-      const tableClosersUsd = Number(body.table_closers_usd ?? body.tableClosersUsd ?? 0);
-      const fillsUsd = Number(body.fills_usd ?? body.fillsUsd ?? 0);
-      const creditsUsd = Number(body.credits_usd ?? body.creditsUsd ?? 0);
-      // 2026-12-08 (wave 2): the tolerance decides whether a manager must sign
-      // the count, and it came from the request, so a cashier could send a
-      // huge tolerance and skip the sign-off for any shortage. The room's own
-      // configured tolerance (Settings, Dual Approval) is the ceiling; a
-      // request may only make it stricter.
-      const roomToleranceUsd = normalizeDualApprovalThresholds(
-        currentTcConfig.dual_approval_thresholds
-      ).variance_tolerance_usd;
-      const requestedToleranceUsd =
-        body.tolerance_usd !== undefined || body.toleranceUsd !== undefined
-          ? Number(body.tolerance_usd ?? body.toleranceUsd)
-          : NaN;
-      const toleranceUsd =
-        Number.isFinite(requestedToleranceUsd) && requestedToleranceUsd >= 0
-          ? Math.min(requestedToleranceUsd, roomToleranceUsd)
-          : roomToleranceUsd;
-
-      if (
-        !Number.isFinite(expectedTableDropUsd) ||
-        !Number.isFinite(countedDropUsd) ||
-        expectedTableDropUsd < 0 ||
-        countedDropUsd < 0
-      ) {
-        return res.status(400).json({
-          success: false,
-          error: 'Expected Drop And Counted Drop Must Be Valid Non-Negative Amounts',
-        });
-      }
-      if (![expectedTableDropUsd, countedDropUsd, tableOpenersUsd, tableClosersUsd, fillsUsd, creditsUsd].every(boundedMoney)) {
-        return res.status(400).json({
-          success: false,
-          code: 'AMOUNT_OUT_OF_RANGE',
-          error: 'Drop Amounts Must Be Between Zero And The Room Maximum',
-        });
-      }
-
-      const calc = reconcileDropBox({
-        expectedTableDropUsd,
-        countedDropUsd,
-        tableOpenersUsd,
-        tableClosersUsd,
-        fillsUsd,
-        creditsUsd,
-        toleranceUsd,
-      });
-
-      let managerSignoffVerified = false;
-      let managerSignoffActor = null;
-
-      if (calc.requiresManagerSignoff) {
-        if (!String(managerPinInput || '').trim()) {
-          return res.status(403).json({
-            success: false,
-            error: 'Manager PIN Required For Drop Variance Above Tolerance',
-            code: 'MANAGER_PIN_REQUIRED',
-            data: { reconciliation: calc },
-          });
-        }
-
-        const pinCheck = await verifyManagerPin(supabase, venue_id, managerPinInput, staff);
-        if (!pinCheck.verified) {
-          if (pinCheck.refusal?.retryAfter) res.setHeader('Retry-After', pinCheck.refusal.retryAfter);
-          return res.status(pinCheck.refusal ? pinCheck.refusal.status : 403).json({
-            success: false,
-            error: pinCheck.error || 'Invalid Manager PIN',
-            code: pinCheck.refusal ? pinCheck.refusal.code : 'INVALID_MANAGER_PIN',
-          });
-        }
-        if (isSameStaffPerson(staff, pinCheck)) {
-          return res.status(403).json({
-            success: false,
-            code: 'CO_SIGNER_IS_REQUESTER',
-            error: 'A Different Manager Must Co-Sign This Action',
-          });
-        }
-
-        managerSignoffVerified = true;
-        managerSignoffActor = pinCheck.actorName;
-      }
-
-      const rawTable = body.table_number ?? body.tableNumber;
-      const parsedTable =
-        rawTable !== undefined && rawTable !== null && String(rawTable).trim() !== ''
-          ? parseInt(rawTable, 10)
-          : null;
-      const cleanShift = typeof body.shift_label === 'string'
-        ? body.shift_label.trim().slice(0, 60)
-        : typeof body.shiftLabel === 'string'
-          ? body.shiftLabel.trim().slice(0, 60)
-          : 'Main Shift';
-
-      const recordId = crypto.randomUUID();
-      const savedDrop = {
-        id: recordId,
+      const vaultOut = buildUpdateVaultMutation({
+        body,
         venue_id,
-        business_date: businessDate,
-        table_number: Number.isFinite(parsedTable) && parsedTable > 0 ? parsedTable : null,
-        shift_label: cleanShift || 'Main Shift',
-        expected_table_drop_usd: calc.expectedTableDropUsd,
-        counted_drop_usd: calc.countedDropUsd,
-        table_openers_usd: calc.tableOpenersUsd,
-        table_closers_usd: calc.tableClosersUsd,
-        fills_usd: calc.fillsUsd,
-        credits_usd: calc.creditsUsd,
-        tolerance_usd: calc.toleranceUsd,
-        net_table_chip_delta: calc.netTableChipDelta,
-        variance_usd: calc.varianceUsd,
-        abs_variance_usd: calc.absVarianceUsd,
-        status: calc.status,
-        within_tolerance: calc.withinTolerance,
-        requires_manager_signoff: calc.requiresManagerSignoff,
-        manager_signoff_verified: managerSignoffVerified,
-        manager_signoff_actor: managerSignoffActor,
-        note: cleanNote,
-        recorded_by: actor,
-        created_at: nowIso,
-      };
-
-      nextDrops = [savedDrop, ...nextDrops].slice(0, MAX_DROP_RECONCILIATIONS);
-
-      auditAction = 'drop_box_reconciled';
-      auditTargetType = 'drop_box_reconciliation';
-      auditTargetId = recordId;
-      auditTargetName = savedDrop.table_number
-        ? `Table ${savedDrop.table_number} Drop Box`
-        : 'Room Drop Box';
-      auditMetadata = {
-        business_date: businessDate,
-        table_number: savedDrop.table_number,
-        expected_table_drop_usd: calc.expectedTableDropUsd,
-        counted_drop_usd: calc.countedDropUsd,
-        variance_usd: calc.varianceUsd,
-        status: calc.status,
-        within_tolerance: calc.withinTolerance,
-        requires_manager_signoff: calc.requiresManagerSignoff,
-        manager_signoff_verified: managerSignoffVerified,
-        manager_signoff_actor: managerSignoffActor,
-        note: cleanNote || null,
-      };
-
-      const markerAgeing = computeMarkerAgeing(nextMarkers);
-      const vaultBalance = calculateVaultBalance({
-        chipCounts: nextVaultState.chip_counts,
-        cashBillsUsd: nextVaultState.cash_bills_usd,
-        markerReceivablesUsd: markerAgeing.totalOutstandingUsd,
+        businessDate,
+        actor,
+        nowIso,
+        cleanNote,
+        currentVaultState,
+        nextMarkers,
       });
-
-      responseExtras = {
-        reconciliation: savedDrop,
-        calculation: calc,
-        drop_reconciliations: nextDrops,
-        vault_balance: vaultBalance,
-        marker_ageing: markerAgeing,
-      };
+      if (vaultOut.refusal) {
+        return res.status(vaultOut.refusal.status).json(vaultOut.refusal.body);
+      }
+      nextVaultState = vaultOut.nextVaultState;
+      auditAction = vaultOut.auditAction;
+      auditTargetType = vaultOut.auditTargetType;
+      auditTargetId = vaultOut.auditTargetId;
+      auditTargetName = vaultOut.auditTargetName;
+      auditMetadata = vaultOut.auditMetadata;
+      responseExtras = vaultOut.responseExtras;
+    } else if (action === 'reconcile_drop') {
+      const dropOut = await buildReconcileDropMutation({
+        supabase,
+        res,
+        body,
+        venue_id,
+        businessDate,
+        staff,
+        actor,
+        nowIso,
+        cleanNote,
+        managerPinInput,
+        currentTcConfig,
+        nextVaultState,
+        nextDrops,
+        nextMarkers,
+        verifyManagerPin,
+      });
+      if (dropOut.refusal) {
+        return res.status(dropOut.refusal.status).json(dropOut.refusal.body);
+      }
+      nextDrops = dropOut.nextDrops;
+      auditAction = dropOut.auditAction;
+      auditTargetType = dropOut.auditTargetType;
+      auditTargetId = dropOut.auditTargetId;
+      auditTargetName = dropOut.auditTargetName;
+      auditMetadata = dropOut.auditMetadata;
+      responseExtras = dropOut.responseExtras;
     } else if (action === 'issue_marker') {
       const rawPlayerName = String(body.player_name ?? body.playerName ?? '').trim().slice(0, 120);
       if (!rawPlayerName) {
-        return res.status(400).json({
-          success: false,
-          error: 'Player Name Required',
-        });
+        return res.status(400).json({ success: false, error: 'Player Name Required' });
       }
 
       const rawMemberId = body.member_id ?? body.memberId ?? null;
@@ -1207,7 +657,7 @@ export default async function handler(req, res) {
         ? Number(body.member_limit_usd ?? body.memberLimitUsd)
         : null;
       const requestedAmountUsd = Number(
-        body.requested_amount_usd ?? body.requestedAmountUsd ?? body.amount_usd ?? body.amount ?? 0
+        body.requested_amount_usd ?? body.requestedAmountUsd ?? body.amount_usd ?? body.amount ?? 0,
       );
       if (hasClientLimit && !boundedMoney(rawClientLimit)) {
         return res.status(400).json({
@@ -1231,9 +681,6 @@ export default async function handler(req, res) {
         });
       }
 
-      // R6-1: Validate supplied member_id against commander_members scoped to venue_id,
-      // resolve canonical member_id/name even when omitted, and fail-closed on banned,
-      // suspended, self-excluded, or unreadable responsible-gaming status.
       const patronCheck = await resolveAndCheckMarkerPatron(supabase, {
         venueId: venue_id,
         rawMemberId,
@@ -1248,231 +695,92 @@ export default async function handler(req, res) {
           error: patronCheck.error.message,
         });
       }
-      // memberId: the strictest same-name candidate, used for caps and
-      // exposure only (fail closed). linkedMemberId: the member this marker is
-      // attributed to, set only when the cashier selected that member. A typed
-      // name never attributes a marker to a member (2026-12-17; it used to
-      // link the marker to whichever same-name member sorted first).
+
       const memberId = patronCheck.canonicalMemberId;
       const playerName = patronCheck.canonicalPlayerName;
       const linkedMemberId = patronCheck.verifiedMemberId || null;
-
-      // 2026-12-08 (wave 2): the amount above which a manager PIN is needed
-      // came from the request, so it could be raised past any marker. A
-      // request may only lower it below the platform threshold.
-      const requestedSignoffThresholdUsd =
-        body.dual_signoff_threshold_usd !== undefined || body.dualSignoffThresholdUsd !== undefined
-          ? Number(body.dual_signoff_threshold_usd ?? body.dualSignoffThresholdUsd)
-          : NaN;
-      const dualSignoffThresholdUsd =
-        Number.isFinite(requestedSignoffThresholdUsd) && requestedSignoffThresholdUsd >= 0
-          ? Math.min(requestedSignoffThresholdUsd, DEFAULT_MARKER_DUAL_SIGNOFF_USD)
-          : DEFAULT_MARKER_DUAL_SIGNOFF_USD;
 
       const ledgerOutstandingUsd = findPlayerOutstandingUsd(
         nextMarkers,
         memberId,
         playerName,
-        rawPlayerName !== playerName ? [rawPlayerName] : []
+        rawPlayerName !== playerName ? [rawPlayerName] : [],
       );
-      const explicitOutstanding = Number(
-        body.current_outstanding_usd ?? body.currentOutstandingUsd
-      );
-      const currentOutstandingUsd =
-        ledgerOutstandingUsd > 0
-          ? ledgerOutstandingUsd
-          : Number.isFinite(explicitOutstanding) && explicitOutstanding >= 0
-            ? roundMoney(explicitOutstanding)
-            : 0;
-
-      // R6-1: Compute the authoritative server-side credit cap from the member's
-      // server-stored limit or venue marker policy. A client may tighten the cap
-      // (lower member_limit_usd) but can NEVER silently raise it above server policy
-      // without a verified second-person manager override PIN (and never above
-      // venueHardMaxLimitUsd).
       const serverLimitPolicy = resolveServerMarkerLimit(currentTcConfig, memberId, playerName);
-      const clientRequestedLimitUsd = hasClientLimit
-        ? roundMoney(rawClientLimit)
-        : serverLimitPolicy.serverPolicyLimitUsd;
-      const baseEffectiveLimitUsd = roundMoney(
-        Math.min(clientRequestedLimitUsd, serverLimitPolicy.serverPolicyLimitUsd)
-      );
-      const maxOverridableLimitUsd = roundMoney(
-        Math.min(clientRequestedLimitUsd, serverLimitPolicy.venueHardMaxLimitUsd)
-      );
-      const cleanRequestedAmount = Number.isFinite(requestedAmountUsd)
-        ? roundMoney(requestedAmountUsd)
-        : NaN;
-      const projectedOutstandingUsd = Number.isFinite(cleanRequestedAmount)
-        ? roundMoney(currentOutstandingUsd + cleanRequestedAmount)
-        : NaN;
 
-      const requiresCreditLimitOverride =
-        Number.isFinite(cleanRequestedAmount) &&
-        cleanRequestedAmount > 0 &&
-        projectedOutstandingUsd > baseEffectiveLimitUsd &&
-        clientRequestedLimitUsd > serverLimitPolicy.serverPolicyLimitUsd &&
-        projectedOutstandingUsd <= maxOverridableLimitUsd;
-
-      const authoritativeLimitUsd = requiresCreditLimitOverride
-        ? maxOverridableLimitUsd
-        : baseEffectiveLimitUsd;
-
-      const evaluation = evaluateMarkerRequest({
-        memberLimitUsd: authoritativeLimitUsd,
-        currentOutstandingUsd,
+      const approval = await evaluateIssueMarkerApproval({
+        supabase,
+        res,
+        body,
+        venue_id,
+        staff,
+        managerPinInput,
+        hasClientLimit,
+        rawClientLimit,
         requestedAmountUsd,
-        dualSignoffThresholdUsd,
+        ledgerOutstandingUsd,
+        serverLimitPolicy,
+        verifyManagerPin,
       });
-
-      if (!evaluation.allowed) {
-        return res.status(400).json({
-          success: false,
-          error:
-            evaluation.code === 'CREDIT_LIMIT_EXCEEDED'
-              ? 'Marker Request Exceeds Player Credit Limit'
-              : 'Valid Marker Amount Required',
-          code: evaluation.code,
-          data: {
-            evaluation,
-            server_policy_limit_usd: serverLimitPolicy.serverPolicyLimitUsd,
-          },
-        });
+      if (approval.refusal) {
+        return res.status(approval.refusal.status).json(approval.refusal.body);
       }
 
-      const requiresManagerApproval = evaluation.requiresManagerPin || requiresCreditLimitOverride;
-      let managerPinVerified = false;
-      let managerPinActor = null;
-      let managerPinStaffId = null;
-
-      if (requiresManagerApproval) {
-        if (!String(managerPinInput || '').trim()) {
-          return res.status(403).json({
-            success: false,
-            error: requiresCreditLimitOverride
-              ? 'Manager Override PIN Required To Exceed Server Credit Limit'
-              : 'Manager PIN Required For Marker At Or Above Threshold',
-            code: 'MANAGER_PIN_REQUIRED',
-            data: {
-              evaluation: { ...evaluation, requiresManagerPin: true },
-              server_policy_limit_usd: serverLimitPolicy.serverPolicyLimitUsd,
-              requires_credit_limit_override: requiresCreditLimitOverride,
-            },
-          });
-        }
-
-        const pinCheck = await verifyManagerPin(supabase, venue_id, managerPinInput, staff);
-        if (!pinCheck.verified) {
-          if (pinCheck.refusal?.retryAfter) res.setHeader('Retry-After', pinCheck.refusal.retryAfter);
-          return res.status(pinCheck.refusal ? pinCheck.refusal.status : 403).json({
-            success: false,
-            error: pinCheck.error || 'Invalid Manager PIN',
-            code: pinCheck.refusal ? pinCheck.refusal.code : 'INVALID_MANAGER_PIN',
-          });
-        }
-
-        if (isSameStaffPerson(staff, pinCheck)) {
-          return res.status(403).json({
-            success: false,
-            code: 'CO_SIGNER_IS_REQUESTER',
-            error: 'A Different Manager Must Co-Sign This Action',
-          });
-        }
-
-        managerPinVerified = true;
-        managerPinActor = pinCheck.actorName;
-        managerPinStaffId = pinCheck.staffId;
-      }
-
-      const markerId = crypto.randomUUID();
-      const savedMarker = {
-        id: markerId,
-        marker_number: buildMarkerNumber(),
+      const savedMarker = buildNewMarkerObject({
         venue_id,
         member_id: linkedMemberId ? String(linkedMemberId) : null,
-        member_link: linkedMemberId ? 'member_id' : 'name_only',
-        player_name: playerName,
-        member_limit_usd: evaluation.memberLimitUsd,
-        server_policy_limit_usd: serverLimitPolicy.serverPolicyLimitUsd,
-        credit_limit_override: requiresCreditLimitOverride,
-        amount_usd: evaluation.requestedAmountUsd,
-        repaid_usd: 0,
-        remaining_usd: evaluation.requestedAmountUsd,
-        status: 'active',
-        business_date: businessDate,
-        issued_at: nowIso,
-        issued_by: actor,
-        paid_at: null,
-        updated_at: nowIso,
-        requires_manager_pin: requiresManagerApproval,
-        manager_pin_verified: managerPinVerified,
-        manager_pin_actor: managerPinActor,
-        manager_pin_staff_id: managerPinStaffId,
-        note: cleanNote,
-        repayments: [],
-      };
-
-      nextMarkers = trimMarkerLedger([savedMarker, ...nextMarkers]);
-
-      const markerAgeing = computeMarkerAgeing(nextMarkers);
-      const vaultBalance = calculateVaultBalance({
-        chipCounts: nextVaultState.chip_counts,
-        cashBillsUsd: nextVaultState.cash_bills_usd,
-        markerReceivablesUsd: markerAgeing.totalOutstandingUsd,
+        memberIdField: linkedMemberId ? String(linkedMemberId) : null,
+        memberLinkField: linkedMemberId ? 'member_id' : 'name_only',
+        playerName,
+        evaluation: approval.evaluation,
+        serverLimitPolicy,
+        requiresCreditLimitOverride: approval.requiresCreditLimitOverride,
+        businessDate,
+        nowIso,
+        actor,
+        requiresManagerApproval: approval.requiresManagerApproval,
+        managerPinVerified: approval.managerPinVerified,
+        managerPinActor: approval.managerPinActor,
+        managerPinStaffId: approval.managerPinStaffId,
+        cleanNote,
       });
 
-      auditAction = 'player_marker_issued';
-      auditTargetType = 'player_marker';
-      auditTargetId = markerId;
-      auditTargetName = `${savedMarker.marker_number} - ${playerName}`;
-      auditMetadata = {
-        business_date: businessDate,
-        marker_number: savedMarker.marker_number,
-        member_id: savedMarker.member_id,
-        member_link: savedMarker.member_link,
-        player_name: playerName,
-        member_limit_usd: savedMarker.member_limit_usd,
-        server_policy_limit_usd: savedMarker.server_policy_limit_usd,
-        credit_limit_override: requiresCreditLimitOverride,
-        amount_usd: savedMarker.amount_usd,
-        new_outstanding_usd: evaluation.newOutstandingUsd,
-        requires_manager_pin: requiresManagerApproval,
-        manager_pin_verified: managerPinVerified,
-        manager_pin_actor: managerPinActor,
-        manager_pin_staff_id: managerPinStaffId,
-        note: cleanNote || null,
-      };
-
-      responseExtras = {
-        marker: savedMarker,
-        evaluation,
-        player_markers: nextMarkers,
-        marker_ageing: markerAgeing,
-        vault_balance: vaultBalance,
-      };
+      const issuedOut = finalizeIssuedMarkerRecord({
+        savedMarker,
+        evaluation: approval.evaluation,
+        requiresCreditLimitOverride: approval.requiresCreditLimitOverride,
+        requiresManagerApproval: approval.requiresManagerApproval,
+        managerPinVerified: approval.managerPinVerified,
+        managerPinActor: approval.managerPinActor,
+        managerPinStaffId: approval.managerPinStaffId,
+        playerName,
+        businessDate,
+        cleanNote,
+        nextVaultState,
+        nextMarkers,
+      });
+      nextMarkers = issuedOut.nextMarkers;
+      auditAction = issuedOut.auditAction;
+      auditTargetType = issuedOut.auditTargetType;
+      auditTargetId = issuedOut.auditTargetId;
+      auditTargetName = issuedOut.auditTargetName;
+      auditMetadata = issuedOut.auditMetadata;
+      responseExtras = issuedOut.responseExtras;
     } else if (action === 'repay_marker') {
       const markerId = String(body.marker_id ?? body.markerId ?? '').trim();
       if (!markerId) {
-        return res.status(400).json({
-          success: false,
-          error: 'Marker ID Required',
-        });
+        return res.status(400).json({ success: false, error: 'Marker ID Required' });
       }
 
       const idx = nextMarkers.findIndex((m) => String(m.id) === markerId);
       if (idx < 0) {
-        return res.status(404).json({
-          success: false,
-          error: 'Player Marker Not Found',
-        });
+        return res.status(404).json({ success: false, error: 'Player Marker Not Found' });
       }
 
       const existing = nextMarkers[idx];
       const existingStatus = String(existing.status || 'active').toLowerCase();
       const existingRemaining = roundMoney(Number(existing.remaining_usd ?? 0));
 
-      // A marker tied to no member carries a name only. Money is taken against
-      // it only after the cashier says they confirmed whose marker it is.
       const nameOnlyMarker = !normalizeIdentityToken(existing.member_id);
       const identityConfirmed = body.identity_confirmed === true;
       if (nameOnlyMarker && !identityConfirmed) {
@@ -1483,99 +791,32 @@ export default async function handler(req, res) {
         });
       }
 
-      if (existingStatus === 'paid' || existingRemaining <= 0) {
-        return res.status(400).json({
-          success: false,
-          error: 'Player Marker Already Paid',
-        });
-      }
-
-      const rawRepay = Number(
-        body.amount_usd ?? body.repayment_amount_usd ?? body.repaymentAmountUsd ?? body.amount ?? 0
-      );
-      const repayAmount = roundMoney(rawRepay);
-
-      if (!Number.isFinite(rawRepay) || repayAmount <= 0) {
-        return res.status(400).json({
-          success: false,
-          error: 'Valid Repayment Amount Required',
-        });
-      }
-
-      if (repayAmount > existingRemaining) {
-        return res.status(400).json({
-          success: false,
-          error: 'Repayment Amount Exceeds Remaining Marker Balance',
-        });
-      }
-
-      const rawMethod = String(body.payment_method ?? body.paymentMethod ?? 'cash').trim().toLowerCase();
-      const paymentMethod = VALID_PAYMENT_METHODS.has(rawMethod) ? rawMethod : 'cash';
-
-      const newRepaidUsd = roundMoney(Number(existing.repaid_usd || 0) + repayAmount);
-      const newRemainingUsd = roundMoney(Math.max(0, existingRemaining - repayAmount));
-      const newStatus = newRemainingUsd === 0 ? 'paid' : 'active';
-
-      const repaymentEntry = {
-        id: crypto.randomUUID(),
-        amount_usd: repayAmount,
-        payment_method: paymentMethod,
-        business_date: businessDate,
-        recorded_by: actor,
-        recorded_at: nowIso,
-        note: cleanNote,
-        ...(nameOnlyMarker ? { identity_confirmed_by: actor } : {}),
-      };
-
-      const updatedMarker = {
-        ...existing,
-        repaid_usd: newRepaidUsd,
-        remaining_usd: newRemainingUsd,
-        status: newStatus,
-        paid_at: newStatus === 'paid' ? nowIso : null,
-        updated_at: nowIso,
-        repayments: [...(Array.isArray(existing.repayments) ? existing.repayments : []), repaymentEntry],
-      };
-
-      nextMarkers[idx] = updatedMarker;
-
-      const markerAgeing = computeMarkerAgeing(nextMarkers);
-      const vaultBalance = calculateVaultBalance({
-        chipCounts: nextVaultState.chip_counts,
-        cashBillsUsd: nextVaultState.cash_bills_usd,
-        markerReceivablesUsd: markerAgeing.totalOutstandingUsd,
+      const repayOut = buildRepayMarkerMutation({
+        body,
+        idx,
+        existing,
+        existingStatus,
+        existingRemaining,
+        nameOnlyMarker,
+        businessDate,
+        actor,
+        nowIso,
+        cleanNote,
+        nextVaultState,
+        nextMarkers,
       });
-
-      auditAction = newStatus === 'paid' ? 'player_marker_paid' : 'player_marker_repayment';
-      auditTargetType = 'player_marker';
-      auditTargetId = String(updatedMarker.id);
-      auditTargetName = `${updatedMarker.marker_number || 'Marker'} - ${updatedMarker.player_name}`;
-      auditMetadata = {
-        business_date: businessDate,
-        marker_number: updatedMarker.marker_number,
-        player_name: updatedMarker.player_name,
-        member_id: updatedMarker.member_id || null,
-        identity_confirmed_by_cashier: nameOnlyMarker,
-        repayment_usd: repayAmount,
-        payment_method: paymentMethod,
-        repaid_usd: newRepaidUsd,
-        remaining_usd: newRemainingUsd,
-        status: newStatus,
-        note: cleanNote || null,
-      };
-
-      responseExtras = {
-        marker: updatedMarker,
-        repayment: repaymentEntry,
-        player_markers: nextMarkers,
-        marker_ageing: markerAgeing,
-        vault_balance: vaultBalance,
-      };
+      if (repayOut.refusal) {
+        return res.status(repayOut.refusal.status).json(repayOut.refusal.body);
+      }
+      nextMarkers = repayOut.nextMarkers;
+      auditAction = repayOut.auditAction;
+      auditTargetType = repayOut.auditTargetType;
+      auditTargetId = repayOut.auditTargetId;
+      auditTargetName = repayOut.auditTargetName;
+      auditMetadata = repayOut.auditMetadata;
+      responseExtras = repayOut.responseExtras;
     } else {
-      return res.status(400).json({
-        success: false,
-        error: 'Invalid Vault Or Marker Action',
-      });
+      return res.status(400).json({ success: false, error: 'Invalid Vault Or Marker Action' });
     }
 
     const entryHash = computeAuditEntryHash(
@@ -1588,7 +829,7 @@ export default async function handler(req, res) {
         recorded_at: nowIso,
         metadata: auditMetadata,
       },
-      previousAuditHash
+      previousAuditHash,
     );
 
     if (action === 'update_vault') {
@@ -1611,12 +852,6 @@ export default async function handler(req, res) {
       }
     }
 
-    // 2026-12-10 (lanes CMD-C, CMD-RPC): the vault count, every marker,
-    // every repayment and the audit head hash are written together, onto the
-    // version that was read only (they were computed from it). One patch of
-    // tc_config under the row lock: all four land or none, and a save that
-    // lost the race writes nothing and says so (a marker handed out, or a
-    // repayment taken, can no longer vanish or fork the hash chain).
     const saved = await patchDeskKeyIfUnchanged(supabase, {
       venueId: venue_id,
       readRow: settingsRow || null,

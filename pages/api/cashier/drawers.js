@@ -38,6 +38,33 @@ import { readCashierIdempotencyKey, resolveVerifiedActor } from '../cashier';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_CASH = 10000000;
 const MAX_NOTE = 300;
+export const DRAWER_DENOMINATION_KEYS = Object.freeze(['b100', 'b50', 'b20', 'b10', 'b5', 'b1', 'coins', 'chips']);
+const DRAWER_DENOM_KEY_SET = new Set(DRAWER_DENOMINATION_KEYS);
+
+export function parseDrawerDenominations(raw) {
+  if (raw === undefined || raw === null) return { ok: true, denominations: null };
+  if (typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, denominations: null };
+  for (const key of Object.keys(raw)) {
+    if (!DRAWER_DENOM_KEY_SET.has(key)) return { ok: false, denominations: null };
+  }
+  const clean = {};
+  for (const key of DRAWER_DENOMINATION_KEYS) {
+    const val = raw[key];
+    if (val === undefined) {
+      clean[key] = 0;
+      continue;
+    }
+    if (val === null || val === '' || typeof val === 'boolean' || typeof val === 'object') {
+      return { ok: false, denominations: null };
+    }
+    const n = Number(val);
+    if (!Number.isFinite(n) || n < 0 || n > MAX_CASH) {
+      return { ok: false, denominations: null };
+    }
+    clean[key] = roundMoney(n);
+  }
+  return { ok: true, denominations: clean };
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -105,6 +132,9 @@ async function handleGet(req, res, staff, venueId) {
 async function openDrawer(req, res, { db, venueId, actor }) {
   const opening = cash(req.body?.opening_cash);
   if (opening === null) return refuse(res, 400, 'INVALID_AMOUNT', 'Enter The Opening Cash In The Drawer');
+  const denomRes = parseDrawerDenominations(req.body?.denominations);
+  if (!denomRes.ok) return refuse(res, 400, 'INVALID_DENOMINATIONS', 'Enter Valid Non-Negative Denomination Counts');
+  const { denominations } = denomRes;
   const key = readCashierIdempotencyKey(req);
   if (!key) return refuse(res, 400, 'IDEMPOTENCY_KEY_REQUIRED', 'Idempotency Key Is Required');
   const stored = `drawer:${venueId}:${key}`;
@@ -117,12 +147,23 @@ async function openDrawer(req, res, { db, venueId, actor }) {
     const { data: held, error: heldErr } = await db.from('commander_cashier_drawers').select('*')
       .eq('venue_id', venueId).eq('staff_id', actor.id).neq('status', 'closed').maybeSingle();
     if (heldErr) throw heldErr;
-    if (held && held.idempotency_key === stored) return res.status(200).json({ success: true, replayed: true, data: { drawer_id: held.id } });
+    if (held && held.idempotency_key === stored) {
+      return res.status(200).json({
+        success: true, replayed: true,
+        data: { drawer_id: held.id, ...(denominations ? { denominations } : {}) },
+      });
+    }
     return refuse(res, 409, 'DRAWER_ALREADY_OPEN', 'This Cashier Already Has A Drawer Open. Close It First');
   }
   if (error) throw error;
-  await logAction({ action: 'cashier_drawer_open', category: 'cashier' }, { venueId, staffId: actor.id, targetId: data.id, targetType: 'commander_cashier_drawers', targetName: data.staff_name, metadata: { opening_cash: opening }, req });
-  return res.status(201).json({ success: true, data: { drawer_id: data.id } });
+  await logAction({ action: 'cashier_drawer_open', category: 'cashier' }, {
+    venueId, staffId: actor.id, targetId: data.id, targetType: 'commander_cashier_drawers', targetName: data.staff_name,
+    metadata: { opening_cash: opening, ...(denominations ? { denominations } : {}) }, req,
+  });
+  return res.status(201).json({
+    success: true,
+    data: { drawer_id: data.id, ...(denominations ? { denominations } : {}) },
+  });
 }
 
 async function moveCash(req, res, { db, venueId, actor, drawer }) {
@@ -145,16 +186,23 @@ async function moveCash(req, res, { db, venueId, actor, drawer }) {
   return res.status(201).json({ success: true, data: { drawer_id: drawer.id } });
 }
 
-const closedAnswer = (drawer, replayed) => ({
+const closedAnswer = (drawer, replayed, denominations = null) => ({
   success: true, ...(replayed ? { replayed: true } : {}),
-  data: { drawer_id: drawer.id, staff_name: drawer.staff_name, expected_cash: Number(drawer.expected_cash), counted_cash: Number(drawer.counted_cash), variance: Number(drawer.variance) },
+  data: {
+    drawer_id: drawer.id, staff_name: drawer.staff_name,
+    expected_cash: Number(drawer.expected_cash), counted_cash: Number(drawer.counted_cash), variance: Number(drawer.variance),
+    ...(denominations ? { denominations } : {}),
+  },
 });
 
 async function closeDrawer(req, res, { db, venueId, actor, drawer }) {
   const counted = cash(req.body?.counted_cash);
   if (counted === null) return refuse(res, 400, 'INVALID_AMOUNT', 'Enter The Cash Counted In The Drawer');
+  const denomRes = parseDrawerDenominations(req.body?.denominations);
+  if (!denomRes.ok) return refuse(res, 400, 'INVALID_DENOMINATIONS', 'Enter Valid Non-Negative Denomination Counts');
+  const { denominations } = denomRes;
   if (drawer.status === 'closed') {
-    return Number(drawer.counted_cash) === counted ? res.status(200).json(closedAnswer(drawer, true))
+    return Number(drawer.counted_cash) === counted ? res.status(200).json(closedAnswer(drawer, true, denominations))
       : refuse(res, 409, 'DRAWER_CLOSED', 'This Drawer Is Already Closed');
   }
   if (drawer.status === 'open') {
@@ -177,8 +225,11 @@ async function closeDrawer(req, res, { db, venueId, actor, drawer }) {
   }).eq('id', drawer.id).eq('status', 'counting').select('*').maybeSingle();
   if (error) throw error;
   if (!data) return refuse(res, 409, 'DRAWER_CHANGED', 'This Drawer Was Changed By Someone Else. Refresh And Try Again');
-  await logAction({ action: 'cashier_drawer_close', category: 'cashier' }, { venueId, staffId: actor.id, targetId: drawer.id, targetType: 'commander_cashier_drawers', targetName: drawer.staff_name, metadata: { expected_cash: expected, counted_cash: counted, variance, note: note || null }, req });
-  return res.status(200).json(closedAnswer(data));
+  await logAction({ action: 'cashier_drawer_close', category: 'cashier' }, {
+    venueId, staffId: actor.id, targetId: drawer.id, targetType: 'commander_cashier_drawers', targetName: drawer.staff_name,
+    metadata: { expected_cash: expected, counted_cash: counted, variance, note: note || null, ...(denominations ? { denominations } : {}) }, req,
+  });
+  return res.status(200).json(closedAnswer(data, false, denominations));
 }
 
 async function reopenDrawer(req, res, { db, drawer }) {
