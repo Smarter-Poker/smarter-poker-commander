@@ -414,7 +414,7 @@ export default function CashierCustomerDisplay() {
               aria-label="Toggle Fullscreen"
               title="Toggle Fullscreen"
               style={{ minWidth: 48, minHeight: 48 }}
-              className="min-w-[48px] min-h-[48px] sm:w-14 sm:h-14 p-0 rounded-xl flex items-center justify-center shrink-0"
+              className="w-12 h-12 sm:w-16 sm:h-16 p-0 rounded-xl flex items-center justify-center shrink-0"
             >
               <Maximize2 className="w-5 h-5" aria-hidden="true" />
             </SatinButton>
