@@ -6,7 +6,11 @@
  */
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaffSecondFactor, verifyManagerSession } from '../../../src/lib/commander/auth';
+import {
+  guardStaffSecondFactor,
+  invalidateCommanderStaffCache,
+  verifyManagerSession,
+} from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { isDealerEligibleRole } from '../../../src/lib/commander/staffQrResolver';
@@ -175,6 +179,12 @@ async function handlePatch(req, res, id) {
         });
       }
 
+      invalidateCommanderStaffCache({
+        staffId: id,
+        userId: target.user_id || target.linked_user_id,
+        venueId: target.venue_id,
+      });
+
       if (target.member_id) {
         const { data: linkedMem, error: linkedMemErr } = await getSupabase()
           .from('commander_members')
@@ -341,6 +351,12 @@ async function handlePatch(req, res, id) {
         error: { code: 'DATABASE_ERROR', message: 'Failed To Update Staff Member' }
       });
     }
+
+    invalidateCommanderStaffCache({
+      staffId: id,
+      userId: staff?.user_id || staff?.linked_user_id || target.user_id || target.linked_user_id,
+      venueId: target.venue_id,
+    });
 
     // Keep commander_dealers & auto-created employee member rows synchronized
     // whenever staff active status, role, or display_name changes.
@@ -553,6 +569,12 @@ async function handleDelete(req, res, id) {
         error: { code: 'DATABASE_ERROR', message: 'Failed To Remove Staff Member' }
       });
     }
+
+    invalidateCommanderStaffCache({
+      staffId: id,
+      userId: staff?.user_id || staff?.linked_user_id,
+      venueId: target.venue_id,
+    });
 
     // Deactivate linked commander_dealers & auto-created employee-only member row
     // so terminated staff can never scan in as dealer via stale roster/badge rows.
