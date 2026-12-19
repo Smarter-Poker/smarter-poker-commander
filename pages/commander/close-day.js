@@ -864,18 +864,21 @@ export default function CloseDay() {
         <h3 id="close-day-reopen-title" className="text-lg font-bold text-white">Reopen Locked Business Day</h3>
         <p className="text-sm text-[#BDD0E2]">Enter A 4-Digit Owner PIN To Reopen The Room For Live Play.</p>
         {reopenError && <div className="p-2.5 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 text-xs text-[#EF4444] font-semibold">{reopenError}</div>}
-        <input
-          type="password" inputMode="numeric" maxLength={4} value={reopenPin}
-          onChange={(e) => setReopenPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-          placeholder="4-Digit Owner PIN" aria-label="4-Digit Owner PIN"
-          className="w-full px-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-center text-lg tracking-widest focus:outline-none focus:border-[#1054AE]"
-        />
-        <div className="flex gap-2">
-          <SatinButton variant="secondary" disabled={reopening} onClick={() => setShowReopenModal(false)} className="flex-1 min-h-[44px] py-2.5 text-sm font-semibold">Cancel</SatinButton>
-          <SatinButton variant="primary" disabled={reopening || reopenPin.length !== 4} onClick={handleReopenRoom} className="flex-1 min-h-[44px] py-2.5 text-sm font-semibold">
-            {reopening ? 'Unlocking...' : 'Unlock Room'}
-          </SatinButton>
-        </div>
+        {/* A form, so Enter after the PIN unlocks, as on every other PIN. */}
+        <form onSubmit={(e) => { e.preventDefault(); handleReopenRoom(); }} className="space-y-4">
+          <input
+            type="password" inputMode="numeric" maxLength={4} value={reopenPin}
+            onChange={(e) => setReopenPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+            placeholder="4-Digit Owner PIN" aria-label="4-Digit Owner PIN"
+            className="w-full px-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-center text-lg tracking-widest focus:outline-none focus:border-[#1054AE]"
+          />
+          <div className="flex gap-2">
+            <SatinButton variant="secondary" disabled={reopening} onClick={() => setShowReopenModal(false)} className="flex-1 min-h-[44px] py-2.5 text-sm font-semibold">Cancel</SatinButton>
+            <SatinButton type="submit" variant="primary" disabled={reopening || reopenPin.length !== 4} className="flex-1 min-h-[44px] py-2.5 text-sm font-semibold">
+              {reopening ? 'Unlocking...' : 'Unlock Room'}
+            </SatinButton>
+          </div>
+        </form>
       </SatinDialog>
 
       {showVaultMarkersDrawer && (
@@ -890,7 +893,7 @@ export default function CloseDay() {
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)', display: 'flex', alignItems: 'center', gap: 8, maxWidth: 380,
         }}>
           <span>{toast.text}</span>
-          <SatinButton variant="ghost" size="sm" onClick={() => setToast(null)} aria-label="Dismiss Notification" className="ml-2 min-h-[32px] min-w-[32px] p-1 text-white text-sm leading-none">
+          <SatinButton variant="ghost" size="sm" onClick={() => setToast(null)} aria-label="Dismiss Notification" className="ml-2 min-h-[44px] min-w-[44px] p-1 text-white text-sm leading-none">
             x
           </SatinButton>
         </div>

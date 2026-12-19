@@ -491,7 +491,7 @@ test.describe('Shift Handoff', () => {
 
       await page.getByLabel('Floor Notes *').fill('Table 4 Short A Dealer');
       await page.getByLabel(/^Cash Drawer Count/).fill('1290');
-      await page.getByLabel(/^Incoming Manager/).selectOption('s-2');
+      await page.getByLabel('Incoming Manager / Floor (Optional)').selectOption('s-2');
       await page.getByRole('button', { name: 'Submit Handoff' }).dblclick();
       await expect(page.getByText('Shift Handoff Submitted')).toBeVisible();
       expect(posts(room)).toHaveLength(1);

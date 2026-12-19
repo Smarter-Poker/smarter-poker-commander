@@ -29,7 +29,9 @@ Both pages were walked end to end in Chrome and in Safari's engine, at 390 and
 9. Handoff keys were 28 to 40 px high on a phone; its fields had no names for a
    screen reader; a blocked pop-up made Print Handoff do nothing, silently.
 10. **PIN digits typed in a window over the sign-off pad reached the pad behind
-    it**, and Enter there could sign the close.
+    it**, and Enter there signed the close: typed in the help window, 1234 and Enter
+   sent the PIN check and the close.
+11. Enter after the Owner PIN in Reopen Locked Business Day did nothing.
 
 ## Why
 - 1 to 4: these writes carried no key. The cashier got one this morning
@@ -62,6 +64,7 @@ Both pages were walked end to end in Chrome and in Safari's engine, at 390 and
   count stays. The recorded opening bank is shown read-only.
 - Drawers are in History and on paper. An open drawer says only what it opened
   with. An uncounted tape says Not Counted.
+- The reopen window is a form, so Enter submits it. Its Cancel keeps its own Enter.
 - `usePinPadKeys` ignores keys typed in a window that does not hold a pad.
 
 ## The guard

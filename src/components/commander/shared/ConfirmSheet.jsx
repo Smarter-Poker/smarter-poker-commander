@@ -32,10 +32,10 @@ export default function ConfirmSheet({ title, message, confirmLabel, cancelLabel
         </div>
       </div>
       <div style={{ display: 'flex', gap: 10 }}>
-        <SatinButton variant="secondary" onClick={onCancel} style={{ flex: 1, minHeight: 42 }}>
+        <SatinButton variant="secondary" onClick={onCancel} style={{ flex: 1, minHeight: 44 }}>
           {cancelLabel}
         </SatinButton>
-        <SatinButton variant={tone === 'danger' ? 'danger' : 'primary'} onClick={onConfirm} style={{ flex: 1, minHeight: 42 }}>
+        <SatinButton variant={tone === 'danger' ? 'danger' : 'primary'} onClick={onConfirm} style={{ flex: 1, minHeight: 44 }}>
           {confirmLabel}
         </SatinButton>
       </div>
