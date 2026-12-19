@@ -21,6 +21,7 @@ Printing stays off. The window finishes as if it had printed, and the practice b
 - **A prize voided twice.** A payout voided from the Transaction Log and then from the payout window was voided a second time in the practice room. Found by the random test. The practice room now counts a live payment only, as the server does.
 - **A time sale already played could be refunded** in practice, once a seat takes the card's time. It is refused, as on the server.
 - **A reissued card showed and printed the revoked code (real cage too).** Print New Card, Revoke Lost & Reissue: the window then put the member details it had loaded earlier back over the new ones, the old QR code included. The replacement card came out with a code that no longer scans. The earlier details are now dropped on reissue. Found by the browser test scanning the new card, which fails on the old code.
+- **The Cancel key of the fill sign-off was cut off on a phone (real cage too).** PIN, Confirm Sign and Cancel sat on one line wider than the window. The line wraps now.
 - **`POST /custody/sign-ticket`** refused another room's `venue_id` already, but let `0`, `''` and `false` through as if none had been sent. Any value present must now be the session's own room. Left out, the session's room is used. Its one caller always sends the room.
 
 ## Guards

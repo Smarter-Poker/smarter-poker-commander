@@ -383,6 +383,8 @@ for (const width of [390, 1280]) {
       await sheet.getByRole('button', { name: 'Dispatch', exact: true }).click();
       await sheet.getByRole('button', { name: 'Mark In Transit' }).click();
       await sheet.getByRole('button', { name: 'Verify & Sign' }).click();
+      const cancel = await sheet.getByPlaceholder('Enter Manager PIN').locator('xpath=..').getByRole('button', { name: 'Cancel' }).evaluate((node) => node.getBoundingClientRect().right);
+      expect(cancel, 'the PIN row stays on the screen').toBeLessThanOrEqual(width);
       await fits('fill-sign');
       await sheet.getByPlaceholder('Enter Manager PIN').fill('9999');
       await sheet.getByRole('button', { name: 'Confirm Sign' }).click();
