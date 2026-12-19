@@ -20,15 +20,14 @@ import {
   autoPrintThermalReceipt,
   displayTxNotes,
 } from './cashierUtils';
-import { useDialogFocus } from '../shared/Satin';
+import { SatinDialog } from '../shared/Satin';
+import dlg from './CashierDialogs.module.css';
 
 function initialCopies() {
   return resolveCashierReceiptCopies({ isReprint: true });
 }
 
 export default function ThermalReceiptModal({ transaction, onClose, onPrintBlocked, venueLogoUrl }) {
-  // The page owns Escape: it closes the windows in order.
-  const sheetRef = useDialogFocus({ disableEscape: true });
   const [serverReceipt, setServerReceipt] = useState(null);
   const [loading, setLoading] = useState(Boolean(transaction?.id));
   const [selectedCopies, setSelectedCopies] = useState(initialCopies);
@@ -125,10 +124,14 @@ export default function ThermalReceiptModal({ transaction, onClose, onPrintBlock
   };
 
   return (
-    <div className="fixed inset-0 bg-black/90 z-50 flex items-center justify-center p-4" onClick={onClose}>
-      <div ref={sheetRef} role="dialog" aria-modal="true" aria-label="Thermal Receipt Preview" tabIndex={-1} className="bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-sm max-h-[90vh] overflow-y-auto"
-        onClick={e => e.stopPropagation()}
-      >
+    <SatinDialog
+      id="cashier-receipt-preview"
+      onDismiss={onClose}
+      disableEscape
+      label="Thermal Receipt Preview"
+      className={`fixed inset-0 ${dlg.scrim}`}
+      sheetClassName={`${dlg.sheet} ${dlg.sheetNarrow}`}
+    >
         {/* Header */}
         <div className="px-4 py-3 border-b border-[#445E77] flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -299,7 +302,6 @@ export default function ThermalReceiptModal({ transaction, onClose, onPrintBlock
             </button>
           </div>
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }

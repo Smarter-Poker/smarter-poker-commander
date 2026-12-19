@@ -113,6 +113,25 @@ function invokers(db, fail = {}) {
       const row = t.commander_cash_transactions.find((r) => r.idempotency_key === `cashier:${VENUE}:${key}`);
       return ok({ recorded: Boolean(row), transaction: row || null });
     }),
+    signReceipt: quiet('signReceipt', ({ transaction_id: id }) => {
+      const row = t.commander_cash_transactions.find((r) => String(r.id) === String(id));
+      if (!row) return { status: 404, body: { success: false, error: 'Transaction Not Found' } };
+      if (row.voided_at || row.type === 'void') {
+        return fail.allowSignVoided
+          ? ok({ token: `tok:${row.id}` })
+          : { status: 409, body: { success: false, error: 'Cannot Sign Receipt For Voided Transaction' } };
+      }
+      return ok({ token: fail.emptyReceiptToken ? '' : `tok:${row.id}` });
+    }),
+    verifyReceipt: quiet('verifyReceipt', ({ t: token }) => {
+      const id = String(token || '').replace(/^tok:/, '');
+      const row = t.commander_cash_transactions.find((r) => String(r.id) === id);
+      const voided = fail.staleReceiptVerify ? false : Boolean(row?.voided_at);
+      return ok({ authentic: Boolean(row) && !voided, voided, kind: fail.wrongReceiptKind || 'cashier' });
+    }),
+    title31: quiet('title31', () => (fail.badTitle31
+      ? ok({ ctr_count: null, mtl_count: 'nan' })
+      : ok({ ctr_count: 0, mtl_count: 0, watch_count: 0, structuring_count: 0, players: [] }))),
     recordPayout: quiet('recordPayout', (body) => {
       const [p] = body.payouts;
       Object.assign(entryOf(p.entry_id), { payout_amount: p.amount, payout_position: p.position });
@@ -236,12 +255,15 @@ describe('cashier probe: happy path', () => {
     const names = report.steps.map((s) => s.name);
     // The chip runner ticket runs beside the money operations.
     expect(names.filter((n) => n.startsWith('fill_ticket'))).toEqual(TICKET_STEPS);
-    expect(names.filter((n) => !/^fill_ticket|_(retry|lookup)$|^drawer_second_open$|^drawer_drop$/.test(n))).toEqual([
+    expect(names.filter((n) => !/^fill_ticket|^title31_check$|_(retry|lookup|receipt|receipt_voided)$|^drawer_second_open$|^drawer_drop$/.test(n))).toEqual([
       'sandbox_guard', 'no_run_in_progress', 'no_leftover_entry', 'no_leftover_ledger_row', 'no_leftover_drawer', 'read_books', 'scan_member', 'register', 'confirm_entry', 'confirm_buy_in_row', ...PAYOUT_STEPS,
       'undo_read_cash_row', 'undo_void_cash_row', 'undo_cancel_entry', 'confirm_undo',
       'books_after_registration', ...DRAWER_STEPS, 'read_prerequisites', ...CAGE_STEPS,
     ]);
-    expect(names).toEqual(expect.arrayContaining(['drawer_open_retry', 'drawer_second_open', 'drawer_add_retry', 'drawer_drop', 'cash_buy_in_retry', 'cash_buy_in_lookup']));
+    expect(names).toEqual(expect.arrayContaining([
+      'drawer_open_retry', 'drawer_second_open', 'drawer_add_retry', 'drawer_drop',
+      'cash_buy_in_retry', 'cash_buy_in_lookup', 'cash_buy_in_receipt', 'title31_check', 'cash_buy_in_receipt_voided',
+    ]));
     expect(report.skipped).toEqual([]);
     expect(money(db)).toEqual(money(seed()));
     for (const s of report.steps) expect(typeof s.ms).toBe('number');
@@ -552,6 +574,22 @@ describe('cashier probe: the cage operations', () => {
     const db = seed();
     await run(db, invokers(db));
     expect(new Set(db.tables.commander_cash_transactions.map((r) => r.void_reason))).toEqual(new Set([PROBE_VOID_REASON]));
+  });
+
+  it('catches broken receipt signing, voided receipt verification, and non-finite Title 31 counts while still restoring the books', async () => {
+    for (const [fail, expectedStep, expectedCode] of [
+      [{ emptyReceiptToken: true }, 'cash_buy_in_receipt', 'RECEIPT_TOKEN_MISSING'],
+      [{ wrongReceiptKind: 'comp' }, 'cash_buy_in_receipt', 'RECEIPT_VERIFY_WRONG'],
+      [{ badTitle31: true }, 'title31_check', 'TITLE31_WRONG'],
+      [{ staleReceiptVerify: true }, 'cash_buy_in_receipt_voided', 'RECEIPT_VOID_WRONG'],
+      [{ allowSignVoided: true }, 'cash_buy_in_receipt_voided', 'RECEIPT_VOID_WRONG'],
+    ]) {
+      const db = seed();
+      const report = await run(db, invokers(db, fail));
+      expect(report.ok, expectedStep).toBe(false);
+      expect(report.failures).toEqual(expect.arrayContaining([expect.objectContaining({ name: expectedStep, code: expectedCode })]));
+      expect(money(db)).toEqual(clean);
+    }
   });
 });
 

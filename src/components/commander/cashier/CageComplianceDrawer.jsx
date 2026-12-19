@@ -22,7 +22,8 @@ import { CHIP_DENOMINATIONS, BILL_DENOMINATIONS, calculateDenominationTotal, eva
 import CageTitle31Tab from './CageTitle31Tab';
 import CageDenominationCounterTab from './CageDenominationCounterTab';
 import CagePlayerChipVaultTab from './CagePlayerChipVaultTab';
-import { useDialogFocus } from '../shared/Satin';
+import { SatinDialog } from '../shared/Satin';
+import dlg from './CashierDialogs.module.css';
 
 export default function CageComplianceDrawer({
   venueId,
@@ -34,7 +35,6 @@ export default function CageComplianceDrawer({
   onClose,
   onTitle31Summary,
 }) {
-  const sheetRef = useDialogFocus({ disableEscape: true });
   const [activeTab, setActiveTab] = useState(initialTab);
   const [notice, setNotice] = useState(null);
 
@@ -605,18 +605,14 @@ export default function CageComplianceDrawer({
   const displayedBoxes = showClosedBoxes ? boxes : activeBoxes;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/75"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Cage Compliance And Tools Drawer"
-      onClick={onClose}
+    <SatinDialog
+      id="cashier-cage-compliance-drawer"
+      onDismiss={onClose}
+      disableEscape
+      label="Cage Compliance And Tools Drawer"
+      className={`fixed inset-0 ${dlg.scrim} ${dlg.scrimDrawer}`}
+      sheetClassName={dlg.sheetDrawer}
     >
-      <div
-        ref={sheetRef} tabIndex={-1}
-        className="w-full max-w-2xl h-full bg-[#040D18] border-l border-[#445E77] flex flex-col overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
         {/* Drawer Header */}
         <div className="px-5 py-4 bg-[#0A1829] border-b border-[#445E77] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -754,7 +750,6 @@ export default function CageComplianceDrawer({
 
           )}
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }

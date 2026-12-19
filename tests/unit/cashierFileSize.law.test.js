@@ -16,7 +16,8 @@ import { CASHIER_WINDOWS } from './helpers/cashierSource.js';
 
 const ROOT = join(__dirname, '..', '..');
 const DIR = 'src/components/commander/cashier';
-const CEILING = 1500;
+const CEILING = 1350;
+const PAGE_CEILING = 1150;
 
 const listed = (dir) => readdirSync(join(ROOT, dir), { recursive: true }).map((name) => `${dir}/${name}`);
 const files = [
@@ -32,7 +33,7 @@ const cashierImports = (file) => [...read(file).matchAll(/^import [^;]*? from '(
   .filter((path) => path.startsWith(`${DIR}/`) && !path.endsWith('.css'));
 
 // Shared by several windows, and read by their own laws.
-const SHARED = ['cashierUtils', 'cageMemberIdentity', 'CobaltCashierActions'].map((name) => `${DIR}/${name}`);
+const SHARED = ['cashierUtils', 'cageMemberIdentity', 'CobaltCashierActions', 'CashierOperationalAlerts'].map((name) => `${DIR}/${name}`);
 
 describe('cashier files stay readable', () => {
   it('reads the cashier pages and components', () => {
@@ -43,6 +44,7 @@ describe('cashier files stay readable', () => {
 
   it(`no file is longer than ${CEILING} lines`, () => {
     expect(files.map((file) => [file, lines(read(file))]).filter(([, count]) => count > CEILING)).toEqual([]);
+    expect(lines(read('pages/commander/cashier.js'))).toBeLessThanOrEqual(PAGE_CEILING);
   });
 
   it('every file a window was split into is in the list the source laws read', () => {

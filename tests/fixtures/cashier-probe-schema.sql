@@ -17,7 +17,7 @@ ALTER TABLE public.commander_members
   ADD COLUMN membership_expires_at timestamptz, ADD COLUMN comp_balance numeric DEFAULT 0,
   ADD COLUMN test_batch text, ADD COLUMN user_id uuid;
 ALTER TABLE public.commander_venue_settings
-  ADD COLUMN desk_customization jsonb DEFAULT '{}', ADD COLUMN sms_notifications_enabled boolean,
+  ADD COLUMN desk_customization jsonb DEFAULT '{}', ADD COLUMN club_logo_url text, ADD COLUMN sms_notifications_enabled boolean,
   ADD COLUMN push_notifications_enabled boolean, ADD COLUMN hard_stop_enabled boolean,
   ADD COLUMN updated_at timestamptz, ADD COLUMN updated_by uuid;
 ALTER TABLE public.commander_day_closes ADD COLUMN id uuid DEFAULT gen_random_uuid(), ADD COLUMN totals jsonb;
@@ -66,7 +66,8 @@ CREATE TABLE public.commander_member_comp_log (
 );
 CREATE TABLE public.commander_audit_logs (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), venue_id integer, staff_id uuid, user_id uuid, actor_type text, action text,
-  action_category text, target_type text, target_id text, metadata jsonb, created_at timestamptz DEFAULT now()
+  action_category text, target_type text, target_id text, metadata jsonb, chain_seq bigint, entry_hash text,
+  created_at timestamptz DEFAULT now()
 );
 CREATE TABLE public.commander_staff (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), venue_id integer REFERENCES public.poker_venues, role text,

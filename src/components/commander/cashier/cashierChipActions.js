@@ -1,6 +1,6 @@
 /** Buy-In, Cash-Out, Chip Fill, Table Credit and the no-sale drawer: one request, one receipt, one key. */
 import { realMemberId } from '../../../lib/commander/cashierFlow';
-import { apiData, readJson } from '../../../lib/commander/apiShape';
+import { apiData, apiFailed, readJson } from '../../../lib/commander/apiShape';
 import { busEmit } from '../../../engine/EventBus';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
@@ -204,5 +204,38 @@ export async function recordCageOperation(payload, staff, {
     setMessage(recorded ? { type: 'warning', text: ATTEMPT_RECORDED_TEXT } : { type: 'error', text: ATTEMPT_UNKNOWN_TEXT });
   } finally {
     setActionLoading(false);
+  }
+}
+
+export async function saveOpeningBank(amount, staff, {
+  venueId, savingOpeningBank, setSavingOpeningBank, pendingBankClearRef, setMessage, fetchData,
+}) {
+  if (savingOpeningBank) return;
+  setSavingOpeningBank(true);
+  try {
+    const res = await commanderFetch('/api/commander/cashier', {
+      method: 'PATCH',
+      headers: buildStaffOverrideHeaders(staff),
+      body: JSON.stringify({
+        venue_id: venueId,
+        action: 'set_opening_bank',
+        opening_bank: amount,
+        override_staff_session: staff?.sig ? staff : undefined,
+      }),
+    });
+    const json = await readJson(res);
+    if (apiFailed(res, json)) {
+      setMessage({ type: 'error', text: extractErrorMessage(json, 'Could Not Save Opening Bank') });
+      return;
+    }
+    pendingBankClearRef.current?.();
+    pendingBankClearRef.current = null;
+    setMessage({ type: 'success', text: `Opening Bank Saved: ${formatCurrency(amount)}` });
+    await fetchData();
+    broadcastChange('settings');
+  } catch {
+    setMessage({ type: 'error', text: 'Could Not Save Opening Bank' });
+  } finally {
+    setSavingOpeningBank(false);
   }
 }

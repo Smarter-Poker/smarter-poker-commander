@@ -1,12 +1,12 @@
 /**
  * Live Daily Cage Drawer Reconciliation Bar
- * Lazy-loaded via next/dynamic on /commander/cashier so initial JS budget stays flat.
  * Displays: Buy-Ins, Cash-Outs, Net Chip Drop, Time Collected, Memberships, Voids,
- * and Expected Cash Drawer (with Opening Bank input, tender split, Chip Fills / Table Credits,
- * and one-tap link to /commander/close-day).
+ * active Personal Drawer vs Main Bank indicator + 1-tap Drawers trigger,
+ * Expected Cash Drawer (with Manager-persisted Opening Bank, tender split, Chip Fills / Table Credits,
+ * and one-tap links to /commander/shift-handoff and /commander/close-day).
  */
 import { useState, useEffect } from 'react';
-import { ChevronDown, RefreshCw, ArrowRight, Layers } from 'lucide-react';
+import { ChevronDown, RefreshCw, ArrowRight, Layers, Vault, Loader2, FileSpreadsheet } from 'lucide-react';
 import { SatinButton, SatinPanel } from '../shared/Satin';
 import styles from './CobaltCashier.module.css';
 import { computeDrawerReconciliation, formatCurrency, resolveOpeningBank } from './cashierUtils';
@@ -20,6 +20,12 @@ export default function CageReconciliationBar({
   businessDate,
   onRefresh,
   onNavigateCloseDay,
+  onNavigateShiftHandoff,
+  onOpenDrawers,
+  onSaveOpeningBank,
+  savingOpeningBank = false,
+  drawerOverview = null,
+  activeStaffId = null,
   refreshing = false,
   showClubFeatures = true,
 }) {
@@ -51,8 +57,7 @@ export default function CageReconciliationBar({
   };
 
   // The recorded bank comes from the server. What is typed here is a draft on
-  // this device only (no route saves a cashier's opening bank), so the bar
-  // says which one it is adding up and offers the recorded one back.
+  // this device until a manager saves it to the room's Opening Bank record.
   const bank = resolveOpeningBank(recordedBank, openingBankInput);
   const openingBank = bank.amount;
   const rec = computeDrawerReconciliation(transactions, summary, openingBank);
@@ -64,6 +69,35 @@ export default function CageReconciliationBar({
       window.sessionStorage.removeItem(storageKey);
     } catch { /* ignore storage errors */ }
   };
+
+  const handleSaveBank = async () => {
+    if (!onSaveOpeningBank || savingOpeningBank) return;
+    const saved = await onSaveOpeningBank(openingBank, () => {
+      if (!storageKey || typeof window === 'undefined') return;
+      try {
+        window.sessionStorage.removeItem(storageKey);
+      } catch { /* ignore storage errors */ }
+    });
+    if (saved && storageKey && typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.removeItem(storageKey);
+      } catch { /* ignore storage errors */ }
+    }
+  };
+
+  const openDrawers = Array.isArray(drawerOverview?.drawers) ? drawerOverview.drawers : [];
+  const myDrawer = openDrawers.find(
+    (d) => d.mine || (activeStaffId && String(d.staff_id) === String(activeStaffId))
+  ) || null;
+  const drawerButtonText = myDrawer
+    ? (myDrawer.status === 'counting'
+      ? 'My Drawer · Counting'
+      : myDrawer.expected_cash !== null && myDrawer.expected_cash !== undefined
+        ? `My Drawer · ${formatCurrency(myDrawer.expected_cash)}`
+        : 'My Drawer')
+    : openDrawers.length > 0
+      ? `Drawers (${openDrawers.length})`
+      : 'Drawers';
 
   return (
     <SatinPanel
@@ -90,6 +124,21 @@ export default function CageReconciliationBar({
         </SatinButton>
 
         <div className={styles.drawerActions}>
+          {onOpenDrawers && (
+            <SatinButton
+              type="button"
+              variant={myDrawer ? 'primary' : 'secondary'}
+              size="sm"
+              onClick={onOpenDrawers}
+              aria-label="Open Drawers"
+              title={myDrawer ? `${myDrawer.staff_name || 'My'} Personal Drawer Open` : 'Main Bank Active - Open Cashier Drawers'}
+              className={styles.drawerCustodyBtn}
+              data-testid="cashier-drawer-custody-btn"
+            >
+              <Vault size={12} aria-hidden="true" />
+              <span>{drawerButtonText}</span>
+            </SatinButton>
+          )}
           <div className={styles.expectedCash}>
             <span>Expected Cash</span>
             <strong>{formatCurrency(rec.expectedCashDrawer)}</strong>
@@ -115,6 +164,8 @@ export default function CageReconciliationBar({
           <img
             className={styles.drawerIllustration}
             src={`${ASSET_PREFIX}/images/commander/cashier-station/daily-cage-drawer.webp`}
+            srcSet={`${ASSET_PREFIX}/images/commander/cashier-station/daily-cage-drawer.webp 160w, ${ASSET_PREFIX}/images/commander/cashier-station/daily-cage-drawer-320.webp 320w`}
+            sizes="108px"
             alt=""
             width="108"
             height="86"
@@ -144,6 +195,39 @@ export default function CageReconciliationBar({
       {/* Expandable Full Drawer Breakdown */}
       {expanded && (
         <div className="p-3 bg-[#040D18] border-t border-[#445E77]/60 space-y-3">
+          {/* Custody Summary Strip: Personal Drawer vs Main Bank */}
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0A1829] border border-[#445E77] rounded-lg px-3 py-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <Vault className="w-3.5 h-3.5 text-[#93BAE4]" aria-hidden="true" />
+              <span className="font-bold text-[#F2F7FF]">
+                {myDrawer
+                  ? `Active Custody: ${myDrawer.staff_name || 'My'} Drawer`
+                  : 'Active Custody: Main Bank'}
+              </span>
+              {drawerOverview?.mainBank !== null && drawerOverview?.mainBank !== undefined && (
+                <span className="text-[#BDD0E2]">
+                  {`Main Bank Balance: ${formatCurrency(drawerOverview.mainBank)}`}
+                </span>
+              )}
+              {openDrawers.length > 0 && (
+                <span className="text-[#BDD0E2]">
+                  {`${openDrawers.length} ${openDrawers.length === 1 ? 'Cashier Drawer Open' : 'Cashier Drawers Open'}`}
+                </span>
+              )}
+            </div>
+            {onOpenDrawers && (
+              <SatinButton
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={onOpenDrawers}
+                className="px-2.5 py-1 text-[11px] font-bold"
+              >
+                Manage Drawers
+              </SatinButton>
+            )}
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             {/* Opening Bank Control */}
             <div className="bg-[#0A1829] border border-[#445E77] rounded-lg p-2.5">
@@ -169,7 +253,24 @@ export default function CageReconciliationBar({
                   <p className="text-[#BDD0E2]">Recorded At Open Day</p>
                 )}
                 {bank.source === 'none' && (
-                  <p className="text-[#BDD0E2]">Not Recorded At Open Day</p>
+                  <>
+                    <p className="text-[#BDD0E2]">Not Recorded At Open Day</p>
+                    {onSaveOpeningBank && (
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        <SatinButton
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          disabled={savingOpeningBank}
+                          onClick={handleSaveBank}
+                          className="px-2.5 py-1 text-[10px] font-bold"
+                        >
+                          {savingOpeningBank && <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />}
+                          Save Opening Bank
+                        </SatinButton>
+                      </div>
+                    )}
+                  </>
                 )}
                 {bank.source === 'draft' && (
                   <>
@@ -179,11 +280,26 @@ export default function CageReconciliationBar({
                         ? `Recorded At Open Day: ${formatCurrency(bank.recorded)}`
                         : 'Not Recorded At Open Day'}
                     </p>
-                    {bank.recorded !== null && (
-                      <SatinButton type="button" variant="secondary" size="sm" onClick={useRecordedBank} className="mt-1 px-2 py-1 text-[10px] font-bold">
-                        Use Recorded Bank
-                      </SatinButton>
-                    )}
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {onSaveOpeningBank && (
+                        <SatinButton
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          disabled={savingOpeningBank}
+                          onClick={handleSaveBank}
+                          className="px-2.5 py-1 text-[10px] font-bold"
+                        >
+                          {savingOpeningBank && <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />}
+                          Save Opening Bank
+                        </SatinButton>
+                      )}
+                      {bank.recorded !== null && (
+                        <SatinButton type="button" variant="secondary" size="sm" onClick={useRecordedBank} className="px-2.5 py-1 text-[10px] font-bold">
+                          Use Recorded Bank
+                        </SatinButton>
+                      )}
+                    </div>
                   </>
                 )}
               </div>
@@ -238,17 +354,31 @@ export default function CageReconciliationBar({
             </div>
           </div>
 
-          {onNavigateCloseDay && (
-            <div className="flex justify-end">
-              <SatinButton
-                type="button"
-                onClick={onNavigateCloseDay}
-                variant="primary"
-                size="sm"
-                className="px-3.5 py-2 text-xs font-bold flex items-center gap-1.5"
-              >
-                Close Day Reconciliation <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-              </SatinButton>
+          {(onNavigateShiftHandoff || onNavigateCloseDay) && (
+            <div className="flex flex-wrap justify-end gap-2">
+              {onNavigateShiftHandoff && (
+                <SatinButton
+                  type="button"
+                  onClick={onNavigateShiftHandoff}
+                  variant="secondary"
+                  size="sm"
+                  className="px-3.5 py-2 text-xs font-bold flex items-center gap-1.5"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+                  Shift Handoff
+                </SatinButton>
+              )}
+              {onNavigateCloseDay && (
+                <SatinButton
+                  type="button"
+                  onClick={onNavigateCloseDay}
+                  variant="primary"
+                  size="sm"
+                  className="px-3.5 py-2 text-xs font-bold flex items-center gap-1.5"
+                >
+                  Close Day Reconciliation <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </SatinButton>
+              )}
             </div>
           )}
         </div>

@@ -10,7 +10,7 @@
 import { cashierSnapshotKey } from '../../../src/lib/commander/cashierMirror';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/router';
-import { Receipt, CreditCard, Clock, CheckCircle2, Sparkles, Maximize2, Wifi } from 'lucide-react';
+import { Receipt, CreditCard, Clock, CheckCircle2, Maximize2, Wifi } from 'lucide-react';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
 import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
@@ -23,10 +23,13 @@ import { asArray } from '../../../src/lib/commander/apiShape';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { supabase } from '../../../src/lib/supabase';
 import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
-import { SatinButton } from '../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinPanel } from '../../../src/components/commander/shared/Satin';
 import { qrImageUrl } from '../../../src/lib/commander/qrSymbol';
 
 const PAPERLESS_QR_CLEAR_MS = 15000;
+const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
+const STATION_ART_ROOT = `${ASSET_PREFIX}/images/commander/cashier-station`;
+const IDLE_HERO_BANNER = `${ASSET_PREFIX}/images/commander/cashier-station/hero-cage-desk-640.webp`;
 
 function sanitizeDisplayQrUrl(raw) {
   const s = typeof raw === 'string' ? raw.trim() : '';
@@ -66,6 +69,34 @@ function formatDurationMinutes(minutes) {
   return rem > 0 ? `${hrs} Hr ${rem} Min` : `${hrs} Hr`;
 }
 
+function resolveSnapshotIllustration(snapshot) {
+  const signal = [
+    snapshot?.type,
+    snapshot?.title,
+    ...asArray(snapshot?.items).map((item) => item?.label),
+  ].filter(Boolean).join(' ').toLowerCase();
+
+  if (signal.includes('tournament') && (signal.includes('cash') || signal.includes('payout') || signal.includes('winning'))) {
+    return 'tool-tournament-cash-out.webp';
+  }
+  if (signal.includes('tournament') || signal.includes('rebuy') || signal.includes('re-entry') || signal.includes('registration')) {
+    return 'tool-tournament-registration.webp';
+  }
+  if (signal.includes('cash_out') || signal.includes('cash-out') || signal.includes('cash out') || signal.includes('redeem')) {
+    return 'tool-cash-out-chips.webp';
+  }
+  if (signal.includes('time') || signal.includes('seat hour')) {
+    return 'tool-add-time.webp';
+  }
+  if (signal.includes('membership') || signal.includes('tier') || signal.includes('member card') || signal.includes('renewal')) {
+    return 'tool-update-membership.webp';
+  }
+  if (signal.includes('buy_in') || signal.includes('buy-in') || signal.includes('buyin') || signal.includes('buy in') || signal.includes('chip')) {
+    return 'tool-cash-buyin.webp';
+  }
+  return 'scan-player-card.webp';
+}
+
 function normalizeSnapshot(payload) {
   if (!payload || typeof payload !== 'object') return null;
   if (payload.clear === true || String(payload.status || '').toLowerCase() === 'idle') {
@@ -86,11 +117,14 @@ function normalizeSnapshot(payload) {
     };
   });
 
+  const rawTotal = payload.total ?? payload.amount;
+  const hasTotal = rawTotal !== undefined && rawTotal !== null && rawTotal !== '';
+
   const hasContent =
     Boolean(payload.playerName) ||
     Boolean(payload.title) ||
     items.length > 0 ||
-    (payload.total !== undefined && payload.total !== null && payload.total !== '') ||
+    hasTotal ||
     (payload.compBalance !== undefined && payload.compBalance !== null && payload.compBalance !== '') ||
     (payload.timeRemainingMinutes !== undefined && payload.timeRemainingMinutes !== null && payload.timeRemainingMinutes !== '');
 
@@ -99,11 +133,10 @@ function normalizeSnapshot(payload) {
   return {
     venueName: payload.venueName ? String(payload.venueName) : '',
     playerName: payload.playerName ? String(payload.playerName) : '',
+    type: payload.type || payload.transactionType ? String(payload.type || payload.transactionType).toLowerCase() : '',
     title: payload.title ? String(payload.title) : 'Cage Transaction',
     items,
-    total: payload.total !== undefined && payload.total !== null && payload.total !== ''
-      ? formatCurrency(payload.total)
-      : '',
+    total: hasTotal ? formatCurrency(rawTotal) : '',
     compBalance: payload.compBalance !== undefined && payload.compBalance !== null && payload.compBalance !== ''
       ? formatCurrency(payload.compBalance)
       : '',
@@ -308,6 +341,7 @@ export default function CashierCustomerDisplay() {
 
   const displayVenue = snapshot?.venueName || clubName || 'Club Commander Poker Room';
   const statusMeta = STATUS_STYLES[snapshot?.status] || STATUS_STYLES.active;
+  const activeIllustration = snapshot ? resolveSnapshotIllustration(snapshot) : 'scan-player-card.webp';
 
   return (
     <>
@@ -328,20 +362,26 @@ export default function CashierCustomerDisplay() {
         isPreview={isPreview}
       >
       <div
-        className="min-h-screen h-screen bg-[#040D18] text-[#F2F7FF] font-sans flex flex-col overflow-hidden select-none"
+        className="h-screen max-h-screen bg-[#040D18] text-[#F2F7FF] font-sans flex flex-col overflow-hidden select-none"
       >
         {/* Top Header Bar */}
-        <header className="cmd-device-band cmd-tv-desktop-row cmd-tv-desktop-px-8 bg-[#0A1829] border-b border-[#2A4560] px-4 py-3 sm:px-8 sm:py-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4 shrink-0">
+        <header
+          className="cmd-device-band cmd-tv-desktop-row cmd-tv-desktop-px-8 border-b border-[#2F4A64] px-3.5 py-2.5 sm:px-8 sm:py-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4 shrink-0"
+          style={{ backgroundImage: 'var(--sd-navy)', boxShadow: 'var(--sd-panel-depth)' }}
+        >
           <div className="flex items-center gap-3 sm:gap-4 min-w-0">
             {isPreview && <DisplayPreviewBackButton />}
-            <div className="w-12 h-12 rounded-2xl bg-[#132A42] border border-[#2A4560] flex items-center justify-center shrink-0">
-              <Receipt className="w-6 h-6 text-[#F2F7FF]" />
+            <div
+              className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl border border-[#46627D] flex items-center justify-center shrink-0"
+              style={{ backgroundImage: 'var(--sd-cobalt)', boxShadow: 'var(--sd-key-depth)' }}
+            >
+              <Receipt className="w-5 h-5 sm:w-6 sm:h-6 text-[#FFFFFF]" aria-hidden="true" />
             </div>
-            <div className="min-w-0">
-              <p className="text-xs font-bold uppercase tracking-widest text-[#F2F7FF]">
+            <div className="min-w-0 flex-1">
+              <p className="text-[11px] sm:text-xs font-bold uppercase tracking-widest text-[#BDD0E2]">
                 Poker Cage Monitor
               </p>
-              <h1 className="text-2xl font-extrabold text-[#F2F7FF] truncate">
+              <h1 className="text-xl sm:text-2xl font-extrabold text-[#F2F7FF] truncate">
                 {displayVenue}
               </h1>
             </div>
@@ -350,87 +390,144 @@ export default function CashierCustomerDisplay() {
           <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-5 sm:shrink-0">
             <div
               role="status"
-              className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-bold border ${
-                realtimeConnected
-                  ? 'bg-[#1054AE]/15 border-[#1054AE]/45 text-[#F2F7FF]'
-                  : 'bg-[#132240] border-[#445E77] text-[#F2F7FF]'
-              }`}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border border-[#46627D] text-[#F2F7FF]"
+              style={{
+                backgroundImage: realtimeConnected ? 'var(--sd-cobalt)' : 'var(--sd-control)',
+                boxShadow: 'var(--sd-row-depth)',
+              }}
             >
-              <Wifi className="w-3.5 h-3.5 shrink-0" />
+              <Wifi className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span>{realtimeConnected ? 'Cross-Device Live' : 'Local Mirror'}</span>
             </div>
             <div className="text-right">
-              <p className="text-base sm:text-2xl font-mono font-bold tabular-nums text-[#F2F7FF]">
+              <p className="text-sm sm:text-2xl font-mono font-bold tabular-nums text-[#F2F7FF]">
                 {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
               </p>
-              <p className="text-xs text-[#9FB3C8]">
-                {formatClientDate(now, { weekday: 'long', month: 'long', day: 'numeric' })}
+              <p className="text-[11px] sm:text-xs text-[#9FB3C8]">
+                {formatClientDate(now, { weekday: 'short', month: 'short', day: 'numeric' })}
               </p>
             </div>
-            <SatinButton variant="secondary"
+            <SatinButton
+              variant="secondary"
               type="button"
               onClick={toggleFullscreen}
               aria-label="Toggle Fullscreen"
               title="Toggle Fullscreen"
-              className="w-11 h-11 sm:w-16 sm:h-16 rounded-xl border border-[#2A4560] text-[#BDD0E2] flex items-center justify-center shrink-0 active:scale-[0.98]"
+              style={{ minWidth: 48, minHeight: 48 }}
+              className="w-12 h-12 sm:w-16 sm:h-16 p-0 rounded-xl flex items-center justify-center shrink-0"
             >
-              <Maximize2 className="w-5 h-5" />
+              <Maximize2 className="w-5 h-5" aria-hidden="true" />
             </SatinButton>
           </div>
         </header>
 
         {/* Main Display Surface */}
-        <main className="flex-1 min-h-0 flex flex-col p-4 sm:p-8 overflow-y-auto">
+        <main className="flex-1 min-h-0 flex flex-col p-3 sm:p-8 overflow-y-auto">
           {!snapshot ? (
-            /* Idle Welcome State */
-            <div className="w-full max-w-3xl m-auto shrink-0 bg-[#0A1829] border border-[#2A4560] rounded-3xl p-5 sm:p-12 text-center shadow-2xl">
-              <div className="w-20 h-20 rounded-3xl bg-[#132A42] border border-[#1054AE]/40 flex items-center justify-center mx-auto mb-6">
-                <Sparkles className="w-10 h-10 text-[#F2F7FF]" />
-              </div>
-              <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#F2F7FF] mb-3">
-                {displayVenue}
-              </p>
-              <h2 className="text-4xl sm:text-5xl cmd-tv-desktop-text-5xl font-extrabold text-[#F2F7FF] tracking-tight mb-4">
-                Welcome To The Poker Cage
-              </h2>
-              <p className="text-lg text-[#BDD0E2] max-w-xl mx-auto mb-8">
-                Your Live Buy-In, Chip Cash-Out, Time Purchase, And Comp Balance Summary Will Appear Here Automatically.
-              </p>
-              {resolvedVenueId ? (
-                <div className="inline-flex items-center gap-2.5 px-5 py-2.5 rounded-full bg-[#132A42] border border-[#2A4560] text-sm font-semibold text-[#F2F7FF]">
-                  <CheckCircle2 className="w-4 h-4 text-[#F2F7FF]" />
-                  Cashier Display Ready
-                </div>
-              ) : (
+            /* Idle Welcome State with 3D Cobalt Cashier Station Ambient Banner */
+            <SatinPanel
+              depth="raised"
+              className="w-full max-w-3xl m-auto shrink-0 rounded-3xl overflow-hidden text-center"
+            >
+              <div className="relative h-24 sm:h-40 overflow-hidden border-b border-[#2F4A64] bg-[#040D18]">
+                <img
+                  src={IDLE_HERO_BANNER}
+                  alt=""
+                  aria-hidden="true"
+                  width="640"
+                  height="278"
+                  decoding="async"
+                  className="w-full h-full object-cover object-center opacity-55"
+                />
                 <div
-                  role="alert"
-                  className="inline-flex items-center gap-2.5 px-5 py-2.5 rounded-full bg-[#EF4444]/15 border border-[#EF4444]/45 text-sm font-semibold text-[#F2F7FF]"
-                >
-                  Open With ?venue_id=&lt;ID&gt; Or Sign In On This Cashier Terminal
+                  aria-hidden="true"
+                  className="absolute inset-0"
+                  style={{
+                    background: 'linear-gradient(180deg, rgba(4, 13, 24, 0.28) 0%, rgba(10, 24, 41, 0.88) 100%)',
+                  }}
+                />
+                <div className="absolute inset-0 flex items-center justify-center">
+                  <img
+                    src={`${STATION_ART_ROOT}/scan-player-card.webp`}
+                    alt=""
+                    aria-hidden="true"
+                    width="84"
+                    height="78"
+                    decoding="async"
+                    className="w-16 h-16 sm:w-24 sm:h-24 object-contain"
+                    style={{ mixBlendMode: 'screen' }}
+                  />
                 </div>
-              )}
-            </div>
+              </div>
+
+              <div className="p-5 sm:p-10">
+                <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#BDD0E2] mb-2 sm:mb-3">
+                  {displayVenue}
+                </p>
+                <h2 className="text-2xl sm:text-5xl cmd-tv-desktop-text-5xl font-extrabold text-[#F2F7FF] tracking-tight mb-3 sm:mb-4">
+                  Welcome To The Poker Cage
+                </h2>
+                <p className="text-sm sm:text-lg text-[#BDD0E2] max-w-xl mx-auto mb-5 sm:mb-8">
+                  Your Live Buy-In, Chip Cash-Out, Time Purchase, And Comp Balance Summary Will Appear Here Automatically.
+                </p>
+                {resolvedVenueId ? (
+                  <div
+                    className="inline-flex items-center gap-2.5 px-5 py-2.5 rounded-full border border-[#46627D] text-xs sm:text-sm font-semibold text-[#FFFFFF]"
+                    style={{ backgroundImage: 'var(--sd-cobalt)', boxShadow: 'var(--sd-key-depth)' }}
+                  >
+                    <CheckCircle2 className="w-4 h-4 text-[#FFFFFF]" aria-hidden="true" />
+                    Cashier Display Ready
+                  </div>
+                ) : (
+                  <div
+                    role="alert"
+                    className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-full bg-[#EF4444]/15 border border-[#EF4444]/45 text-xs sm:text-sm font-semibold text-[#F2F7FF]"
+                  >
+                    Open With ?venue_id=&lt;ID&gt; Or Sign In On This Cashier Terminal
+                  </div>
+                )}
+              </div>
+            </SatinPanel>
           ) : (
             /* Live Itemized Cage Snapshot */
-            <div className="w-full max-w-4xl m-auto shrink-0 bg-[#0A1829] border border-[#2A4560] rounded-3xl overflow-hidden shadow-2xl flex flex-col">
-              {/* Transaction Header */}
-              <div className="cmd-device-band px-8 py-6 bg-[#132A42] border-b border-[#2A4560] flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <p className="text-xs font-bold uppercase tracking-widest text-[#F2F7FF] mb-1">
-                    {snapshot.title}
-                  </p>
-                  {snapshot.playerName && (
-                    <h2 className="text-3xl font-extrabold text-[#F2F7FF]">
-                      {snapshot.playerName}
-                    </h2>
-                  )}
+            <SatinPanel
+              depth="raised"
+              className="w-full max-w-4xl m-auto shrink-0 rounded-3xl overflow-hidden flex flex-col"
+            >
+              {/* Transaction Header with Contextual 3D Cobalt Illustration */}
+              <div
+                className="cmd-device-band px-5 py-4 sm:px-8 sm:py-6 border-b border-[#2F4A64] flex flex-wrap items-center justify-between gap-4"
+                style={{ backgroundImage: 'var(--sd-navy)', boxShadow: 'var(--sd-row-depth)' }}
+              >
+                <div className="flex items-center gap-4 min-w-0">
+                  <img
+                    src={`${STATION_ART_ROOT}/${activeIllustration}`}
+                    alt=""
+                    aria-hidden="true"
+                    width="64"
+                    height="64"
+                    decoding="async"
+                    className="w-14 h-14 sm:w-16 sm:h-16 object-contain shrink-0"
+                    style={{ mixBlendMode: 'screen' }}
+                  />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold uppercase tracking-widest text-[#BDD0E2] mb-1">
+                      {snapshot.title}
+                    </p>
+                    {snapshot.playerName && (
+                      <h2 className="text-2xl sm:text-3xl font-extrabold text-[#F2F7FF] truncate">
+                        {snapshot.playerName}
+                      </h2>
+                    )}
+                  </div>
                 </div>
                 <span
-                  className="px-4 py-2 rounded-full text-sm font-bold tracking-wide"
+                  className="px-4 py-2 rounded-full text-xs sm:text-sm font-bold tracking-wide"
                   style={{
                     color: statusMeta.color,
                     background: statusMeta.bg,
                     border: `1px solid ${statusMeta.border}`,
+                    boxShadow: 'var(--sd-row-depth)',
                   }}
                 >
                   {statusMeta.label}
@@ -439,11 +536,14 @@ export default function CashierCustomerDisplay() {
 
               {/* Member Balances Strip */}
               {(snapshot.compBalance || snapshot.timeRemainingMinutes !== null) && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 cmd-tv-desktop-cols-2 gap-4 px-8 pt-6">
+                <div className="grid grid-cols-1 sm:grid-cols-2 cmd-tv-desktop-cols-2 gap-4 px-5 sm:px-8 pt-5 sm:pt-6">
                   {snapshot.compBalance && (
-                    <div className="bg-[#040D18] border border-[#2A4560] rounded-2xl p-4 flex items-center gap-4">
-                      <div className="w-12 h-12 rounded-xl bg-[#1054AE]/15 border border-[#1054AE]/35 flex items-center justify-center shrink-0">
-                        <CreditCard className="w-6 h-6 text-[#F2F7FF]" />
+                    <SatinPanel depth="inset" className="rounded-2xl p-4 flex items-center gap-4">
+                      <div
+                        className="w-12 h-12 rounded-xl border border-[#46627D] flex items-center justify-center shrink-0"
+                        style={{ backgroundImage: 'var(--sd-cobalt)', boxShadow: 'var(--sd-row-depth)' }}
+                      >
+                        <CreditCard className="w-6 h-6 text-[#FFFFFF]" aria-hidden="true" />
                       </div>
                       <div>
                         <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">
@@ -453,12 +553,15 @@ export default function CashierCustomerDisplay() {
                           {snapshot.compBalance}
                         </p>
                       </div>
-                    </div>
+                    </SatinPanel>
                   )}
                   {snapshot.timeRemainingMinutes !== null && (
-                    <div className="bg-[#040D18] border border-[#2A4560] rounded-2xl p-4 flex items-center gap-4">
-                      <div className="w-12 h-12 rounded-xl bg-[#1054AE]/15 border border-[#1054AE]/35 flex items-center justify-center shrink-0">
-                        <Clock className="w-6 h-6 text-[#F2F7FF]" />
+                    <SatinPanel depth="inset" className="rounded-2xl p-4 flex items-center gap-4">
+                      <div
+                        className="w-12 h-12 rounded-xl border border-[#46627D] flex items-center justify-center shrink-0"
+                        style={{ backgroundImage: 'var(--sd-cobalt)', boxShadow: 'var(--sd-row-depth)' }}
+                      >
+                        <Clock className="w-6 h-6 text-[#FFFFFF]" aria-hidden="true" />
                       </div>
                       <div>
                         <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">
@@ -468,41 +571,44 @@ export default function CashierCustomerDisplay() {
                           {formatDurationMinutes(snapshot.timeRemainingMinutes)}
                         </p>
                       </div>
-                    </div>
+                    </SatinPanel>
                   )}
                 </div>
               )}
 
               {/* Itemized Receipt Lines */}
-              <div className="px-8 py-6 space-y-3">
+              <div className="px-5 sm:px-8 py-5 sm:py-6 space-y-3">
                 {snapshot.items.length > 0 ? (
-                  <div className="bg-[#040D18] border border-[#2A4560] rounded-2xl divide-y divide-[#2A4560]">
+                  <SatinPanel depth="inset" className="rounded-2xl divide-y divide-[#2F4A64] overflow-hidden">
                     {snapshot.items.map((item) => (
-                      <div key={item.id} className="px-6 py-4 flex items-center justify-between gap-4">
+                      <div key={item.id} className="px-5 sm:px-6 py-4 flex items-center justify-between gap-4">
                         <div className="min-w-0 flex items-center gap-3">
-                          <span className="text-lg font-semibold text-[#F2F7FF] truncate">
+                          <span className="text-base sm:text-lg font-semibold text-[#F2F7FF] truncate">
                             {item.label}
                           </span>
                           {item.qty && (
-                            <span className="px-2.5 py-0.5 rounded-lg bg-[#132A42] text-xs font-bold text-[#F2F7FF]">
+                            <span
+                              className="px-2.5 py-0.5 rounded-lg border border-[#46627D] text-xs font-bold text-[#F2F7FF]"
+                              style={{ backgroundImage: 'var(--sd-control)', boxShadow: 'var(--sd-row-depth)' }}
+                            >
                               ×{item.qty}
                             </span>
                           )}
                         </div>
                         {item.amount && (
-                          <span className="text-xl font-mono font-bold text-[#BDD0E2] tabular-nums shrink-0">
+                          <span className="text-lg sm:text-xl font-mono font-bold text-[#BDD0E2] tabular-nums shrink-0">
                             {item.amount}
                           </span>
                         )}
                       </div>
                     ))}
-                  </div>
+                  </SatinPanel>
                 ) : (
-                  <div className="bg-[#040D18] border border-[#2A4560] rounded-2xl px-6 py-8 text-center">
+                  <SatinPanel depth="inset" className="rounded-2xl px-6 py-8 text-center">
                     <p className="text-base font-semibold text-[#BDD0E2]">
                       Transaction In Progress At The Cashier Counter
                     </p>
-                  </div>
+                  </SatinPanel>
                 )}
               </div>
 
@@ -510,10 +616,10 @@ export default function CashierCustomerDisplay() {
               {(snapshot.receiptVerificationUrl || snapshot.digitalPassUrl) && (
                 <div
                   data-testid="cashier-customer-qr-panel"
-                  className="px-8 pb-6 grid grid-cols-1 sm:grid-cols-2 gap-4"
+                  className="px-5 sm:px-8 pb-5 sm:pb-6 grid grid-cols-1 sm:grid-cols-2 gap-4"
                 >
                   {snapshot.receiptVerificationUrl && (
-                    <div className="bg-[#040D18] border border-[#2A4560] rounded-2xl p-4 flex items-center gap-4">
+                    <SatinPanel depth="inset" className="rounded-2xl p-4 flex items-center gap-4">
                       <img
                         src={qrImageUrl(snapshot.receiptVerificationUrl, { quietZone: 2 })}
                         alt="Digital Receipt QR"
@@ -528,10 +634,10 @@ export default function CashierCustomerDisplay() {
                           Scan With Phone Camera To Save Verified Receipt
                         </p>
                       </div>
-                    </div>
+                    </SatinPanel>
                   )}
                   {snapshot.digitalPassUrl && (
-                    <div className="bg-[#040D18] border border-[#2A4560] rounded-2xl p-4 flex items-center gap-4">
+                    <SatinPanel depth="inset" className="rounded-2xl p-4 flex items-center gap-4">
                       <img
                         src={qrImageUrl(snapshot.digitalPassUrl, { quietZone: 2 })}
                         alt="Digital Member Pass QR"
@@ -546,29 +652,35 @@ export default function CashierCustomerDisplay() {
                           Scan To Open Your Mobile Poker Room Card
                         </p>
                       </div>
-                    </div>
+                    </SatinPanel>
                   )}
                 </div>
               )}
 
               {/* Total Bar */}
               {snapshot.total && (
-                <div className="cmd-device-band px-8 py-6 bg-[#132A42] border-t border-[#2A4560] flex items-center justify-between gap-4">
-                  <span className="text-xl font-bold uppercase tracking-wider text-[#BDD0E2]">
+                <div
+                  className="cmd-device-band px-5 sm:px-8 py-5 sm:py-6 border-t border-[#46627D] flex items-center justify-between gap-4"
+                  style={{ backgroundImage: 'var(--sd-cobalt)', boxShadow: 'var(--sd-key-depth)' }}
+                >
+                  <span className="text-lg sm:text-xl font-bold uppercase tracking-wider text-[#F2F7FF]">
                     Total Amount
                   </span>
-                  <span className="text-4xl font-mono font-extrabold text-[#F2F7FF] tabular-nums">
+                  <span className="text-3xl sm:text-4xl font-mono font-extrabold text-[#FFFFFF] tabular-nums">
                     {snapshot.total}
                   </span>
                 </div>
               )}
-            </div>
+            </SatinPanel>
           )}
         </main>
 
         {/* Footer Bar */}
-        <footer className="cmd-device-band bg-[#0A1829] border-t border-[#2A4560] px-4 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 shrink-0">
-          <p className="text-sm text-[#9FB3C8]">
+        <footer
+          className="cmd-device-band border-t border-[#2F4A64] px-4 sm:px-8 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 shrink-0"
+          style={{ backgroundImage: 'var(--sd-navy)', boxShadow: 'var(--sd-panel-depth)' }}
+        >
+          <p className="text-xs sm:text-sm text-[#BDD0E2]">
             Please Verify Your Receipt Before Leaving The Cage
           </p>
           <p className="text-xs font-semibold tracking-wider text-[#A9BDD1]">

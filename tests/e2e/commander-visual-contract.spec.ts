@@ -784,10 +784,10 @@ test.describe('Club Commander visual contract (every page, sub-page, and pop-up)
       await page.keyboard.press('Escape');
     }
 
-    // 5. High-Contrast Floor/TV Mode toggle via PowerHost dock
+    // 5. High-Contrast Floor/TV Mode toggle via PowerHost dock (hover expands dock; clicking while hovered opens Command Palette)
     const dockExpand = page.locator('button[aria-label*="Quick Tools" i], button[aria-label*="Commander Tools" i], button[title*="Quick" i]').first();
     if (await dockExpand.isVisible().catch(() => false)) {
-      await dockExpand.click().catch(() => {});
+      await dockExpand.hover().catch(() => {});
     }
     const hcBtn = page.getByRole('button', { name: /Enable High-Contrast Floor Mode/i });
     if (await hcBtn.isVisible().catch(() => false)) {

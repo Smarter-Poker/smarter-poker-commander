@@ -111,6 +111,34 @@ describe('the in-app print sheet', () => {
     expect(css).toMatch(/\[data-page-help\] \{\s*display: none !important;/);
   });
 
+  it('collapses Cashier Station 3D artwork, interactive chrome and scroll clipping so multi-page Transaction Logs print black on white', () => {
+    for (const hiddenSel of [
+      '[data-cashier-station] picture',
+      'img[src*="/images/commander/cashier-station/"]',
+      '[data-cashier-part="hero"] svg',
+      '[data-testid="practice-bar"]',
+      '[data-testid="cashier-toast"]',
+      '[aria-label="Close Cashier Station"]',
+      '[data-cashier-part="tool-heading"]',
+      '[data-cashier-action]',
+      '[data-testid="cashier-log-load-more"]',
+    ]) {
+      expect(css, `print hides ${hiddenSel}`).toContain(hiddenSel);
+    }
+    expect(css).toMatch(/\[class\*="divide-y"\] > \*,\s*\[data-cashier-station\],\s*\[data-cashier-station\] \* \{\s*border-color: #999 !important;/);
+    expect(css).toMatch(/\[data-cashier-part="hero"\] \{\s*min-height: 0 !important;/);
+    expect(css).toContain('grid-template-columns: minmax(0, 1fr) !important;');
+    for (const unclipSel of [
+      '[data-cashier-station] [class*="max-h-"]',
+      '[data-cashier-station] [class*="overflow-"]',
+      '[data-cashier-part="transaction-log"]',
+    ]) {
+      expect(css, `print unclips ${unclipSel}`).toContain(unclipSel);
+    }
+    expect(css).toContain('max-height: none !important;');
+    expect(css).toContain('overflow: visible !important;');
+  });
+
   it('is imported by _app after every satin sheet', () => {
     const app = read('pages/_app.js');
     const imports = [...app.matchAll(/^import '\.\.\/styles\/([^']+\.css)';$/gm)].map((m) => m[1]);

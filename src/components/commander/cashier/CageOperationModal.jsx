@@ -6,13 +6,16 @@ import { useConfirmationClub } from '../../../lib/commander/clubConfirmation';
  */
 import { useState, useEffect } from 'react';
 import { Banknote, DollarSign, Users, Layers, ArrowDownLeft, ArrowUpRight, Lock, CheckCircle2, Loader2, X } from 'lucide-react';
-import { SatinButton, SatinChip, SatinPanel, useDialogFocus } from '../shared/Satin';
+import { SatinButton, SatinChip, SatinDialog, SatinPanel } from '../shared/Satin';
 import { SatinInput } from '../shared/SatinForms';
 import dlg from './CashierDialogs.module.css';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { realMemberId } from '../../../lib/commander/cashierFlow';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
+
+const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
+const STATION_ART_ROOT = `${ASSET_PREFIX}/images/commander/cashier-station`;
 
 const CASH_OUT_QUICK_AMOUNTS = [100, 200, 300, 500, 1000, 2000];
 const TABLE_CHIP_QUICK_AMOUNTS = [500, 1000, 2000, 5000, 10000, 25000];
@@ -27,6 +30,7 @@ const MODE_CONFIG = {
     quickAmounts: CASH_OUT_QUICK_AMOUNTS,
     defaultMethod: 'cash',
     isTableOp: false,
+    art: 'tool-cash-out-chips.webp',
   },
   chip_fill: {
     title: 'Table Chip Fill',
@@ -37,6 +41,7 @@ const MODE_CONFIG = {
     quickAmounts: TABLE_CHIP_QUICK_AMOUNTS,
     defaultMethod: 'chips',
     isTableOp: true,
+    art: 'daily-cage-drawer.webp',
   },
   table_credit: {
     title: 'Table Chip Credit',
@@ -47,6 +52,7 @@ const MODE_CONFIG = {
     quickAmounts: TABLE_CHIP_QUICK_AMOUNTS,
     defaultMethod: 'chips',
     isTableOp: true,
+    art: 'daily-cage-drawer.webp',
   },
 };
 
@@ -62,11 +68,8 @@ export default function CageOperationModal({
   verifiedStaff = null,
   onLockPin,
 }) {
-  // The page owns Escape: it closes the windows in order.
-  const sheetRef = useDialogFocus({ disableEscape: true });
   const club = useConfirmationClub();
   const cfg = MODE_CONFIG[mode] || MODE_CONFIG.cash_out;
-  const ModeIcon = cfg.Icon;
 
   const [amount, setAmount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState(cfg.defaultMethod);
@@ -123,20 +126,35 @@ export default function CageOperationModal({
   };
 
   return (
-    <div className={`fixed inset-0 z-50 ${dlg.scrim}`} onClick={onClose}>
-      <div ref={sheetRef} role="dialog" aria-modal="true" aria-label={cfg.title} tabIndex={-1} className={`cmd-satin-sheet ${dlg.sheet} ${dlg.sheetWide}`} onClick={e => e.stopPropagation()}>
-        <div className={dlg.head}>
-          <div className={dlg.headText}>
-            <span className={dlg.headIcon} aria-hidden="true"><ModeIcon size={21} /></span>
-            <div>
-              <h3 className={dlg.title}>{cfg.title}</h3>
-              <p className={dlg.subtitle}>{cfg.subtitle}</p><p className={`normal-case ${dlg.subtitle}`}>{club.name}</p>
-            </div>
+    <SatinDialog
+      id="cashier-cage-operation"
+      onDismiss={onClose}
+      disableEscape
+      label={cfg.title}
+      className={`fixed inset-0 ${dlg.scrim}`}
+      sheetClassName={`${dlg.sheet} ${dlg.sheetWide}`}
+    >
+      <div className={dlg.head}>
+        <div className={dlg.headText}>
+          <img
+            src={`${STATION_ART_ROOT}/${cfg.art}`}
+            alt=""
+            aria-hidden="true"
+            width="46"
+            height="46"
+            decoding="async"
+            className={dlg.headArt}
+            style={{ mixBlendMode: 'screen' }}
+          />
+          <div>
+            <h3 className={dlg.title}>{cfg.title}</h3>
+            <p className={dlg.subtitle}>{cfg.subtitle}</p><p className={`normal-case ${dlg.subtitle}`}>{club.name}</p>
           </div>
-          <SatinButton variant="secondary" size="lg" onClick={onClose} aria-label="Close Modal" className={dlg.close}>
-            <X size={20} aria-hidden="true" />
-          </SatinButton>
         </div>
+        <SatinButton variant="secondary" size="lg" onClick={onClose} aria-label="Close Modal" className={dlg.close}>
+          <X size={20} aria-hidden="true" />
+        </SatinButton>
+      </div>
 
         <div className={`${dlg.body} ${dlg.split}`}>
           <div className={`${dlg.stack} ${dlg.splitLead}`}>
@@ -320,7 +338,6 @@ export default function CageOperationModal({
             </SatinButton>
           </div>
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }

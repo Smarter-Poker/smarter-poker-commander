@@ -34,7 +34,7 @@ const refuse = (status, error, code) => ({ status, body: { success: false, ...(c
 // The tournament and drawer routes answer with { error: { code, message } }.
 const refuseCoded = (status, code, message, extra = {}) => ({ status, body: { success: false, error: { code, message }, ...extra } });
 const notInPractice = () => refuseCoded(403, 'PRACTICE_ONLY', PRACTICE_REFUSAL);
-const amountOf = (value) => (value === null || value === undefined || value === '' || typeof value === 'boolean' ? NaN : Number(value));
+const amountOf = (value) => (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '') ? Number(value) : NaN);
 const nameOf = (m) => `${m.first_name} ${m.last_name}`;
 
 export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {}) {
@@ -79,13 +79,14 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
   const winnieEntry = entry(turbo, winnie, { status: 'eliminated', finish_position: 3, payout_position: 3, payout_amount: 150, registered_at: at(-190 * 60000) });
   const entries = [ritaEntry, winnieEntry, entry(turbo, 'Sam Seatfiller', { status: 'seated', table_number: 7, seat_number: 2, registered_at: at(-185 * 60000) })];
 
-  const openingBank = 2000;
+  let openingBank = 2000;
   const ledger = [];
   const drawers = [];
   const moves = [];
   const sales = []; // membership and time sales, so a void can put the card back
   const answered = new Map(); // idempotency key -> { row or id, intent }
   const done = new Set(); // the tasks PracticeCashier.jsx ticks off
+  const bonusDone = new Set(); // advanced compliance drills
 
   const drawerFor = (staff) => drawers.find((d) => d.status === 'open' && d.staff_id === staff.id)?.id || null;
   const write = (row) => {
@@ -98,7 +99,9 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
   };
   const voidRow = (row, reason) => Object.assign(row, { voided_at: at(), voided_by: cashier.id, void_reason: reason, void_drawer_id: drawerFor(cashier) });
   const present = (row) => ({ ...row, type: classifyCashTxType(row), effective_type: classifyCashTxType(row), staff_name: cashier.display_name, authorized_by: cashier.display_name, previous_dealer_name: row.receipt_previous_dealer?.dealer_name || null });
-  const finish = (task) => { if (task) done.add(task); onChange(); };
+  const changed = () => onChange();
+  const finish = (task) => { if (task) done.add(task); changed(); };
+  const finishBonus = (drill) => { if (drill) bonusDone.add(drill); changed(); };
   const buyInNote = (t, e) => `Tournament: ${t.name} (Buy-In: $${t.buyin_amount}, Fee: $${t.buyin_fee}) (ID: ${e.id})`;
   const tagged = (note, memberId) => placeMemberTag(note, memberId ? memberTagFor(memberId) : '') || null;
 
@@ -134,7 +137,9 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
     const list = query.player_name ? rows.filter((r) => r.player_name === query.player_name) : rows;
     const offset = Number(query.offset) || 0;
     const limit = Number(query.limit) || 100;
-    return ok(list.slice(offset, offset + limit).map(present), { total_count: list.length, business_date: today, business_today: today, summary: summary() });
+    return ok(list.slice(offset, offset + limit).map(present), {
+      total_count: list.length, business_date: today, business_today: today, day_closed: false, room_open: true, summary: summary(),
+    });
   }
 
   function sell(body, headers) {
@@ -171,8 +176,22 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
       table_number: table > 0 ? table : null, ...(type === 'table_credit' ? { receipt_previous_dealer: { dealer_name: 'Dee Dealer-Example' } } : {}),
     });
     answered.set(key, { row });
+    if (amount > DUAL_CUSTODY && isManager(headers, body)) bonusDone.add('dual_custody');
     finish(type === 'buy_in' || type === 'cash_out' ? type : null);
     return ok(present(row), {}, 201);
+  }
+
+  function setOpeningBank(body, headers) {
+    if (!isManager(headers, body)) return refuse(403, 'Manager Or Owner PIN Required For Opening Bank', 'MANAGER_APPROVAL_REQUIRED');
+    const bank = cashOf(body.opening_bank);
+    if (bank === null) return refuse(400, 'Opening Bank Must Be Between $0 And $10,000,000', 'INVALID_OPENING_BANK');
+    if (body.business_date !== undefined && body.business_date !== null && body.business_date !== ''
+      && String(body.business_date).trim() !== today) {
+      return refuse(409, 'Business Day Changed, Refresh Before Saving Opening Bank', 'BUSINESS_DATE_CHANGED');
+    }
+    openingBank = bank;
+    finishBonus('dual_custody');
+    return ok({ business_date: today, opening_bank: openingBank });
   }
 
   /** The reversal a database settlement writes beside a voided card sale. */
@@ -193,6 +212,7 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
     if (!reason) return refuse(400, 'Enter A Reason For The Void Or Refund', 'VOID_REASON_REQUIRED');
     if (sale?.kind === 'membership' && sale.member.membership_expires !== sale.expires) return refuse(409, 'The Membership Changed After This Sale. No Refund Was Posted.', 'MEMBERSHIP_NOT_POSTED');
     voidRow(row, reason);
+    if (Number(row.amount) > DUAL_CUSTODY && isManager(headers, body)) bonusDone.add('dual_custody');
     let extra = {};
     if (sale) {
       const data = { ...present(row), void_transaction_id: reversal(row).id };
@@ -224,7 +244,7 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
     m.time_balance_minutes += minutes;
     sales.push({ kind: 'time', row, member: m, minutes });
     answered.set(key, { row });
-    finish();
+    finishBonus('add_time');
     return ok(present(row), { ...settled, prepaid_balance: m.time_balance_minutes }, 201);
   }
 
@@ -278,7 +298,7 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
     Object.assign(m, { membership_tier: plan.tier, membership_status: 'active', membership_expires: quote.expires_at });
     sales.push({ kind: 'membership', row, member: m, before: prior, plan, expires: quote.expires_at });
     answered.set(key, { row });
-    finish();
+    finishBonus('membership');
     return answer(row, { membership_sale_kind: quote.kind, membership_upgrade_credit: quote.upgrade_credit, membership_promo_discount: 0 }, 201);
   }
 
@@ -327,6 +347,7 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
       const unapproved = needsManager(headers, body, total, 'Refunding A Buy-In');
       if (unapproved) return refuseCoded(403, 'MANAGER_APPROVAL_REQUIRED', unapproved);
       rows.forEach((r) => voidRow(r, `Registration Cancelled: ${String(body.reason || '').trim()}`));
+      if (total > DUAL_CUSTODY && isManager(headers, body)) bonusDone.add('dual_custody');
       refund = { voided_count: rows.length, refunded_amount: total };
     }
     Object.assign(e, { status: 'cancelled', table_number: null, seat_number: null });
@@ -344,6 +365,7 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
     if (body.action === 'void') {
       if (!row) return refuseCoded(409, 'NOT_PAID', `${e.player_name} Has No Payment To Void.`);
       voidRow(row, String(body.reason || 'Payment Voided').trim());
+      if (Number(row.amount) > DUAL_CUSTODY && isManager(headers, body)) bonusDone.add('dual_custody');
       Object.assign(e, { payout_status: 'voided', paid_at: null });
       delete e.metadata.payout_transaction_id;
       finish('refund');
@@ -357,12 +379,13 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
     if (row) {
       const unapproved = needsManager(headers, body, row.amount, 'Re-Paying A Prize');
       if (unapproved) return refuseCoded(403, 'MANAGER_APPROVAL_REQUIRED', unapproved);
+      if (Number(row.amount) > DUAL_CUSTODY && isManager(headers, body)) bonusDone.add('dual_custody');
       voidRow(row, 'Re-Paid');
     }
     const paid = write({ player_name: e.player_name, type: 'cash_out', amount, payment_method: normalizeCashTxPaymentMethod(body.payment_method), notes: tagged(`Tournament Payout: ${e.player_name} (ID: ${e.id}) | Place ${e.payout_position} | Event: ${t.name}`, e.metadata.member_id), tournament_id: t.id });
     Object.assign(e, { payout_status: 'paid', paid_at: paid.created_at });
     e.metadata.payout_transaction_id = paid.id;
-    finish();
+    finishBonus('payout');
     return ok(receipt(paid, { entry: e, variance: roundMoney(amount - e.payout_amount), replayed: false, message: `${e.player_name} Paid ${amount}.` }));
   }
 
@@ -506,7 +529,8 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
       case 'POST cashier': return sell(body, headers);
       case 'POST cashier/prepaid': return sellTime(body, headers);
       case 'POST cashier/membership': return sellMembership(body, headers);
-      case 'PATCH cashier': case 'PATCH cashier/prepaid': case 'PATCH cashier/membership': return voidSale(path, body, headers);
+      case 'PATCH cashier': return body.action === 'set_opening_bank' ? setOpeningBank(body, headers) : voidSale(path, body, headers);
+      case 'PATCH cashier/prepaid': case 'PATCH cashier/membership': return voidSale(path, body, headers);
       case 'GET cashier/drawers': return readDrawers();
       case 'POST cashier/drawers': return workDrawer(body, headers);
       case 'GET cashier/chip-preorder': return ok({ orders: [], summary: { requested_count: 0, racked_count: 0, total_value: 0 } });
@@ -526,6 +550,9 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
       return { status: answer.status, body: JSON.parse(JSON.stringify(answer.body)) };
     },
     done,
-    ledger, drawers, moves, openingBank, summary, members, tournaments, entries, drawerCash,
+    bonusDone,
+    ledger, drawers, moves,
+    get openingBank() { return openingBank; },
+    summary, members, tournaments, entries, drawerCash,
   };
 }

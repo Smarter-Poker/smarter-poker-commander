@@ -27,6 +27,9 @@
  *   sellMembership -> pages/api/cashier/membership.js       (POST)
  *   voidMembership -> pages/api/cashier/membership.js       (PATCH)
  *   lookupAttempt  -> pages/api/cashier.js                  (GET ?attempt_key=)
+ *   signReceipt    -> pages/api/receipts/sign-cashier.js    (POST)
+ *   verifyReceipt  -> pages/api/public/verify-receipt.js    (GET ?t=)
+ *   title31        -> pages/api/cashier/title31.js          (GET)
  *   recordPayout   -> pages/api/tournaments/[id]/payout.js  (PUT)
  *   payPayout, voidPayout -> .../entries/[entryId]/pay.js   (POST)
  *   drawer, listDrawers   -> pages/api/cashier/drawers.js   (POST, GET)
@@ -588,6 +591,7 @@ export async function runCashierProbe(deps) {
     };
     let id = null;
     let lookup = null;
+    let receiptToken = null;
     const sent = await step(name, async () => {
       const res = await send();
       if (res?.status !== 201 || !res?.body?.success || !res?.body?.data?.id) {
@@ -641,8 +645,35 @@ export async function runCashierProbe(deps) {
       });
     }
     await lookup;
+    if (sent.ok && retry) {
+      await step(`${name}_receipt`, async () => {
+        const signed = await invoke.signReceipt(staff, { transaction_id: String(id), venue_id: config.venueId });
+        if (!answeredOk(signed)) return refusedStep(signed, 'RECEIPT_SIGN_FAILED');
+        const token = typeof signed.body?.data?.token === 'string' ? signed.body.data.token.trim() : '';
+        if (!token) return { ok: false, detail: 'signed receipt returned no token', code: 'RECEIPT_TOKEN_MISSING' };
+        receiptToken = token;
+        const verified = await invoke.verifyReceipt(staff, { t: token });
+        if (!answeredOk(verified)) return refusedStep(verified, 'RECEIPT_VERIFY_FAILED');
+        const data = verified.body?.data || {};
+        const problems = [];
+        if (data.authentic !== true) problems.push(`authentic is ${data.authentic}, expected true`);
+        if (data.voided !== false) problems.push(`voided is ${data.voided}, expected false`);
+        if (data.kind !== 'cashier') problems.push(`kind is ${data.kind}, expected cashier`);
+        return verdict(problems, 'RECEIPT_VERIFY_WRONG', 'signed and verified authentic cashier receipt');
+      });
+      await step('title31_check', async () => {
+        const res = await invoke.title31(staff, { venue_id: config.venueId });
+        if (!answeredOk(res)) return refusedStep(res, 'TITLE31_FAILED');
+        const data = res.body?.data || {};
+        const finiteCount = (v) => (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '')) && Number.isFinite(Number(v));
+        const problems = [];
+        if (!finiteCount(data.ctr_count)) problems.push(`ctr_count is ${data.ctr_count}`);
+        if (!finiteCount(data.mtl_count)) problems.push(`mtl_count is ${data.mtl_count}`);
+        return verdict(problems, 'TITLE31_WRONG', `ctr ${Number(data.ctr_count)}, mtl ${Number(data.mtl_count)}`);
+      });
+    }
     // Whatever happened above, void whatever the key left live.
-    await step(`${name}_undo`, async () => {
+    const voided = await step(`${name}_undo`, async () => {
       const live = (await rowsByKey()).filter((r) => !r.voided_at);
       if (!live.length) return sent.ok ? { ok: false, detail: 'no live row to void', code: 'LEDGER_ROW_MISSING' } : { detail: 'nothing was written' };
       const res = await voidWith(live[0]);
@@ -650,6 +681,23 @@ export async function runCashierProbe(deps) {
         ? { detail: 'voided' }
         : { ok: false, detail: describe(res), code: errorCode(res?.body) || 'VOID_FAILED' };
     });
+    if (sent.ok && retry && voided.ok) {
+      await step(`${name}_receipt_voided`, async () => {
+        const problems = [];
+        if (receiptToken) {
+          const verified = await invoke.verifyReceipt(staff, { t: receiptToken });
+          if (!answeredOk(verified)) return refusedStep(verified, 'RECEIPT_VERIFY_FAILED');
+          const data = verified.body?.data || {};
+          if (data.authentic !== false) problems.push(`authentic is ${data.authentic}, expected false`);
+          if (data.voided !== true) problems.push(`voided is ${data.voided}, expected true`);
+        } else {
+          problems.push('no token from live receipt step');
+        }
+        const reSigned = await invoke.signReceipt(staff, { transaction_id: String(id), venue_id: config.venueId });
+        if (reSigned?.status !== 409) problems.push(`signing a voided transaction answered HTTP ${reSigned?.status ?? 'none'}, expected 409`);
+        return verdict(problems, 'RECEIPT_VOID_WRONG', 'voided token rejected and re-sign refused 409');
+      });
+    }
     const undone = await step(`${name}_undo_confirm`, async () => {
       const [rows, after, holds] = await Promise.all([rowsByKey(), readBooks(), drawerHolds(Boolean(sent.ok))]);
       const problems = booksDrift(before, after);
@@ -660,7 +708,10 @@ export async function runCashierProbe(deps) {
         ? { ok: false, detail: problems.join('; '), code: 'UNDO_INCOMPLETE' }
         : { detail: 'ledger, drawer and member as before' };
     });
-    return { ok: steps.every((s) => s.ok || !s.name.startsWith(name)), restored: undone.ok };
+    return {
+      ok: steps.every((s) => s.ok || !(s.name.startsWith(name) || (retry && s.name === 'title31_check'))),
+      restored: undone.ok,
+    };
   }
 
   async function cageOperations() {

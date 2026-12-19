@@ -1,5 +1,6 @@
+import { useState, useMemo } from 'react';
 import { useConfirmationClub } from '../../../lib/commander/clubConfirmation';
-import { SatinButton, SatinChip, SatinPanel, useDialogFocus } from '../shared/Satin';
+import { SatinButton, SatinChip, SatinDialog, SatinPanel } from '../shared/Satin';
 import { SatinInput } from '../shared/SatinForms';
 import dlg from './CashierDialogs.module.css';
 /**
@@ -12,20 +13,87 @@ import dlg from './CashierDialogs.module.css';
 import {
   Lock, Loader2, Delete, QrCode, Search, ChevronDown, Users,
   DollarSign, Banknote, CreditCard, CheckCircle2, AlertTriangle, Printer,
-  RefreshCw, Receipt, X, Clock, Crown, ChevronRight,
+  RefreshCw, Receipt, X, Clock, Crown, ChevronRight, Download,
 } from 'lucide-react';
+import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { apiData, apiFailed, asArray, readJson } from '../../../lib/commander/apiShape';
+import { downloadCsv } from '../../../lib/commander/reportExport';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS, cashTxPaymentMethodLabel } from '../../../lib/commander/paymentMethods';
 import { resolveTxType, getTxDisplayMeta, displayTxNotes } from './cashierUtils';
 import { PIN_PAD_KEYS } from '../../../lib/commander/usePinPadKeys';
 
+const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
+const STATION_ART_ROOT = `${ASSET_PREFIX}/images/commander/cashier-station`;
 
-/** Shared satin chrome for the cashier dialogs. The scrim keeps the legacy
- *  `fixed inset-0 z-50` layer and click-to-close; the sheet is the satin face. */
-function DialogHead({ title, closeLabel, onClose, Icon }) {
+function formatShiftCsvCell(value) {
+  if (value === null || value === undefined) return '';
+  const raw = String(value);
+  const safe = /^[\s]*[=+\-@]|^[\t\r]/.test(raw) ? `'${raw}` : raw;
+  if (safe !== raw || /[",\n\r]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}
+
+function isVoidLogTx(tx, txType) {
+  const notes = String(tx?.notes || '');
+  return Boolean(tx?.voided_at) || txType === 'void' || notes.includes('VOID') || notes.includes('REFUND');
+}
+
+function matchesLogFilters(tx, typeFilter, methodFilter, rawQuery) {
+  const txType = resolveTxType(tx);
+  const voided = isVoidLogTx(tx, txType);
+  if (typeFilter !== 'all') {
+    if (typeFilter === 'void') {
+      if (!voided) return false;
+    } else if (voided) {
+      return false;
+    } else if (typeFilter === 'buy_in') {
+      if (txType !== 'buy_in' && txType !== 'add_on') return false;
+    } else if (txType !== typeFilter) {
+      return false;
+    }
+  }
+  if (methodFilter !== 'all') {
+    const pm = String(tx?.payment_method || 'cash').toLowerCase();
+    if (methodFilter === 'card') {
+      if (pm !== 'card' && pm !== 'credit' && pm !== 'debit') return false;
+    } else if (methodFilter === 'comp') {
+      if (pm !== 'comp' && pm !== 'comps') return false;
+    } else if (pm !== methodFilter) {
+      return false;
+    }
+  }
+  const needle = String(rawQuery || '').trim().toLowerCase();
+  if (needle) {
+    const meta = getTxDisplayMeta(tx);
+    const patronLabel = tx?.player_name || '';
+    const tableLabel = tx?.table_number ? `Table ${tx.table_number} #${tx.table_number}` : '';
+    const haystack = `${patronLabel} ${tableLabel} ${displayTxNotes(tx?.notes)} ${meta.label}`;
+    if (!haystack.toLowerCase().includes(needle)) return false;
+  }
+  return true;
+}
+
+/** Shared satin chrome for the cashier dialogs. */
+function DialogHead({ title, closeLabel, onClose, Icon, art }) {
   return (
     <div className={dlg.head}>
       <div className={dlg.headText}>
-        {Icon && <span className={dlg.headIcon} aria-hidden="true"><Icon size={21} /></span>}
+        {art ? (
+          <img
+            src={`${STATION_ART_ROOT}/${art}`}
+            alt=""
+            aria-hidden="true"
+            width="46"
+            height="46"
+            decoding="async"
+            className={dlg.headArt}
+            style={{ mixBlendMode: 'screen' }}
+          />
+        ) : (
+          Icon && <span className={dlg.headIcon} aria-hidden="true"><Icon size={21} /></span>
+        )}
         <h3 className={dlg.title}>{title}</h3>
       </div>
       <SatinButton variant="secondary" size="lg" aria-label={closeLabel} onClick={onClose} className={dlg.close}>
@@ -103,7 +171,7 @@ export function CashierPinSubmitButton({
 export function CashierSuccessOverlay({ successOverlay }) {
   if (!successOverlay) return null;
   return (
-    <div className={`fixed inset-0 z-[60] ${dlg.scrim} ${dlg.scrimKeypad}`} style={{ animation: 'fadeIn 0.2s ease-out' }}>
+    <div className={`cmd-satin-scrim fixed inset-0 z-[99999] ${dlg.scrim} ${dlg.scrimKeypad}`} style={{ animation: 'fadeIn 0.2s ease-out' }}>
       <div className={`cmd-satin-sheet ${dlg.sheet} ${dlg.sheetNarrow}`} style={{ animation: 'scaleIn 0.3s ease-out' }}>
         <div className={dlg.success}>
           <div className={dlg.successIcon}>
@@ -124,6 +192,8 @@ export function CashierSuccessOverlay({ successOverlay }) {
 }
 
 export function CashierTransactionLogPanel({
+  venueId = null,
+  businessDate = '',
   transactions = [],
   totalCount = 0,
   formatCurrency,
@@ -132,15 +202,83 @@ export function CashierTransactionLogPanel({
   onLoadMore,
   loadingMore = false,
 }) {
+  const [typeFilter, setTypeFilter] = useState('all');
+  const [methodFilter, setMethodFilter] = useState('all');
+  const [searchFilter, setSearchFilter] = useState('');
+  const [exportingCsv, setExportingCsv] = useState(false);
+
   const hasMore = Number(totalCount) > transactions.length;
+  const hasActiveFilter = typeFilter !== 'all' || methodFilter !== 'all' || searchFilter.trim() !== '';
+  const filteredTransactions = useMemo(
+    () => transactions.filter((tx) => matchesLogFilters(tx, typeFilter, methodFilter, searchFilter)),
+    [transactions, typeFilter, methodFilter, searchFilter],
+  );
+
+  const exportCsv = async () => {
+    if (exportingCsv) return;
+    setExportingCsv(true);
+    try {
+      let sourceRows = transactions;
+      if (venueId && String(venueId) !== 'practice' && businessDate) {
+        try {
+          const res = await commanderFetch(
+            `/api/commander/cashier?venue_id=${encodeURIComponent(venueId)}&date=${encodeURIComponent(businessDate)}&report=daily`,
+            {},
+          );
+          const json = await readJson(res);
+          if (!apiFailed(res, json)) {
+            sourceRows = Array.isArray(json?.data) ? json.data : asArray(apiData(json).transactions);
+          }
+        } catch {
+          sourceRows = transactions;
+        }
+      }
+      const matched = asArray(sourceRows).filter((tx) => matchesLogFilters(tx, typeFilter, methodFilter, searchFilter));
+      const headers = [
+        'Timestamp', 'Business Date', 'Transaction ID', 'Type', 'Direction', 'Status',
+        'Player Or Target', 'Table', 'Payment Method', 'Amount', 'Processed By', 'Notes',
+      ];
+      const csvLines = [headers.map(formatShiftCsvCell).join(',')];
+      for (const tx of matched) {
+        const txType = resolveTxType(tx);
+        const meta = getTxDisplayMeta(tx);
+        const isVoidTx = isVoidLogTx(tx, txType);
+        const isOutflow = isVoidTx || txType === 'cash_out' || txType === 'chip_fill' || txType === 'promo_payout';
+        const rowCells = [
+          tx?.created_at ? new Date(tx.created_at).toISOString() : '',
+          businessDate || (tx?.created_at ? String(tx.created_at).slice(0, 10) : 'today'),
+          tx?.id || '',
+          meta.label,
+          isOutflow ? 'Outflow' : 'Inflow',
+          isVoidTx ? 'Voided' : 'Completed',
+          tx?.player_name || 'Walk-Up',
+          tx?.table_number ? `Table #${tx.table_number}` : '',
+          cashTxPaymentMethodLabel(tx?.payment_method || 'cash'),
+          Math.abs(parseFloat(tx?.amount) || 0).toFixed(2),
+          tx?.staff_name || '',
+          displayTxNotes(tx?.notes),
+        ];
+        csvLines.push(rowCells.map(formatShiftCsvCell).join(','));
+      }
+      downloadCsv({
+        filename: `cashier-shift-ledger-${businessDate || 'today'}.csv`,
+        csv: csvLines.join('\n'),
+      });
+    } finally {
+      setExportingCsv(false);
+    }
+  };
+
   return (
-    <div className="mx-2 mt-2">
+    <div className="mx-2 mt-2" data-cashier-part="transaction-log">
       {transactions.length > 0 && (
         <div className="flex items-center justify-between mb-2">
           <p className="text-xs text-[#BDD0E2] font-semibold">
-            {hasMore
-              ? `Showing ${transactions.length} Of ${Number(totalCount)} Transactions Today`
-              : `${transactions.length} Transactions Today`}
+            {hasActiveFilter
+              ? `Showing ${filteredTransactions.length} Matching Of ${hasMore ? Number(totalCount) : transactions.length} Transactions Today`
+              : hasMore
+                ? `Showing ${transactions.length} Of ${Number(totalCount)} Transactions Today`
+                : `${transactions.length} Transactions Today`}
           </p>
           <button
             type="button"
@@ -152,9 +290,62 @@ export function CashierTransactionLogPanel({
         </div>
       )}
 
-      {transactions.length > 0 ? (
+      {(transactions.length > 0 || hasActiveFilter) && (
+        <div className={dlg.logToolbar}>
+          <select
+            aria-label="Filter By Transaction Type"
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value)}
+            className={`cmd-satin-input cmd-satin-select ${dlg.logSelect}`}
+          >
+            <option value="all">All Types</option>
+            <option value="buy_in">Buy-In</option>
+            <option value="cash_out">Cash-Out</option>
+            <option value="time_purchase">Add Time</option>
+            <option value="membership">Membership</option>
+            <option value="chip_fill">Chip Fill</option>
+            <option value="table_credit">Table Credit</option>
+            <option value="promo_payout">Promo Payout</option>
+            <option value="void">Voided</option>
+          </select>
+          <select
+            aria-label="Filter By Payment Method"
+            value={methodFilter}
+            onChange={(e) => setMethodFilter(e.target.value)}
+            className={`cmd-satin-input cmd-satin-select ${dlg.logSelect}`}
+          >
+            <option value="all">All Methods</option>
+            <option value="cash">Cash</option>
+            <option value="card">Card</option>
+            <option value="comp">Comp</option>
+            <option value="chips">Chips</option>
+          </select>
+          <div className={dlg.logToolbarSearch}>
+            <SatinInput
+              type="search"
+              aria-label="Filter Transactions"
+              placeholder="Filter By Player, Table, Or Note"
+              value={searchFilter}
+              onChange={(e) => setSearchFilter(e.target.value)}
+              className={dlg.logSearch}
+            />
+            <SatinButton
+              variant="secondary"
+              size="sm"
+              className="px-3 py-1.5 shrink-0"
+              disabled={exportingCsv}
+              onClick={exportCsv}
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              Export Shift CSV
+            </SatinButton>
+          </div>
+        </div>
+      )}
+
+      {filteredTransactions.length > 0 ? (
         <div className="bg-[#0A1829] border border-[#445E77] rounded-xl overflow-hidden max-h-80 overflow-y-auto divide-y divide-[#445E77]">
-          {transactions.map((tx) => {
+          {filteredTransactions.map((tx) => {
             const txType = resolveTxType(tx);
             const meta = getTxDisplayMeta(tx);
             const txTime = new Date(tx.created_at);
@@ -234,7 +425,9 @@ export function CashierTransactionLogPanel({
         </div>
       ) : (
         <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-6 text-center">
-          <p className="text-sm text-[#BDD0E2]">No Transactions Today</p>
+          <p className="text-sm text-[#BDD0E2]">
+            {transactions.length > 0 ? 'No Matching Transactions' : 'No Transactions Today'}
+          </p>
         </div>
       )}
       {hasMore && transactions.length > 0 && typeof onLoadMore === 'function' && (
@@ -281,8 +474,6 @@ export function CashierAddTimeModal({
   timeRateUnavailableLabel = 'Time Rate Unavailable',
   retryPricingLabel = 'Retry Pricing',
 }) {
-  // The page owns Escape: it closes the windows in order.
-  const sheetRef = useDialogFocus({ disableEscape: true });
   const selectedOpt = selectedTime
     ? (timeOptions.find((o) => o.key === selectedTime)
       || timeOptions.find((o) => o.minutes === selectedTime)
@@ -291,9 +482,15 @@ export function CashierAddTimeModal({
   const timePrice = selectedOpt?.price || 0;
 
   return (
-    <div className={`fixed inset-0 z-50 ${dlg.scrim}`} onClick={onClose}>
-      <div ref={sheetRef} role="dialog" aria-modal="true" aria-label="Add Time" tabIndex={-1} className={`cmd-satin-sheet ${dlg.sheet} ${dlg.sheetWide}`} onClick={(e) => e.stopPropagation()}>
-        <DialogHead title="Add Time" closeLabel="Close Add Time Modal" onClose={onClose} Icon={Clock} />
+    <SatinDialog
+      id="cashier-add-time"
+      onDismiss={onClose}
+      disableEscape
+      label="Add Time"
+      className={`fixed inset-0 ${dlg.scrim}`}
+      sheetClassName={`${dlg.sheet} ${dlg.sheetWide}`}
+    >
+      <DialogHead title="Add Time" closeLabel="Close Add Time Modal" onClose={onClose} Icon={Clock} art="tool-add-time.webp" />
         <div className={`${dlg.body} ${dlg.split}`}>
           <div className={`${dlg.stack} ${dlg.splitLead}`}>
             {selectedPlayer ? (
@@ -437,20 +634,24 @@ export function CashierAddTimeModal({
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }
 
 export function CashierPinKeypad({ pinDigits, pinError, pinVerifying, onDigit, onDelete, onSubmit, onClose }) {
-  // The page owns Escape: it closes the windows in order.
-  const sheetRef = useDialogFocus({ disableEscape: true, focusSheet: true });
   const club = useConfirmationClub();
   const canSubmit = !pinVerifying && pinDigits.length === 4;
   return (
-    <div className={`fixed inset-0 z-[60] ${dlg.scrim} ${dlg.scrimKeypad}`} onClick={onClose}>
-      <div ref={sheetRef} role="dialog" aria-modal="true" aria-label="Enter Employee PIN" tabIndex={-1} className={`cmd-satin-sheet ${dlg.sheet} ${dlg.sheetNarrow} ${dlg.sheetKeypad}`} onClick={(e) => e.stopPropagation()}>
-        <div className={dlg.body}>
+    <SatinDialog
+      id="cashier-pin-keypad"
+      onDismiss={onClose}
+      disableEscape
+      focusSheet
+      label="Enter Employee PIN"
+      className={`fixed inset-0 ${dlg.scrim} ${dlg.scrimKeypad}`}
+      sheetClassName={`${dlg.sheet} ${dlg.sheetNarrow} ${dlg.sheetKeypad}`}
+    >
+      <div className={dlg.body}>
           <div className={dlg.pinHead}>
             <span className={dlg.pinTitle}>
               <Lock className="w-5 h-5" aria-hidden="true" />
@@ -527,8 +728,7 @@ export function CashierPinKeypad({ pinDigits, pinError, pinVerifying, onDigit, o
             </>
           )}
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }
 
@@ -546,15 +746,16 @@ export function CashierPlayerSearchModal({
   onScanResult,
   onSelectMember,
 }) {
-  // The page owns Escape: it closes the windows in order.
-  const sheetRef = useDialogFocus({ disableEscape: true });
   return (
-    <div
-      className={`fixed inset-0 z-50 ${dlg.scrim} ${dlg.scrimCover}`}
-      onClick={onClose}
+    <SatinDialog
+      id="cashier-player-search"
+      onDismiss={onClose}
+      disableEscape
+      label="Find Player"
+      className={`fixed inset-0 ${dlg.scrim} ${dlg.scrimCover}`}
+      sheetClassName={`${dlg.sheet} ${dlg.sheetMedium}`}
     >
-      <div ref={sheetRef} role="dialog" aria-modal="true" aria-label="Find Player" tabIndex={-1} className={`cmd-satin-sheet ${dlg.sheet} ${dlg.sheetMedium}`} onClick={(e) => e.stopPropagation()}>
-        <DialogHead title="Find Player" closeLabel="Close Find Player" onClose={onClose} Icon={Search} />
+      <DialogHead title="Find Player" closeLabel="Close Find Player" onClose={onClose} Icon={Search} art="scan-player-card.webp" />
         <div className={dlg.body}>
           <SatinButton variant="primary" size="lg" onClick={onStartScan} className={dlg.submit}>
             <QrCode className="w-5 h-5" aria-hidden="true" /> Scan Player Card (QR Code)
@@ -662,8 +863,7 @@ export function CashierPlayerSearchModal({
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }
 
@@ -684,13 +884,17 @@ export function CashierBuyInModal({
   onLockPin,
   onRequestPin,
 }) {
-  // The page owns Escape: it closes the windows in order.
-  const sheetRef = useDialogFocus({ disableEscape: true });
   const parsedAmount = parseFloat(buyInAmount);
   return (
-    <div className={`fixed inset-0 z-50 ${dlg.scrim}`} onClick={onClose}>
-      <div ref={sheetRef} role="dialog" aria-modal="true" aria-label="Cash Game Buy-In" tabIndex={-1} className={`cmd-satin-sheet ${dlg.sheet} ${dlg.sheetWide}`} onClick={(e) => e.stopPropagation()}>
-        <DialogHead title="Cash Game Buy-In" closeLabel="Close Buy-In Modal" onClose={onClose} Icon={Receipt} />
+    <SatinDialog
+      id="cashier-buy-in"
+      onDismiss={onClose}
+      disableEscape
+      label="Cash Game Buy-In"
+      className={`fixed inset-0 ${dlg.scrim}`}
+      sheetClassName={`${dlg.sheet} ${dlg.sheetWide}`}
+    >
+      <DialogHead title="Cash Game Buy-In" closeLabel="Close Buy-In Modal" onClose={onClose} Icon={Receipt} art="tool-cash-buyin.webp" />
         <div className={`${dlg.body} ${dlg.split}`}>
           <div className={`${dlg.stack} ${dlg.splitLead}`}>
             <SatinPanel depth="inset" className={dlg.player}>
@@ -750,8 +954,7 @@ export function CashierBuyInModal({
             />
           )}
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }
 
@@ -790,8 +993,6 @@ export function CashierMembershipModal({
   onLockPin,
   onRequestPin,
 }) {
-  // The page owns Escape: it closes the windows in order.
-  const sheetRef = useDialogFocus({ disableEscape: true });
   const activeTier = selectedTier ? membershipTiers.find((t) => t.planId === selectedTier) : null;
   const quote = membershipQuote && activeTier && membershipQuote.plan_id === activeTier.planId ? membershipQuote : null;
   const dueAmount = quote ? Number(quote.final_price) : (activeTier?.price || 0);
@@ -802,9 +1003,15 @@ export function CashierMembershipModal({
   // With no quote there is no price to collect: the list price is not shown as due.
   const quoteMissing = Boolean(activeTier && selectedPlayer?.id && !String(selectedPlayer.id).startsWith('wl-') && !quote);
   return (
-    <div className={`fixed inset-0 z-50 ${dlg.scrim}`} onClick={onClose}>
-      <div ref={sheetRef} role="dialog" aria-modal="true" aria-label="Update Membership" tabIndex={-1} className={`cmd-satin-sheet ${dlg.sheet} ${dlg.sheetWide}`} onClick={(e) => e.stopPropagation()}>
-        <DialogHead title="Update Membership" closeLabel="Close Membership Modal" onClose={onClose} Icon={Crown} />
+    <SatinDialog
+      id="cashier-membership"
+      onDismiss={onClose}
+      disableEscape
+      label="Update Membership"
+      className={`fixed inset-0 ${dlg.scrim}`}
+      sheetClassName={`${dlg.sheet} ${dlg.sheetWide}`}
+    >
+      <DialogHead title="Update Membership" closeLabel="Close Membership Modal" onClose={onClose} Icon={Crown} art="tool-update-membership.webp" />
         <div className={`${dlg.body} ${dlg.split}`}>
           <div className={`${dlg.stack} ${dlg.splitLead}`}>
             {selectedPlayer ? (
@@ -1026,8 +1233,7 @@ export function CashierMembershipModal({
             </SatinButton>
           </div>
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }
 
@@ -1035,13 +1241,11 @@ export default function CashierSecondaryModals(props) {
   if (props.section === 'log') {
     return (
       <CashierTransactionLogPanel
-        transactions={props.transactions}
-        totalCount={props.totalCount}
-        onLoadMore={props.onLoadMore}
-        loadingMore={props.loadingMore}
+        venueId={props.venueId} businessDate={props.businessDate}
+        transactions={props.transactions} totalCount={props.totalCount}
+        onLoadMore={props.onLoadMore} loadingMore={props.loadingMore}
         formatCurrency={props.formatCurrency}
-        onPreviewReceipt={props.onPreviewReceipt}
-        onVoidTransaction={props.onVoidTransaction}
+        onPreviewReceipt={props.onPreviewReceipt} onVoidTransaction={props.onVoidTransaction}
       />
     );
   }
@@ -1056,118 +1260,73 @@ export default function CashierSecondaryModals(props) {
 
   return (
     <>
-      {props.successOverlay && (
-        <CashierSuccessOverlay successOverlay={props.successOverlay} />
-      )}
       {props.showPlayerSearch && (
         <CashierPlayerSearchModal
           showClubFeatures={props.showClubFeatures !== false}
-          searchQuery={props.searchQuery}
-          setSearchQuery={props.setSearchQuery}
-          searchResults={props.searchResults}
-          searchLoading={props.searchLoading}
-          searchLoadedOnce={props.searchLoadedOnce}
-          searchError={props.searchError}
-          onRetrySearch={props.onRetrySearch}
-          onClose={props.onClosePlayerSearch}
-          onStartScan={props.onStartScan}
-          onScanResult={props.onScanResult}
+          searchQuery={props.searchQuery} setSearchQuery={props.setSearchQuery}
+          searchResults={props.searchResults} searchLoading={props.searchLoading}
+          searchLoadedOnce={props.searchLoadedOnce} searchError={props.searchError}
+          onRetrySearch={props.onRetrySearch} onClose={props.onClosePlayerSearch}
+          onStartScan={props.onStartScan} onScanResult={props.onScanResult}
           onSelectMember={props.onSelectMember}
         />
       )}
       {props.showBuyIn && (
         <CashierBuyInModal
-          selectedPlayer={props.selectedPlayer}
-          quickAmounts={props.quickAmounts}
-          buyInAmount={props.buyInAmount}
-          setBuyInAmount={props.setBuyInAmount}
-          payMethod={props.payMethod}
-          setPayMethod={props.setPayMethod}
-          formatCurrency={props.formatCurrency}
-          onClose={props.onCloseBuyIn}
-          onFindPlayer={props.onFindPlayerForBuyIn}
-          pinSubmitNode={props.buyInSubmitNode}
-          pinCached={props.pinCached}
-          verifiedStaff={props.verifiedStaff}
-          actionLoading={props.actionLoading}
-          onLockPin={props.onLockPin}
-          onRequestPin={props.onRequestPin}
+          selectedPlayer={props.selectedPlayer} quickAmounts={props.quickAmounts}
+          buyInAmount={props.buyInAmount} setBuyInAmount={props.setBuyInAmount}
+          payMethod={props.payMethod} setPayMethod={props.setPayMethod}
+          formatCurrency={props.formatCurrency} onClose={props.onCloseBuyIn}
+          onFindPlayer={props.onFindPlayerForBuyIn} pinSubmitNode={props.buyInSubmitNode}
+          pinCached={props.pinCached} verifiedStaff={props.verifiedStaff}
+          actionLoading={props.actionLoading} onLockPin={props.onLockPin} onRequestPin={props.onRequestPin}
         />
       )}
       {props.showClubFeatures !== false && props.showAddTime && (
         <CashierAddTimeModal
-          selectedPlayer={props.selectedPlayer}
-          timeOptions={props.timeOptions}
-          selectedTime={props.selectedTime}
-          setSelectedTime={props.setSelectedTime}
-          timePayMethod={props.timePayMethod}
-          setTimePayMethod={props.setTimePayMethod}
-          timePricingUnavailable={props.timePricingUnavailable}
-          pricingLoading={props.pricingLoading}
-          recentTimeTxs={recentTimeTxs}
-          showRecentTime={props.showRecentTime}
-          setShowRecentTime={props.setShowRecentTime}
-          formatCurrency={props.formatCurrency}
-          onClose={props.onCloseAddTime}
-          onFindPlayer={props.onFindPlayerForAddTime}
-          onRetryPricing={props.onRetryPricing}
-          onVoidTransaction={props.onVoidTransaction}
-          pinCached={props.pinCached}
-          verifiedStaff={props.verifiedStaff}
-          actionLoading={props.actionLoading}
-          onLockPin={props.onLockPin}
-          onRequestPin={props.onRequestPin}
-          timeRateUnavailableLabel={props.timeRateUnavailableLabel}
-          retryPricingLabel={props.retryPricingLabel}
+          selectedPlayer={props.selectedPlayer} timeOptions={props.timeOptions}
+          selectedTime={props.selectedTime} setSelectedTime={props.setSelectedTime}
+          timePayMethod={props.timePayMethod} setTimePayMethod={props.setTimePayMethod}
+          timePricingUnavailable={props.timePricingUnavailable} pricingLoading={props.pricingLoading}
+          recentTimeTxs={recentTimeTxs} showRecentTime={props.showRecentTime}
+          setShowRecentTime={props.setShowRecentTime} formatCurrency={props.formatCurrency}
+          onClose={props.onCloseAddTime} onFindPlayer={props.onFindPlayerForAddTime}
+          onRetryPricing={props.onRetryPricing} onVoidTransaction={props.onVoidTransaction}
+          pinCached={props.pinCached} verifiedStaff={props.verifiedStaff}
+          actionLoading={props.actionLoading} onLockPin={props.onLockPin} onRequestPin={props.onRequestPin}
+          timeRateUnavailableLabel={props.timeRateUnavailableLabel} retryPricingLabel={props.retryPricingLabel}
         />
       )}
       {props.showClubFeatures !== false && props.showMembership && (
         <CashierMembershipModal
-          selectedPlayer={props.selectedPlayer}
-          membershipTiers={props.membershipTiers}
-          selectedTier={props.selectedTier}
-          setSelectedTier={props.setSelectedTier}
-          memberPayMethod={props.memberPayMethod}
-          setMemberPayMethod={props.setMemberPayMethod}
-          membershipQuote={props.membershipQuote}
-          membershipQuoteError={props.membershipQuoteError}
-          membershipQuoteLoading={props.membershipQuoteLoading}
-          onRetryMembershipQuote={props.onRetryMembershipQuote}
-          membershipPromoInput={props.membershipPromoInput}
-          setMembershipPromoInput={props.setMembershipPromoInput}
-          membershipPromo={props.membershipPromo}
-          onApplyMembershipPromo={props.onApplyMembershipPromo}
+          selectedPlayer={props.selectedPlayer} membershipTiers={props.membershipTiers}
+          selectedTier={props.selectedTier} setSelectedTier={props.setSelectedTier}
+          memberPayMethod={props.memberPayMethod} setMemberPayMethod={props.setMemberPayMethod}
+          membershipQuote={props.membershipQuote} membershipQuoteError={props.membershipQuoteError}
+          membershipQuoteLoading={props.membershipQuoteLoading} onRetryMembershipQuote={props.onRetryMembershipQuote}
+          membershipPromoInput={props.membershipPromoInput} setMembershipPromoInput={props.setMembershipPromoInput}
+          membershipPromo={props.membershipPromo} onApplyMembershipPromo={props.onApplyMembershipPromo}
           onClearMembershipPromo={props.onClearMembershipPromo}
-          membershipPricingUnavailable={props.membershipPricingUnavailable}
-          pricingLoading={props.pricingLoading}
-          recentMembershipTxs={recentMembershipTxs}
-          showRecentMembership={props.showRecentMembership}
-          setShowRecentMembership={props.setShowRecentMembership}
-          formatCurrency={props.formatCurrency}
-          onClose={props.onCloseMembership}
-          onFindPlayer={props.onFindPlayerForMembership}
-          onLoadHistory={props.onLoadHistory}
-          onRetryPricing={props.onRetryPricing}
-          onVoidTransaction={props.onVoidTransaction}
-          onPrintNewCard={props.onPrintNewCardFromMembership}
-          pinSubmitNode={props.membershipSubmitNode}
-          pinCached={props.pinCached}
-          verifiedStaff={props.verifiedStaff}
-          actionLoading={props.actionLoading}
-          onLockPin={props.onLockPin}
-          onRequestPin={props.onRequestPin}
+          membershipPricingUnavailable={props.membershipPricingUnavailable} pricingLoading={props.pricingLoading}
+          recentMembershipTxs={recentMembershipTxs} showRecentMembership={props.showRecentMembership}
+          setShowRecentMembership={props.setShowRecentMembership} formatCurrency={props.formatCurrency}
+          onClose={props.onCloseMembership} onFindPlayer={props.onFindPlayerForMembership}
+          onLoadHistory={props.onLoadHistory} onRetryPricing={props.onRetryPricing}
+          onVoidTransaction={props.onVoidTransaction} onPrintNewCard={props.onPrintNewCardFromMembership}
+          pinSubmitNode={props.membershipSubmitNode} pinCached={props.pinCached}
+          verifiedStaff={props.verifiedStaff} actionLoading={props.actionLoading}
+          onLockPin={props.onLockPin} onRequestPin={props.onRequestPin}
         />
       )}
       {props.pinStep && (
         <CashierPinKeypad
-          pinDigits={props.pinDigits}
-          pinError={props.pinError}
-          pinVerifying={props.pinVerifying}
-          onDigit={props.onPinDigit}
-          onDelete={props.onPinDelete}
-          onSubmit={props.onPinSubmit}
-          onClose={props.onClosePin}
+          pinDigits={props.pinDigits} pinError={props.pinError} pinVerifying={props.pinVerifying}
+          onDigit={props.onPinDigit} onDelete={props.onPinDelete}
+          onSubmit={props.onPinSubmit} onClose={props.onClosePin}
         />
+      )}
+      {props.successOverlay && (
+        <CashierSuccessOverlay successOverlay={props.successOverlay} />
       )}
     </>
   );

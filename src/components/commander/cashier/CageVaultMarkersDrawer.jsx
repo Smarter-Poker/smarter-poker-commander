@@ -28,7 +28,8 @@ import { cageMemberId, isNameOnlyRecord, markerExposure } from './cageMemberIden
 import CageMainVaultTab from './CageMainVaultTab';
 import CageDropReconciliationTab from './CageDropReconciliationTab';
 import CagePlayerMarkersTab from './CagePlayerMarkersTab';
-import { useDialogFocus } from '../shared/Satin';
+import { SatinDialog } from '../shared/Satin';
+import dlg from './CashierDialogs.module.css';
 
 const TABS = [
   { key: 'vault', label: 'Main Vault', Icon: Vault },
@@ -52,7 +53,6 @@ export default function CageVaultMarkersDrawer({
   onClose,
   onNotify,
 }) {
-  const sheetRef = useDialogFocus({ onDismiss: onClose });
   const [activeTab, setActiveTab] = useState(
     TABS.some((t) => t.key === initialTab) ? initialTab : 'vault'
   );
@@ -481,18 +481,13 @@ export default function CageVaultMarkersDrawer({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/75 flex justify-end"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Cage Vault And Player Markers"
-      onClick={onClose}
+    <SatinDialog
+      id="cashier-cage-vault-markers-drawer"
+      onDismiss={onClose}
+      label="Cage Vault And Player Markers"
+      className={`fixed inset-0 ${dlg.scrim} ${dlg.scrimDrawer}`}
+      sheetClassName={dlg.sheetDrawer}
     >
-      <div
-        ref={sheetRef} tabIndex={-1}
-        className="w-full max-w-2xl bg-[#040D18] border-l-2 border-[#445E77] h-full flex flex-col text-[#F2F7FF] overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
         {/* Header */}
         <div className="px-4 py-3.5 bg-[#0A1829] border-b border-[#445E77] flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -650,7 +645,6 @@ export default function CageVaultMarkersDrawer({
             </>
           )}
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }

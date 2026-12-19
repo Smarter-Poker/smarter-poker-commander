@@ -41,7 +41,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { signStaffSession } from '../../../src/lib/commander/auth';
 import { authorizeInternalProbe, recordCronRun } from '../../../src/lib/probe/internalJobAuth';
 import { runCashierProbe, RUNBOOK_PATH } from '../../../src/lib/probe/cashierProbe.mjs';
-import { memberTagFor } from '../cashier/title31';
+import title31Handler, { memberTagFor } from '../cashier/title31';
 import scanHandler from '../members/scan';
 import registerHandler from '../tournaments/[id]/register';
 import entriesHandler from '../tournaments/[id]/entries';
@@ -52,6 +52,8 @@ import prepaidHandler from '../cashier/prepaid';
 import membershipHandler from '../cashier/membership';
 import drawersHandler from '../cashier/drawers';
 import fillsHandler from '../cashier/fills';
+import signCashierReceiptHandler from '../receipts/sign-cashier';
+import verifyReceiptHandler from '../public/verify-receipt';
 
 export const CRON_JOB_NAME = '/commander/internal/cashier-probe';
 export const config = { maxDuration: 60 };
@@ -107,6 +109,11 @@ export function buildInvokers(requestId) {
   });
   return {
     lookupAttempt: read(cashierHandler, 'cashier'),
+    signReceipt: cage(signCashierReceiptHandler, 'POST', 'receipts/sign-cashier'),
+    verifyReceipt: (s, query) => callRoute(verifyReceiptHandler, {
+      method: 'GET', url: '/api/public/verify-receipt', query, session: s, requestId,
+    }),
+    title31: read(title31Handler, 'cashier/title31'),
     listDrawers: read(drawersHandler, 'cashier/drawers'),
     drawer: cage(drawersHandler, 'POST', 'cashier/drawers'),
     listTickets: read(fillsHandler, 'cashier/fills'),

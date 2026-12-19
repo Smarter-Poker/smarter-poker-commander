@@ -2,8 +2,9 @@
  * Cash Game Transactions API
  * GET /api/commander/cashier?venue_id=X - List transactions (optional: table_number, session_id, type, date)
  * POST /api/commander/cashier - Record buy_in, cash_out, add_on, time_purchase, membership, chip_fill, table_credit, or void
- * PATCH /api/commander/cashier - Mark a transaction as voided (atomic double-void protection)
+ * PATCH /api/commander/cashier - Mark a transaction as voided (atomic double-void protection) or set_opening_bank
  */
+import crypto from 'crypto';
 import { createClient } from '../../src/lib/supabaseServerClient';
 import * as commanderAuth from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
@@ -13,14 +14,16 @@ import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey } from '../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../src/lib/commander/venueTimeZone';
-import { denyUnlessRole, CASHIER_ROLES, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
+import { denyUnlessRole, CASHIER_ROLES, CASHIER_VIEW_ROLES, MANAGER_ROLES } from '../../src/lib/commander/roleGuard';
 import { readSnapshotRows } from '../../src/lib/commander/cageReport';
 import {
   readCashierStaffAttribution, readCashierTenderDetails, readCashierVoidReference, readPreviousCreditDealer,
 } from '../../src/lib/commander/cashierReceiptDetails.server';
 import { PROMO_PAYOUT_PREFIX } from '../../src/lib/commander/cageTags';
 import { resolveMemberCashTag, placeMemberTag, stripMemberTags, noteRoomBesideTag, noteBody } from '../../src/lib/commander/cashMemberTag';
-import { refuseIfDayClosed, transactionDayIsClosed, CLOSED_DAY_VOID_MESSAGE } from '../../src/lib/commander/closedDayGuard';
+import { isDayClosedForWrites, refuseIfDayClosed, transactionDayIsClosed, CLOSED_DAY_VOID_MESSAGE } from '../../src/lib/commander/closedDayGuard';
+import { DESK_CONFLICT_BODY, DESK_VERSION_COLUMNS, patchDeskKeyIfUnchanged } from '../../src/lib/commander/deskCustomizationWrite';
+import { hasRecordedRoomOpening } from '../../src/lib/commander/roomOpening';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { normalizePromoCode } from '../../src/lib/commander/membershipLifecycle';
 import { awardReferral } from '../../src/lib/commander/loyaltyAwards';
@@ -464,16 +467,33 @@ async function handleGet(req, res, staff) {
 
     // The opening bank recorded at Open Day for the day being reconciled, so the
     // drawer bar starts from it instead of $0 (QA 2026-12-07).
+    let dayClosed = false;
+    let roomOpen = null;
     if (dayKey) {
-      const { data: settingsRow, error: settingsErr } = await getSupabase()
-        .from('commander_venue_settings')
-        .select('desk_customization')
-        .eq('venue_id', venue_id)
-        .maybeSingle();
-      if (settingsErr) console.warn('[cashier] opening bank lookup failed:', settingsErr.message || settingsErr);
+      const [settingsRes, closeRes] = await Promise.all([
+        getSupabase()
+          .from('commander_venue_settings')
+          .select('desk_customization, room_open')
+          .eq('venue_id', venue_id)
+          .maybeSingle(),
+        getSupabase()
+          .from('commander_day_closes')
+          .select('id')
+          .eq('venue_id', venue_id)
+          .eq('close_date', dayKey)
+          .maybeSingle(),
+      ]);
+      if (settingsRes.error) console.warn('[cashier] opening bank lookup failed:', settingsRes.error.message || settingsRes.error);
+      if (closeRes.error) console.warn('[cashier] day close lookup failed:', closeRes.error.message || closeRes.error);
+      const settingsRow = settingsRes.error ? null : settingsRes.data;
+      const closeRow = closeRes.error ? null : closeRes.data;
       const rec = settingsRow?.desk_customization?.tc_config?.last_open_day;
       const bank = rec && rec.business_date === dayKey ? Number(rec.opening_bank) : NaN;
       summary.opening_bank = Number.isFinite(bank) && bank >= 0 ? roundMoney(bank) : null;
+      roomOpen = settingsRow?.room_open ?? null;
+      dayClosed = (closeRes.error || settingsRes.error)
+        ? false
+        : isDayClosedForWrites({ closeRow, roomOpen });
     }
     // One meaning for expected_cash_drawer across Commander: the opening bank
     // plus the net flow (2026-12-17). It used to be the net flow alone here,
@@ -488,6 +508,8 @@ async function handleGet(req, res, staff) {
       total_count: allTransactions.length,
       business_date: dayKey,
       business_today: todayKey,
+      day_closed: dayClosed,
+      room_open: roomOpen,
       summary,
       ...(pagingRequested && !reportRead ? {
         page: {
@@ -1047,6 +1069,105 @@ export async function handlePatch(req, res, staff, operation) {
     // Cage money asks for the second factor when the role's policy row is ON
     // (all Commander rows installed OFF; 2026-12-11, security lane X3).
     if (!(await guardCageSecondFactor(req, res, staff))) return undefined;
+    if (!operation && req.body?.action === 'set_opening_bank') {
+      const venue_id = req.body?.venue_id || staff.venue_id;
+      if (!venue_id) {
+        return res.status(400).json({ success: false, error: 'Venue ID Required' });
+      }
+      if (denyCrossVenue(res, staff, { venue_id }, 'Opening Bank')) return;
+
+      const resolvedActor = await resolveVerifiedActor(req, staff);
+      if (resolvedActor.error) {
+        return res.status(resolvedActor.error.status).json({ success: false, error: resolvedActor.error.message });
+      }
+      const actorStaff = resolvedActor.staff;
+      if (denyUnlessRole(res, actorStaff, MANAGER_ROLES, 'Opening Bank')) return;
+
+      if (await refuseIfDayClosed(getSupabase(), res, venue_id)) return;
+
+      const rawBank = req.body?.opening_bank;
+      const validBankType = typeof rawBank === 'number' || (typeof rawBank === 'string' && rawBank.trim() !== '');
+      const parsedBank = validBankType ? Number(rawBank) : NaN;
+      if (!Number.isFinite(parsedBank) || parsedBank < 0 || parsedBank > 10000000) {
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_OPENING_BANK',
+          error: 'Opening Bank Must Be Between $0 And $10,000,000',
+        });
+      }
+      const nextBank = roundMoney(parsedBank);
+
+      const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venue_id);
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const todayKey = businessDateKey(now, timeZone, rolloverHour);
+      if (req.body?.business_date !== undefined && req.body?.business_date !== null && req.body?.business_date !== ''
+        && String(req.body.business_date).trim() !== todayKey) {
+        return res.status(409).json({
+          success: false,
+          code: 'BUSINESS_DATE_CHANGED',
+          error: 'Business Day Changed, Refresh Before Saving Opening Bank',
+        });
+      }
+
+      const { data: settingsRow, error: settingsErr } = await getSupabase()
+        .from('commander_venue_settings')
+        .select(DESK_VERSION_COLUMNS)
+        .eq('venue_id', venue_id)
+        .maybeSingle();
+      if (settingsErr) throw settingsErr;
+
+      const rawExisting = settingsRow?.desk_customization?.tc_config?.last_open_day;
+      const existingRec = rawExisting && typeof rawExisting === 'object' && !Array.isArray(rawExisting)
+        ? rawExisting
+        : null;
+      const validExistingOpen = existingRec
+        && hasRecordedRoomOpening(
+          { desk_customization: { tc_config: { last_open_day: { ...existingRec, opening_bank: nextBank } } } },
+          now.getTime(),
+        );
+      const nextRec = existingRec?.business_date === todayKey
+        ? {
+            ...existingRec,
+            opened_at: validExistingOpen ? existingRec.opened_at : nowIso,
+            opening_bank: nextBank,
+            bank_updated_at: nowIso,
+            bank_updated_by: actorStaff.id || null,
+            bank_updated_by_name: actorStaff.display_name || 'Manager',
+          }
+        : {
+            operation_id: crypto.randomUUID(),
+            opened_at: nowIso,
+            business_date: todayKey,
+            opening_bank: nextBank,
+            opened_by: actorStaff.id || null,
+            opened_by_name: actorStaff.display_name || 'Manager',
+          };
+
+      const saved = await patchDeskKeyIfUnchanged(getSupabase(), {
+        venueId: venue_id,
+        readRow: settingsRow,
+        path: ['tc_config', 'last_open_day'],
+        value: nextRec,
+        updatedBy: actorStaff.id || null,
+      });
+      if (saved.conflict) {
+        return res.status(409).json(DESK_CONFLICT_BODY);
+      }
+      if (saved.error) throw saved.error;
+
+      await logAction({ action: 'cashier_opening_bank_set', category: 'cashier' }, {
+        venueId: venue_id,
+        staffId: actorStaff.id,
+        metadata: { business_date: todayKey, opening_bank: nextBank },
+        req,
+      });
+
+      return res.status(200).json({
+        success: true,
+        data: { business_date: todayKey, opening_bank: nextBank },
+      });
+    }
     const { transaction_id, void_reason: rawVoidReason } = req.body || {};
     if (!transaction_id) {
       return res.status(400).json({ success: false, error: 'Transaction ID Required' });
