@@ -14,11 +14,14 @@
  * CASHIER_PROBE_VENUE_ID (refused unless poker_venues.is_sandbox is true),
  * scans the member CASHIER_PROBE_MEMBER_ID, registers them into
  * CASHIER_PROBE_TOURNAMENT_ID, confirms the entry and its tagged buy-in row,
- * then voids the buy-in through the cashier void and cancels the entry through
- * the staff unregister. Then one of each cage operation (cash buy-in sent
- * twice, cash-out, chip fill, table credit, Add Time, membership), each voided
- * and confirmed undone before the next. An operation the sandbox room is not
- * provisioned for yet is listed under `skipped`, by name.
+ * pays that entry a prize and voids the payment, then voids the buy-in through
+ * the cashier void and cancels the entry through the staff unregister. Once per
+ * business day it opens, works, counts and closes a cash drawer. Then one of
+ * each cage operation (cash buy-in sent twice and looked up by its key,
+ * cash-out, chip fill, table credit, Add Time, membership, chip runner ticket),
+ * each undone and confirmed before the next. What was not checked (the drawer
+ * when today's is done, an operation the sandbox room is not provisioned for)
+ * is listed under `skipped`, by name.
  *
  * How the real routes are called: each production handler is invoked
  * in-process with a request carrying a staff session for the probe's own
@@ -42,9 +45,13 @@ import { memberTagFor } from '../cashier/title31';
 import scanHandler from '../members/scan';
 import registerHandler from '../tournaments/[id]/register';
 import entriesHandler from '../tournaments/[id]/entries';
+import payoutHandler from '../tournaments/[id]/payout';
+import payHandler from '../tournaments/[id]/entries/[entryId]/pay';
 import cashierHandler, { classifyCashTxType, summarizeCashierDay } from '../cashier';
 import prepaidHandler from '../cashier/prepaid';
 import membershipHandler from '../cashier/membership';
+import drawersHandler from '../cashier/drawers';
+import fillsHandler from '../cashier/fills';
 
 export const CRON_JOB_NAME = '/commander/internal/cashier-probe';
 export const config = { maxDuration: 60 };
@@ -92,7 +99,23 @@ export function buildInvokers(requestId) {
   const cage = (handler, method, path) => (s, body) => callRoute(handler, {
     method, url: `/api/commander/${path}`, body, session: s, requestId,
   });
+  const read = (handler, path) => (s, query) => callRoute(handler, {
+    method: 'GET', url: `/api/commander/${path}`, query, session: s, requestId,
+  });
+  const pay = (action) => (s, { tournament_id: id, entry_id: entryId, ...body }) => callRoute(payHandler, {
+    method: 'POST', url: `/api/commander/tournaments/${id}/entries/${entryId}/pay`, query: { id, entryId }, body: { ...body, action }, session: s, requestId,
+  });
   return {
+    lookupAttempt: read(cashierHandler, 'cashier'),
+    listDrawers: read(drawersHandler, 'cashier/drawers'),
+    drawer: cage(drawersHandler, 'POST', 'cashier/drawers'),
+    listTickets: read(fillsHandler, 'cashier/fills'),
+    fillTicket: cage(fillsHandler, 'POST', 'cashier/fills'),
+    recordPayout: (s, { tournament_id: id, ...body }) => callRoute(payoutHandler, {
+      method: 'PUT', url: `/api/commander/tournaments/${id}/payout`, query: { id }, body, session: s, requestId,
+    }),
+    payPayout: pay('pay'),
+    voidPayout: pay('void'),
     postCash: cage(cashierHandler, 'POST', 'cashier'),
     sellTime: cage(prepaidHandler, 'POST', 'cashier/prepaid'),
     voidTime: cage(prepaidHandler, 'PATCH', 'cashier/prepaid'),

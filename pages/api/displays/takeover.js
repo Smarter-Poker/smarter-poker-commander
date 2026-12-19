@@ -33,6 +33,7 @@ import { isInternalPairingRow } from '../../../src/lib/commander/tvPairing';
 import { runInBatches } from '../../../src/lib/commander/batchAsync';
 import { normalizeTvAutomation } from '../../../src/lib/commander/tvAutoTakeover';
 import { isValidCustomPaClipUrl } from '../../../src/lib/commander/announcementVoices';
+import { isStaleWrite } from '../../../src/lib/commander/dbErrors';
 
 const PA_CALLOUT_TTL_SECONDS = 60;
 const MAX_SNAPSHOT_DEVICES = 100;
@@ -1047,7 +1048,7 @@ export default async function handler(req, res) {
             const rpcPayload = buildEmergencyPausePayload(ev);
             if (!rpcPayload) continue;
             let { error: pauseErr } = await supabase.rpc('commander_record_clock_correction', rpcPayload);
-            if (pauseErr?.code === '40001') {
+            if (isStaleWrite(pauseErr)) {
               const { data: freshEv, error: freshErr } = await supabase
                 .from('commander_tournaments')
                 .select('id, status, current_level, settings')

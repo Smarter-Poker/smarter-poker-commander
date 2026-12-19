@@ -6,6 +6,7 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { isDateKey, venueTimeZone } from '../../../../src/lib/commander/businessDate';
 import { logAction } from '../../../../src/lib/commander/audit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import { isStaleWrite } from '../../../../src/lib/commander/dbErrors';
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
@@ -31,7 +32,7 @@ export default async function handler(req, res) {
     });
     if (error) {
       if (error.code === 'P0002') return fail(404, 'Tournament not found');
-      if (error.code === '40001') return fail(409, error.message);
+      if (isStaleWrite(error)) return fail(409, error.message);
       if (error.code?.startsWith('22')) return fail(400, error.message);
       throw error;
     }

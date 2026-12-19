@@ -3,12 +3,14 @@
  * grid of ten equal keys. The page owns every window these open; this file owns
  * only the keys, so it loads when the section is first opened.
  */
+import { useState } from 'react';
 import dynamic from 'next/dynamic';
-import { ArrowDownLeft, Armchair, Banknote, Coins, GraduationCap, Layers, ListOrdered, Nfc, Printer, ShieldAlert, TicketX, Trophy, Vault } from 'lucide-react';
+import { ArrowDownLeft, Armchair, Banknote, Coins, GraduationCap, Layers, ListOrdered, MonitorCheck, Nfc, Printer, ShieldAlert, TicketX, Trophy, Vault } from 'lucide-react';
 import { SatinButton, SatinPanel } from '../shared/Satin';
 import styles from './CobaltCashier.module.css';
 
 const ChipPreorderQueuePanel = dynamic(() => import('./ChipPreorderQueuePanel'), { ssr: false, loading: () => null });
+const CashierStationCheckModal = dynamic(() => import('./CashierStationCheckModal'), { ssr: false, loading: () => null });
 const CageLeagueEscrowPanel = dynamic(() => import('./CageLeagueEscrowPanel'), { ssr: false, loading: () => null });
 
 function ToolGroup({ title, tools }) {
@@ -27,9 +29,10 @@ function ToolGroup({ title, tools }) {
 }
 
 export default function CashierToolsPanel({
-  venueId, selectedPlayer, nfcListening, onNfcTap, thermalConnected, onThermalPrint, onOpenDrawer, actionLoading,
+  venueId, venueName, emitCustomerDisplay, selectedPlayer, nfcListening, onNfcTap, thermalConnected, onThermalPrint, onOpenDrawer, actionLoading,
   scanMode, onScanMode, alertCount, open, on,
 }) {
+  const [checking, setChecking] = useState(false);
   return (
     <>
       <ChipPreorderQueuePanel venueId={venueId} member={selectedPlayer} />
@@ -57,7 +60,10 @@ export default function CashierToolsPanel({
         { label: 'Print New Card', Icon: Printer, onClick: on.printCard },
         { label: nfcListening ? 'Listening NFC...' : 'NFC Tap', Icon: Nfc, onClick: onNfcTap, pressed: nfcListening },
         { label: thermalConnected ? 'Thermal Print Ready' : 'Thermal Print', Icon: Printer, onClick: onThermalPrint, pressed: thermalConnected },
+        // The practice room has no real station to check.
+        ...(window.__cashierPractice ? [] : [{ label: 'Station Check', Icon: MonitorCheck, onClick: () => setChecking(true), pressed: checking }]),
       ]} />
+      {checking && <CashierStationCheckModal venueId={venueId} venueName={venueName} emitCustomerDisplay={emitCustomerDisplay} onClose={() => setChecking(false)} />}
       <SatinPanel depth="inset" className={styles.scanPreference}>
         <label htmlFor="cashier-station-scan-mode">Station QR Scan Default</label>
         <select id="cashier-station-scan-mode" data-testid="cashier-station-scan-mode" value={scanMode}
