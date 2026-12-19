@@ -1057,6 +1057,7 @@ describe('UI wiring for Items #6, #7, #8, #9, #11 uses SatinButton and has no ra
       'pages/commander/close-day.js',
       'src/components/commander/close-day/CloseDayStep2ZReport.jsx',
       'src/components/commander/close-day/CloseDayHistoryModal.jsx',
+      'src/components/commander/close-day/useDayAdjustment.js',
     ].map(read).join('\n');
     expect(src).toContain("from '../../src/components/commander/shared/Satin'");
     expect(src).toContain('computeCageReconciliation');

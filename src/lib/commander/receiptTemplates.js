@@ -1116,7 +1116,11 @@ export function buildCageZReportHtml(summary = {}, options = {}) {
   const expectedDrawer = Number(s.expectedDrawer ?? s.expected_cash ?? s.expected_drawer ?? 0) || 0;
   const actualDrawer = Number(s.actualDrawer ?? s.actual_cash ?? s.actual_drawer ?? expectedDrawer) || 0;
   const variance = Number(s.variance ?? (actualDrawer - expectedDrawer)) || 0;
-  const varianceStr = `${variance >= 0 ? '+' : '-'}${fmtMoney(Math.abs(variance))}`;
+  // counted: false = nobody counted the drawer. The tape is wrapped round the
+  // cash, so it must not say the expected amount was counted (2026-12-18).
+  const counted = s.counted !== false;
+  const varianceStr = counted ? `${variance >= 0 ? '+' : '-'}${fmtMoney(Math.abs(variance))}` : 'Not Counted';
+  const actualStr = counted ? fmtMoney(actualDrawer) : 'Not Counted';
 
   const body = `<div class="r" data-cage-ztape="true">
   ${receiptLogoHtml(s.venueLogoUrl || s.venue_logo_url)}
@@ -1129,7 +1133,7 @@ export function buildCageZReportHtml(summary = {}, options = {}) {
   ${rows.map(([label, val]) => `<div class="rw md"><span>${escapeHtml(label)}:</span><span class="b">${escapeHtml(fmtMoney(Number(val) || 0))}</span></div>`).join('')}
   <div class="solid"></div>
   <div class="rw md"><span>Expected Drawer:</span><span class="b">${escapeHtml(fmtMoney(expectedDrawer))}</span></div>
-  <div class="rw md"><span>Actual Counted:</span><span class="b">${escapeHtml(fmtMoney(actualDrawer))}</span></div>
+  <div class="rw md"><span>Actual Counted:</span><span class="b">${escapeHtml(actualStr)}</span></div>
   <div class="total-rw"><span>OVER / SHORT:</span><span>${escapeHtml(varianceStr)}</span></div>
   ${s.notes ? `<div class="sm" style="margin-top:2mm">Notes: ${escapeHtml(String(s.notes).slice(0, 160))}</div>` : ''}
   <div class="sig-wrap"><div class="sig-line"></div><div class="sig-cap">CASHIER SIGNATURE</div></div>
@@ -1150,7 +1154,11 @@ export function buildCageZReportThermalPayload(summary = {}) {
   const expectedDrawer = Number(s.expectedDrawer ?? s.expected_cash ?? s.expected_drawer ?? 0) || 0;
   const actualDrawer = Number(s.actualDrawer ?? s.actual_cash ?? s.actual_drawer ?? expectedDrawer) || 0;
   const variance = Number(s.variance ?? (actualDrawer - expectedDrawer)) || 0;
-  const varianceStr = `${variance >= 0 ? '+' : '-'}${fmtMoney(Math.abs(variance))}`;
+  // counted: false = nobody counted the drawer. The tape is wrapped round the
+  // cash, so it must not say the expected amount was counted (2026-12-18).
+  const counted = s.counted !== false;
+  const varianceStr = counted ? `${variance >= 0 ? '+' : '-'}${fmtMoney(Math.abs(variance))}` : 'Not Counted';
+  const actualStr = counted ? fmtMoney(actualDrawer) : 'Not Counted';
 
   return {
     venueName,
@@ -1172,7 +1180,7 @@ export function buildCageZReportThermalPayload(summary = {}) {
       { label: 'Voids / Refunds', value: fmtMoney(Number(s.voidsTotal ?? s.voids_total ?? 0) || 0) },
       '--------------------------------',
       { label: 'Expected Drawer', value: fmtMoney(expectedDrawer), bold: true },
-      { label: 'Actual Counted', value: fmtMoney(actualDrawer), bold: true },
+      { label: 'Actual Counted', value: actualStr, bold: true },
     ],
     totalLabel: 'OVER / SHORT',
     total: varianceStr,
