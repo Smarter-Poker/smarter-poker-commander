@@ -466,7 +466,8 @@ export function buildMemberCardThermalPayload(member, options = {}) {
  *    saved format ('80mm' | 'cr80').
  */
 export async function autoPrintMemberCard(member, options = {}) {
-  if (typeof window !== 'undefined' && window.__cashierPractice) return window.__cashierPractice.printOff();
+  // Practice: the card window goes on as if it printed, and the practice bar says it did not.
+  if (typeof window !== 'undefined' && window.__cashierPractice) return { ...window.__cashierPractice.printOff(), error: '', printed: true, method: 'practice' };
   const qrPayload = getMemberCardQrPayload(member);
   if (!qrPayload) {
     return { printed: false, method: 'none', error: 'Member Has No Scannable QR Code Or Member Number.' };

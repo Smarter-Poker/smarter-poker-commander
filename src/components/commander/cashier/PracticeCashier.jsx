@@ -17,15 +17,34 @@ import { PRACTICE_PIN, createPracticeRoom } from '../../../lib/commander/practic
 import { installPracticeWall } from '../../../lib/commander/practiceWall';
 import styles from './PracticeCashier.module.css';
 
-/** Ids are the ones practiceRoom.js reports in `room.done`. */
-const TASKS = Object.freeze([
-  ['buy_in', 'Sell A Cash Game Buy-In'],
-  ['cash_out', 'Cash Out Chips'],
-  ['register', 'Register A Player For A Tournament'],
-  ['cancel', 'Cancel A Registration'],
-  ['refund', 'Void Or Refund A Transaction'],
-  ['drawer', 'Open, Count And Close A Drawer'],
+/** Ids are the ones practiceRoom.js reports in `room.done`. One line per task: the window itself teaches the rest. */
+const TASK_GROUPS = Object.freeze([
+  ['Money', [
+    ['buy_in', 'Sell A Cash Game Buy-In'],
+    ['cash_out', 'Cash Out Chips'],
+    ['refund', 'Void Or Refund A Transaction'],
+    ['drawer', 'Open, Count And Close A Drawer'],
+  ]],
+  ['Players', [
+    ['register', 'Register A Player For A Tournament'],
+    ['cancel', 'Cancel A Registration'],
+    ['voucher', 'Redeem Voucher SAT-PRACTICE1'],
+    ['seat', 'Seat A Player In A Cash Game'],
+    ['card', 'Replace A Lost Card'],
+  ]],
+  ['Chips', [
+    ['fill', 'Dispatch And Sign A Chip Fill'],
+    ['preorder', 'Deliver A Chip Pre-Order'],
+    ['box', 'Use A Player Chip Box'],
+  ]],
+  ['Cage Control', [
+    ['title31', 'Reach The $3,000 Title 31 Log'],
+    ['vault', 'Save A Vault Count'],
+    ['drop', 'Reconcile A Drop Box'],
+    ['marker', 'Issue Or Repay A Marker'],
+  ]],
 ]);
+const TASKS = TASK_GROUPS.flatMap(([, tasks]) => tasks);
 
 /** Rendered after the Cashier, so its cleanup runs after every cashier cleanup. */
 function TakeWallDown({ wall }) {
@@ -101,16 +120,23 @@ export default function PracticeCashier({ Cashier }) {
           </div>
         </SatinPanel>
         {showTasks && (
-          <SatinPanel as="ul" className={styles.tasks} aria-label="Tasks To Try" data-testid="practice-tasks">
-            {TASKS.map(([id, label]) => {
-              const ticked = done.includes(id);
-              return (
-                <li key={id} data-done={ticked || undefined}>
-                  {ticked ? <CheckCircle2 size={18} aria-hidden="true" /> : <Circle size={18} aria-hidden="true" />}
-                  <span>{label}</span>{ticked && <span className="sr-only">Done</span>}
-                </li>
-              );
-            })}
+          <SatinPanel className={styles.tasks} role="region" aria-label="Tasks To Try" data-testid="practice-tasks">
+            {TASK_GROUPS.map(([title, tasks]) => (
+              <section key={title} aria-label={title}>
+                <h2>{title}</h2>
+                <ul>
+                  {tasks.map(([id, label]) => {
+                    const ticked = done.includes(id);
+                    return (
+                      <li key={id} data-done={ticked || undefined}>
+                        {ticked ? <CheckCircle2 size={18} aria-hidden="true" /> : <Circle size={18} aria-hidden="true" />}
+                        <span>{label}</span>{ticked && <span className="sr-only">Done</span>}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            ))}
           </SatinPanel>
         )}
       </section>

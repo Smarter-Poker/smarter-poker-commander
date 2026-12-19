@@ -32,7 +32,7 @@ const cashierImports = (file) => [...read(file).matchAll(/^import [^;]*? from '(
   .filter((path) => path.startsWith(`${DIR}/`) && !path.endsWith('.css'));
 
 // Shared by several windows, and read by their own laws.
-const SHARED = ['cashierUtils', 'cageMemberIdentity', 'CobaltCashierActions'].map((name) => `${DIR}/${name}`);
+const SHARED = ['cashierUtils', 'cageMemberIdentity', 'cashierPageBasics', 'CobaltCashierActions'].map((name) => `${DIR}/${name}`);
 
 describe('cashier files stay readable', () => {
   it('reads the cashier pages and components', () => {

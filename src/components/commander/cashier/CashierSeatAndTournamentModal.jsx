@@ -53,6 +53,7 @@ import {
   OPEN_REG_STATUSES, OPEN_REG_QUERY, sortOpenTournaments, WALK_UP_NAME_MIN_CHARS, NAME_SEARCH_DEBOUNCE_MS, NAME_SEARCH_MIN_CHARS, NAME_SEARCH_LIMIT, memberSearchRefusal, newRegistrationKey, registrationEntrant, registrationAttemptSignature, entrantFor, makeIdemKey, initialsFor,
 } from './cashierRegistrationRules';
 import { extractErrorMessage } from './cashierUtils';
+import { staysInPractice } from './cashierPageBasics';
 import { scanSignal } from './cashierScanSignal';
 import { useTitle31Watch } from './useTitle31Watch';
 import { useSatelliteVoucher } from './useSatelliteVoucher';
@@ -1201,6 +1202,7 @@ export default function CashierSeatAndTournamentModal({
                 variant="secondary"
                 size="lg"
                 onClick={() => {
+                  if (staysInPractice()) return;
                   onClose?.();
                   router.push('/commander/tournament-controls');
                 }}
@@ -1262,6 +1264,7 @@ export default function CashierSeatAndTournamentModal({
                 <SatinButton
                   variant="secondary"
                   onClick={() => {
+                    if (staysInPractice()) return;
                     onClose?.();
                     router.push('/commander/tournament-controls');
                   }}

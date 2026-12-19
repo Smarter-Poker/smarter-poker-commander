@@ -35,7 +35,7 @@ import CobaltCashierActions, { CashierMoreTools } from '../../src/components/com
 import CashierStationShell from '../../src/components/commander/cashier/CashierStationShell';
 import cashierStyles from '../../src/components/commander/cashier/CobaltCashier.module.css';
 const noImageHeader = () => null;
-import { extractErrorMessage, practiceOn, formatCurrency } from '../../src/components/commander/cashier/cashierPageBasics';
+import { extractErrorMessage, practiceOn, staysInPractice, formatCurrency } from '../../src/components/commander/cashier/cashierPageBasics';
 import { useCashierPricing } from '../../src/components/commander/cashier/useCashierPricing';
 import { usePlayerHistory } from '../../src/components/commander/cashier/usePlayerHistory';
 import { useCustomerDisplayMirror } from '../../src/components/commander/cashier/useCustomerDisplayMirror';
@@ -1151,7 +1151,7 @@ export default function Cashier() {
           <CashierMessages messages={messages} dismissMessage={dismissMessage} />
         )}
 
-        <CashierStationShell practice={practiceOn()} onClose={() => router.push('/commander/dashboard?card=staff')}>
+        <CashierStationShell practice={practiceOn()} onClose={() => { if (!staysInPractice()) router.push('/commander/dashboard?card=staff'); }}>
         {loading ? (
           <div className="flex items-center justify-center py-20">
             <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" aria-hidden="true" />
@@ -1218,7 +1218,7 @@ export default function Cashier() {
             <div className={cashierStyles.drawer}>
               <CageReconciliationBar transactions={transactions} summary={summary} venueId={venueId} businessDate={businessDate}
                 showClubFeatures={showClubFeatures} onRefresh={fetchData} refreshing={refreshing}
-                onNavigateCloseDay={() => router.push('/commander/close-day')} />
+                onNavigateCloseDay={() => { if (!staysInPractice()) router.push('/commander/close-day'); }} />
             </div>
             <PrinterHealthBanner className="mt-3" />
 

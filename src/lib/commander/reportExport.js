@@ -174,6 +174,8 @@ export function buildPrintReportHtml({
 
 export function openPrintReport(options = {}) {
   if (typeof window === 'undefined') return false;
+  // Practice: the report is finished as if it printed, and the practice bar says it did not (practiceWall.js).
+  if (window.__cashierPractice) return Boolean(window.__cashierPractice.printOff());
   const html = buildPrintReportHtml(options);
   const printWin = window.open('', '_blank', 'width=840,height=960');
   if (!printWin) return false;

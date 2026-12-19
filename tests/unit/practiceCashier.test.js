@@ -154,8 +154,8 @@ describe('the practice room keeps honest books', () => {
   });
 
   it('refuses everything it does not simulate, and anything meant for a real room', () => {
-    for (const [method, path] of [['GET', 'leagues'], ['POST', 'custody/sign-ticket'], ['POST', 'print-jobs'], ['POST', 'receipts/sign-cashier'], ['GET', 'cashier/title31'],
-      ['GET', 'cashier/vault-markers'], ['POST', 'cashier/fills'], ['POST', 'members/wallet-pass'], ['PUT', 'settings'], ['POST', 'tournaments'], ['DELETE', 'cashier'], ['GET', '__proto__'], ['POST', 'dealer/player-scan-in']]) {
+    for (const [method, path] of [['POST', 'print-jobs'], ['PUT', 'settings'], ['POST', 'tournaments'], ['DELETE', 'cashier'], ['GET', '__proto__'], ['GET', 'constructor'], ['POST', 'leagues'], ['DELETE', 'cashier/fills'],
+      ['GET', 'reports/title31'], ['POST', 'close-day'], ['GET', 'members/export'], ['POST', 'members/f1c71000-0000-4000-8000-000000000005/erase'], ['POST', 'leagues/x/season'], ['GET', 'cashier/session-totals']]) {
       expect(ask(method, path), `${method} ${path}`).toMatchObject({ status: 403, body: { success: false, error: { message: PRACTICE_REFUSAL } } });
     }
     const rows = room.ledger.length;
@@ -321,10 +321,10 @@ describe('the practice page', () => {
     const count = async () => (await (await commanderFetch('/api/commander/cashier?venue_id=practice', {})).json()).total_count;
     await act(async () => { await sell(); });
     expect(await count()).toBe(5);
-    expect(host.textContent).toContain('Tasks 1/6');
+    expect(host.textContent).toContain('Tasks 1/16');
     await act(async () => { [...host.querySelectorAll('button')].find((b) => b.textContent.includes('Start Over')).click(); });
     expect(await count()).toBe(4);
-    expect(host.textContent).toContain('Tasks 0/6');
+    expect(host.textContent).toContain('Tasks 0/16');
     await act(async () => { root.unmount(); });
   });
 
