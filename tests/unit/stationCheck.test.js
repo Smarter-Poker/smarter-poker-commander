@@ -131,6 +131,12 @@ describe('the window', () => {
     expect(saved[1].results.map((r) => r.status)).toEqual(['pass', 'pass', 'fail', 'not_used', 'not_used', 'pass']);
   });
 
+  it('a printer that never answers can still be reported', async () => {
+    boundary.linked = new Promise(() => {});
+    await start(); await pin(); await scan();
+    await click('Print Test Slip'); await click('Nothing Came Out'); await step('drawer');
+  });
+
   it('a wrong PIN is tried again, and a pad that keeps losing digits can be reported', async () => {
     await start();
     for (const d of '1244') await click(d);

@@ -80,9 +80,10 @@ function AskStep({ text, action, run, yes, no, onPass, onFail, passDetail }) {
       <SatinButton variant="primary" className={dlg.touch} disabled={busy} onClick={go}>{busy && <Loader2 size={16} className="animate-spin" />}{done ? 'Try Again' : action}</SatinButton>
       {done?.problem && <p role="alert" className={dlg.alertText}>{done.problem}</p>}
       {done?.show && <p role="status">{done.show}</p>}
-      {done && <div className="flex flex-wrap gap-2">
-        <SatinButton className={dlg.touch} onClick={() => onPass(passDetail)}>{yes}</SatinButton>
-        <SatinButton variant="danger" className={dlg.touch} onClick={() => onFail(done.problem || '')}>{no}</SatinButton>
+      {/* A printer that never answers must still be reportable. */}
+      {(busy || done) && <div className="flex flex-wrap gap-2">
+        {done && <SatinButton className={dlg.touch} onClick={() => onPass(passDetail)}>{yes}</SatinButton>}
+        <SatinButton variant="danger" className={dlg.touch} onClick={() => onFail(done?.problem || '')}>{no}</SatinButton>
       </div>}
     </>
   );
