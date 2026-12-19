@@ -436,7 +436,7 @@ export default function CloseDayStep3BlindCount({ ctx }) {
           </div>
         )}
 
-        <LostAnswerNotice lost={lost} kind="close" />
+        <LostAnswerNotice lost={lost} />
 
         <div className="flex justify-center gap-3 my-4">
           {[0, 1, 2, 3].map((i) => (

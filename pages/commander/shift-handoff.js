@@ -167,9 +167,9 @@ export default function ShiftHandoff() {
   // The key of a press is the id of the handoff it files, kept until its answer is known.
   const attempts = useRef(null);
   if (!attempts.current) attempts.current = createMoneyAttempts(() => crypto.randomUUID(), () => 0);
-  const lost = useLostAnswer();
-  const askLost = lost.ask;
-  const clearLost = lost.clear;
+  const lostFiling = useLostAnswer();
+  const lostSigning = useLostAnswer();
+  const { ask: askSigning, clear: clearSigning } = lostSigning;
   const attemptUrl = (id) => `/api/commander/shift-handoff?venue_id=${encodeURIComponent(staff.venue_id)}&attempt_key=${encodeURIComponent(id)}`;
 
   // Single Toast auto-dismiss (SH-P0-6: removed competing manual setTimeouts)
@@ -313,7 +313,7 @@ export default function ShiftHandoff() {
       return;
     }
     setSubmitting(true);
-    clearLost();
+    lostFiling.clear();
     let key = null;
     const filed = () => {
       setToast({ type: 'success', msg: 'Shift Handoff Submitted' });
@@ -329,8 +329,8 @@ export default function ShiftHandoff() {
       fetchHandoffs();
       broadcastChange('staff');
     };
-    const answerLost = () => askLost({
-      kind: 'create', label: 'Submit Handoff', url: attemptUrl(key),
+    const answerLost = () => lostFiling.ask({
+      label: 'Submit Handoff', url: attemptUrl(key),
       onRecorded: () => { attempts.current.confirm(key); filed(); },
     });
     try {
@@ -386,7 +386,7 @@ export default function ShiftHandoff() {
     if (!ackModalHandoff || ackPin.length !== 4 || acknowledgingId) return;
     setAcknowledgingId(ackModalHandoff.id);
     setAckPinError('');
-    clearLost();
+    clearSigning();
     const signed = (handoff) => {
       setAckModalHandoff(null);
       setAckPin('');
@@ -394,8 +394,8 @@ export default function ShiftHandoff() {
       fetchHandoffs();
       broadcastChange('staff');
     };
-    const answerLost = () => askLost({
-      kind: 'acknowledge', label: 'Acknowledge Handoff', url: attemptUrl(ackModalHandoff.id),
+    const answerLost = () => askSigning({
+      label: 'Acknowledge Handoff', url: attemptUrl(ackModalHandoff.id),
       recorded: (found) => found.handoff?.status === 'acknowledged',
       onRecorded: (found) => signed(found.handoff),
     });
@@ -430,7 +430,7 @@ export default function ShiftHandoff() {
     } finally {
       setAcknowledgingId(null);
     }
-  }, [ackModalHandoff, ackPin, acknowledgingId, staff, fetchHandoffs, askLost, clearLost]);
+  }, [ackModalHandoff, ackPin, acknowledgingId, staff, fetchHandoffs, askSigning, clearSigning]);
 
   // Keyboard digit/enter support for PIN Counter-Signature Modal (Escape handled by SatinDialog)
   usePinPadKeys({
@@ -441,7 +441,7 @@ export default function ShiftHandoff() {
     onSubmit: () => submitAcknowledgeWithPin(),
   });
 
-  const closeAck = () => { clearLost(); setAckModalHandoff(null); setAckPin(''); setAckPinError(''); };
+  const closeAck = () => { clearSigning(); setAckModalHandoff(null); setAckPin(''); setAckPinError(''); };
 
   const handlePrintHandoff = (h) => {
     const cage = asObject(h.cage_snapshot);
@@ -628,7 +628,7 @@ export default function ShiftHandoff() {
             <LoadError message={loadError} onRetry={() => fetchHandoffs()} />
           )}
 
-          {mode !== 'create' && <LostAnswerNotice lost={lost} kind="create" />}
+          {mode !== 'create' && <LostAnswerNotice lost={lostFiling} />}
 
           {/* Back to Menu button in create/history modes */}
           {mode !== 'menu' && (
@@ -1130,7 +1130,7 @@ export default function ShiftHandoff() {
                 />
               </div>
 
-              <LostAnswerNotice lost={lost} kind="create" />
+              <LostAnswerNotice lost={lostFiling} />
               <SatinButton
                 variant="primary"
                 size="lg"
@@ -1481,7 +1481,7 @@ export default function ShiftHandoff() {
             Enter Incoming Staff 4-Digit PIN To Counter-Sign Custody Transfer From {ackModalHandoff.outgoing_staff_name}
           </p>
 
-          <LostAnswerNotice lost={lost} kind="acknowledge" />
+          <LostAnswerNotice lost={lostSigning} />
           {ackPinError && (
             <div className="p-2.5 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 text-xs text-[#EF4444] font-semibold">
               {ackPinError}

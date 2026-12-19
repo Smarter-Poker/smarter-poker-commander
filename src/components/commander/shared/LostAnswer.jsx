@@ -13,9 +13,8 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiFailed, readJson } from '../../../lib/commander/apiShape';
 
 /**
- * ask({ kind, label, url, recorded?, onRecorded }) reads `url` until the server says
+ * ask({ label, url, recorded?, onRecorded }) reads `url` until the server says
  * whether it has the entry. `recorded(data)` decides (default: data.recorded).
- * `kind` names the form it belongs to, so the notice is drawn beside that form.
  * clear() ends it: the entry was confirmed again, changed or left.
  */
 export function useLostAnswer() {
@@ -54,9 +53,9 @@ export function useLostAnswer() {
   return { notice, ask, clear };
 }
 
-export default function LostAnswerNotice({ lost, kind }) {
+export default function LostAnswerNotice({ lost }) {
   const { notice, ask } = lost;
-  if (!notice || notice.question.kind !== kind) return null;
+  if (!notice) return null;
   const { question, state } = notice;
   return (
     <SatinPanel depth="inset" role="status" data-testid="lost-answer" data-state={state} className="p-3 rounded-xl flex flex-wrap items-center gap-3 text-left text-sm text-[#F2F7FF]">

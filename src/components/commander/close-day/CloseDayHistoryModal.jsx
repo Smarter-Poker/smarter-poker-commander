@@ -49,7 +49,7 @@ export function CloseDayLockAndAdjustments({ ctx }) {
     setAdjReason,
     adjustmentError,
     savingAdjustment,
-    lost,
+    lostAdjustment,
     restoreOffer,
     setRestoreOffer,
     restoring,
@@ -206,7 +206,7 @@ export function CloseDayLockAndAdjustments({ ctx }) {
               className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white placeholder-[#93A9C0]"
             />
           </label>
-          <LostAnswerNotice lost={lost} kind="adjustment" />
+          <LostAnswerNotice lost={lostAdjustment} />
           {adjustmentError && (
             <p role="alert" className="text-xs font-semibold text-[#EF4444]">{adjustmentError}</p>
           )}

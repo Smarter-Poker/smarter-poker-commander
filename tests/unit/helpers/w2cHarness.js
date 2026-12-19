@@ -39,7 +39,11 @@ export const harness = {
           const written = builder.insert(payload).select();
           const single = written.maybeSingle.bind(written);
           const nothing = (res) => (String(res?.error?.code) === '23505' ? { data: null, error: null } : res);
-          const settled = { select: () => settled, maybeSingle: () => ({ then: (ok, bad) => single().then(nothing).then(ok, bad) }) };
+          const settled = {
+            select: () => settled,
+            maybeSingle: () => ({ then: (ok, bad) => single().then(nothing).then(ok, bad) }),
+            then: (ok, bad) => written.then(nothing).then(ok, bad),
+          };
           return settled;
         }
         if (cols && !Array.isArray(payload)) {

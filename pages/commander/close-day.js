@@ -30,6 +30,7 @@ import useClientNow, { formatClientDate } from '../../src/hooks/useClientNow';
 import { apiData, asArray, asObject, asNumber, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
 import { MANAGER_ROLES, hasRole } from '../../src/lib/commander/roleGuard';
 import { formatDateKey } from '../../src/lib/commander/businessDate';
+import { useDayAdjustment } from '../../src/components/commander/close-day/useDayAdjustment';
 import { usePinPadKeys } from '../../src/lib/commander/usePinPadKeys';
 import {
   DEFAULT_VARIANCE_THRESHOLD_USD,
@@ -152,29 +153,12 @@ export default function CloseDay() {
   const [notes, setNotes] = useState('');
 
   const [periodLock, setPeriodLock] = useState(null);
-  const [showAdjustmentPanel, setShowAdjustmentPanel] = useState(false);
-  const [adjCloseDate, setAdjCloseDate] = useState('');
-  const [adjCategory, setAdjCategory] = useState('cash_count_correction');
-  const [adjDelta, setAdjDelta] = useState('');
-  const [adjReason, setAdjReason] = useState('');
-  const [savingAdjustment, setSavingAdjustment] = useState(false);
-  const [adjustmentError, setAdjustmentError] = useState('');
-  const adjustmentFormRef = useRef(null);
-  const adjDeltaInputRef = useRef(null);
-
-  const openAdjustmentForm = useCallback((targetDate = '') => {
-    setAdjustmentError('');
-    if (targetDate) setAdjCloseDate(targetDate);
-    setShowAdjustmentPanel(true);
-    setTimeout(() => {
-      if (adjustmentFormRef.current && typeof adjustmentFormRef.current.scrollIntoView === 'function') {
-        adjustmentFormRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
-      if (adjDeltaInputRef.current && typeof adjDeltaInputRef.current.focus === 'function') {
-        adjDeltaInputRef.current.focus();
-      }
-    }, 50);
-  }, []);
+  const [toast, setToast] = useState(null);
+  // What "was it recorded?" asks, for a close or an adjusting entry whose answer was lost.
+  const attemptUrl = useCallback((key) => `/api/commander/close-day?venue_id=${encodeURIComponent(venueId)}&attempt_key=${key}`, [venueId]);
+  const statusRef = useRef(null);
+  const adjustment = useDayAdjustment({ venueId, setToast, attemptUrl, refresh: () => statusRef.current?.() });
+  const { showAdjustmentPanel, setAdjCloseDate, lostAdjustment } = adjustment;
 
   const [blindMode, setBlindMode] = useState(false);
   const [blindDenomCounts, setBlindDenomCounts] = useState({});
@@ -207,20 +191,15 @@ export default function CloseDay() {
   const [digestPhone, setDigestPhone] = useState('');
   const [sendingDigest, setSendingDigest] = useState(false);
   const [digestPreview, setDigestPreview] = useState('');
-  const [toast, setToast] = useState(null);
   const [currencyRefresh, setCurrencyRefresh] = useState(0);
 
   // One key per press, kept until its answer is known: what is filed is dated and
   // never twice, so unlike a cash amount the same entry later is the same entry.
   const attemptsRef = useRef(null);
-  if (!attemptsRef.current) {
-    const makeKey = () => crypto.randomUUID();
-    attemptsRef.current = { close: createMoneyAttempts(makeKey, () => 0), adjustment: createMoneyAttempts(makeKey, () => 0) };
-  }
+  if (!attemptsRef.current) attemptsRef.current = createMoneyAttempts(() => crypto.randomUUID(), () => 0);
   const lost = useLostAnswer();
   const askLost = lost.ask;
   const clearLost = lost.clear;
-  const attemptUrl = useCallback((key) => `/api/commander/close-day?venue_id=${encodeURIComponent(venueId)}&attempt_key=${key}`, [venueId]);
 
   useEffect(() => {
     if (!toast) return undefined;
@@ -367,7 +346,8 @@ export default function CloseDay() {
       setStatusVersion((v) => v + 1);
       setRefreshing(false);
     }
-  }, [venueId]);
+  }, [venueId, setAdjCloseDate]);
+  statusRef.current = fetchStatus;
 
   useEffect(() => {
     if (!venueId) return undefined;
@@ -527,7 +507,7 @@ export default function CloseDay() {
     if (checklistBlocking > 0) return;
     if (pin.length !== 4 || verifying) return;
     setVerifying(true); setPinError(''); setCloseRefusal(''); clearLost();
-    const attempts = attemptsRef.current.close;
+    const attempts = attemptsRef.current;
     const before = attempts.openKey();
     let sentKey = null;
     const closed = ({ close: filedClose, room_open: stillOpen }) => {
@@ -545,7 +525,7 @@ export default function CloseDay() {
       fetchStatus();
     };
     const answerLost = () => askLost({
-      kind: 'close', label: 'Close The Business Day',
+      label: 'Close The Business Day',
       url: attemptUrl(sentKey),
       onRecorded: (found) => { attempts.confirm(sentKey); closed(found); },
     });
@@ -627,41 +607,6 @@ export default function CloseDay() {
     activeSessions.length, waitlistCount, activeTournaments.length, clockedInStaff.length, openFloorCalls.length,
     pendingHandoffs.length, blindMode, blindManagerCoSign, cardTimeAdjustments, fetchStatus, askLost, clearLost, attemptUrl,
   ]);
-
-  const handleSubmitAdjustment = async (e) => {
-    e.preventDefault();
-    if (!venueId || savingAdjustment) return;
-    setAdjustmentError('');
-    const trimmedReason = adjReason.trim();
-    const delta = Number(adjDelta);
-    if (!adjCloseDate) { setAdjustmentError('Select A Closed Business Date'); return; }
-    if (!Number.isFinite(delta) || delta === 0) { setAdjustmentError('Enter A Non-Zero Dollar Delta'); return; }
-    if (trimmedReason.length < 10) { setAdjustmentError('Adjusting Entry Reason Must Be At Least 10 Characters'); return; }
-    setSavingAdjustment(true); clearLost();
-    const attempts = attemptsRef.current.adjustment;
-    const key = attempts.key([venueId, adjCloseDate, adjCategory, delta, trimmedReason]);
-    const recorded = () => {
-      setAdjDelta(''); setAdjReason(''); setShowAdjustmentPanel(false);
-      setToast({ type: 'success', text: `Manager Adjusting Entry Recorded For ${adjCloseDate}` });
-      fetchStatus();
-    };
-    const answerLost = () => askLost({
-      kind: 'adjustment', label: `Adjusting Entry For ${adjCloseDate}`, url: attemptUrl(key),
-      onRecorded: () => { attempts.confirm(key); recorded(); },
-    });
-    try {
-      const res = await commanderFetch('/api/commander/close-day', {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': key },
-        body: JSON.stringify({ venue_id: venueId, action: 'record_adjustment', close_date: adjCloseDate, category: adjCategory, amount_delta: delta, reason: trimmedReason }),
-      });
-      const json = await readJson(res);
-      const refused = apiFailed(res, json);
-      if (!attempts.settle(res.status, !refused)) { answerLost(); return; }
-      if (refused) { setAdjustmentError(extractErrorMessage(json, 'Could Not Record Adjusting Entry')); return; }
-      recorded();
-    } catch { answerLost(); }
-    finally { setSavingAdjustment(false); }
-  };
 
   useEffect(() => {
     if ((step === 2 || step === 3) && !loading && !loadError && !allClear) {
@@ -793,10 +738,8 @@ export default function CloseDay() {
     handleVerifyBlindManagerPin, blindManagerPin, setBlindManagerError, setBlindManagerPin, blindManagerBusy,
     blindManagerError, statusVersion, setChecklistBlocking, CloseoutChecklist, showPreCloseRadar, setShowPreCloseRadar,
     AnomalyRadarPanel, pinError, pin, submitClose, verifying, checklistBlocking, todayKey, now, loadError, isDayLocked,
-    periodLock, showAdjustmentPanel, setShowAdjustmentPanel, openAdjustmentForm, adjCloseDate, setAdjCloseDate,
-    setReopenPin, setReopenError, setShowReopenModal, closeHistory, adjustmentFormRef, handleSubmitAdjustment,
-    adjCategory, setAdjCategory, adjDeltaInputRef, adjDelta, setAdjDelta, adjReason, setAdjReason, adjustmentError,
-    savingAdjustment, lost, restoreOffer, setRestoreOffer, restoring, handleRestoreRoom, showHistory, setShowHistory,
+    periodLock, ...adjustment,
+    setReopenPin, setReopenError, setShowReopenModal, closeHistory, lost, restoreOffer, setRestoreOffer, restoring, handleRestoreRoom, showHistory, setShowHistory,
   };
 
   return (
@@ -836,8 +779,8 @@ export default function CloseDay() {
         <main className="p-4 max-w-2xl mx-auto space-y-4">
           {loadError && <LoadError message={loadError} onRetry={() => fetchStatus()} />}
           {closeRefusal && step < 3 && <p role="alert" data-testid="close-refusal" className="p-3 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/40 text-sm text-[#EF4444] font-semibold">{closeRefusal}</p>}
-          {step !== 3 && <LostAnswerNotice lost={lost} kind="close" />}
-          {!(showAdjustmentPanel && closeHistory.length > 0) && <LostAnswerNotice lost={lost} kind="adjustment" />}
+          {step !== 3 && <LostAnswerNotice lost={lost} />}
+          {!(showAdjustmentPanel && closeHistory.length > 0) && <LostAnswerNotice lost={lostAdjustment} />}
           <CloseDayLockAndAdjustments ctx={stepCtx} />
 
           {!loadError && step === 1 && <CloseDayStep1Tables ctx={stepCtx} />}
