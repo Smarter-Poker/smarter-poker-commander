@@ -50,6 +50,8 @@ function seed(overrides = {}) {
     commander_membership_plans: overrides.plans || [{ id: PLAN, venue_id: VENUE, name: PROBE_PLAN_NAME, tier: 'weekly', price_weekly: 10, is_active: true }],
     commander_cashier_drawers: overrides.drawers || [],
     commander_cashier_drawer_moves: [],
+    commander_floor_calls: overrides.floorCalls || [],
+    commander_player_boxes: overrides.playerBoxes || [],
     commander_dealer_rotations: overrides.rotations || [{
       id: 'r1', venue_id: VENUE, table_number: 1, dealer_id: 'd1', dealer_name: 'Probe Dealer', started_at: '2026-12-18T00:00:00Z', ended_at: '2026-12-18T00:30:00Z',
     }],
@@ -184,6 +186,105 @@ function invokers(db, fail = {}) {
       return ok({ ticket });
     }),
     listTickets: quiet('listTickets', () => ok({ tickets: deskList() })),
+    setOpeningBank: quiet('setOpeningBank', (body) => {
+      const row = t.commander_venue_settings[0];
+      const rec = {
+        operation_id: 'op-probe-bank',
+        opened_at: new Date().toISOString(),
+        business_date: '2026-12-18',
+        opening_bank: fail.wrongOpeningBank ? Number(body.opening_bank) + 50 : Number(body.opening_bank),
+        opened_by: STAFF,
+        opened_by_name: 'Probe',
+      };
+      row.desk_customization = {
+        ...row.desk_customization,
+        tc_config: { ...row.desk_customization?.tc_config, last_open_day: rec },
+      };
+      return ok({ business_date: '2026-12-18', opening_bank: Number(body.opening_bank) });
+    }),
+    readCashierSummary: quiet('readCashierSummary', () => {
+      const rec = t.commander_venue_settings[0]?.desk_customization?.tc_config?.last_open_day;
+      return { status: 200, body: { success: true, summary: { opening_bank: rec ? Number(rec.opening_bank) : null } } };
+    }),
+    createChipPreorder: quiet('createChipPreorder', (body) => {
+      const id = `preorder-${t.commander_floor_calls.length + 1}`;
+      const desc = `[CHIP_PREORDER] ${JSON.stringify({
+        call_type: 'chip_runner',
+        stage: 'requested',
+        player_name: body.player_name,
+        member_id: body.member_id,
+        denominations: body.denominations,
+        total_amount: body.total_amount,
+        notes: body.notes,
+      })}`;
+      const row = {
+        id,
+        venue_id: VENUE,
+        table_number: body.table_number ?? 1,
+        reason: 'chip_fill',
+        description: desc,
+        status: 'pending',
+        created_at: new Date().toISOString(),
+      };
+      t.commander_floor_calls.push(row);
+      return ok({ order: { id, venue_id: VENUE, stage: 'requested', total_amount: body.total_amount, notes: body.notes } }, 201);
+    }),
+    listChipPreorders: quiet('listChipPreorders', () => {
+      if (fail.emptyPreorderList) return ok({ orders: [], summary: { total_orders: 0 } });
+      const orders = t.commander_floor_calls
+        .filter((r) => r.status !== 'cancelled' && r.status !== 'resolved')
+        .map((r) => {
+          const parsed = JSON.parse(String(r.description || '').replace(/^\[CHIP_PREORDER\] /, '') || '{}');
+          return { id: r.id, venue_id: r.venue_id, stage: parsed.stage || 'requested', total_amount: parsed.total_amount, notes: parsed.notes || '' };
+        });
+      return ok({ orders, summary: { total_orders: orders.length } });
+    }),
+    cancelChipPreorder: quiet('cancelChipPreorder', (body) => {
+      const row = t.commander_floor_calls.find((r) => String(r.id) === String(body.id));
+      if (row) row.status = 'cancelled';
+      return ok({ order: { id: body.id, stage: 'cancelled' } });
+    }),
+    playerBox: quiet('playerBox', (body) => {
+      const row = t.commander_venue_settings[0];
+      const existingList = Array.isArray(row.desk_customization?.tc_config?.player_boxes)
+        ? [...row.desk_customization.tc_config.player_boxes]
+        : [];
+      for (const b of existingList) {
+        const hit = (b.history || []).find((e) => e.idempotency_key && e.idempotency_key === body.idempotency_key);
+        if (hit && !fail.boxDoubleDeposit) {
+          return ok({ box: b, boxes: existingList, replayed: true }, 200, { replayed: true });
+        }
+      }
+      let box = existingList.find((b) => String(b.box_number).toUpperCase() === String(body.box_number).toUpperCase());
+      const entry = { at: new Date().toISOString(), action: body.action, amount: body.amount, idempotency_key: body.idempotency_key };
+      if (!box) {
+        box = {
+          id: 'box-probe-1',
+          box_number: body.box_number,
+          player_name: body.player_name,
+          member_id: body.member_id || null,
+          balance: Number(body.amount),
+          status: 'active',
+          opened_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+          history: [entry],
+        };
+        existingList.push(box);
+      } else {
+        box.balance = body.action === 'deposit' ? box.balance + Number(body.amount) : box.balance - Number(body.amount);
+        box.updated_at = new Date().toISOString();
+        box.history = [...(box.history || []), entry];
+      }
+      row.desk_customization = {
+        ...row.desk_customization,
+        tc_config: { ...row.desk_customization?.tc_config, player_boxes: existingList },
+      };
+      return ok({ box, boxes: existingList });
+    }),
+    listPlayerBoxes: quiet('listPlayerBoxes', () => {
+      const boxes = t.commander_venue_settings[0]?.desk_customization?.tc_config?.player_boxes || [];
+      return ok({ boxes });
+    }),
     postCash: cage('postCash', (body) => write(body)),
     sellTime: cage('sellTime', (body) => write(body, { time_balance_minutes: memberRow().time_balance_minutes + body.prepaid_card.minutes })),
     voidTime: cage('voidTime', voidRow),
@@ -242,6 +343,7 @@ const DRAWER_STEPS = [
   'drawer_add', 'drawer_moves_confirm', 'drawer_close', 'drawer_close_confirm',
 ];
 const TICKET_STEPS = ['fill_ticket', 'fill_ticket_confirm', 'fill_ticket_undo', 'fill_ticket_undo_confirm'];
+const EXTENDED_STEPS = ['opening_bank_check', 'chip_preorder_check', 'player_box_check'];
 const CAGE_STEPS = ['cash_buy_in', 'cash_out', 'chip_fill', 'table_credit', 'add_time', 'membership']
   .flatMap((n) => [n, `${n}_confirm`, `${n}_undo`, `${n}_undo_confirm`]);
 
@@ -253,9 +355,10 @@ describe('cashier probe: happy path', () => {
     expect(report.ok).toBe(true);
     expect(invoke.calls).toEqual(['scan', 'register', 'void', 'cancel', ...CAGE_CALLS]);
     const names = report.steps.map((s) => s.name);
-    // The chip runner ticket runs beside the money operations.
+    // The chip runner ticket and extended non-ledger checks run beside the money operations.
     expect(names.filter((n) => n.startsWith('fill_ticket'))).toEqual(TICKET_STEPS);
-    expect(names.filter((n) => !/^fill_ticket|^title31_check$|_(retry|lookup|receipt|receipt_voided)$|^drawer_second_open$|^drawer_drop$/.test(n))).toEqual([
+    expect(names.filter((n) => EXTENDED_STEPS.includes(n))).toEqual(EXTENDED_STEPS);
+    expect(names.filter((n) => !/^fill_ticket|^(opening_bank_check|chip_preorder_check|player_box_check)$|^title31_check$|_(retry|lookup|receipt|receipt_voided)$|^drawer_second_open$|^drawer_drop$/.test(n))).toEqual([
       'sandbox_guard', 'no_run_in_progress', 'no_leftover_entry', 'no_leftover_ledger_row', 'no_leftover_drawer', 'read_books', 'scan_member', 'register', 'confirm_entry', 'confirm_buy_in_row', ...PAYOUT_STEPS,
       'undo_read_cash_row', 'undo_void_cash_row', 'undo_cancel_entry', 'confirm_undo',
       'books_after_registration', ...DRAWER_STEPS, 'read_prerequisites', ...CAGE_STEPS,
@@ -397,7 +500,7 @@ describe('cashier probe: each failing step', () => {
     const invoke = invokers(db, { void: true });
     const report = await run(db, invoke);
     expect(report.failures.map((f) => f.name)).toEqual(['undo_void_cash_row', 'confirm_undo', 'books_after_registration']);
-    expect(report.skipped.map((s) => s.code)).toEqual(Array(8).fill('STOPPED'));
+    expect(report.skipped.map((s) => s.code)).toEqual(Array(11).fill('STOPPED'));
     expect(report.failures[0].code).toBe('MANAGER_APPROVAL_REQUIRED');
     expect(report.failures[1].detail).toMatch(/still live/);
     expect(invoke.calls).toEqual(['scan', 'register', 'void', 'cancel']);
@@ -456,7 +559,7 @@ describe('cashier probe: the cage operations', () => {
   }
 
   it('an undo that does not land stops the run and the next run finishes it', async () => {
-    for (const [at, stopped] of [['voidTime', ['membership']], ['voidMembership', []], ['void cage', ['cash_buy_in', 'cash_out', 'chip_fill', 'table_credit', 'add_time', 'membership', 'fill_ticket']]]) {
+    for (const [at, stopped] of [['voidTime', ['membership']], ['voidMembership', []], ['void cage', ['cash_buy_in', 'cash_out', 'chip_fill', 'table_credit', 'add_time', 'membership', 'fill_ticket', 'opening_bank_check', 'chip_preorder_check', 'player_box_check']]]) {
       const { db, report } = await failing({ name: at, how: 'refused' });
       expect(report.failures.map((f) => f.code)).toEqual(['VOID_FAILED', 'UNDO_INCOMPLETE']);
       expect(report.skipped.map((s) => s.name)).toEqual(stopped);
@@ -500,11 +603,13 @@ describe('cashier probe: the cage operations', () => {
     const bare = { settings: [], plans: [], rotations: [] };
     const report = await run(...((db) => [db, invokers(db)])(seed(bare)));
     expect(report.ok).toBe(true);
-    expect(report.skipped.map((s) => s.name)).toEqual(expect.arrayContaining(['table_credit', 'add_time', 'membership', 'fill_ticket']));
+    expect(report.skipped.map((s) => s.name)).toEqual(expect.arrayContaining(['table_credit', 'add_time', 'membership', 'fill_ticket', 'opening_bank_check', 'chip_preorder_check', 'player_box_check']));
     const marked = seed({ ...bare, tournament: { settings: { cashier_probe_extended: true } } });
     const strict = await run(marked, invokers(marked));
     expect(strict.failures.map((f) => `${f.name} ${f.code}`).sort()).toEqual([
-      'add_time PREREQUISITE_MISSING', 'fill_ticket PREREQUISITE_MISSING', 'membership PREREQUISITE_MISSING', 'table_credit PREREQUISITE_MISSING',
+      'add_time PREREQUISITE_MISSING', 'chip_preorder_check PREREQUISITE_MISSING', 'fill_ticket PREREQUISITE_MISSING',
+      'membership PREREQUISITE_MISSING', 'opening_bank_check PREREQUISITE_MISSING', 'player_box_check PREREQUISITE_MISSING',
+      'table_credit PREREQUISITE_MISSING',
     ]);
   });
 
@@ -589,6 +694,23 @@ describe('cashier probe: the cage operations', () => {
       expect(report.ok, expectedStep).toBe(false);
       expect(report.failures).toEqual(expect.arrayContaining([expect.objectContaining({ name: expectedStep, code: expectedCode })]));
       expect(money(db)).toEqual(clean);
+    }
+  });
+
+  it('catches broken opening_bank_check, chip_preorder_check, and player_box_check idempotency while leaving zero residue', async () => {
+    for (const [fail, expectedStep, expectedCode] of [
+      [{ wrongOpeningBank: true }, 'opening_bank_check', 'OPENING_BANK_WRONG'],
+      [{ emptyPreorderList: true }, 'chip_preorder_check', 'PREORDER_WRONG'],
+      [{ boxDoubleDeposit: true }, 'player_box_check', 'PLAYER_BOX_REPLAY_WRONG'],
+    ]) {
+      const db = seed();
+      const report = await run(db, invokers(db, fail));
+      expect(report.ok, expectedStep).toBe(false);
+      expect(report.failures).toEqual(expect.arrayContaining([expect.objectContaining({ name: expectedStep, code: expectedCode })]));
+      expect(money(db)).toEqual(clean);
+      expect(db.tables.commander_venue_settings[0].desk_customization?.tc_config?.last_open_day ?? null).toBeNull();
+      expect(db.tables.commander_venue_settings[0].desk_customization?.tc_config?.player_boxes ?? null).toBeNull();
+      expect(db.tables.commander_floor_calls).toEqual([]);
     }
   });
 });

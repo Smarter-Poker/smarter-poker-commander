@@ -17,7 +17,8 @@ import CommanderLayout from '../../../src/components/commander/shared/CommanderL
 import CobaltWorkspace, { CobaltSection } from '../../../src/components/commander/shared/CobaltWorkspace';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
-import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinPanel } from '../../../src/components/commander/shared/Satin';
+import { SatinInput } from '../../../src/components/commander/shared/SatinForms';
 import ReportFreshnessBar from '../../../src/components/commander/reports/ReportFreshnessBar';
 import ReportPresetsBar from '../../../src/components/commander/reports/ReportPresetsBar';
 import RestrictedLeagueEscrowCard from '../../../src/components/commander/reports/RestrictedLeagueEscrowCard';
@@ -480,7 +481,7 @@ export default function DailySummaryReport() {
               >
                 <ChevronLeft className="w-4 h-4 text-white" aria-hidden="true" />
               </SatinButton>
-              <input
+              <SatinInput
                 type="date"
                 value={date}
                 max={today || undefined}
@@ -493,7 +494,7 @@ export default function DailySummaryReport() {
                   setDate(next === today ? 'today' : next);
                 }}
                 aria-label="Report Date"
-                className="min-h-[44px] bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-1.5 text-xs text-[#F2F7FF]"
+                className="min-h-[44px] px-2.5 py-1.5 text-xs"
               />
               <SatinButton
                 variant="secondary"
@@ -613,7 +614,7 @@ export default function DailySummaryReport() {
             </div>
 
             {/* Payment Breakdown */}
-            <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
+            <SatinPanel depth="raised" className="rounded-xl p-4">
               <h2 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider mb-3">Payment Breakdown</h2>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <CommanderMetricCard
@@ -634,7 +635,7 @@ export default function DailySummaryReport() {
                   value={money(cashier.otherTotal)}
                 />
               </div>
-            </div>
+            </SatinPanel>
 
             {/* Category Breakdown + Floor Operations */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

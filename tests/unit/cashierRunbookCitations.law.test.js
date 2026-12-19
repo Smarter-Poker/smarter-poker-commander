@@ -118,6 +118,8 @@ describe('docs/runbooks/cashier.md citations resolve to real repository source',
       'scripts/sandbox/extend-cashier-sandbox.sql',
       'scripts/sandbox/provision-cashier-sandbox.sql',
       'src/lib/probe/cashierProbeTicket.mjs',
+      'src/lib/probe/cashierProbeExtended.mjs',
+      'src/lib/commander/cageReconciliationCheck.js',
       'pages/api/cashier.js',
     ]));
     const missing = paths.filter((p) => !existsSync(join(ROOT, p)));
@@ -155,6 +157,11 @@ describe('docs/runbooks/cashier.md citations resolve to real repository source',
       'RECEIPT_SIGN_FAILED',
       'RECEIPT_VOID_WRONG',
       'TITLE31_WRONG',
+      'COMP_REQUIRES_MEMBER',
+      'INSUFFICIENT_COMP_BALANCE',
+      'UNBALANCED_SPLIT_TENDER',
+      'INVALID_DENOMINATIONS',
+      'PLAYER_BOX_REPLAY_WRONG',
     ]));
 
     const sourceText = [...walkFiles('pages/api'), ...walkFiles('src/lib')]
@@ -196,6 +203,9 @@ describe('docs/runbooks/cashier.md citations resolve to real repository source',
       'fill_ticket_confirm',
       'fill_ticket_undo',
       'fill_ticket_undo_confirm',
+      'opening_bank_check',
+      'chip_preorder_check',
+      'player_box_check',
     ]));
     const unknownSteps = [...new Set(citedSteps)].filter((stepName) => !realSteps.has(stepName));
     expect(unknownSteps).toEqual([]);

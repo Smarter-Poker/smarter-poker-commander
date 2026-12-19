@@ -97,6 +97,7 @@ export const SPANISH_COVERED_FILES = [
   'pages/commander/staff.js',
   'pages/commander/announcements.js',
   'pages/commander/shift-handoff.js',
+  ...everyFileIn('src/components/commander/shift-handoff'),
   'pages/commander/comps.js',
   'pages/commander/waitlist/desk.js',
   'pages/commander/promotions.js',

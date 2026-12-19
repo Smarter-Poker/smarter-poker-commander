@@ -27,7 +27,7 @@ function component(src, name) {
 }
 
 describe('cashier dialogs use the satin primitives', () => {
-  const secondary = read(`${DIR}CashierSecondaryModals.jsx`);
+  const secondary = readCashierWindow('secondary');
   const dialogs = {
     CashierPinSubmitButton: component(secondary, 'CashierPinSubmitButton'),
     CashierSuccessOverlay: component(secondary, 'CashierSuccessOverlay'),

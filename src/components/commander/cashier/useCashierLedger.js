@@ -6,12 +6,13 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { useCommanderSync } from '../../../lib/commander/useCommanderSync';
 import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../../lib/commander/apiShape';
-import { mergeLedgerPages } from '../../../lib/commander/cashierFlow';
+import { mergeLedgerPages, realMemberId } from '../../../lib/commander/cashierFlow';
 import { practiceOn } from './cashierPageBasics';
 
 export function useCashierLedger({
   venueId,
   loadPricing,
+  selectedPlayer,
   selectedPlayerIdRef,
   setSelectedPlayer,
   setMessage,
@@ -32,6 +33,53 @@ export function useCashierLedger({
   const [preorderCount, setPreorderCount] = useState(0);
   const [runnerFillCount, setRunnerFillCount] = useState(0);
   const [drawerOverview, setDrawerOverview] = useState({ openCount: 0, drawers: [], mainBank: null });
+  const [activePlayerSession, setActivePlayerSession] = useState(null);
+  const sessionReqRef = useRef(0);
+
+  const loadSelectedPlayerSession = useCallback(async (memberIdArg) => {
+    const memberId = memberIdArg || realMemberId({ id: selectedPlayerIdRef.current });
+    if (!venueId || practiceOn() || !memberId) {
+      setActivePlayerSession(null);
+      return;
+    }
+    const seq = ++sessionReqRef.current;
+    try {
+      const qs = new URLSearchParams({
+        venue_id: String(venueId),
+        member_id: String(memberId),
+      });
+      const sRes = await commanderFetch(`/api/commander/cashier/session-totals?${qs.toString()}`, {});
+      const sJson = await readJson(sRes);
+      if (seq !== sessionReqRef.current) return;
+      if (!sRes.ok || apiFailed(sRes, sJson)) {
+        setActivePlayerSession(null);
+        return;
+      }
+      const payload = asObject(apiData(sJson));
+      const active = asObject(payload.active_session || payload.session);
+      const tableNum = Number(active.table_number ?? payload.table_number) || null;
+      const seatNum = Number(active.seat_number ?? payload.seat_number) || null;
+      const sessionId = active.session_id || active.id || payload.session_id || null;
+      const boughtIn = Number(payload.total_bought ?? payload.total_bought_in ?? payload.total_buyin ?? active.total_bought_in ?? 0) || 0;
+      const cashedOut = Number(payload.total_cashed ?? payload.total_cashed_out ?? payload.total_cashout ?? active.total_cashed_out ?? 0) || 0;
+      const net = Number.isFinite(Number(payload.net)) ? Number(payload.net) : Math.round((cashedOut - boughtIn) * 100) / 100;
+      if (!sessionId && !tableNum && boughtIn === 0 && cashedOut === 0) {
+        setActivePlayerSession(null);
+        return;
+      }
+      setActivePlayerSession({
+        member_id: String(memberId),
+        session_id: sessionId,
+        table_number: tableNum,
+        seat_number: seatNum,
+        total_bought_in: boughtIn,
+        total_cashed_out: cashedOut,
+        net,
+      });
+    } catch {
+      if (seq === sessionReqRef.current) setActivePlayerSession(null);
+    }
+  }, [venueId, selectedPlayerIdRef]);
 
   const fetchData = useCallback(async () => {
     if (!venueId) return;
@@ -156,6 +204,9 @@ export function useCashierLedger({
         } catch {
           /* ignore background refresh failure */
         }
+        void loadSelectedPlayerSession(activePlayerId);
+      } else {
+        setActivePlayerSession(null);
       }
     } catch (err) {
       console.warn('[Cashier] Fetch error:', err);
@@ -164,7 +215,7 @@ export function useCashierLedger({
       setLoading(false);
       setRefreshing(false);
     }
-  }, [venueId, selectedPlayerIdRef, setSelectedPlayer]);
+  }, [venueId, selectedPlayerIdRef, setSelectedPlayer, loadSelectedPlayerSession]);
 
   // Transaction Log paging: the next page of the same business day, after the
   // rows already on screen (GET /cashier `offset`). Rows are merged by id.
@@ -201,14 +252,24 @@ export function useCashierLedger({
   useEffect(() => { fetchData(); }, [fetchData]);
   useEffect(() => { loadPricing(); }, [loadPricing]);
 
-  // Commander Data Bus - C-P0-8: wrapped callback + includes 'settings' for live price sync
+  const activeMemberId = realMemberId(selectedPlayer);
+  useEffect(() => {
+    if (!activeMemberId) {
+      sessionReqRef.current += 1;
+      setActivePlayerSession(null);
+      return;
+    }
+    void loadSelectedPlayerSession(activeMemberId);
+  }, [activeMemberId, loadSelectedPlayerSession]);
+
+  // Commander Data Bus - Multi-terminal parity across cashier, drawers, fills, tournaments, members, tables, games & settings
   useCommanderSync(
     practiceOn() ? null : venueId,
     () => {
       fetchData();
       loadPricing();
     },
-    { entities: ['members', 'tables', 'games', 'settings'] }
+    { entities: ['cashier', 'members', 'tables', 'games', 'tournaments', 'floor_calls', 'settings'] }
   );
 
   return {
@@ -229,6 +290,7 @@ export function useCashierLedger({
     preorderCount,
     runnerFillCount,
     drawerOverview,
+    activePlayerSession,
     fetchData,
     loadMoreTransactions,
   };

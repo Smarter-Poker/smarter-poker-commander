@@ -9,6 +9,7 @@ import CashierOperationalAlerts from '../../src/components/commander/cashier/Cas
 import CashierStationShell from '../../src/components/commander/cashier/CashierStationShell';
 import CashierSelectedPlayerCard from '../../src/components/commander/cashier/CashierSelectedPlayerCard';
 import CageReconciliationBar from '../../src/components/commander/cashier/CageReconciliationBar';
+import { readCashierWindow } from './helpers/cashierSource.js';
 import CashierSecondaryModals, { CashierPlayerSearchModal } from '../../src/components/commander/cashier/CashierSecondaryModals';
 import { findPendingSessionMoneyAttempt } from '../../src/components/commander/cashier/useCashierMoneyAttempts';
 import { cashierPlayerAlerts, resolveCashierVenueMode } from '../../src/lib/commander/cashierVenueMode';
@@ -264,7 +265,7 @@ describe('Cobalt cashier action deck', () => {
   });
 
   it('hardens walk-away PIN auto-lock, zero-CLS CageDrawerLoadingShell, and lowercase fetchpriority across all cashier sources', () => {
-    const pageSrc = readFileSync(resolve(process.cwd(), 'pages/commander/cashier.js'), 'utf8');
+    const pageSrc = readCashierWindow('page');
     expect(pageSrc).toContain('PIN_WALKAWAY_IDLE_MS = 3 * 60 * 1000');
     expect(pageSrc).toContain("document.visibilityState === 'hidden'");
     expect(pageSrc).toContain('loading: () => <CageDrawerLoadingShell />');

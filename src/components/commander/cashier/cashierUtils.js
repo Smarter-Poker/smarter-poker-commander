@@ -77,7 +77,7 @@ export function resolveTxType(tx) {
 /** A ledger note as staff should read it: internal ids and kind tags removed. */
 export function displayTxNotes(notes) {
   return String(notes || '')
-    .replace(/\s*\[(MEMBER|IDEM|PAID_BY|SRC):[^\]]*\]/gi, '')
+    .replace(/\s*\[(MEMBER|IDEM|PAID_BY|SRC|COMP_DEDUCTED):[^\]]*\]/gi, '')
     .replace(/^\s*\[(CHIP FILL|TABLE CREDIT|PROMO PAYOUT)\]\s*/i, '')
     .replace(/\s{2,}/g, ' ')
     .trim();

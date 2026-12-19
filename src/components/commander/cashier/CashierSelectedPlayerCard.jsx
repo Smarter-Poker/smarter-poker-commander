@@ -11,6 +11,7 @@ import styles from './CobaltCashier.module.css';
 
 export default function CashierSelectedPlayerCard({
   selectedPlayer,
+  activeSession = null,
   showClubFeatures,
   scanFeedback = null,
   onLoadHistory,
@@ -56,6 +57,25 @@ export default function CashierSelectedPlayerCard({
                   </span>
                 )}
                 <span>Comps: <strong>{formatCurrency(selectedPlayer.comp_balance || 0)}</strong></span>
+                {activeSession && (activeSession.table_number || activeSession.total_bought_in > 0 || activeSession.total_cashed_out > 0) && (
+                  <span data-testid="cashier-player-active-session">
+                    {activeSession.table_number
+                      ? `Table #${activeSession.table_number}${activeSession.seat_number ? ` · Seat #${activeSession.seat_number}` : ''}`
+                      : 'Session'}
+                    {(activeSession.total_bought_in > 0 || activeSession.total_cashed_out > 0) && (
+                      <>
+                        {' · In '}
+                        <strong>{formatCurrency(activeSession.total_bought_in || 0)}</strong>
+                        {activeSession.total_cashed_out > 0 && (
+                          <>
+                            {' / Out '}
+                            <strong>{formatCurrency(activeSession.total_cashed_out)}</strong>
+                          </>
+                        )}
+                      </>
+                    )}
+                  </span>
+                )}
                 {scanFeedback?.text && (
                   <span className={styles.scanFeedbackInline} data-scan-tone={scanFeedback.tone || 'info'} data-testid="cashier-scan-feedback">
                     {scanFeedback.text}
