@@ -109,6 +109,7 @@ test('the only ways off the cashier are its labelled exits, and each goes where 
   const exits: Array<[name: string, steps: () => Promise<void>, to: string]> = [
     ['Full Registration', async () => { await page.getByRole('button', { name: 'Tournament Registration', exact: true }).click(); await page.getByRole('button', { name: 'Full Registration' }).click(); }, `/commander/td/${TOURNAMENT_ID}/register`],
     ['Open Tournament Controls', async () => { await page.getByRole('button', { name: 'Tournament Registration', exact: true }).click(); await page.getByRole('button', { name: 'Open Tournament Controls' }).click(); }, '/commander/tournament-controls'],
+    ['Shift Handoff', async () => { await page.getByRole('button', { name: 'Daily Cage Drawer' }).click(); await page.getByRole('button', { name: 'Shift Handoff' }).click(); }, '/commander/shift-handoff'],
     ['Close Day Reconciliation', async () => { await page.getByRole('button', { name: 'Daily Cage Drawer' }).click(); await page.getByRole('button', { name: 'Close Day Reconciliation' }).click(); }, '/commander/close-day'],
     ['Season Console', async () => { await page.getByRole('button', { name: 'League Escrow & Dues' }).click(); await page.getByRole('button', { name: /Season Console/ }).click(); }, '/commander/leagues'],
     ['Collect Dues / Pay', async () => { await page.getByRole('button', { name: 'League Escrow & Dues' }).click(); await page.getByRole('link', { name: /Collect Dues/ }).click(); }, '/commander/leagues'],

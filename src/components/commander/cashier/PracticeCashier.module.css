@@ -11,9 +11,12 @@
 .copy strong { display: inline-flex; align-items: center; gap: 7px; font: 700 18px/1.2 var(--font-rajdhani), sans-serif; }
 .keys { display: flex; gap: 8px; }
 .key { min-height: 40px; padding: 8px 14px; white-space: nowrap; }
-.tasks { position: absolute; top: 100%; right: 12px; display: grid; gap: 4px; width: min(360px, calc(100vw - 24px)); margin: 8px 0 0; padding: 14px 16px; list-style: none; }
-.tasks li { display: flex; align-items: center; gap: 10px; min-height: 32px; font-size: 14px; color: var(--sd-silver, #bdd0e2); }
-.tasks li[data-done] { color: var(--sd-text, #f2f7ff); font-weight: 600; }
+.tasks { position: absolute; top: 100%; right: 12px; display: grid; gap: 10px; width: min(360px, calc(100vw - 24px)); max-height: calc(100dvh - var(--practice-bar, 0px) - 16px); overflow-y: auto; margin: 8px 0 0; padding: 14px 16px; }
+.taskList, .bonusList { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.taskList li, .bonusItem { display: flex; align-items: center; gap: 10px; min-height: 32px; font-size: 14px; color: var(--sd-silver, #bdd0e2); }
+.taskList li[data-done], .bonusItem[data-done] { color: var(--sd-text, #f2f7ff); font-weight: 600; }
+.bonusSection { display: grid; gap: 6px; padding-top: 10px; border-top: 1px solid var(--sd-line, rgba(189, 208, 226, 0.18)); }
+.bonusHeading { margin: 0; font: 700 13px/1.2 var(--font-rajdhani), sans-serif; letter-spacing: 0.04em; color: var(--sd-text, #f2f7ff); }
 @media (max-width: 640px) {
   .copy { justify-content: space-between; width: 100%; column-gap: 10px; font-size: 12px; }
   .copy strong { width: 100%; }

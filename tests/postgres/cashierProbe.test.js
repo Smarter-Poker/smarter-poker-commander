@@ -115,7 +115,9 @@ describe('before the extension is run', () => {
     expect(report.skipped.map((s) => `${s.name} ${s.code}`).sort()).toEqual([
       'add_time PREREQUISITE_MISSING', 'fill_ticket PREREQUISITE_MISSING', 'membership PREREQUISITE_MISSING', 'table_credit PREREQUISITE_MISSING',
     ]);
-    expect(report.steps.map((s) => s.name)).toEqual(expect.arrayContaining(['cash_buy_in_retry', 'cash_out_undo_confirm', 'chip_fill_undo_confirm']));
+    expect(report.steps.map((s) => s.name)).toEqual(expect.arrayContaining([
+      'cash_buy_in_retry', 'cash_buy_in_receipt', 'title31_check', 'cash_buy_in_receipt_voided', 'cash_out_undo_confirm', 'chip_fill_undo_confirm',
+    ]));
     expect(await books()).toEqual(start);
   });
 });
@@ -218,7 +220,7 @@ describe('a run that breaks part way', () => {
   it('a run killed after any cage or tournament call is cleaned by the next one', async () => {
     let total = 0;
     await probe({ onCall: (_n, go) => { total += 1; return go(); } });
-    expect(total).toBe(41);
+    expect(total).toBe(46);
     await aNewDay();
     const start = await books();
     for (let stop = 1; stop <= total; stop += 1) {

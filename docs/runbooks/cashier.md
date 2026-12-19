@@ -49,6 +49,8 @@ Codes are returned as `error.code` (tournament routes) or top-level `code`
 | `IDEMPOTENCY_KEY_REQUIRED`, `IDEMPOTENCY_KEY_REUSED`, `IDEMPOTENCY_KEY_CONFLICT` | Every cage write carries a one-use key; a repeat returns the original row, a key reused for something else is refused. | A reuse means a client bug or a manual replay; review the original row. |
 | `VOID_REASON_REQUIRED` | A void or refund needs a reason. | Enter one. |
 | `DAY_CLOSED` | The transaction's business day is closed. | Correct it with a manager adjustment on the open day instead. |
+| `INVALID_OPENING_BANK` | The opening bank entered on `PATCH /api/commander/cashier` (`set_opening_bank`) is missing, negative, or above $10,000,000. | Enter a valid opening bank between $0 and $10,000,000. |
+| `BUSINESS_DATE_CHANGED` | The room rolled over to a new business day before the opening bank save arrived. | Refresh the Cashier page and confirm the current business day before saving. |
 | `MANAGER_APPROVAL_REQUIRED`, `DUAL_CUSTODY_CHECK_UNAVAILABLE` | Above the room's Dual Custody Threshold a manager or owner must approve. | Manager PIN. |
 | `SECOND_FACTOR_REQUIRED` | The room's policy requires an authenticator code for cage money. | Sign in with the linked account and code. |
 | `MEMBER_NOT_FOUND`, `INVALID_MEMBER`, `MEMBER_CHECK_UNAVAILABLE` | The member id on the transaction could not be verified. | Reselect the member. |
@@ -98,20 +100,26 @@ before the next starts:
 
 | Operation | Through | Amount |
 |---|---|---|
-| `cash_buy_in` (sent twice with one key, then looked up by that key) | Cashier POST, `GET cashier?attempt_key=`, Cashier void | 10 cash |
+| `cash_buy_in` (sent twice with one key, looked up by that key, signed and verified as a digital receipt before and after void, plus `title31_check`) | Cashier POST, `GET /api/commander/cashier?attempt_key=`, `POST /api/commander/receipts/sign-cashier`, `GET /api/public/verify-receipt`, `GET /api/commander/cashier/title31`, Cashier void | 10 cash |
 | `cash_out` | Cashier POST, Cashier void | 10 cash |
 | `chip_fill`, `table_credit` (table 1) | Cashier POST, Cashier void | 10 chips |
 | `add_time` (60 minutes) | `cashier/prepaid` POST and PATCH | the room's hourly rate (10) |
 | `membership` (weekly plan) | `cashier/membership` POST and PATCH | 10 cash |
-| `fill_ticket` (chip runner ticket, table 1) | `cashier/fills` POST, moves no money | 10 |
+| `fill_ticket` (chip runner ticket, table 1, `src/lib/probe/cashierProbeTicket.mjs`) | `cashier/fills` POST and GET, moves no money | 10 |
 
 Each has the steps `<name>` (the route accepted it), `<name>_confirm` (exactly
 one ledger row, right type, amount, method and member or table; the drawer net
 of the Cashier summary and the member moved by exactly that), `<name>_undo`
 (the void) and `<name>_undo_confirm` (live ledger rows, drawer net, card
-minutes, comps and membership exactly as before the run). A cancelled ticket
-stays in the room's settings, so after cancelling its own the probe takes it out
-of that list again; tickets anyone else asked for are never touched.
+minutes, comps and membership exactly as before the run). While `cash_buy_in`
+is live, `cash_buy_in_receipt` mints a signed cashier receipt token and verifies
+it is authentic and unvoided, `title31_check` confirms the room's Title 31
+aggregation returns finite `ctr_count` and `mtl_count` totals, and after the
+void `cash_buy_in_receipt_voided` confirms the token now verifies as voided and
+cannot be re-signed (HTTP 409). For `fill_ticket`, `src/lib/probe/cashierProbeTicket.mjs`
+creates a chip runner ticket, confirms it appears in `GET /api/commander/cashier/fills`,
+cancels it, and removes its own cancelled ticket from `commander_venue_settings.desk_customization`
+atomically so nothing accumulates; tickets anyone else asked for are never touched.
 
 It calls the real route handlers in-process with a staff session for
 `CASHIER_PROBE_STAFF_ID`. A run is expected to take about 25 seconds, about 32
@@ -147,6 +155,9 @@ once adds them and marks the room; after that a missing one is a failure.
 | `cash_buy_in`, `cash_out`, `chip_fill`, `table_credit`, `add_time`, `membership` | That cage operation is broken; `code` is the route's own (section 1). `PREREQUISITE_MISSING`: the extended room lost its rate, plan or rotation; run the extension SQL again. |
 | `cash_buy_in_retry` | The same buy-in sent again was not answered with the original transaction. A double tap can charge twice: treat as an incident. |
 | `cash_buy_in_lookup` (`LOOKUP_WRONG`, `LOOKUP_FAILED`) | "Was it recorded?" answers wrongly. After a lost answer the Cashier page would tell the cashier the wrong thing: treat as an incident. |
+| `cash_buy_in_receipt` (`RECEIPT_SIGN_FAILED`, `RECEIPT_TOKEN_MISSING`, `RECEIPT_VERIFY_FAILED`, `RECEIPT_VERIFY_WRONG`) | Signing or verifying a live cashier digital receipt failed, or the verification payload did not report `authentic: true`, `voided: false`, `kind: 'cashier'`. Check `COMMANDER_STAFF_SESSION_SECRET` / receipt signing keyring. |
+| `cash_buy_in_receipt_voided` (`RECEIPT_VERIFY_FAILED`, `RECEIPT_VOID_WRONG`) | After voiding the buy-in, public receipt verification still treated the receipt as authentic/unvoided, or `POST /api/commander/receipts/sign-cashier` did not refuse re-signing with 409. Treat as a receipt-integrity incident. |
+| `title31_check` (`TITLE31_FAILED`, `TITLE31_WRONG`) | `GET /api/commander/cashier/title31` failed or returned non-finite `ctr_count` / `mtl_count` compliance totals. |
 | `payout_record`, `payout_pay`, `payout_confirm` | A prize cannot be recorded or paid, or paying it did not write one tagged cash-out row and mark the entry paid. |
 | `payout_pay_again` (`PAYOUT_PAID_TWICE`) | A second Pay was not refused. A prize can leave the drawer twice: treat as an incident. |
 | `payout_undo_void`, `payout_undo_clear`, `payout_undo_confirm` | The payment could not be voided, or the entry is still paid or owed. The next run finishes it. |
@@ -176,15 +187,12 @@ Failures lists every cage request the server turned away, by code.
 05:10 America/Chicago. Logged as `/commander/internal/cage-reconciliation`.
 
 For each venue with cage rows in its previous business day it computes the
-expected drawer four ways: `cashier_summary` (Cashier page), `close_day`
-(Close Day), `z_report` (Shift Handoff / Z tape) and `raw_ledger` (a direct
-sum). More than one cent apart is a finding: `venue_id`, `business_date`,
-`figures`, `disagreeing` (legs away from the majority), `reference`,
-`spread`. A venue that cannot be read is in `errors`. Either fails the run.
-
-`legs_unavailable.cashier_summary` means the Cashier page's summary builder is
-not exported from `pages/api/cashier.js`, so that leg is not compared yet; the
-other three still are.
+expected drawer four ways: `cashier_summary` (`summarizeCashierDay` exported from
+`pages/api/cashier.js`), `close_day` (Close Day), `z_report` (Shift Handoff / Z
+tape) and `raw_ledger` (a direct sum). More than one cent apart is a finding:
+`venue_id`, `business_date`, `figures`, `disagreeing` (legs away from the
+majority), `reference`, `spread`. A venue that cannot be read is in `errors`.
+Either fails the run.
 
 What a finding means: two screens are telling the cage different numbers for
 the same day. The raw ledger is the arithmetic truth over the rows; a screen
