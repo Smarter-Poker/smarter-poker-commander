@@ -39,7 +39,7 @@ function PinStep({ onPass, onFail }) {
       <div className={dlg.pinDots} aria-label={`${digits.length} Of 4 Digits`}>{[0, 1, 2, 3].map((i) => <span key={i} className={`${dlg.pinDot} ${i < digits.length ? dlg.pinDotOn : ''}`} />)}</div>
       {misses > 0 && <p role="status" className={dlg.alertText}>{`That Was Not 1 2 3 4. Try Again (${misses})`}</p>}
       <div className={dlg.pinPad} {...PIN_PAD_KEYS}>
-        {[1, 2, 3, 4, 5, 6, 7, 8, 9, 0].map((d) => <SatinButton key={d} size="lg" className={dlg.pinKey} onClick={() => press(String(d))}>{d}</SatinButton>)}
+        {[1, 2, 3, 4, 5, 6, 7, 8, 9, 0].map((d) => <SatinButton key={d} size="lg" className={`${dlg.pinKey} ${d === 0 ? 'col-start-2' : ''}`} onClick={() => press(String(d))}>{d}</SatinButton>)}
       </div>
       {misses > 1 && <SatinButton variant="danger" className={dlg.touch} onClick={() => onFail(`${misses} Misses`)}>It Keeps Losing Digits</SatinButton>}
     </>
@@ -166,12 +166,16 @@ export default function CashierStationCheckModal({ venueId, venueName, emitCusto
     answered.current = -1; setResults([]); setSave('idle'); setAt(0);
   };
   const testPrint = async () => {
-    const { isThermalPrinterConnected, connectThermalPrinter, printEscPosReceipt } = await import('../../../lib/commander/escposPrinter');
-    if (!isThermalPrinterConnected()) {
-      const link = await connectThermalPrinter();
-      if (!link?.connected) return { problem: link?.error || 'No Receipt Printer Is Connected To This Device' };
-    }
-    const out = await printEscPosReceipt({ venueName: venueName || 'Club Commander', title: 'STATION CHECK', lines: [{ label: 'Station', value: station.trim() }, { label: 'Time', value: new Date().toLocaleString() }], footer: ['This Is Not A Receipt'] });
+    // The same way a sale prints: the station's printer when it has one, else the
+    // device's own print sheet (an iPad has no other way).
+    const { autoPrintReceipt } = await import('../../../lib/commander/receiptTemplates');
+    const name = station.trim(); const time = new Date().toLocaleString();
+    const safe = (text) => String(text).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+    const out = await autoPrintReceipt({
+      title: 'Station Check', disableDualCopy: true, auditServer: false,
+      html: `<!doctype html><html><head><title>Station Check</title></head><body style="width:72mm;margin:0;font:14px Arial,sans-serif;text-align:center"><h1 style="font-size:20px">STATION CHECK</h1><p>${safe(venueName || 'Club Commander')}</p><p>${safe(name)}</p><p>${safe(time)}</p><p>This Is Not A Receipt</p></body></html>`,
+      thermalReceipts: [{ venueName: venueName || 'Club Commander', title: 'STATION CHECK', lines: [{ label: 'Station', value: name }, { label: 'Time', value: time }], footer: ['This Is Not A Receipt'] }],
+    });
     return out?.printed ? { show: 'Sent To The Printer.' } : { problem: out?.error || 'The Printer Did Not Accept The Slip' };
   };
   const openDrawer = () => new Promise((resolve) => { pinAnswer.current = resolve; setAskPin(true); });
@@ -235,7 +239,7 @@ export default function CashierStationCheckModal({ venueId, venueName, emitCusto
           {results.length > 0 && (
             <ul className="grid gap-1 text-sm" aria-label="Results">
               {results.map((row) => { const Icon = ICON[row.status]; return (
-                <li key={row.id} data-status={row.status} className="flex items-center gap-2"><Icon size={16} aria-hidden="true" /><strong>{STATION_STEPS.find((s) => s.id === row.id).title}</strong><span>{WORD[row.status]}{row.detail ? `, ${row.detail}` : ''}</span></li>
+                <li key={row.id} data-status={row.status} className={`flex items-start gap-2 ${row.status === 'fail' ? 'text-[#ff8d8d]' : ''}`}><Icon size={16} aria-hidden="true" className="mt-0.5 shrink-0" /><strong className="shrink-0">{STATION_STEPS.find((s) => s.id === row.id).title}</strong><span>{WORD[row.status]}{row.detail ? `, ${row.detail}` : ''}</span></li>
               ); })}
             </ul>
           )}
