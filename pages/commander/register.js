@@ -145,6 +145,15 @@ export default function RegisterPage() {
   const [phoneVerificationCode, setPhoneVerificationCode] = useState('');
   const [isVerifyingPhone, setIsVerifyingPhone] = useState(false);
   const [phoneVerified, setPhoneVerified] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return undefined;
+    const timer = setInterval(() => {
+      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resendCooldown]);
   // Server-signed proof from verify-sms; create-subscription requires it (CMD-H, 2026-12-10).
   const [phoneProof, setPhoneProof] = useState(null);
 
@@ -555,6 +564,10 @@ export default function RegisterPage() {
             setStep(2);
           } else if (data.hash) {
             setPhoneVerificationHash(data.hash);
+            setResendCooldown(Math.max(1, Number(data.retryAfter) || 60));
+            if (data.alreadySent) {
+              setSmsNotice(data.message || 'Code Already Sent. Check Your Messages.');
+            }
           } else {
             setError(data.error || 'Failed To Send SMS Code.');
           }
@@ -584,12 +597,14 @@ export default function RegisterPage() {
     if (step === 1 && phoneVerificationHash) {
       setPhoneVerificationHash(null);
       setPhoneVerificationCode('');
+      setResendCooldown(0);
     } else {
       setStep((s) => Math.max(s - 1, 1));
     }
   };
 
   const handleResendCode = async () => {
+    if (resendCooldown > 0) return;
     setIsVerifyingPhone(true);
     setError('');
     setSmsNotice('');
@@ -597,12 +612,17 @@ export default function RegisterPage() {
       const res = await fetch('/api/commander/verify-sms', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'send', phone: ownerPhone }),
+        body: JSON.stringify({ action: 'send', phone: ownerPhone, hash: phoneVerificationHash }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.hash) {
         setPhoneVerificationHash(data.hash);
-        setSmsNotice('New Code Sent Successfully.');
+        setResendCooldown(Math.max(1, Number(data.retryAfter) || 60));
+        setSmsNotice(
+          data.alreadySent
+            ? (data.message || 'Code Already Sent. Check Your Messages.')
+            : 'New Code Sent Successfully.'
+        );
         setTimeout(() => setSmsNotice(''), 4000);
       } else {
         setError(data.error || 'Failed To Resend SMS.');
@@ -1915,10 +1935,10 @@ export default function RegisterPage() {
             <button
               type="button"
               onClick={handleResendCode}
-              disabled={isVerifyingPhone}
+              disabled={isVerifyingPhone || resendCooldown > 0}
               className="w-full py-2.5 mb-3 rounded-lg border border-[#445E77] text-[#F2F7FF] hover:bg-[#132A42] text-sm font-medium disabled:opacity-50 transition-colors"
             >
-              Resend Code
+              {resendCooldown > 0 ? `Resend Code (${resendCooldown}s)` : 'Resend Code'}
             </button>
             <div className="flex gap-3">
               <SatinButton variant="secondary"
