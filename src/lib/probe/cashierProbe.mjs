@@ -374,12 +374,13 @@ export async function runCashierProbe(deps) {
     .in('status', [...LIVE_ENTRY_STATUSES, 'alternate']);
 
   let before = null;
-  const booksNow = async (expect) => booksDrift(before || { live: [], drawer: 0, member: {} }, await readBooks(), expect);
+  const booksNow = async (expect) => booksDrift(before, await readBooks(), expect);
   const payouts = payoutCheck({ db, invoke, staff, config, tournament, memberTag, step, booksNow });
   const tickets = ticketCheck({ db, invoke, staff, config, step, amount: OPERATION_AMOUNT, tableNumber: PROBE_TABLE_NUMBER });
   const drawers = drawerCheck({
     db, invoke, staff, config, step, skip, operation, amount: OPERATION_AMOUNT,
     buyIn: (key) => ledgerOperation('buy_in', key, cashBody(), { method: 'cash', drawer: OPERATION_AMOUNT }),
+    tooLateToStart: () => now() - startedAt > LAST_DRAWER_START_MS,
     late: () => now() - startedAt > LAST_OPERATION_START_MS,
   });
 
@@ -675,9 +676,7 @@ export async function runCashierProbe(deps) {
     }
 
     const runKey = `cashier-probe:${newId()}`;
-    if (now() - startedAt > LAST_DRAWER_START_MS) {
-      await step('drawer_time_budget', async () => ({ ok: false, detail: 'the run was too slow to check the drawer', code: 'TIME_BUDGET' }));
-    } else if (!await drawers.run(runKey)) {
+    if (!await drawers.run(runKey)) {
       for (const name of [...names, 'fill_ticket']) skip(name, 'not started: the drawer check did not undo its buy-in', 'STOPPED');
       return;
     }

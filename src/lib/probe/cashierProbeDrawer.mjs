@@ -40,7 +40,7 @@ export function isPassedDrawer(d) {
     && toCents(d.counted_cash) === toCents(EXPECTED) && d.variance !== null && toCents(d.variance) === 0;
 }
 
-export function drawerCheck({ db, invoke, staff, config, step, skip, operation, buyIn, amount, late }) {
+export function drawerCheck({ db, invoke, staff, config, step, skip, operation, buyIn, amount, tooLateToStart, late }) {
   /** Drawers the probe staff holds that are not closed, the probe's or not. */
   const readHeld = async () => await single(db.from('commander_cashier_drawers')
     .select('id, venue_id, staff_id, status, idempotency_key, opened_at')
@@ -93,6 +93,10 @@ export function drawerCheck({ db, invoke, staff, config, step, skip, operation, 
       return { detail: passed ? 'checked today' : `due for ${day.business_date}` };
     });
     if (!due) return true;
+    if (tooLateToStart()) {
+      await step('drawer_time_budget', async () => ({ ok: false, detail: 'the run was too slow to check the drawer', code: 'TIME_BUDGET' }));
+      return true;
+    }
 
     const key = `${runKey}:drawer`;
     const open = { action: 'open', opening_cash: OPENING };

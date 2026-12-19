@@ -498,8 +498,8 @@ describe('cashier probe: the cage operations', () => {
   });
 
   it('a late run leaves the drawer out by name, and a drawer that turns slow is still closed', async () => {
-    const at = async (limit, when) => {
-      const db = seed();
+    const at = async (limit, when, rows) => {
+      const db = seed(rows);
       const invoke = invokers(db);
       let clock = 0;
       const real = invoke[when];
@@ -509,6 +509,11 @@ describe('cashier probe: the cage operations', () => {
     const late = await at(LAST_DRAWER_START_MS, 'cancel');
     expect(late.report.failures).toEqual([expect.objectContaining({ name: 'drawer_time_budget', code: 'TIME_BUDGET' })]);
     expect(late.db.tables.commander_cashier_drawers).toEqual([]);
+    // Already checked today: a slow hour has nothing to leave out.
+    const passed = { id: 'd', venue_id: VENUE, staff_id: STAFF, status: 'closed', opening_cash: 100, expected_cash: 130, counted_cash: 130, variance: 0, variance_note: 'Cashier Probe Passed' };
+    const done = await at(LAST_DRAWER_START_MS, 'cancel', { drawers: [passed] });
+    expect(done.report.failures).toEqual([]);
+    expect(done.report.skipped).toEqual([expect.objectContaining({ code: 'DONE_TODAY' })]);
     const slow = await at(LAST_OPERATION_START_MS, 'drawer');
     expect(slow.report.failures.map((f) => f.name)).toEqual(['drawer_time_budget', 'time_budget']);
     expect(slow.db.tables.commander_cashier_drawers).toEqual([expect.objectContaining({ status: 'closed', variance_note: 'Cashier Probe Incomplete' })]);
