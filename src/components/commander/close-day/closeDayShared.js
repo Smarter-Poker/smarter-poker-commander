@@ -10,7 +10,7 @@ import { formatClientDate } from '../../../hooks/useClientNow';
  * a window (the help, for one) has the keyboard, its digits are not a PIN and its
  * Enter is not a close.
  */
-export const windowHasKeyboard = () => Boolean(document.activeElement?.closest('[role="dialog"]'));
+export const windowHasKeyboard = () => Boolean(document.activeElement?.closest('[role=dialog]'));
 
 export const CHIP_DENOMINATIONS = [
   { key: 'chip_1', value: 1, label: '$1 Chip' },
