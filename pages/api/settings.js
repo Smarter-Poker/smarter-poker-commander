@@ -17,6 +17,7 @@ import { isValidTimeZone } from '../../src/lib/commander/businessDate';
 import { clearVenueTimeZoneCache, clearVenueRolloverCache } from '../../src/lib/commander/venueTimeZone';
 import { normalizeDualApprovalThresholds } from '../../src/lib/commander/auditChain';
 import { emailConfigured } from '../../src/lib/commander/emailSender';
+import { isTwilioConfigured, sendSMS } from '../../src/lib/commander/twilio';
 import { normalizeScheduledReports } from '../../src/lib/commander/scheduledReportsConfig';
 import { logAction, AuditActions } from '../../src/lib/commander/audit';
 import { hasRole, MANAGER_ROLES, WAITLIST_ROLES } from '../../src/lib/commander/roleGuard';
@@ -568,14 +569,6 @@ export function quietHoursSelfOnlyUpdate(updates) {
     return { mode: 'map', keys: Object.keys(updates.staff_quiet_hours), map: updates.staff_quiet_hours };
   }
   return null;
-}
-
-function isTwilioConfigured() {
-  return Boolean(
-    process.env.TWILIO_ACCOUNT_SID &&
-      process.env.TWILIO_AUTH_TOKEN &&
-      (process.env.TWILIO_PHONE_NUMBER || process.env.TWILIO_MESSAGING_SERVICE_SID)
-  );
 }
 
 function settingLabel(key) {
@@ -1424,22 +1417,19 @@ export default async function handler(req, res) {
             ? `+1${cleaned}`
             : `+${cleaned}`;
 
-        const twilioMod = await import('twilio');
-        const twilioFactory = twilioMod.default || twilioMod;
-        const client = twilioFactory(process.env.TWILIO_ACCOUNT_SID, process.env.TWILIO_AUTH_TOKEN);
-        const msgParams = {
+        const sent = await sendSMS(
           to,
-          body: 'Club Commander Test SMS: Your room SMS notifications are configured and working.',
-        };
-        if (process.env.TWILIO_MESSAGING_SERVICE_SID) {
-          msgParams.messagingServiceSid = process.env.TWILIO_MESSAGING_SERVICE_SID;
-        } else {
-          msgParams.from = process.env.TWILIO_PHONE_NUMBER;
+          'Club Commander Test SMS: Your room SMS notifications are configured and working.',
+        );
+        if (!sent?.success) {
+          return res.status(502).json({
+            success: false,
+            error: sent?.reason || 'Failed To Send Test SMS',
+          });
         }
-        const sent = await client.messages.create(msgParams);
         return res.status(200).json({
           success: true,
-          data: { sid: sent?.sid || null, to },
+          data: { sid: sent?.messageId || null, to },
           message: 'Test SMS Sent Successfully',
         });
       }

@@ -15,6 +15,7 @@ import { sendWebPushToPlayer, isWebPushConfigured } from './webPushSender';
 import { checkSmsDestination, globalSendAllowed } from './smsSendGuard';
 import { isSmsNumberSuppressed, smsStatusCallbackUrl } from './smsSafety';
 import { emailConfigured, sendCommanderEmail } from './emailSender';
+import { isTwilioConfigured as isSharedTwilioConfigured, sendSMS, smsTransport } from './twilio';
 
 const TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const DEFAULT_PUBLIC_BASE_URL = 'https://smarter.poker';
@@ -370,10 +371,7 @@ export function isWithinSmsQuietHours(
 }
 
 function isTwilioConfigured(env = process.env) {
-  const sid = trimStr(env?.TWILIO_ACCOUNT_SID);
-  const token = trimStr(env?.TWILIO_AUTH_TOKEN);
-  const sender = trimStr(env?.TWILIO_MESSAGING_SERVICE_SID) || trimStr(env?.TWILIO_PHONE_NUMBER);
-  return Boolean(sid && token && sender);
+  return isSharedTwilioConfigured(env);
 }
 
 function toAbsoluteUrl(urlOrPath, env = process.env) {
@@ -619,6 +617,12 @@ async function isPhoneOptedOutViaStopTable(supabase, e164) {
 }
 
 async function sendSingleTwilioSms({ toE164, body, env = process.env, fetchImpl = fetch }) {
+  const transport = smsTransport(env);
+  if (!transport) return false;
+  if (transport === 'relay') {
+    const res = await sendSMS(toE164, body, { env, fetchImpl, isSuppressed: async () => false });
+    return Boolean(res?.success && res?.messageId);
+  }
   const sid = trimStr(env?.TWILIO_ACCOUNT_SID);
   const token = trimStr(env?.TWILIO_AUTH_TOKEN);
   const messagingServiceSid = trimStr(env?.TWILIO_MESSAGING_SERVICE_SID);

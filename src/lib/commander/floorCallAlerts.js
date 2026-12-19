@@ -28,7 +28,7 @@ import { FIRST_ALERT_MS, ESCALATION_MS, STALE_AFTER_MS, STAGE_AFTER_MS, dueStage
 import { canRoleAccessRoute } from './roleAccess';
 import { fetchVenueBusinessContext } from './venueTimeZone';
 import { zonedParts } from './businessDate';
-import { sendSMS } from './twilio';
+import { sendSMS, isTwilioConfigured } from './twilio';
 import { checkSmsDestination, globalSendAllowed } from './smsSendGuard';
 import { isSmsNumberSuppressed, smsStatusCallbackUrl } from './smsSafety';
 
@@ -165,11 +165,7 @@ export function normalizeStaffPhoneE164(raw) {
 }
 
 export function isTwilioSmsConfigured(env = process.env) {
-  return Boolean(
-    env?.TWILIO_ACCOUNT_SID
-      && env?.TWILIO_AUTH_TOKEN
-      && (env?.TWILIO_PHONE_NUMBER || env?.TWILIO_MESSAGING_SERVICE_SID),
-  );
+  return isTwilioConfigured(env);
 }
 
 /** Floor staff phone registrations that name the staff member (since 2026-12-11). */
