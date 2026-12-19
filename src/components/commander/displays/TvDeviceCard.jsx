@@ -196,6 +196,7 @@ export default function TvDeviceCard({
                   ? 'bg-[#0C55C0]'
                   : 'bg-[#EF4444]'
             }`}
+            role="img"
             aria-label={tvHealth.status === 'degraded' ? 'Degraded' : (dev.is_online ? 'Online' : 'Offline')}
           />
           <div className="min-w-0 flex-1 space-y-1">
@@ -465,7 +466,7 @@ export default function TvDeviceCard({
                   data-testid={`location-note-btn-${dev.device_id}`}
                   onClick={startLocationEdit}
                   title={roleHint || 'Edit Physical Location Or Hardware Sticker Note'}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#9FB3C8] hover:text-[#F2F7FF] disabled:opacity-50"
+                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#9FB3C8] hover:text-[#F2F7FF] disabled:opacity-50"
                 >
                   <MapPin className="w-3 h-3 text-[#1054AE]" aria-hidden="true" />
                   <span data-testid={`location-note-text-${dev.device_id}`}>

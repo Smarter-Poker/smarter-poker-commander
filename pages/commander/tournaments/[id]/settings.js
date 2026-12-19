@@ -1586,7 +1586,7 @@ export default function TournamentSettings() {
                       setMathDrawerTab('inventory');
                       setShowMathDrawer(true);
                     }}
-                    className="min-h-[40px] px-3.5 rounded-lg border border-[#1054AE] text-[#FFFFFF] text-xs font-bold inline-flex items-center gap-1.5 active:bg-[#0A4AA8] flex-shrink-0"
+                    className="min-h-[44px] sm:min-h-[40px] px-3.5 rounded-lg border border-[#1054AE] text-[#FFFFFF] text-xs font-bold inline-flex items-center gap-1.5 active:bg-[#0A4AA8] flex-shrink-0"
                   >
                     <Vault className="w-3.5 h-3.5" />
                     Chip Vault Inventory Planner
@@ -1833,7 +1833,7 @@ export default function TournamentSettings() {
                           variant={Number(tableMax) === n ? 'primary' : 'secondary'}
                           type="button"
                           onClick={() => setTableMax(n)}
-                          className="px-1.5 h-9 rounded-lg text-xs font-semibold text-white"
+                          className="px-1.5 h-11 sm:h-9 rounded-lg text-xs font-semibold text-white"
                         >
                           {n}
                         </SatinButton>
@@ -1883,7 +1883,7 @@ export default function TournamentSettings() {
                         variant={bbaPrecedence === 'bb_first' ? 'primary' : 'secondary'}
                         type="button"
                         onClick={() => setBbaPrecedence('bb_first')}
-                        className="h-9 rounded-lg text-xs font-semibold text-white"
+                        className="h-11 sm:h-9 rounded-lg text-xs font-semibold text-white"
                       >
                         BB First (TDA 2024)
                       </SatinButton>
@@ -1891,7 +1891,7 @@ export default function TournamentSettings() {
                         variant={bbaPrecedence === 'ante_first' ? 'primary' : 'secondary'}
                         type="button"
                         onClick={() => setBbaPrecedence('ante_first')}
-                        className="h-9 rounded-lg text-xs font-semibold text-white"
+                        className="h-11 sm:h-9 rounded-lg text-xs font-semibold text-white"
                       >
                         Ante First
                       </SatinButton>

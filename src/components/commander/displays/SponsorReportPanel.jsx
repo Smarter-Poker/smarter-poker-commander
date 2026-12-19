@@ -79,7 +79,7 @@ export default function SponsorReportPanel({ venueId }) {
             disabled={loading || !from || !to}
             data-testid="load-sponsor-report"
             onClick={load}
-            className="min-h-[40px] px-3.5 text-xs font-bold inline-flex items-center justify-center gap-1.5"
+            className="min-h-[44px] sm:min-h-[40px] px-3.5 text-xs font-bold inline-flex items-center justify-center gap-1.5"
           >
             {loading && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
             Show Report
@@ -90,7 +90,7 @@ export default function SponsorReportPanel({ venueId }) {
             disabled={!report || sponsors.length === 0}
             data-testid="export-sponsor-report"
             onClick={exportCsv}
-            className="min-h-[40px] px-3.5 text-xs font-bold inline-flex items-center justify-center gap-1.5"
+            className="min-h-[44px] sm:min-h-[40px] px-3.5 text-xs font-bold inline-flex items-center justify-center gap-1.5"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
             Export CSV

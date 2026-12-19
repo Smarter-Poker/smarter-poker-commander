@@ -620,7 +620,7 @@ export default function AnalyticsDailyReport() {
                 <div className="p-4 border-b border-[#445E77]">
                   <h2 className="text-sm font-bold text-white">Day-By-Day Detail ({sortedDesc.length} Days)</h2>
                 </div>
-                <div className="overflow-x-auto">
+                <div className="overflow-x-auto" tabIndex={0} role="group" aria-label="Daily Totals">
                   <table className="w-full border-collapse text-xs">
                     <thead>
                       <tr className="bg-[#132A42] text-[#BDD0E2] uppercase">

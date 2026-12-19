@@ -1618,6 +1618,7 @@ export default function TimeBilling() {
                             type="number"
                             step="0.01"
                             min="0"
+                            aria-label={`${tierLabels[plan.tier] || plan.name} Price`}
                             value={price != null ? price : ''}
                             onChange={e => {
                               const v = e.target.value;

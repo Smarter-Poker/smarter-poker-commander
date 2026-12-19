@@ -556,7 +556,7 @@ export default function LobbyDisplay() {
                         <div key={item.id} className="bg-[#040D18] border border-[#445E77]/40 rounded-lg p-3" data-testid={`lobby-tournament-${item.id}`}>
                           <p className="text-sm font-semibold text-white truncate">{item.name}</p>
                           <div className="flex items-center justify-between gap-2 mt-1.5 flex-wrap">
-                            <SatinChip selected={true} tone={badge.tone} className="min-h-[26px] px-2.5 py-0.5 text-[11px] font-bold pointer-events-none">
+                            <SatinChip selected={true} tone={badge.tone} className="min-h-[44px] sm:min-h-[26px] px-2.5 py-0.5 text-[11px] font-bold pointer-events-none">
                               {badge.label}
                             </SatinChip>
                             {item.buyin_amount && (

@@ -821,7 +821,7 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
           <SatinButton
             variant="danger"
             onClick={() => onBanPlayer(incident)}
-            className="w-full h-10 text-[13px] font-bold flex items-center justify-center gap-1.5"
+            className="w-full h-11 sm:h-10 text-[13px] font-bold flex items-center justify-center gap-1.5"
           >
             <ShieldAlert size={15} /> Flag Or Ban Player In Responsible Gaming
           </SatinButton>
@@ -841,7 +841,7 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
                 variant="secondary"
                 disabled={loading}
                 onClick={handleReopenClick}
-                className="w-full h-10 text-[13px] font-semibold text-[#F2F7FF] flex items-center justify-center gap-1.5"
+                className="w-full h-11 sm:h-10 text-[13px] font-semibold text-[#F2F7FF] flex items-center justify-center gap-1.5"
               >
                 {loading ? <Loader2 size={14} className="animate-spin" /> : <RotateCcw size={14} />}
                 Reopen Incident

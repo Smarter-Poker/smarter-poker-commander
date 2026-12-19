@@ -996,7 +996,7 @@ export default function ResponsibleGaming() {
                             variant="ghost"
                             size="sm"
                             onClick={() => { setSearchQuery(''); setSearchResult(null); }}
-                            className="absolute right-1 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] p-1 flex items-center justify-center"
+                            className="absolute right-1 top-1/2 -translate-y-1/2 min-h-[44px] sm:min-h-[36px] min-w-[36px] p-1 flex items-center justify-center"
                             aria-label="Clear Search"
                           >
                             <X className="w-4 h-4" aria-hidden="true" />
@@ -1270,7 +1270,7 @@ export default function ResponsibleGaming() {
                           variant="ghost"
                           size="sm"
                           onClick={() => setRegistrySearch('')}
-                          className="absolute right-1 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] p-1 flex items-center justify-center"
+                          className="absolute right-1 top-1/2 -translate-y-1/2 min-h-[44px] sm:min-h-[36px] min-w-[36px] p-1 flex items-center justify-center"
                           aria-label="Clear Registry Filter"
                         >
                           <X className="w-4 h-4" aria-hidden="true" />
@@ -1403,7 +1403,7 @@ export default function ResponsibleGaming() {
                           variant="ghost"
                           size="sm"
                           onClick={() => setEnrollQuery('')}
-                          className="absolute right-1 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] p-1 flex items-center justify-center"
+                          className="absolute right-1 top-1/2 -translate-y-1/2 min-h-[44px] sm:min-h-[36px] min-w-[36px] p-1 flex items-center justify-center"
                           aria-label="Clear Member Search"
                         >
                           <X className="w-4 h-4" aria-hidden="true" />
@@ -1755,7 +1755,7 @@ export default function ResponsibleGaming() {
                             </p>
                           </div>
                         ) : (
-                          <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+                          <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1" tabIndex={0} role="group" aria-label="Alerts">
                             {coalitionAlerts.map((alert) => {
                               const sevMeta = COALITION_SEVERITY_OPTIONS.find((s) => s.value === alert.severity)
                                 || COALITION_SEVERITY_OPTIONS[1];
@@ -1932,7 +1932,7 @@ export default function ResponsibleGaming() {
               variant="ghost"
               size="sm"
               onClick={() => setToast(null)}
-              className="min-h-[36px] min-w-[36px] p-1 flex items-center justify-center"
+              className="min-h-[44px] sm:min-h-[36px] min-w-[36px] p-1 flex items-center justify-center"
               aria-label="Dismiss Notification"
             >
               <X className="w-4 h-4" aria-hidden="true" />

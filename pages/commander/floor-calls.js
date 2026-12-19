@@ -1139,7 +1139,7 @@ export default function FloorCalls() {
             <p style={{ fontSize: 13, fontWeight: 700, color: '#BDD0E2', margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
               <Bell size={18} color={pendingCount > 0 ? '#EF4444' : '#1054AE'} aria-hidden="true" />
               {loading ? 'Loading Calls' : loadError ? 'Queue Unavailable' : pendingCount > 0 ? (
-                <span style={{ fontSize: 13, fontWeight: 700, background: '#EF4444', color: '#fff', borderRadius: 12, padding: '2px 10px', minWidth: 22, textAlign: 'center' }}>
+                <span style={{ fontSize: 13, fontWeight: 700, background: '#DC2626', color: '#fff', borderRadius: 12, padding: '2px 10px', minWidth: 22, textAlign: 'center' }}>
                   {pendingCount} Pending
                 </span>
               ) : 'No Pending Calls'}
@@ -1819,7 +1819,7 @@ function ChipFillHandoffStepper({
         </div>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 6, marginBottom: currentStep.nextStage ? 8 : 0 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 6, marginBottom: currentStep.nextStage ? 8 : 0 }}>
         {FILL_HANDOFF_STEPS.map((step, idx) => {
           const reached = idx <= activeIdx;
           const isCurrent = idx === activeIdx;

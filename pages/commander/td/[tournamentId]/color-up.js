@@ -1290,7 +1290,7 @@ ${raceOrder.map(r => `<tr>
               {raceDenom !== suggestedColorUp.raceDenom && (
                 <SatinButton variant="primary"
                   onClick={() => setRaceDenomRaw(String(suggestedColorUp.raceDenom))}
-                  className="min-h-[36px] px-3 rounded-lg text-white text-xs font-bold flex-shrink-0 active:opacity-90"
+                  className="min-h-[44px] sm:min-h-[36px] px-3 rounded-lg text-white text-xs font-bold flex-shrink-0 active:opacity-90"
                 >
                   Use {suggestedColorUp.raceDenom.toLocaleString()}
                 </SatinButton>
@@ -1589,13 +1589,13 @@ ${raceOrder.map(r => `<tr>
               <SatinButton variant="primary"
                 onClick={handleSendToPrintStation}
                 disabled={summaryRows.length === 0 || queueingPrint}
-                className="px-3 min-h-[40px] rounded-lg border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 active:scale-[0.98] transition-transform disabled:opacity-40"
+                className="px-3 min-h-[44px] sm:min-h-[40px] rounded-lg border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 active:scale-[0.98] transition-transform disabled:opacity-40"
               >
                 {queueingPrint ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
                 Send To Print Station
               </SatinButton>
               <SatinButton variant="primary" onClick={handlePrint} disabled={summaryRows.length === 0}
-                className="px-3 min-h-[40px] rounded-lg text-white text-xs font-bold flex items-center gap-1.5 active:scale-[0.98] transition-transform disabled:opacity-40">
+                className="px-3 min-h-[44px] sm:min-h-[40px] rounded-lg text-white text-xs font-bold flex items-center gap-1.5 active:scale-[0.98] transition-transform disabled:opacity-40">
                 <Printer className="w-3.5 h-3.5" /> Print
               </SatinButton>
             </div>

@@ -1551,7 +1551,7 @@ export default function PromotionsPage() {
                 size="sm"
                 pressed={showRoomEconomics}
                 onClick={() => setShowRoomEconomics((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] text-[13px] font-semibold"
+                className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] sm:min-h-[38px] text-[13px] font-semibold"
               >
                 <BarChart3 size={14} color="#1054AE" />
                 Room Economics &amp; VIP Win-Back
@@ -1568,7 +1568,7 @@ export default function PromotionsPage() {
                     disabled={!canManagePromos}
                     title={canManagePromos ? undefined : reasonFor('promotion.create')}
                     onClick={() => { setUseWizard(true); setShowCreateModal(true); }}
-                    className="flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] text-[13px] font-semibold text-[#F2F7FF]"
+                    className="flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] sm:min-h-[38px] text-[13px] font-semibold text-[#F2F7FF]"
                   >
                     <Zap size={15} />
                     Wizard
@@ -1579,7 +1579,7 @@ export default function PromotionsPage() {
                     disabled={!canManagePromos}
                     title={canManagePromos ? undefined : reasonFor('promotion.create')}
                     onClick={() => { setUseWizard(false); setShowCreateModal(true); }}
-                    className="flex items-center gap-1.5 px-4 py-2 min-h-[38px] text-[13px] font-semibold"
+                    className="flex items-center gap-1.5 px-4 py-2 min-h-[44px] sm:min-h-[38px] text-[13px] font-semibold"
                   >
                     <Plus size={15} />
                     New Promo
@@ -1590,7 +1590,7 @@ export default function PromotionsPage() {
                   variant="primary"
                   size="sm"
                   onClick={() => setShowHighHandModal(true)}
-                  className="flex items-center gap-1.5 px-4 py-2 min-h-[38px] text-[13px] font-bold"
+                  className="flex items-center gap-1.5 px-4 py-2 min-h-[44px] sm:min-h-[38px] text-[13px] font-bold"
                 >
                   <Trophy size={15} />
                   Record High Hand
@@ -1602,7 +1602,7 @@ export default function PromotionsPage() {
                   onClick={seedPremadePromos}
                   disabled={seedingPromos || !canManagePromos}
                   title={canManagePromos ? undefined : reasonFor('promotion.create')}
-                  className="flex items-center gap-1.5 px-4 py-2 min-h-[38px] text-[13px] font-semibold"
+                  className="flex items-center gap-1.5 px-4 py-2 min-h-[44px] sm:min-h-[38px] text-[13px] font-semibold"
                 >
                   {seedingPromos ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}
                   Load 25 Pre-Made
@@ -1614,7 +1614,7 @@ export default function PromotionsPage() {
                   disabled={!canManagePromos}
                   title={canManagePromos ? undefined : reasonFor('promotion.create')}
                   onClick={() => { setUseWizard(false); setShowCreateModal(true); }}
-                  className="flex items-center gap-1.5 px-4 py-2 min-h-[38px] text-[13px] font-semibold"
+                  className="flex items-center gap-1.5 px-4 py-2 min-h-[44px] sm:min-h-[38px] text-[13px] font-semibold"
                 >
                   <Plus size={15} />
                   New Drawing
@@ -1624,7 +1624,7 @@ export default function PromotionsPage() {
                   variant="primary"
                   size="sm"
                   onClick={exportAnalyticsCsv}
-                  className="flex items-center gap-1.5 px-4 py-2 min-h-[38px] text-[13px] font-semibold"
+                  className="flex items-center gap-1.5 px-4 py-2 min-h-[44px] sm:min-h-[38px] text-[13px] font-semibold"
                 >
                   <Download size={15} />
                   Export CSV

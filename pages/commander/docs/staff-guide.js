@@ -341,7 +341,7 @@ export default function StaffGuidePage() {
                             className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-left transition-colors ${
                               isActive
                                 ? 'text-[#F2F7FF] font-medium'
-                                : 'text-[#BDD0E2] hover:text-white hover:bg-[#132A42]'
+                                : 'font-medium text-[#BDD0E2] hover:text-white hover:bg-[#132A42]'
                             }`}
                           >
                             <Icon className="w-4 h-4 shrink-0" />
@@ -432,27 +432,27 @@ export default function StaffGuidePage() {
                   {/* Navigation */}
                   <div className="flex items-center justify-between mt-8 pt-6 border-t border-[#445E77] print:hidden">
                     {currentIndex > 0 ? (
-                      <button
+                      <SatinButton
                         type="button"
                         onClick={() => setActiveSection(filteredSections[currentIndex - 1].id)}
-                        className="flex items-center gap-2 text-sm text-[#BDD0E2] hover:text-white transition-colors"
+                        className="min-h-[44px]"
                       >
                         <ChevronLeft className="w-4 h-4" />
                         <span>{filteredSections[currentIndex - 1].title}</span>
-                      </button>
+                      </SatinButton>
                     ) : (
                       <div />
                     )}
 
                     {currentIndex >= 0 && currentIndex < filteredSections.length - 1 ? (
-                      <button
+                      <SatinButton
                         type="button"
                         onClick={() => setActiveSection(filteredSections[currentIndex + 1].id)}
-                        className="flex items-center gap-2 text-sm text-[#F2F7FF] hover:text-white transition-colors"
+                        className="min-h-[44px]"
                       >
                         <span>{filteredSections[currentIndex + 1].title}</span>
                         <ChevronRight className="w-4 h-4" />
-                      </button>
+                      </SatinButton>
                     ) : (
                       <div />
                     )}

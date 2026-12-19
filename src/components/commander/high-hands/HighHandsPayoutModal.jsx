@@ -154,14 +154,14 @@ export default function HighHandsPayoutModal({ ctx }) {
           <SatinChip
             selected={pickerMode === 'five_card'}
             onClick={() => setPickerMode('five_card')}
-            className="flex-1 min-h-[40px] px-3 py-2 text-xs font-bold justify-center"
+            className="flex-1 min-h-[44px] sm:min-h-[40px] px-3 py-2 text-xs font-bold justify-center"
           >
             5-Card Quick Verification
           </SatinChip>
           <SatinChip
             selected={pickerMode === 'holdem_7'}
             onClick={() => setPickerMode('holdem_7')}
-            className="flex-1 min-h-[40px] px-3 py-2 text-xs font-bold justify-center"
+            className="flex-1 min-h-[44px] sm:min-h-[40px] px-3 py-2 text-xs font-bold justify-center"
           >
             Hold&apos;em Hole + Board (7 Cards)
           </SatinChip>
@@ -182,14 +182,14 @@ export default function HighHandsPayoutModal({ ctx }) {
                 <SatinChip
                   selected={pickTarget === 'hole'}
                   onClick={() => setPickTarget('hole')}
-                  className="min-h-[38px] px-3 text-xs font-bold"
+                  className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-bold"
                 >
                   Hole Cards ({holeCards.length}/2)
                 </SatinChip>
                 <SatinChip
                   selected={pickTarget === 'board'}
                   onClick={() => setPickTarget('board')}
-                  className="min-h-[38px] px-3 text-xs font-bold"
+                  className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-bold"
                 >
                   Board Cards ({boardCards.length}/5)
                 </SatinChip>
@@ -266,7 +266,7 @@ export default function HighHandsPayoutModal({ ctx }) {
                           disabled={isPicked}
                           onClick={() => handlePickCard(cardCode)}
                           aria-label={`${rankObj.name} Of ${suitLabel}`}
-                          className={`h-9 px-0 py-0 text-xs font-bold font-mono flex flex-col items-center justify-center leading-none ${isPicked ? 'opacity-25 cursor-not-allowed' : ''}`}
+                          className={`h-11 sm:h-9 px-0 py-0 text-xs font-bold font-mono flex flex-col items-center justify-center leading-none ${isPicked ? 'opacity-25 cursor-not-allowed' : ''}`}
                           style={{ color: suitColor }}
                         >
                           <span>{displayRank}</span>

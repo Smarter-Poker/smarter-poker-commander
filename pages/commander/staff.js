@@ -1365,7 +1365,7 @@ function ResetPinModal({ staff, onClose, onSubmit }) {
           disabled={submitting}
           onClick={onClose}
           aria-label="Close Reset PIN Dialog"
-          className="min-h-[36px] min-w-[36px] p-2"
+          className="min-h-[44px] sm:min-h-[36px] min-w-[36px] p-2"
         >
           <X className="w-5 h-5 text-[#BDD0E2]" />
         </SatinButton>
@@ -1544,7 +1544,7 @@ function StaffModal({ staff, onClose, onPrintQR, onRotateQR, onSubmit, viewerRol
           disabled={submitting}
           onClick={onClose}
           aria-label="Close Dialog"
-          className="min-h-[36px] min-w-[36px] p-2"
+          className="min-h-[44px] sm:min-h-[36px] min-w-[36px] p-2"
         >
           <X className="w-5 h-5 text-[#BDD0E2]" />
         </SatinButton>
@@ -1922,7 +1922,7 @@ function RotateBadgeQrModal({ staff, onClose, onConfirm }) {
           disabled={submitting}
           onClick={onClose}
           aria-label="Close Rotate Badge QR Dialog"
-          className="min-h-[36px] min-w-[36px] p-2"
+          className="min-h-[44px] sm:min-h-[36px] min-w-[36px] p-2"
         >
           <X className="w-5 h-5 text-[#BDD0E2]" aria-hidden="true" />
         </SatinButton>
@@ -2018,7 +2018,7 @@ function ChangeOwnPinModal({ onClose, onSubmit }) {
           disabled={submitting}
           onClick={onClose}
           aria-label="Close Change My PIN Dialog"
-          className="min-h-[36px] min-w-[36px] p-2"
+          className="min-h-[44px] sm:min-h-[36px] min-w-[36px] p-2"
         >
           <X className="w-5 h-5 text-[#BDD0E2]" aria-hidden="true" />
         </SatinButton>

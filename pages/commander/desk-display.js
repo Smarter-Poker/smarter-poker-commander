@@ -559,7 +559,7 @@ export default function DeskDisplayPage() {
                   className="px-4 py-3 rounded-2xl bg-[#0A1829] border border-[#445E77] flex items-center justify-between gap-3 flex-wrap"
                 >
                   <span className="text-lg font-bold text-[#F2F7FF] truncate">{item.name || 'Tournament'}</span>
-                  <SatinChip selected={true} tone={badge.tone} className="min-h-[34px] px-3 py-1 text-sm font-bold pointer-events-none">
+                  <SatinChip selected={true} tone={badge.tone} className="min-h-[44px] sm:min-h-[34px] px-3 py-1 text-sm font-bold pointer-events-none">
                     {badge.label}
                   </SatinChip>
                 </div>

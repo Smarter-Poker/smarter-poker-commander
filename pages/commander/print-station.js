@@ -3101,7 +3101,7 @@ export default function PrintStation() {
                           data-testid="scan-lan-printers-btn"
                           onClick={handleScanLanPrinters}
                           disabled={lanScanning || thermalBusy}
-                          className="min-h-[40px] px-3 text-xs font-bold flex items-center justify-center gap-1.5"
+                          className="min-h-[44px] sm:min-h-[40px] px-3 text-xs font-bold flex items-center justify-center gap-1.5"
                         >
                           {lanScanning ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wifi className="w-3.5 h-3.5" />}
                           {lanScanning ? 'Scanning Router...' : 'Scan Router For Star TSP100III'}
@@ -3113,7 +3113,7 @@ export default function PrintStation() {
                             data-testid="disconnect-lan-printer-btn"
                             onClick={handleDisconnectLanPrinter}
                             disabled={thermalBusy}
-                            className="min-h-[40px] px-3 text-xs font-bold"
+                            className="min-h-[44px] sm:min-h-[40px] px-3 text-xs font-bold"
                           >
                             Disconnect LAN
                           </SatinButton>
@@ -3148,7 +3148,7 @@ export default function PrintStation() {
                         type="submit"
                         data-testid="connect-lan-printer-btn"
                         disabled={thermalBusy || lanScanning}
-                        className="min-h-[40px] px-3 text-xs font-bold"
+                        className="min-h-[44px] sm:min-h-[40px] px-3 text-xs font-bold"
                       >
                         Connect LAN IP
                       </SatinButton>
@@ -3177,7 +3177,7 @@ export default function PrintStation() {
                               data-testid={`connect-discovered-lan-${p.host}`}
                               onClick={() => handleConnectLanPrinter(p)}
                               disabled={thermalBusy}
-                              className="min-h-[36px] px-3 text-xs font-bold shrink-0"
+                              className="min-h-[44px] sm:min-h-[36px] px-3 text-xs font-bold shrink-0"
                             >
                               Connect
                             </SatinButton>
@@ -3298,7 +3298,7 @@ export default function PrintStation() {
                         data-testid="retry-local-bridge-btn"
                         onClick={handleRetryLocalBridge}
                         disabled={lanScanning || thermalBusy}
-                        className="min-h-[40px] px-3 text-xs font-bold flex items-center justify-center gap-1.5"
+                        className="min-h-[44px] sm:min-h-[40px] px-3 text-xs font-bold flex items-center justify-center gap-1.5"
                       >
                         {lanScanning ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wifi className="w-3.5 h-3.5" />}
                         {lanScanning ? 'Checking Bridge...' : 'Connect Local Bridge'}
@@ -3388,7 +3388,7 @@ export default function PrintStation() {
                           <SatinButton variant={on ? 'primary' : 'secondary'}
                             key={type}
                             onClick={() => toggleDraftType(type)}
-                            className={`min-h-[40px] px-3 rounded-xl text-xs font-bold active:scale-[0.98] ${
+                            className={`min-h-[44px] sm:min-h-[40px] px-3 rounded-xl text-xs font-bold active:scale-[0.98] ${
                               on ? 'text-white' : 'border border-[#445E77] text-[#BDD0E2]'
                             }`}
                           >
@@ -3662,7 +3662,7 @@ export default function PrintStation() {
               pressed={structurePrintLang === 'en'}
               data-testid="print-station-lang-en-btn"
               onClick={() => setStructurePrintLang('en')}
-              className="min-h-[36px] px-3 text-xs font-extrabold"
+              className="min-h-[44px] sm:min-h-[36px] px-3 text-xs font-extrabold"
             >
               EN
             </SatinButton>
@@ -3673,7 +3673,7 @@ export default function PrintStation() {
               pressed={structurePrintLang === 'es'}
               data-testid="print-station-lang-es-btn"
               onClick={() => setStructurePrintLang('es')}
-              className="min-h-[36px] px-3 text-xs font-extrabold"
+              className="min-h-[44px] sm:min-h-[36px] px-3 text-xs font-extrabold"
             >
               ES
             </SatinButton>

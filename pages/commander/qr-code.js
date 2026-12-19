@@ -593,7 +593,7 @@ export default function VenueQRCodePage() {
                 <SatinButton variant="secondary"
                   onClick={handleCopyUrl}
                   aria-label="Copy URL"
-                  className="shrink-0 min-h-[40px] px-3 rounded-lg border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5 active:bg-[#1B3753]"
+                  className="shrink-0 min-h-[44px] sm:min-h-[40px] px-3 rounded-lg border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5 active:bg-[#1B3753]"
                 >
                   {copied ? <CheckCircle2 className="w-4 h-4 text-[#F2F7FF]" /> : <Copy className="w-4 h-4 text-[#F2F7FF]" />}
                   {copied ? 'Copied' : 'Copy'}
@@ -658,7 +658,7 @@ export default function VenueQRCodePage() {
                   aria-checked={embedCompact}
                   aria-label="Toggle Compact Mode"
                   onClick={() => setEmbedCompact((prev) => !prev)}
-                  className={`shrink-0 min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-2.5 transition-colors ${
+                  className={`shrink-0 min-h-[44px] sm:min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-2.5 transition-colors ${
                     embedCompact
                       ? 'border-[#1054AE] text-[#F2F7FF]'
                       : 'border-[#445E77] text-[#A9BDD1]'
@@ -691,7 +691,7 @@ export default function VenueQRCodePage() {
                     onClick={handleCopyEmbedUrl}
                     disabled={!embedUrl}
                     aria-label="Copy Embed URL"
-                    className="min-h-[38px] px-3 rounded-lg border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-50"
+                    className="min-h-[44px] sm:min-h-[38px] px-3 rounded-lg border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-50"
                   >
                     {embedUrlCopied ? <CheckCircle2 className="w-4 h-4 text-[#F2F7FF]" /> : <Copy className="w-4 h-4 text-[#F2F7FF]" />}
                     {embedUrlCopied ? 'Copied' : 'Copy URL'}
@@ -721,7 +721,7 @@ export default function VenueQRCodePage() {
                     onClick={handleCopyEmbedSnippet}
                     disabled={!embedSnippet}
                     aria-label="Copy Embed Code"
-                    className="min-h-[36px] px-3.5 rounded-lg text-xs font-bold text-white flex items-center gap-1.5 active:scale-[0.98] disabled:opacity-50"
+                    className="min-h-[44px] sm:min-h-[36px] px-3.5 rounded-lg text-xs font-bold text-white flex items-center gap-1.5 active:scale-[0.98] disabled:opacity-50"
                   >
                     {embedCodeCopied ? <CheckCircle2 className="w-4 h-4 text-[#F2F7FF]" /> : <Copy className="w-4 h-4 text-[#F2F7FF]" />}
                     {embedCodeCopied ? 'Copied Snippet' : 'Copy Embed Code'}
