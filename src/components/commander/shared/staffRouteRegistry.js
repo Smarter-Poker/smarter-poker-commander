@@ -202,6 +202,7 @@ export const SATIN_DIALOG_IDS = {
   'schedule-broadcast': 'pages/commander/schedule.js',
   'cashier-void-reason': 'src/components/commander/cashier/CashierVoidReasonDialog.jsx',
   'cashier-tournament-cash-out': 'src/components/commander/cashier/CashierTournamentCashOutModal.jsx',
+  'cashier-station-check': 'src/components/commander/cashier/CashierStationCheckModal.jsx',
   'cashier-drawers': 'src/components/commander/cashier/CashierDrawersModal.jsx',
   'cashier-cancel-registration': 'src/components/commander/cashier/CashierCancelRegistrationModal.jsx',
   'tournament-payout-payment': 'src/components/commander/tournaments/PayoutPaySheet.jsx',

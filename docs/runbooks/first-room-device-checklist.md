@@ -13,6 +13,13 @@ next to any fail.
 - [ ] Open commander.smarter.poker on the desk computer and sign in.
 - [ ] Open it on the table tablet with the staff PIN.
 
+## 1b. Station Check (1 min on each cage device)
+- [ ] Cashier, More Cashier Tools, Station Check. Name the station and press
+      Start. It tests fast PIN entry, the card scanner, the receipt printer, the
+      cash drawer, the customer screen and the connection, and saves the result.
+- [ ] Repeat on every device that takes money. The window lists each station's
+      last check, so a device nobody has checked is the one not listed.
+
 ## 2. Printer (3 min)
 - [ ] Print Station: connect the printer (USB or serial), press Test Print.
 - [ ] Add a walk-in at the Waitlist Desk: a ticket prints without a browser
