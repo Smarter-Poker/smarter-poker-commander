@@ -84,3 +84,4 @@ tests/e2e/cashier-every-window.spec.ts
 tests/e2e/pin-pads-fast-typing.spec.ts
 tests/e2e/cashier-practice.spec.ts
 tests/e2e/close-day-and-handoff.spec.ts
+tests/e2e/cashier-station-check.spec.ts

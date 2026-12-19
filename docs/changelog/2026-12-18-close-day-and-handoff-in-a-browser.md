@@ -65,7 +65,7 @@ Both pages were walked end to end in Chrome and in Safari's engine, at 390 and
 - Drawers are in History and on paper. An open drawer says only what it opened
   with. An uncounted tape says Not Counted.
 - The reopen window is a form, so Enter submits it. Its Cancel keeps its own Enter.
-- `usePinPadKeys` ignores keys typed in a window that does not hold a pad.
+- The sign-off pad is busy while any window has the keyboard.
 
 ## The guard
 - `tests/unit/closeDayAndHandoffLostAnswer.test.js`: real routes. 10 of its 12
@@ -74,5 +74,9 @@ Both pages were walked end to end in Chrome and in Safari's engine, at 390 and
   engine next to the Cashier in the device job.
 
 ## Known
+The Time Clock and the Dealer Tablet also have a pad on the page itself, and the
+shared hook still hears keys typed in a window over them. That belongs in
+commander-shared (`usePinPadKeys`), upstream first.
+
 The whole cage's expected cash is still shown to supervisors on both pages, as
 before. Only a drawer's own figure is held back until it is counted.

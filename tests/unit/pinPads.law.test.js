@@ -12,7 +12,8 @@ import { describe, expect, it } from 'vitest';
 
 const ROOT = join(__dirname, '..', '..');
 const read = (file) => readFileSync(join(ROOT, file), 'utf8');
-const sources = ['pages', 'src'].flatMap((dir) => readdirSync(join(ROOT, dir), { recursive: true })
+// The shared library is read too: its member panel was the pad the first pass could not reach.
+const sources = ['pages', 'src', 'vendor/commander-shared/src'].flatMap((dir) => readdirSync(join(ROOT, dir), { recursive: true })
   .map((file) => `${dir}/${file}`).filter((file) => /\.(jsx?|tsx?)$/.test(file) && !file.startsWith('pages/api/')));
 
 /** A key handler that reads digit keys, in every spelling used in this repo. */
@@ -55,6 +56,7 @@ describe('PIN pads', () => {
   it.each([
     ['pages/commander/cashier.js', 'src/components/commander/cashier/CashierSecondaryModals.jsx'],
     ['src/components/commander/shared/StaffPinModal.jsx', 'src/components/commander/shared/StaffPinModal.jsx'],
+    ['vendor/commander-shared/src/components/commander/members/MemberDetailPanel.jsx', 'vendor/commander-shared/src/components/commander/members/MemberDetailPanel.jsx'],
     ['pages/commander/close-day.js', 'src/components/commander/close-day/CloseDayStep3BlindCount.jsx'],
     ['pages/commander/shift-handoff.js', 'pages/commander/shift-handoff.js'],
     ['pages/commander/time-clock.js', 'pages/commander/time-clock.js'],

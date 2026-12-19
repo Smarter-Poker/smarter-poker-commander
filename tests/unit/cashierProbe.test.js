@@ -15,7 +15,7 @@ import { createMemoryDb } from './helpers/memoryDb';
 import { readFileSync } from 'node:fs';
 import {
   runCashierProbe, evaluateCashierSandbox, parseProbeConfig, isProbeLedgerRow,
-  LAST_OPERATION_START_MS, PROBE_PLAN_NAME, PROBE_VOID_REASON,
+  LAST_DRAWER_START_MS, LAST_OPERATION_START_MS, PROBE_PLAN_NAME, PROBE_VOID_REASON,
 } from '../../src/lib/probe/cashierProbe.mjs';
 import { memberTagFor } from '../../pages/api/cashier/title31';
 import { classifyCashTxType, summarizeCashierDay } from '../../pages/api/cashier';
@@ -48,6 +48,8 @@ function seed(overrides = {}) {
     commander_cash_transactions: overrides.cash || [],
     commander_venue_settings: overrides.settings || [{ venue_id: VENUE, time_billing_rate: 12 }],
     commander_membership_plans: overrides.plans || [{ id: PLAN, venue_id: VENUE, name: PROBE_PLAN_NAME, tier: 'weekly', price_weekly: 10, is_active: true }],
+    commander_cashier_drawers: overrides.drawers || [],
+    commander_cashier_drawer_moves: [],
     commander_dealer_rotations: overrides.rotations || [{
       id: 'r1', venue_id: VENUE, table_number: 1, dealer_id: 'd1', dealer_name: 'Probe Dealer', started_at: '2026-12-18T00:00:00Z', ended_at: '2026-12-18T00:30:00Z',
     }],
@@ -67,6 +69,7 @@ function invokers(db, fail = {}) {
     const row = {
       id: `tx-${t.commander_cash_transactions.length + 1}`, venue_id: VENUE, type: body.type, amount: body.amount, table_number: body.table_number ?? null,
       payment_method: body.payment_method || 'chips', processed_by: STAFF, notes: body.member_id ? memberTagFor(body.member_id) : `[${body.type.replace('_', ' ').toUpperCase()}] Table #1`,
+      drawer_id: t.commander_cashier_drawers.find((d) => d.status === 'open')?.id ?? null,
       voided_at: null, idempotency_key: stored ? `${key}:again` : key, before: { ...memberRow() },
     };
     t.commander_cash_transactions.push(row);
@@ -75,7 +78,7 @@ function invokers(db, fail = {}) {
   };
   const voidRow = (body) => {
     const row = t.commander_cash_transactions.find((r) => r.id === body.transaction_id);
-    Object.assign(row, { voided_at: '2026-12-18T00:00:00Z', void_reason: body.void_reason });
+    Object.assign(row, { voided_at: '2026-12-18T00:00:00Z', void_reason: body.void_reason, void_drawer_id: row.drawer_id ?? null });
     if (row.before) Object.assign(memberRow(), row.before);
     return { status: 200, body: { success: true, data: row } };
   };
@@ -89,8 +92,79 @@ function invokers(db, fail = {}) {
     if (how === 'lost') throw new Error('socket hang up');
     return res;
   });
+  // The newer routes are fakes of the happy path only; every way they can break
+  // is proved on the real handlers in tests/postgres/cashierProbe.test.js.
+  const ok = (data, status = 200, extra = {}) => ({ status, body: { success: true, data, ...extra } });
+  const no = (code) => ({ status: 409, body: { success: false, error: { code, message: code } } });
+  const quiet = (name, fn) => vi.fn(async (_s, body) => { if (fail.log) calls.push(name); return fn(body); });
+  const heldDrawer = () => t.commander_cashier_drawers.find((d) => d.status !== 'closed');
+  const holds = (d) => Number(d.opening_cash) + t.commander_cashier_drawer_moves.reduce((s, m) => s + m.amount, 0)
+    + t.commander_cash_transactions.filter((r) => r.drawer_id === d.id && !r.voided_at).reduce((s, r) => s + r.amount, 0);
+  const payoutRow = () => t.commander_cash_transactions.find((r) => r.idempotency_key === `tournament-payout:${ENTRY}` && !r.voided_at);
+  const entryOf = (id) => t.commander_tournament_entries.find((e) => e.id === id);
+  const deskList = () => {
+    const row = t.commander_venue_settings[0];
+    row.desk_customization = { ...row.desk_customization, tc_config: { chip_fills: [], ...row.desk_customization?.tc_config } };
+    return row.desk_customization.tc_config.chip_fills;
+  };
   return {
     calls,
+    lookupAttempt: quiet('lookup', ({ attempt_key: key }) => {
+      const row = t.commander_cash_transactions.find((r) => r.idempotency_key === `cashier:${VENUE}:${key}`);
+      return ok({ recorded: Boolean(row), transaction: row || null });
+    }),
+    recordPayout: quiet('recordPayout', (body) => {
+      const [p] = body.payouts;
+      Object.assign(entryOf(p.entry_id), { payout_amount: p.amount, payout_position: p.position });
+      return ok({ updated: 1 });
+    }),
+    payPayout: quiet('payPayout', ({ entry_id: id }) => {
+      if (payoutRow()) return no('ALREADY_PAID');
+      t.commander_cash_transactions.push({
+        id: 'payout-1', venue_id: VENUE, tournament_id: TOURNEY, type: 'cash_out', amount: entryOf(id).payout_amount, payment_method: 'cash', processed_by: STAFF,
+        notes: `${memberTagFor(MEMBER)} Tournament Payout`, voided_at: null, idempotency_key: `tournament-payout:${id}`,
+      });
+      Object.assign(entryOf(id), { payout_status: 'paid', paid_at: '2026-12-18T00:00:00Z' });
+      return ok({ transaction_id: 'payout-1' });
+    }),
+    voidPayout: quiet('voidPayout', ({ entry_id: id, reason }) => {
+      Object.assign(payoutRow(), { voided_at: '2026-12-18T00:00:00Z', void_reason: reason });
+      Object.assign(entryOf(id), { payout_status: 'voided', paid_at: null });
+      return ok({});
+    }),
+    listDrawers: quiet('listDrawers', () => ok({
+      business_date: '2026-12-18', can_manage: true,
+      drawers: t.commander_cashier_drawers.map((d) => ({ ...d, mine: d.staff_id === STAFF, expected_cash: d.status === 'closed' ? d.expected_cash : holds(d) })),
+    })),
+    drawer: quiet('drawer', (body) => {
+      const stored = `drawer:${VENUE}:${body.idempotency_key}`;
+      const d = heldDrawer();
+      if (body.action === 'open') {
+        if (d) return d.idempotency_key === stored ? ok({ drawer_id: d.id }, 200, { replayed: true }) : no('DRAWER_ALREADY_OPEN');
+        const made = { id: `drawer-${t.commander_cashier_drawers.length + 1}`, venue_id: VENUE, staff_id: STAFF, status: 'open', opening_cash: body.opening_cash, idempotency_key: stored, opened_at: new Date().toISOString() };
+        t.commander_cashier_drawers.push(made);
+        return ok({ drawer_id: made.id }, 201);
+      }
+      if (body.action === 'move') {
+        if (t.commander_cashier_drawer_moves.some((m) => m.key === stored)) return ok({ drawer_id: d.id }, 200, { replayed: true });
+        t.commander_cashier_drawer_moves.push({ id: stored, drawer_id: d.id, key: stored, amount: body.direction === 'add' ? body.amount : -body.amount });
+        return ok({ drawer_id: d.id }, 201);
+      }
+      const expected = holds(d);
+      Object.assign(d, { status: 'closed', expected_cash: expected, counted_cash: body.counted_cash, variance: body.counted_cash - expected, variance_note: body.note });
+      return ok({ expected_cash: expected, variance: d.variance });
+    }),
+    fillTicket: quiet('fillTicket', (body) => {
+      const list = deskList();
+      if (body.action === 'create') {
+        list.push({ id: 'ticket-1', venue_id: VENUE, requested_by_id: STAFF, note: body.note, status: 'requested', amount: body.amount, table_number: body.table_number, created_at: new Date().toISOString() });
+        return ok({ ticket: list.at(-1) });
+      }
+      const ticket = list.find((x) => x.id === body.ticket_id);
+      ticket.status = body.next_status;
+      return ok({ ticket });
+    }),
+    listTickets: quiet('listTickets', () => ok({ tickets: deskList() })),
     postCash: cage('postCash', (body) => write(body)),
     sellTime: cage('sellTime', (body) => write(body, { time_balance_minutes: memberRow().time_balance_minutes + body.prepaid_card.minutes })),
     voidTime: cage('voidTime', voidRow),
@@ -139,11 +213,18 @@ const money = (db) => ({
     { time_balance_minutes, comp_balance, membership_tier, membership_status, membership_expires, membership_active }))(db.tables.commander_members[0]),
 });
 const CAGE_CALLS = [
+  'buy_in', 'void', // the drawer's buy-in
   'buy_in', 'buy_in', 'void', 'cash_out', 'void', 'chip_fill', 'void', 'table_credit', 'void',
   'sellTime', 'voidTime', 'sellMembership', 'voidMembership',
 ];
+const PAYOUT_STEPS = ['payout_record', 'payout_pay', 'payout_pay_again', 'payout_confirm', 'payout_undo_read', 'payout_undo_void', 'payout_undo_clear', 'payout_undo_confirm'];
+const DRAWER_STEPS = [
+  'drawer_day', 'drawer_open', 'drawer_buy_in', 'drawer_buy_in_confirm', 'drawer_buy_in_undo', 'drawer_buy_in_undo_confirm',
+  'drawer_add', 'drawer_moves_confirm', 'drawer_close', 'drawer_close_confirm',
+];
+const TICKET_STEPS = ['fill_ticket', 'fill_ticket_confirm', 'fill_ticket_undo', 'fill_ticket_undo_confirm'];
 const CAGE_STEPS = ['cash_buy_in', 'cash_out', 'chip_fill', 'table_credit', 'add_time', 'membership']
-  .flatMap((n) => [n, ...(n === 'cash_buy_in' ? [`${n}_retry`] : []), `${n}_confirm`, `${n}_undo`, `${n}_undo_confirm`]);
+  .flatMap((n) => [n, `${n}_confirm`, `${n}_undo`, `${n}_undo_confirm`]);
 
 describe('cashier probe: happy path', () => {
   it('scans, registers, confirms, voids, cancels and proves the undo, with timing per step', async () => {
@@ -152,11 +233,15 @@ describe('cashier probe: happy path', () => {
     const report = await run(db, invoke);
     expect(report.ok).toBe(true);
     expect(invoke.calls).toEqual(['scan', 'register', 'void', 'cancel', ...CAGE_CALLS]);
-    expect(report.steps.map((s) => s.name)).toEqual([
-      'sandbox_guard', 'no_run_in_progress', 'no_leftover_entry', 'no_leftover_ledger_row', 'read_books', 'scan_member', 'register', 'confirm_entry', 'confirm_buy_in_row',
+    const names = report.steps.map((s) => s.name);
+    // The chip runner ticket runs beside the money operations.
+    expect(names.filter((n) => n.startsWith('fill_ticket'))).toEqual(TICKET_STEPS);
+    expect(names.filter((n) => !/^fill_ticket|_(retry|lookup)$|^drawer_second_open$|^drawer_drop$/.test(n))).toEqual([
+      'sandbox_guard', 'no_run_in_progress', 'no_leftover_entry', 'no_leftover_ledger_row', 'no_leftover_drawer', 'read_books', 'scan_member', 'register', 'confirm_entry', 'confirm_buy_in_row', ...PAYOUT_STEPS,
       'undo_read_cash_row', 'undo_void_cash_row', 'undo_cancel_entry', 'confirm_undo',
-      'books_after_registration', 'read_prerequisites', ...CAGE_STEPS,
+      'books_after_registration', ...DRAWER_STEPS, 'read_prerequisites', ...CAGE_STEPS,
     ]);
+    expect(names).toEqual(expect.arrayContaining(['drawer_open_retry', 'drawer_second_open', 'drawer_add_retry', 'drawer_drop', 'cash_buy_in_retry', 'cash_buy_in_lookup']));
     expect(report.skipped).toEqual([]);
     expect(money(db)).toEqual(money(seed()));
     for (const s of report.steps) expect(typeof s.ms).toBe('number');
@@ -290,7 +375,7 @@ describe('cashier probe: each failing step', () => {
     const invoke = invokers(db, { void: true });
     const report = await run(db, invoke);
     expect(report.failures.map((f) => f.name)).toEqual(['undo_void_cash_row', 'confirm_undo', 'books_after_registration']);
-    expect(report.skipped.map((s) => s.code)).toEqual(Array(6).fill('STOPPED'));
+    expect(report.skipped.map((s) => s.code)).toEqual(Array(8).fill('STOPPED'));
     expect(report.failures[0].code).toBe('MANAGER_APPROVAL_REQUIRED');
     expect(report.failures[1].detail).toMatch(/still live/);
     expect(invoke.calls).toEqual(['scan', 'register', 'void', 'cancel']);
@@ -340,7 +425,8 @@ describe('cashier probe: the cage operations', () => {
       for (const how of ['refused', 'lost']) {
         const { db, invoke, report } = await failing({ name, how });
         expect(report.ok).toBe(false);
-        expect(report.failures).toHaveLength(1);
+        // The drawer check takes a buy-in of its own.
+        expect(report.failures.map((f) => f.name)).toEqual(name === 'buy_in' ? ['drawer_buy_in', 'cash_buy_in'] : [expect.any(String)]);
         expect(money(db)).toEqual(clean);
         expect(invoke.calls.at(-1)).toBe(name === 'sellMembership' && how === 'refused' ? 'sellMembership' : 'voidMembership');
       }
@@ -348,13 +434,13 @@ describe('cashier probe: the cage operations', () => {
   }
 
   it('an undo that does not land stops the run and the next run finishes it', async () => {
-    for (const [at, stopped] of [['voidTime', ['membership']], ['voidMembership', []], ['void cage', ['cash_out', 'chip_fill', 'table_credit', 'add_time', 'membership']]]) {
+    for (const [at, stopped] of [['voidTime', ['membership']], ['voidMembership', []], ['void cage', ['cash_buy_in', 'cash_out', 'chip_fill', 'table_credit', 'add_time', 'membership', 'fill_ticket']]]) {
       const { db, report } = await failing({ name: at, how: 'refused' });
       expect(report.failures.map((f) => f.code)).toEqual(['VOID_FAILED', 'UNDO_INCOMPLETE']);
       expect(report.skipped.map((s) => s.name)).toEqual(stopped);
       // The fake always makes the same entry id; forget the first run's.
       db.tables.commander_tournament_entries = [];
-      db.tables.commander_cash_transactions = db.tables.commander_cash_transactions.filter((r) => !r.idempotency_key.startsWith('tournament_register:'));
+      db.tables.commander_cash_transactions = db.tables.commander_cash_transactions.filter((r) => !r.idempotency_key.startsWith('tournament'));
       const next = await run(db, invokers(db));
       expect(next.failures.map((f) => f.code)).toEqual(['LEFTOVER_LEDGER_ROW']);
       expect(money(db)).toEqual(clean);
@@ -392,11 +478,11 @@ describe('cashier probe: the cage operations', () => {
     const bare = { settings: [], plans: [], rotations: [] };
     const report = await run(...((db) => [db, invokers(db)])(seed(bare)));
     expect(report.ok).toBe(true);
-    expect(report.skipped.map((s) => s.name)).toEqual(['table_credit', 'add_time', 'membership']);
+    expect(report.skipped.map((s) => s.name)).toEqual(expect.arrayContaining(['table_credit', 'add_time', 'membership', 'fill_ticket']));
     const marked = seed({ ...bare, tournament: { settings: { cashier_probe_extended: true } } });
     const strict = await run(marked, invokers(marked));
-    expect(strict.failures.map((f) => `${f.name} ${f.code}`)).toEqual([
-      'table_credit PREREQUISITE_MISSING', 'add_time PREREQUISITE_MISSING', 'membership PREREQUISITE_MISSING',
+    expect(strict.failures.map((f) => `${f.name} ${f.code}`).sort()).toEqual([
+      'add_time PREREQUISITE_MISSING', 'fill_ticket PREREQUISITE_MISSING', 'membership PREREQUISITE_MISSING', 'table_credit PREREQUISITE_MISSING',
     ]);
   });
 
@@ -409,6 +495,34 @@ describe('cashier probe: the cage operations', () => {
     const report = await run(db, invoke, { now: () => clock });
     expect(report.failures).toEqual([expect.objectContaining({ code: 'TIME_BUDGET', detail: expect.stringMatching(/chip_fill, table_credit, add_time, membership/) })]);
     expect(money(db)).toEqual(clean);
+  });
+
+  it('a late run leaves the drawer out by name, and a drawer that turns slow is still closed', async () => {
+    const at = async (limit, when, rows) => {
+      const db = seed(rows);
+      const invoke = invokers(db);
+      let clock = 0;
+      const real = invoke[when];
+      invoke[when] = vi.fn(async (...args) => { clock = limit + 1; return real(...args); });
+      return { db, report: await run(db, invoke, { now: () => clock }) };
+    };
+    const late = await at(LAST_DRAWER_START_MS, 'cancel');
+    expect(late.report.failures).toEqual([expect.objectContaining({ name: 'drawer_time_budget', code: 'TIME_BUDGET' })]);
+    expect(late.db.tables.commander_cashier_drawers).toEqual([]);
+    // Already checked today: a slow hour has nothing to leave out.
+    const passed = { id: 'd', venue_id: VENUE, staff_id: STAFF, status: 'closed', opening_cash: 100, expected_cash: 130, counted_cash: 130, variance: 0, variance_note: 'Cashier Probe Passed' };
+    const done = await at(LAST_DRAWER_START_MS, 'cancel', { drawers: [passed] });
+    expect(done.report.failures).toEqual([]);
+    expect(done.report.skipped).toEqual([expect.objectContaining({ code: 'DONE_TODAY' })]);
+    const slow = await at(LAST_OPERATION_START_MS, 'drawer');
+    expect(slow.report.failures.map((f) => f.name)).toEqual(['drawer_time_budget', 'time_budget']);
+    expect(slow.db.tables.commander_cashier_drawers).toEqual([expect.objectContaining({ status: 'closed', variance_note: 'Cashier Probe Incomplete' })]);
+    expect(money(slow.db)).toEqual(clean);
+  });
+
+  it('what starts last can still finish before the hub relay gives up at 55 s', () => {
+    expect(LAST_OPERATION_START_MS + 15_000).toBeLessThanOrEqual(55_000);
+    expect(LAST_DRAWER_START_MS).toBeLessThan(LAST_OPERATION_START_MS - 10_000);
   });
 
   it('another run in progress: refused, nothing called', async () => {
@@ -425,11 +539,12 @@ describe('cashier probe: the cage operations', () => {
     const tag = memberTagFor(MEMBER);
     const row = (o) => ({ venue_id: VENUE, processed_by: STAFF, type: 'buy_in', notes: tag, idempotency_key: `cashier:${VENUE}:cashier-probe:1:buy_in`, ...o });
     const sale = { type: 'membership', idempotency_key: `cashier:${VENUE}:membership_${PLAN}` };
-    expect([row(), row(sale), row({ tournament_id: TOURNEY, idempotency_key: 'tournament_register:e' })].map((x) => isProbeLedgerRow(x, cfg, tag))).toEqual([true, true, true]);
+    expect([row(), row(sale), row({ tournament_id: TOURNEY, idempotency_key: 'tournament_register:e' }), row({ type: 'cash_out', tournament_id: TOURNEY, idempotency_key: 'tournament-payout:e' })].map((x) => isProbeLedgerRow(x, cfg, tag))).toEqual([true, true, true, true]);
     for (const no of [
       { venue_id: 1 }, { processed_by: MEMBER }, { processed_by: null }, { idempotency_key: null }, { idempotency_key: `cashier:${VENUE}:buyin-1` },
       { ...sale, notes: '' }, { ...sale, type: 'buy_in' }, { ...sale, idempotency_key: `cashier:${VENUE}:membership_x` },
-      { tournament_id: ENTRY, idempotency_key: 'tournament_register:e' },
+      { tournament_id: ENTRY, idempotency_key: 'tournament_register:e' }, { tournament_id: ENTRY, idempotency_key: 'tournament-payout:e' },
+      { tournament_id: TOURNEY, idempotency_key: 'tournament-payout:e', notes: 'Tournament Payout' },
     ]) expect(isProbeLedgerRow(row(no), cfg, tag)).toBe(false);
   });
 

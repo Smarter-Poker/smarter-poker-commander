@@ -50,6 +50,7 @@ import {
   evaluateBlindCageCount,
   extractErrorMessage,
   formatMoney,
+  windowHasKeyboard,
 } from '../../src/components/commander/close-day/closeDayShared';
 
 export { evaluateBlindCageCount };
@@ -617,7 +618,7 @@ export default function CloseDay() {
 
   usePinPadKeys({
     active: step === 3 && !showReopenModal && !showVaultMarkersDrawer && !showAdjustmentPanel && !showHistory,
-    busy: verifying,
+    get busy() { return verifying || windowHasKeyboard(); },
     digits: pin,
     onDigits: (next) => { setPinError(''); setPin(next); },
     onSubmit: () => { if (!(checklistBlocking > 0)) submitClose(); },

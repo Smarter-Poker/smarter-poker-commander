@@ -139,7 +139,8 @@ describe('/api/internal/cashier-probe: outcome and wiring', () => {
     expect(typeof probe.deps.classify).toBe('function');
     expect(typeof probe.deps.summarize).toBe('function');
     expect(Object.keys(probe.deps.invoke).sort()).toEqual([
-      'cancel', 'postCash', 'register', 'scan', 'sellMembership', 'sellTime', 'voidCash', 'voidMembership', 'voidTime',
+      'cancel', 'drawer', 'fillTicket', 'listDrawers', 'listTickets', 'lookupAttempt', 'payPayout', 'postCash', 'recordPayout',
+      'register', 'scan', 'sellMembership', 'sellTime', 'voidCash', 'voidMembership', 'voidPayout', 'voidTime',
     ]);
   });
 

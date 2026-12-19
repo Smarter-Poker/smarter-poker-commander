@@ -386,12 +386,14 @@ test.describe('Close Day', () => {
       await page.getByLabel('Audit Reason (Minimum 10 Characters)').fill('One Bundle Was Short A Bill');
       if (width === 390) await thumbSized(page, 'the adjusting entry');
       await fits(page, 'the adjusting entry');
+      room.lookupsDown = true;
       room.next = ['recorded-then-lost'];
       await page.getByRole('button', { name: 'Post Adjusting Entry' }).click();
       await expect(page.getByTestId('lost-answer')).toContainText(`Adjusting Entry For ${DAY}`);
       // Pressed again before the answer is known: the same entry, not a second $25.
       await page.getByRole('button', { name: 'Post Adjusting Entry' }).click();
       await expect(page.getByText('Recorded Adjusting Entries (1)')).toBeVisible();
+      room.lookupsDown = false;
       const posted = room.sent.filter((s) => s.body.action === 'record_adjustment');
       expect(posted).toHaveLength(2);
       expect(posted[1].key).toBe(posted[0].key);

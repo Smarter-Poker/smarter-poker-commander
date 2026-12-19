@@ -18,12 +18,14 @@ ALTER TABLE public.commander_members
   ADD COLUMN test_batch text, ADD COLUMN user_id uuid;
 ALTER TABLE public.commander_venue_settings
   ADD COLUMN desk_customization jsonb DEFAULT '{}', ADD COLUMN sms_notifications_enabled boolean,
-  ADD COLUMN push_notifications_enabled boolean, ADD COLUMN hard_stop_enabled boolean;
-ALTER TABLE public.commander_day_closes ADD COLUMN id uuid DEFAULT gen_random_uuid();
+  ADD COLUMN push_notifications_enabled boolean, ADD COLUMN hard_stop_enabled boolean,
+  ADD COLUMN updated_at timestamptz, ADD COLUMN updated_by uuid;
+ALTER TABLE public.commander_day_closes ADD COLUMN id uuid DEFAULT gen_random_uuid(), ADD COLUMN totals jsonb;
 ALTER TABLE public.commander_membership_plans
   ALTER COLUMN id SET DEFAULT gen_random_uuid(), ADD COLUMN guest_passes_per_month integer DEFAULT 0;
 ALTER TABLE public.commander_table_sessions ADD COLUMN table_number integer, ADD COLUMN status text;
 ALTER TABLE public.commander_cash_transactions
+  ALTER COLUMN venue_id TYPE integer, -- as in production; the drawer functions take an integer
   ADD COLUMN table_number integer, ADD COLUMN seat_number integer, ADD COLUMN tournament_id uuid,
   ADD CONSTRAINT commander_cash_transactions_type_check
     CHECK (type IN ('buy_in','cash_out','add_on','time_purchase','membership','void')),
@@ -46,11 +48,25 @@ CREATE TABLE public.commander_dealer_rotations (
 CREATE TABLE public.commander_tournaments (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), venue_id integer REFERENCES public.poker_venues, name text,
   tournament_type text, buyin_amount numeric, buyin_fee numeric, starting_chips integer, scheduled_start timestamptz,
-  status text, settings jsonb
+  status text, settings jsonb, parent_tournament_id uuid, rebuy_amount numeric, addon_amount numeric, bounty_amount numeric,
+  guaranteed_pool numeric, actual_prizepool numeric, payout_structure jsonb, paying_places integer, final_payouts jsonb,
+  leaderboard_id uuid, actual_start timestamptz, ended_at timestamptz
 );
+CREATE TABLE public.profiles (id uuid PRIMARY KEY, display_name text);
+-- The columns and the payout_status CHECK the payout and pay routes use, as in production.
 CREATE TABLE public.commander_tournament_entries (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tournament_id uuid REFERENCES public.commander_tournaments,
-  status text, metadata jsonb
+  status text, metadata jsonb, player_id uuid REFERENCES public.profiles, player_name text, finish_position integer,
+  rebuy_count integer DEFAULT 0, addon_taken boolean DEFAULT false, total_invested numeric, bounty_winnings numeric NOT NULL DEFAULT 0,
+  payout_amount numeric, payout_position integer, payout_status text CHECK (payout_status IN ('paid','unpaid','voided')),
+  paid_at timestamptz, paid_by uuid
+);
+CREATE TABLE public.commander_member_comp_log (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), venue_id integer, type text, amount numeric, created_at timestamptz DEFAULT now()
+);
+CREATE TABLE public.commander_audit_logs (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), venue_id integer, staff_id uuid, user_id uuid, actor_type text, action text,
+  action_category text, target_type text, target_id text, metadata jsonb, created_at timestamptz DEFAULT now()
 );
 CREATE TABLE public.commander_staff (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), venue_id integer REFERENCES public.poker_venues, role text,
@@ -61,3 +77,42 @@ CREATE TABLE public.commander_subscriptions (id uuid PRIMARY KEY DEFAULT gen_ran
 GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
 REVOKE ALL ON public.commander_card_time_receipts, public.commander_cashier_memberships FROM service_role;
 GRANT SELECT ON public.commander_card_time_receipts TO service_role;
+
+-- public.fn_commander_record_tournament_payouts is installed by Club Arena
+-- migration 20261210071238, which is not in this repository. This stand-in has
+-- its documented semantics (docs/changelog/2026-12-10-desk-and-payout-writes-
+-- use-the-atomic-functions.md; tests/unit/helpers/cmdRpcHarness.js recordPayouts):
+-- under one lock, refuse a rise above the ceiling, else write all rows or none.
+CREATE FUNCTION public.fn_commander_record_tournament_payouts(p_tournament_id uuid, p_rows jsonb, p_ceiling numeric)
+ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO ''
+AS $function$
+DECLARE
+  v_before numeric; v_after numeric; v_out jsonb;
+BEGIN
+  PERFORM 1 FROM public.commander_tournaments t WHERE t.id = p_tournament_id FOR UPDATE;
+  IF NOT FOUND THEN RETURN jsonb_build_object('ok', false, 'reason', 'tournament_not_found'); END IF;
+  IF EXISTS (SELECT 1 FROM jsonb_array_elements(p_rows) r WHERE NOT EXISTS (SELECT 1 FROM public.commander_tournament_entries e
+      WHERE e.tournament_id = p_tournament_id AND e.id::text = r->>'entry_id')) THEN
+    RETURN jsonb_build_object('ok', false, 'reason', 'entry_not_in_tournament');
+  END IF;
+  SELECT coalesce(sum(CASE WHEN e.status <> 'cancelled' THEN coalesce(e.payout_amount, 0) ELSE 0 END), 0),
+         coalesce(sum(coalesce((r.value->>'payout_amount')::numeric, CASE WHEN e.status <> 'cancelled' THEN coalesce(e.payout_amount, 0) ELSE 0 END)), 0)
+    INTO v_before, v_after
+    FROM public.commander_tournament_entries e
+    LEFT JOIN jsonb_array_elements(p_rows) r ON r.value->>'entry_id' = e.id::text
+   WHERE e.tournament_id = p_tournament_id;
+  IF v_after > v_before + 0.01 AND v_after > p_ceiling + 0.01 THEN
+    RETURN jsonb_build_object('ok', false, 'reason', 'payouts_exceed_prize_pool', 'recorded_total', v_after, 'ceiling', p_ceiling);
+  END IF;
+  WITH w AS (
+    UPDATE public.commander_tournament_entries e SET
+      payout_amount = (r.value->>'payout_amount')::numeric,
+      payout_position = CASE WHEN r.value ? 'payout_position' THEN (r.value->>'payout_position')::integer ELSE e.payout_position END,
+      finish_position = CASE WHEN r.value ? 'finish_position' THEN (r.value->>'finish_position')::integer ELSE e.finish_position END,
+      status = coalesce(r.value->>'status', e.status)
+     FROM jsonb_array_elements(p_rows) r
+    WHERE e.tournament_id = p_tournament_id AND r.value->>'entry_id' = e.id::text RETURNING e.*)
+  SELECT jsonb_agg(to_jsonb(w)) INTO v_out FROM w;
+  RETURN jsonb_build_object('ok', true, 'recorded_before', v_before, 'recorded_total', v_after, 'entries', v_out);
+END;
+$function$;
