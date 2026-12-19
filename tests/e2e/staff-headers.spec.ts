@@ -372,7 +372,9 @@ test.describe('signed-in staff pages', () => {
       if (!path) { info.annotations.push({ type: 'skipped', description: `${route}: no id available for the probe venue` }); continue; }
       const header = route === '/commander/dashboard'
         ? page.locator('[data-cobalt-page-header]')
-        : page.locator('[data-page-image-header]');
+        : route === '/commander/cashier'
+          ? page.locator('[data-cashier-part="hero"]')
+          : page.locator('[data-page-image-header]');
 
       if (headless) {
         // A staff page with no page image header (registry HEADLESS_STAFF_ROUTES).
@@ -396,11 +398,16 @@ test.describe('signed-in staff pages', () => {
           await page.goto(path, { waitUntil: 'domcontentloaded' });
           await expect.soft(header, `${path}: approved header`).toHaveCount(1, { timeout: 15_000 });
           await expect.soft(header.first(), `${path}: approved header visible`).toBeVisible({ timeout: 5_000 });
-          await expect.soft(page.locator('[data-page-help]'), `${path}: exactly one painted "?"`).toHaveCount(1, { timeout: 5_000 });
+          if (route === '/commander/cashier') {
+            await expect.soft(page.getByRole('button', { name: 'Close Cashier Station', exact: true }), `${path}: station close control`).toBeVisible({ timeout: 5_000 });
+          } else {
+            await expect.soft(page.locator('[data-page-help]'), `${path}: exactly one painted "?"`).toHaveCount(1, { timeout: 5_000 });
+          }
           await expect.soft(page.getByText(/Application error/i), `${path}: Next.js application error`).toHaveCount(0);
           if (!FAKE) await expect.soft(page.getByText(/your session is not valid/i), `${path}: session banner`).toHaveCount(0);
           expect.soft(errors, `${path}: uncaught page errors`).toEqual([]);
           if (route === '/commander/dashboard') await expectCobaltLanding(page);
+          else if (route === '/commander/cashier') await expectRaisedEdge(page.locator('[data-cashier-station]'), path + ': cashier station bevel and lower shadow');
           else await expectRaisedEdge(page.locator('.cmd-sd-header'), path + ': page masthead bevel and lower shadow');
           await waitForContent(page, path, info);
           await page.screenshot({ path: shotFile(path), fullPage: true });

@@ -93,7 +93,7 @@ describe('a Commander page with the masthead has exactly one h1', () => {
     const own = jsxH1s(src).map((h) => `${rel}:${h.line}`);
     const imported = [];
     for (const dep of localImports(file, src)) {
-      if (dep.endsWith('CommanderImageHeader.jsx')) continue;
+      if (dep.endsWith('CommanderImageHeader.jsx') || dep.endsWith('CashierStationShell.jsx')) continue;
       for (const h of jsxH1s(fs.readFileSync(dep, 'utf8'))) imported.push(`${path.relative(ROOT, dep)}:${h.line}`);
     }
     const allowed = ALLOWED[rel];
@@ -108,6 +108,14 @@ describe('a Commander page with the masthead has exactly one h1', () => {
     expect(jsxH1s(header)).toHaveLength(1);
     expect(header).toMatch(/dashboard && dashboardVenueName && <div[^>]*data-cobalt-page-header=""><h1>/);
     expect(src).toMatch(/dashboardVenueName=\{venueName\}/);
+  });
+
+  it('the cashier station suppresses the masthead and owns its single h1', () => {
+    const src = fs.readFileSync('pages/commander/cashier.js', 'utf8');
+    expect(src).toMatch(/<PageHeaderSlotContext\.Provider value=\{noImageHeader\}>/);
+    const shell = fs.readFileSync('src/components/commander/cashier/CashierStationShell.jsx', 'utf8');
+    expect(jsxH1s(shell)).toHaveLength(1);
+    expect(shell).toMatch(/<h1 id="cashier-station-title"/);
   });
 
   it('the qr-code exception h1 sits in a return without CommanderLayout', () => {

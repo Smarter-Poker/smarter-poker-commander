@@ -112,6 +112,7 @@ test('the only ways off the cashier are its labelled exits, and each goes where 
     ['Collect Dues / Pay', async () => { await page.getByRole('button', { name: 'League Escrow & Dues' }).click(); await page.getByRole('link', { name: /Collect Dues/ }).click(); }, '/commander/leagues'],
     ['Verify Receipt', async () => { await page.getByRole('button', { name: 'League Escrow & Dues' }).click(); await page.getByRole('button', { name: 'Verify Receipt' }).click(); }, '/commander/verify-receipt'],
     ['Practice Cashier', async () => { await page.getByRole('button', { name: 'Practice Cashier', exact: true }).click(); }, '/commander/cashier/practice'],
+    ['Close Cashier Station', async () => { await page.getByRole('button', { name: 'Close Cashier Station', exact: true }).click(); }, '/commander/dashboard'],
   ];
   for (const [name, steps, to] of exits) {
     await test.step(name, async () => {
