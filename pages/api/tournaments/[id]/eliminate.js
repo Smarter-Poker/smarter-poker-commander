@@ -18,7 +18,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { logAction } from '../../../../src/lib/commander/audit';
 import { promoteNextAlternate } from '../../../../src/lib/commander/tournamentSeating';
 import { notifyNextAlternates } from '../../../../src/lib/commander/alternateNotifications';
-import { isUniqueViolation, conflictError, conflictMessage } from '../../../../src/lib/commander/dbErrors';
+import { isUniqueViolation, isStaleWrite, conflictError, conflictMessage } from '../../../../src/lib/commander/dbErrors';
 // Shared pure payout-math helpers (same math the payout screen uses, so the
 // winner's payout here always matches position 1 there).
 import { applyTournamentToLeagues } from '../../../../src/lib/commander/leagueStandings';
@@ -1300,7 +1300,7 @@ export default async function handler(req, res) {
           let mutation = buildMilestoneClockMutation(activeTourney);
           if (mutation) {
             let rpcRes = await getSupabase().rpc('commander_record_clock_correction', mutation.rpcPayload);
-            if (rpcRes.error?.code === '40001') {
+            if (isStaleWrite(rpcRes.error)) {
               const { data: retryTourney, error: retryErr } = await getSupabase()
                 .from('commander_tournaments')
                 .select('*')
