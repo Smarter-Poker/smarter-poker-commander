@@ -17,7 +17,6 @@ import { resetCmdh, routePath } from './helpers/cmdhHarness';
 
 process.env.COMMANDER_SMS_HMAC_SECRET = 'cmdh-sms-secret';
 process.env.TWILIO_ACCOUNT_SID = '';
-process.env.PRELUDE_API_KEY = '';
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));

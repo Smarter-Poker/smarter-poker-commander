@@ -7,34 +7,51 @@
  *  - Enforces 10-minute HMAC expiry timestamp (`${expiresAt}.${digest}`)
  *  - Verifies HMAC digest with crypto.timingSafeEqual
  *  - Derives a dedicated domain-separated HMAC signing key
- *  - Fails closed with HTTP 503 when Prelude is unconfigured
+ *  - Fails closed with HTTP 503 when no SMS transport is configured
  *  - Applies IP + per-phone rate limits and sets `Cache-Control: private, no-store`
- *
- * 2026-12-11 (security lane X1, SMS pumping): codes go through Prelude only
- * (the Twilio fallback is retired), after the platform send guard
- * (src/lib/commander/smsSendGuard.js): allowed country and line type, durable
- * per-number (10 minutes and day) and per-address (hour and day) counters,
- * and the platform-wide ceiling shared with the World Hub. Prelude receives
- * the caller's address and user agent as anti-fraud signals.
  *  - Sanitizes HTTP 500 error responses
+ *
+ * 2026-12-11 (security lane X1, SMS pumping): every send passes the platform
+ * send guard first (src/lib/commander/smsSendGuard.js): allowed country and
+ * line type, durable per-number (10 minutes and day) and per-address (hour
+ * and day) counters, and the platform-wide ceiling shared with the World Hub.
+ *
+ * 2026-12-19 (owner direction: Twilio restored, the interim provider
+ * removed): this route mints the code itself and texts it through the
+ * vendored sendSMS (commander-shared twilio.js). Commander's Vercel project
+ * holds no Twilio credentials, so the text goes through the World Hub's
+ * signed commander-sms relay, which holds the platform's Twilio account and
+ * checks suppression and STOP opt-outs. The token returned to the browser is
+ * `${expiresAt}.${digest}.${sentTag}`: the digest binds code, phone and
+ * expiry (verify needs the real code); the sent tag binds phone and expiry so
+ * a repeat tap within 60 seconds for the same number is answered without
+ * sending another text. A token is only ever returned for a code that the
+ * transport accepted.
  */
 import crypto from 'crypto';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { checkSmsDestination, globalSendAllowed, preludeSignalsFor } from '../../../src/lib/commander/smsSendGuard';
+import { checkSmsDestination, globalSendAllowed } from '../../../src/lib/commander/smsSendGuard';
 import { normalizePhone, signPhoneProof } from '../../../src/lib/commander/phoneProof';
+import { isTwilioConfigured, sendSMS } from '../../../src/lib/commander/twilio';
 
 const SMS_CODE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 export const OTP_RESEND_SECONDS = 60;
 const OTP_RESEND_MS = OTP_RESEND_SECONDS * 1000;
-const HASH_TOKEN_RE = /^(\d{10,16})\.([0-9a-f]{64})$/;
-const PRELUDE_TOKEN_RE = /^prelude\.(\d{10,16})\.([0-9a-f]{64})$/;
-const PRELUDE_API_BASE = 'https://api.prelude.dev';
+// `${expiresAt}.${digest}` with an optional `.${sentTag}` (2026-12-19).
+const HASH_TOKEN_RE = /^(\d{10,16})\.([0-9a-f]{64})(?:\.([0-9a-f]{64}))?$/;
 
-function getPreludeApiKey() {
-  return (process.env.PRELUDE_API_KEY || '').trim();
-}
+const CANNOT_RECEIVE_ERROR =
+  'This Number Cannot Receive Verification Codes. Please Use A Personal Mobile Number In A Supported Country.';
+const UNAVAILABLE_ERROR = 'SMS Verification Service Is Unavailable.';
+// Relay answers that mean the platform could not send right now (not the
+// number's fault): service unavailable rather than a bad gateway.
+const UNAVAILABLE_RELAY_REASONS = new Set([
+  'twilio_unconfigured',
+  'suppression_check_unavailable',
+  'opt_out_check_unavailable',
+]);
 
 /**
  * Derive a dedicated HMAC key for SMS verification tokens.
@@ -59,58 +76,38 @@ function computeVerificationDigest(hmacKey, code, formattedPhone, expiresAt) {
     .digest('hex');
 }
 
-function computePreludeTokenDigest(hmacKey, formattedPhone, expiresAt) {
+/** Binds a sent code's phone and expiry (not the code) for the repeat-tap guard. */
+function computeSentTag(hmacKey, formattedPhone, expiresAt) {
   return crypto
     .createHmac('sha256', hmacKey)
-    .update(`prelude:${formattedPhone}:${expiresAt}`)
+    .update(`sent:${formattedPhone}:${expiresAt}`)
     .digest('hex');
 }
 
-async function sendPreludeOtp(apiKey, formattedPhone, signals = {}) {
-  const res = await fetch(`${PRELUDE_API_BASE}/v2/verification`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      target: { type: 'phone_number', value: formattedPhone },
-      options: { code_size: 6, preferred_channel: 'sms' },
-      ...(Object.keys(signals).length > 0 ? { signals } : {}),
-    }),
-    signal: AbortSignal.timeout(10000),
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const err = new Error(body?.message || body?.error || `Prelude HTTP ${res.status}`);
-    err.status = res.status;
-    err.code = body?.code || null;
-    err.retryAfter = Number(res.headers?.get?.('retry-after')) || null;
-    throw err;
-  }
-  if (body?.status === 'blocked') {
-    const err = new Error(`Prelude blocked verification (${body?.reason || 'policy'})`);
-    err.status = 400;
-    err.code = 'blocked';
-    throw err;
-  }
-  return body;
+/** The text a staff member receives. */
+export function verificationMessage(code) {
+  return `Your Club Commander verification code is ${code}. It expires in 10 minutes. Do not share this code.`;
 }
 
-function activePreludeResendCooldown(hmacKey, formattedPhone, suppliedHash) {
+/**
+ * A fresh (<60s) unexpired token this route issued for this phone, or null.
+ * Only the sent tag can be checked here (the digest binds the code, which is
+ * not stored); answering alreadySent sends nothing and verify still needs the
+ * real code, so a forged tag gains nothing.
+ */
+function activeResendCooldown(hmacKey, formattedPhone, suppliedHash) {
   if (typeof suppliedHash !== 'string' || !suppliedHash.trim()) return null;
   const trimmed = suppliedHash.trim();
-  const match = PRELUDE_TOKEN_RE.exec(trimmed);
-  if (!match) return null;
+  const match = HASH_TOKEN_RE.exec(trimmed);
+  if (!match || !match[3]) return null;
   const expiresAt = Number(match[1]);
-  const suppliedDigest = match[2];
   const now = Date.now();
   if (!Number.isFinite(expiresAt) || now >= expiresAt || expiresAt > now + SMS_CODE_TTL_MS + 60_000) {
     return null;
   }
-  const expectedDigest = computePreludeTokenDigest(hmacKey, formattedPhone, expiresAt);
-  const a = Buffer.from(suppliedDigest, 'hex');
-  const b = Buffer.from(expectedDigest, 'hex');
+  const expectedTag = computeSentTag(hmacKey, formattedPhone, expiresAt);
+  const a = Buffer.from(match[3], 'hex');
+  const b = Buffer.from(expectedTag, 'hex');
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
   const sentAt = expiresAt - SMS_CODE_TTL_MS;
   const elapsedMs = now - sentAt;
@@ -123,29 +120,17 @@ function activePreludeResendCooldown(hmacKey, formattedPhone, suppliedHash) {
   };
 }
 
-async function checkPreludeOtp(apiKey, formattedPhone, cleanCode) {
-  const res = await fetch(`${PRELUDE_API_BASE}/v2/verification/check`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      target: { type: 'phone_number', value: formattedPhone },
-      code: cleanCode,
-    }),
-    signal: AbortSignal.timeout(10000),
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const err = new Error(body?.message || body?.error || `Prelude check HTTP ${res.status}`);
-    err.status = res.status;
-    throw err;
+/** Maps a failed sendSMS result to { status, error }. */
+function sendFailureResponse(result) {
+  if (result?.suppressed === true) return { status: 400, error: CANNOT_RECEIVE_ERROR };
+  if (result?.reason === 'Invalid phone number') return { status: 400, error: 'Invalid Phone Number Format.' };
+  if (
+    result?.reason === 'Twilio not configured'
+    || UNAVAILABLE_RELAY_REASONS.has(result?.relayReason)
+  ) {
+    return { status: 503, error: UNAVAILABLE_ERROR };
   }
-  return {
-    approved: body?.status === 'success',
-    expired: body?.status === 'expired_or_not_found',
-  };
+  return { status: 502, error: 'Failed To Send Verification Code. Please Try Again.' };
 }
 
 // Durable send limits (Postgres, fn_rate_limit_hit). Per number: the same 3
@@ -246,14 +231,21 @@ export default async function handler(req, res) {
         return res.status(400).json({
           error: destination.reason === 'invalid'
             ? 'Invalid Phone Number Format.'
-            : 'This Number Cannot Receive Verification Codes. Please Use A Personal Mobile Number In A Supported Country.',
+            : CANNOT_RECEIVE_ERROR,
         });
       }
 
+      // No SMS transport (neither direct Twilio nor the World Hub relay
+      // secret): fail closed before any counter is spent.
+      if (!isTwilioConfigured()) {
+        console.warn('[verify-sms] no SMS transport is configured; failing closed');
+        return res.status(503).json({ error: UNAVAILABLE_ERROR });
+      }
+
       // Repeat-tap guard (2026-12-18): if the caller already holds a fresh
-      // (<60s) HMAC-verified Prelude token for this number, keep the code
-      // already sent without spending durable quota or triggering a Prelude 429.
-      const recent = activePreludeResendCooldown(hmacKey, formattedPhone, hash);
+      // (<60s) token this route issued for this number, keep the code already
+      // sent without spending durable quota or sending another text.
+      const recent = activeResendCooldown(hmacKey, formattedPhone, hash);
       if (recent) {
         return res.status(200).json({
           hash: recent.hash,
@@ -285,36 +277,19 @@ export default async function handler(req, res) {
         return res.status(429).json({ error: 'Too Many Verification Requests. Please Try Again Later.' });
       }
 
-      const preludeApiKey = getPreludeApiKey();
-      if (!preludeApiKey) {
-        console.warn('[verify-sms] PRELUDE_API_KEY is not configured; failing closed');
-        return res.status(503).json({ error: 'SMS Verification Service Is Unavailable.' });
-      }
+      const code = String(crypto.randomInt(100000, 1000000));
       const expiresAt = Date.now() + SMS_CODE_TTL_MS;
-      const digest = computePreludeTokenDigest(hmacKey, formattedPhone, expiresAt);
-      const tokenHash = `prelude.${expiresAt}.${digest}`;
-      try {
-        await sendPreludeOtp(preludeApiKey, formattedPhone, preludeSignalsFor(req));
-      } catch (preludeErr) {
-        if (preludeErr?.status === 429 || preludeErr?.code === 'too_many_requests') {
-          const retryAfter = Math.max(1, Math.min(OTP_RESEND_SECONDS, Number(preludeErr.retryAfter) || OTP_RESEND_SECONDS));
-          return res.status(200).json({
-            hash: tokenHash,
-            alreadySent: true,
-            retryAfter,
-            expires_in_seconds: SMS_CODE_TTL_MS / 1000,
-            message: 'Code Already Sent. Check Your Messages.',
-          });
-        }
-        if (preludeErr?.status === 400 || preludeErr?.code === 'blocked') {
-          return res.status(400).json({
-            error: 'This Number Cannot Receive Verification Codes. Please Use A Personal Mobile Number In A Supported Country.',
-          });
-        }
-        throw preludeErr;
+      const digest = computeVerificationDigest(hmacKey, code, formattedPhone, expiresAt);
+      const sentTag = computeSentTag(hmacKey, formattedPhone, expiresAt);
+      const result = await sendSMS(formattedPhone, verificationMessage(code), { sb: limiterClient() });
+      if (!result || result.success !== true) {
+        console.warn('[verify-sms] code not sent:', result?.relayReason || (result?.suppressed ? 'suppressed' : 'send_failed'));
+        const failure = sendFailureResponse(result);
+        if (failure.status === 503) res.setHeader('Retry-After', 30);
+        return res.status(failure.status).json({ error: failure.error });
       }
       return res.status(200).json({
-        hash: tokenHash,
+        hash: `${expiresAt}.${digest}.${sentTag}`,
         retryAfter: OTP_RESEND_SECONDS,
         expires_in_seconds: SMS_CODE_TTL_MS / 1000,
       });
@@ -330,36 +305,7 @@ export default async function handler(req, res) {
         return res.status(400).json({ valid: false, error: 'Invalid Verification Code.' });
       }
 
-      const trimmedHash = hash.trim();
-      const preludeMatch = PRELUDE_TOKEN_RE.exec(trimmedHash);
-      if (preludeMatch) {
-        const expiresAt = Number(preludeMatch[1]);
-        const suppliedDigest = preludeMatch[2];
-        const now = Date.now();
-        if (!Number.isFinite(expiresAt) || now > expiresAt || expiresAt > now + SMS_CODE_TTL_MS + 60_000) {
-          return res.status(400).json({ valid: false, error: 'Verification Code Has Expired.' });
-        }
-        const expectedDigest = computePreludeTokenDigest(hmacKey, formattedPhone, expiresAt);
-        const a = Buffer.from(suppliedDigest, 'hex');
-        const b = Buffer.from(expectedDigest, 'hex');
-        if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-          return res.status(400).json({ valid: false, error: 'Invalid Verification Token.' });
-        }
-        const preludeApiKey = getPreludeApiKey();
-        if (!preludeApiKey) {
-          return res.status(503).json({ valid: false, error: 'SMS Verification Service Is Unavailable.' });
-        }
-        const check = await checkPreludeOtp(preludeApiKey, formattedPhone, cleanCode);
-        if (check.expired) {
-          return res.status(400).json({ valid: false, error: 'Verification Code Has Expired.' });
-        }
-        if (check.approved) {
-          return res.status(200).json({ valid: true, phone_proof: signPhoneProof(formattedPhone) });
-        }
-        return res.status(400).json({ valid: false, error: 'Invalid Verification Code.' });
-      }
-
-      const match = HASH_TOKEN_RE.exec(trimmedHash);
+      const match = HASH_TOKEN_RE.exec(hash.trim());
       if (!match) {
         return res.status(400).json({ valid: false, error: 'Invalid Verification Token.' });
       }

@@ -134,10 +134,9 @@ describe('Law 6: Cryptographic OTP in verify-sms.js & zero unverified JWT sub pa
   it('pages/api/commander/verify-sms.js mints no weak code, uses timingSafeEqual, expiry, and no fail-open bypass', () => {
     const src = stripComments(read('pages/api/commander/verify-sms.js'));
     expect(src).not.toMatch(/\bMath\.random\s*\(/);
-    // 2026-12-11: Prelude makes the 6-digit code (code_size: 6); this route
-    // mints none of its own, so no local code can be short or predictable.
-    expect(src).toMatch(/code_size:\s*6/);
-    expect(src).not.toMatch(/crypto\.randomInt\s*\(/);
+    // 2026-12-19: the route mints the 6-digit code itself with a CSPRNG and
+    // texts it through the vendored sendSMS (World Hub Twilio relay).
+    expect(src).toMatch(/crypto\.randomInt\(100000, 1000000\)/);
     expect(src).toMatch(/crypto\.timingSafeEqual\s*\(/);
     expect(src).not.toMatch(/bypassed:\s*true/);
     expect(src).not.toMatch(/SUPABASE_SERVICE_ROLE_KEY/);
