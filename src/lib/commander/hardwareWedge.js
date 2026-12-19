@@ -1129,7 +1129,7 @@ async function openSerialScannerPort(port, { onScan, onStatus, onError, baudRate
     if (typeof onScan === 'function') {
       onScan(payload);
     } else if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent(HARDWARE_SCAN_EVENT, { detail: payload, cancelable: true }));
+      document.dispatchEvent(new CustomEvent(HARDWARE_SCAN_EVENT, { detail: payload, cancelable: true, bubbles: true })); // see CommanderPowerHost
     }
     emitScannerHealth({ scannerId: resolvedScannerId, source: 'direct_serial', status: 'active', lastScanAt: regEntry.lastScanAt });
   };

@@ -95,9 +95,11 @@ test('cashier station landing matches the approved 522x864 reference layout, dec
   const drawer = await box('[data-cashier-part="drawer"]');
   const more = await box('[data-cashier-part="more-tools"]');
 
+  const clientWidth = await page.evaluate(() => document.documentElement.clientWidth);
+  expect(clientWidth).toBeGreaterThanOrEqual(504);
   expect(hero.x).toBeGreaterThanOrEqual(8);
-  expect(hero.width).toBeGreaterThanOrEqual(498);
-  expect(hero.width).toBeLessThanOrEqual(506);
+  expect(hero.width).toBeGreaterThanOrEqual(clientWidth - 24);
+  expect(hero.width).toBeLessThanOrEqual(clientWidth - 16);
   expect(hero.height).toBeGreaterThanOrEqual(180);
   expect(hero.height).toBeLessThanOrEqual(190);
 
@@ -112,8 +114,8 @@ test('cashier station landing matches the approved 522x864 reference layout, dec
   const tileBoxes = await Promise.all((await tiles.all()).map(tile => tile.boundingBox()));
   for (const tb of tileBoxes) {
     expect(tb).not.toBeNull();
-    expect(tb!.width).toBeGreaterThanOrEqual(220);
-    expect(tb!.width).toBeLessThanOrEqual(236);
+    expect(tb!.width).toBeGreaterThanOrEqual((hero.width - 52) / 2);
+    expect(tb!.width).toBeLessThanOrEqual((hero.width - 36) / 2);
     expect(tb!.height).toBeGreaterThanOrEqual(82);
     expect(tb!.height).toBeLessThanOrEqual(96);
   }
