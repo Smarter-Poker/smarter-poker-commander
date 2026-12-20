@@ -12,6 +12,22 @@
  *     sharing a venue NAT IP do not starve each other.
  *  3. Caps the in-memory `store` Map at MAX_STORE_ENTRIES with expired-entry
  *     sweeping + O(1) LRU eviction to eliminate unbounded memory growth / OOM.
+ *
+ * 2026-12-20 (RATELIMIT-ONE-COUNTER-PER-CAP-1):
+ *  4. ONE COUNTER PER CAP. A counter used to be named by caller + address
+ *     only. 165 routes here read at LIMITS.read (120 a minute) and save at
+ *     LIMITS.write (30 a minute) on ONE address, so both caps shared a single
+ *     count and a save was refused once reads + saves passed 30. Screens that
+ *     poll such an address (floor calls, the print station, settings, the time
+ *     clock) spent the save allowance on reads, and staff saw "Too Many
+ *     Requests" on a first save. The cap is now part of the counter's name
+ *     (rateLimitCounterName), in memory and in the distributed store alike.
+ *  5. THE ADDRESS IS THE ONE THE PLATFORM SAW. The leftmost X-Forwarded-For
+ *     value is whatever the client typed, so a new value per request minted a
+ *     new counter per request. The address is now x-real-ip (set by Vercel's
+ *     edge), else the RIGHTMOST X-Forwarded-For value, else the socket: the
+ *     same rule pages/api/commander/verify-sms.js already used.
+ *  Pinned by tests/unit/rateLimitOneCounterPerCap.law.test.js.
  */
 import crypto from 'crypto';
 import { signStaffSession } from './commander/auth';
@@ -90,10 +106,31 @@ function signedSessionVenueId(req) {
   }
 }
 
+/**
+ * The network address the platform saw this request come from: x-real-ip
+ * (Vercel's edge overwrites it on every request), else the RIGHTMOST
+ * X-Forwarded-For value (appended by the nearest proxy), else the socket.
+ * Never the leftmost X-Forwarded-For value: the client writes that one.
+ */
 function getClientIp(req) {
+  const realIp = req.headers?.['x-real-ip'];
+  if (typeof realIp === 'string' && realIp.trim()) return realIp.trim();
   const forwarded = req.headers?.['x-forwarded-for'];
-  if (forwarded) return String(forwarded).split(',')[0].trim() || 'unknown';
+  const list = Array.isArray(forwarded) ? forwarded.join(',') : forwarded;
+  if (typeof list === 'string' && list.trim()) {
+    const hops = list.split(',').map((hop) => hop.trim()).filter(Boolean);
+    if (hops.length) return hops[hops.length - 1];
+  }
   return req.socket?.remoteAddress || 'unknown';
+}
+
+/**
+ * The name of the counter a request is counted under, without the caller:
+ * address + scope + THE CAP. Two caps applied to one address are two counters,
+ * so traffic under one cap can never use up another cap's allowance.
+ */
+function rateLimitCounterName(req, { max = 60, windowMs = 60_000, scope = '' } = {}) {
+  return `${(req.url?.split('?')[0] || '') + scope}::${max}/${windowMs}`;
 }
 
 function getIdentifier(req) {
@@ -145,7 +182,7 @@ function incrementBucket(key, windowMs, now) {
  */
 export function rateLimit(req, { max = 60, windowMs = 60_000, scope = '' } = {}) {
   const { id, hasBearer } = getIdentifier(req);
-  const endpoint = (req.url?.split('?')[0] || '') + scope;
+  const endpoint = rateLimitCounterName(req, { max, windowMs, scope });
   const now = Date.now();
 
   const primaryKey = `${id}::${endpoint}`;
@@ -224,7 +261,7 @@ export async function applyDurableRateLimit(req, res, opts = {}) {
   if (restUrl && restToken && typeof fetch === 'function') {
     try {
       const { id } = getIdentifier(req);
-      const endpoint = (req.url?.split('?')[0] || '') + scope;
+      const endpoint = rateLimitCounterName(req, { max, windowMs, scope });
       const windowSec = Math.max(1, Math.ceil(windowMs / 1000));
       const bucketKey = `cmd:rl:${id}:${endpoint}:${Math.floor(Date.now() / windowMs)}`;
 

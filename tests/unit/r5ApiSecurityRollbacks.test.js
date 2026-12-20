@@ -49,7 +49,10 @@ const WRITE_LIMIT = { name: 'write', max: 30, windowMs: 60000 };
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
-vi.mock('../../src/lib/apiRateLimit', () => ({
+// 2026-12-20: src/lib/commander/rateLimit.js counts on this limiter now (it ran the
+// vendored one through a re-export shim), so the mock keeps the real counter.
+vi.mock('../../src/lib/apiRateLimit', async (orig) => ({
+  rateLimit: (await orig()).rateLimit,
   LIMITS: { read: READ_LIMIT, write: WRITE_LIMIT, auth: { name: 'auth' } },
   applyRateLimit: vi.fn((req, res, limit) => {
     rlState.calls.push({ method: req.method, limit });

@@ -399,6 +399,148 @@ if (copies.unlisted.length || copies.stale.length) {
   console.log('[vendor-drift] CHECK D ok — every src/ twin of a shared file is a shim or a listed override.');
 }
 
+// ── CHECK E: an import that LEADS INTO the vendor rate limiter ──────────────
+// 2026-12-20 (RATELIMIT-ONE-COUNTER-PER-CAP-1). CHECK B reads only the
+// specifier a caller writes. src/lib/commander/rateLimit.js was a one-line
+// `export * from '@smarter-poker/commander-shared/lib/commander/rateLimit'`,
+// and THAT vendor file imports the vendor limiter by relative path
+// ('../apiRateLimit'). So 16 routes that imported the src/ file ran the
+// shared limiter instead of the local override (src/lib/apiRateLimit.js), and
+// every check here was green: no caller ever wrote the vendor limiter's path.
+//
+// This check follows the imports. It builds the import graph of the vendor
+// package, finds every vendor module from which the vendor limiter can be
+// reached, and fails on any pages/ or src/ file that imports one of them.
+// A file may do so only when it is listed in VENDOR_LIMITER_STRIPPED below,
+// which means: it counts the request on the local limiter itself and never
+// lets the vendor one run. Each entry needs a behaviour test that proves it.
+
+const LIMITER_MODULE = 'lib/apiRateLimit';
+const VENDOR_LIMITER_STRIPPED = new Map([
+  // Applies src/lib/apiRateLimit.js itself and never passes `limit` to the
+  // vendored bridgeRequest. Proven by tests/unit/rateLimitOneCounterPerCap.law.test.js.
+  ['src/lib/home-games/rpcBridge.js', 'tests/unit/rateLimitOneCounterPerCap.law.test.js'],
+]);
+
+const SOURCE_EXT = ['.js', '.jsx', '.mjs', '.ts', '.tsx'];
+
+function walkSources(dir) {
+  const out = [];
+  if (!existsSync(dir)) return out;
+  for (const ent of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, ent.name);
+    if (ent.isDirectory()) {
+      if (ent.name === 'node_modules' || ent.name === '.next') continue;
+      out.push(...walkSources(p));
+    } else if (ent.isFile() && SOURCE_EXT.some((ext) => ent.name.endsWith(ext))) {
+      out.push(p);
+    }
+  }
+  return out;
+}
+
+// Resolve a path the way the bundler does: as written, with an extension, or
+// as a directory index. Returns an existing file path or null.
+function resolveModuleFile(base) {
+  const candidates = [base, ...SOURCE_EXT.map((ext) => base + ext), ...SOURCE_EXT.map((ext) => join(base, 'index' + ext))];
+  for (const c of candidates) {
+    if (existsSync(c) && statSync(c).isFile()) return c;
+  }
+  return null;
+}
+
+// The vendor file a specifier names, or null when it does not name one.
+// `fromFile` is the importing file (needed for relative specifiers).
+function vendorTarget(spec, fromFile, vendorSrc, fromVendor) {
+  if (spec === VENDOR_NAME) return resolveModuleFile(join(vendorSrc, 'index'));
+  if (spec.startsWith(VENDOR_NAME + '/')) return resolveModuleFile(join(vendorSrc, spec.slice(VENDOR_NAME.length + 1)));
+  if (fromVendor && spec.startsWith('.')) return resolveModuleFile(join(fromFile, '..', spec));
+  return null;
+}
+
+function checkLimiterReach(root = ROOT) {
+  const vendorSrc = join(root, VENDOR_SRC);
+  const limiterFile = resolveModuleFile(join(vendorSrc, LIMITER_MODULE));
+  const result = { violations: [], stale: [], limiterFound: Boolean(limiterFile) };
+  if (!limiterFile) return result;
+
+  const specsOf = (file) => {
+    const raw = readFileSync(file, 'utf8');
+    return { raw, specs: importSpecifiers(blankCommentsAndStrings(raw), raw) };
+  };
+
+  // vendor file -> the vendor files that import it
+  const importedBy = new Map();
+  for (const vfile of walkSources(vendorSrc)) {
+    for (const { spec } of specsOf(vfile).specs) {
+      const target = vendorTarget(spec, vfile, vendorSrc, true);
+      if (!target) continue;
+      if (!importedBy.has(target)) importedBy.set(target, new Set());
+      importedBy.get(target).add(vfile);
+    }
+  }
+  // Every vendor file from which the limiter can be reached, with the next
+  // step towards it, so a finding can print the whole path.
+  const nextStep = new Map([[limiterFile, null]]);
+  const queue = [limiterFile];
+  while (queue.length) {
+    const cur = queue.shift();
+    for (const importer of importedBy.get(cur) || []) {
+      if (nextStep.has(importer)) continue;
+      nextStep.set(importer, cur);
+      queue.push(importer);
+    }
+  }
+  const pathFrom = (file) => {
+    const steps = [];
+    for (let f = file; f; f = nextStep.get(f)) steps.push(relative(root, f).split(sep).join('/'));
+    return steps;
+  };
+
+  const localLimiter = 'src/' + LIMITER_MODULE + '.js';
+  const seenStripped = new Set();
+  const scanDirs = ['pages', 'src', 'components', 'lib'].map((d) => join(root, d));
+  for (const file of scanDirs.flatMap((d) => walkSources(d))) {
+    const relPath = relative(root, file).split(sep).join('/');
+    if (relPath === localLimiter) continue; // the override itself may pull from its twin
+    const { raw, specs } = specsOf(file);
+    for (const { spec, index } of specs) {
+      const target = vendorTarget(spec, file, vendorSrc, false);
+      if (!target || !nextStep.has(target)) continue;
+      if (VENDOR_LIMITER_STRIPPED.has(relPath)) { seenStripped.add(relPath); continue; }
+      result.violations.push({ file: relPath, line: lineOf(raw, index), spec, path: pathFrom(target) });
+    }
+  }
+  for (const listed of VENDOR_LIMITER_STRIPPED.keys()) {
+    if (!seenStripped.has(listed)) result.stale.push(listed);
+  }
+  return result;
+}
+
+const reach = checkLimiterReach();
+if (reach.violations.length || reach.stale.length) {
+  failed = true;
+  console.error('');
+  if (reach.violations.length) {
+    console.error('[vendor-drift] Import leads into the VENDOR rate limiter (the unfixed twin of src/lib/apiRateLimit.js):');
+    for (const v of reach.violations) {
+      console.error(`    ${v.file}:${v.line}  imports "${v.spec}"`);
+      console.error(`        -> ${v.path.join(' -> ')}`);
+    }
+    console.error('  Requests counted there bypass the local limiter. Give the file its own logic on');
+    console.error('  src/lib/apiRateLimit.js (and list it in scripts/ci/vendor-local-overrides.json).');
+  }
+  if (reach.stale.length) {
+    console.error('[vendor-drift] Listed in VENDOR_LIMITER_STRIPPED but no longer imports a vendor module that');
+    console.error('  reaches the vendor limiter (remove the entry from scripts/check-vendor-drift.mjs):');
+    for (const f of reach.stale) console.error(`    ${f}`);
+  }
+} else if (!reach.limiterFound) {
+  console.log('[vendor-drift] CHECK E ok — the vendor package has no lib/apiRateLimit to reach.');
+} else {
+  console.log('[vendor-drift] CHECK E ok — no pages/ or src/ import leads into the vendor rate limiter.');
+}
+
 if (failed) {
   console.error('');
   console.error('[vendor-drift] FAILED. See above. This class of drift ships green and breaks in prod.');
