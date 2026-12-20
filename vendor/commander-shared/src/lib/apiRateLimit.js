@@ -1,9 +1,13 @@
 /**
  * apiRateLimit.js - Production-ready in-memory rate limiter
- * 
- * Uses a sliding window counter per (identifier + endpoint) key.
+ *
+ * Fixed-window counters. Every call is counted against:
+ *   - the network address it came from, and
+ *   - the session token it carries, when it carries one.
+ * Each counter is named by caller + endpoint (+ scope) + THE CAP ITSELF, so a
+ * route that applies two caps to one address keeps two separate counts.
  * Automatically cleans up expired entries every 5 minutes.
- * 
+ *
  * Usage:
  *   import { rateLimit } from '../../src/lib/apiRateLimit';
  *
@@ -12,6 +16,37 @@
  *     if (!limit.ok) return res.status(429).json({ error: 'Too many requests' });
  *     ...
  *   }
+ *
+ * 2026-12-20 (RATELIMIT-ONE-COUNTER-PER-CAP-1). Four faults, one cause each:
+ *
+ *  1. ONE COUNTER PER CAP. The counter used to be named by caller + address
+ *     only. A route that reads at LIMITS.read (120 a minute) and saves at
+ *     LIMITS.write (30 a minute) on the same address therefore kept ONE count
+ *     for both, and a save was refused as soon as reads + saves passed 30.
+ *     Pages that poll an address spent the whole save allowance on reads
+ *     ("Too many requests" on a first save). The cap is now part of the name.
+ *
+ *  2. A SIGNED-IN CALLER IS NAMED BY ITS OWN TOKEN. The name used to be
+ *     characters 7 to 39 of the Authorization header, which is the JWT HEADER
+ *     and is byte-for-byte the same for every user of one issuer, so every
+ *     signed-in user shared one counter. It is now a digest of the WHOLE
+ *     token: unique per session, and the token itself is never kept.
+ *
+ *  3. THE ADDRESS IS THE ONE THE PLATFORM SAW. The leftmost X-Forwarded-For
+ *     value is whatever the client typed, so a new value per request minted a
+ *     new counter per request. The address is now x-real-ip (set by the
+ *     hosting edge), else the RIGHTMOST X-Forwarded-For value (appended by the
+ *     nearest proxy), else the socket address.
+ *
+ *  4. THE ADDRESS IS ALWAYS COUNTED. With a Bearer header present only the
+ *     token counter used to be enforced, and that header is not verified
+ *     here, so a random token per request also minted a new counter per
+ *     request. The address counter is now enforced on every call. When a
+ *     token is present it gets ADDRESS_HEADROOM times the cap, so the people
+ *     of one office or one venue behind a single address do not starve each
+ *     other, while a single address still cannot go past a fixed multiple.
+ *
+ * Covered by tests/apiRateLimit.test.mjs.
  */
 
 const store = new Map();
@@ -27,16 +62,77 @@ if (typeof setInterval !== 'undefined') {
   if (interval.unref) interval.unref();
 }
 
-function getIdentifier(req) {
-  // Prefer authenticated user ID from JWT (first 32 chars of token)
-  const auth = req.headers?.authorization;
-  if (auth?.startsWith('Bearer ')) {
-    return 'u:' + auth.slice(7, 39);
+/**
+ * How many times the cap one network address may reach when its calls carry a
+ * session token. Exported so a consumer's test can compute the address cap
+ * instead of repeating the number.
+ */
+export const ADDRESS_HEADROOM = 5;
+
+// node:crypto is reached at call time, never imported: this file is in the
+// package's public surface, and a static node: import fails a consumer's
+// browser build the moment a page pulls a helper from an API module.
+function nodeCrypto() {
+  try {
+    return globalThis.process?.getBuiltinModule?.('node:crypto') || null;
+  } catch {
+    return null;
   }
-  // Fall back to IP
+}
+
+// Fallback digest for a runtime with no node:crypto (cyrb53 over the whole
+// string). Only has to tell sessions apart; it is not a security boundary,
+// because the address counter is enforced whatever the token says.
+function plainDigest(text) {
+  let h1 = 0xdeadbeef ^ text.length;
+  let h2 = 0x41c6ce57 ^ text.length;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
+}
+
+/** The session-token counter name for this request, or null when it carries no Bearer token. */
+function getTokenIdentifier(req) {
+  const auth = req.headers?.authorization || req.headers?.Authorization;
+  if (typeof auth !== 'string') return null;
+  const match = /^Bearer\s+(\S.*)$/i.exec(auth.trim());
+  if (!match) return null;
+  const token = match[1].trim();
+  const crypto = nodeCrypto();
+  const digest = crypto
+    ? crypto.createHash('sha256').update(token).digest('hex').slice(0, 32)
+    : plainDigest(token);
+  return 'u:' + digest;
+}
+
+/** The network address the platform saw this request come from. */
+function getClientAddress(req) {
+  const realIp = req.headers?.['x-real-ip'];
+  if (typeof realIp === 'string' && realIp.trim()) return realIp.trim();
+
   const forwarded = req.headers?.['x-forwarded-for'];
-  const ip = forwarded ? forwarded.split(',')[0].trim() : (req.socket?.remoteAddress || 'unknown');
-  return 'ip:' + ip;
+  const list = Array.isArray(forwarded) ? forwarded.join(',') : forwarded;
+  if (typeof list === 'string' && list.trim()) {
+    const parts = list.split(',').map((part) => part.trim()).filter(Boolean);
+    if (parts.length) return parts[parts.length - 1];
+  }
+
+  return req.socket?.remoteAddress || 'unknown';
+}
+
+function bump(key, now, windowMs) {
+  let entry = store.get(key);
+  if (!entry || now > entry.reset) {
+    entry = { count: 0, reset: now + windowMs };
+  }
+  entry.count++;
+  store.set(key, entry);
+  return entry;
 }
 
 /**
@@ -49,31 +145,50 @@ function getIdentifier(req) {
  * @returns {{ ok: boolean, remaining: number, reset: number, retryAfter?: number }}
  */
 export function rateLimit(req, { max = 60, windowMs = 60_000, scope = '' } = {}) {
-  const id = getIdentifier(req);
-  const endpoint = (req.url?.split('?')[0] || '') + scope;
-  const key = `${id}::${endpoint}`;
+  // The cap is part of the counter's name: traffic under one cap can never
+  // use up another cap's allowance on the same address.
+  const endpoint = `${(req.url?.split('?')[0] || '') + scope}::${max}/${windowMs}`;
   const now = Date.now();
 
-  let entry = store.get(key);
-  if (!entry || now > entry.reset) {
-    entry = { count: 0, reset: now + windowMs };
+  const tokenId = getTokenIdentifier(req);
+  const address = getClientAddress(req);
+
+  // Address counter, always. Calls that carry a token are counted under their
+  // own name with headroom, so signed-in and signed-out traffic from one
+  // address do not spend each other's allowance either.
+  const addressMax = tokenId ? max * ADDRESS_HEADROOM : max;
+  const addressKey = `${tokenId ? 'ipg:' : 'ip:'}${address}::${endpoint}`;
+  const addressEntry = bump(addressKey, now, windowMs);
+  let rep = {
+    max: addressMax,
+    ok: addressEntry.count <= addressMax,
+    remaining: Math.max(0, addressMax - addressEntry.count),
+    reset: addressEntry.reset,
+  };
+
+  // Token counter, in addition. Skipped once the address is over its cap, so
+  // a refused flood of made-up tokens cannot also fill the store.
+  if (tokenId && rep.ok) {
+    const entry = bump(`${tokenId}::${endpoint}`, now, windowMs);
+    const tokenRep = {
+      max,
+      ok: entry.count <= max,
+      remaining: Math.max(0, max - entry.count),
+      reset: entry.reset,
+    };
+    // Report the refusing counter if there is one, else the tighter one.
+    if (!tokenRep.ok || tokenRep.remaining <= rep.remaining) rep = tokenRep;
   }
 
-  entry.count++;
-  store.set(key, entry);
-
-  const remaining = Math.max(0, max - entry.count);
-  const ok = entry.count <= max;
-
   return {
-    ok,
-    remaining,
-    reset: entry.reset,
-    retryAfter: ok ? undefined : Math.ceil((entry.reset - now) / 1000),
+    ok: rep.ok,
+    remaining: rep.remaining,
+    reset: rep.reset,
+    retryAfter: rep.ok ? undefined : Math.ceil((rep.reset - now) / 1000),
     headers: {
-      'X-RateLimit-Limit': String(max),
-      'X-RateLimit-Remaining': String(remaining),
-      'X-RateLimit-Reset': String(Math.floor(entry.reset / 1000)),
+      'X-RateLimit-Limit': String(rep.max),
+      'X-RateLimit-Remaining': String(rep.remaining),
+      'X-RateLimit-Reset': String(Math.floor(rep.reset / 1000)),
     },
   };
 }

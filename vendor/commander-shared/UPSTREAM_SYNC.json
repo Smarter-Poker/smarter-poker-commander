@@ -59,6 +59,7 @@
     "components/commander/staff/WaitlistManager.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "components/commander/tournaments/BlindStructureEditor.jsx": "096f6e97e94274db98ae7764704985b612c3461a",
     "components/commander/tournaments/tournamentTemplates.js": "096f6e97e94274db98ae7764704985b612c3461a",
+    "lib/apiRateLimit.js": "525370d4a04545ff548a4e402bc8280755a04eed",
     "lib/broadcastSync.js": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "lib/commander/audit.js": "37e6fde872a4ce7b66f7461cb741335c32b1f663",
     "lib/commander/auth.js": "ec370dc750a8a76106f80d818487fb890eb6c4b2",
