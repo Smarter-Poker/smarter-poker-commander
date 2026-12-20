@@ -11,6 +11,7 @@
     "src/lib/commander/auth.js",
     "src/lib/commander/commanderFetch.js",
     "src/lib/commander/icm-utils.js",
+    "src/lib/commander/rateLimit.js",
     "src/lib/commander/tournamentAutoBreak.js",
     "src/lib/commander/useClubBranding.js",
     "src/lib/commander/versionSkew.js",
