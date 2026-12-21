@@ -706,7 +706,7 @@ export default function CommanderAnnouncementsPage() {
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   maxLength={100}
-                  placeholder="E.g. High-Hand Bonus Starting Now"
+                  placeholder="High-Hand Bonus Starts Now"
                   className="w-full px-3 py-2.5 cmd-input text-sm"
                 />
               </div>

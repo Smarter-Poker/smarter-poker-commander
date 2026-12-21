@@ -2029,7 +2029,8 @@ export default function MembersPage() {
                     value={searchInput}
                     onChange={(e) => setSearchInput(e.target.value)}
                     onKeyDown={handleSearchKeyDown}
-                    placeholder="Search By Name, Number, Phone, Email, Or Scan QR Code..."
+                    aria-label="Search By Name, Number, Phone, Email, Or Scan QR Code"
+                    placeholder="Search By Name"
                     className="w-full pl-10 pr-4 py-2.5 bg-[#0A1829] border border-[#445E77] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none placeholder-[#9FB3C8]"
                   />
                 </div>

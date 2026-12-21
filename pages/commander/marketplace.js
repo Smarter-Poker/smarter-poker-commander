@@ -1193,7 +1193,7 @@ export default function MarketplacePage() {
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                   aria-label={activeTab === 'dealers' ? 'Search Dealers, Games, Service Area' : 'Search Equipment, Categories'}
-                  placeholder={activeTab === 'dealers' ? 'Search Dealers, Games, Service Area...' : 'Search Equipment, Categories...'}
+                  placeholder={activeTab === 'dealers' ? 'Dealer, Game Or Area' : 'Equipment Or Category'}
                   className="cmd-input w-full pl-10 text-sm"
                 />
               </div>

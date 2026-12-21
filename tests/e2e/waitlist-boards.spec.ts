@@ -2163,7 +2163,7 @@ test('desk excludes batch markers from player notes, hover text and search', asy
   await expect(board.locator('[title*="commander-test-week" i]')).toHaveCount(0);
   await expect(board.getByTitle('Ask for Alex', { exact: true })).toBeVisible();
   await board.locator('.wl-card').first().screenshot({ path: test.info().outputPath('notes.png') });
-  const search = page.getByPlaceholder('Search All Games By Name Or Phone');
+  const search = page.getByLabel('Search Waitlist Players', { exact: true });
   await search.fill('Alex');
   await expect(board).toContainText('Fixture Two');
   await expect(page.getByText(/Fixture One/)).toHaveCount(0);

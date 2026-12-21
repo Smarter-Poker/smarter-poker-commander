@@ -1233,7 +1233,7 @@ ${raceOrder.map(r => `<tr>
                 value={calcOddInput}
                 onChange={e => setCalcOddInput(digitsOnly(e.target.value))}
                 onFocus={e => e.target.select()}
-                placeholder={calcInputMode === 'count' ? 'Enter Odd Chip Count (Example: 7)' : 'Enter Odd Total Value (Example: 175)'}
+                placeholder={calcInputMode === 'count' ? 'Odd Chips (E.g. 7)' : 'Odd Value (E.g. 175)'}
                 aria-label="Table Odd-Chip Count Or Value"
                 className="w-full h-12 rounded-xl bg-[#132240] border border-[#445E77] px-4 text-lg font-bold text-white placeholder-[#9FB3C8]/50 focus:outline-none focus:border-[#1054AE]"
               />

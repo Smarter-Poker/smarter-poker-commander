@@ -897,15 +897,16 @@ export default function RegisterPage() {
         </div>
 
         {/* Progress Steps */}
-        <div className="flex justify-between items-center mb-8 relative">
-          <div className="absolute top-5 left-0 right-0 h-0.5 bg-[#132A42]">
+        <div aria-label="Registration Progress" role="list" className="flex items-start mb-8 relative">
+          <div className="absolute top-5 h-0.5 bg-[#132A42]" style={{ insetInline: `${50 / steps.length}%` }}>
             <div
               className="h-full bg-[#0C55C0] transition-all"
               style={{ width: `${((displayStep - 1) / (steps.length - 1)) * 100}%` }}
             />
           </div>
           {steps.map((label, idx) => (
-            <div key={label} className="relative z-10 flex flex-col items-center">
+            <div key={label} role="listitem" aria-current={displayStep === idx + 1 ? 'step' : undefined}
+              className="relative z-10 flex flex-1 min-w-0 flex-col items-center text-center px-1">
               <div
                 className={`w-10 h-10 rounded-full flex items-center justify-center font-semibold ${
                   displayStep > idx + 1
@@ -917,7 +918,7 @@ export default function RegisterPage() {
               >
                 {displayStep > idx + 1 ? <Check className="w-5 h-5" /> : idx + 1}
               </div>
-              <span className={`text-xs mt-2 ${displayStep === idx + 1 ? 'text-[#F2F7FF]' : 'text-[#9FB3C8]'}`}>
+              <span className={`text-xs text-balance mt-2 ${displayStep === idx + 1 ? 'text-[#F2F7FF]' : 'text-[#9FB3C8]'}`}>
                 {label}
               </span>
             </div>
@@ -962,7 +963,7 @@ export default function RegisterPage() {
                     onChange={(e) => setOwnerName(e.target.value)}
                     className={inputClass}
                     placeholder={isHomeGameFlow ? 'Host Name' : 'Owner Or Manager Name'}
-                    style={{ paddingRight: '40px' }}
+                    style={{ paddingRight: ownerName.trim().length >= 2 ? '40px' : undefined }}
                   />
                   {ownerName.trim().length >= 2 && (
                     <Check className="w-5 h-5 text-[#F2F7FF] absolute right-3 top-1/2 -translate-y-1/2" />
@@ -991,7 +992,7 @@ export default function RegisterPage() {
                     value={ownerEmail}
                     onChange={(e) => setOwnerEmail(e.target.value)}
                     className={inputClass}
-                    placeholder="This Will Be Your Login Email"
+                    placeholder="Login Email"
                     style={{ paddingRight: '40px' }}
                   />
                   {ownerEmail.includes('@') && ownerEmail.includes('.') && ownerEmail.length > 5 && (
@@ -1082,7 +1083,7 @@ export default function RegisterPage() {
                 <label htmlFor="reg-promo" className="block text-sm text-[#BDD0E2] mb-1.5">
                   Promo Code (Optional)
                 </label>
-                <div className="flex gap-3">
+                <div className="flex flex-col sm:flex-row gap-3">
                   <div className="relative flex-1">
                     <input
                       id="reg-promo"

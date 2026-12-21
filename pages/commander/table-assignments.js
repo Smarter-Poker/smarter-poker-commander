@@ -840,7 +840,7 @@ export default function TableAssignments() {
 
         <div className={styles.search}>
           <Search size={19} aria-hidden="true" />
-          <input aria-label="Find A Table" placeholder="Find Table By Number Or Name" type="search" value={tableQuery}
+          <input aria-label="Find A Table" placeholder="Table Number Or Name" type="search" value={tableQuery}
             onChange={event => setTableQuery(event.target.value)} />
         </div>
         {tables.length > 0 && filteredTables.length === 0 && <p role="status" className="px-4 pb-4">No Matching Tables.</p>}

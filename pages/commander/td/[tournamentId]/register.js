@@ -1671,10 +1671,11 @@ export default function TDRegisterPlayer() {
                                     value={searchQuery}
                                     onChange={e => setSearchQuery(e.target.value)}
                                     onKeyDown={handleSearchKeyDown}
-                                    placeholder="Scan Member Card Or Search Name, Phone, Member #..."
+                                    aria-label="Scan Member Card Or Search By Name, Phone Or Member Number"
+                                    placeholder="Scan Member Card Or Search"
                                     style={{
                                         width: '100%', background: '#132240', border: '1px solid #445E77', borderRadius: 10,
-                                        padding: '10px 38px 10px 38px', color: '#F2F7FF', fontSize: 14, fontWeight: 500,
+                                        padding: searchQuery ? '10px 38px' : '10px 12px 10px 38px', color: '#F2F7FF', fontSize: 14, fontWeight: 500,
                                         outline: 'none', boxSizing: 'border-box' }}
                                 />
                                 {searchQuery && (
