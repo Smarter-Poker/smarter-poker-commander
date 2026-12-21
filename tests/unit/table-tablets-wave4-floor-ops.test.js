@@ -773,6 +773,10 @@ describe('1. pages/api/dealer/device-token.js (Telemetry, Revoke Broadcast, Flee
 // ---------------------------------------------------------------------------
 describe('2. pages/api/dealer/tablet-data.js (Wave 4 Feeds & VIEW_PUBLIC PII Stripping)', () => {
   it('returns tournament moves, runner_requests, high_hand_ticker, tablet_ops and strips PII on VIEW_PUBLIC', async () => {
+    // Two minutes after Chicago midnight, a three-minute-old move is recent
+    // but a high hand from the same instant belongs to the previous day.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-21T06:02:00Z'));
     const now = Date.now();
     const recentIso = new Date(now - 3 * MIN).toISOString();
     const staleIso = new Date(now - 25 * MIN).toISOString();
@@ -847,6 +851,17 @@ describe('2. pages/api/dealer/tablet-data.js (Wave 4 Feeds & VIEW_PUBLIC PII Str
       ],
       commander_high_hands: [
         {
+          id: 'hh-previous-day',
+          venue_id: VENUE_A,
+          player_name: 'Prior Winner',
+          hand_rank: 'Royal Flush',
+          prize_amount: 900,
+          table_number: 1,
+          status: 'verified',
+          verified_at: recentIso,
+          created_at: recentIso,
+        },
+        {
           id: 'hh-1',
           venue_id: VENUE_A,
           player_name: 'Charlie Clark',
@@ -854,8 +869,8 @@ describe('2. pages/api/dealer/tablet-data.js (Wave 4 Feeds & VIEW_PUBLIC PII Str
           prize_amount: 500,
           table_number: 1,
           status: 'verified',
-          verified_at: recentIso,
-          created_at: recentIso,
+          verified_at: '2026-12-21T06:01:00Z',
+          created_at: '2026-12-21T06:00:00Z',
         },
       ],
     });
