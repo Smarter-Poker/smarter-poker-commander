@@ -51,7 +51,11 @@ describe('Phase 39: Commander 2-day forensic fixes & QR/distribution UI wiring',
     expect(cardSrc).toContain('/commander/qr-code?mode=pnm_listing');
     expect(cardSrc).toContain('/commander/qr-code?mode=waitlist');
     expect(cardSrc).toContain('grid sm:grid-cols-2 lg:grid-cols-4 gap-2.5');
-    expect(cardSrc).toContain('if (!navigator?.clipboard?.writeText) return;');
+    for (const url of ['pnm_public_url', 'waitlist_qr_url']) {
+      expect(cardSrc).toContain(`if (!await copyText(data.embed.${url})) throw new Error`);
+    }
+    expect(cardSrc).toContain("setNotice({ type: 'error', text: 'Could Not Copy To Clipboard' })");
+    expect(cardSrc).not.toContain('navigator.clipboard');
 
     const qrSrc = read('pages/commander/qr-code.js');
     expect(qrSrc).toContain('router.query?.mode');

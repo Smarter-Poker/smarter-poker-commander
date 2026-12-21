@@ -49,7 +49,7 @@ button:where(.cmd-satin-btn, .cmd-satin-chip):where([class*=" w-"], [class*=" si
 :where(.cmd-satin-btn[data-size="lg"]) { min-height: 44px; --cmd-satin-pad: .25rem 1.25rem; font-size: 1rem; }
 /* A phone keeps the same heights with narrower sides, so a row of keys still fits 390px. */
 @media (max-width: 639px) {
-  :where(.cmd-satin-btn) { --cmd-satin-pad: .25rem .75rem; }
+  :where(.cmd-satin-btn) { min-height: 44px; --cmd-satin-pad: .25rem .75rem; }
   :where(.cmd-satin-btn[data-size="sm"]) { --cmd-satin-pad: .1875rem .625rem; }
   :where(.cmd-satin-btn[data-size="lg"]) { --cmd-satin-pad: .25rem 1rem; }
 }
@@ -132,7 +132,7 @@ button:where(.cmd-satin-btn, .cmd-satin-chip):where([class*=" w-"], [class*=" si
   -webkit-tap-highlight-color: transparent;
 }
 @media (max-width: 639px) {
-  :where(.cmd-satin-chip) { --cmd-satin-pad: .1875rem .625rem; }
+  :where(.cmd-satin-chip) { min-height: 44px; --cmd-satin-pad: .1875rem .625rem; }
 }
 .cmd-satin-chip.cmd-satin-chip {
   border: 1px solid #46627d;
@@ -141,12 +141,15 @@ button:where(.cmd-satin-btn, .cmd-satin-chip):where([class*=" w-"], [class*=" si
   background-image: var(--sd-control);
   box-shadow: var(--sd-row-depth);
 }
+.cmd-satin-chip.cmd-satin-badge { cursor: default; }
+.cmd-satin-chip.cmd-satin-badge,
 .cmd-satin-chip.cmd-satin-chip[aria-pressed="true"] {
   /* Outranks the shared selected-control rule, which squares the corners. */
   border-radius: 999px;
   background-image: var(--sd-cobalt);
   color: #fff;
 }
+.cmd-satin-chip.cmd-satin-badge[data-tone="danger"],
 .cmd-satin-chip.cmd-satin-chip[aria-pressed="true"][data-tone="danger"] {
   border-color: #a26370;
   background-image: var(--sd-danger-key);

@@ -16,6 +16,7 @@
  * Step 4: Payment Collection + Employee PIN Verification -> Atomic Enrollment ->
  *         Instant Payment Receipt Print + Auto-Printed Member QR Code Sticker.
  */
+import { copyText } from '../../../lib/commander/copyText';
 import useClubBranding from '../../../lib/commander/useClubBranding';
 import '../../../lib/idscan/registerPdf417Fallback';
 import '../../../lib/idscan/registerFaceReader';
@@ -466,6 +467,7 @@ export default function AddMemberModal({
 
   // Step 4: Digital Pass Link copy feedback
   const [copiedPassLink, setCopiedPassLink] = useState(false);
+  const [copyDenied, setCopyDenied] = useState(false);
 
   const [form, setForm] = useState(EMPTY_FORM);
   const formRef = useRef(EMPTY_FORM);
@@ -1181,6 +1183,7 @@ export default function AddMemberModal({
     setPrefillFeedback(null);
     setWaiverAccepted(false);
     setCopiedPassLink(false);
+    setCopyDenied(false);
     if (wedgeRef.current) wedgeRef.current.value = '';
     setStep(1);
     setForm(EMPTY_FORM);
@@ -2401,15 +2404,13 @@ export default function AddMemberModal({
   const handleCopyDigitalPassLink = useCallback(async () => {
     const url = enrollmentComplete?.digitalPassUrl;
     if (!url) return;
-    try {
-      if (navigator?.clipboard?.writeText) {
-        await navigator.clipboard.writeText(url);
-        setCopiedPassLink(true);
-        setTimeout(() => {
-          if (mountedRef.current) setCopiedPassLink(false);
-        }, 2500);
-      }
-    } catch { /* ignore clipboard failures */ }
+    const copied = await copyText(url);
+    if (!mountedRef.current) return;
+    setCopyDenied(!copied);
+    setCopiedPassLink(copied);
+    if (copied) setTimeout(() => {
+      if (mountedRef.current) setCopiedPassLink(false);
+    }, 2500);
   }, [enrollmentComplete?.digitalPassUrl]);
 
   const digitalPassQrDataUrl = useMemo(() => {
@@ -2766,6 +2767,9 @@ export default function AddMemberModal({
                     {copiedPassLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                     {copiedPassLink ? 'Digital Pass Link Copied' : 'Copy Digital Pass Link'}
                   </SatinButton>
+                  {copyDenied && <p role="alert" className="text-sm break-all select-text">
+                    Copy Blocked. Select The Link Below.<br />{enrollmentComplete.digitalPassUrl}
+                  </p>}
                 </SatinPanel>
               )}
 

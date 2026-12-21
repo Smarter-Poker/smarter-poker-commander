@@ -35,7 +35,7 @@ import {
   AlertTriangle, Plus, X, Timer, QrCode, Camera, ArrowLeft, Delete, MessageSquare, CreditCard,
   Nfc
 } from 'lucide-react';
-import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinBadge } from '../../src/components/commander/shared/Satin';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import useWakeLock from '../../src/hooks/useWakeLock';
 import { KioskAction, KioskIcon } from '../../src/components/commander/kiosk/KioskChrome';
@@ -1617,9 +1617,9 @@ export default function MembershipKiosk() {
                         className="px-3.5 py-2.5 rounded-xl bg-[#0A1829] border border-[#445E77]/60 flex items-center justify-between gap-2 flex-wrap"
                       >
                         <span className="text-sm font-bold text-[#F2F7FF] truncate">{item.name}</span>
-                        <SatinChip selected={true} tone={badge.tone} className="min-h-[28px] px-2.5 py-0.5 text-xs font-bold pointer-events-none">
+                        <SatinBadge tone={badge.tone} className="min-h-[28px] px-2.5 py-0.5 text-xs font-bold pointer-events-none">
                           {badge.label}
-                        </SatinChip>
+                        </SatinBadge>
                       </div>
                     );
                   })}
