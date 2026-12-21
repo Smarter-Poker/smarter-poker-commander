@@ -11,6 +11,7 @@ import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { trustedClientAddress } from '../../../src/lib/trustedClientAddress';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { escapeHtml as sharedEscapeHtml } from '../../../src/lib/commander/reportExport';
 import { sendCommanderEmail, emailConfigured } from '../../../src/lib/commander/emailSender';
@@ -84,8 +85,7 @@ export default async function handler(req, res) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    const fwd = req.headers['x-forwarded-for'];
-    const ip = fwd ? fwd.split(',')[0].trim() : req.socket?.remoteAddress || '0';
+    const ip = trustedClientAddress(req);
     const rl = checkMemoryRateLimit(`onboard:${ip}`, 3, 60000);
     if (!rl.allowed) {
       return res.status(429).json({

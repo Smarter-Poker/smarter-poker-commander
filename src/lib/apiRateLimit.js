@@ -31,6 +31,7 @@
  */
 import crypto from 'crypto';
 import { signStaffSession } from './commander/auth';
+import { trustedClientAddress } from './trustedClientAddress';
 import { attachVenuePush } from './commander/venuePush';
 import { attachCashierFailureLog } from './commander/cashierFailureLog';
 
@@ -106,23 +107,11 @@ function signedSessionVenueId(req) {
   }
 }
 
-/**
- * The network address the platform saw this request come from: x-real-ip
- * (Vercel's edge overwrites it on every request), else the RIGHTMOST
- * X-Forwarded-For value (appended by the nearest proxy), else the socket.
- * Never the leftmost X-Forwarded-For value: the client writes that one.
- */
-function getClientIp(req) {
-  const realIp = req.headers?.['x-real-ip'];
-  if (typeof realIp === 'string' && realIp.trim()) return realIp.trim();
-  const forwarded = req.headers?.['x-forwarded-for'];
-  const list = Array.isArray(forwarded) ? forwarded.join(',') : forwarded;
-  if (typeof list === 'string' && list.trim()) {
-    const hops = list.split(',').map((hop) => hop.trim()).filter(Boolean);
-    if (hops.length) return hops[hops.length - 1];
-  }
-  return req.socket?.remoteAddress || 'unknown';
-}
+// The network address the platform saw this request come from (x-real-ip,
+// else the RIGHTMOST X-Forwarded-For value, else the socket) lives in
+// ./trustedClientAddress.js since 2026-12-20, so the routes that count or
+// match by address use this exact rule instead of keeping a copy of their own.
+const getClientIp = trustedClientAddress;
 
 /**
  * The name of the counter a request is counted under, without the caller:

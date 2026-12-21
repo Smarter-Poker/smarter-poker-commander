@@ -4,6 +4,7 @@ import { createClient } from '../../src/lib/supabaseServerClient';
 import Stripe from 'stripe';
 import { checkMemoryRateLimit } from '../../src/lib/commander/rateLimit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
+import { trustedClientAddress } from '../../src/lib/trustedClientAddress';
 import { normalizeThemeChoice, normalizeVenueThemeConfig } from '@smarter-poker/commander-shared/lib/commander/themeMode';
 import {
   parseRewardRules,
@@ -258,8 +259,7 @@ export default async function handler(req, res) {
     }
 
     // Rate limit: 3 subscription attempts per minute per IP
-    const fwd = req.headers['x-forwarded-for'];
-    const ip = fwd ? fwd.split(',')[0].trim() : req.socket?.remoteAddress || '0';
+    const ip = trustedClientAddress(req);
     const rl = checkMemoryRateLimit(`sub:${ip}`, 3, 60000);
     if (!rl.allowed) { return res.status(429).json({ error: 'Too Many Requests. Please Try Again Shortly.' }); }
 

@@ -24,6 +24,7 @@ import { guardStaff, deriveSessionSubkey } from '../../../src/lib/commander/auth
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { denyUnlessRole, DISPLAY_ROLES } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { trustedClientAddress } from '../../../src/lib/trustedClientAddress';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { logAction } from '../../../src/lib/commander/audit';
@@ -156,18 +157,13 @@ function timingSafeHexEqual(a, b) {
 }
 
 export function extractClientIp(req) {
-  const xff = req?.headers?.['x-forwarded-for'];
-  let raw = '';
-  if (typeof xff === 'string' && xff.trim()) {
-    raw = xff.split(',')[0].trim();
-  } else if (Array.isArray(xff) && xff.length > 0) {
-    raw = String(xff[0]).split(',')[0].trim();
-  } else if (typeof req?.headers?.['x-real-ip'] === 'string' && req.headers['x-real-ip'].trim()) {
-    raw = req.headers['x-real-ip'].trim();
-  } else if (typeof req?.socket?.remoteAddress === 'string') {
-    raw = req.socket.remoteAddress.trim();
-  }
-  return raw.replace(/^::ffff:/i, '').toLowerCase();
+  // The limiter's rule: x-real-ip, else the rightmost forwarded hop. The
+  // leftmost X-Forwarded-For value is whatever the caller wrote, and a TV
+  // beacon is unauthenticated: reading it let a caller choose which room's
+  // network its beacon appeared to be on.
+  const raw = trustedClientAddress(req);
+  if (!raw || raw === 'unknown') return '';
+  return String(raw).trim().replace(/^::ffff:/i, '').toLowerCase();
 }
 
 export function computeNetworkHash(req) {

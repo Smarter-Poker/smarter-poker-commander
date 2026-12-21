@@ -13,6 +13,7 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { openPinGate } from '../../../src/lib/commander/pinGuessBudget';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { trustedClientAddress } from '../../../src/lib/trustedClientAddress';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { recordFinancialRollbackFailure } from '../../../src/lib/commander/rollbackAudit';
@@ -59,8 +60,7 @@ export default async function handler(req, res) {
     if (!_staff) return;
 
     // Rate limit: 10 purchases per minute per IP (kiosk device)
-    const fwd = req.headers['x-forwarded-for'];
-    const ip = fwd ? fwd.split(',')[0].trim() : req.socket?.remoteAddress || '0';
+    const ip = trustedClientAddress(req);
     const rl = checkMemoryRateLimit(`kiosk:${ip}`, 10, 60000);
     if (!rl.allowed) { return res.status(429).json({ success: false, error: 'Too Many Requests' }); }
 
