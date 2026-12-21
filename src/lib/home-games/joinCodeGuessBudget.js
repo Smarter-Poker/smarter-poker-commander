@@ -38,6 +38,7 @@
  * counted, refuses the lookup (503). "Could not count" is never "allowed".
  */
 import { trustedClientAddress } from '../trustedClientAddress';
+import { verifiedRelayClient } from './relayClientAddress';
 
 export const JOIN_CODE_MISS_TIERS = Object.freeze([
   { endpoint: 'home-games/join-code:miss', max: 30, windowMinutes: 10, lockoutMinutes: 15 },
@@ -47,8 +48,12 @@ export const JOIN_CODE_MISS_TIERS = Object.freeze([
 export const JOIN_CODE_UNAVAILABLE_RETRY_SECONDS = 30;
 
 /** The caller of a signed-out lookup: the address the platform saw. */
+// A lookup relayed by smarter.poker is counted on the address smarter.poker
+// saw, when it vouches for it with a signature (relayClientAddress.js);
+// otherwise on the address this site sees, as before.
 export function joinCodeAddressCaller(req) {
-  return { identifier: `ip:${String(trustedClientAddress(req) || 'unknown').trim().slice(0, 64)}`, type: 'ip' };
+  const address = verifiedRelayClient(req) || trustedClientAddress(req) || 'unknown';
+  return { identifier: `ip:${String(address).trim().slice(0, 64)}`, type: 'ip' };
 }
 
 /** The caller of a signed-in join: the account the route verified. Null without one. */
