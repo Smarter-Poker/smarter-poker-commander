@@ -103,10 +103,15 @@ async function getClubByCode(req, res, code) {
     if (error) {
       return res.status(404).json({ error: 'Club Not Found. Check The Code And Try Again.' });
     }
-    // Wrong codes are counted per address in Postgres, and a locked address
-    // is refused before it learns whether this code exists
-    // (src/lib/home-games/joinCodeGuessBudget.js).
-    if (!(await joinCodeLookupAllowed(getSupabase(), res, { caller: joinCodeAddressCaller(req), found: Boolean(group) }))) return;
+    // Wrong codes are counted in Postgres, and a locked caller is refused
+    // before it learns whether this code exists
+    // (src/lib/home-games/joinCodeGuessBudget.js). A signed-in person is
+    // counted by account, so people sharing one address (a card room,
+    // smarter.poker's relay) never share an allowance; a signed-out one by
+    // their address, which smarter.poker vouches for when it relays.
+    const user = await getUser(req, res);
+    const caller = (user && joinCodeAccountCaller(user.id)) || joinCodeAddressCaller(req);
+    if (!(await joinCodeLookupAllowed(getSupabase(), res, { caller, found: Boolean(group) }))) return;
     if (!group) {
       return res.status(404).json({ error: 'Club Not Found. Check The Code And Try Again.' });
     }
@@ -114,7 +119,6 @@ async function getClubByCode(req, res, code) {
     // Check if user is already a member (if logged in)
     let myMembership = null;
 
-    const user = await getUser(req, res);
     if (user) {
       const { data: membership, error: membershipError } = await getSupabase()
         .from('commander_home_members')
