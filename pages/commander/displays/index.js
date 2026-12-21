@@ -2843,7 +2843,7 @@ export default function DisplayManagement() {
                   value={paMessage}
                   disabled={!venueId || paBusy || !canOperateTakeovers}
                   onChange={(e) => setPaMessage(e.target.value)}
-                  placeholder="Type A Floor Announcement To Speak Over Room TVs..."
+                  placeholder="Announcement For Room TVs"
                   className="flex-1 min-w-[220px] px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-xs text-[#F2F7FF] min-h-[44px]"
                 />
                 <SatinButton

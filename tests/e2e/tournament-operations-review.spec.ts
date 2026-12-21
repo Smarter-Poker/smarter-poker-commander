@@ -138,7 +138,7 @@ test('staff can review handoff and closeout and handle a superseded correction o
 
 
   await page.goto(`${endpoint}/players`);
-  const search = page.getByPlaceholder('Search Players Or Ticket Number');
+  const search = page.getByLabel('Search Players Or Ticket Number', { exact: true });
   await expect(search).toBeVisible();
   const searchStarted = Date.now();
   await search.fill('B1C2D3E4');

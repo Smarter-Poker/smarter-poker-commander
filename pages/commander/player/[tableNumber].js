@@ -1450,7 +1450,7 @@ function PlayerTable() {
               maxLength={140}
               value={conciergeNote}
               onChange={(e) => setConciergeNote(e.target.value)}
-              placeholder="Quick Note (Drink, Chips, Or Seat Request)..."
+              placeholder="Drink, Chips Or Seat Request"
               aria-label="Concierge Quick Note"
               className="w-full px-3 py-2 rounded-xl bg-[#040D18] border border-[#445E77] text-white text-xs placeholder-[#BDD0E2]/55 focus:outline-none focus:border-[#1054AE]"
             />

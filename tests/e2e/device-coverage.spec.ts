@@ -333,3 +333,54 @@ test('player headers stay between the public masthead and first panel', async ({
     }), { message: path }).toBe(true);
   }
 });
+
+test('phone inputs leave room for the full prompt in both receipt modes and dense tools', async ({ context, page, baseURL }) => {
+  await fakeRoom(context, baseURL);
+  await page.setViewportSize({ width: 320, height: 740 });
+  for (const [route, selector] of [
+    ['verify-receipt', '#receipt-token-input'],
+    ['docs/staff-guide', 'input.cmd-input'],
+    [`td/${TOURNAMENT_ID}/payouts`, 'input[aria-label="Payout Tender Reference 1"]'],
+    ['members', 'input[placeholder^="Search By Name"]'],
+    [`td/${TOURNAMENT_ID}/register`, 'input[placeholder^="Scan Member Card"]'],
+  ]) {
+    await page.goto('/commander/' + route);
+    const field = page.locator(selector);
+    await expect(field).toBeVisible();
+    const expectPromptToFit = async () => {
+      // An input can fit on screen while its placeholder is cut off internally.
+      await expect(field).toHaveAttribute('placeholder', /\S/);
+      const space = await field.evaluate(async (el: HTMLInputElement) => {
+        await document.fonts.ready;
+        const style = getComputedStyle(el);
+        const hint = getComputedStyle(el, '::placeholder');
+        const ctx = document.createElement('canvas').getContext('2d')!;
+        ctx.font = hint.fontWeight + ' ' + hint.fontSize + ' ' + hint.fontFamily;
+        return el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+          - ctx.measureText(el.placeholder).width;
+      });
+      expect.soft(space, route).toBeGreaterThanOrEqual(0);
+    };
+    await expectPromptToFit();
+    if (route === 'verify-receipt') {
+      await page.getByRole('button', { name: 'Card Time Receipt ID', exact: true }).click();
+      await expect(field).toHaveAccessibleName(/Card Time Receipt ID/);
+      await expectPromptToFit();
+    }
+  }
+});
+
+test('registration steps stay aligned with space between their labels on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.goto('/commander/register');
+  const steps = page.getByRole('list', { name: 'Registration Progress' }).getByRole('listitem');
+  await expect(steps.first()).toHaveAttribute('aria-current', 'step');
+  expect(await steps.evaluateAll(async items => {
+    await document.fonts.ready;
+    const labels = items.map(item => item.querySelector('span')!.getBoundingClientRect());
+    return labels.length >= 3 && labels.every((label, i) =>
+      label.left >= 0 && label.right <= innerWidth && label.top === labels[0].top &&
+      (i === 0 || label.left - labels[i - 1].right >= 6)
+    );
+  })).toBe(true);
+});

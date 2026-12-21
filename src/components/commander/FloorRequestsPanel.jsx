@@ -214,7 +214,8 @@ export default function FloorRequestsPanel({ onNotify } = {}) {
           type="text"
           value={details}
           onChange={(e) => setDetails(e.target.value)}
-          placeholder="Details (E.G. $500 Red Chips Or Move To Table 4)"
+          aria-label="Request Details"
+          placeholder="Details, E.g. Move To Table 4"
           style={{
             flex: '1 1 180px',
             padding: '8px 10px',

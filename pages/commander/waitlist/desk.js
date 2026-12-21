@@ -1490,7 +1490,7 @@ export default function WaitlistDesk() {
           <label className="wl-search">
             <Search size={16} aria-hidden="true" />
             <input ref={searchInputRef} type="search" aria-label="Search Waitlist Players"
-              placeholder="Search All Games By Name Or Phone" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} />
+              placeholder="Search Name Or Phone" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} />
           </label>
           <button className="wl-primary" type="button" onClick={() => setShowAddGame(true)}>Add Game <Plus size={16} aria-hidden="true" /></button>
           <button className="wl-primary" type="button" onClick={() => openAddPlayer()}>Add Player <Plus size={16} aria-hidden="true" /></button>

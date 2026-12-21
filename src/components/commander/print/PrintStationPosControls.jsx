@@ -1557,7 +1557,7 @@ export default function PrintStationPosControls({
                   maxLength={280}
                   value={disclaimerDraft}
                   onChange={(e) => setDisclaimerDraft(e.target.value)}
-                  placeholder="Management Reserves The Right To Modify Or Cancel This Event."
+                  placeholder="Enter Event Terms"
                   className="w-full rounded-lg border border-[#2A4560] bg-[#040D18] px-2.5 py-1.5 text-xs text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
                 />
               </div>
@@ -1571,7 +1571,7 @@ export default function PrintStationPosControls({
                   maxLength={280}
                   value={mediaReleaseDraft}
                   onChange={(e) => setMediaReleaseDraft(e.target.value)}
-                  placeholder="Player Consents To Event Photography And Video Coverage."
+                  placeholder="Enter Consent Text"
                   className="w-full rounded-lg border border-[#2A4560] bg-[#040D18] px-2.5 py-1.5 text-xs text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
                 />
               </div>

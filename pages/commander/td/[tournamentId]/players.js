@@ -1553,7 +1553,8 @@ export default function TDPlayers() {
               type="text"
               value={search}
               onChange={e => setSearch(e.target.value)}
-              placeholder="Search Players Or Ticket Number"
+              aria-label="Search Players Or Ticket Number"
+              placeholder="Player Or Ticket No."
               className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl pl-10 pr-10 py-3 text-[#F2F7FF] text-base placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE]"
             />
             {search && (

@@ -499,8 +499,8 @@ export default function VerifyReceiptPage() {
                 onChange={(e) => setTokenInput(e.target.value)}
                 placeholder={
                   lookupMode === 'card_time'
-                    ? 'Enter Card Time Receipt UUID From Slip'
-                    : 'Paste Signed Token Or Card Time Receipt UUID'
+                    ? 'Receipt ID From Slip'
+                    : 'Paste Token Or ID'
                 }
                 className="flex-1 min-h-[44px] px-3.5 py-2.5 text-sm font-mono"
               />

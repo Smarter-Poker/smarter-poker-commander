@@ -877,7 +877,7 @@ export function TdPayoutsWave4Section({
                 value={t.type}
                 onChange={(e) => setTenders((prev) => prev.map((row, i) => (i === idx ? { ...row, type: e.target.value } : row)))}
                 aria-label={`Payout Tender Method ${idx + 1}`}
-                className="col-span-4 px-2.5 py-2 rounded-lg bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
+                className="col-span-6 sm:col-span-4 min-w-0 max-sm:min-h-11 px-2.5 py-2 rounded-lg bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
               >
                 {TENDER_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -891,7 +891,7 @@ export function TdPayoutsWave4Section({
                 onChange={(e) => setTenders((prev) => prev.map((row, i) => (i === idx ? { ...row, amount: e.target.value } : row)))}
                 placeholder="Amount ($)"
                 aria-label={`Payout Tender Amount ${idx + 1}`}
-                className="col-span-4 px-2.5 py-2 rounded-lg bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
+                className="col-span-6 sm:col-span-4 min-w-0 max-sm:min-h-11 px-2.5 py-2 rounded-lg bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
               />
               <input
                 type="text"
@@ -899,7 +899,7 @@ export function TdPayoutsWave4Section({
                 onChange={(e) => setTenders((prev) => prev.map((row, i) => (i === idx ? { ...row, reference: e.target.value } : row)))}
                 placeholder="Check / Wire Ref"
                 aria-label={`Payout Tender Reference ${idx + 1}`}
-                className="col-span-3 px-2.5 py-2 rounded-lg bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
+                className="col-span-9 sm:col-span-3 min-w-0 max-sm:min-h-11 px-2.5 py-2 rounded-lg bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
               />
               <SatinButton
                 size="sm"
@@ -907,7 +907,7 @@ export function TdPayoutsWave4Section({
                 disabled={tenders.length <= 1}
                 onClick={() => setTenders((prev) => prev.filter((_, i) => i !== idx))}
                 aria-label="Remove Tender Line"
-                className="col-span-1 px-0 py-2 flex items-center justify-center"
+                className="col-span-3 sm:col-span-1 min-w-0 max-sm:min-h-11 px-0 py-2 flex items-center justify-center"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </SatinButton>

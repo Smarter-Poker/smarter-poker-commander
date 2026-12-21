@@ -232,7 +232,7 @@ test('registration restores the next heading below the header and keeps the veri
   });
   await page.goto('/commander/register?tier=charity');
   await page.getByPlaceholder('Owner Or Manager Name').fill('Fixture Operator');
-  await page.getByPlaceholder('This Will Be Your Login Email').fill('fixture@example.invalid');
+  await page.getByLabel('Email Address *', { exact: true }).fill('fixture@example.invalid');
   await page.getByPlaceholder('(555) 555-5555', { exact: true }).fill('2025550136');
   await page.getByPlaceholder('Min 8 Characters').fill('fixture-only-pass');
   await page.getByPlaceholder('Re-Enter Password').fill('fixture-only-pass');
@@ -286,7 +286,7 @@ test('registration asks about Earned Venue Rewards, offers 5 templates, and subm
   });
   await page.goto('/commander/register?tier=charity');
   await page.getByPlaceholder('Owner Or Manager Name').fill('Rewards Owner');
-  await page.getByPlaceholder('This Will Be Your Login Email').fill('rewards@example.invalid');
+  await page.getByLabel('Email Address *', { exact: true }).fill('rewards@example.invalid');
   await page.getByPlaceholder('(555) 555-5555', { exact: true }).fill('2025550136');
   await page.getByPlaceholder('Min 8 Characters').fill('fixture-only-pass');
   await page.getByPlaceholder('Re-Enter Password').fill('fixture-only-pass');
