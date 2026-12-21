@@ -2,6 +2,7 @@ import dynamic from 'next/dynamic';
 import { useState } from 'react';
 import { Shield, MessageCircle, Crown } from 'lucide-react';
 import SharedCommanderLayout from '@smarter-poker/commander-shared/components/commander/shared/CommanderLayout';
+import WatchTutorialLink from './WatchTutorialLink';
 import GlobalHeader from './GlobalHeader';
 
 // Staff with no authenticator: a once-a-day, non-blocking "Protect Your Club"
@@ -17,6 +18,7 @@ export default function CommanderLayout({ dashboardCardIds: _unusedIds, dashboar
   const [openRequest, setOpenRequest] = useState(0);
   const renderAccountMenu = ({ closeMenu }) => (
     <>
+    <WatchTutorialLink className="cmd-menu-item" closeMenu={closeMenu} />
     {dashboardVenueName && <>
       <a className="cmd-menu-item" href="https://smarter.poker/hub/messenger"><MessageCircle size={18} /> Messages</a>
       <a className="cmd-menu-item" href="https://smarter.poker/hub/vip-membership"><Crown size={18} /> VIP Membership</a>
