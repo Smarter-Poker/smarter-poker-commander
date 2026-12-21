@@ -25,6 +25,7 @@
 import { recordMemberVisit } from '../../../src/lib/commander/recordMemberVisit';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
+import { trustedClientAddress } from '../../../src/lib/trustedClientAddress';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { signWaitlistSelfToken, getUser } from '../../../src/lib/commander/auth';
 import { mintMobilePassToken, isMobilePassTokenFormat, parseMobilePassTokenUnverified, verifyMobilePassToken } from '../../../src/lib/commander/mobilePassToken';
@@ -108,8 +109,7 @@ export default async function handler(req, res) {
 
     // Rate limit: 15 requests per minute per IP (page polls every 30s). A
     // limiter that throws refuses the request rather than letting it through.
-    const fwd = req.headers['x-forwarded-for'];
-    const ip = fwd ? String(fwd).split(',')[0].trim() : req.socket?.remoteAddress || '0';
+    const ip = trustedClientAddress(req);
     let rl;
     try {
       rl = checkMemoryRateLimit(`selfcheckin:${ip}`, 15, 60000);

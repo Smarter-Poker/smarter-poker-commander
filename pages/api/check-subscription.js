@@ -5,6 +5,7 @@
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { signStaffSession, sessionVenueName, tokenSessionId } from '../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
+import { trustedClientAddress } from '../../src/lib/trustedClientAddress';
 import { checkMemoryRateLimit } from '../../src/lib/commander/rateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
@@ -100,8 +101,7 @@ export default async function handler(req, res) {
     }
 
     // IP rate limit (abuse prevention).
-    const fwd = req.headers['x-forwarded-for'];
-    const ip = fwd ? fwd.split(',')[0].trim() : req.socket?.remoteAddress || '0';
+    const ip = trustedClientAddress(req);
     const rl = checkMemoryRateLimit(`chksub:${ip}`, 40, 60000);
     if (!rl.allowed) { return res.status(429).json({ error: 'Too Many Requests' }); }
 

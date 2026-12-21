@@ -6,6 +6,7 @@
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
+import { trustedClientAddress } from '../../src/lib/trustedClientAddress';
 import { guardStaff, verifyManagerSession } from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { openPinGate } from '../../src/lib/commander/pinGuessBudget';
@@ -144,9 +145,7 @@ async function safeUpdateEntry(sb, id, venueId, primaryPayload, fallbackPayload)
 }
 
 function getRateKey(req, venueId) {
-  const fwd = req.headers['x-forwarded-for'];
-  const ip = fwd ? fwd.split(',')[0].trim() : req.socket?.remoteAddress || '0';
-  return `${ip}:${venueId}`;
+  return `${trustedClientAddress(req)}:${venueId}`;
 }
 
 async function checkPinRateLimit(req, venueId) {

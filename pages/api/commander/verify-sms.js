@@ -30,6 +30,7 @@
  */
 import crypto from 'crypto';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { trustedClientAddress } from '../../../src/lib/trustedClientAddress';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { checkSmsDestination, globalSendAllowed } from '../../../src/lib/commander/smsSendGuard';
@@ -158,10 +159,7 @@ function limiterClient() {
 async function durableSendLimit(req, formattedPhone) {
   // The platform-set address: x-real-ip, else the rightmost forwarded hop
   // (the leftmost x-forwarded-for value is whatever the client wrote).
-  const realIp = typeof req.headers?.['x-real-ip'] === 'string' ? req.headers['x-real-ip'].trim() : '';
-  const fwd = req.headers?.['x-forwarded-for'];
-  const lastHop = typeof fwd === 'string' ? fwd.split(',').pop().trim() : '';
-  const address = realIp || lastHop || req.socket?.remoteAddress || 'unknown';
+  const address = trustedClientAddress(req);
   const phoneKey = crypto.createHash('sha256').update(`sms-send|${formattedPhone}`).digest('hex').slice(0, 32);
   try {
     const client = limiterClient();
