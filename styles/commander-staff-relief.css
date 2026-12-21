@@ -148,7 +148,6 @@
   }
 }
 @media screen and (max-width: 639px) {
-  .cmd-sd[data-staff-workspace] .cmd-page-bar--toolbar { padding: 9px; }
   .cmd-sd[data-staff-workspace] .cmd-page-bar--toolbar [role="status"]:not(:only-child) {
     flex-basis: 100%;
     border-bottom: 1px solid var(--sd-line);
