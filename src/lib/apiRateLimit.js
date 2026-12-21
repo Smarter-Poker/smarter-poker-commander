@@ -28,6 +28,28 @@
  *     edge), else the RIGHTMOST X-Forwarded-For value, else the socket: the
  *     same rule pages/api/commander/verify-sms.js already used.
  *  Pinned by tests/unit/rateLimitOneCounterPerCap.law.test.js.
+ *
+ * 2026-12-21 (RATELIMIT-VERIFIED-ACCOUNT-1):
+ *  6. A PROVEN CALLER IS COUNTED BY WHO THEY ARE, NOT BY THE VENUE'S ADDRESS.
+ *     Any request with a Bearer header was counted by token AND by an address
+ *     ceiling of four caps (the anti-spray ceiling of item 1), whatever else
+ *     it carried. commanderFetch sends the Bearer token together with the
+ *     signed x-staff-session for every owner, manager and staff login that has
+ *     a platform sign-in, so a card room's staff on the venue's network all
+ *     drew on that one ceiling: the fifth busy screen was refused inside its
+ *     own cap. Only PIN-only terminals (no Bearer) had their own counter.
+ *     Now, in this order:
+ *       a. an x-staff-session WE signed is counted by its staff row (or its
+ *          account for an owner session) alone, with or without a Bearer;
+ *       b. a Bearer token whose signature verifies (ES256 against the
+ *          project's published keys, or HS256 with SUPABASE_JWT_SECRET), is
+ *          unexpired, has the role "authenticated" and names an account id is
+ *          counted by that account alone;
+ *       c. every other caller is counted exactly as before: an unproven
+ *          Bearer by token plus the address ceiling, the rest by address.
+ *     Both proofs are local arithmetic: no database and no network on the
+ *     request. The `sub` claim is read only AFTER the signature verified.
+ *  Pinned by tests/unit/verifiedCallersAreCountedByWho.law.test.js.
  */
 import crypto from 'crypto';
 import { signStaffSession } from './commander/auth';
@@ -96,6 +118,148 @@ function staffSessionIsAuthentic(parsed) {
   }
 }
 
+// A staff row id or an account id: letters, digits, "-" and "_" only. The
+// signed string joins its fields with "|", so a key holding a "|" could be a
+// second reading of one signature; a counter is only ever named by a key
+// that cannot be.
+const STAFF_KEY_SHAPE = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * The staff row (or, for an owner session, the account) of this request's
+ * x-staff-session when WE signed it, else null. Synchronous, no database.
+ */
+function signedStaffKey(req) {
+  const raw = req.headers?.['x-staff-session'];
+  if (typeof raw !== 'string' || !raw || raw.length > 8192) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!staffSessionIsAuthentic(parsed)) return null;
+    const key = parsed.id || parsed.user_id;
+    if (typeof key !== 'string' && typeof key !== 'number') return null;
+    return STAFF_KEY_SHAPE.test(String(key)) ? String(key) : null;
+  } catch {
+    return null;
+  }
+}
+
+// -- A verified platform sign-in (RATELIMIT-VERIFIED-ACCOUNT-1, item 6b) -----
+// A Bearer value is caller-supplied, so on its own it never names a caller. A
+// Supabase access token is signed: ES256 with the project's published keys
+// (what the project issues), or HS256 with SUPABASE_JWT_SECRET. A token that
+// verifies, is unexpired, has the role "authenticated" and a UUID `sub`
+// proves WHO is calling. Anything else (made-up, expired, the anon or service
+// key, any other algorithm) proves nothing. Minting a new token does not
+// reset an account's count.
+const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const verifiedCache = new Map(); // digest of the token -> { account, exp }
+const VERIFIED_CACHE_MAX = 5000;
+
+// Public signing keys, from the project's published key set
+// (<project>/auth/v1/.well-known/jwks.json). The set is asked for in the
+// background the first time a token names a key this instance does not hold,
+// at most once a minute; a request never waits for it. Until the keys arrive
+// a token is not proven, which is the old counting, never a refusal.
+const signingKeys = new Map(); // kid -> KeyObject
+let signingKeysAskedAt = 0;
+const SIGNING_KEYS_RETRY_MS = 60_000;
+const SIGNING_KEYS_MAX = 8;
+
+// The project is the one src/lib/commander/auth.js verifies sign-ins against.
+function signingKeysUrl() {
+  const base = String(process.env.NEXT_PUBLIC_SUPABASE_URL || '').replace(/\/+$/, '');
+  return /^https:\/\/[a-z0-9.-]+$/i.test(base) ? `${base}/auth/v1/.well-known/jwks.json` : null;
+}
+
+/**
+ * Install a published key set (the loader, and the seam tests use). Only EC
+ * P-256 PUBLIC keys with a key id are accepted; a key carrying private
+ * material is refused. Returns how many keys were accepted. Not for routes.
+ */
+export function installSigningKeys(jwks) {
+  let accepted = 0;
+  if (!Array.isArray(jwks?.keys)) return accepted;
+  for (const jwk of jwks.keys.slice(0, SIGNING_KEYS_MAX)) {
+    try {
+      if (jwk?.kty !== 'EC' || jwk.crv !== 'P-256' || typeof jwk.kid !== 'string' || !jwk.kid || jwk.d) continue;
+      if (!signingKeys.has(jwk.kid) && signingKeys.size >= SIGNING_KEYS_MAX) signingKeys.clear();
+      signingKeys.set(jwk.kid, crypto.createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: jwk.x, y: jwk.y }, format: 'jwk' }));
+      accepted += 1;
+    } catch { /* a key that does not parse is not a key */ }
+  }
+  return accepted;
+}
+
+/** Tests only: forget every installed key and every remembered verdict. */
+export function resetSigningKeysForTest() {
+  signingKeys.clear();
+  signingKeysAskedAt = 0;
+  verifiedCache.clear();
+}
+
+function signingKey(kid, now) {
+  if (typeof kid !== 'string' || !kid) return null;
+  const held = signingKeys.get(kid);
+  if (held) return held;
+  const url = signingKeysUrl();
+  if (url && typeof fetch === 'function' && now - signingKeysAskedAt >= SIGNING_KEYS_RETRY_MS) {
+    signingKeysAskedAt = now;
+    try {
+      Promise.resolve(fetch(url, { signal: AbortSignal.timeout(4000) }))
+        .then((res) => (res && res.ok ? res.json() : null))
+        .then((jwks) => { if (jwks) installSigningKeys(jwks); })
+        .catch(() => { /* asked again after SIGNING_KEYS_RETRY_MS */ });
+    } catch { /* key loading never touches the request */ }
+  }
+  return null;
+}
+
+/**
+ * The account a request's Bearer token PROVES, or null. Never throws, never
+ * awaits, never reads a database. Not for routes: src/lib/commander/auth.js
+ * stays the one authority on who may do what (CLAUDE.md 3.6); this only
+ * decides which counter a request is counted under.
+ */
+export function verifiedAccountId(req, now = Date.now()) {
+  try {
+    const auth = req?.headers?.authorization || req?.headers?.Authorization;
+    if (typeof auth !== 'string') return null;
+    const match = /^Bearer\s+(\S+)$/i.exec(auth.trim());
+    if (!match) return null;
+    const token = match[1];
+    if (token.length < 60 || token.length > 4096) return null;
+    const cacheKey = crypto.createHash('sha256').update(token).digest('base64');
+    const cached = verifiedCache.get(cacheKey);
+    if (cached) return cached.exp * 1000 > now ? cached.account : null;
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+    const signed = `${parts[0]}.${parts[1]}`;
+    const provided = Buffer.from(parts[2], 'base64url');
+    if (header?.alg === 'ES256') {
+      const key = signingKey(header.kid, now);
+      if (!key || provided.length !== 64) return null;
+      if (!crypto.verify('sha256', Buffer.from(signed), { key, dsaEncoding: 'ieee-p1363' }, provided)) return null;
+    } else if (header?.alg === 'HS256') {
+      const secret = process.env.SUPABASE_JWT_SECRET || '';
+      if (secret.length < 16) return null;
+      const expected = crypto.createHmac('sha256', secret).update(signed).digest();
+      if (provided.length !== expected.length || !crypto.timingSafeEqual(provided, expected)) return null;
+    } else {
+      return null;
+    }
+    const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+    const exp = Number(claims?.exp);
+    if (!Number.isFinite(exp) || exp * 1000 <= now) return null;
+    if (claims.role !== 'authenticated' || typeof claims.sub !== 'string' || !UUID_SHAPE.test(claims.sub)) return null;
+    if (verifiedCache.size >= VERIFIED_CACHE_MAX) verifiedCache.clear();
+    const account = claims.sub.toLowerCase();
+    verifiedCache.set(cacheKey, { account, exp });
+    return account;
+  } catch {
+    return null;
+  }
+}
+
 /** The venue of this request's signed staff session, or null when there is none we signed. */
 function signedSessionVenueId(req) {
   try {
@@ -123,27 +287,24 @@ function rateLimitCounterName(req, { max = 60, windowMs = 60_000, scope = '' } =
 }
 
 function getIdentifier(req) {
+  // (a) A staff session WE signed: keyed on the staff row (or the owner's
+  // account), so one screen cannot starve the rest of the venue. This holds
+  // whether or not the request also carries a Bearer token. Forged, unsigned
+  // or tampered sessions are not proof and fall through.
+  const staffKey = signedStaffKey(req);
+  if (staffKey) return { id: 's:' + staffKey, verified: true, hasBearer: false };
+
   const auth = req.headers?.authorization || req.headers?.Authorization;
   if (typeof auth === 'string' && /^Bearer\s+/i.test(auth)) {
+    // (b) A platform sign-in whose signature verified: keyed on the account.
+    const account = verifiedAccountId(req);
+    if (account) return { id: 'acct:' + account, verified: true, hasBearer: false };
+
+    // (c) An unproven Bearer: keyed on the token, and `hasBearer` puts the
+    // address ceiling on top (see rateLimit).
     const token = auth.replace(/^Bearer\s+/i, '').trim();
     if (token) {
       return { id: 't:' + hashTokenSha256(token), verified: false, hasBearer: true };
-    }
-  }
-
-  // Staff terminals authenticate by HMAC-signed session; key them on the staff
-  // row so one terminal cannot starve the rest of the venue. Forged, unsigned,
-  // or tampered sessions fall through to the IP bucket below.
-  const staffSession = req.headers?.['x-staff-session'];
-  if (staffSession) {
-    try {
-      const parsed = JSON.parse(staffSession);
-      if (staffSessionIsAuthentic(parsed)) {
-        const staffKey = parsed.id || parsed.user_id;
-        if (staffKey) return { id: 's:' + staffKey, verified: true, hasBearer: false };
-      }
-    } catch {
-      /* fall through to IP */
     }
   }
 
