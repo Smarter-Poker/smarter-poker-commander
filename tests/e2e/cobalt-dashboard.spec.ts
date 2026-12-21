@@ -2087,6 +2087,30 @@ test.describe('Home Game Employee Maintenance', () => {
 test.describe('independent Club Commander header', () => {
   test.use({ staffUserId: 'fixture-account-owner' });
 
+  test('Watch Tutorial opens the Commander guide separately from both menus', async ({ page, context, dashboard }) => {
+    const guide = 'https://smarter.poker/hub?guide=club-commander';
+    await context.route(guide, route => route.fulfill({ contentType: 'text/html', body: '<title>Guide</title>' }));
+    await dashboard.open();
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const path of ['/commander/cashier', '/commander/waitlist/desk']) {
+        await page.goto(path, { waitUntil: 'domcontentloaded' });
+        await page.getByRole('button', { name: 'Open Menu', exact: true }).click();
+        const drawer = page.locator('.cmd-menu-panel, .standalone-approved-menu');
+        const link = drawer.getByRole('link', { name: 'Watch Tutorial', exact: true });
+        await expect(link).toHaveAttribute('href', guide);
+        await expect(link).toHaveAttribute('target', '_blank');
+        await expect(link).toHaveAttribute('rel', /\bnoopener\b/);
+        const [tutorial] = await Promise.all([context.waitForEvent('page'), link.click()]);
+        await expect(tutorial).toHaveURL(guide);
+        expect(await tutorial.evaluate(() => window.opener === null)).toBe(true);
+        await tutorial.close();
+        await expect(drawer).toBeHidden();
+        await expect(page).toHaveURL(path);
+      }
+    }
+  });
+
   test('independent Commander header links home and preserves safe public screens', async ({ page, dashboard }) => {
     test.setTimeout(240_000);
     await dashboard.open();

@@ -4,6 +4,7 @@ import { useRouter } from 'next/router';
 import { Shield } from 'lucide-react';
 import { commanderSignOut } from '../../../lib/commanderLogout';
 import { useHeaderPortrait } from '../../../lib/commander/headerPortrait';
+import WatchTutorialLink from './WatchTutorialLink';
 import GlobalHeader from './ApprovedWorldHubHeader';
 
 const ThemeModeToggle = dynamic(() => import('@smarter-poker/commander-shared/components/commander/shared/ThemeModeToggle'), { ssr: false });
@@ -83,6 +84,7 @@ export default function StandaloneGlobalHeader() {
             <button type="button" className="standalone-approved-menu__close" onClick={() => setMenuOpen(false)}>Close Menu</button>
             <ThemeModeToggle />
             <AccountSwitcher itemClass="standalone-approved-menu__item" />
+            <WatchTutorialLink className="standalone-approved-menu__item" closeMenu={() => setMenuOpen(false)} />
             {MENU_ITEMS.map(([label, href]) => (
               <button type="button" className="standalone-approved-menu__item" key={href} aria-current={router.pathname === href ? 'page' : undefined} onClick={() => go(href)}>{label}</button>
             ))}
