@@ -730,7 +730,7 @@ td.num, th.num { text-align: right; }
                     />
 
                     {/* Tabs */}
-                    <div className="flex gap-1.5 overflow-x-auto pb-1">
+                    <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 pb-1">
                         {REPORT_TABS.map(t => {
                             const Icon = t.icon;
                             return (

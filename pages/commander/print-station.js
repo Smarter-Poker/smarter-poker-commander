@@ -3290,7 +3290,7 @@ export default function PrintStation() {
                         Router-Connected Star TSP100III (Port 9100): Keep Club Commander Desktop Running To Scan Your Router And Print Directly From This Browser.
                       </p>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0 sm:shrink-0">
                       <SatinButton
                         variant="primary"
                         size="sm"

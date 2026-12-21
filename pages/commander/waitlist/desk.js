@@ -1470,10 +1470,10 @@ export default function WaitlistDesk() {
           title="Waitlist Desk"
           summary="The Podium Screen. Add A Player To A Game's List, Call The Next Player When A Seat Opens, And Tap An Open Seat To Seat Them. The Wait Shown To Players Comes From How Fast Seats Have Been Opening In This Room. A Mistaken Seat Or Removal Can Be Undone For A Few Seconds."
         />
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '4px 12px', padding: '8px 16px', borderBottom: `2px solid ${c.borderColor}44`, background: c.cardBgColor }}>
+        <div className="wl-topbar" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '4px 12px', padding: '8px 16px', borderBottom: `2px solid ${c.borderColor}44`, background: c.cardBgColor }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: '0 1 auto', minWidth: 0 }}>
             {c.logoUrl && <img src={c.logoUrl} alt="Club Logo" style={{ height: '56px', width: 'auto', borderRadius: '6px', objectFit: 'contain' }} loading="lazy" />}
-            <span style={{ fontSize: '20px', fontWeight: 700, color: accentText, letterSpacing: '0.5px', textTransform: 'uppercase', maxWidth: 'min(240px, 46vw)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <span style={{ fontSize: '20px', fontWeight: 700, color: accentText, letterSpacing: '0.5px', textTransform: 'uppercase', maxWidth: '100%', overflowWrap: 'anywhere', lineHeight: 1.2 }}>
               {venueName || 'Poker Room'}
             </span>
           </div>

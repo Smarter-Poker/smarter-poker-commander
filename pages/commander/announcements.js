@@ -570,7 +570,7 @@ export default function CommanderAnnouncementsPage() {
                   <label className="block text-xs font-semibold text-[#BDD0E2] uppercase tracking-wide mb-2">
                     Player Audience
                   </label>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     {[
                       { value: 'all', label: 'All Active', icon: Users },
                       { value: 'waitlist', label: 'Waitlist Only', icon: Clock },

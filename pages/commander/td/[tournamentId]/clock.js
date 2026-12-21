@@ -2624,7 +2624,7 @@ export default function TDClock() {
             })()}
 
             {/* Controls */}
-            <div className="flex items-center gap-3 mb-3">
+            <div className="cmd-clock-transport flex items-center gap-3 mb-3">
               <SatinButton variant="secondary" onClick={() => clockAction('prev_level')} disabled={!!actionLoading || isNotStarted}
                 aria-label="Previous Level"
                 className="w-14 h-14 rounded-xl border border-[#1E3A5F] flex items-center justify-center active:bg-[#1E3A5F] disabled:opacity-50">
@@ -2697,7 +2697,7 @@ export default function TDClock() {
             </div>
 
             {/* Direct Level Picker (set_level) & Direct Time Jump (set_time) */}
-            <div className="w-full max-w-lg mb-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="w-full max-w-lg mb-5 grid grid-cols-1 gap-3">
               {blindStructure.length > 0 && (
                 <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3">
                   <label className="block text-xs font-bold text-[#9FB3C8] uppercase tracking-wider mb-1.5">

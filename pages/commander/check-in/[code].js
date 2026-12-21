@@ -523,7 +523,7 @@ export default function PlayerCheckIn() {
                   ? 'Scan At Front Desk, Cashier, Or Table Tablet. Dynamic Signature Blocks Screenshot Sharing.'
                   : 'Scan At Front Desk, Cashier, Or Table Tablet.'}
               </p>
-              <div className="mt-3 flex items-center justify-center gap-2">
+              <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
                 <SatinButton
                   type="button"
                   variant="secondary"

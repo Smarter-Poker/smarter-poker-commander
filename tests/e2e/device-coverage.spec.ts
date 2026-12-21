@@ -257,3 +257,79 @@ test.describe('room TV outputs at 1920x1080', () => {
     });
   }
 });
+
+test('narrow phone keeps room actions, player service and the lobby board reachable', async ({ context, page, baseURL }) => {
+  test.setTimeout(90_000);
+  await fakeRoom(context, baseURL);
+  await page.setViewportSize({ width: 320, height: 740 });
+  for (const path of ['membership-plans', 'tournament-leaderboards', 'print-station', `td/${TOURNAMENT_ID}/chips`, `td/${TOURNAMENT_ID}/clock`]) {
+    await page.goto('/commander/' + path);
+    await settle(page);
+    const brand = page.getByRole('link', { name: 'Club Commander Dashboard' });
+    await expect(brand).toBeVisible();
+    expect(await brand.evaluate(e => e.scrollWidth <= e.clientWidth + 1), path).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(320);
+    const actions = page.locator('[data-page-bar] button:visible, [data-page-bar] a:visible');
+    await expect(actions.first()).toBeVisible();
+    expect(await actions.evaluateAll(els => els.every(el => {
+      const r = el.getBoundingClientRect();
+      return r.left >= 0 && r.right <= innerWidth && r.height >= 44;
+    })), path).toBe(true);
+  }
+  await page.goto('/commander/player/1');
+  const runner = page.getByRole('button', { name: 'Chip Runner', exact: true }).first();
+  await expect(runner).toBeInViewport();
+  await runner.click();
+  const order = page.getByRole('dialog', { name: 'Table-Side Service And Runner Order' });
+  await expect(order).toBeVisible();
+  await order.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(order).toHaveCount(0);
+  await page.goto('/commander/tablet/1');
+  const dealer = page.locator('.tt-felt-area .ca-seat--dealer');
+  await expect(dealer).toBeVisible();
+  // Scrolling the dealer alone can programmatically move a clipped felt.
+  // The entire rail must be usable before the user interacts with it.
+  await expect(page.locator('.tt-felt-area .tt-landscape')).toHaveCSS('overflow', 'visible');
+  await page.locator('.tt-felt-area').scrollIntoViewIfNeeded();
+  await expect.poll(() => dealer.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return el.scrollWidth <= el.clientWidth + 1 && el.contains(hit);
+  })).toBe(true);
+  await page.goto('/commander/lobby?preview=1&venue=' + VENUE_ID);
+  const board = page.getByRole('region', { name: 'Lobby Board' });
+  await expect(board).toBeVisible();
+  expect((await board.boundingBox())!.width).toBeGreaterThanOrEqual(280);
+});
+
+test('narrow dealer view separates seats from each other and the scan control', async ({ context, page, baseURL }) => {
+  await fakeRoom(context, baseURL);
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.goto('/commander/dealer/1');
+  const seats = page.locator('.tt-dealer-board [data-seat]');
+  await expect(seats.first()).toBeVisible();
+  expect(await seats.count()).toBeGreaterThan(1);
+  const tiles = page.locator('.tt-dealer-seat, .tt-dealer-center, .tt-dealer-person');
+  await expect.poll(() => tiles.evaluateAll(els => {
+    const boxes = els.map(el => el.getBoundingClientRect());
+    return boxes.every((r, i) => r.left >= 0 && r.right <= innerWidth && boxes.slice(i+1).every(
+      b => b.left >= r.right || b.right <= r.left || b.top >= r.bottom || b.bottom <= r.top
+    ));
+  })).toBe(true);
+});
+
+test('player headers stay between the public masthead and first panel', async ({ context, page, baseURL }) => {
+  await fakeRoom(context, baseURL);
+  await page.setViewportSize({ width: 320, height: 720 });
+  for (const path of ['verify-receipt', 'my-promos']) {
+    await page.goto('/commander/' + path);
+    await expect(page.locator('main')).toBeVisible();
+    await expect(page.locator('[data-public-commander-header]')).toBeVisible();
+    await expect.poll(() => page.evaluate(() => {
+      const masthead = document.querySelector('[data-public-commander-header]')!.getBoundingClientRect();
+      const bar = document.querySelector('header.sticky')!.getBoundingClientRect();
+      const main = document.querySelector('main')!.getBoundingClientRect();
+      return masthead.bottom <= bar.top + 1 && bar.bottom <= main.top + 1;
+    }), { message: path }).toBe(true);
+  }
+});

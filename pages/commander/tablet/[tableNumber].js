@@ -2342,7 +2342,7 @@ export default function TabletDisplay() {
                 <div className="tt-felt-area" style={currentBackground && currentBackground !== 'black-diamond' ? tabletRoomStyle(currentBackground) : undefined}>
                     <div style={{ flex: 1, minWidth: 0, minHeight: 0, containerType: 'size', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                     <div style={{ width: 'min(100cqw, 1480px, 156cqh)', position: 'relative' }}>
-                        <div className="tt-landscape" data-dark-surface="" style={clubArenaRoomStyle({ backgroundColor: 'transparent', backgroundImage: 'none', position: 'relative', width: '100%', paddingBottom: '64%', overflow: 'hidden', borderRadius: 16 })}>
+                        <div className="tt-landscape" data-dark-surface="" style={clubArenaRoomStyle({ backgroundColor: 'transparent', backgroundImage: 'none', position: 'relative', width: '100%', paddingBottom: '64%', borderRadius: 16 })}>
                             <div className={SEAT_BOX_CLASS} style={{ ...SEAT_BOX_STYLE, position: 'absolute', top: 0, left: 0, right: 0, aspectRatio: '1 / 1', marginTop: '-18%' }}>
                                 <ClubArenaTableFelt tabletTheme={currentTabletTheme} />
 

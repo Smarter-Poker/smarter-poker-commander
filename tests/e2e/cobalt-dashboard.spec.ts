@@ -757,6 +757,8 @@ test('native tools dialog traps keyboard focus and restores its opener after Esc
   await page.keyboard.press('Tab');
   await expect(close).toBeFocused();
   await page.keyboard.press('Tab');
+  await expect(dialog.getByRole('searchbox', { name: 'Find A Tool' })).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(dialog.getByRole('button', { name: 'Desk View', exact: true })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
@@ -3091,10 +3093,14 @@ test.describe('Personal Home Game Host', () => {
   });
 });
 
-test('Staff and Reports search keeps the matching destination and recovers from an empty result', async ({ page, dashboard }) => {
+test('All six tool panels: search keeps the matching destination and recovers from an empty result', async ({ page, dashboard }) => {
   await page.setViewportSize({ width: 320, height: 740 });
   await dashboard.open();
   for (const [title, query, label, href, count] of [
+    ['Waiting List & Player Management', 'membership plans', 'Membership Plans', '/commander/membership-plans', 6],
+    ['Tournaments & Events', 'tournament clocks', 'Tournament Clocks', '/commander/displays?filter=clock', 7],
+    ['Tables & Floor', 'floor map', 'Floor Map', '/commander/floor', 6],
+    ['Promotions & Displays', 'leaderboard builder', 'Leaderboard Builder', '/commander/leaderboard-builder', 12],
     ['Staff & Operations', 'attendance', 'Clock-In / Out', '/commander/time-clock', 9],
     ['Reports & System', ' REVENUE REPORT ', 'Revenue Report', '/commander/reports/revenue', 20],
   ] as const) {
@@ -3112,6 +3118,10 @@ test('Staff and Reports search keeps the matching destination and recovers from 
     await expect(tools).toHaveCount(1);
     await expect(tools).toHaveAccessibleName(label);
     await expect(tools).toHaveAttribute('data-feature-href', href);
+    await search.press('Tab');
+    await expect(tools).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(search).toBeFocused();
     await search.clear();
     await expect(tools).toHaveCount(count);
     await dialog.getByRole('button', { name: 'Close Tools' }).click();

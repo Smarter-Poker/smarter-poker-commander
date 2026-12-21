@@ -214,7 +214,7 @@ export default function LiveTournamentClockDisplay() {
         >
           {/* Header */}
           <header style={{
-            padding: '28px 48px 20px',
+            padding: 'var(--clock-pad, 28px 48px 20px)',
             borderBottom: '2px solid #1054AE',
             background: '#0A1829',
             display: 'flex',
@@ -228,7 +228,7 @@ export default function LiveTournamentClockDisplay() {
                 <div style={{ fontSize: 16, fontWeight: 800, letterSpacing: 2.5, textTransform: 'uppercase', color: '#BDD0E2' }}>
                   {venueName || 'Club Commander'}
                 </div>
-                <h1 style={{ fontSize: 38, fontWeight: 900, color: '#FFFFFF', margin: 0, lineHeight: 1.05 }}>
+                <h1 style={{ fontSize: 'var(--clock-title, 38px)', fontWeight: 900, color: '#FFFFFF', margin: 0, lineHeight: 1.05 }}>
                   {tr('Live Tournament Clock')}
                 </h1>
               </div>
@@ -252,7 +252,7 @@ export default function LiveTournamentClockDisplay() {
           </header>
 
           {/* Main Schedule / Countdown Area */}
-          <main style={{ flex: 1, minHeight: 0, padding: showEmbeddedFallback ? '16px 24px' : '32px 48px', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 28 }}>
+          <main style={{ flex: 1, minHeight: 0, padding: showEmbeddedFallback ? '16px 24px' : 'var(--clock-pad, 32px 48px)', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 28 }}>
             {showEmbeddedFallback && embeddedFallbackUrl ? (
               <div
                 data-tv-smart-fallback={configFallback}
@@ -337,7 +337,7 @@ export default function LiveTournamentClockDisplay() {
             ) : (
               <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 }}>
                 <Trophy size={72} color="#1054AE" aria-hidden="true" />
-                <div style={{ fontSize: 42, fontWeight: 900, color: '#FFFFFF' }}>
+                <div style={{ fontSize: 'var(--clock-title, 42px)', fontWeight: 900, color: '#FFFFFF' }}>
                   {loading
                     ? 'Checking Tournament Schedule...'
                     : !venueId

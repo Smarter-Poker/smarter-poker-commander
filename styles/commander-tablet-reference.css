@@ -226,3 +226,66 @@
 .tt-premium[data-tablet-theme="arctic-steel"] [data-seat="9"] {--seat-x:71.5%}
 .tt-premium[data-tablet-theme="arctic-steel"] :is([data-seat="2"],[data-seat="3"]) {--seat-x:11.8%}
 .tt-premium[data-tablet-theme="arctic-steel"] :is([data-seat="7"],[data-seat="8"]) {--seat-x:88.2%}
+
+/* The fixed oval has room for the tablet rail. On a phone keep the dealer,
+   scanner and every seat in reading order, with room for verification keys. */
+@media screen and (max-width: 599px) {
+  .tt-premium[data-tablet-theme] .tt-dealer-map .tt-dealer-board {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0,1fr));
+    gap: 10px;
+    padding: 10px;
+    aspect-ratio: auto;
+    margin-block: 0;
+    --tt-portrait-size: 44px;
+  }
+  .tt-premium[data-tablet-theme] .tt-dealer-map .tt-dealer-board:has(> [data-seat]) > :is(.tt-dealer-seat[data-seat],.tt-dealer-center,.tt-dealer-person) {
+    position: relative;
+    inset: auto !important;
+    transform: none !important;
+    translate: none;
+    width: 100% !important;
+    min-width: 0;
+    height: auto;
+    padding: 8px !important;
+  }
+  .tt-premium .tt-dealer-map .tt-dealer-board > :is(.tt-dealer-center,.tt-dealer-person) {
+    grid-column: 1 / -1;
+    justify-self: center;
+    max-width: 260px;
+  }
+  .tt-premium .tt-dealer-map .tt-dealer-board > .tt-dealer-person { max-width: 190px; }
+  .tt-premium .tt-dealer-map .tt-dealer-board .tt-seat-open-hint { font-size: .8rem; }
+  .tt-premium[data-tablet-theme] .tt-dealer-map .tt-dealer-board:has([data-seat]):not(.tt-preview-board) > [data-tablet-theme-art] {
+    top: 109px !important;
+    height: 218px !important;
+    object-fit: contain;
+  }
+  .tt-premium[data-tablet-theme] .tt-dealer-map .tt-dealer-person .tt-dealer-label { font-size: .65rem; }
+  .tt-premium[data-tablet-theme] .tt-dealer-map .tt-dealer-person > b,
+  .tt-premium .tt-dealer-map .tt-dealer-board > [data-seat] .tt-dealer-name { font-size: .8rem !important; }
+  .tt-premium .tt-dealer-map .tt-dealer-board > [data-seat] .tt-seat-number { min-width: 20px; height: 20px; font-size: .75rem; }
+}
+
+.tt-premium .tt-felt-area .tt-landscape { overflow: hidden; }
+@media screen and (max-width: 599px) {
+  .tt-premium > [data-page-bar] { flex-wrap: wrap; }
+  .tt-premium > [data-page-bar] > [role="status"] { flex-basis: 100%; }
+  .tt-premium > [data-page-bar] > [role="status"] p { white-space: normal; }
+  .tt-premium > [data-page-bar] > .flex { justify-content: flex-start; }
+  .tt-premium .tt-felt-area { padding-block-end: 62px; }
+  .tt-premium .tt-felt-area .tt-landscape { overflow: visible; }
+  .tt-premium[data-tablet-theme] .tt-felt-area .tt-landscape .ca-seat-box:not(.tt-mini .ca-seat-box) > .ca-seat--dealer {
+    --dealer-photo: 32px;
+    --dealer-padding: 12px;
+    --dealer-height: 46px;
+    width: 156px !important;
+    max-width: 100% !important;
+    left: 50% !important;
+    top: calc(100% + 28px) !important;
+  }
+  .tt-premium[data-tablet-theme] .tt-felt-area .ca-seat--dealer :is(.ca-seat__name,.ca-seat__meta,.tt-dealer-label) {
+    font-size: 11px !important;
+    line-height: 1.15 !important;
+  }
+}
