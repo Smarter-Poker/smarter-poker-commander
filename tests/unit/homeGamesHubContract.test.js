@@ -445,6 +445,11 @@ describe('the contract covers every Commander Home Games route', () => {
 
   const hubDir = [process.env.WORLD_HUB_DIR, join(ROOT, '../smarter-poker-world-hub'), join(ROOT, '../../smarter-poker-world-hub')]
     .find((d) => d && existsSync(join(d, 'pages/hub/commander/home-games')));
+  it.skipIf(!hubDir)('uses the same contract as the World Hub checkout', () => {
+    const peer = join(hubDir, '__tests__/contracts/home-games-hub-contract.json');
+    expect(readFileSync(peer, 'utf8')).toBe(readFileSync(CONTRACT_PATH, 'utf8'));
+  });
+
   it.skipIf(!hubDir)('no World Hub call site reaches a Commander Home Games route or method missing from the contract', () => {
     const problems = [];
     const seen = new Set();
