@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import { ArrowRight, Lock, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowRight, Lock, Search, X } from 'lucide-react';
 import DisplayWallArtwork from './DisplayWallArtwork';
 import PokerToolArtwork from './PokerToolArtwork';
 import FloorAttention from '../floor/FloorAttention';
@@ -73,10 +73,28 @@ const toolDescriptions = {
 
 export default function DashboardToolsDialog({ card, staff, tier, onClose, onSelect, isLocked, badges }) {
   const dialogRef = useRef(null);
+  const searchable = card.id === 'staff' || card.id === 'reports';
+  const [filter, setFilter] = useState(null);
+  const active = searchable && filter?.category === card.id;
+  const matches = active ? filter.matches : null;
+  const count = matches?.size ?? card.features.length;
+  function findTools(event) {
+    const value = event.currentTarget.value;
+    const needle = value.trim().toLowerCase();
+    // The staff translator localizes rendered text. Keep all tools mounted so
+    // refining the query can also find previously hidden localized titles.
+    const matches = new Set();
+    for (const node of dialogRef.current.querySelectorAll('[data-feature-href]')) {
+      const title = node.querySelector('[data-cobalt-tool-title]').textContent;
+      const description = node.querySelector('[data-tool-description]').textContent;
+      if (`${title} ${description}`.toLowerCase().includes(needle)) matches.add(node.dataset.featureHref);
+    }
+    setFilter({ category: card.id, value, matches: needle ? matches : null });
+  }
   const heroImage = approvedHeroCategories.has(card.id) ? `${card.image}-approved` : card.image;
   const containTab = (event) => {
     if (event.key !== 'Tab') return;
-    const controls = [...dialogRef.current.querySelectorAll('button:not([disabled]), a[href], summary')].filter(control => control.getClientRects().length);
+    const controls = [...dialogRef.current.querySelectorAll('button:not([disabled]), input:not([disabled]), a[href], summary')].filter(control => control.getClientRects().length);
     const first = controls[0];
     const last = controls[controls.length - 1];
     if (event.shiftKey && document.activeElement === first) {
@@ -120,17 +138,23 @@ export default function DashboardToolsDialog({ card, staff, tier, onClose, onSel
           {card.id === 'floor' && <FloorAttention staff={staff} tier={tier} />}
           <div className={styles.sectionHeading}>
             <h3>Choose A Tool</h3>
-            <span>{card.features.length} {card.features.length === 1 ? 'Tool' : 'Tools'}</span>
+            {searchable && <label className={styles.findTool}>
+              <Search size={17} aria-hidden="true" />
+              <input type="search" aria-label="Find A Tool" placeholder="Find A Tool"
+                value={active ? filter.value : ''} onChange={findTools} />
+            </label>}
+            <span aria-live={searchable ? 'polite' : undefined}>{count} {count === 1 ? 'Tool' : 'Tools'}</span>
           </div>
+          {matches?.size === 0 && <p className={styles.noMatches}>No Tools Match Your Search.</p>}
           <div className={styles.tools}>
             {card.features.map(feature => {
               const locked = isLocked(feature);
               const count = badges[feature.href.split('?')[0]] || 0;
               return (
-                <button key={feature.href} type="button" className={styles.tool} data-cobalt-tool-card="" data-feature-href={feature.href} onClick={() => onSelect(feature)} aria-label={locked ? `${feature.label} (Upgrade Required)` : feature.label}>
+                <button key={feature.href} type="button" className={styles.tool} data-cobalt-tool-card="" data-feature-href={feature.href} hidden={matches && !matches.has(feature.href)} onClick={() => onSelect(feature)} aria-label={locked ? `${feature.label} (Upgrade Required)` : feature.label}>
                   <span className={styles.illustration}><PokerToolArtwork feature={feature} popup className={styles.toolArtwork} /></span>
                   <span className={styles.toolCopy}><span className={styles.toolLabel} data-cobalt-tool-title="">{feature.label}</span>
-                  <span className={styles.toolDescription}>{toolDescriptions[feature.art]}</span>
+                  <span className={styles.toolDescription} data-tool-description="">{toolDescriptions[feature.art]}</span>
                   <span className={styles.toolMeta} data-cobalt-tool-action="">
                     {locked ? <span className={styles.lock}><Lock size={12} aria-hidden="true" />Upgrade Required</span> : <><span className={styles.openLabel}>Open Tool</span>{count > 0 && <span className={styles.badge} aria-label={`${count} Active`}>{count > 99 ? '99+' : count}<span aria-hidden="true"> Active</span></span>}</>}
                     <span className={styles.arrow} aria-hidden="true"><ArrowRight size={16} /></span>

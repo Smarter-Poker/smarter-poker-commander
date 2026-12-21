@@ -107,6 +107,18 @@
   font-size: 0.875rem;
 }
 
+@media screen and (max-width: 63.999rem) {
+  .shell { padding: 0 0 2rem; }
+  .layout { margin-top: 0; }
+  .rail { position: static; margin: 0; padding: .6rem; border-radius: 10px; }
+  .tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); overflow: visible; }
+  .tab { justify-content: center; white-space: normal; text-align: center; padding: .5rem; overflow-wrap: anywhere; }
+}
+@media screen and (max-width: 30rem) {
+  .tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tab:last-child:nth-child(odd) { grid-column: 1 / -1; }
+}
+
 @media (min-width: 64rem) {
   .layout {
     grid-template-columns: 15rem minmax(0, 1fr);

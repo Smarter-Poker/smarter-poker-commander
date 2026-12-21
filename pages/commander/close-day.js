@@ -722,7 +722,7 @@ export default function CloseDay() {
           steps={CLOSE_DAY_STEPS}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-2"
         >
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <span className="text-xs text-[#BDD0E2] font-medium hidden sm:inline">
               {todayKey ? formatDateKey(todayKey, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) : formatClientDate(now, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
             </span>

@@ -82,7 +82,7 @@ export default function CloseDayTokePoolCard({ venueId, date }) {
       aria-label="Close-Day Dealer Toke Pool Reconciliation"
       className="rounded-xl border border-[#445E77] bg-[#0A1829] p-4 mt-4"
     >
-      <div className="flex items-center justify-between gap-2 mb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
         <div className="flex items-center gap-2">
           <Coins className="w-4 h-4 text-[#F2F7FF]" />
           <h3 className="text-sm font-bold text-[#F2F7FF] uppercase tracking-wider">

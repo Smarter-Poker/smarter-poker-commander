@@ -127,7 +127,8 @@ describe('LAW: all Club Commander SMS paths work via World Hub signed Twilio rel
         status: 'sent',
         metadata: { freeroll_id: 'fr-1', player_phone: '+12025550108' },
       }],
-      { smsEnabled: true, fetchImpl: fetchSpy },
+      // Use noon in the fixture venue so the quiet-hours rule cannot mask the relay.
+      { smsEnabled: true, fetchImpl: fetchSpy, nowDate: new Date('2026-12-20T18:00:00Z') },
     );
     expect(res.smsSentCount).toBe(1);
     expect(relay.texts).toHaveLength(1);

@@ -1136,6 +1136,32 @@
   }
 }
 
+@media (max-width: 500px) {
+  .stationSubtitle, .scanLead { font-size: 12px; line-height: 1.35; }
+  .scanHeading h2 { font-size: 16px; }
+  .scanOpen, .moreToggle { min-height: 44px; font-size: 13px; }
+  .priorityGrid { grid-template-columns: minmax(0, 1fr); }
+  .priorityTile {
+    grid-template-columns: 66px minmax(0, 1fr);
+    min-height: 100px;
+    gap: 12px;
+    padding: 10px 12px;
+  }
+  .actionImage { width: 66px; height: 66px; }
+  .actionContent { gap: 5px; }
+  .actionContent > strong { font-size: 16px; line-height: 1.2; }
+  .actionDetail { font-size: 12px; line-height: 1.35; }
+  .actionOpen { min-height: 30px; padding: 0 12px; font-size: 12px; }
+  .drawerHead, .drawerActions { flex-wrap: wrap; }
+  .drawerHead { padding-block: 8px; }
+  .drawerActions { width: 100%; }
+  .drawerToggle, .drawerRefresh, .drawerCustodyBtn { min-height: 44px; font-size: 12px; }
+  .drawerRefresh { width: 44px; margin-left: auto; }
+  .expectedCash { flex: 1; flex-wrap: wrap; min-height: 44px; justify-content: center; white-space: normal; }
+  .expectedCash > span, .drawerMetric dt { font-size: 11px; }
+  .expectedCash > strong, .drawerMetric dd { font-size: 13px; overflow-wrap: anywhere; }
+}
+
 @media (max-width: 430px) {
   .stationOuter {
     padding: 5px 6px 10px;
@@ -1147,9 +1173,7 @@
   .stationTitle {
     font-size: 17.5px;
   }
-  .stationSubtitle {
-    font-size: 9.5px;
-  }
+
   .workspace {
     padding: 11px 10px 12px;
   }
@@ -1169,28 +1193,6 @@
     grid-column: 2;
     justify-self: start;
     margin-top: 2px;
-  }
-  .priorityTile {
-    grid-template-columns: 50px minmax(0, 1fr);
-    min-height: 86px;
-    gap: 6px;
-    padding: 6px 7px;
-  }
-  .actionImage {
-    width: 48px;
-    height: 48px;
-  }
-  .actionContent > strong {
-    font-size: 10.5px;
-  }
-  .actionDetail {
-    font-size: 8.2px;
-  }
-  .actionOpen {
-    min-width: 82px;
-    min-height: 22px;
-    padding: 0 7px;
-    font-size: 8.8px;
   }
   .drawerSummary {
     grid-template-columns: 78px minmax(0, 1fr);

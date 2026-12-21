@@ -126,3 +126,31 @@ for (const width of [390, 1440]) {
     });
   }
 }
+
+test('narrow Staff and Reports pages keep actions, tabs and filter choices in bounds', async ({ page, context, baseURL }) => {
+  test.setTimeout(120_000);
+  await fakeRoom(context, baseURL, roomData);
+  await page.setViewportSize({ width: 320, height: 740 });
+  for (const [path, selector] of [
+    ['staff', '[data-cobalt-metrics] > *'],
+    ['cashier', '[data-cashier-action], [aria-label="Refresh Cage Totals"]'],
+    ['cashier/practice', '[data-cashier-action], [aria-label="Refresh Cage Totals"]'],
+    ['system-info', '[aria-label="Scanner Health Window"]'],
+    ['close-day', '[data-close-day-progress]'],
+    ['settings', '[aria-label="Settings Sections"] [role="tab"]'],
+    ['reports/revenue', '[data-report-filters] .overflow-x-auto > button'],
+  ]) {
+    await page.goto('/commander/' + path, { waitUntil: 'domcontentloaded' });
+    await settle(page);
+    await unlockIfGated(page);
+    const actions = page.locator(selector);
+    await expect(actions.first()).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const clipped = await actions.evaluateAll(nodes => nodes.filter(node => {
+      const box = node.getBoundingClientRect();
+      return box.left < -1 || box.right > innerWidth + 1 || node.scrollWidth > node.clientWidth + 1;
+    }).map(node => node.getAttribute('aria-label') || node.textContent));
+    expect(clipped, path).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), path).toBeLessThanOrEqual(1);
+  }
+});

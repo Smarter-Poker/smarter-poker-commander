@@ -255,7 +255,7 @@ export default function AnomalyRadarPanel({
         <SatinButton
           variant="ghost"
           onClick={() => setExpanded((prev) => !prev)}
-          className="flex items-center gap-2.5 text-left min-w-0 flex-1 min-h-[44px] px-2 py-1.5"
+          className="flex items-center gap-2.5 text-left min-w-0 basis-full sm:flex-1 min-h-[44px] px-2 py-1.5"
           aria-expanded={expanded}
         >
           <span
@@ -274,7 +274,7 @@ export default function AnomalyRadarPanel({
           </span>
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <h3 className="text-sm font-bold text-[#FFFFFF] truncate">{title}</h3>
+              <h3 className="text-sm font-bold text-[#FFFFFF] whitespace-normal break-words">{title}</h3>
               {!loading && !errorMsg && (
                 <span
                   className="text-xs font-bold px-2 py-0.5 rounded-full border"

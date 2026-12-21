@@ -3090,3 +3090,30 @@ test.describe('Personal Home Game Host', () => {
     await page.screenshot({path:info.outputPath('home-host-menu.png')});
   });
 });
+
+test('Staff and Reports search keeps the matching destination and recovers from an empty result', async ({ page, dashboard }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await dashboard.open();
+  for (const [title, query, label, href, count] of [
+    ['Staff & Operations', 'attendance', 'Clock-In / Out', '/commander/time-clock', 9],
+    ['Reports & System', ' REVENUE REPORT ', 'Revenue Report', '/commander/reports/revenue', 20],
+  ] as const) {
+    await roomTrigger(page, title).click();
+    const dialog = roomDialog(page, title);
+    const search = dialog.getByRole('searchbox', { name: 'Find A Tool' });
+    const tools = dialog.locator('[data-cobalt-tool-card]:visible');
+    await expect(tools).toHaveCount(count);
+    await search.fill('unmatched-query');
+    await expect(tools).toHaveCount(0);
+    await expect(dialog.getByText('No Tools Match Your Search.')).toBeVisible();
+    await search.press('Tab');
+    await expect(dialog.getByRole('button', { name: 'Close Tools' })).toBeFocused();
+    await search.fill(query);
+    await expect(tools).toHaveCount(1);
+    await expect(tools).toHaveAccessibleName(label);
+    await expect(tools).toHaveAttribute('data-feature-href', href);
+    await search.clear();
+    await expect(tools).toHaveCount(count);
+    await dialog.getByRole('button', { name: 'Close Tools' }).click();
+  }
+});

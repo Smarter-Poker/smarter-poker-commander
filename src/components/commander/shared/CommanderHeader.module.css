@@ -90,3 +90,11 @@
   .header[data-commander-header="landing"] .venueGroup > a { border: 0; background: transparent; box-shadow: none; filter: drop-shadow(0 2px 2px #000); }
   .header[data-commander-header="landing"] .profile { grid-column: 5; }
 }
+
+/* Let the name use two lines before it reaches the adjacent menu key. */
+@media screen and (max-width: 359px) {
+  :global(body):has(:global([data-cobalt-workspace="staff"]), :global([data-cobalt-workspace="reports"]), :global([data-cashier-station])) .header[data-commander-header="subpage"] .brand {
+    white-space: normal;
+    line-height: 1.1;
+  }
+}

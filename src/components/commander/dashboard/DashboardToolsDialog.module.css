@@ -418,3 +418,23 @@
   .dialog:not([data-tools-category="reports"]) .tool,
   .dialog[data-tools-category="tournaments"] .tool:last-child:nth-child(odd) { grid-template-columns: minmax(64px,min(32%,84px)) minmax(0,1fr); }
 }
+
+/* Leave the artwork and fixed dismissal key clear of the scrolling list. */
+.findTool { position: relative; flex: 1; max-width: 24rem; min-width: 0; }
+.findTool svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--sd-silver); pointer-events: none; }
+.findTool input {
+  display: block; width: 100%; min-width: 0; min-height: 36px;
+  padding: 5px 10px 5px 38px; border-radius: 9px; border: 1px solid var(--sd-line);
+  background: var(--sd-ink); color: var(--sd-text); box-shadow: var(--sd-field-depth);
+  font-size: 16px;
+}
+.findTool input:focus-visible { outline: 2px solid var(--sd-ice); outline-offset: 1px; }
+.dialog .tool[hidden] { display: none; }
+.noMatches { padding: 1rem; text-align: center; color: var(--sd-silver); }
+@media (max-width: 639px) {
+  .dialog[data-tools-category="staff"] .sectionHeading h3 { font-size: 20px; }
+  .dialog[data-tools-category="staff"] .sectionHeading > span { font-size: 15px; }
+  .sectionHeading:has(.findTool) { flex-wrap: wrap; gap: 8px; }
+  .findTool { order: 1; flex-basis: 100%; max-width: none; }
+  .findTool input { min-height: 44px; }
+}

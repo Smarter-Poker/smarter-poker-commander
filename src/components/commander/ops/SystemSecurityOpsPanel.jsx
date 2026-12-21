@@ -188,7 +188,7 @@ export default function SystemSecurityOpsPanel() {
 
       {/* 1. First-Party Web Vitals & Slow-API Telemetry */}
       <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
-        <div className="p-4 border-b border-[#445E77] flex items-center justify-between gap-3">
+        <div className="p-4 border-b border-[#445E77] flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 bg-[#1054AE]/10 rounded-lg flex items-center justify-center">
               <Activity className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
