@@ -5,6 +5,7 @@ import clockStyles from '../../../styles/ClockGallery.module.css';
  * Configure, pair, and launch TV displays for wireless HDMI transmitters
  * Table Captain 1:1+ TV Device Pairing, Live Heartbeat Monitor & Remote Rotation Manager
  */
+import { copyText } from '../../../src/lib/commander/copyText';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
@@ -468,18 +469,16 @@ export default function DisplayManagement() {
   };
 
   const copyUrl = async (url, successText = 'Clean TV URL Copied To Clipboard') => {
-    try {
-      if (navigator?.clipboard?.writeText) {
-        await navigator.clipboard.writeText(url);
-        setCopied(url);
-        setToast({ type: 'success', text: successText });
-        setTimeout(() => setCopied(null), 2000);
-        return;
-      }
-      throw new Error('Clipboard Unavailable');
-    } catch {
-      setToast({ type: 'error', text: 'Clipboard Blocked On Non-HTTPS Origin - Copy URL Manually' });
+    const ok = await copyText(url);
+    if (ok) {
+      setCopied(url);
+      setToast({ type: 'success', text: successText });
+      setTimeout(() => setCopied(null), 2000);
+    } else {
+      setCopied(null);
+      setToast({ type: 'error', text: 'Clipboard Unavailable. Copy Manually.' });
     }
+    return ok;
   };
 
   const openDisplay = (path) => {

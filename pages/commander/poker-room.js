@@ -485,7 +485,7 @@ export default function PokerRoomFunctions() {
                   type="button"
                   onClick={() => setDismissedMismatchBanner(true)}
                   aria-label="Dismiss Room Notice"
-                  className="p-1.5 rounded-lg hover:bg-[#132A42] text-[#BDD0E2]"
+                  className="inline-grid place-items-center min-h-11 min-w-11 p-1.5 rounded-lg hover:bg-[#132A42] text-[#BDD0E2]"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -597,7 +597,7 @@ export default function PokerRoomFunctions() {
             <button
               type="button"
               onClick={() => fetchData()}
-              className="flex items-center gap-1 text-xs text-[#F2F7FF] active:text-[#0A4AA8]"
+              className="flex min-h-11 items-center gap-1 text-xs text-[#F2F7FF] active:text-[#0A4AA8]"
             >
               <RefreshCw className="w-3 h-3" /> Refresh
             </button>

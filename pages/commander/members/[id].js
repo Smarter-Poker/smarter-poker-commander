@@ -10,6 +10,7 @@
  * - Tabs: Overview, Sessions (member_id filtered), Transactions (Cashier), Comps, Tournaments, Notes
  * NO EMOJIS (per /no-emoji-commander)
  */
+import { copyText } from '../../../src/lib/commander/copyText';
 import { membershipPlanStatus } from '../../../src/lib/commander/memberDefaults';
 import useClubBranding from '../../../src/lib/commander/useClubBranding';
 import '../../../src/lib/idscan/registerPdf417Fallback';
@@ -1598,12 +1599,10 @@ function MemberProfileView({ id, staffSession }) {
         setToast({ type: 'error', text: json?.error || 'Could Not Generate Digital Member Pass' });
         return;
       }
-      if (navigator?.clipboard?.writeText) {
-        await navigator.clipboard.writeText(passUrl);
-        setToast({ type: 'success', text: 'Signed Digital Member Pass Link Copied - Send To Player Phone' });
-      } else {
-        setToast({ type: 'success', text: `Digital Pass URL: ${passUrl}` });
-      }
+      const copied = await copyText(passUrl);
+      setToast(copied
+        ? { type: 'success', text: 'Signed Digital Member Pass Link Copied - Send To Player Phone' }
+        : { type: 'error', text: 'Pass Generated. Could Not Copy Link. Use The Member QR Code.' });
     } catch {
       setToast({ type: 'error', text: 'Could Not Generate Digital Member Pass' });
     }

@@ -3,6 +3,7 @@
  * Tamper-Evident Signed High-Hand / BBJ Verification Pass Modal.
  * Renders the signed `v1.` verification QR URL for instant Cage scan payout verification.
  */
+import { copyText } from '../../../lib/commander/copyText';
 import { useState } from 'react';
 import { Check, Copy, Printer, ShieldCheck } from 'lucide-react';
 import { SatinButton, SatinDialog } from '../shared/Satin';
@@ -22,7 +23,8 @@ export default function SignedPromoPassModal({
   verifyQrDataUrl = '',
   recordId = '',
 }) {
-  const [copied, setCopied] = useState(false);
+  const [copy, setCopy] = useState(null);
+  const copied = copy?.url === verifyUrl && copy.ok;
   const generatedQr = useQrImage(verifyQrDataUrl ? '' : verifyUrl);
   const qrSrc = verifyQrDataUrl || generatedQr;
 
@@ -30,11 +32,7 @@ export default function SignedPromoPassModal({
 
   const handleCopy = async () => {
     if (!verifyUrl) return;
-    try {
-      await navigator.clipboard?.writeText(verifyUrl);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
-    } catch { /* ignore */ }
+    setCopy({ url: verifyUrl, ok: await copyText(verifyUrl) });
   };
 
   const handlePrint = () => {
@@ -104,7 +102,10 @@ export default function SignedPromoPassModal({
           </p>
         )}
 
-        <div className="mt-5 flex justify-end gap-2">
+        {copy?.url === verifyUrl && !copy.ok && (
+          <p role="alert" className="mt-3 break-all text-sm">Copy Blocked. Select This Link: {verifyUrl}</p>
+        )}
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
           {verifyUrl && (
             <SatinButton type="button" variant="secondary" size="sm" onClick={handleCopy}>
               {copied ? <Check className="w-3.5 h-3.5 mr-1" /> : <Copy className="w-3.5 h-3.5 mr-1" />}

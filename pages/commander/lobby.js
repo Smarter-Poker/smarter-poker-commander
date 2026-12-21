@@ -34,7 +34,7 @@ import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import { getCommanderLang, setCommanderLang, t } from '../../src/lib/commander/i18n';
 import { useTvScreen } from '../../src/lib/commander/tvScreen';
 import { requestElementFullscreen } from '../../src/lib/commander/tvViewportFit';
-import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinBadge } from '../../src/components/commander/shared/Satin';
 
 const GAMES_PER_PAGE = 6;
 
@@ -556,9 +556,9 @@ export default function LobbyDisplay() {
                         <div key={item.id} className="bg-[#040D18] border border-[#445E77]/40 rounded-lg p-3" data-testid={`lobby-tournament-${item.id}`}>
                           <p className="text-sm font-semibold text-white truncate">{item.name}</p>
                           <div className="flex items-center justify-between gap-2 mt-1.5 flex-wrap">
-                            <SatinChip selected={true} tone={badge.tone} className="min-h-[26px] px-2.5 py-0.5 text-[11px] font-bold pointer-events-none">
+                            <SatinBadge tone={badge.tone} className="min-h-[26px] px-2.5 py-0.5 text-[11px] font-bold pointer-events-none">
                               {badge.label}
-                            </SatinChip>
+                            </SatinBadge>
                             {item.buyin_amount && (
                               <span className="text-xs text-[#BDD0E2]">${item.buyin_amount}+${item.buyin_fee || 0}</span>
                             )}

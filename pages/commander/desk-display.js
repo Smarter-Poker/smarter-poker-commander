@@ -18,7 +18,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, AlertTriangle, Camera, PenTool, Loader2, RotateCcw } from 'lucide-react';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinBadge, SatinChip } from '../../src/components/commander/shared/Satin';
 import { apiData } from '../../src/lib/commander/apiShape';
 import useWakeLock from '../../src/hooks/useWakeLock';
 import { qrImageUrl } from '../../src/lib/commander/qrSymbol';
@@ -559,9 +559,9 @@ export default function DeskDisplayPage() {
                   className="px-4 py-3 rounded-2xl bg-[#0A1829] border border-[#445E77] flex items-center justify-between gap-3 flex-wrap"
                 >
                   <span className="text-lg font-bold text-[#F2F7FF] truncate">{item.name || 'Tournament'}</span>
-                  <SatinChip selected={true} tone={badge.tone} className="min-h-[34px] px-3 py-1 text-sm font-bold pointer-events-none">
+                  <SatinBadge tone={badge.tone} className="min-h-[34px] px-3 py-1 text-sm font-bold pointer-events-none">
                     {badge.label}
-                  </SatinChip>
+                  </SatinBadge>
                 </div>
               );
             })}

@@ -436,7 +436,7 @@ export default function StaffGuidePage() {
                       <button
                         type="button"
                         onClick={() => setActiveSection(filteredSections[currentIndex - 1].id)}
-                        className="flex items-center gap-2 text-sm text-[#BDD0E2] hover:text-white transition-colors"
+                        className="min-h-11 flex items-center gap-2 text-sm text-[#BDD0E2] hover:text-white transition-colors"
                       >
                         <ChevronLeft className="w-4 h-4" />
                         <span>{filteredSections[currentIndex - 1].title}</span>
@@ -449,7 +449,7 @@ export default function StaffGuidePage() {
                       <button
                         type="button"
                         onClick={() => setActiveSection(filteredSections[currentIndex + 1].id)}
-                        className="flex items-center gap-2 text-sm text-[#F2F7FF] hover:text-white transition-colors"
+                        className="min-h-11 flex items-center gap-2 text-sm text-[#F2F7FF] hover:text-white transition-colors"
                       >
                         <span>{filteredSections[currentIndex + 1].title}</span>
                         <ChevronRight className="w-4 h-4" />

@@ -689,7 +689,7 @@ export default function StaffSchedule() {
               <button
                 type="button"
                 onClick={goToday}
-                className="mt-1 px-3 py-1 text-xs font-semibold text-[#F2F7FF] border border-[#1054AE]/40 rounded-md hover:bg-[#0C55C0]/20"
+                className="min-h-11 mt-1 px-3 py-1 text-xs font-semibold text-[#F2F7FF] border border-[#1054AE]/40 rounded-md hover:bg-[#0C55C0]/20"
               >
                 Jump To Today
               </button>

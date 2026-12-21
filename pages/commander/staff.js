@@ -7,6 +7,7 @@ import CobaltWorkspace, { CobaltMetrics, CobaltSection } from '../../src/compone
  * XSS-safe Reprint QR Badge, and PIN-terminal claim codes.
  * NO EMOJIS - Lucide icons only.
  */
+import { copyText } from '../../src/lib/commander/copyText';
 import { readStaffOverride, saveStaffOverride } from '../../src/lib/commander/staffOverride';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
@@ -894,11 +895,11 @@ export default function CommanderStaffPage() {
                     <SatinButton
                       variant="secondary"
                       size="sm"
-                      onClick={() => {
-                        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-                          navigator.clipboard.writeText(guestPassResult.token).catch(() => {});
-                        }
-                        setToast({ type: 'success', text: 'Guest Dealer Pass Token Copied' });
+                      onClick={async () => {
+                        const ok = await copyText(guestPassResult.token);
+                        setToast(ok
+                          ? { type: 'success', text: 'Guest Dealer Pass Token Copied' }
+                          : { type: 'error', text: 'Could Not Copy Guest Dealer Pass Token' });
                       }}
                     >
                       Copy Token

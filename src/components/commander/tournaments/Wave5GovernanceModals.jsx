@@ -9,6 +9,7 @@
  *
  * Loaded lazily via next/dynamic({ ssr: false }).
  */
+import { copyText } from '../../../lib/commander/copyText';
 import { useState, useMemo, useEffect } from 'react';
 import {
   AlertTriangle,
@@ -505,11 +506,11 @@ export function Wave5PotsAndLastCallModal({
     [minutesRemaining, guaranteedPool, currentPrizePool, startingStack, currentBigBlind]
   );
 
-  const handleCopyCampaignBanner = () => {
-    if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      navigator.clipboard.writeText(lastCall.lobby_banner_text).catch(() => {});
-    }
-    onToast?.({ type: 'success', text: 'Copied Last-Call Late-Reg Campaign Banner.' });
+  const handleCopyCampaignBanner = async () => {
+    const ok = await copyText(lastCall.lobby_banner_text);
+    onToast?.(ok
+      ? { type: 'success', text: 'Copied Last-Call Late-Reg Campaign Banner.' }
+      : { type: 'error', text: 'Could Not Copy Campaign Banner' });
   };
 
   return (
