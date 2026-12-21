@@ -17,6 +17,7 @@ import {
 } from '../../../../src/lib/home-games/publicGroupBoundary';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { respondToHomeGamesDbError } from '../../../../src/lib/home-games/homeGamesDbError';
+import { joinCodeAccountCaller, joinCodeAddressCaller, joinCodeLookupAllowed } from '../../../../src/lib/home-games/joinCodeGuessBudget';
 
 let _supabase = null;
 function getSupabase() {
@@ -99,7 +100,14 @@ async function getClubByCode(req, res, code) {
       .eq('is_active', true)
       .maybeSingle();
 
-    if (error || !group) {
+    if (error) {
+      return res.status(404).json({ error: 'Club Not Found. Check The Code And Try Again.' });
+    }
+    // Wrong codes are counted per address in Postgres, and a locked address
+    // is refused before it learns whether this code exists
+    // (src/lib/home-games/joinCodeGuessBudget.js).
+    if (!(await joinCodeLookupAllowed(getSupabase(), res, { caller: joinCodeAddressCaller(req), found: Boolean(group) }))) return;
+    if (!group) {
       return res.status(404).json({ error: 'Club Not Found. Check The Code And Try Again.' });
     }
 
@@ -162,7 +170,13 @@ async function joinClubByCode(req, res, code) {
       .eq('is_active', true)
       .maybeSingle();
 
-    if (groupError || !group) {
+    if (groupError) {
+      return res.status(404).json({ error: 'Club Not Found. Check The Code And Try Again.' });
+    }
+    // The same wrong-code budget as the lookup above, counted on the verified
+    // account: signing in is not a way around it.
+    if (!(await joinCodeLookupAllowed(getSupabase(), res, { caller: joinCodeAccountCaller(user.id), found: Boolean(group) }))) return;
+    if (!group) {
       return res.status(404).json({ error: 'Club Not Found. Check The Code And Try Again.' });
     }
 
