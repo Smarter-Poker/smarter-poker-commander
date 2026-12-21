@@ -407,7 +407,7 @@ export default function VerifyReceiptPage() {
   const isPoints = result?.amount_unit === 'points';
 
   return (
-    <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] overflow-x-hidden">
+    <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] overflow-x-clip">
       <SEOHead
         title="Verify Receipt | Club Commander"
         description="Verify Tamper-Evident Signed Poker Room Payout Slips And Comp Vouchers Against The Live Audit Ledger."
@@ -417,7 +417,7 @@ export default function VerifyReceiptPage() {
       <header
         className="border-b border-[#2F4A64] sticky z-30"
         style={{
-          top: 'var(--app-header-height, 0px)',
+          top: 'calc(var(--app-header-height, 0px) + var(--approved-header-safe-top, 0px))',
           backgroundImage: 'var(--sd-navy)',
           boxShadow: 'var(--sd-panel-depth)',
         }}
@@ -431,10 +431,10 @@ export default function VerifyReceiptPage() {
               <ShieldCheck className="w-5 h-5 text-[#FFFFFF]" aria-hidden="true" />
             </div>
             <div className="min-w-0">
-              <h1 className="text-lg sm:text-xl font-extrabold text-[#F2F7FF] truncate">
+              <h1 className="text-lg sm:text-xl font-extrabold text-[#F2F7FF] leading-tight">
                 Receipt Verification
               </h1>
-              <p className="text-xs text-[#BDD0E2] truncate">
+              <p className="text-xs text-[#BDD0E2] leading-snug">
                 Tamper-Evident Payout Slip And Comp Voucher Authenticity Check
               </p>
             </div>

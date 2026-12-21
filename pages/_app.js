@@ -274,7 +274,7 @@ export default function CommanderApp({ Component, pageProps }) {
   return (
     <PageHelpHost>
       <PageHeaderSlotContext.Provider value={renderPageHeader}>
-        <div className={`smarterdesign cmd-sd ${rajdhani.variable}${usePublicStage ? ' commander-public-screen' : ''}${showPublicHeader ? ' commander-public-screen--with-header' : ''}${useTvViewportStage && !showPublicHeader ? ' commander-public-screen--tv-stage' : ''}`} data-commander-sd="" data-staff-workspace={staffWorkspace ? '' : undefined} data-standalone-material={standaloneMaterial ? '' : undefined}>
+        <div className={`smarterdesign cmd-sd ${rajdhani.variable}${usePublicStage ? ' commander-public-screen' : ''}${showPublicHeader ? ' commander-public-screen--with-header' : ''}${useTvViewportStage && !showPublicHeader ? ' commander-public-screen--tv-stage' : ''}`} data-commander-sd="" data-commander-route={router.pathname} data-staff-workspace={staffWorkspace ? '' : undefined} data-standalone-material={standaloneMaterial ? '' : undefined}>
           {needsAppHeader && <StandaloneGlobalHeader />}
           {/* Standalone staff routes do not render CommanderLayout, so the
               image header comes from here (no entry = no header). */}

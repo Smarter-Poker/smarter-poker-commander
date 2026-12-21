@@ -106,3 +106,90 @@
     min-width: 44px;
   }
 }
+
+/* Carry the operations hierarchy into room, desk and director tools. The
+   artwork and bezel stay in CommanderImageHeader. */
+@media screen {
+  .cmd-sd[data-staff-workspace] .cmd-page-bar--toolbar {
+    padding: 10px 12px;
+    border-radius: 10px;
+    margin-block-end: 12px;
+  }
+  .cmd-sd[data-staff-workspace] .cmd-page-bar--toolbar [role="status"] {
+    font-size: .9rem;
+    line-height: 1.4;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  .cmd-sd[data-staff-workspace] .cmd-page-bar--toolbar > div > div > .flex {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+  .cmd-sd[data-staff-workspace] :is(.cmd-panel, .cmd-satin-panel, .cmd-card) > :is(h2, h3):first-child {
+    text-wrap: balance;
+    padding-bottom: 9px;
+    margin-bottom: 12px;
+    border-bottom: 1px solid var(--sd-line);
+  }
+  .cmd-sd[data-staff-workspace] :is(.cmd-panel, .cmd-satin-panel) > :is(h2, h3) svg {
+    color: var(--sd-ice);
+  }
+  .cmd-sd[data-staff-workspace] .cmd-metric-card { gap: 4px; font-variant-numeric: tabular-nums; }
+  .cmd-sd[data-staff-workspace] .cmd-metric-value { font-weight: 750; }
+  .cmd-sd[data-staff-workspace] .cmd-metric-label { font-weight: 500; }
+  .cmd-sd[data-staff-workspace] tbody td { font-variant-numeric: tabular-nums; }
+  .cmd-sd[data-staff-workspace] tbody tr:focus-within { outline: 2px solid var(--sd-ice); outline-offset: -2px; }
+  .cmd-sd[data-commander-route^="/commander/docs"] .cmd-panel :is(p,li) { line-height: 1.6; max-width: 72ch; }
+  .cmd-sd[data-commander-route^="/commander/docs"] a.cmd-panel:is(:hover,:focus-visible) { border-color: var(--sd-ice); }
+  .cmd-sd[data-staff-workspace] :is(.cmd-input, .cmd-page-bar, .wl-toolbar, .wl-tools, .cmd-panel) :focus-visible {
+    outline: 2px solid var(--sd-ice);
+    outline-offset: 2px;
+  }
+}
+@media screen and (max-width: 639px) {
+  .cmd-sd[data-staff-workspace] .cmd-page-bar--toolbar { padding: 9px; }
+  .cmd-sd[data-staff-workspace] .cmd-page-bar--toolbar [role="status"]:not(:only-child) {
+    flex-basis: 100%;
+    border-bottom: 1px solid var(--sd-line);
+    padding: 2px 2px 8px;
+  }
+  .cmd-sd[data-staff-workspace] .cmd-page-bar--toolbar > div > div > .flex:has(> button) {
+    flex: 1 0 100%;
+    justify-content: flex-start;
+  }
+  .cmd-sd[data-staff-workspace] .cmd-page-bar--toolbar :is(button,a):not([class*=" w-"]) {
+    height: auto;
+    white-space: normal;
+    justify-content: center;
+    max-width: 100%;
+    padding-block: 8px;
+  }
+  .cmd-sd[data-staff-workspace] .cmd-page-bar--toolbar ~ .px-4:not(.fixed,.border),
+  .cmd-sd[data-staff-workspace] .cmd-page-bar--toolbar + .p-4:not(.fixed,.border) { padding-inline: 0; }
+  .cmd-sd[data-staff-workspace] .cmd-page-bar--toolbar + :is(.pt-3,.py-3,.py-4,.p-4):not(.border) { padding-top: 0; }
+  .cmd-sd[data-staff-workspace] :is(.cmd-panel, .cmd-satin-panel):is(.p-6,.p-8) { padding: 16px; }
+  .cmd-sd[data-staff-workspace] :is(.cmd-input, .wl-toolbar input, form input[type="search"], .cmd-satin-panel select) {
+    min-width: 0;
+    max-width: 100%;
+    min-height: 44px;
+    font-size: 1rem;
+  }
+  .cmd-sd[data-staff-workspace] :is(.cmd-panel, .wl-tools, .wl-toolbar, .cmd-display-card, [role="tablist"]) :is(.cmd-satin-btn, .cmd-satin-chip, .cmd-btn, [role="tab"]) {
+    min-height: 44px;
+    overflow-wrap: anywhere;
+  }
+  .cmd-sd[data-staff-workspace] .cmd-display-card > .flex-wrap > :is(button,a) {
+    flex: 1 0 auto;
+    height: auto;
+    white-space: normal;
+    padding-block: 8px;
+  }
+  .cmd-sd[data-staff-workspace] .cmd-clock-transport {
+    width: min(100%, 24rem);
+    justify-content: space-between;
+    gap: clamp(4px, 1.5vw, 10px);
+  }
+  .cmd-sd[data-staff-workspace] .cmd-clock-transport button { min-width: 44px; }
+  .cmd-sd[data-staff-workspace] .cmd-clock-transport button:nth-child(3) { min-width: 64px; }
+}

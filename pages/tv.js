@@ -334,7 +334,7 @@ export default function TvPairingPage() {
         noindex={true}
       />
       <main
-        className="h-screen w-screen overflow-hidden flex flex-col justify-between select-none"
+        className="cmd-pair-board h-screen w-screen overflow-hidden flex flex-col justify-between select-none"
         data-tv-pairing-screen="1"
         style={{
           background: '#040D18',
@@ -428,7 +428,7 @@ export default function TvPairingPage() {
             </div>
           </section>
         ) : (
-          <section style={{ flex: 1, display: 'grid', gridTemplateColumns: 'minmax(0, 1.25fr) minmax(0, 0.75fr)', gap: '3vw', alignItems: 'center', minHeight: 0, padding: '2vh 0' }}>
+          <section className="cmd-pair-steps" style={{ flex: 1, display: 'grid', gridTemplateColumns: 'var(--pair-columns, minmax(0, 1.25fr) minmax(0, 0.75fr))', gap: '3vw', alignItems: 'center', minHeight: 0, padding: '2vh 0' }}>
             {/* Left: Pairing Code + Instructions */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '2vh' }}>
               <div>
@@ -456,7 +456,7 @@ export default function TvPairingPage() {
                 </div>
               </div>
 
-              <ol style={{ display: 'flex', flexDirection: 'column', gap: '1.5vh', listStyle: 'none', margin: 0, padding: 0, fontSize: 'clamp(15px, 2.7vh, 28px)', lineHeight: 1.35, color: '#F2F7FF' }}>
+              <ol style={{ display: 'flex', flexDirection: 'column', gap: '1.5vh', listStyle: 'none', margin: 0, padding: 0, fontSize: 'clamp(15px, min(4.8vw, 2.7vh), 28px)', lineHeight: 1.35, color: '#F2F7FF' }}>
                 <li style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
                   <span style={{ width: 38, height: 38, borderRadius: 999, background: '#1054AE', color: '#FFFFFF', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>1</span>
                   <span>Scan With A Staff Phone Or Open <strong>Displays</strong> In Club Commander.</span>

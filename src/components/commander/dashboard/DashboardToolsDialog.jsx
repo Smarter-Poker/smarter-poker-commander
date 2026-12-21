@@ -73,9 +73,8 @@ const toolDescriptions = {
 
 export default function DashboardToolsDialog({ card, staff, tier, onClose, onSelect, isLocked, badges }) {
   const dialogRef = useRef(null);
-  const searchable = card.id === 'staff' || card.id === 'reports';
   const [filter, setFilter] = useState(null);
-  const active = searchable && filter?.category === card.id;
+  const active = filter?.category === card.id;
   const matches = active ? filter.matches : null;
   const count = matches?.size ?? card.features.length;
   function findTools(event) {
@@ -93,17 +92,15 @@ export default function DashboardToolsDialog({ card, staff, tier, onClose, onSel
   }
   const heroImage = approvedHeroCategories.has(card.id) ? `${card.image}-approved` : card.image;
   const containTab = (event) => {
-    if (event.key !== 'Tab') return;
-    const controls = [...dialogRef.current.querySelectorAll('button:not([disabled]), input:not([disabled]), a[href], summary')].filter(control => control.getClientRects().length);
-    const first = controls[0];
-    const last = controls[controls.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last?.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first?.focus();
-    }
+    if (event.key !== 'Tab' || event.ctrlKey || event.metaKey || event.altKey) return;
+    // WebKit can skip buttons after the search field. Walk the visible
+    // controls in both directions, including after filtering the list.
+    const controls = [...dialogRef.current.querySelectorAll('button:enabled, input:enabled, a[href], summary')]
+      .filter(control => control.tabIndex >= 0 && control.getClientRects().length);
+    const index = controls.indexOf(document.activeElement);
+    if (index < 0) return;
+    event.preventDefault();
+    controls[(index + (event.shiftKey ? -1 : 1) + controls.length) % controls.length].focus();
   };
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -138,12 +135,12 @@ export default function DashboardToolsDialog({ card, staff, tier, onClose, onSel
           {card.id === 'floor' && <FloorAttention staff={staff} tier={tier} />}
           <div className={styles.sectionHeading}>
             <h3>Choose A Tool</h3>
-            {searchable && <label className={styles.findTool}>
+            <label className={styles.findTool}>
               <Search size={17} aria-hidden="true" />
               <input type="search" aria-label="Find A Tool" placeholder="Find A Tool"
                 value={active ? filter.value : ''} onChange={findTools} />
-            </label>}
-            <span aria-live={searchable ? 'polite' : undefined}>{count} {count === 1 ? 'Tool' : 'Tools'}</span>
+            </label>
+            <span aria-live="polite">{count} {count === 1 ? 'Tool' : 'Tools'}</span>
           </div>
           {matches?.size === 0 && <p className={styles.noMatches}>No Tools Match Your Search.</p>}
           <div className={styles.tools}>

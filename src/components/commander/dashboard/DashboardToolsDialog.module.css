@@ -432,8 +432,8 @@
 .dialog .tool[hidden] { display: none; }
 .noMatches { padding: 1rem; text-align: center; color: var(--sd-silver); }
 @media (max-width: 639px) {
-  .dialog[data-tools-category="staff"] .sectionHeading h3 { font-size: 20px; }
-  .dialog[data-tools-category="staff"] .sectionHeading > span { font-size: 15px; }
+  .dialog:not([data-tools-category="reports"]) .sectionHeading h3 { font-size: 20px; }
+  .dialog:not([data-tools-category="reports"]) .sectionHeading > span { font-size: 15px; }
   .sectionHeading:has(.findTool) { flex-wrap: wrap; gap: 8px; }
   .findTool { order: 1; flex-basis: 100%; max-width: none; }
   .findTool input { min-height: 44px; }
