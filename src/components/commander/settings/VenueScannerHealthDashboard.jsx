@@ -132,7 +132,7 @@ export default function VenueScannerHealthDashboard({ venueId }) {
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           <select
             aria-label="Scanner Health Window"
             value={hours}

@@ -634,7 +634,7 @@ export default function CommanderStaffPage() {
           status={venue?.name}
           className="max-w-7xl mx-auto px-4 py-1.5"
         >
-          <div className="flex items-center gap-2 ml-auto">
+          <div className="grid grid-cols-3 items-stretch gap-2 ml-auto min-w-0 sm:flex sm:items-center">
             <SatinButton
               variant="secondary"
               size="sm"
