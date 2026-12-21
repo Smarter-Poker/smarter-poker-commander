@@ -11,6 +11,7 @@
  *  - Uses useConfirmAction modal confirmation, scoped API key permissions/expiry, Venue Detail drawer,
  *    loading/error guard in VenueSettingsModal, and real-time useCommanderSync.
  */
+import { copyText } from '../../../src/lib/commander/copyText';
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
@@ -209,10 +210,15 @@ function ApiKeysModal({ isOpen, onClose, venues, initialVenueId, requestConfirm,
     return '********...';
   }
 
-  function handleCopyKey(key) {
+  async function handleCopyKey(key) {
     const full = getFullKey(key);
     if (!full) return;
-    navigator.clipboard.writeText(full).catch(() => {});
+    setCopiedKey(null);
+    if (!await copyText(full)) {
+      setError('Could Not Copy API Key. Select It Manually.');
+      return;
+    }
+    setError(null);
     setCopiedKey(key.id);
     setTimeout(() => setCopiedKey(null), 2000);
   }

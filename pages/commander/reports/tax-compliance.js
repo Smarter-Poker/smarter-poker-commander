@@ -9,6 +9,7 @@
  *  - Wires PATCH /api/commander/tax/w2g (Player Acknowledgment, Notes, 24% Backup Withholding)
  *  - Manual Jackpot / High Hand Tax Event Entry + YTD Per-Player Summary + Annual 1096/W-2G CSV
  */
+import { copyText } from '../../../src/lib/commander/copyText';
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
@@ -603,10 +604,8 @@ export default function TaxCompliance() {
     const root = witnessSummary?.merkle_root || '';
     if (!root) return;
     try {
-      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-        await navigator.clipboard.writeText(root);
-        setToast({ type: 'success', msg: 'Merkle Root Copied To Clipboard' });
-      }
+      if (!await copyText(root)) throw new Error('Clipboard Unavailable');
+      setToast({ type: 'success', msg: 'Merkle Root Copied To Clipboard' });
     } catch {
       setToast({ type: 'error', msg: 'Could Not Copy Merkle Root' });
     }

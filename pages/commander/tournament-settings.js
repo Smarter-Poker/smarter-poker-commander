@@ -49,6 +49,7 @@ import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { apiData, asArray, apiFailed, readJson } from '../../src/lib/commander/apiShape';
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 import { addDaysToKey, businessDateKey, zonedTimeToDate, zonedParts } from '../../src/lib/commander/businessDate';
+import { SatinSwitch } from '../../src/components/commander/shared/SatinForms';
 import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
 import dynamic from 'next/dynamic';
 const TournamentToolsPanel = dynamic(() => import('../../src/components/commander/settings/TournamentToolsPanel'), { ssr: false });
@@ -138,7 +139,8 @@ export default function TournamentSettingsPage() {
         field?.focus();
         setEditTarget('');
     }, [review, editTarget]);
-    const [shotClockEnabled, setShotClockEnabled] = useState(false);
+    // Null follows each template. An explicit Off must override an enabled template.
+    const [shotClockEnabled, setShotClockEnabled] = useState(null);
     const [shotClockSeconds, setShotClockSeconds] = useState(30);
     const [parentEvents, setParentEvents] = useState([]);
 
@@ -673,9 +675,10 @@ export default function TournamentSettingsPage() {
                     const tplSettings = (launchTemplate.settings && typeof launchTemplate.settings === 'object') ? launchTemplate.settings : {};
                     const baseSc = normalizeShotClockConfig(launchTemplate);
                     const resolvedSc = {
-                        enabled: Boolean(shotClockEnabled || baseSc.enabled),
+                        enabled: shotClockEnabled ?? baseSc.enabled,
                         seconds: shotClockEnabled ? shotClockSeconds : (baseSc.seconds || 30),
-                        time_bank_chips: baseSc.time_bank_chips || 6,
+                        time_bank_chips: baseSc.enabled ? baseSc.time_bank_chips : 6,
+                        time_bank_seconds: baseSc.time_bank_seconds,
                     };
                     return {
                         ...tplSettings,
@@ -1643,14 +1646,12 @@ export default function TournamentSettingsPage() {
                                     <p className="text-xs text-[#9FB3C8]">Per-Hand Decision Timer Visible On Dealer Tablets</p>
                                 </div>
                             </div>
-                            <SatinButton variant={shotClockEnabled ? 'danger' : 'secondary'}
-                                onClick={() => setShotClockEnabled(!shotClockEnabled)}
-                                aria-label="Toggle Shot Clock"
-                                className={`relative w-12 h-6 rounded-full transition-colors ${shotClockEnabled ? '' : ''}`}
-                            >
-                                <div className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-transform ${shotClockEnabled ? 'translate-x-[26px]' : 'translate-x-0.5'}`} />
-                            </SatinButton>
+                            <SatinSwitch label="Toggle Shot Clock" checked={shotClockEnabled === true}
+                                onChange={setShotClockEnabled} />
                         </div>
+                        {shotClockEnabled === null
+                            ? <p className="text-xs text-[#BDD0E2]">Using Template Shot Clock Settings</p>
+                            : <SatinButton variant="secondary" onClick={() => setShotClockEnabled(null)}>Use Template Shot Clock</SatinButton>}
                         {shotClockEnabled && (
                             <div className="mt-3 pt-3 border-t border-[#1E3A5F]">
                                 <p className="text-xs text-[#9FB3C8] mb-2">Decision Time</p>

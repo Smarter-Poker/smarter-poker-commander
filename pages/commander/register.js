@@ -1055,7 +1055,7 @@ export default function RegisterPage() {
                         type="button"
                         onClick={() => setShowPassword(!showPassword)}
                         aria-label={showPassword ? 'Hide Password' : 'Show Password'}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-[#9FB3C8] hover:text-[#F2F7FF]"
+                        className="absolute right-0 top-1/2 -translate-y-1/2 h-11 w-11 inline-grid place-items-center text-[#9FB3C8] hover:text-[#F2F7FF]"
                       >
                         {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                       </button>

@@ -55,7 +55,12 @@ const AUDIT_SHOTS_DIR = process.env.AUDIT_SHOTS_DIR || '';
 
 // Routes that intentionally omit the global header (display/TV-connected screens
 // per PR #452 / isDisplayOrTvRoute in pages/_app.js, plus chroma overlays).
+const PAIRING_ROUTES = new Map([
+  ['/commander/desk-display', 'Pair This Counter Screen'],
+  ['/commander/tv', 'Wall TV Quick Pairing'],
+]);
 const NO_GLOBAL_HEADER_ROUTES = new Set([
+  ...PAIRING_ROUTES.keys(),
   '/commander/kiosk',
   '/commander/lobby',
   '/commander/player/[tableNumber]',
@@ -89,6 +94,12 @@ const CI_REPRESENTATIVE_ROUTES = [
   '/commander/staff',
   '/commander/game-types',
   '/commander/tournaments',
+  '/commander/tournament-maintenance',
+  '/commander/tournament-settings',
+  '/commander/desk-display',
+  '/commander/tv',
+  '/commander/rewards/[venueId]',
+  '/commander/pass/[token]',
   '/commander/promotions',
   '/commander/displays',
   '/commander/system-info',
@@ -102,6 +113,8 @@ function materializeRoute(route: string): string {
     .replace(/\[tournamentId\]/g, 'demo-t1')
     .replace(/\[tableNumber\]/g, '1')
     .replace(/\[code\]/g, 'DEMO123')
+    .replace(/\[venueId\]/g, '3706')
+    .replace(/\[token\]/g, 'demo-pass-token')
     .replace(/\[id\]/g, route.includes('/tournaments/') ? 'demo-t1' : route.includes('/table/') ? 'demo-table-1' : 'demo-1');
 }
 
@@ -606,6 +619,11 @@ test.describe('Club Commander visual contract (every page, sub-page, and pop-up)
 
       const expectsPageImageHeader = Boolean(PAGE_HEADERS[route]) && !page.url().includes('/pin-entry');
       const isOutputOnly = expectsNoGlobalHeader(route);
+      const pairingTitle = PAIRING_ROUTES.get(route);
+      if (pairingTitle) {
+        await expect(page.getByText(pairingTitle, { exact: true })).toBeVisible();
+        await expect(page.locator('header.approved-global-header')).toHaveCount(0);
+      }
       const res = await runVisualAuditOnPage(page, route, expectsPageImageHeader, isOutputOnly);
       report.push(res);
 
@@ -1317,4 +1335,91 @@ test.describe('Club Commander visual contract (every page, sub-page, and pop-up)
 
     expect(pageErrors, 'Wave 2 uncaught page errors').toEqual([]);
   });
+});
+
+test('station copy on a narrow phone reports denied writes and only confirms the selected URL', async ({ page }) => {
+  await seedMockStaffAndApis(page);
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.addInitScript(() => {
+    let blocked = true;
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: async (text: string) => {
+        if (blocked) { blocked = false; throw new Error('Permission denied'); }
+        sessionStorage.setItem('station-copy', text);
+      },
+    } });
+  });
+  await page.goto('/commander/install');
+  const copy = page.getByRole('button', { name: 'Copy Station URL' });
+  await copy.click();
+  await expect(page.getByText(/Copy Blocked. Select The Station URL/)).toBeVisible();
+  await expect(page.getByText('Copied URL')).toHaveCount(0);
+  await copy.click();
+  await expect(page.getByText('Copied URL')).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem('station-copy'))).toBe(new URL('/commander/dashboard', page.url()).href);
+  await page.getByRole('button', { name: 'Player Check-In Kiosk', exact: true }).click();
+  await expect(copy).toBeVisible();
+  await expect(page.getByText(/Copy Blocked. Select The Station URL/)).toHaveCount(0);
+});
+
+test('fleet tools distinguish a refused log from a failed clipboard write', async ({ page }) => {
+  await seedMockStaffAndApis(page);
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.addInitScript(() => {
+    let copied = false;
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: async () => {
+        if (copied) throw new Error('Denied');
+        copied = true;
+      },
+    } });
+  });
+  let attempts = 0;
+  await page.route('**/api/commander/dealer/device-token*', route => {
+    const request = route.request();
+    if (request.method() !== 'POST' || request.postDataJSON()?.action !== 'send_health_digest') return route.fallback();
+    attempts++;
+    return attempts === 1
+      ? route.fulfill({ status: 503, json: { success: false } })
+      : route.fulfill({ json: { success: true, data: { recorded: true } } });
+  });
+  await page.goto('/commander/table-tablets');
+  await page.getByTestId('fleet-tools-nav-btn').click();
+  const record = page.getByTestId('record-health-digest-btn');
+  await record.click();
+  await expect(page.getByRole('status').filter({ hasText: /Log Entry Not Confirmed.*Digest Copied/ })).toBeVisible();
+  await record.click();
+  await expect(page.getByRole('status').filter({ hasText: /Digest Logged.*Copy Blocked/ })).toBeVisible();
+  expect(attempts).toBe(2);
+});
+
+test('narrow tournament level controls are finger sized and can edit a level', async ({ page }) => {
+  await seedMockStaffAndApis(page);
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.goto('/commander/tournaments/demo-t1/settings');
+  const insert = page.getByTitle('Insert Break After').first();
+  await expect(insert).toBeAttached();
+  for (const title of ['Move Up', 'Move Down', 'Insert Break After', 'Remove Level']) {
+    const button = page.getByTitle(title, { exact: true }).first();
+    const box = await button.boundingBox();
+    expect(box?.height, title).toBeGreaterThanOrEqual(44);
+    expect(box?.width, title).toBeGreaterThanOrEqual(44);
+  }
+  const breaks = page.getByTitle('Remove Break', { exact: true });
+  const before = await breaks.count();
+  await insert.click();
+  await expect(breaks).toHaveCount(before + 1);
+  await breaks.first().click();
+  await expect(breaks).toHaveCount(before);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
+
+test('desk status includes the default station and never reports an unverified printer online', async ({ page }) => {
+  await seedMockStaffAndApis(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/commander/print-station');
+  const panel = page.getByRole('region', { name: 'Receipt Station Readiness' });
+  await panel.getByRole('button', { name: 'Check Desk Printers' }).click();
+  await expect(panel.getByText('Printer Check Unavailable')).toHaveCount(3);
+  await expect(panel.getByText('Printer Online')).toHaveCount(0);
 });

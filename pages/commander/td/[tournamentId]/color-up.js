@@ -1335,7 +1335,7 @@ ${raceOrder.map(r => `<tr>
                 Denominations In Play
               </span>
               <button onClick={handleResetDenoms}
-                className="text-xs text-[#F2F7FF] font-semibold px-2 py-1 rounded-lg active:bg-[#132A42]">
+                className="min-h-11 text-xs text-[#F2F7FF] font-semibold px-2 py-1 rounded-lg active:bg-[#132A42]">
                 Reset
               </button>
             </div>
@@ -1406,7 +1406,7 @@ ${raceOrder.map(r => `<tr>
               Chips Held Per Player
             </h2>
             <button onClick={handleClearCounts}
-              className="text-xs text-[#F2F7FF] font-semibold px-2 py-1 rounded-lg active:bg-[#132A42]">
+              className="min-h-11 text-xs text-[#F2F7FF] font-semibold px-2 py-1 rounded-lg active:bg-[#132A42]">
               Clear All
             </button>
           </div>

@@ -352,7 +352,7 @@ async function audit(action, staff, metadata, req) {
       : metadata.device_id
         ? `Tablet ${String(metadata.device_id).slice(-8).toUpperCase()}`
         : 'Floor Devices';
-    await logAction(
+    return await logAction(
       { action, category: 'settings' },
       {
         venueId: staff.venue_id,
@@ -2722,7 +2722,15 @@ export default async function handler(req, res) {
       if (Object.hasOwn(body, 'venue_id') && denyCrossVenue(res, manager, body, 'Fleet Health Digest')) return;
       const summary = String(body.summary || '').trim().slice(0, 1500);
       const counts = body.counts && typeof body.counts === 'object' ? body.counts : {};
-      await audit('tablet_health_digest', manager, { summary, counts }, req);
+      // This action's only durable effect is the audit entry. A missing
+      // receipt cannot be treated as an optional audit failure here.
+      const receipt = await audit('tablet_health_digest', manager, { summary, counts }, req);
+      if (!receipt) {
+        return res.status(503).json({
+          success: false,
+          error: { code: 'DIGEST_UNCONFIRMED', message: 'Could Not Confirm The Health Digest In The Log' },
+        });
+      }
       return res.status(200).json({
         success: true,
         data: { recorded: true, timestamp: new Date().toISOString(), counts },

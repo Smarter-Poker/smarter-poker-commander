@@ -84,6 +84,16 @@ export const SatinChip = forwardRef(function SatinChip(
   );
 });
 
+// Informational status on a player display is never a toggle or a tab stop.
+export function SatinBadge({ tone, className, children }) {
+  return (
+    <span className={cx('cmd-satin-chip', 'cmd-satin-badge', className)}
+      data-tone={pick(tone, ['default', 'danger'], 'default')}>
+      {children}
+    </span>
+  );
+}
+
 /**
  * A satin surface. `depth="raised"` is a page panel; `depth="inset"` is a
  * quieter nested panel; `depth="row"` is a list row. `as` picks the element.

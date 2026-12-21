@@ -1985,7 +1985,7 @@ export default function WaitlistDesk() {
         .wl-card-heading { padding:8px 10px; display:grid; grid-template-columns:32px minmax(0,1fr) 32px; font-size:clamp(18px,2vw,24px); }
         .wl-game-identity { display:flex; align-items:center; justify-content:center; gap:clamp(10px,2vw,28px); min-width:0; }
         .wl-game-identity .wl-count { flex:none; }
-        .wl-game-title { min-width:0; overflow-wrap:anywhere; padding:0; border:0; background:transparent; color:white; font:inherit; font-size:1em; font-weight:800; cursor:pointer; }
+        .wl-game-title { min-height:44px; min-width:0; overflow-wrap:anywhere; padding:0; border:0; background:transparent; color:white; font:inherit; font-size:1em; font-weight:800; cursor:pointer; }
         .wl-count { display:grid; text-align:center; font-size:.75em; line-height:1.15; color:white; }
         .wl-call-receipt { display:flex; align-items:center; gap:6px 12px; flex-wrap:wrap; width:100%; font-size:12px; color:var(--sd-silver, #c5dcef); }
         .wl-call-receipt button { cursor:pointer; color:var(--sd-text, #eaf6ff); padding:4px 9px; background:var(--sd-surface-elevated, #11283e); border:1px solid var(--sd-line, #49657c); border-radius:5px; }
