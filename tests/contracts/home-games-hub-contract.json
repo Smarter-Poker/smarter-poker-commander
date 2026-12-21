@@ -97,7 +97,7 @@
       "handler": "pages/api/home-games/groups/[id].js",
       "callers": [
         "src/components/social/ClubPageDashboard.jsx",
-        "pages/hub/commander/home-games/[id]/manage.js"
+        "src/components/home-games/manage/SettingsTab.jsx"
       ],
       "query": {},
       "body": {
@@ -123,7 +123,7 @@
       "hub_path": "/api/commander/home-games/groups/:id",
       "handler": "pages/api/home-games/groups/[id].js",
       "callers": [
-        "pages/hub/commander/home-games/[id]/manage.js"
+        "src/components/home-games/manage/SettingsTab.jsx"
       ],
       "query": {},
       "body": {},
@@ -178,7 +178,7 @@
       "hub_path": "/api/commander/home-games/groups/:id/members",
       "handler": "pages/api/home-games/groups/[id]/members.js",
       "callers": [
-        "pages/hub/commander/home-games/[id]/manage.js"
+        "src/components/home-games/manage/MembersTab.jsx"
       ],
       "query": {},
       "body": {
@@ -193,7 +193,7 @@
       "hub_path": "/api/commander/home-games/groups/:id/members",
       "handler": "pages/api/home-games/groups/[id]/members.js",
       "callers": [
-        "pages/hub/commander/home-games/[id]/manage.js",
+        "src/components/home-games/manage/MembersTab.jsx",
         "pages/hub/commander/home-games/[id]/roster.js"
       ],
       "query": {},
@@ -225,7 +225,7 @@
       "handler": "pages/api/home-games/groups/[id]/dm-player.js",
       "callers": [
         "pages/hub/commander/home-games/[id].js",
-        "pages/hub/commander/home-games/[id]/manage.js",
+        "src/components/home-games/manage/requests.js",
         "pages/hub/commander/home-games/[id]/roster.js"
       ],
       "headers": [
@@ -312,7 +312,7 @@
       "hub_path": "/api/commander/home-games/events",
       "handler": "pages/api/home-games/events/index.js",
       "callers": [
-        "pages/hub/commander/home-games/[id]/manage.js",
+        "src/components/home-games/manage/ScheduleEventModal.jsx",
         "src/lib/home-games/tournamentPublication.mjs"
       ],
       "payload_sources": [
@@ -389,7 +389,7 @@
       "hub_path": "/api/commander/home-games/events/:id",
       "handler": "pages/api/home-games/events/[id].js",
       "callers": [
-        "pages/hub/commander/home-games/[id]/manage.js"
+        "src/components/home-games/manage/EventsTab.jsx"
       ],
       "query": {},
       "body": {},
@@ -402,7 +402,7 @@
       "handler": "pages/api/home-games/events/[id]/rsvp.js",
       "callers": [
         "src/components/home-games/GameDesk.jsx",
-        "pages/hub/commander/home-games/[id]/manage.js"
+        "src/components/home-games/manage/EventsTab.jsx"
       ],
       "query": {},
       "body": {},
@@ -470,7 +470,7 @@
       "hub_path": "/api/commander/home-games/rsvps/:id",
       "handler": "pages/api/home-games/rsvps/[id].js",
       "callers": [
-        "pages/hub/commander/home-games/[id]/manage.js"
+        "src/components/home-games/manage/EventsTab.jsx"
       ],
       "query": {},
       "body": {
@@ -608,7 +608,7 @@
     "pages/api/home-games/groups/[id]/subscribe.js": "No World Hub call site (scanned 2026-12-17). The World Hub follows a group through /api/public/home-games/:slug/follow."
   },
   "error_codes": {
-    "$comment": "Database trust refusals (World Hub migration 20261217152914_home_game_trust_safety.sql) answered as client errors by src/lib/home-games/trustDbError.js. Body: success false, error is the code, details is the database DETAIL (the screened problem for LISTING_TEXT_NOT_ALLOWED, the allowance kind for RATE_LIMITED) or null, message is the database HINT in Title Case or null.",
+    "$comment": "Database trust refusals (World Hub migration 20261217183046_home_game_trust_safety.sql) answered as client errors by src/lib/home-games/trustDbError.js. Body: success false, error is the code, details is the database DETAIL (the screened problem for LISTING_TEXT_NOT_ALLOWED, the allowance kind for RATE_LIMITED) or null, message is the database HINT in Title Case or null.",
     "body": [
       "success",
       "error",
