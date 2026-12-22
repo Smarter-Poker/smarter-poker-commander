@@ -321,12 +321,16 @@ function withDeviceCredentialHeader(headers, value) {
     : { ...headers, [DEVICE_CREDENTIAL_HEADER]: value };
 }
 
-/** True on a wall TV receiver (the kiosk app or a Fire TV browser), never a staff desktop or phone. */
+/**
+ * True on a wall TV receiver, never a staff desktop or phone. Room TVs run on a
+ * Fire Stick, in the Commander TV app or in the Silk browser. Silk in its
+ * desktop mode reports no Fire TV model, so Silk itself is the marker.
+ */
 export function isTvReceiver() {
   if (typeof window === 'undefined') return false;
   try {
     const ua = window.navigator?.userAgent || '';
-    return Boolean(window.__COMMANDER_NATIVE_TV_KIOSK__) || /CommanderTvKiosk\//i.test(ua) || /\bAFT[A-Z0-9]+\b/i.test(ua);
+    return Boolean(window.__COMMANDER_NATIVE_TV_KIOSK__) || /CommanderTvKiosk\//i.test(ua) || /\bSilk\//i.test(ua) || /\bAFT[A-Z0-9]+\b/i.test(ua);
   } catch {
     return false;
   }
