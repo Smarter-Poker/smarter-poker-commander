@@ -23,7 +23,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import dynamic from 'next/dynamic';
 import Head from 'next/head';
 import { Volume2, Tv, Megaphone, Trophy, Sparkles, Clock } from 'lucide-react';
-import { getTvCredential, isTvReceiver, tvPairingUrl, TV_CREDENTIAL_STORED_EVENT } from '../../../lib/commander/deviceCredentialClient';
+import { getTvCredential, isTvReceiver, tvPairingUrl, TV_CREDENTIAL_STORED_EVENT, TV_NEEDS_PAIRING_EVENT } from '../../../lib/commander/deviceCredentialClient';
 import { receiverPlatform } from '../../../lib/commander/tvReceiver';
 import TvErrorBoundary from './TvErrorBoundary';
 import TvOrientationFrame from './TvOrientationFrame';
@@ -273,10 +273,23 @@ export default function TvDisplayShell({
   children,
 }) {
   const [pairingHint, setPairingHint] = useState('');
-  const pairingHintRef = useRef(null);
+  const [needsPairing, setNeedsPairing] = useState(false);
+  const resetRef = useRef(null);
   useEffect(() => {
-    if (pairingHint) pairingHintRef.current?.focus({ preventScroll: true });
-  }, [pairingHint]);
+    if (disabled || isPreview || skipOverlays) return undefined;
+    const need = () => setNeedsPairing(true);
+    const recovered = () => setNeedsPairing(false);
+    window.addEventListener(TV_NEEDS_PAIRING_EVENT, need);
+    window.addEventListener(TV_CREDENTIAL_STORED_EVENT, recovered);
+    return () => {
+      window.removeEventListener(TV_NEEDS_PAIRING_EVENT, need);
+      window.removeEventListener(TV_CREDENTIAL_STORED_EVENT, recovered);
+    };
+  }, [disabled, isPreview, skipOverlays]);
+  // One press of OK on the Fire TV remote opens this TV's code.
+  useEffect(() => {
+    if (needsPairing) resetRef.current?.focus({ preventScroll: true });
+  }, [needsPairing]);
   useEffect(() => {
     if (disabled || isPreview || skipOverlays || window.self !== window.top) return;
     const ua = navigator.userAgent || '';
@@ -702,17 +715,20 @@ export default function TvDisplayShell({
 
       {!skipOverlays && (
         <>
-          {pairingHint && !isPreview && (
-            // Focused, so one press of OK on the Fire TV remote opens this TV's code.
-            <a data-tv-pairing-hint="1" ref={pairingHintRef}
-              href={pairingHint === 'Unpaired TV' ? tvPairingUrl({ lost: true, deviceId }) : tvPairingUrl()}
-              onClick={(e) => e.stopPropagation()}
-              style={{
-                position: 'fixed', left: '50%', bottom: '14%', transform: 'translateX(-50%)', zIndex: 60,
-                background: '#1054AE', color: '#FFFFFF', padding: '0.7em 1.4em', textAlign: 'center',
-                fontSize: 'clamp(18px, 2.4vw, 46px)', fontWeight: 800, textDecoration: 'none', whiteSpace: 'nowrap',
-                border: '3px solid #F2F7FF', borderRadius: 14, boxShadow: '0 14px 40px rgba(0,0,0,0.6)',
-              }}>{pairingHint} · Press OK To Reconnect</a>
+          {needsPairing && !isPreview && (
+            <a data-tv-reset="1" ref={resetRef} href={tvPairingUrl({ lost: true, deviceId })} style={{
+              position: 'fixed', left: '50%', bottom: '14%', transform: 'translateX(-50%)', zIndex: 60,
+              background: '#1054AE', color: '#FFFFFF', padding: '0.7em 1.4em', textAlign: 'center',
+              fontSize: 'clamp(18px, 2.4vw, 46px)', fontWeight: 800, textDecoration: 'none', whiteSpace: 'nowrap',
+              border: '3px solid #F2F7FF', borderRadius: 14, boxShadow: '0 14px 40px rgba(0,0,0,0.6)',
+            }}>Reconnect This TV · Press OK</a>
+          )}
+          {pairingHint && !needsPairing && !isPreview && (
+            <a data-tv-pairing-hint="1" href={tvPairingUrl()} style={{
+              position: 'fixed', right: '2%', bottom: '2%', zIndex: 40,
+              background: '#071727', color: '#F2F7FF', padding: '0.4em 0.75em',
+              fontSize: 'clamp(14px, 1.4vw, 28px)', borderRadius: 8,
+            }}>{pairingHint} · Open Commander TV</a>
           )}
           <TvStaleNote label={staleLabel} />
           <TvDimOverlay config={deviceConfig} venueName={venueName || ''} />

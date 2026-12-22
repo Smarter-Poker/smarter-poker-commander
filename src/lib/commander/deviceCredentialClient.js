@@ -39,6 +39,8 @@ export {
 const TV_STORAGE_KEY = 'commander_tv_credential_v1';
 export const TV_CREDENTIAL_REVOKED_EVENT = 'commander:tv-credential-revoked';
 export const TV_CREDENTIAL_STORED_EVENT = 'commander:tv-credential-stored';
+/** This TV's board was refused and nothing saved can recover it: it needs its pairing code. */
+export const TV_NEEDS_PAIRING_EVENT = 'commander:tv-needs-pairing';
 export const TV_RENEWAL_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** True when a route is a room TV display screen (not the staff displays hub). */
@@ -372,6 +374,7 @@ function recoverUnpairedReceiver() {
         receiverUnauthorizedSince = 0;
         window.location.replace(tvPairingUrl());
       } else if (recovered.refused) {
+        try { window.dispatchEvent(new CustomEvent(TV_NEEDS_PAIRING_EVENT)); } catch { /* CustomEvent unavailable */ }
         // The server answered that nothing is saved for this TV. Show its code after a short
         // pause instead of waiting for the board's next poll.
         const wait = Math.max(0, RECEIVER_PAIRING_AFTER_MS - (Date.now() - receiverUnauthorizedSince));
