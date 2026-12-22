@@ -142,6 +142,35 @@ export function parseSeatTransferToken(raw) {
   };
 }
 
+const TOURNAMENT_TICKET_RE = /^TKT-V1\.(\d{1,10})\.([a-f0-9]{32})\.([a-f0-9]{32})\.([a-f0-9]{32})$/i;
+
+/**
+ * Read a tournament receipt / seat ticket QR (`TKT-V1...`). Case does not
+ * matter. The signature is checked on the server only, by
+ * `src/lib/commander/tournamentTicketToken.js`.
+ */
+export function parseTournamentTicketToken(raw) {
+  const value = String(raw || '').replace(/[\x00-\x1F\x7F]+/g, '').trim().replace(/^[?\]~]+/, '').replace(/[?~]+$/, '');
+  const match = value.match(TOURNAMENT_TICKET_RE);
+  if (!match) return null;
+  const uuid = (hex) => hex.toLowerCase().replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+  return {
+    code: value.toUpperCase(),
+    venueId: Number.parseInt(match[1], 10),
+    tournamentId: uuid(match[2]),
+    entryId: uuid(match[3]),
+    sig: match[4].toLowerCase(),
+  };
+}
+
+/**
+ * True when a parsed hardware scan is a tournament receipt / seat ticket.
+ * @param {object} parsed
+ */
+export function isTournamentTicketScan(parsed) {
+  return Boolean(parsed && parseTournamentTicketToken(parsed.code || parsed.raw || ''));
+}
+
 /**
  * True when a parsed hardware scan represents a Must-Move / Table-Break transfer ticket.
  * @param {object} parsed
@@ -439,7 +468,7 @@ export function normalizeHardwareToken(raw) {
   let value = String(raw || '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+/g, '').trim();
   if (!value) return '';
   // Strip stray leading '?' or ']' prefix some scanners inject before structured tokens
-  const strippedNoise = value.replace(/^[?\]~]+(?=(?:https?:\/\/|CMDV2\.|SAT1\.|BOUNTY1\.|CUST1\.|SEATREADY1\.|GUEST-DEALER\.|CMD-|STAFF-|DLR-|EMP-|MBR-|SP-|HUB-USER-|SAT-|BOUNTY-|BAG-|FILL-|CRED-|DROP-|SEAT-|v1\.))/i, '');
+  const strippedNoise = value.replace(/^[?\]~]+(?=(?:https?:\/\/|CMDV2\.|TKT-V1\.|SAT1\.|BOUNTY1\.|CUST1\.|SEATREADY1\.|GUEST-DEALER\.|CMD-|STAFF-|DLR-|EMP-|MBR-|SP-|HUB-USER-|SAT-|BOUNTY-|BAG-|FILL-|CRED-|DROP-|SEAT-|v1\.))/i, '');
   if (strippedNoise !== value) {
     value = strippedNoise.replace(/[?~]+$/, '').trim();
   }
@@ -570,6 +599,19 @@ export function classifyHardwareScan(raw) {
   // Rotating Signed Mobile Pass QR (`CMDV2.<venueId>.<memberId>.<window>.<sig>`)
   if (/^CMDV2\.[A-Za-z0-9_-]{1,64}\.[A-Za-z0-9-]{4,64}\.\d{5,14}\.[a-f0-9]{16}$/i.test(value)) {
     return { kind: 'member_card', raw: value, code: value, lookupQuery: value };
+  }
+
+  // Tournament receipt / seat ticket (`TKT-V1...`). It seats a player, so every
+  // tablet handles it as a player scan; `ticket` tells the rest it is not a card.
+  const tournamentTicket = parseTournamentTicketToken(value);
+  if (tournamentTicket) {
+    return {
+      kind: 'member_card',
+      raw: value,
+      code: tournamentTicket.code,
+      lookupQuery: tournamentTicket.code,
+      ticket: true,
+    };
   }
 
   // Signed or tracked Club Commander satellite seat voucher codes (`SAT1.<payload>.<sig>` or `SAT-XXXXXX`)

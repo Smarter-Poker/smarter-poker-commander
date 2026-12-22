@@ -385,6 +385,7 @@ export default function CashierSeatAndTournamentModal({
         dealerAddon: Number(tournament.dealer_addon || tournament.staff_bonus) || 0,
         buyinMethod: String(payMethod || 'CASH').toUpperCase(),
         staffName: staffMeta.name || staffMeta.display_name || '',
+        seatTicket: entryData?.seat_ticket || '',
         timestamp: new Date().toISOString(),
       };
       const receipts = copies.map((copyLabel) => ({ ...receiptData, copyLabel }));
@@ -623,7 +624,8 @@ export default function CashierSeatAndTournamentModal({
           seatNumber: assignedSeat,
           startingChips: d?.entry?.current_chips ?? tournament.starting_chips ?? null,
           buyinAmount: (Number(tournament.buyin_amount) || 0) + (Number(tournament.buyin_fee) || 0),
-          qrCode: (!isWalkUp && qrPayload) || d?.entry?.id || '',
+          qrCode: (!isWalkUp && qrPayload) || '',
+          seatTicket: d?.seat_ticket || '',
           registeredAt: d?.entry?.registered_at || new Date().toISOString(),
         };
         // Kept for a manual reprint either way.

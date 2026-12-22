@@ -37,6 +37,7 @@ import { awardTournamentEntryComp } from '../../../../src/lib/commander/compRate
 import { lookupVenueMemberByScan, checkMemberScanEligibility } from '../../../../src/lib/commander/memberQrLookup';
 import { emitBlockedScanSecurityAlert } from '../../../../src/lib/commander/blockedScanAlert';
 import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
+import { issueTournamentTicket } from '../../../../src/lib/commander/tournamentTicketToken';
 import { resolveAuditActor } from '../../../../src/lib/commander/auditActor';
 import {
   evaluateFreerollQualification,
@@ -304,6 +305,7 @@ async function replayKeyedRegistration({ tournament, tournamentId, operation, st
     data: {
       entry: saved,
       replayed: true,
+      seat_ticket: issueTournamentTicket({ venueId: tournament.venue_id, tournamentId, entryId: saved.id }) || undefined,
       is_alternate: isAlternate || undefined,
       seat_assignment: seatAssignment || undefined,
       is_reentry: isReentry ? true : undefined,
@@ -2029,6 +2031,8 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       success: true,
       data: {
         entry,
+        // Signed QR for the receipt: scanned at the table it seats this entry.
+        seat_ticket: issueTournamentTicket({ venueId: tournament.venue_id, tournamentId, entryId: entry.id }) || undefined,
         is_alternate: registerAsAlternate || undefined,
         seat_assignment: seatAssignment || undefined,
         comp_awarded: compAwarded > 0 ? compAwarded : undefined,
