@@ -271,22 +271,42 @@ async function submitRsvp(req, res, eventId) {
       return res.status(403).json({ error: 'You Are Not A Member Of This Group' });
     }
 
+    // Check for existing RSVP
+    const { data: existing, error: existingError } = await getSupabase()
+      .from('commander_home_rsvps')
+      .select('id, response, is_confirmed, bringing_guests, guest_names, message, seat_number')
+      .eq('game_id', eventId)
+      .eq('user_id', user.id)
+      .maybeSingle();
+    if (existingError) throw existingError;
+
+    // A field the caller did not send keeps what the player already told the
+    // host. Answering "Maybe" from a one-tap button used to erase the guests,
+    // their names and the note, because a missing field was read as empty.
+    // A sent value, including 0 and empty, replaces it.
     const parsedGuestCount = Number(bringing_guests ?? 0);
     if (!Number.isInteger(parsedGuestCount) || parsedGuestCount < 0 || parsedGuestCount > 10) {
       return res.status(400).json({ error: 'bringing_guests must be an integer between 0 and 10' });
     }
-    const totalGuests = response === 'yes' ? parsedGuestCount : 0;
+    let totalGuests = response === 'yes' ? parsedGuestCount : 0;
     if (totalGuests > 0 && !event.allow_guests) {
       return res.status(400).json({ error: 'Guests Are Not Allowed At This Event' });
     }
     if (totalGuests > 0 && event.guest_limit != null && totalGuests > event.guest_limit) {
       return res.status(400).json({ error: `Maximum ${event.guest_limit} Guest(s) Allowed` });
     }
+    if (bringing_guests === undefined && existing) {
+      // Kept guests still follow the host's current rule; refusing the reply
+      // over a number the player did not send would only confuse them.
+      const allowed = event.allow_guests ? (event.guest_limit ?? 10) : 0;
+      totalGuests = Math.min(Number(existing.bringing_guests) || 0, allowed);
+    }
     if (guest_names != null && !Array.isArray(guest_names)) {
       return res.status(400).json({ error: 'guest_names must be an array' });
     }
+    const namesInForce = guest_names === undefined && Array.isArray(existing?.guest_names) ? existing.guest_names : guest_names;
     const normalizedGuestNames = totalGuests > 0
-      ? (guest_names || [])
+      ? (namesInForce || [])
           .slice(0, totalGuests)
           .filter((name) => typeof name === 'string' && name.trim())
           .map((name) => name.trim().slice(0, 80))
@@ -294,9 +314,9 @@ async function submitRsvp(req, res, eventId) {
     if (message != null && typeof message !== 'string') {
       return res.status(400).json({ error: 'message must be a string' });
     }
-    const normalizedMessage = typeof message === 'string'
-      ? message.trim().slice(0, 500) || null
-      : null;
+    const normalizedMessage = message === undefined
+      ? (existing?.message ?? null)
+      : (typeof message === 'string' ? message.trim().slice(0, 500) || null : null);
 
     // The World migration's BEFORE trigger owns the capacity decision under
     // a parent-game row lock and counts guests. An application-side check of
@@ -304,15 +324,6 @@ async function submitRsvp(req, res, eventId) {
     // existing RSVP, so always request the caller's intended response and
     // reconcile from the row returned by Postgres.
     const finalResponse = response;
-
-    // Check for existing RSVP
-    const { data: existing, error: existingError } = await getSupabase()
-      .from('commander_home_rsvps')
-      .select('id, response, is_confirmed, bringing_guests, seat_number')
-      .eq('game_id', eventId)
-      .eq('user_id', user.id)
-      .maybeSingle();
-    if (existingError) throw existingError;
 
     let rsvp;
     if (existing) {
