@@ -148,6 +148,12 @@ describe('floor sandbox workflow (in-memory room)', () => {
       .rejects.toThrow(/Check a sandbox staff badge at the table: HTTP 422/);
   });
 
+  it('fails when a code that belongs to nobody is accepted as a dealer', async () => {
+    const room = createSandboxRoom({ venueId: VENUE, acceptsAnyCode: true });
+    await expect(runFloorSandbox({ api: room.api, venueId: VENUE, runTag: 'unit-nobody' }))
+      .rejects.toThrow(/An unknown code was not refused as a dealer: HTTP 200/);
+  });
+
   it('completes tablet_qr_and_verify cleanly on Texas zero-balance sandbox rooms without writing timed sessions', async () => {
     const room = createSandboxRoom({ venueId: VENUE, venueType: 'texas', scanInNoTime: true });
     await assertSandbox(room.api, guardInput(room));

@@ -13,7 +13,7 @@ const ACTIVE_CALL = ['pending', 'acknowledged', 'en_route'];
 
 export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, isSandbox = true, tables = 2, dealers = 2,
   members = 2, activity = {}, realTable = false, realDealer = false, realMember = false, failOn = null,
-  venueType = 'texas', scanInNoTime = true, tabletAccess = 'staff', leakTabletPii = false, badgeRefused = false } = {}) {
+  venueType = 'texas', scanInNoTime = true, tabletAccess = 'staff', leakTabletPii = false, badgeRefused = false, acceptsAnyCode = false } = {}) {
   const s = {
     venue: { id: venueId, is_sandbox: isSandbox, commander_enabled: true, name: 'Commander Floor Sandbox (Never A Real Room)' },
     tables: Array.from({ length: tables }, (_, i) => ({ id: randomUUID(), venue_id: venueId, table_number: i + 1,
@@ -479,8 +479,12 @@ export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, is
     ['GET', /^\/api\/commander\/staff$/, () => ok(200, { staff: s.staff })],
     ['POST', /^\/api\/commander\/dealer\/scan-in$/, (b) => {
       if (b.dry_run !== true) return fail(400, 'The Sandbox Probe Only Runs The Check Mode');
-      const badge = s.staff.find((x) => x.qr_code === b.qr_code);
-      if (!badge) return { status: 403, body: { success: false, code: 'NOT_STAFF_MEMBER', error: 'This Card Belongs To A Player' } };
+      // Production's sandbox cards have member_type 'employee', so they may deal.
+      const card = s.members.find((x) => x.qr_code === b.qr_code);
+      const badge = s.staff.find((x) => x.qr_code === b.qr_code)
+        || (card && { display_name: `${card.first_name} ${card.last_name}`, role: 'dealer' })
+        || (acceptsAnyCode && { display_name: 'Nobody', role: 'dealer' });
+      if (!badge) return { status: 404, body: { success: false, code: 'NOT_FOUND', error: 'This Code Is Not A Staff Badge Or Club Card Here' } };
       if (badgeRefused) return { status: 422, body: { success: false, code: 'DEALER_RECORD_NOT_FOUND', error: 'Dealer Record Not Found In Active Roster' } };
       return ok(200, { dry_run: true, verified: true, dealer: { id: null, name: badge.display_name, role: badge.role, will_enroll: true } });
     }],

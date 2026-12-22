@@ -608,13 +608,14 @@ export async function runFloorSandbox({ api, publicApi = null, venueId, runTag, 
     if (accepted?.verified !== true || accepted?.dealer?.name !== badge.display_name) {
       throw new Error(`The ${badge.role} badge was not accepted for dealing`);
     }
-    const refused = await scan(room.memberQrCode);
-    const code = refused?.body?.code || refused?.body?.error?.code;
-    if (refused?.status !== 403 || code !== 'NOT_STAFF_MEMBER') {
-      throw new Error(`A player card was not refused as a dealer: HTTP ${refused?.status ?? 'none'} ${code || ''}`.trim());
+    // The sandbox cards are employee cards, which may deal, so the refusal is
+    // checked with a code that belongs to nobody.
+    const refused = await scan(`SANDBOX-NOBODY-${venueId}`);
+    if (refused?.status !== 404 || refused?.body?.success === true) {
+      throw new Error(`An unknown code was not refused as a dealer: HTTP ${refused?.status ?? 'none'}`);
     }
     if ((await listDealers(api, venueId)).length !== dealersBefore) throw new Error('The badge check changed the dealer roster');
-    return { role: badge.role, playerCardRefused: true };
+    return { role: badge.role, unknownCodeRefused: true };
   });
 
   await step('Close both games and release the tables', async () => {
