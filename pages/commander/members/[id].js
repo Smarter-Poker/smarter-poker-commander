@@ -35,6 +35,7 @@ import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffSession } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { countVideoInputs, cameraCaptureSupported, chooseIdEntryMode } from '../../../src/lib/commander/memberIdScannerEntry';
+import { idImageMemberPatch, saveMemberIdEntry } from '../../../src/lib/commander/memberIdSave';
 import { hasRole, CASHIER_VIEW_ROLES, ID_DOCUMENT_VIEW_ROLES, PRINT_QUEUE_ROLES, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import {
   DEFAULT_ID_SECURITY,
@@ -112,6 +113,12 @@ const IdCaptureModal = dynamic(
 // help a desk computer with no camera; this is where its dead ends now lead.
 const MemberIdScannerModal = dynamic(
   () => import('../../../src/components/commander/members/MemberIdScannerModal'),
+  { ssr: false },
+);
+
+// An ID scanned with no window open finds its member, or starts Add Member.
+const MemberPageIdScan = dynamic(
+  () => import('../../../src/components/commander/members/MemberPageIdScan'),
   { ssr: false },
 );
 
@@ -415,6 +422,8 @@ function MemberProfileView({ id, staffSession }) {
   const [idViewPinError, setIdViewPinError] = useState('');
   const [idViewPinLoading, setIdViewPinLoading] = useState(false);
   const [idViewSecondsLeft, setIdViewSecondsLeft] = useState(0);
+  // The club's own age rule, from Settings. Null until read: never guess it.
+  const [minimumAge, setMinimumAge] = useState(null);
   const [requireFrontAndBack, setRequireFrontAndBack] = useState(DEFAULT_ID_SECURITY.require_front_and_back !== false);
   const frontIdCanvasRef = useRef(null);
   const backIdCanvasRef = useRef(null);
@@ -576,6 +585,7 @@ function MemberProfileView({ id, staffSession }) {
       if (apiData(profile.json).id_security) {
         const normalizedPolicy = normalizeIdSecurityConfig(apiData(profile.json).id_security);
         setRequireFrontAndBack(normalizedPolicy.require_front_and_back !== false);
+        setMinimumAge(normalizedPolicy.minimum_age);
       }
 
       const errors = {};
@@ -826,32 +836,33 @@ function MemberProfileView({ id, staffSession }) {
     return () => md.removeEventListener('devicechange', onChange);
   }, [showIdScannerEntry, handleCheckIdCamera]);
 
-  // Save ID details read by the plugged-in scanner or typed by hand. Answers
-  // { ok, error } so the window can show exactly why a save was refused.
-  const handleSaveIdDetails = useCallback(async (patch) => {
+  // Save an ID read by the plugged-in scanner or typed by hand, with any
+  // pictures the flatbed took. Answers { ok, error } so the window can show
+  // exactly why a save was refused.
+  const memberHasPhoto = Boolean(member?.photo_url);
+  const handleSaveIdDetails = useCallback(async (patch, { idImages, portraitPhotoUrl } = {}) => {
     const targetMemberId = member?.id;
     if (!targetMemberId) return { ok: false, error: 'This Member Is Still Loading. Try Again In A Moment.' };
-    try {
-      const res = await commanderFetch(`/api/commander/members/${encodeURIComponent(targetMemberId)}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(patch),
-      });
-      const json = await readJson(res);
-      if (!res.ok || !json?.success) {
-        return { ok: false, error: extractErrText(json, `ID Details Could Not Be Saved (${res.status})`) };
-      }
-      if (!mounted.current || activeMemberIdRef.current !== targetMemberId) return { ok: true };
-      const saved = apiData(json).member;
-      setMember((prev) => (prev ? { ...prev, ...(saved && typeof saved === 'object' ? saved : patch) } : prev));
-      setShowIdScannerEntry(false);
-      setToast({ type: 'success', text: 'ID Details Saved To Club Database' });
+    const outcome = await saveMemberIdEntry(targetMemberId, patch, {
+      idImages,
+      photoUrl: memberHasPhoto ? null : portraitPhotoUrl,
+    });
+    if (!mounted.current || activeMemberIdRef.current !== targetMemberId) return outcome;
+    if (Object.keys(outcome.memberPatch).length > 0) {
+      setMember((prev) => (prev ? { ...prev, ...outcome.memberPatch } : prev));
       broadcastChange('members');
-      return { ok: true };
-    } catch (err) {
-      return { ok: false, error: err?.message || 'Network Error. The ID Details Were Not Saved.' };
     }
-  }, [member?.id]);
+    if (outcome.imagesSaved) setIdImagesReloadKey((k) => k + 1);
+    if (outcome.ok) {
+      setIdImagesError('');
+      setShowIdScannerEntry(false);
+      setToast({
+        type: 'success',
+        text: outcome.imagesSaved ? 'ID And Pictures Saved To Club Database' : 'ID Details Saved To Club Database',
+      });
+    }
+    return outcome;
+  }, [member?.id, memberHasPhoto]);
 
   const handleRequestIdCapture = useCallback(() => {
     if (!canCaptureClubIdImages) return;
@@ -1092,31 +1103,7 @@ function MemberProfileView({ id, staffSession }) {
       }
       const payload = apiData(json);
       const metaSource = payload.member && typeof payload.member === 'object' ? payload.member : payload;
-      const imageMetaPatch = {};
-      if (metaSource.id_front_storage_path !== undefined) {
-        imageMetaPatch.id_front_storage_path = metaSource.id_front_storage_path;
-      }
-      if (metaSource.id_back_storage_path !== undefined) {
-        imageMetaPatch.id_back_storage_path = metaSource.id_back_storage_path;
-      }
-      if (metaSource.waiver_signature_storage_path !== undefined) {
-        imageMetaPatch.waiver_signature_storage_path = metaSource.waiver_signature_storage_path;
-      }
-      if (metaSource.id_images_captured_at !== undefined) {
-        imageMetaPatch.id_images_captured_at = metaSource.id_images_captured_at;
-      }
-      if (metaSource.has_front !== undefined) {
-        imageMetaPatch.has_id_front = Boolean(metaSource.has_front);
-      }
-      if (metaSource.has_back !== undefined) {
-        imageMetaPatch.has_id_back = Boolean(metaSource.has_back);
-      }
-      if (metaSource.has_waiver !== undefined) {
-        imageMetaPatch.has_waiver_signature = Boolean(metaSource.has_waiver);
-      }
-      if (metaSource.has_front || metaSource.has_back) {
-        imageMetaPatch.has_id_on_file = true;
-      }
+      const imageMetaPatch = idImageMemberPatch(metaSource);
 
       let updatedDetailsPatch = {};
       let detailsWarning = '';
@@ -1550,6 +1537,7 @@ function MemberProfileView({ id, staffSession }) {
               setCardPrintPrefs(mod.hydrateMemberCardPrefsFromSettings(json.data));
               const normalizedIdSec = readIdSecurityFromSettings(json.data);
               setRequireFrontAndBack(normalizedIdSec.require_front_and_back !== false);
+              setMinimumAge(normalizedIdSec.minimum_age);
             }
           })
           .catch(() => {});
@@ -3434,6 +3422,7 @@ function MemberProfileView({ id, staffSession }) {
           onClose={handleIdCaptureClosed}
           onComplete={handleIdCaptureComplete}
           onUseHardwareScanner={() => openIdScannerEntry({ noCamera: false, cameraAvailable: false })}
+          onEnterByHand={() => openIdScannerEntry({ noCamera: false, cameraAvailable: false })}
           onReleaseFaceReader={releaseFaceReader}
         />
 
@@ -3448,6 +3437,16 @@ function MemberProfileView({ id, staffSession }) {
           currentIdType={m?.id_type || ''}
           hasIdNumberOnFile={Boolean(m?.id_number || m?.id_number_masked || m?.has_id_on_file)}
           memberName={m ? `${m.first_name || ''} ${m.last_name || ''}`.trim() : ''}
+          minimumAge={minimumAge}
+        />
+
+        <MemberPageIdScan
+          venueId={venueId}
+          staff={staffSession}
+          memberId={m?.id || ''}
+          enabled={canCaptureClubIdImages}
+          windowOpen={showIdCapture || showIdScannerEntry}
+          onNotice={setToast}
         />
 
         <ConfirmDialog />

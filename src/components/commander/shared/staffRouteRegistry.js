@@ -157,6 +157,7 @@ export const SATIN_DIALOG_IDS = {
   'add-member-modal': 'src/components/commander/members/AddMemberModal.jsx',
   'member-card-preview': 'pages/commander/members/[id].js',
   'member-id-scanner-entry': 'src/components/commander/members/MemberIdScannerModal.jsx',
+  'id-match-chooser': 'src/components/commander/members/IdMatchChooserDialog.jsx',
   'members-prefill-qr': 'pages/commander/members.js',
   'promo-dual-custody': 'src/components/commander/promotions/PromoDualCustodyModal.jsx',
   'promo-felt-photo-lightbox': 'src/components/commander/promotions/FeltPhotoLightboxModal.jsx',

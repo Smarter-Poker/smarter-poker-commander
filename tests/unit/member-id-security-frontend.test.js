@@ -42,7 +42,9 @@ describe('1. AddMemberModal.jsx — Steps 1-4 ID Security, Cross-Check, Waiver &
     expect(src).toContain('playToneSequence');
     expect(src).toContain('playFrontCaptureChime');
     expect(src).toContain('playBackCaptureChime');
-    expect(src).toContain('decoded.detectedSide');
+    // The one flatbed reader decides the side (2026-12-22).
+    expect(readRepo('src/lib/commander/flatbedIdScan.js')).toContain('decoded?.detectedSide');
+    expect(src).toContain('readFlatbedId(flatbed');
     expect(src).toContain('That Looked Like The Front Again - Flip Card Over To Barcode Side');
     expect(src).toContain('That Looked Like The Back Again - Flip Card Over To Front Photo Side');
     expect(src).toContain('compareFrontAndBackId');
@@ -52,7 +54,7 @@ describe('1. AddMemberModal.jsx — Steps 1-4 ID Security, Cross-Check, Waiver &
   });
 
   it('shows auto-cropped portrait preview with quality warning and 1-tap Retake Live Photo', () => {
-    expect(src).toContain('assessPortraitImageQuality');
+    expect(readRepo('src/lib/commander/flatbedIdScan.js')).toContain('assessPortraitImageQuality');
     expect(src).toContain('data-testid="step1-portrait-preview"');
     expect(src).toContain('data-testid="portrait-quality-warning"');
     expect(src).toContain('Retake Live Photo');
@@ -273,7 +275,8 @@ describe('7. Security Review Frontend Hardening Contracts (H7, M2, M3, M5, M6, M
     expect(detailSrc).toContain("(!canViewClubIdImages || tab !== 'overview')");
     expect(detailSrc).toContain('const deadlineMs = Date.now() + initialSeconds * 1000;');
     expect(detailSrc).toContain('m?.id_front_storage_path || m?.has_id_front');
-    expect(detailSrc).toContain('imageMetaPatch.has_id_front = Boolean(metaSource.has_front);');
+    expect(detailSrc).toContain('const imageMetaPatch = idImageMemberPatch(metaSource);');
+    expect(readRepo('src/lib/commander/memberIdSave.js')).toContain('patch.has_id_front = Boolean(src.has_front);');
     expect(panelSrc).toContain('!sanitizeOptionalText(current.id_number_masked)');
     expect(panelSrc).toContain('const deadlineMs = Date.now() + initialSeconds * 1000;');
     expect(panelSrc).toContain('merged.has_id_front = Boolean(metaSource.has_front);');
@@ -346,12 +349,12 @@ describe('8. Forensic Hardening Contracts (C1-C3, H1-H6, M1-M4, L1)', () => {
 
   it('C3: supports two-sided TD1 Passport Card (id_card) back-side MRZ without treating id_card as single-sided passport', () => {
     expect(modalSrc).toContain("const isPassport = form.id_type === 'passport';");
-    expect(modalSrc).toContain("decoded.detectedSide === 'back' && decoded.mode === 'mrz'");
-    expect(modalSrc).toContain("decoded.fields?.id_type === 'id_card'");
-    expect(modalSrc).toContain("const isFace = !isBackMrzIdCard && (detectedSide === 'front' || detectedSide === 'passport' || decoded.via === 'face' || decoded.mode === 'face');");
-    expect(modalSrc).toContain("const sideKey = isFace ? 'front' : 'back';");
-    expect(membersSrc).toContain("decoded.detectedSide === 'back' && decoded.mode === 'mrz'");
-    expect(membersSrc).toContain("decoded.fields?.id_type === 'id_card'");
+    // Side detection has one owner; its behaviour is pinned in flatbed-id-scan.law.test.js.
+    for (const src of [modalSrc, membersSrc]) {
+      expect(src).toContain('readFlatbedId(flatbed');
+      expect(src).not.toContain('decodeM280FlatbedFrame');
+    }
+    expect(readRepo('src/lib/commander/flatbedIdScan.js')).toContain("decoded?.fields?.id_type === 'id_card'");
   });
 
   it('H1: members/[id].js persists renewed id_expiry & missing metadata via PUT, uses modal requestConfirm, and evaluates require_front_and_back for both supervisors and cashiers', () => {
@@ -467,7 +470,7 @@ describe('8. Forensic Hardening Contracts (C1-C3, H1-H6, M1-M4, L1)', () => {
     expect(modalSrc).toContain('Waiver Signature Saved To Club Database.');
     expect(modalSrc).toContain('Member Created, But Waiver Signature Could Not Be Saved');
 
-    expect(membersSrc).toContain('portraitQuality: decoded.portraitQuality || null');
+    expect(membersSrc).toContain('portraitQuality: scan.portraitQuality');
     expect(modalSrc).toContain('portraitQuality: initialIdData.portraitQuality || null');
     expect(membersSrc).toContain("if (next === 'unlinked') setLinkedFilter('all');");
     expect(membersSrc).toContain("if (complianceFilter === 'unlinked') setComplianceFilter('');");

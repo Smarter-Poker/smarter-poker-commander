@@ -16,6 +16,7 @@
  */
 import { parseAamva, looksLikeAamva } from '@smarter-poker/commander-shared/lib/idscan/aamva.mjs';
 import { normalizeMemberIdType } from './memberIdTypes';
+import { computeAgeYears, isIsoDateInPast } from './idSecurityConfig';
 
 export const MEMBER_ID_TYPE_OPTIONS = [
   { value: 'drivers_license', label: "Driver's License" },
@@ -76,6 +77,24 @@ const cleanDate = (val) => {
   return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '';
 };
 
+/** The member-record fields (and the name, for a message) in one scanned ID. */
+export function normalizeScannedIdFields(source) {
+  const f = source && typeof source === 'object' ? source : {};
+  const fields = {};
+  const idType = normalizeMemberIdType(cleanText(f.id_type));
+  if (idType) fields.id_type = idType;
+  const idNumber = cleanText(f.id_number);
+  if (idNumber) fields.id_number = idNumber;
+  const idState = cleanText(f.id_state).toUpperCase().slice(0, 2);
+  if (idState) fields.id_state = idState;
+  const idExpiry = cleanDate(f.id_expiry);
+  if (idExpiry) fields.id_expiry = idExpiry;
+  const dob = cleanDate(f.date_of_birth);
+  if (dob) fields.date_of_birth = dob;
+  const name = `${cleanText(f.first_name)} ${cleanText(f.last_name)}`.trim();
+  return { fields, name };
+}
+
 /**
  * Read what a plugged-in ID scanner typed (the licence's PDF417 / magnetic
  * stripe text). Always answers with something the window can show:
@@ -94,19 +113,7 @@ export function readIdScannerPayload(raw) {
   if (!record || !record.ok) {
     return { ok: false, error: 'That Scan Could Not Be Read As An ID. Scan It Again Or Enter The Details By Hand.' };
   }
-  const f = record.fields || {};
-  const fields = {};
-  const idType = normalizeMemberIdType(cleanText(f.id_type));
-  if (idType) fields.id_type = idType;
-  const idNumber = cleanText(f.id_number);
-  if (idNumber) fields.id_number = idNumber;
-  const idState = cleanText(f.id_state).toUpperCase().slice(0, 2);
-  if (idState) fields.id_state = idState;
-  const idExpiry = cleanDate(f.id_expiry);
-  if (idExpiry) fields.id_expiry = idExpiry;
-  const dob = cleanDate(f.date_of_birth);
-  if (dob) fields.date_of_birth = dob;
-  const name = `${cleanText(f.first_name)} ${cleanText(f.last_name)}`.trim();
+  const { fields, name } = normalizeScannedIdFields(record.fields);
   if (Object.keys(fields).length === 0) {
     return { ok: false, error: 'That ID Had No Readable Details. Enter The Details By Hand.' };
   }
@@ -114,11 +121,38 @@ export function readIdScannerPayload(raw) {
 }
 
 /**
+ * What is wrong with this ID, as soon as it is read or typed.
+ *
+ * These are Add Member's rules (pages/api/members/enroll.js), not new ones: a
+ * player under the club's minimum age (Settings, 18 or 21) is refused, and an
+ * expired ID is refused. Add Member lets an owner or supervisor PIN override
+ * the expiry; this window has no override, so here it blocks.
+ */
+export function checkIdDetails({ id_expiry, date_of_birth } = {}, { minimumAge, todayKey } = {}) {
+  const day = todayKey ? [todayKey] : [];
+  const problems = [];
+  const expiry = cleanDate(id_expiry);
+  if (expiry && isIsoDateInPast(expiry, ...day)) {
+    problems.push({ code: 'ID_EXPIRED', text: 'This ID Has Expired. An Expired ID Cannot Be Saved.' });
+  }
+  const dob = cleanDate(date_of_birth);
+  const age = dob ? computeAgeYears(dob, ...day) : null;
+  // A date in the future is a typing slip, refused with its own words on save.
+  if (minimumAge && age !== null && age >= 0 && age < minimumAge) {
+    problems.push({
+      code: 'UNDER_MINIMUM_AGE',
+      text: `This Player Is ${age}. Players Must Be At Least ${minimumAge} At This Club.`,
+    });
+  }
+  return problems;
+}
+
+/**
  * Turn the by-hand form into the save for the member record.
  * Only filled-in boxes are sent, so saving never blanks what is already on
  * file. Answers { ok: true, patch } or { ok: false, error }.
  */
-export function buildMemberIdDetailsPatch(form, { today = new Date() } = {}) {
+export function buildMemberIdDetailsPatch(form, { today = new Date(), minimumAge = null } = {}) {
   const src = form && typeof form === 'object' ? form : {};
   const patch = {};
 
@@ -158,6 +192,9 @@ export function buildMemberIdDetailsPatch(form, { today = new Date() } = {}) {
     const dob = cleanDate(rawDob);
     if (!dob) return { ok: false, error: 'Enter The Date Of Birth As Month, Day And Year.' };
     if (todayKey && dob >= todayKey) return { ok: false, error: 'Date Of Birth Must Be In The Past.' };
+    const tooYoung = checkIdDetails({ date_of_birth: dob }, { minimumAge, todayKey: todayKey || undefined })
+      .find((problem) => problem.code === 'UNDER_MINIMUM_AGE');
+    if (tooYoung) return { ok: false, error: tooYoung.text };
     patch.date_of_birth = dob;
   }
 

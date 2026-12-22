@@ -94,7 +94,7 @@ describe('scan handlers record scanner health telemetry', () => {
     expect(flat).toContain('const scanStartedAt = scanClockNow();');
     expect(flat).toMatch(/error_code: 'no_id_detected'/);
     expect(flat).toMatch(/logFlatbed\(\{\s*success: true/);
-    expect(flat).toMatch(/hardware_error: true, error_code: frame\.error/);
+    expect(flat).toMatch(/hardware_error: true, error_code: scan\.error/);
     expect(page).toContain("handleScannedIdRecordRef.current?.(payload, diag, 'usb_serial');");
     expect(page.match(/recordScannerTelemetryEvent\(\{ hardware_error: true, method: 'barcode', scanner_type: '(eseek_m280|usb_serial)'/g)).toHaveLength(2);
   });
