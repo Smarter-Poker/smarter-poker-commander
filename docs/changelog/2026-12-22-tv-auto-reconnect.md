@@ -10,6 +10,8 @@ A wall TV kept its only proof of pairing in one browser storage entry: a credent
 
 Every hub control for a TV is delivered when that TV next checks in. A TV that is not checking in receives nothing. Force Reload and Identify reported "Sent" anyway. Reconnect Help opened diagnostics; it did not reconnect.
 
+The clock TV's page said "Session Expired - Please Sign In Again". That is the answer a staff sign-in gets, not a paired TV: the clock was running on a staff session, which lasts 24 hours and cannot renew itself on a TV. The shared TV fetch wrapper also skipped a stored TV credential whenever any staff session was present, so a stick carrying an expired one was refused even when paired. No clock TV is registered in the room.
+
 The stored state of the two Club JAQK sticks cannot be read from the server. The row for the Waiting List TV was never revoked; its last check-in was 2026-12-16 23:11 UTC. Which of the listed events emptied its storage is not established.
 
 ## What changed
@@ -18,7 +20,8 @@ The stored state of the two Club JAQK sticks cannot be read from the server. The
 - Both heartbeat routes issue the key when the request does not already carry the one the row stores.
 - `POST /api/commander/displays/reconnect`: a TV with no usable credential presents the key and receives a fresh credential for the same registered display. Refused when the row is gone, when the room's credential version moved, or when this device was revoked at or after the key was issued (Unpair Stick, Replace Stick, Remove TV).
 - `useDisplayHeartbeat`, the shared TV fetch wrapper and `/tv` try that recovery before treating a screen as unpaired, and when a stored credential is refused.
-- A screen that still cannot authenticate after two cycles opens its own pairing code instead of staying on an error page.
+- On a wall TV (the kiosk app or a Fire TV browser) a stored TV credential is sent even when a staff session is present, so an expired staff session no longer shadows a valid pairing.
+- A wall TV whose screen is refused with no credential recovers its saved pairing and reopens its assigned screen. One that has nothing to recover opens its own pairing code after 90 seconds instead of staying on an error page. Staff browsers, previews and framed boards are left alone.
 - Hub: an offline TV card has a Reconnect box. Typing the code on the TV rebinds the stick to the existing record through the existing replacement claim, keeping its name, screen and settings. Reload Screen and Identify state plainly that nothing was sent when the TV is not connected.
 
 ## Limits

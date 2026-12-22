@@ -321,12 +321,62 @@ function withDeviceCredentialHeader(headers, value) {
     : { ...headers, [DEVICE_CREDENTIAL_HEADER]: value };
 }
 
+/** True on a wall TV receiver (the kiosk app or a Fire TV browser), never a staff desktop or phone. */
+export function isTvReceiver() {
+  if (typeof window === 'undefined') return false;
+  try {
+    const ua = window.navigator?.userAgent || '';
+    return Boolean(window.__COMMANDER_NATIVE_TV_KIOSK__) || /CommanderTvKiosk\//i.test(ua) || /\bAFT[A-Z0-9]+\b/i.test(ua);
+  } catch {
+    return false;
+  }
+}
+
+let receiverUnauthorizedSince = 0;
+let receiverRecoveryBusy = false;
+const RECEIVER_PAIRING_AFTER_MS = 90 * 1000;
+
+/**
+ * A wall TV whose screen is being refused and that holds no credential: recover
+ * the saved pairing and reopen its assigned screen, or, when there is nothing to
+ * recover, show the TV's own pairing code instead of an error nobody can act on.
+ * Staff browsers, previews and framed boards are left alone.
+ */
+function recoverUnpairedReceiver() {
+  if (typeof window === 'undefined' || receiverRecoveryBusy || !isTvReceiver()) return;
+  let framed = true;
+  try { framed = window.self !== window.top; } catch { framed = true; }
+  const path = window.location?.pathname || '';
+  const search = window.location?.search || '';
+  if (framed || /[?&]preview=1\b/.test(search) || path.startsWith('/commander/displays/pair')) return;
+  if (!receiverUnauthorizedSince) receiverUnauthorizedSince = Date.now();
+  receiverRecoveryBusy = true;
+  let deviceId = null;
+  try { deviceId = new URLSearchParams(search).get('device_id'); } catch { deviceId = null; }
+  reconnectTvCredential({ deviceId: deviceId || null })
+    .then((recovered) => {
+      if (recovered.ok) {
+        receiverUnauthorizedSince = 0;
+        window.location.replace('/tv');
+      } else if (recovered.refused && Date.now() - receiverUnauthorizedSince >= RECEIVER_PAIRING_AFTER_MS) {
+        window.location.replace(deviceId ? `/tv?lost=1&device_id=${encodeURIComponent(deviceId)}` : '/tv?lost=1');
+      }
+    })
+    .catch(() => {})
+    .finally(() => { receiverRecoveryBusy = false; });
+}
+
 /**
  * Lazy-loaded by commanderFetch ONLY on TV display routes. When no staff
  * session exists, attaches the stored TV device credential and clears it if revoked.
  */
 export async function fetchWithTvCredential(url, opts, send) {
-  if (typeof window === 'undefined' || !isTvDisplayPathname(window.location?.pathname || '') || getStaffSession()) {
+  if (typeof window === 'undefined' || !isTvDisplayPathname(window.location?.pathname || '')) {
+    return send(url, opts);
+  }
+  // A staff session left on a wall TV outlives nothing: once the server refuses
+  // it, this screen is a TV with no usable sign-in, not a staff browser.
+  if (getStaffSession() && !isTvReceiver()) {
     return send(url, opts);
   }
   let effectiveOpts = opts || {};
@@ -387,5 +437,6 @@ export async function fetchWithTvCredential(url, opts, send) {
       }
     }
   }
+  if (!attachedToken && response.status === 401) recoverUnpairedReceiver();
   return response;
 }

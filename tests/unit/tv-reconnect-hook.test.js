@@ -85,3 +85,35 @@ it('a staff preview with a live session never asks for a reconnect', async () =>
   await waitFor(() => expect(result.current.deviceConfig).toMatchObject(display));
   expect(urls.some((url) => url.endsWith('/displays/reconnect'))).toBe(false);
 });
+
+it('a wall TV carrying only an expired staff session recovers its pairing through the shared fetch wrapper', async () => {
+  const { fetchWithTvCredential } = await import('../../src/lib/commander/deviceCredentialClient');
+  staffSession.value = { venue_id: '12', role: 'owner' };
+  const ua = vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Linux; Android 11; AFTMA08C15) CommanderTvKiosk/1.0');
+  const replace = vi.fn();
+  vi.stubGlobal('location', { pathname: '/commander/displays/waitlist', search: '?venue_id=12', replace });
+  vi.stubGlobal('fetch', vi.fn(async () => recovered()));
+  // Earlier cases in this file leave a refusal backoff; a fresh module state is not needed because force is not used here.
+  const { reconnectTvCredential } = await import('../../src/lib/commander/deviceCredentialClient');
+  await reconnectTvCredential({ force: true });
+  localStorage.clear();
+  const response = await fetchWithTvCredential('/api/commander/waitlist', {}, async () => refusal('INVALID_SESSION'));
+  expect(response.status).toBe(401);
+  await waitFor(() => expect(replace).toHaveBeenCalledWith('/tv'));
+  expect(getTvCredential('tv-lobby').token).toBe('recovered');
+  ua.mockRestore();
+});
+
+it('a staff desktop with an expired session is never sent to TV pairing', async () => {
+  const { fetchWithTvCredential } = await import('../../src/lib/commander/deviceCredentialClient');
+  staffSession.value = { venue_id: '12', role: 'owner' };
+  const replace = vi.fn();
+  vi.stubGlobal('location', { pathname: '/commander/displays/waitlist', search: '?venue_id=12', replace });
+  const fetchSpy = vi.fn(async () => recovered());
+  vi.stubGlobal('fetch', fetchSpy);
+  const response = await fetchWithTvCredential('/api/commander/waitlist', {}, async () => refusal('INVALID_SESSION'));
+  expect(response.status).toBe(401);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(fetchSpy).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
+});
