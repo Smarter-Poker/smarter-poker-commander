@@ -22,12 +22,21 @@ function readSaved() {
 
 export function tvMotionIsPaged() {
   if (typeof window === 'undefined') return false;
-  if (slow === null) slow = readSaved();
+  if (slow === null) {
+    slow = readSaved();
+    if (slow) markLite();
+  }
   return slow;
+}
+
+/** A TV that cannot keep up also drops shadows and layered gradients (styles: data-tv-lite). */
+function markLite() {
+  try { document.documentElement.dataset.tvLite = '1'; } catch { /* no document */ }
 }
 
 function declareSlow() {
   slow = true;
+  markLite();
   try { window.sessionStorage.setItem(STORAGE_KEY, '1'); } catch { /* storage unavailable */ }
   listeners.forEach((cb) => { try { cb(true); } catch { /* isolate */ } });
 }
@@ -43,6 +52,49 @@ function measureWindow(done) {
     requestAnimationFrame(step);
   };
   requestAnimationFrame(step);
+}
+
+/**
+ * A settled reading for telemetry: two seconds of frames, started after the caller's own work is
+ * done. Resolves { fps, gap } (gap: the longest wait between two frames, ms) or null when hidden.
+ */
+export function sampleFrames({ settleMs = 1500, windowMs = WINDOW_MS } = {}) {
+  return new Promise((resolve) => {
+    if (typeof window === 'undefined' || typeof requestAnimationFrame !== 'function') { resolve(null); return; }
+    setTimeout(() => requestAnimationFrame(() => {
+      const started = performance.now();
+      let last = started;
+      let frames = 0;
+      let gap = 0;
+      const step = () => {
+        const now = performance.now();
+        if (document.visibilityState === 'hidden') { resolve(null); return; }
+        frames += 1;
+        gap = Math.max(gap, now - last);
+        last = now;
+        if (now - started >= windowMs) {
+          resolve({ fps: Number(Math.min(240, (frames * 1000) / (now - started)).toFixed(1)), gap: Math.round(gap) });
+          return;
+        }
+        requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    }), settleMs);
+  });
+}
+
+let gpuName = null;
+/** The graphics driver's own name, read once: tells a real chip from software drawing. */
+export function tvGpuName() {
+  if (gpuName !== null) return gpuName;
+  gpuName = '';
+  try {
+    const gl = document.createElement('canvas').getContext('webgl');
+    const info = gl?.getExtension('WEBGL_debug_renderer_info');
+    gpuName = String((gl && (info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER))) || 'none').slice(0, 60);
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  } catch { gpuName = 'none'; }
+  return gpuName;
 }
 
 /**

@@ -154,3 +154,19 @@ it('the pairing screen address answers on both origins and carries the lost TV',
   expect(tvPairingUrl()).toBe('/commander/tv');
   expect(tvPairingUrl({ lost: true, deviceId: 'tv-a' })).toBe('/commander/tv?lost=1&device_id=tv-a');
 });
+
+it('a Fire TV whose board is loading fine without a pairing is left alone', async () => {
+  const { fetchWithTvCredential } = await import('../../src/lib/commander/deviceCredentialClient');
+  const ua = vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Linux; Android 11; AFTT) Silk/130.4.1 like Chrome/130.0 Safari/537.36');
+  const replace = vi.fn();
+  vi.stubGlobal('location', { pathname: '/commander/displays/waitlist', search: '', replace });
+  const fetchSpy = vi.fn(async () => refusal('RECONNECT_UNAVAILABLE'));
+  vi.stubGlobal('fetch', fetchSpy);
+  window.__commanderTvFeedHealth = { last_good_at: Date.now() };
+  await fetchWithTvCredential('/api/commander/tournaments/x/floor-view', {}, async () => refusal('AUTH_REQUIRED'));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(fetchSpy).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
+  delete window.__commanderTvFeedHealth;
+  ua.mockRestore();
+});

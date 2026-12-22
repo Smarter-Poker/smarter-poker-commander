@@ -40,8 +40,9 @@ export default function ContinuousClockTicker({ axis, count, manual = false, vie
     measure();
     return () => { measureRef.current = null; observer.disconnect(); unwatch(); media.removeEventListener('change', measure); motion.destroy(); };
   }, [axis]);
-  // React data polls can alter content but do not recreate the animation.
-  useLayoutEffect(() => { measureRef.current?.(); });
+  // The observers above see every size change. Measuring on each render (the countdown renders every
+  // second) forced a full layout of the board twice a second on the TV.
+  useLayoutEffect(() => { measureRef.current?.(); }, [count, manual]);
   useLayoutEffect(() => {
     if (!paged || !track.current || !unit.current) return undefined;
     const lane = track.current;

@@ -338,6 +338,12 @@ export function isTvReceiver() {
   }
 }
 
+/** True while the board on screen is loading its data, whatever one refused request says. */
+function boardIsWorking() {
+  const good = Number(window.__commanderTvFeedHealth?.last_good_at) || 0;
+  return good > 0 && Date.now() - good < 60 * 1000;
+}
+
 let receiverUnauthorizedSince = 0;
 let receiverRecoveryBusy = false;
 const RECEIVER_PAIRING_AFTER_MS = 10 * 1000;
@@ -358,7 +364,7 @@ export function tvPairingUrl({ lost = false, deviceId = null } = {}) {
  * Staff browsers, previews and framed boards are left alone.
  */
 function recoverUnpairedReceiver() {
-  if (typeof window === 'undefined' || receiverRecoveryBusy || !isTvReceiver()) return;
+  if (typeof window === 'undefined' || receiverRecoveryBusy || !isTvReceiver() || boardIsWorking()) return;
   let framed = true;
   try { framed = window.self !== window.top; } catch { framed = true; }
   const path = window.location?.pathname || '';
@@ -373,13 +379,13 @@ function recoverUnpairedReceiver() {
       if (recovered.ok) {
         receiverUnauthorizedSince = 0;
         window.location.replace(tvPairingUrl());
-      } else if (recovered.refused) {
+      } else if (recovered.refused && !boardIsWorking()) {
         try { window.dispatchEvent(new CustomEvent(TV_NEEDS_PAIRING_EVENT)); } catch { /* CustomEvent unavailable */ }
         // The server answered that nothing is saved for this TV. Show its code after a short
         // pause instead of waiting for the board's next poll.
         const wait = Math.max(0, RECEIVER_PAIRING_AFTER_MS - (Date.now() - receiverUnauthorizedSince));
         setTimeout(() => {
-          if (!getTvCredential(deviceId) && !getTvCredential(null)) window.location.replace(tvPairingUrl({ lost: true, deviceId }));
+          if (!boardIsWorking() && !getTvCredential(deviceId) && !getTvCredential(null)) window.location.replace(tvPairingUrl({ lost: true, deviceId }));
         }, wait);
       }
     })
