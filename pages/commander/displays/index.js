@@ -33,6 +33,7 @@ import { tableDisplayName } from '../../../src/lib/commander/tableLabel';
 import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
 import { takeoverMsLeft } from '../../../src/lib/commander/takeoverExpiry';
 import TvFleetCards, { TvFloorPlan } from '../../../src/components/commander/displays/TvFleetCards';
+import { fleetStatus } from '../../../src/lib/commander/tvFleetStatus';
 import { SendToTvControl, modeLabel } from '../../../src/components/commander/displays/TvDeviceControls';
 import { isTvDevice } from '../../../src/lib/commander/tvSchedule';
 import useVenueTimeZone from '../../../src/hooks/useVenueTimeZone';
@@ -916,11 +917,52 @@ export default function DisplayManagement() {
     }
   };
 
+  // Rebind a TV that lost its pairing to its existing record: same name, screen and settings.
+  const handleReconnectTv = async (dev, code) => {
+    if (!venueId || !dev?.device_id) return false;
+    try {
+      const res = await commanderFetch('/api/commander/displays/pair', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          code,
+          device_id: `tv-${String(code).toLowerCase()}`,
+          device_name: dev.device_name || '',
+          replace_device_id: dev.device_id,
+          inherit_replaced_settings: true,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, 'Could Not Reconnect This TV. Check The Code On The TV And Try Again.') });
+        if (res.status === 409) await fetchData();
+        return false;
+      }
+      setToast({ type: 'success', text: 'TV Reconnected. Its Screen Opens In A Few Seconds.' });
+      broadcastChange('displays');
+      broadcastTvSignal(venueId, 'config', { pair_code: code });
+      await fetchData();
+      return true;
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Reconnecting TV' });
+      return false;
+    }
+  };
+
+  // A command only reaches a TV that is checking in. Say so instead of reporting it sent.
+  const tvIsReachable = (dev) => fleetStatus(dev, screenFeed.unavailable, timeZone).state !== 'Offline';
+  const NOT_REACHABLE_TEXT = 'This TV Is Not Connected, So Nothing Was Sent. Open Commander TV On Its Fire Stick, Or Press Reconnect And Enter The Code On The TV.';
+
   const handleForceReloadTv = async (dev) => {
+    if (!tvIsReachable(dev)) {
+      setToast({ type: 'error', text: NOT_REACHABLE_TEXT });
+      return;
+    }
     await handleUpdateDeviceConfig(
       dev.device_id,
       { force_reload: true },
-      `Force Reload Sent To ${dev.device_name || dev.device_id}`
+      `Reloading ${dev.device_name || dev.device_id} Now`
     );
   };
 
@@ -1003,6 +1045,10 @@ export default function DisplayManagement() {
   };
 
   const handleIdentifyTv = async (dev) => {
+    if (!tvIsReachable(dev)) {
+      setToast({ type: 'error', text: NOT_REACHABLE_TEXT });
+      return;
+    }
     await handleUpdateDeviceConfig(
       dev.device_id,
       { identify: true },
@@ -1812,7 +1858,8 @@ export default function DisplayManagement() {
             tables={tables} timeZone={timeZone} unavailable={screenFeed.unavailable} busy={Boolean(updatingDeviceId)}
             manager={MANAGER_ROLES.includes(staffRole)} editable={canManageDisplays} formatSeen={formatSeen}
             focus={focusDeviceCard} identify={handleIdentifyTv} diagnose={setDiagnosticsDeviceId}
-            capture={handleRequestLiveProof} update={handleUpdateDeviceConfig} swap={swapScreens} />}
+            capture={handleRequestLiveProof} update={handleUpdateDeviceConfig} swap={swapScreens}
+            reload={handleForceReloadTv} reconnect={handleReconnectTv} />}
           {!loading && !screenFeed.unavailable && tvList.length < 2 && (
             <p className="text-sm mb-3 text-[#BDD0E2]">Missing A TV? A Standalone Clock Link Does Not Pair A Fire Stick. Open Commander TV Or commander.smarter.poker/tv On That Stick And Pair Its Own Code.</p>
           )}

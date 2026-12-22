@@ -21,6 +21,7 @@ import {
   acceptTvCredentialRenewal,
   tvCredentialHeaders,
   getTvCredential,
+  reconnectTvCredential,
   isDeviceCredentialRefusal,
   TV_CREDENTIAL_REVOKED_EVENT,
 } from '../lib/commander/deviceCredentialClient';
@@ -54,6 +55,8 @@ import {
 const HEARTBEAT_INTERVAL_MS = 45000;
 const FORCE_RELOAD_RETRY_MS = 5000;
 const FORCE_RELOAD_MAX_DEFER_MS = 10 * 60 * 1000;
+// Consecutive sync cycles a screen may stay refused with no saved pairing before it shows its pairing code.
+const LOST_PAIRING_CYCLES = 2;
 
 const SCREEN_TO_PATH = {
   waitlist: '/commander/displays/waitlist',
@@ -320,6 +323,9 @@ export default function useDisplayHeartbeat({
   const lastSeenRepairNonceRef = useRef(undefined);
   const forceReloadRetryRef = useRef(null);
   const syncNowRef = useRef(null);
+  const refreshStoredTvRef = useRef(null);
+  const unauthorizedRef = useRef(false);
+  const lostPairingCyclesRef = useRef(0);
 
   useEffect(() => {
     if (disabled || isPreview || !deviceId || deviceConfigRef.current) return;
@@ -366,6 +372,7 @@ export default function useDisplayHeartbeat({
         router.replace(pairTarget).catch(() => {});
       }
     };
+    refreshStoredTvRef.current = refresh;
     refresh();
     window.addEventListener(TV_CREDENTIAL_REVOKED_EVENT, onRevoked);
     return () => window.removeEventListener(TV_CREDENTIAL_REVOKED_EVENT, onRevoked);
@@ -444,8 +451,30 @@ export default function useDisplayHeartbeat({
     const syncDevice = async () => {
       if (cancelled) return;
 
-      const resolvedVenue = effectiveVenueId || deviceConfigRef.current?.venue_id;
+      let resolvedVenue = effectiveVenueId || deviceConfigRef.current?.venue_id;
       let credHeaders = tvCredentialHeaders(deviceId, resolvedVenue);
+      // No usable credential: recover this screen's saved pairing before anything is sent.
+      // A leftover staff session only counts while the server still accepts it.
+      if (!credHeaders[DEVICE_CREDENTIAL_HEADER] && (!getStaffSession() || unauthorizedRef.current)) {
+        const recovered = await reconnectTvCredential({ deviceId });
+        if (cancelled) return;
+        if (recovered.ok) {
+          unauthorizedRef.current = false;
+          lostPairingCyclesRef.current = 0;
+          setCredentialRevoked(false);
+          resolvedVenue = recovered.display.venue_id || resolvedVenue;
+          credHeaders = tvCredentialHeaders(deviceId, resolvedVenue);
+          refreshStoredTvRef.current?.();
+        } else if (recovered.refused && unauthorizedRef.current) {
+          lostPairingCyclesRef.current += 1;
+          const framed = (() => { try { return window.self !== window.top; } catch { return true; } })();
+          if (lostPairingCyclesRef.current >= LOST_PAIRING_CYCLES && !framed) {
+            // Show this screen's own pairing code instead of an error nobody can act on.
+            router.replace(`/tv?lost=1&device_id=${encodeURIComponent(deviceId)}`).catch(() => {});
+            return;
+          }
+        }
+      }
       const attachedTv = getTvCredential(deviceId);
       const credentialSource = attachedTv?.token && attachedTv.token === credHeaders[DEVICE_CREDENTIAL_HEADER]
         ? (attachedTv.source === 'tv_short' ? 'tv_short' : 'tv_pair') : 'tv_short';
@@ -480,10 +509,20 @@ export default function useDisplayHeartbeat({
           }
           return true;
         }
+        if (response.status === 401 && !credHeaders[DEVICE_CREDENTIAL_HEADER]) unauthorizedRef.current = true;
+        if (response.ok) { unauthorizedRef.current = false; lostPairingCyclesRef.current = 0; }
         if (response.status !== 401 || !useDirectDeviceFetch) return false;
         const errJson = await response.clone().json().catch(() => null);
         if (!isDeviceCredentialRefusal(response.status, errJson)) return false;
         if (!clearTvCredentialIfCurrent(deviceId, resolvedVenue, credHeaders[DEVICE_CREDENTIAL_HEADER])) return false;
+        // The stored credential was refused. The saved pairing may still stand: ask for a
+        // fresh one before treating this screen as unpaired.
+        const recovered = await reconnectTvCredential({ deviceId, force: true });
+        if (recovered.ok) {
+          refreshStoredTvRef.current?.();
+          if (!cancelled) setTimeout(() => { syncNowRef.current?.(); }, 0);
+          return true;
+        }
         if (typeof window !== 'undefined') {
           try {
             window.dispatchEvent(new CustomEvent(TV_CREDENTIAL_REVOKED_EVENT, {

@@ -22,6 +22,7 @@ import {
   tvCredentialHeaders,
   getDeviceCredential,
   getTvCredential,
+  reconnectTvCredential,
   setTvCredential,
   storeDeviceCredential,
 } from '../src/lib/commander/deviceCredentialClient';
@@ -94,6 +95,11 @@ export default function TvPairingPage() {
   const venueParamStr = Array.isArray(rawVenueParam) ? String(rawVenueParam[0] || '').trim() : String(rawVenueParam || '').trim();
   const requestedVenueId = /^\d+$/.test(venueParamStr) && Number(venueParamStr) > 0 ? Number(venueParamStr) : null;
 
+  // Set when a display screen sent this TV here because its pairing could not be recovered.
+  const rawLost = router.query.device_id;
+  const lostDeviceId = router.query.lost === '1' && typeof rawLost === 'string' && /^[a-zA-Z0-9._:-]{2,128}$/.test(rawLost.trim()) ? rawLost.trim() : '';
+  const lostPairing = router.query.lost === '1';
+
   const resetPairing = useCallback(() => {
     launchedRef.current = false;
     announcedCodeRef.current = '';
@@ -122,7 +128,13 @@ export default function TvPairingPage() {
       try {
         let saved;
         try { saved = JSON.parse(localStorage.getItem(PAIRED_TV_STORAGE_KEY) || 'null'); } catch { /* Prefer the canonical credential. */ }
-        const tvCred = getTvCredential(null);
+        let tvCred = getTvCredential(null);
+        // Nothing usable in browser storage: the saved pairing may still stand (tvReconnect.js).
+        if (!tvCred && !(saved?.device_id && saved?.venue_id && getDeviceCredential(saved.venue_id, null))) {
+          const recovered = await reconnectTvCredential({ deviceId: lostDeviceId || null, force: true });
+          if (cancelled) return;
+          if (recovered.ok) tvCred = getTvCredential(null);
+        }
         if (!tvCred && saved?.device_id && saved?.venue_id) {
           const legacyToken = getDeviceCredential(saved.venue_id, null);
           if (legacyToken) {
@@ -191,7 +203,7 @@ export default function TvPairingPage() {
 
     attemptResume().finally(() => clearTimeout(timeout));
     return () => { cancelled = true; clearTimeout(timeout); controller.abort(); };
-  }, [router.isReady, router.query.reset, router, resetPairing, resumeAttempt]);
+  }, [router.isReady, router.query.reset, router, resetPairing, resumeAttempt, lostDeviceId]);
 
   // 2. Poll GET /api/commander/displays/pair every 3s while awaiting staff claim.
   useEffect(() => {
@@ -460,11 +472,13 @@ export default function TvPairingPage() {
               <ol style={{ display: 'flex', flexDirection: 'column', gap: '1.5vh', listStyle: 'none', margin: 0, padding: 0, fontSize: 'clamp(15px, min(4.8vw, 2.7vh), 28px)', lineHeight: 1.35, color: '#F2F7FF' }}>
                 <li style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
                   <span style={{ width: 38, height: 38, borderRadius: 999, background: '#1054AE', color: '#FFFFFF', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>1</span>
-                  <span>Scan With A Staff Phone Or Open <strong>Displays</strong> In Club Commander.</span>
+                  <span>{lostPairing
+                    ? <>This Screen Lost Its Pairing. Open <strong>Displays</strong> In Club Commander And Press <strong>Reconnect</strong> On This TV.</>
+                    : <>Scan With A Staff Phone Or Open <strong>Displays</strong> In Club Commander.</>}</span>
                 </li>
                 <li style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
                   <span style={{ width: 38, height: 38, borderRadius: 999, background: '#1054AE', color: '#FFFFFF', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>2</span>
-                  <span>Enter This Code And Choose A Screen.</span>
+                  <span>{lostPairing ? 'Enter This Code. Its Name, Screen And Settings Are Kept.' : 'Enter This Code And Choose A Screen.'}</span>
                 </li>
                 <li style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
                   <span style={{ width: 38, height: 38, borderRadius: 999, background: '#1054AE', color: '#FFFFFF', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>3</span>
