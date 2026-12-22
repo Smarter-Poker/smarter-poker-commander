@@ -104,6 +104,19 @@ it('a wall TV carrying only an expired staff session recovers its pairing throug
   ua.mockRestore();
 });
 
+it.each([
+  ['the Commander TV app', 'Mozilla/5.0 (Linux; Android 11; AFTMA08C15 Build/RS8149) AppleWebKit/537.36 Chrome/118.0 Mobile Safari/537.36 CommanderTvKiosk/1.0'],
+  ['Silk on a Fire Stick', 'Mozilla/5.0 (Linux; Android 11; AFTMA08C15) AppleWebKit/537.36 (KHTML, like Gecko) Silk/130.4.1 like Chrome/130.0.6723.102 Safari/537.36'],
+  ['Silk in desktop mode', 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Silk/130.4.1 like Chrome/130.0.6723.102 Safari/537.36'],
+])('%s counts as a room TV for reconnecting; a staff desktop does not', async (_name, agent) => {
+  const { isTvReceiver } = await import('../../src/lib/commander/deviceCredentialClient');
+  const ua = vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(agent);
+  expect(isTvReceiver()).toBe(true);
+  ua.mockReturnValue('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36');
+  expect(isTvReceiver()).toBe(false);
+  ua.mockRestore();
+});
+
 it('a staff desktop with an expired session is never sent to TV pairing', async () => {
   const { fetchWithTvCredential } = await import('../../src/lib/commander/deviceCredentialClient');
   staffSession.value = { venue_id: '12', role: 'owner' };
