@@ -127,3 +127,24 @@ test('withSupabaseFetchTimeout aborts hung PostgREST calls and preserves caller 
   const clientShim = readFileSync(join(ROOT, 'src/lib/supabaseServerClient.js'), 'utf8');
   assert.match(clientShim, /withSupabaseFetchTimeout\(restOptions\.global\?\.fetch,\s*timeoutMs\)/);
 });
+
+test('SQL law gate refuses a banned dash inside a function body, comments included', () => {
+  const body = (dash) => `
+    BEGIN;
+    -- Outside a body a dash is never installed \u2014 this one is allowed.
+    SET LOCAL lock_timeout = '3s';
+    SET LOCAL statement_timeout = '8s';
+    CREATE OR REPLACE FUNCTION public.fn_ok() RETURNS int LANGUAGE sql AS $body$
+      -- Phase 2${dash}6
+      SELECT 1
+    $body$;
+    COMMIT;
+  `;
+  // 2026-12-22: this exact comment kept the nightly job check red for days.
+  for (const dash of ['\u2012', '\u2013', '\u2014', '\u2015']) {
+    const found = checkMigrationLaws(body(dash)).filter((f) => f.rule === 'banned-dash-in-function');
+    assert.equal(found.length, 1);
+    assert.equal(found[0].line, 7);
+  }
+  assert.deepEqual(checkMigrationLaws(body('-')), []);
+});
