@@ -212,12 +212,6 @@
 .resultLink svg { display: block; width: 26vmin; height: auto; }
 
 /* Room TVs (Fire TV, Silk): a rounded cut around the whole board made every ticker frame redraw the
-   full screen through a mask (about 1 frame a second on a Fire TV Stick). The corners are painted once instead. */
+   full screen through a mask (about 1 frame a second on a Fire TV Stick). Room TVs show square outer corners. */
 :global(html[data-tv-low-power="1"]) .frame { clip-path: none; border-radius: 0; }
-:global(html[data-tv-low-power="1"]) .frame::before, :global(html[data-tv-low-power="1"]) .frame::after {
-  content: ''; position: absolute; z-index: 5; pointer-events: none; height: 18px; left: calc(-1 * clamp(4px, .65vw, 12px)); right: calc(-1 * clamp(4px, .65vw, 12px)); }
-:global(html[data-tv-low-power="1"]) .frame::before { top: calc(-1 * clamp(4px, .65vw, 12px));
-  background: radial-gradient(circle at 100% 100%, transparent 17.5px, #040d18 18px) left / 18px 18px no-repeat, radial-gradient(circle at 0 100%, transparent 17.5px, #040d18 18px) right / 18px 18px no-repeat; }
-:global(html[data-tv-low-power="1"]) .frame::after { bottom: calc(-1 * clamp(4px, .65vw, 12px));
-  background: radial-gradient(circle at 100% 0, transparent 17.5px, #040d18 18px) left / 18px 18px no-repeat, radial-gradient(circle at 0 0, transparent 17.5px, #040d18 18px) right / 18px 18px no-repeat; }
 [data-paged="true"] .leaderScroll, [data-paged="true"] .payoutScroll { will-change: auto; transform: none; }
