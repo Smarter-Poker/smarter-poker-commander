@@ -440,23 +440,59 @@ export function renewOwnerSession(sessionData, userId, platformSessionId = null)
 // polls does not ask the database on every request. Only "alive" is ever
 // remembered; "revoked" and "could not tell" are asked again every time.
 const PLATFORM_SESSION_ALIVE_TTL_MS = 30 * 1000;
+export const PLATFORM_SESSION_CACHE_MAX_ENTRIES = 2048;
 const _platformSessionAlive = new Map();
 const _platformSessionInFlight = new Map();
+let _platformSessionSeq = 0;
+
+function clearPlatformSessionCaches(userId = null) {
+  _platformSessionSeq += 1;
+  const uid = normalizeSelector(userId);
+  if (!uid) {
+    _platformSessionAlive.clear();
+    for (const entry of _platformSessionInFlight.values()) {
+      entry.invalidated = true;
+    }
+    _platformSessionInFlight.clear();
+    return;
+  }
+  const prefix = `${uid.toLowerCase()}|`;
+  for (const key of _platformSessionAlive.keys()) {
+    if (key.toLowerCase().startsWith(prefix)) {
+      _platformSessionAlive.delete(key);
+    }
+  }
+  for (const [key, entry] of _platformSessionInFlight) {
+    if (key.toLowerCase().startsWith(prefix)) {
+      entry.invalidated = true;
+      _platformSessionInFlight.delete(key);
+    }
+  }
+}
 
 /** 'alive' | 'revoked' | 'unknown' for the platform session a staff session is bound to. */
 export async function platformSessionVerdict(userId, sid, now = Date.now()) {
+  ensureCacheMatchesAdminClient();
   const sessionId = cleanSessionId(sid);
-  if (!userId || !sessionId) return 'unknown';
-  const key = `${userId}|${sessionId}`;
+  const cleanUid = normalizeSelector(userId);
+  if (!cleanUid || !sessionId) return 'unknown';
+  const key = `${cleanUid.toLowerCase()}|${sessionId.toLowerCase()}`;
   const remembered = _platformSessionAlive.get(key);
-  if (remembered && remembered > now) return 'alive';
-  const pending = _platformSessionInFlight.get(key);
-  if (pending) return pending;
+  if (remembered && remembered > now) {
+    _platformSessionAlive.delete(key);
+    _platformSessionAlive.set(key, remembered);
+    return 'alive';
+  }
+  if (remembered) _platformSessionAlive.delete(key);
 
-  const task = (async () => {
+  const pending = _platformSessionInFlight.get(key);
+  if (pending && !pending.invalidated) return pending.promise;
+
+  const flight = { invalidated: false, promise: null };
+  flight.promise = (async () => {
     try {
       const { data, error } = await getAdminClient().rpc('fn_ca_player_session_live', {
-        p_user_id: userId,
+        p_user_id: cleanUid,
         p_session_id: sessionId,
       });
       if (error || typeof data !== 'boolean') {
@@ -467,21 +503,34 @@ export async function platformSessionVerdict(userId, sid, now = Date.now()) {
         _platformSessionAlive.delete(key);
         return 'revoked';
       }
-      if (_platformSessionAlive.size > 5000) _platformSessionAlive.clear();
-      _platformSessionAlive.set(key, Date.now() + PLATFORM_SESSION_ALIVE_TTL_MS);
+      if (!flight.invalidated && _platformSessionInFlight.get(key) === flight) {
+        const writeNow = Date.now();
+        if (_platformSessionAlive.size >= PLATFORM_SESSION_CACHE_MAX_ENTRIES) {
+          for (const [k, exp] of _platformSessionAlive) {
+            if (writeNow >= exp) _platformSessionAlive.delete(k);
+            if (_platformSessionAlive.size < PLATFORM_SESSION_CACHE_MAX_ENTRIES) break;
+          }
+        }
+        while (_platformSessionAlive.size >= PLATFORM_SESSION_CACHE_MAX_ENTRIES) {
+          const oldestKey = _platformSessionAlive.keys().next().value;
+          if (oldestKey === undefined) break;
+          _platformSessionAlive.delete(oldestKey);
+        }
+        _platformSessionAlive.set(key, writeNow + PLATFORM_SESSION_ALIVE_TTL_MS);
+      }
       return 'alive';
     } catch (e) {
       console.error('[commander-auth] platform session check unavailable:', e?.message || e);
       return 'unknown';
     } finally {
-      if (_platformSessionInFlight.get(key) === task) {
+      if (_platformSessionInFlight.get(key) === flight) {
         _platformSessionInFlight.delete(key);
       }
     }
   })();
 
-  _platformSessionInFlight.set(key, task);
-  return task;
+  _platformSessionInFlight.set(key, flight);
+  return flight.promise;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -536,6 +585,7 @@ function ensureCacheMatchesAdminClient() {
       }
       _staffVerifyInFlight.clear();
       clearBearerUserCaches();
+      clearPlatformSessionCaches();
       _invalidationLog.length = 0;
       _staffCacheSeq += 1;
     }
@@ -707,6 +757,7 @@ export function invalidateCommanderStaffCache({ staffId, userId, venueId } = {})
     }
     _staffVerifyInFlight.clear();
     clearBearerUserCaches();
+    clearPlatformSessionCaches();
     return;
   }
 
@@ -739,6 +790,11 @@ export function invalidateCommanderStaffCache({ staffId, userId, venueId } = {})
         _bearerUserInFlight.delete(tokenHash);
       }
     }
+    clearPlatformSessionCaches(uid);
+  } else {
+    // When invalidating by staffId or venueId without an explicit userId, clear
+    // platform-session liveness so deactivated staff sessions re-verify immediately.
+    clearPlatformSessionCaches();
   }
 }
 
@@ -750,6 +806,7 @@ export function clearCommanderStaffCacheForTests() {
   }
   _staffVerifyInFlight.clear();
   clearBearerUserCaches();
+  clearPlatformSessionCaches();
   _authHelpersModPromise = null;
   _invalidationLog.length = 0;
   _staffCacheSeq += 1;
@@ -1033,12 +1090,15 @@ export async function requireFloor(req, res, venueId) {
 }
 
 export async function isStaffAnywhere(userId) {
-  const { count, error } = await getAdminClient()
+  const { data, count, error } = await getAdminClient()
     .from('commander_staff')
-    .select('id', { count: 'exact', head: true })
+    .select('id')
     .or(userMatchFilter(userId))
-    .eq('is_active', true);
-  return !error && count > 0;
+    .eq('is_active', true)
+    .limit(1);
+  if (error) return false;
+  if (Array.isArray(data)) return data.length > 0;
+  return typeof count === 'number' && count > 0;
 }
 
 export async function getStaffVenues(userId) {
@@ -1505,8 +1565,14 @@ export async function staffSecondFactorVerdict(req, staff, deps = {}) {
       requiresEnrollment: !expected,
     };
   }
-  const { data, error } = await db.auth.getUser(token);
-  if (error || !data?.user || String(data.user.id) !== String(expected)) {
+  let verifiedUser = null;
+  if (!deps.db) {
+    verifiedUser = await resolveBearerUserCoalesced(token);
+  } else {
+    const { data, error } = await db.auth.getUser(token);
+    if (!error && data?.user) verifiedUser = data.user;
+  }
+  if (!verifiedUser || String(verifiedUser.id) !== String(expected)) {
     return { ok: false, status: 401, code: 'AUTH_REQUIRED', message: 'Authentication Required' };
   }
   if (bearerAal(token) === 'aal2') return { ok: true };

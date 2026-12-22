@@ -252,7 +252,7 @@ async function handleGet(req, res, staff) {
       const [settingsRes, venueRes] = await Promise.all([
         getSupabase()
           .from('commander_venue_settings')
-          .select('club_logo_url, desk_customization')
+          .select('club_logo_url, desk_logo_url:desk_customization->>logoUrl')
           .eq('venue_id', venue_id)
           .maybeSingle(),
         getSupabase()
@@ -264,6 +264,7 @@ async function handleGet(req, res, staff) {
       const brand = venueDisplayBrand(venueRes?.data || null, venue_id);
       venueName = venueRes?.data?.name || brand.name || null;
       venueLogoUrl = settingsRes?.data?.club_logo_url
+        || settingsRes?.data?.desk_logo_url
         || settingsRes?.data?.desk_customization?.logoUrl
         || brand.logo_url
         || null;

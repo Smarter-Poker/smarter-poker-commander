@@ -55,6 +55,39 @@ function getSupabase() {
     return _supabase;
 }
 
+const MAX_DISPLAY_SECTION_INFLIGHT = 256;
+const _displaySectionInFlight = new Map();
+
+function cloneDisplayPayload(val) {
+  if (!val || typeof val !== 'object') return val;
+  if (typeof structuredClone === 'function') {
+    try { return structuredClone(val); } catch { /* fall through */ }
+  }
+  return JSON.parse(JSON.stringify(val));
+}
+
+async function coalesceDisplaySection(key, loader) {
+  const existing = _displaySectionInFlight.get(key);
+  if (existing) {
+    return cloneDisplayPayload(await existing);
+  }
+  if (_displaySectionInFlight.size >= MAX_DISPLAY_SECTION_INFLIGHT) {
+    const oldestKey = _displaySectionInFlight.keys().next().value;
+    if (oldestKey !== undefined) _displaySectionInFlight.delete(oldestKey);
+  }
+  const promise = (async () => {
+    try {
+      return await loader();
+    } finally {
+      if (_displaySectionInFlight.get(key) === promise) {
+        _displaySectionInFlight.delete(key);
+      }
+    }
+  })();
+  _displaySectionInFlight.set(key, promise);
+  return cloneDisplayPayload(await promise);
+}
+
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -146,35 +179,58 @@ export default async function handler(req, res) {
 
       switch (currentScreen) {
         case 'waitlist':
-          content = await getWaitlistContent(display.venue_id);
+          content = await coalesceDisplaySection(`waitlist:${display.venue_id}`, () =>
+            getWaitlistContent(display.venue_id)
+          );
           break;
 
         case 'clock':
-          content = await getClockContent(display.venue_id, display.clock_tournament_id);
+          content = await coalesceDisplaySection(
+            `clock:${display.venue_id}:${display.clock_tournament_id || ''}`,
+            () => getClockContent(display.venue_id, display.clock_tournament_id)
+          );
           break;
 
         case 'promotions':
-          content = await getPromotionsContent(display.venue_id);
+          content = await coalesceDisplaySection(`promotions:${display.venue_id}`, () =>
+            getPromotionsContent(display.venue_id)
+          );
           break;
 
         case 'high_hand':
-          content = await getHighHandContent(display.venue_id, businessContext);
+          content = await coalesceDisplaySection(
+            `high_hand:${display.venue_id}:${businessContext.timeZone}:${businessContext.rolloverHour}`,
+            () => getHighHandContent(display.venue_id, businessContext)
+          );
           break;
 
         case 'leaderboard':
-          content = await getLeaderboardContent(display.venue_id);
+          content = await coalesceDisplaySection(`leaderboard:${display.venue_id}`, () =>
+            getLeaderboardContent(display.venue_id)
+          );
           break;
 
         case 'rotation':
-        default:
-          // Get all content for rotation
-          content = {
-            waitlist: await getWaitlistContent(display.venue_id),
-            promotions: await getPromotionsContent(display.venue_id),
-            high_hand: await getHighHandContent(display.venue_id, businessContext),
-            leaderboard: await getLeaderboardContent(display.venue_id)
-          };
+        default: {
+          // Load all four rotation screens concurrently and coalesce across sibling TVs
+          const [waitlist, promotions, high_hand, leaderboard] = await Promise.all([
+            coalesceDisplaySection(`waitlist:${display.venue_id}`, () =>
+              getWaitlistContent(display.venue_id)
+            ),
+            coalesceDisplaySection(`promotions:${display.venue_id}`, () =>
+              getPromotionsContent(display.venue_id)
+            ),
+            coalesceDisplaySection(
+              `high_hand:${display.venue_id}:${businessContext.timeZone}:${businessContext.rolloverHour}`,
+              () => getHighHandContent(display.venue_id, businessContext)
+            ),
+            coalesceDisplaySection(`leaderboard:${display.venue_id}`, () =>
+              getLeaderboardContent(display.venue_id)
+            ),
+          ]);
+          content = { waitlist, promotions, high_hand, leaderboard };
           break;
+        }
       }
 
       const displayCfg = display.config && typeof display.config === 'object' && !Array.isArray(display.config)
@@ -231,26 +287,28 @@ function redactName(name) {
 }
 
 async function getWaitlistContent(venueId) {
-  // Get active games with waitlists
-  const { data: games, error: gamesErr } = await getSupabase()
-    .from('commander_games')
-    .select('id, game_type, stakes, current_players, max_players, status')
-    .eq('venue_id', venueId)
-    .in('status', ['waiting', 'running'])
-    .order('game_type')
-    .limit(100);
+  const [
+    { data: games, error: gamesErr },
+    { data: waitlist, error: waitlistErr },
+  ] = await Promise.all([
+    getSupabase()
+      .from('commander_games')
+      .select('id, game_type, stakes, current_players, max_players, status')
+      .eq('venue_id', venueId)
+      .in('status', ['waiting', 'running'])
+      .order('game_type')
+      .limit(100),
+    getSupabase()
+      .from('commander_waitlist')
+      .select('id, game_type, stakes, player_name, position, status, estimated_wait_minutes, created_at')
+      .eq('venue_id', venueId)
+      .eq('status', 'waiting')
+      .order('position'),
+  ]);
   if (gamesErr) {
     console.error('[displays/content] games query error:', gamesErr.message || gamesErr);
     throw gamesErr;
   }
-
-  // Get waitlist entries grouped by game
-  const { data: waitlist, error: waitlistErr } = await getSupabase()
-    .from('commander_waitlist')
-    .select('id, game_type, stakes, player_name, position, status, estimated_wait_minutes, created_at')
-    .eq('venue_id', venueId)
-    .eq('status', 'waiting')
-    .order('position');
   if (waitlistErr) {
     console.error('[displays/content] waitlist query error:', waitlistErr.message || waitlistErr);
     throw waitlistErr;
@@ -321,26 +379,30 @@ async function getClockContent(venueId, tournamentId) {
 async function getPromotionsContent(venueId) {
   const now = new Date().toISOString();
 
-  const { data: promotions, error: promosErr } = await getSupabase()
-    .from('commander_promotions')
-    .select('id, name, description, promotion_type, prize_type, prize_amount:prize_value, starts_at:start_date, ends_at:end_date')
-    .eq('venue_id', venueId)
-    .eq('status', 'active')
-    .or(`start_date.is.null,start_date.lte.${now}`)
-    .or(`end_date.is.null,end_date.gte.${now}`)
-    .limit(5);
+  // Live schema (information_schema verified):
+  // commander_progressive_jackpots has no min_qualifying_hand column.
+  const [
+    { data: promotions, error: promosErr },
+    { data: jackpots, error: jackpotsErr },
+  ] = await Promise.all([
+    getSupabase()
+      .from('commander_promotions')
+      .select('id, name, description, promotion_type, prize_type, prize_amount:prize_value, starts_at:start_date, ends_at:end_date')
+      .eq('venue_id', venueId)
+      .eq('status', 'active')
+      .or(`start_date.is.null,start_date.lte.${now}`)
+      .or(`end_date.is.null,end_date.gte.${now}`)
+      .limit(5),
+    getSupabase()
+      .from('commander_progressive_jackpots')
+      .select('id, name, current_amount, seed_amount')
+      .eq('venue_id', venueId)
+      .eq('status', 'active'),
+  ]);
   if (promosErr) {
     console.error('[displays/content] promotions query error:', promosErr.message || promosErr);
     throw promosErr;
   }
-
-  // Get progressive jackpots. Live schema (information_schema verified):
-  // commander_progressive_jackpots has no min_qualifying_hand column.
-  const { data: jackpots, error: jackpotsErr } = await getSupabase()
-    .from('commander_progressive_jackpots')
-    .select('id, name, current_amount, seed_amount')
-    .eq('venue_id', venueId)
-    .eq('status', 'active');
   if (jackpotsErr) {
     console.error('[displays/content] jackpots query error:', jackpotsErr.message || jackpotsErr);
     throw jackpotsErr;

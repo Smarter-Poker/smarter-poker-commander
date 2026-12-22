@@ -80,38 +80,41 @@ export function isStaleSchedule(row, nowMs = Date.now()) {
  * then everything else (finished, cancelled, left-behind schedules), most
  * recent first. The two reads are disjoint and together cover the venue.
  */
-async function readCurrentFirstWindow(scopedQuery, limit, nowMs = Date.now()) {
+async function readCurrentFirstWindow(scopedQuery, limit, nowMs = Date.now(), { fetchExtraForTruncation = false } = {}) {
   const cutoff = new Date(nowMs - STALE_SCHEDULE_MS).toISOString();
   const live = LIVE_STATUSES.join(',');
+  const fetchLimit = fetchExtraForTruncation ? limit + 1 : limit;
   const [current, rest] = await Promise.all([
     scopedQuery()
       .not('status', 'in', '("completed","cancelled")')
       .or(`status.in.(${live}),scheduled_start.gte.${cutoff}`)
       .order('scheduled_start', { ascending: true })
       .order('id', { ascending: true })
-      .limit(limit),
+      .limit(fetchLimit),
     scopedQuery()
       .or(`status.in.(completed,cancelled),and(status.not.in.(${live}),or(scheduled_start.lt.${cutoff},scheduled_start.is.null))`)
       .order('scheduled_start', { ascending: false })
       .order('id', { ascending: true })
-      .limit(limit),
+      .limit(fetchLimit),
   ]);
   if (current.error) throw current.error;
   if (rest.error) throw rest.error;
-  const currentRows = current.data || [];
+  const rawCurrent = current.data || [];
+  const rawRest = rest.data || [];
+  const currentRows = rawCurrent.slice(0, limit);
   const seen = new Set(currentRows.map((t) => t.id));
-  const restRows = (rest.data || [])
-    .filter((t) => !seen.has(t.id))
-    .slice(0, Math.max(0, limit - currentRows.length));
+  const uniqueRest = rawRest.filter((t) => !seen.has(t.id));
+  const restRows = uniqueRest.slice(0, Math.max(0, limit - currentRows.length));
   const rows = [...currentRows, ...restRows];
   const counted = Number.isFinite(current.count) && Number.isFinite(rest.count);
   return {
     rows,
     totalCount: counted ? current.count + rest.count : null,
-    // Without a count, either read coming back full means more may exist.
     truncated: counted
       ? current.count + rest.count > rows.length
-      : currentRows.length >= limit || (rest.data || []).length >= limit,
+      : fetchExtraForTruncation
+        ? rawCurrent.length > limit || rawRest.length > limit || currentRows.length + uniqueRest.length > rows.length
+        : currentRows.length >= limit || rawRest.length >= limit,
   };
 }
 
@@ -185,29 +188,33 @@ async function listTournaments(req, res) {
           id, venue_id, name, tournament_type, buyin_amount, guaranteed_pool,
           scheduled_start, status, current_entries, max_entries, settings,
           poker_venues!inner (id, name, city, state, is_active, is_suppressed, canonical_venue_id)
-        `, { count: 'exact' })
+        `)
         .eq('poker_venues.is_active', true)
         .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
         .is('settings->>test_batch', null)
         .in('status', ['scheduled', 'registration', 'running', 'paused', 'final_table'])
         .gte('scheduled_start', since)
         .order('scheduled_start', { ascending: true })
-        .limit(limit);
+        .limit(limit + 1);
 
       if (error) throw error;
 
-      // Truncation is never silent (2026-12-17): the cut is made by the
-      // database BEFORE the public-row filter below, so it is measured on the
-      // rows the read returned, with the same rule as the venue list. No total
-      // is published here (the caller is anonymous).
-      const crossReturned = (data || []).length;
+      // Truncation is never silent (2026-12-17): fetching `limit + 1` rows proves
+      // whether additional matching rows exist without an expensive cross-venue
+      // `{ count: 'exact' }` table scan (no total is published to anonymous callers).
+      const rawCross = data || [];
+      const hasMoreCross = rawCross.length > limit;
+      const slicedCross = hasMoreCross ? rawCross.slice(0, limit) : rawCross;
       const crossCounted = Number.isFinite(count);
+      const crossReturned = crossCounted
+        ? slicedCross.length
+        : (hasMoreCross ? limit : Math.min(rawCross.length, Math.max(0, limit - 1)));
       const crossListMeta = {
         list_window: 'cross_venue',
         truncated: crossCounted ? count > crossReturned : crossReturned >= limit,
       };
 
-      const crossRows = (data || [])
+      const crossRows = slicedCross
         .filter((t) => isPublicTournamentRow(t))
         .map((t) => stripTournamentInternalFields(t));
       if (wantsIcs) {
@@ -283,7 +290,7 @@ async function listTournaments(req, res) {
 
     let query = getSupabase()
       .from('commander_tournaments')
-      .select(selectColumns, manager ? undefined : { count: 'exact' })
+      .select(selectColumns, !manager && isVenueStaff ? { count: 'exact' } : undefined)
       .eq('venue_id', venue_id);
 
     // Only the staff manager walks the full schedule. A stable id cursor avoids
@@ -301,7 +308,7 @@ async function listTournaments(req, res) {
       }
       query = query.order('id', { ascending: true }).limit(pageSize + 1);
     } else {
-      query = query.order('scheduled_start', { ascending: !sortDescending }).limit(limit);
+      query = query.order('scheduled_start', { ascending: !sortDescending }).limit(isVenueStaff ? limit : limit + 1);
     }
 
     if (!isVenueStaff) {
@@ -369,7 +376,7 @@ async function listTournaments(req, res) {
       const scopedQuery = () => {
         let scoped = getSupabase()
           .from('commander_tournaments')
-          .select(selectColumns, { count: 'exact' })
+          .select(selectColumns, isVenueStaff ? { count: 'exact' } : undefined)
           .eq('venue_id', venue_id);
         if (!isVenueStaff) {
           scoped = scoped
@@ -381,7 +388,9 @@ async function listTournaments(req, res) {
         return scoped;
       };
       try {
-        const page = await readCurrentFirstWindow(scopedQuery, limit);
+        const page = await readCurrentFirstWindow(scopedQuery, limit, Date.now(), {
+          fetchExtraForTruncation: !isVenueStaff,
+        });
         rawData = page.rows;
         listMeta = {
           list_window: 'current_first',
@@ -399,15 +408,26 @@ async function listTournaments(req, res) {
     if (!currentFirst || windowFallback) {
       const { data: queryData, error, count } = await query;
       if (error) throw error;
-      rawData = queryData;
-      if (!manager) {
-        const returned = (rawData || []).length;
+      const rawFetched = queryData || [];
+      if (!manager && !isVenueStaff) {
+        const hasMore = rawFetched.length > limit;
+        rawData = hasMore ? rawFetched.slice(0, limit) : rawFetched;
         const counted = Number.isFinite(count);
         listMeta = {
           list_window: windowFallback ? 'plain_fallback' : 'requested',
-          truncated: counted ? count > returned : returned >= limit,
-          ...(isVenueStaff ? { total_count: counted ? count : null } : {}),
+          truncated: counted ? count > rawData.length : hasMore,
         };
+      } else {
+        rawData = rawFetched;
+        if (!manager) {
+          const returned = rawData.length;
+          const counted = Number.isFinite(count);
+          listMeta = {
+            list_window: windowFallback ? 'plain_fallback' : 'requested',
+            truncated: counted ? count > returned : returned >= limit,
+            ...(isVenueStaff ? { total_count: counted ? count : null } : {}),
+          };
+        }
       }
     }
 
