@@ -10,6 +10,7 @@ import { structureRejection, normalizeStructure } from '../../../src/lib/command
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { loadVenueSettings } from '../../../src/lib/commander/venueSettings';
+import { invalidateDeviceRevocationCache } from '../../../src/lib/commander/deviceCredential';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../src/lib/commander/tournamentRoles';
 import {
@@ -528,6 +529,7 @@ async function createTemplate(req, res, staff) {
                     if (vsUpdErr) {
                         console.warn('[templates] venue settings voucher log update warning:', vsUpdErr.message || vsUpdErr);
                     } else {
+                        invalidateDeviceRevocationCache(sourceVenueId);
                         loggedTo = 'venue_settings';
                     }
                 }

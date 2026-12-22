@@ -112,7 +112,9 @@ export default async function handler(req, res) {
 
     // Compatibility for already-loaded clients. The registered heartbeat owns
     // automatic renewal; both entry points use the same original identity.
-    const latest = await resolveFloorCaller(req, getSupabase);
+    // Revalidate live before minting a new 180-day token so cross-instance
+    // revocations committed after the initial check are never bypassed.
+    const latest = await resolveFloorCaller(req, getSupabase, { live: true });
     if (latest.kind === 'error') return res.status(latest.error.status).json({ success: false, error: latest.error });
     if (latest.kind !== 'device') return res.status(401).json({ success: false, error: { code: 'AUTH_REQUIRED', message: 'A Paired Wall TV Credential Is Required' } });
     const renewal = await renewTvHeartbeatCredential(req, latest, targetDeviceId, supabase);
