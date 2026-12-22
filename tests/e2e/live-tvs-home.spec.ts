@@ -1,6 +1,8 @@
 /** The everyday TV Displays view: live TVs, Change Channel, Add A TV, and Settings for the rest. */
 import { test, expect, type BrowserContext } from '@playwright/test';
 
+test.use({ serviceWorkers: 'block', video: 'off' });
+
 const EVENTS = ['a', 'b'].map((c, i) => ({ id: `${c}0000000-0000-4000-8000-00000000000${i + 1}`, name: ['Noon Turbo', 'Night Flight'][i], status: 'running', venue_id: 990001 }));
 
 async function room(context: BrowserContext, baseURL: string | undefined, events = EVENTS.slice(0, 1)) {
@@ -23,7 +25,7 @@ async function room(context: BrowserContext, baseURL: string | undefined, events
   }, origin);
   await context.route('**/*', async (route) => {
     const req = route.request(); const url = new URL(req.url());
-    if (url.origin !== origin) return route.abort();
+    if (url.origin !== origin) return route.fulfill({ status: 204, body: '' });
     if (!url.pathname.startsWith('/api/')) return route.continue();
     const path = url.pathname.replace('/api/commander', '');
     const ok = (data: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data }) });
