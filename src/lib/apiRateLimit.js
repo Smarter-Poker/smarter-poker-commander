@@ -50,9 +50,28 @@
  *     Both proofs are local arithmetic: no database and no network on the
  *     request. The `sub` claim is read only AFTER the signature verified.
  *  Pinned by tests/unit/verifiedCallersAreCountedByWho.law.test.js.
+ *
+ * 2026-12-21 (LOAD-MODEL-CARD-ROOM-1):
+ *  7. A PAIRED FLOOR DEVICE IS COUNTED BY DEVICE, NOT BY THE VENUE'S ADDRESS.
+ *     Wall TVs, table tablets and kiosks carry no sign-in; they prove they
+ *     were paired with an x-device-credential this server signed
+ *     (src/lib/commander/deviceCredential.js), and the limiter never looked
+ *     at it. So every screen of a card room was counted on the room's one
+ *     network address at ONE screen's cap: 30 TVs polling the takeover feed
+ *     every 20 s, or 18 dealer tablets polling every 10 s, were refused.
+ *     A credential whose signature verifies and that has not expired is now
+ *     counted by its pairing id alone (item 6 order: staff session, then
+ *     device, then account). Revocation is the route's business, as before;
+ *     a revoked credential only ever reaches its own counter. A made-up or
+ *     tampered credential proves nothing and is counted exactly as before.
+ *  8. provenCallerKey(req) names the counter of a proven caller (or null), so
+ *     a route sized for a room of signed-out people
+ *     (src/lib/requestPace/sharedAddressRoom.mjs) can tell the two apart.
+ *  Pinned by tests/unit/aCardRoomFullOfScreensIsNeverRefused.law.test.js.
  */
 import crypto from 'crypto';
 import { signStaffSession } from './commander/auth';
+import { DEVICE_CREDENTIAL_HEADER, parseDeviceCredential } from './commander/deviceCredential';
 import { trustedClientAddress } from './trustedClientAddress';
 import { attachVenuePush } from './commander/venuePush';
 import { attachCashierFailureLog } from './commander/cashierFailureLog';
@@ -260,6 +279,39 @@ export function verifiedAccountId(req, now = Date.now()) {
   }
 }
 
+/**
+ * The pairing id of this request's x-device-credential when WE signed it and
+ * it has not expired, else null. Synchronous, no database: revocation is
+ * checked by the route (resolveFloorCaller), never here.
+ */
+function signedDeviceKey(req) {
+  const raw = req?.headers?.[DEVICE_CREDENTIAL_HEADER];
+  const token = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof token !== 'string' || !token) return null;
+  try {
+    const { credential } = parseDeviceCredential(token);
+    const key = credential?.pairing_id;
+    return typeof key === 'string' && STAFF_KEY_SHAPE.test(key) ? `${credential.kind}:${key}` : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The counter name of a caller who PROVES who they are (a staff session we
+ * signed, a floor device credential we signed, or a verified platform
+ * sign-in), else null. For routes sized for a room of signed-out people
+ * (src/lib/requestPace/sharedAddressRoom.mjs countedCaller). Never throws.
+ */
+export function provenCallerKey(req) {
+  try {
+    const { id, verified } = getIdentifier(req);
+    return verified ? id : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The venue of this request's signed staff session, or null when there is none we signed. */
 function signedSessionVenueId(req) {
   try {
@@ -293,6 +345,11 @@ function getIdentifier(req) {
   // or tampered sessions are not proof and fall through.
   const staffKey = signedStaffKey(req);
   if (staffKey) return { id: 's:' + staffKey, verified: true, hasBearer: false };
+
+  // (a2) A floor device credential WE signed (item 7): keyed on the device's
+  // pairing id, so one room's screens never share one address allowance.
+  const deviceKey = signedDeviceKey(req);
+  if (deviceKey) return { id: 'dev:' + deviceKey, verified: true, hasBearer: false };
 
   const auth = req.headers?.authorization || req.headers?.Authorization;
   if (typeof auth === 'string' && /^Bearer\s+/i.test(auth)) {

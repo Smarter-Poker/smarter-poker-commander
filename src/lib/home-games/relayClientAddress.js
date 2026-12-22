@@ -64,3 +64,20 @@ export function verifiedRelayClient(req, { nowMs = Date.now(), secret = process.
     return null;
   }
 }
+
+// The request as the limiter should count it (LOAD-MODEL-CARD-ROOM-1,
+// 2026-12-21). The in-memory lookup cap counted every relayed signed-out
+// lookup on the address this site sees, which for a relayed request is
+// smarter.poker's own: everyone looking up a club code through smarter.poker
+// shared one allowance per relay address. When the relay vouches for the
+// caller's address, the limiter now sees that address instead; anything that
+// does not verify is counted exactly as before. The handler keeps the real
+// request.
+export function requestAsRelayedClient(req, opts) {
+  const address = verifiedRelayClient(req, opts);
+  if (!address) return req;
+  const { 'x-forwarded-for': _hops, ...headers } = req.headers || {};
+  const request = Object.create(req);
+  request.headers = { ...headers, 'x-real-ip': address };
+  return request;
+}

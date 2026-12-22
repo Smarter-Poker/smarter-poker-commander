@@ -30,6 +30,7 @@ import { supabase } from '../src/lib/supabase';
 import { buildScreenUrl } from '../src/hooks/useDisplayHeartbeat';
 import { apiData } from '../src/lib/commander/apiShape';
 import useWakeLock from '../src/hooks/useWakeLock';
+import { TV_PAIR_POLL_MS } from '../src/lib/requestPace/publicRoomBudget.mjs';
 
 const PAIRED_TV_STORAGE_KEY = 'commander_paired_tv_v1';
 const PENDING_CODE_STORAGE_KEY = 'commander_pending_pair_code_v1';
@@ -275,7 +276,7 @@ export default function TvPairingPage() {
 
     pollClaimRef.current = pollClaim;
     pollClaim();
-    const timer = setInterval(pollClaim, 3000);
+    const timer = setInterval(pollClaim, TV_PAIR_POLL_MS);
     return () => {
       cancelled = true;
       pollClaimRef.current = null;

@@ -67,7 +67,7 @@ vi.mock('../../src/lib/supabaseServerClient', () => ({
 }));
 
 vi.mock('../../src/lib/apiRateLimit', () => ({
-  applyRateLimit: () => true,
+  applyRateLimit: () => true, rateLimit: () => ({ ok: true }), provenCallerKey: () => null,
   LIMITS: { read: {}, write: {} },
 }));
 

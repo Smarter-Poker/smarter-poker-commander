@@ -8,6 +8,7 @@ import ts from 'typescript';
 import { readFileSync } from 'node:fs';
 import * as credentialClient from '../../src/lib/commander/deviceCredentialClient';
 import * as apiShape from '../../src/lib/commander/apiShape';
+import * as publicRoomBudget from '../../src/lib/requestPace/publicRoomBudget.mjs';
 const router = vi.hoisted(() => ({ isReady: true, query: { device_id: 'tv-lobby' }, asPath: '/commander/displays/waitlist', replace: vi.fn().mockResolvedValue(true) }));
 vi.mock('next/router', () => ({ useRouter: () => router }));
 const staffSession = vi.hoisted(() => ({ value: null }));
@@ -21,7 +22,7 @@ import useDisplayHeartbeat, { buildScreenUrl } from '../../src/hooks/useDisplayH
 // The Pages Router keeps JSX in .js files; transpile the actual page with the
 // locked compiler so its effects run here without changing global test config.
 const pageModule = { exports: {} };
-const pageDependencies = { react: React, 'react/jsx-runtime': jsxRuntime, 'next/router': { useRouter: () => router }, 'lucide-react': new Proxy({}, { get: () => () => null }), '../src/components/seo/SEOHead': { default: () => null }, '../src/lib/commander/useQrImage': { useQrImage: () => '' }, '../src/lib/commander/deviceCredentialClient': credentialClient, '../src/lib/commander/tvPairing': { detectTvBrandFromUA: () => 'Fire TV', tvPairChannelName: () => 'test-pair' }, '../src/lib/supabase': { supabase: { channel: () => ({ on() { return this; }, subscribe() { return this; } }), removeChannel: () => {} } }, '../src/hooks/useDisplayHeartbeat': { buildScreenUrl }, '../src/lib/commander/apiShape': apiShape, '../src/hooks/useWakeLock': { default: () => {} } };
+const pageDependencies = { react: React, 'react/jsx-runtime': jsxRuntime, 'next/router': { useRouter: () => router }, 'lucide-react': new Proxy({}, { get: () => () => null }), '../src/components/seo/SEOHead': { default: () => null }, '../src/lib/commander/useQrImage': { useQrImage: () => '' }, '../src/lib/commander/deviceCredentialClient': credentialClient, '../src/lib/commander/tvPairing': { detectTvBrandFromUA: () => 'Fire TV', tvPairChannelName: () => 'test-pair' }, '../src/lib/supabase': { supabase: { channel: () => ({ on() { return this; }, subscribe() { return this; } }), removeChannel: () => {} } }, '../src/hooks/useDisplayHeartbeat': { buildScreenUrl }, '../src/lib/commander/apiShape': apiShape, '../src/hooks/useWakeLock': { default: () => {} }, '../src/lib/requestPace/publicRoomBudget.mjs': publicRoomBudget };
 const compiledPage = ts.transpileModule(readFileSync('pages/tv.js', 'utf8'), { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS }, fileName: 'tv.jsx' }).outputText;
 new Function('require', 'module', 'exports', compiledPage)(name => { if (!(name in pageDependencies)) throw new Error(`Unmocked Page Dependency: ${name}`); return pageDependencies[name]; }, pageModule, pageModule.exports);
 const TvPairingPage = pageModule.exports.default;

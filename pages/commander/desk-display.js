@@ -24,6 +24,7 @@ import useWakeLock from '../../src/hooks/useWakeLock';
 import { qrImageUrl } from '../../src/lib/commander/qrSymbol';
 import { SUPPORTED_LANGS, LANG_LABELS, getCommanderLang, setCommanderLang } from '../../src/lib/commander/i18n';
 import { deskT } from '../../src/lib/commander/deskDisplayI18n';
+import { DESK_DISPLAY_POLL_MS } from '../../src/lib/requestPace/publicRoomBudget.mjs';
 import {
   createDeskDisplayChannel,
   sanitizeDeskSnapshot,
@@ -35,7 +36,8 @@ import {
 
 const TOKEN_KEY = 'commander_desk_display_token';
 const DEVICE_API = '/api/commander/desk-display/device';
-const STATUS_POLL_MS = 30000;
+// The public feed's cap is computed from this pace (publicRoomBudget.mjs).
+const STATUS_POLL_MS = DESK_DISPLAY_POLL_MS;
 const COMPLETE_TO_IDLE_MS = 120000;
 const MIN_STROKE_PX = 40;
 const BLUE = '#2D53D3';
