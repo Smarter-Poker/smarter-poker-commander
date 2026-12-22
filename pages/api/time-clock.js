@@ -23,6 +23,7 @@ import { fetchVenueBusinessContext } from '../../src/lib/commander/venueTimeZone
 import { readAllPages } from '../../src/lib/commander/pagedRead';
 import { hasRole, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
 import { isEnterableStaffPin, STAFF_PIN_ENTRY_MESSAGE } from '../../src/lib/commander/staffPinRules';
+import { insertClockIn } from '../../src/lib/commander/staffShift';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import {
   assertCardMatchesVenue,
@@ -771,15 +772,7 @@ async function handlePost(req, res, authStaff) {
     }
 
     // ── Clock In ──
-    const { data: entry, error } = await sb
-      .from('commander_time_clock')
-      .insert({
-        venue_id,
-        staff_id: staffId,
-        clock_in: nowIso,
-      })
-      .select()
-      .maybeSingle();
+    const { data: entry, error } = await insertClockIn(sb, { venueId: venue_id, staffId, clockInIso: nowIso });
 
     if (error) throw error;
 

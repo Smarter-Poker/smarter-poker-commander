@@ -11,7 +11,7 @@ import {
   verifyManagerSession,
 } from '../../../src/lib/commander/auth';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
-import { isDealerEligibleRole } from '../../../src/lib/commander/staffQrResolver';
+import { isDealerEligibleRole, normalizePhoneDigits } from '../../../src/lib/commander/staffQrResolver';
 import { syncStaffDealerLifecycle } from '../../../src/lib/commander/dealerRosterSync';
 import { escapeIlikeExact } from '../../../src/lib/commander/memberQrLookup';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -20,6 +20,17 @@ import { validateNewStaffPin } from '../../../src/lib/commander/staffPinRules';
 import { permissionChangeRefusal } from '../../../src/lib/commander/staffPermissionRules';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { signGuestDealerPass } from '../../../src/lib/commander/guestDealerPass';
+
+/** False when the card carries an account, email or phone that is someone else's. */
+export function cardFitsNewStaff(card, { user_id, email, phone } = {}) {
+  if (card?.user_id && user_id && String(card.user_id) !== String(user_id)) return false;
+  const cardEmail = String(card?.email || '').trim().toLowerCase();
+  const newEmail = String(email || '').trim().toLowerCase();
+  if (cardEmail && newEmail && cardEmail !== newEmail) return false;
+  const cardPhone = normalizePhoneDigits(card?.phone);
+  const newPhone = normalizePhoneDigits(phone);
+  return !(cardPhone && newPhone && cardPhone !== newPhone);
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -449,6 +460,34 @@ async function handlePost(req, res) {
           console.warn('[staff] existing member email check warning:', byEmailErr.message || byEmailErr);
         } else if (existingByEmail?.length === 1 && existingByEmail[0]?.id) {
           memberId = existingByEmail[0].id;
+        }
+      }
+
+      // A person who already plays here keeps the card they have. Without an
+      // account or email to go by, one card with the same full name counts only
+      // if nothing on it contradicts what was entered.
+      if (!memberId && display_name) {
+        const [firstPart, ...restParts] = String(display_name).trim().split(/\s+/);
+        if (firstPart && restParts.length > 0) {
+          const { data: sameName, error: sameNameErr } = await getSupabase()
+            .from('commander_members')
+            .select('id, user_id, email, phone')
+            .eq('venue_id', venue_id)
+            .ilike('first_name', escapeIlikeExact(firstPart))
+            .ilike('last_name', escapeIlikeExact(restParts.join(' ')))
+            .limit(2);
+          if (sameNameErr) {
+            console.warn('[staff] existing member name check warning:', sameNameErr.message || sameNameErr);
+          } else if (sameName?.length === 1 && cardFitsNewStaff(sameName[0], { user_id, email, phone })) {
+            const { data: takenBy, error: takenErr } = await getSupabase()
+              .from('commander_staff')
+              .select('id')
+              .eq('venue_id', venue_id)
+              .eq('member_id', sameName[0].id)
+              .limit(1);
+            if (takenErr) console.warn('[staff] card owner check warning:', takenErr.message || takenErr);
+            else if (!takenBy?.length) memberId = sameName[0].id;
+          }
         }
       }
 

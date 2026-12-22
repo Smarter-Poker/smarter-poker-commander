@@ -12,6 +12,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { dealerRestScore, pickIncomingDealer } from '../../../src/lib/commander/dealerString';
+import { dealersInPool } from '../../../src/lib/commander/dealerPool';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
 
@@ -95,7 +96,7 @@ async function loadVenueStringContext(venueId) {
     .slice()
     .sort((a, b) => Number(a.table_number || 0) - Number(b.table_number || 0));
   const activeRots = Array.isArray(activeRotRes.data) ? activeRotRes.data : [];
-  const dealers = Array.isArray(dealersRes.data) ? dealersRes.data : [];
+  const dealers = await dealersInPool(sb, venueId, Array.isArray(dealersRes.data) ? dealersRes.data : []);
   const recentRots = Array.isArray(recentRotRes.data) ? recentRotRes.data : [];
 
   const dealerById = new Map(dealers.map((d) => [String(d.id), d]));

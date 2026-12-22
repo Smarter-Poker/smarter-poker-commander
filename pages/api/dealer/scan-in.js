@@ -29,6 +29,7 @@ import {
 } from '../../../src/lib/commander/staffQrResolver';
 import { ensureDealerRosterEntryForScan } from '../../../src/lib/commander/dealerRosterSync';
 import { dealerPortraitUrl } from '../../../src/lib/commander/dealerPortrait';
+import { dealerScanRefusalMessage, finishDealerScan, runAuditedDealerScan } from '../../../src/lib/commander/dealerScan';
 import { escapeIlikeExact } from '../../../src/lib/commander/memberQrLookup';
 import {
   resolveTableTabletCaller,
@@ -56,6 +57,10 @@ function getSupabase() {
 }
 
 export default async function handler(req, res) {
+  return runAuditedDealerScan(req, res, scanDealerIn);
+}
+
+async function scanDealerIn(req, res, scan) {
   try {
       res.setHeader('Cache-Control', 'private, no-store');
       if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
@@ -98,6 +103,10 @@ export default async function handler(req, res) {
               return res.status(400).json({ success: false, error: 'Table Number Must Be A Positive Integer' });
           }
           if (denyWrongDeviceTable(res, caller, tableNum)) return;
+      }
+
+      if (!isDryRun) {
+          Object.assign(scan, { caller, supabase: getSupabase(), venueId: resolvedVenueId, tableNumber: tableNum, scanSource });
       }
 
       try {
@@ -149,6 +158,7 @@ export default async function handler(req, res) {
                   allowLegacyEmployeeMember: true,
               });
               if (!resolved.ok) {
+                  scan.member = resolved.member || null;
                   // If a STAFF- badge wasn't found in this room, check whether it belongs to another venue
                   const rawTrim = String(qr_code || '').trim();
                   if (resolved.status === 404 && /^STAFF-/i.test(rawTrim)) {
@@ -171,9 +181,7 @@ export default async function handler(req, res) {
                   return res.status(resolved.status).json({
                       success: false,
                       ...(resolved.code ? { code: resolved.code } : {}),
-                      error: resolved.status === 404
-                          ? 'Employee Not Found. QR Code Not Recognized.'
-                          : resolved.error,
+                      error: dealerScanRefusalMessage(resolved, { mayNamePerson: caller.access === 'staff' }),
                   });
               }
 
@@ -181,6 +189,9 @@ export default async function handler(req, res) {
               member = resolved.member;
               staffMatchSource = resolved.matchSource || null;
           }
+
+          scan.staff = staffBadge;
+          scan.member = member;
 
           if (staffBadge) {
               // A reissued or revoked STAFF- badge is refused by resolveStaffByQrScan
@@ -251,6 +262,7 @@ export default async function handler(req, res) {
           }
           const dealerId = roster.dealerId;
           const matchedDealer = roster.dealer;
+          scan.dealerId = dealerId;
           // The picture the tablet shows for this dealer (staff photo, then the
           // employee's Smarter.Poker profile picture, then the club member photo).
           const dealerPhotoUrl = isDryRun
@@ -556,21 +568,19 @@ export default async function handler(req, res) {
                   .eq('venue_id', venueId), 'dealer/scan-in:commander_members.update');
           }
 
-          // Non-fatal time-clock check: let the tablet prompt 1-tap Clock In if dealer forgot
-          let clockedIn = true;
-          if (staffBadge?.id) {
-              const { data: openShift, error: shiftErr } = await getSupabase()
-                  .from('commander_time_clock')
-                  .select('id')
-                  .eq('venue_id', venueId)
-                  .eq('staff_id', staffBadge.id)
-                  .is('clock_out', null)
-                  .limit(1)
-                  .maybeSingle();
-              if (!shiftErr) {
-                  clockedIn = Boolean(openShift?.id);
-              }
-          }
+          // Put the dealer on the clock and remember their club card. If the
+          // clock-in could not be written, `clocked_in: false` still makes the
+          // tablet offer its 1-tap Clock In.
+          const { clockedIn, autoClockedIn, linkedMember } = await finishDealerScan(getSupabase(), {
+              venueId,
+              staff: staffBadge,
+              member,
+              matchSource: staffMatchSource,
+              scanSource,
+              nowIso,
+          });
+          scan.previousDealer = previousDealerEnded;
+          scan.linkedMember = linkedMember;
 
           broadcastTableSync({
               venueId,
@@ -592,6 +602,7 @@ export default async function handler(req, res) {
               started_at: rotation.started_at,
               rotation_completed: true,
               clocked_in: clockedIn,
+              auto_clocked_in: autoClockedIn,
               ...(staffBadge?.id ? { staff_id: staffBadge.id } : {}),
               previous_dealer_ended: previousDealerEnded,
               ...(scanSource ? { scan_source: scanSource } : {}),

@@ -10,6 +10,7 @@ import CobaltWorkspace, { CobaltMetrics, CobaltSection } from '../../src/compone
 import { copyText } from '../../src/lib/commander/copyText';
 import { readStaffOverride, saveStaffOverride } from '../../src/lib/commander/staffOverride';
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
@@ -57,6 +58,11 @@ import {
   validateNewStaffPin,
   STAFF_PIN_ENTRY_MAX,
 } from '../../src/lib/commander/staffPinRules';
+
+const BadgeCheckPanel = dynamic(
+  () => import('../../src/components/commander/staff/BadgeCheckPanel'),
+  { ssr: false },
+);
 
 const ID_TYPES = [
   { value: 'drivers_license', label: "Driver's License" },
@@ -793,6 +799,8 @@ export default function CommanderStaffPage() {
                     : (testQrResult.error || 'Card Not Recognized As Active Staff')}
                 </div>
               )}
+
+              <BadgeCheckPanel venueId={venueId} />
 
               {/* Time-Boxed Guest / Tournament Series Dealer Pass Issuer */}
               <div

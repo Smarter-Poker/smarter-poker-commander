@@ -17,6 +17,7 @@ import {
   resolveStaffByQrScan,
   isDealerEligibleRole,
 } from '../../../src/lib/commander/staffQrResolver';
+import { dealerScanRefusalMessage, finishDealerScan, runAuditedDealerScan } from '../../../src/lib/commander/dealerScan';
 import { ensureDealerRosterEntryForScan } from '../../../src/lib/commander/dealerRosterSync';
 import { dealerPortraitUrl } from '../../../src/lib/commander/dealerPortrait';
 import { isGuestDealerPassToken, verifyGuestDealerPass } from '../../../src/lib/commander/guestDealerPass';
@@ -50,6 +51,10 @@ function getSupabase() {
 
 // Auth: a staff session or a paired device credential; the room is the caller's room.
 export default async function handler(req, res) {
+  return runAuditedDealerScan(req, res, scanDealerToTable);
+}
+
+async function scanDealerToTable(req, res, scan) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
   if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
@@ -92,11 +97,13 @@ export default async function handler(req, res) {
               }
               table_number = caller.tableNumber;
           }
+          Object.assign(scan, { caller, supabase: getSupabase(), venueId: venue_id, tableNumber: table_number ?? null, scanSource });
 
           // Support signed, time-boxed Guest / Tournament Series Dealer Passes
           let staff = null;
           let matchedMember = null;
           let guestPass = null;
+          let staffMatchSource = null;
           if (isGuestDealerPassToken(qr_code)) {
               const verifiedGuest = verifyGuestDealerPass(qr_code, venue_id);
               if (!verifiedGuest.ok) {
@@ -124,17 +131,24 @@ export default async function handler(req, res) {
                   allowLegacyEmployeeMember: true,
               });
               if (!resolvedStaff.ok) {
+                  scan.member = resolvedStaff.member || null;
+                  const refusal = dealerScanRefusalMessage(resolvedStaff, { mayNamePerson: caller.access === 'staff' });
                   if (resolvedStaff.status === 400 || resolvedStaff.status === 403 || resolvedStaff.status === 503 || (resolvedStaff.status === 409 && (resolvedStaff.code === 'CARD_REPLACED' || resolvedStaff.code === 'AMBIGUOUS_CARD'))) {
                       return res.status(resolvedStaff.status).json({
                           success: false,
                           ...(resolvedStaff.code ? { code: resolvedStaff.code } : {}),
-                          error: resolvedStaff.error,
+                          error: refusal,
                       });
                   }
-                  return res.status(404).json({ success: false, error: 'Staff Member Not Found For This QR Code' });
+                  return res.status(404).json({
+                      success: false,
+                      code: resolvedStaff.code || 'STAFF_NOT_FOUND',
+                      error: refusal,
+                  });
               }
               staff = resolvedStaff.staff;
               matchedMember = resolvedStaff.member;
+              staffMatchSource = resolvedStaff.matchSource || null;
           }
 
           if (!staff && matchedMember) {
@@ -151,8 +165,10 @@ export default async function handler(req, res) {
           }
 
           if (!staff) {
-              return res.status(404).json({ success: false, error: 'Staff Member Not Found For This QR Code' });
+              return res.status(404).json({ success: false, code: 'STAFF_NOT_FOUND', error: dealerScanRefusalMessage({ status: 404 }) });
           }
+          scan.staff = staff;
+          scan.member = matchedMember;
 
           // A reissued or revoked STAFF- badge is refused by resolveStaffByQrScan
           // (403 BADGE_REVOKED above). Do not compare the scanned text with the
@@ -246,6 +262,8 @@ export default async function handler(req, res) {
               });
           }
           const resolvedDealerId = roster.dealerId;
+          scan.dealerId = resolvedDealerId;
+          scan.tableNumber = resolvedTableNumber;
           if (!resolvedDealerId) {
               return res.status(500).json({ success: false, error: 'Could Not Resolve Dealer Record' });
           }
@@ -678,7 +696,21 @@ export default async function handler(req, res) {
               member: matchedMember,
           });
 
+          const { clockedIn, autoClockedIn, linkedMember } = await finishDealerScan(sb, {
+              venueId: venue_id,
+              staff,
+              member: matchedMember,
+              matchSource: staffMatchSource,
+              scanSource,
+              nowIso,
+          });
+          scan.previousDealer = outgoingDealerName;
+          scan.linkedMember = linkedMember;
+
           const responseData = {
+              ...(staff?.id ? { staff_id: staff.id } : {}),
+              clocked_in: clockedIn,
+              auto_clocked_in: autoClockedIn,
               dealer_name: staff.display_name,
               dealer_photo_url: dealerPhotoUrl,
               dealer_role: staff.role,
