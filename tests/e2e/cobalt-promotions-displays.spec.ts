@@ -182,7 +182,7 @@ test('promotion and notification action decks still select their real workflows'
 
 test('embedded wall previews contain no staff display tools', async ({ page, context, baseURL }) => {
   await installTvRoom(context, baseURL);
-  await page.goto('/commander/displays');
+  await page.goto('/commander/displays?advanced=1');
   for (const screen of ['promotions', 'leaderboard']) {
     const url = screenUrl(`/commander/displays/${screen}?preview=1`);
     await page.evaluate((src) => {

@@ -337,7 +337,7 @@ test('Pair TV Device discovers a live waiting TV, pairs it, and auto-launches wi
   await expect(tvPage.locator('.sp-global-header, [data-testid="global-header"]')).toHaveCount(0);
 
   // Step 2: Staff opens /commander/displays, clicks "Pair TV Device", sees live discovered TV!
-  await staffPage.goto(`${origin}/commander/displays`);
+  await staffPage.goto(`${origin}/commander/displays?advanced=1`);
   await staffPage.getByRole('button', { name: /Pair TV Device/i }).click();
   await expect(staffPage.getByTestId('tv-pair-panel')).toBeVisible({ timeout: 30000 });
   await expect(staffPage.getByTestId('discovered-tv-card')).toContainText('K7M-4P2', { timeout: 15000 });
@@ -395,7 +395,7 @@ test('Wireless Cast & One-Time QR flow invokes native PresentationRequest with a
   await backend.installOn(staffContext, origin);
 
   const page = await staffContext.newPage();
-  await page.goto(`${origin}/commander/displays`);
+  await page.goto(`${origin}/commander/displays?advanced=1`);
   await page.getByRole('button', { name: /Pair TV Device/i }).click();
   await page.getByRole('tab', { name: /Wireless Cast & QR/i }).click();
 
@@ -497,7 +497,7 @@ test('Connect / Cast QR on an existing TV survives parent fetchData refreshes wi
   await backend.installOn(staffContext, origin);
 
   const page = await staffContext.newPage();
-  await page.goto(`${origin}/commander/displays`);
+  await page.goto(`${origin}/commander/displays?advanced=1`);
   await expect(page.locator('#tv-card-tv-101-existing')).toContainText('Lobby Main TV', { timeout: 30000 });
 
   // Open Connect / Cast panel for the existing TV and generate a 1-time QR (triggers parent fetchData!)
@@ -628,7 +628,7 @@ test('Phase A hub UX: 1-tap room presets, URL query cleanup after pairing, Text 
   const page = await staffContext.newPage();
 
   // 1. Open /commander/displays?pair_code=K7M4P2 -> auto-opens panel, apply 1-Tap Portrait Waitlist 90 preset, claim -> URL cleans up!
-  await page.goto(`${origin}/commander/displays?pair_code=K7M4P2`);
+  await page.goto(`${origin}/commander/displays?advanced=1&pair_code=K7M4P2`);
   await expect(page.getByTestId('tv-pair-panel')).toBeVisible({ timeout: 30000 });
   await page.getByTestId('tv-preset-portrait_waitlist').click();
   await expect(page.getByTestId('tv-pair-rotation-select')).toHaveValue('90');
@@ -713,7 +713,7 @@ test('Phase B fleet command: Wall-Grid Overview, Degraded Health warnings, Zones
   await backend.installOn(staffContext, origin);
   const page = await staffContext.newPage();
 
-  await page.goto(`${origin}/commander/displays`);
+  await page.goto(`${origin}/commander/displays?advanced=1`);
   await page.getByTestId('tv-tools').locator('summary').click();
   await expect(page.getByTestId('tv-wall-overview')).toBeVisible({ timeout: 30000 });
   await expect(page.getByTestId('tv-fleet-degraded-count')).toContainText('1 Degraded');
@@ -807,7 +807,7 @@ test('Phase C fleet hardware, automation, OLED saver, Proof-of-Play & AV Rack fo
   const page = await staffContext.newPage();
 
   // Open via AV Rack QR deep link (?focus_device=tv-101-rack1)
-  await page.goto(`${origin}/commander/displays?focus_device=tv-101-rack1`);
+  await page.goto(`${origin}/commander/displays?advanced=1&focus_device=tv-101-rack1`);
   const card = page.locator('#tv-card-tv-101-rack1');
   await expect(card).toBeVisible({ timeout: 30000 });
   await expect(card).toContainText('192.168.10.55');

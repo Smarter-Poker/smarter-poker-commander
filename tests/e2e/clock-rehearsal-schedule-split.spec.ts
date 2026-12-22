@@ -94,7 +94,7 @@ async function room(context: BrowserContext, baseURL: string | undefined) {
 
 async function gallery(page: Page) {
   await page.setViewportSize({ width: 1280, height: 1400 });
-  await page.goto('/commander/displays?filter=clock');
+  await page.goto('/commander/displays?filter=clock&advanced=1');
   const region = page.getByRole('region', { name: 'Preset Gallery' });
   await region.getByRole('button', { name: /My Presets/ }).click();
   return region;
