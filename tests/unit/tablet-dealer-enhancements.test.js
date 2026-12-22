@@ -615,10 +615,19 @@ describe('8. Wave 3 Hardware, Telemetry, Quick-Replace, Revocation & Desk Parity
     const scanIn = readRepo('pages/api/dealer/scan-in.js');
     const dealerScan = readRepo('pages/api/tables/dealer-scan.js');
     expect(scanIn).toContain('RECENT_DEALER_SWAP');
-    expect(scanIn).toContain('BADGE_REVOKED');
+    // BADGE_REVOKED is decided in ONE place, resolveStaffByQrScan. The endpoints
+    // forward its code and must not carry a second check of their own: that copy
+    // refused every employee whose club number starts with STAFF- (2026-12-22).
+    const resolver = readRepo('src/lib/commander/staffQrResolver.js');
+    expect(resolver).toContain("code: 'BADGE_REVOKED'");
+    expect(scanIn).not.toContain('badge_revoked');
+    expect(scanIn).not.toContain('currentBadgeNorm');
+    expect(scanIn).toContain('resolved.code');
     expect(scanIn).toContain('scan_source');
     expect(dealerScan).toContain('RECENT_DEALER_SWAP');
-    expect(dealerScan).toContain('BADGE_REVOKED');
+    expect(dealerScan).not.toContain('badge_revoked');
+    expect(dealerScan).not.toContain('currentBadgeNorm');
+    expect(dealerScan).toContain('resolvedStaff.code');
     expect(dealerScan).toContain('scan_source');
 
     const modal = readRepo('src/components/commander/tablets/TabletSeatScanModal.jsx');
@@ -884,7 +893,7 @@ describe('9. Wave 4 Forensic Hardening (Behavioral Regression Locks)', () => {
     expect(scanIn.indexOf('RECENT_DEALER_SWAP')).toBeLessThan(scanIn.indexOf('claimFloorReceipt('));
 
     const dealerScan = readRepo('pages/api/tables/dealer-scan.js');
-    expect(dealerScan).toContain('if (!resolvedDealerId && guestPass)');
+    expect(dealerScan).toContain('ensureDealerRosterEntryForScan(');
     expect(dealerScan).toContain('if (game && staff?.id)');
 
     const sw = readRepo('public/sw.js');

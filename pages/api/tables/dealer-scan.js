@@ -16,8 +16,8 @@ import { LIVE_SEAT_STATUSES } from '../../../src/lib/commander/tournamentSeating
 import {
   resolveStaffByQrScan,
   isDealerEligibleRole,
-  matchActiveDealerRow,
 } from '../../../src/lib/commander/staffQrResolver';
+import { ensureDealerRosterEntryForScan } from '../../../src/lib/commander/dealerRosterSync';
 import { isGuestDealerPassToken, verifyGuestDealerPass } from '../../../src/lib/commander/guestDealerPass';
 import {
   resolveTableTabletCaller,
@@ -153,16 +153,10 @@ export default async function handler(req, res) {
               return res.status(404).json({ success: false, error: 'Staff Member Not Found For This QR Code' });
           }
 
-          const scannedNorm = String(qr_code || '').trim().toUpperCase();
-          const currentBadgeNorm = staff.qr_code ? String(staff.qr_code).trim().toUpperCase() : '';
-          if (staff.badge_revoked === true || (scannedNorm.startsWith('STAFF-') && currentBadgeNorm && currentBadgeNorm !== scannedNorm)) {
-              return res.status(403).json({
-                  success: false,
-                  code: 'BADGE_REVOKED',
-                  error: 'This Dealer Badge Was Revoked Or Reissued. Use The Current Printed Badge.',
-              });
-          }
-
+          // A reissued or revoked STAFF- badge is refused by resolveStaffByQrScan
+          // (403 BADGE_REVOKED above). Do not compare the scanned text with the
+          // staff badge code here: an employee who scans a club card or types a
+          // club number that starts with STAFF- is the same verified employee.
           if (!isDealerEligibleRole(staff.role)) {
               return res.status(400).json({ success: false, code: 'NON_DEALER_ROLE', error: `${staff.display_name} Is A ${staff.role}, Not A Dealer` });
           }
@@ -232,44 +226,27 @@ export default async function handler(req, res) {
           // or updating commander_games. Never fall back to staff.id (violates FK / corrupts roster).
           const nowMs = Date.now();
           const nowIso = new Date(nowMs).toISOString();
-          const { data: dealerRows, error: dealerRowsErr } = await sb
-              .from('commander_dealers')
-              .select('id, user_id, name, employee_id')
-              .eq('venue_id', venue_id)
-              .eq('is_active', true)
-              .limit(500);
-          if (dealerRowsErr) {
-              console.warn('[tables/dealer-scan] commander_dealers query error:', dealerRowsErr.message || dealerRowsErr);
-              return res.status(500).json({ success: false, error: 'Failed To Verify Active Dealer Roster' });
-          }
-          const matchedDealer = matchActiveDealerRow(dealerRows, { staff, member: matchedMember });
-          let resolvedDealerId = matchedDealer?.id || null;
-          if (!resolvedDealerId && guestPass) {
-              const { data: createdGuestDealer, error: guestDealerErr } = await sb
-                  .from('commander_dealers')
-                  .insert({
-                      venue_id,
-                      name: staff.display_name,
-                      is_active: true,
-                      current_status: 'available',
-                  })
-                  .select('id')
-                  .maybeSingle();
-              if (guestDealerErr || !createdGuestDealer?.id) {
-                  return res.status(422).json({
-                      success: false,
-                      code: 'DEALER_RECORD_NOT_FOUND',
-                      error: 'Could Not Register Guest Series Dealer On Active Roster.',
-                  });
-              }
-              resolvedDealerId = createdGuestDealer.id;
-          }
-          if (!resolvedDealerId) {
-              return res.status(422).json({
+          // The staff list is the authority: a verified, dealer-eligible employee
+          // who has no roster row yet is enrolled here by the one shared helper.
+          const roster = await ensureDealerRosterEntryForScan(sb, {
+              venueId: venue_id,
+              staff: staff?._is_guest_pass ? null : staff,
+              member: matchedMember,
+              dealerName: staff.display_name,
+          });
+          if (!roster.ok) {
+              const readFailed = roster.reason === 'read_failed';
+              return res.status(readFailed ? 503 : 422).json({
                   success: false,
-                  code: 'DEALER_RECORD_NOT_FOUND',
-                  error: 'Dealer Record Not Found In Active Roster For This Staff Badge',
+                  code: readFailed ? 'ROSTER_CHECK_FAILED' : 'DEALER_RECORD_NOT_FOUND',
+                  error: readFailed
+                      ? 'Unable To Read The Dealer Roster. Please Try Again.'
+                      : 'Could Not Add This Employee To The Dealer Roster. Please Try Again.',
               });
+          }
+          const resolvedDealerId = roster.dealerId;
+          if (!resolvedDealerId) {
+              return res.status(500).json({ success: false, error: 'Could Not Resolve Dealer Record' });
           }
 
           // Optional Idempotency-Key deduplication for >60s offline Wi-Fi replay safety.
