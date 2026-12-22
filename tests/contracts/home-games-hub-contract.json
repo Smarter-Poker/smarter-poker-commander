@@ -2,6 +2,10 @@
   "$comment": "What the World Hub sends to and reads from the Club Commander Home Games API through the smarter.poker /api/commander/* rewrite. One copy lives in each repo and the two must be byte-identical. Commander proves each route accepts these requests and answers these fields (tests/unit/homeGamesHubContract.test.js); the World Hub proves its call sites send and read nothing outside this file (__tests__/home-games-hub-contract.test.mjs). Change a field in both repos in the same pair of pull requests, Commander first. `payload_sources` names files that build a request body a caller sends as a variable.",
   "version": 1,
   "hub_prefix": "/api/commander/home-games",
+  "hub_prefixes": [
+    "/api/commander/home-games",
+    "/api/commander/escrow"
+  ],
   "commander_prefix": "/api/home-games",
   "hub_source_roots": [
     "src",
@@ -51,7 +55,7 @@
         "typical_buyin_min": 100,
         "typical_buyin_max": 300,
         "max_players": 9,
-        "typical_day": "thursday",
+        "typical_day": "monday,wednesday,friday",
         "typical_time": "19:00",
         "frequency": "weekly",
         "profile_photo_url": "https://example.invalid/logo.png",
@@ -283,11 +287,10 @@
       "body": {},
       "response": [
         "events[].id",
-        "events[].scheduled_date"
-      ],
-      "response_optional": [
-        "total",
-        "count"
+        "events[].scheduled_date",
+        "events[].status",
+        "events[].rsvp_yes",
+        "total"
       ]
     },
     {
@@ -515,9 +518,6 @@
       "query": {},
       "body": {
         "rating": 5,
-        "game_quality": 5,
-        "host_rating": 5,
-        "location_rating": 4,
         "review_text": "Great Game"
       },
       "response": [
@@ -571,6 +571,49 @@
       "response": [],
       "response_absent": [
         "error"
+      ]
+    },
+    {
+      "id": "escrow-group-list",
+      "method": "GET",
+      "hub_path": "/api/commander/escrow",
+      "handler": "pages/api/escrow/index.js",
+      "callers": [
+        "pages/hub/commander/home-games/[id]/manage.js"
+      ],
+      "payload_sources": [
+        "src/components/home-games/manage/FinancesTab.jsx"
+      ],
+      "query": {
+        "group_id": "$GROUP"
+      },
+      "body": {},
+      "response": [
+        "success",
+        "data.transactions[].id",
+        "data.transactions[].status",
+        "data.transactions[].amount",
+        "data.transactions[].player_name",
+        "data.transactions[].can_refund"
+      ]
+    },
+    {
+      "id": "escrow-refund",
+      "method": "POST",
+      "hub_path": "/api/commander/escrow/:id/refund",
+      "handler": "pages/api/escrow/[id]/refund.js",
+      "callers": [
+        "src/components/home-games/manage/FinancesTab.jsx"
+      ],
+      "headers": [
+        "X-Idempotency-Key"
+      ],
+      "query": {},
+      "body": {
+        "reason": "Host Refund"
+      },
+      "response": [
+        "success"
       ]
     }
   ],
