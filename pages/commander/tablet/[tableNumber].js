@@ -2491,7 +2491,11 @@ export default function TabletDisplay() {
                                     const activateSeat = () => {
                                         if (isOccupied) {
                                             setActiveSeatModal(seat);
-                                        } else if (!preview && !incomingHold) {
+                                        } else if (preview) {
+                                            setToastMsg({ type: 'error', text: 'Preview Mode. Open This Table On Its Own Tablet To Seat A Player.' });
+                                        } else if (incomingHold) {
+                                            setToastMsg({ type: 'error', text: `Seat ${seat.number} Is Held For ${incomingHold.player_name || 'An Incoming Player'}. Tap Arrived Or Release First.` });
+                                        } else {
                                             setSeatScanInitialCode('');
                                             setSeatScanIntent('auto');
                                             setSeatScanOpen(true);
@@ -2512,7 +2516,7 @@ export default function TabletDisplay() {
                                                 ? `Seat ${seat.number} - ${fullName}${isPendingVerify ? ' - Awaiting Arrival Check' : ''}`
                                                 : `Seat ${seat.number} Open - Scan Player QR`}
                                             onClick={() => {
-                                                if (!isOccupied && !preview) {
+                                                if (!isOccupied && !preview && !incomingHold) {
                                                     setSeatScanTarget(seat.number);
                                                 }
                                                 activateSeat();
@@ -2525,7 +2529,7 @@ export default function TabletDisplay() {
                                                 }
                                                 if (e.key === 'Enter' || e.key === ' ') {
                                                     e.preventDefault();
-                                                    if (!isOccupied && !preview) {
+                                                    if (!isOccupied && !preview && !incomingHold) {
                                                         setSeatScanTarget(seat.number);
                                                     }
                                                     activateSeat();
