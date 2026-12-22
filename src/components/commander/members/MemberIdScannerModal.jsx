@@ -173,7 +173,7 @@ export default function MemberIdScannerModal({
 
   if (!isOpen) return null;
 
-  const noticeColor = notice?.tone === 'error' ? '#EF4444' : '#86DAFF';
+  const noticeColor = notice?.tone === 'error' ? '#EF4444' : '#DCE8F5';
 
   return (
     <SatinDialog
@@ -255,7 +255,7 @@ export default function MemberIdScannerModal({
             <span
               data-testid="member-id-scanner-state"
               className="text-[11px] font-semibold"
-              style={{ color: scannerHasFocus ? '#86DAFF' : '#BDD0E2' }}
+              style={{ color: scannerHasFocus ? '#FFFFFF' : '#BDD0E2' }}
             >
               {scannerHasFocus ? 'Ready - Scan The ID Now' : 'Click The Box To Scan'}
             </span>
