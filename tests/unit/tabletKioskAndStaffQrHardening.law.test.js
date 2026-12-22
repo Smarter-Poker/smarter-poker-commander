@@ -214,7 +214,10 @@ describe('1. Staff & Dealer QR Forensic Hardening Laws', () => {
     expect(scanIn).toContain('dealer_staff_id');
     expect(scanIn).toContain("current_status: 'dealing'");
     expect(scanIn).toContain("current_status: 'available'");
-    expect(scanIn).toContain('staffBadge?.photo_url || member?.photo_url || null');
+    // 2026-12-22: the picture comes from the one portrait helper (staff photo,
+    // then the employee's profile picture, then the member photo).
+    expect(scanIn).toContain('photo_url: dealerPhotoUrl');
+    expect(scanIn).toContain('dealerPortraitUrl(');
 
     const verifyPin = read('pages/api/staff/verify-pin.js');
     expect(verifyPin).toContain('resolveStaffByQrScan');

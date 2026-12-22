@@ -25,6 +25,7 @@ import { tabletBackground } from '../../../src/lib/commander/tabletBackground';
 import { tabletTheme } from '../../../src/lib/commander/tabletTheme';
 import { tableVenuePolicy, tableMemberColumns, tableMembershipFields, cashTableClockFields, tableTournamentDetails } from '../../../src/lib/commander/tableVenuePolicy';
 import { tableProfileAvatars } from '../../../src/lib/commander/tableProfileAvatars';
+import { dealerPortraitUrl } from '../../../src/lib/commander/dealerPortrait';
 import { DEALER_REQUESTS, OPEN_REQUESTS } from '../../../src/lib/commander/dealerRequests';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -974,11 +975,20 @@ export default async function handler(req, res) {
 
                   const dealerName = rotation.dealer_name || dealerDetails?.name || null;
 
+                  // The signed-in dealer's picture travels with every tablet read,
+                  // so a refresh never puts the placeholder portrait back.
+                  // A signed-in staff screen or a paired table tablet gets it; the
+                  // anonymous public view never does.
+                  const dealerPhotoUrl = trusted && rotation.dealer_id
+                      ? await dealerPortraitUrl(getSupabase(), { venueId: resolvedVenueId, dealerId: rotation.dealer_id })
+                      : null;
+
                   // Never the employee id or skill rating: no tablet shows them.
                   dealer = trusted
                       ? {
                           id: rotation.dealer_id,
                           name: dealerName,
+                          photo_url: dealerPhotoUrl,
                           started_at: rotation.started_at,
                           rotation_id: rotation.id
                       }
