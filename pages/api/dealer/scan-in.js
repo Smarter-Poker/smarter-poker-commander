@@ -28,6 +28,7 @@ import {
   isDealerEligibleRole,
 } from '../../../src/lib/commander/staffQrResolver';
 import { ensureDealerRosterEntryForScan } from '../../../src/lib/commander/dealerRosterSync';
+import { dealerPortraitUrl } from '../../../src/lib/commander/dealerPortrait';
 import { escapeIlikeExact } from '../../../src/lib/commander/memberQrLookup';
 import {
   resolveTableTabletCaller,
@@ -250,6 +251,16 @@ export default async function handler(req, res) {
           }
           const dealerId = roster.dealerId;
           const matchedDealer = roster.dealer;
+          // The picture the tablet shows for this dealer (staff photo, then the
+          // employee's Smarter.Poker profile picture, then the club member photo).
+          const dealerPhotoUrl = isDryRun
+              ? null
+              : await dealerPortraitUrl(getSupabase(), {
+                  venueId,
+                  dealerId: roster.dealerId,
+                  staff: staffBadge?._is_guest_pass ? null : staffBadge,
+                  member: member?._is_staff_badge ? null : member,
+              });
 
           if (isDryRun) {
               return res.status(200).json({
@@ -309,7 +320,7 @@ export default async function handler(req, res) {
                       data: {
                           dealer: {
                               name: dealerName,
-                              photo_url: staffBadge?.photo_url || member?.photo_url || null,
+                              photo_url: dealerPhotoUrl,
                               started_at: activeRow.started_at,
                           },
                           rotation_id: activeRow.id,
@@ -573,7 +584,7 @@ export default async function handler(req, res) {
               // reads them. The tablets render only name, photo_url, started_at.
               dealer: {
                   name: dealerName,
-                  photo_url: staffBadge?.photo_url || member?.photo_url || null,
+                  photo_url: dealerPhotoUrl,
                   started_at: rotation.started_at
               },
               rotation_id: rotation.id,

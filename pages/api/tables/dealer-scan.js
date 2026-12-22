@@ -18,6 +18,7 @@ import {
   isDealerEligibleRole,
 } from '../../../src/lib/commander/staffQrResolver';
 import { ensureDealerRosterEntryForScan } from '../../../src/lib/commander/dealerRosterSync';
+import { dealerPortraitUrl } from '../../../src/lib/commander/dealerPortrait';
 import { isGuestDealerPassToken, verifyGuestDealerPass } from '../../../src/lib/commander/guestDealerPass';
 import {
   resolveTableTabletCaller,
@@ -670,8 +671,16 @@ export default async function handler(req, res) {
               event_type: 'dealer_push_in',
           });
 
+          const dealerPhotoUrl = await dealerPortraitUrl(sb, {
+              venueId: venue_id,
+              dealerId: resolvedDealerId,
+              staff: staff?._is_guest_pass ? null : staff,
+              member: matchedMember,
+          });
+
           const responseData = {
               dealer_name: staff.display_name,
+              dealer_photo_url: dealerPhotoUrl,
               dealer_role: staff.role,
               table_number: resolvedTableNumber,
               game_type: game?.game_type || tableRow?.game_type || null,
