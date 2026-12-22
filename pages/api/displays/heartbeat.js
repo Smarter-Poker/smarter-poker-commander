@@ -13,6 +13,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { resolveFloorCaller, renewTvHeartbeatCredential } from '../../../src/lib/commander/deviceCredential';
+import { ensureReconnectKey } from '../../../src/lib/commander/tvReconnect';
 import { isSameVenue } from '../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
@@ -229,6 +230,13 @@ export default async function handler(req, res) {
           // Single atomic DB RPC merges config.telemetry via jsonb_set without
           // clobbering concurrent staff config edits and without bumping updated_at.
           // Unregistered devices return { found: false } -> HTTP 404.
+          // A paired TV keeps a reconnect key so lost browser storage never unpairs it (tvReconnect.js).
+          const boundTvId = caller.kind === 'device' && caller.device.table_number == null
+            ? (caller.device.kind === 'tv' ? caller.device.device_id : (caller.device.kind === 'kiosk' && String(caller.device.pairing_id || '').startsWith('tv-') ? caller.device.pairing_id : null))
+            : null;
+          const setReconnectCookie = boundTvId === deviceId
+            ? ensureReconnectKey(req, { deviceId, venueId: venue_id, telemetry: mergedTelemetry, now: Date.parse(now) || Date.now() })
+            : null;
           const { data: rpcData, error } = await getSupabase().rpc('fn_commander_display_heartbeat_telemetry', {
               p_venue_id: Number(venue_id),
               p_device_id: deviceId,
@@ -247,6 +255,7 @@ export default async function handler(req, res) {
           if (!rpcData || rpcData.found === false) {
               return res.status(404).json({ success: false, error: 'Device Not Registered' });
           }
+          if (setReconnectCookie) setReconnectCookie(res);
 
           const baseCfg = rpcData.config && typeof rpcData.config === 'object' && !Array.isArray(rpcData.config)
               ? rpcData.config

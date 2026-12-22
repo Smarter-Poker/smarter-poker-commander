@@ -1,0 +1,87 @@
+// @vitest-environment jsdom
+/**
+ * The real TV heartbeat hook recovers a lost or refused credential by itself
+ * (tvReconnect.js) and only shows the pairing screen when nothing can be recovered.
+ */
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { cleanup, renderHook, waitFor } from '@testing-library/react';
+import { getTvCredential, setTvCredential } from '../../src/lib/commander/deviceCredentialClient';
+const router = vi.hoisted(() => ({ isReady: true, query: { device_id: 'tv-lobby' }, asPath: '/commander/displays/waitlist', replace: vi.fn().mockResolvedValue(true) }));
+vi.mock('next/router', () => ({ useRouter: () => router }));
+const staffSession = vi.hoisted(() => ({ value: null }));
+vi.mock('../../src/lib/commander/clientAuth', () => ({ getStaffSession: () => staffSession.value }));
+vi.mock('../../src/lib/commander/tvRealtime', () => ({ useTvRealtime: () => null }));
+vi.mock('../../src/lib/commander/commanderFetch', () => ({ commanderFetch: (...args) => fetch(...args) }));
+import useDisplayHeartbeat from '../../src/hooks/useDisplayHeartbeat';
+
+const display = { device_id: 'tv-lobby', venue_id: '12', display_mode: 'waitlist' };
+const expires = () => new Date(Date.now() + 180 * 86400000).toISOString();
+const tokenOf = (init) => init?.headers?.['x-device-credential'] || '';
+const refusal = (code) => Response.json({ success: false, error: { code, message: 'Refused' } }, { status: 401 });
+const recovered = () => Response.json({ success: true, data: { reconnected: true, device_credential: 'recovered', device_id: 'tv-lobby', venue_id: '12', device_name: 'Lobby', expires_at: expires() } });
+
+beforeEach(() => { localStorage.clear(); sessionStorage.clear(); router.replace.mockClear(); staffSession.value = null; });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+it('a screen with nothing in storage recovers its pairing before its first heartbeat', async () => {
+  const calls = [];
+  vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+    calls.push([String(url), tokenOf(init)]);
+    if (String(url).includes('health')) return Response.json({ success: true });
+    if (String(url).endsWith('/displays/reconnect')) return recovered();
+    if (!tokenOf(init)) return refusal('AUTH_REQUIRED');
+    if (String(url).endsWith('/heartbeat')) return Response.json({ success: true });
+    return Response.json({ success: true, data: { display } });
+  }));
+  const { result } = renderHook(() => useDisplayHeartbeat({ venueId: '12', currentScreen: 'waitlist' }));
+  await waitFor(() => expect(result.current.deviceConfig).toMatchObject(display));
+  expect(getTvCredential('tv-lobby').token).toBe('recovered');
+  const heartbeat = calls.find(([url]) => url.endsWith('/displays/heartbeat'));
+  expect(heartbeat[1]).toBe('recovered');
+  expect(calls.findIndex(([url]) => url.endsWith('/displays/reconnect'))).toBeLessThan(calls.indexOf(heartbeat));
+  expect(router.replace).not.toHaveBeenCalled();
+  expect(result.current.credentialRevoked).toBe(false);
+});
+
+it('a refused stored credential is replaced through the saved pairing instead of unpairing the screen', async () => {
+  setTvCredential({ token: 'stale', device_id: 'tv-lobby', venue_id: '12', expires_at: expires() });
+  vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+    if (String(url).includes('health')) return Response.json({ success: true });
+    if (String(url).endsWith('/displays/reconnect')) return recovered();
+    if (tokenOf(init) === 'stale') return refusal('DEVICE_CREDENTIAL_INVALID');
+    if (String(url).endsWith('/heartbeat')) return Response.json({ success: true });
+    return Response.json({ success: true, data: { display } });
+  }));
+  const { result } = renderHook(() => useDisplayHeartbeat({ venueId: '12', currentScreen: 'waitlist' }));
+  await waitFor(() => expect(result.current.deviceConfig).toMatchObject(display));
+  expect(getTvCredential('tv-lobby').token).toBe('recovered');
+  expect(router.replace).not.toHaveBeenCalled();
+  expect(result.current.credentialRevoked).toBe(false);
+});
+
+it('a screen the room really unpaired still goes to pairing', async () => {
+  setTvCredential({ token: 'stale', device_id: 'tv-lobby', venue_id: '12', expires_at: expires() });
+  vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+    if (String(url).includes('health')) return Response.json({ success: true });
+    if (String(url).endsWith('/displays/reconnect')) return refusal('RECONNECT_UNAVAILABLE');
+    if (tokenOf(init) === 'stale') return refusal('DEVICE_CREDENTIAL_REVOKED');
+    return refusal('AUTH_REQUIRED');
+  }));
+  const { result } = renderHook(() => useDisplayHeartbeat({ venueId: '12', currentScreen: 'waitlist' }));
+  await waitFor(() => expect(result.current.credentialRevoked).toBe(true));
+  expect(getTvCredential('tv-lobby')).toBeNull();
+  await waitFor(() => expect(router.replace).toHaveBeenCalledWith(expect.stringContaining('/commander/displays/pair?unpaired=1')));
+});
+
+it('a staff preview with a live session never asks for a reconnect', async () => {
+  staffSession.value = { venue_id: '12', role: 'owner' };
+  const urls = [];
+  vi.stubGlobal('fetch', vi.fn(async (url) => {
+    urls.push(String(url));
+    if (String(url).endsWith('/heartbeat')) return Response.json({ success: true });
+    return Response.json({ success: true, data: { display } });
+  }));
+  const { result } = renderHook(() => useDisplayHeartbeat({ venueId: '12', currentScreen: 'waitlist' }));
+  await waitFor(() => expect(result.current.deviceConfig).toMatchObject(display));
+  expect(urls.some((url) => url.endsWith('/displays/reconnect'))).toBe(false);
+});

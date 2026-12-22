@@ -38,6 +38,7 @@ export {
 
 const TV_STORAGE_KEY = 'commander_tv_credential_v1';
 export const TV_CREDENTIAL_REVOKED_EVENT = 'commander:tv-credential-revoked';
+export const TV_CREDENTIAL_STORED_EVENT = 'commander:tv-credential-stored';
 export const TV_RENEWAL_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** True when a route is a room TV display screen (not the staff displays hub). */
@@ -94,7 +95,11 @@ export function setTvCredential({ token, device_id, venue_id, device_name = '', 
   if (cleanVenue && source !== 'tv_short') {
     clearDeviceCredential(cleanVenue, null);
   }
-  return getTvCredential(cleanId)?.token === token.trim();
+  const kept = getTvCredential(cleanId)?.token === token.trim();
+  if (kept) {
+    try { window.dispatchEvent(new CustomEvent(TV_CREDENTIAL_STORED_EVENT, { detail: { device_id: cleanId } })); } catch { /* CustomEvent unavailable */ }
+  }
+  return kept;
 }
 
 /** Read the stored TV display credential (for `deviceId` or the active TV). */
@@ -238,6 +243,60 @@ export async function renewStoredTvCredential({ deviceId = null, venueId = null,
   } catch { return { renewed: false }; }
 }
 
+let reconnectInFlight = null;
+let reconnectRefusedAt = 0;
+const RECONNECT_REFUSAL_BACKOFF_MS = 60 * 1000;
+
+/**
+ * Recover a paired TV whose stored credential is gone or no longer accepted.
+ * The server keeps a reconnect key in this browser's cookie jar (tvReconnect.js);
+ * presenting it returns a fresh credential for the same registered display.
+ * Resolves { ok: true, display } or { ok: false, refused } (refused: the server
+ * answered that this browser holds no usable pairing, as opposed to a blip).
+ */
+export function reconnectTvCredential({ deviceId = null, fetchImpl = null, force = false } = {}) {
+  if (typeof window === 'undefined') return Promise.resolve({ ok: false, refused: false });
+  if (reconnectInFlight) return reconnectInFlight;
+  if (!force && reconnectRefusedAt && Date.now() - reconnectRefusedAt < RECONNECT_REFUSAL_BACKOFF_MS) {
+    return Promise.resolve({ ok: false, refused: true });
+  }
+  const send = typeof fetchImpl === 'function' ? fetchImpl : (...args) => fetch(...args);
+  reconnectInFlight = (async () => {
+    try {
+      const response = await send('/api/commander/displays/reconnect', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(deviceId ? { device_id: String(deviceId) } : {}),
+      });
+      const json = await response.json().catch(() => null);
+      const data = json?.data;
+      if (response.ok && json?.success && data?.device_credential && data.device_id) {
+        const stored = setTvCredential({
+          token: data.device_credential,
+          device_id: data.device_id,
+          venue_id: data.venue_id,
+          device_name: data.device_name || '',
+          expires_at: data.expires_at || null,
+          source: 'tv_pair',
+        });
+        if (!stored) return { ok: false, refused: false };
+        reconnectRefusedAt = 0;
+        return { ok: true, display: data };
+      }
+      const refused = response.status === 401 || response.status === 404;
+      if (refused) reconnectRefusedAt = Date.now();
+      return { ok: false, refused };
+    } catch {
+      return { ok: false, refused: false };
+    } finally {
+      reconnectInFlight = null;
+    }
+  })();
+  return reconnectInFlight;
+}
+
 function hasDeviceCredentialHeader(headers) {
   if (!headers) return false;
   if (typeof Headers !== 'undefined' && headers instanceof Headers) return headers.has(DEVICE_CREDENTIAL_HEADER);
@@ -317,6 +376,9 @@ export async function fetchWithTvCredential(url, opts, send) {
     if (isDeviceCredentialRefusal(response.status, body)) {
       const venueId = attachedRoomVenueId;
       if (clearTvCredentialIfCurrent(attachedDeviceId, venueId, attachedToken)) {
+        // The saved pairing may still stand: recover it before announcing a revocation.
+        const recovered = await reconnectTvCredential({ deviceId: attachedDeviceId || null, force: true });
+        if (recovered.ok) return response;
         try {
           window.dispatchEvent(new CustomEvent(TV_CREDENTIAL_REVOKED_EVENT, {
             detail: { device_id: attachedDeviceId, venue_id: venueId, source: attachedSource, code: body?.error?.code || 'DEVICE_CREDENTIAL_REVOKED' },

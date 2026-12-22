@@ -23,7 +23,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import dynamic from 'next/dynamic';
 import Head from 'next/head';
 import { Volume2, Tv, Megaphone, Trophy, Sparkles, Clock } from 'lucide-react';
-import { getTvCredential } from '../../../lib/commander/deviceCredentialClient';
+import { getTvCredential, TV_CREDENTIAL_STORED_EVENT } from '../../../lib/commander/deviceCredentialClient';
 import { receiverPlatform } from '../../../lib/commander/tvReceiver';
 import TvErrorBoundary from './TvErrorBoundary';
 import TvOrientationFrame from './TvOrientationFrame';
@@ -277,10 +277,16 @@ export default function TvDisplayShell({
     if (disabled || isPreview || skipOverlays || window.self !== window.top) return;
     const ua = navigator.userAgent || '';
     if (receiverPlatform(ua).kind === 'browser' && !/\bAFT[A-Z0-9]+\b/i.test(ua)) return;
-    const saved = getTvCredential();
-    const wrongRoom = saved && venueId && String(saved.venue_id) !== String(venueId);
-    const otherScreen = saved && deviceId && saved.device_id !== deviceId;
-    setPairingHint(wrongRoom || otherScreen ? 'Different TV Assignment' : saved ? '' : 'Unpaired TV');
+    const read = () => {
+      const saved = getTvCredential();
+      const wrongRoom = saved && venueId && String(saved.venue_id) !== String(venueId);
+      const otherScreen = saved && deviceId && saved.device_id !== deviceId;
+      setPairingHint(wrongRoom || otherScreen ? 'Different TV Assignment' : saved ? '' : 'Unpaired TV');
+    };
+    read();
+    // A pairing recovered after this screen opened must clear the hint.
+    window.addEventListener(TV_CREDENTIAL_STORED_EVENT, read);
+    return () => window.removeEventListener(TV_CREDENTIAL_STORED_EVENT, read);
   }, [disabled, isPreview, skipOverlays, deviceId, venueId]);
   const orientation = resolveTvOrientation(queryOrientation, deviceConfig);
   const resolvedPrefs = useMemo(
