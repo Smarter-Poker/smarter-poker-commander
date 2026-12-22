@@ -264,7 +264,7 @@ describe('4. Dealer scan-in API roster resolution & open-table scan-in', () => {
     expect(res.body?.data?.rotation_id).toBe('rot-1');
   });
 
-  it('pages/api/dealer/scan-in.js returns 422 DEALER_RECORD_NOT_FOUND (and does not false-match empty last_name)', async () => {
+  it('pages/api/dealer/scan-in.js enrolls a verified dealer with no roster row (and does not false-match empty last_name)', async () => {
     mockDb.handlers.commander_tables = () => ({ data: { id: 'tbl-3', venue_id: 101 }, error: null });
     mockDb.handlers.commander_staff = () => ({
       data: [{
@@ -278,17 +278,60 @@ describe('4. Dealer scan-in API roster resolution & open-table scan-in', () => {
       }],
       error: null,
     });
-    mockDb.handlers.commander_dealers = () => ({
-      data: [{ id: 'dealer-other', user_id: 'user-other', name: 'Alex Rodriguez', is_active: true }],
+    let enrolled = null;
+    mockDb.handlers.commander_dealers = (state) => {
+      if (state.op === 'insert') {
+        enrolled = state.payload;
+        return { data: { id: 'dealer-new' }, error: null };
+      }
+      if (state.op === 'update') return { data: null, error: null };
+      return {
+        data: [{ id: 'dealer-other', user_id: 'user-other', name: 'Alex Rodriguez', is_active: true }],
+        error: null,
+      };
+    };
+    let rotationDealerId = null;
+    mockDb.handlers.commander_dealer_rotations = (state, single) => {
+      if (state.op === 'insert') {
+        rotationDealerId = state.payload.dealer_id;
+        return { data: { id: 'rot-new', started_at: '2026-12-22T17:00:00.000Z' }, error: null };
+      }
+      return { data: single ? null : [], error: null };
+    };
+    mockDb.handlers.commander_venue_settings = () => ({ data: null, error: null });
+
+    const { req, res } = makeReqRes({ qr_code: 'STAFF-101-NEW001', table_number: 3, venue_id: 101 });
+    await scanInHandler(req, res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body?.success).toBe(true);
+    // Never the other Alex: a new roster row tied to this staff id.
+    expect(enrolled).toMatchObject({ venue_id: 101, name: 'Alex', employee_id: 'staff-new', user_id: 'user-new', is_active: true });
+    expect(rotationDealerId).toBe('dealer-new');
+  });
+
+  it('pages/api/dealer/scan-in.js returns 422 DEALER_RECORD_NOT_FOUND only when the roster row cannot be written', async () => {
+    mockDb.handlers.commander_tables = () => ({ data: { id: 'tbl-3', venue_id: 101 }, error: null });
+    mockDb.handlers.commander_staff = () => ({
+      data: [{ id: 'staff-new', user_id: 'user-new', venue_id: 101, display_name: 'Alex', role: 'dealer', is_active: true, member_id: null }],
       error: null,
     });
+    mockDb.handlers.commander_dealers = (state) => {
+      if (state.op === 'insert') return { data: null, error: { message: 'insert refused' } };
+      return { data: [], error: null };
+    };
+    let rotationWrites = 0;
+    mockDb.handlers.commander_dealer_rotations = (state, single) => {
+      if (state.op === 'insert' || state.op === 'update') rotationWrites += 1;
+      return { data: single ? null : [], error: null };
+    };
 
     const { req, res } = makeReqRes({ qr_code: 'STAFF-101-NEW001', table_number: 3, venue_id: 101 });
     await scanInHandler(req, res);
 
     expect(res.statusCode).toBe(422);
     expect(res.body?.code).toBe('DEALER_RECORD_NOT_FOUND');
-    expect(res.body?.error).toContain('Active Roster');
+    expect(rotationWrites).toBe(0);
   });
 
   it('pages/api/tables/dealer-scan.js allows scanning a dealer onto an open table before a cash game starts', async () => {

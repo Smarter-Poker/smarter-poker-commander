@@ -758,7 +758,7 @@ describe('Lane 1.3: tvPairing, displays/status, readiness-check, floorAttention 
 // 4. dealer-scan.js (A1-H1 + A1-H4)
 // ============================================================================
 describe('Lane 1.4: pages/api/tables/dealer-scan.js (A1-H1, A1-H4)', () => {
-  it('returns 422 DEALER_RECORD_NOT_FOUND before closing outgoing rotation, compensates on insert failure, syncs current_status, and counts status=reserved', async () => {
+  it('returns 422 DEALER_RECORD_NOT_FOUND on a failed roster write before closing outgoing rotation, compensates on insert failure, syncs current_status, and counts status=reserved', async () => {
     const now = Date.now();
     const db = seedBase({
       commander_dealer_rotations: [
@@ -779,18 +779,35 @@ describe('Lane 1.4: pages/api/tables/dealer-scan.js (A1-H1, A1-H4)', () => {
     });
     const tok1 = mintTablet(VENUE_A, 1, 2);
 
-    // 1. Staff badge with NO active commander_dealers row -> 422 DEALER_RECORD_NOT_FOUND, outgoing rotation untouched!
+    // 1. Verified staff badge with NO commander_dealers row whose roster enrolment cannot be
+    //    written -> 422 DEALER_RECORD_NOT_FOUND, outgoing rotation untouched! (Since 2026-12-22 a
+    //    verified employee is enrolled on scan; only a failed roster write refuses.)
+    const origFrom = db.client.from;
+    let failRosterInsert = true;
+    db.client.from = (table) => {
+      const b = origFrom(table);
+      if (table === 'commander_dealers' && failRosterInsert) {
+        b.insert = () => ({
+          select: () => ({
+            maybeSingle: async () => ({ data: null, error: { code: 'XX000', message: 'roster write refused' } }),
+          }),
+        });
+      }
+      return b;
+    };
+    const dealerCountBefore = db.tables.commander_dealers.length;
     const missingDealer = await call(dealerScanHandler, {
       method: 'POST',
       headers: { 'x-device-credential': tok1 },
       body: { qr_code: 'DEALER-42-UMA', table_number: 1 },
     });
+    failRosterInsert = false;
     expect(missingDealer.statusCode).toBe(422);
     expect(missingDealer.body.code).toBe('DEALER_RECORD_NOT_FOUND');
+    expect(db.tables.commander_dealers.length).toBe(dealerCountBefore);
     expect(db.tables.commander_dealer_rotations[0].ended_at).toBeNull();
 
     // 2. Rotation insert fails with 23505 -> 409 AND compensates outgoing rotation back to ended_at: null!
-    const origFrom = db.client.from;
     let failInsertOnce = true;
     db.client.from = (table) => {
       const b = origFrom(table);

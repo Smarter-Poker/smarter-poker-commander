@@ -35,7 +35,11 @@ import {
 export const DEFAULT_STAFF_SELECT =
   'id, user_id, linked_user_id, member_id, display_name, role, venue_id, is_active, email, phone, qr_code, photo_url';
 
-export const DEALER_ELIGIBLE_ROLES = ['dealer', 'dualrate', 'floor', 'manager', 'owner', 'admin'];
+// Owner ruling 2026-12-22: ANY staff member can scan in and deal. Every staff
+// role is listed, so staff accounts are created, edited and scanned under one
+// rule. A person who is not an active employee at the venue is still refused
+// by resolveStaffByQrScan before this list is consulted.
+export const DEALER_ELIGIBLE_ROLES = ['dealer', 'dualrate', 'floor', 'manager', 'owner', 'admin', 'brush', 'cashier', 'security'];
 
 export function isDealerEligibleRole(role) {
   return DEALER_ELIGIBLE_ROLES.includes(String(role || '').trim().toLowerCase());

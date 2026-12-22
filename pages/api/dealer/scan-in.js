@@ -26,8 +26,8 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import {
   resolveStaffByQrScan,
   isDealerEligibleRole,
-  matchActiveDealerRow,
 } from '../../../src/lib/commander/staffQrResolver';
+import { ensureDealerRosterEntryForScan } from '../../../src/lib/commander/dealerRosterSync';
 import { escapeIlikeExact } from '../../../src/lib/commander/memberQrLookup';
 import {
   resolveTableTabletCaller,
@@ -182,15 +182,10 @@ export default async function handler(req, res) {
           }
 
           if (staffBadge) {
-              const scannedNorm = String(qr_code || '').trim().toUpperCase();
-              const currentBadgeNorm = staffBadge.qr_code ? String(staffBadge.qr_code).trim().toUpperCase() : '';
-              if (staffBadge.badge_revoked === true || (scannedNorm.startsWith('STAFF-') && currentBadgeNorm && currentBadgeNorm !== scannedNorm)) {
-                  return res.status(403).json({
-                      success: false,
-                      code: 'BADGE_REVOKED',
-                      error: 'This Dealer Badge Was Revoked Or Reissued. Use The Current Printed Badge.',
-                  });
-              }
+              // A reissued or revoked STAFF- badge is refused by resolveStaffByQrScan
+              // (403 BADGE_REVOKED above). Do not compare the scanned text with the
+              // staff badge code here: an employee who scans a club card or types a
+              // club number that starts with STAFF- is the same verified employee.
               if (!isDealerEligibleRole(staffBadge.role)) {
                   return res.status(403).json({
                       success: false,
@@ -233,71 +228,28 @@ export default async function handler(req, res) {
           );
           const venueId = resolvedVenueId;
 
-          // Resolve the dealer record in commander_dealers (FK target).
-          // Match by staff id, linked user_id, employee_id, exact name, or non-empty
-          // first+last name parts — preferring active roster rows.
-          let dealerId = null;
-          const { data: venueDealers, error: venueDealersErr } = await getSupabase()
-              .from('commander_dealers')
-              .select('id, user_id, name, employee_id, is_active')
-              .eq('venue_id', venueId)
-              .eq('is_active', true)
-              .limit(500);
-          if (venueDealersErr) throw venueDealersErr;
-
-          const activeDealers = (venueDealers || []).filter((d) => d.is_active !== false);
-          const matchedDealer = matchActiveDealerRow(activeDealers, { staff: staffBadge, member });
-          if (matchedDealer?.id) {
-              dealerId = matchedDealer.id;
-          } else if (guestPass) {
-              if (isDryRun) {
-                  return res.status(200).json({
-                      success: true,
-                      data: {
-                          dry_run: true,
-                          verified: true,
-                          dealer: {
-                              id: null,
-                              name: dealerName,
-                              role: 'dealer',
-                              is_guest_pass: true,
-                              match_source: 'guest_pass',
-                          },
-                      },
-                  });
-              }
-              const { data: createdGuestDealer, error: guestDealerErr } = await getSupabase()
-                  .from('commander_dealers')
-                  .insert({
-                      venue_id: venueId,
-                      name: dealerName,
-                      is_active: true,
-                      current_status: 'available',
-                  })
-                  .select('id')
-                  .maybeSingle();
-              if (guestDealerErr || !createdGuestDealer?.id) {
-                  return res.status(422).json({
-                      success: false,
-                      code: 'DEALER_RECORD_NOT_FOUND',
-                      error: 'Could Not Register Guest Series Dealer On Active Roster.',
-                  });
-              }
-              dealerId = createdGuestDealer.id;
-          } else {
-              // Recognized venue employee/staff badge, but not yet added to the
-              // active dealer roster. Return an actionable 422 instead of a
-              // misleading 404 "QR Code Not Recognized".
-              return res.status(422).json({
+          // Resolve the dealer record in commander_dealers (FK target). The staff
+          // list is the authority: a verified, dealer-eligible employee who has no
+          // roster row yet is enrolled here by the one shared helper.
+          const roster = await ensureDealerRosterEntryForScan(getSupabase(), {
+              venueId,
+              staff: staffBadge?._is_guest_pass ? null : staffBadge,
+              member: member?._is_staff_badge ? null : member,
+              dealerName,
+              dryRun: isDryRun,
+          });
+          if (!roster.ok) {
+              const readFailed = roster.reason === 'read_failed';
+              return res.status(readFailed ? 503 : 422).json({
                   success: false,
-                  code: 'DEALER_RECORD_NOT_FOUND',
-                  error: 'Dealer Record Not Found In Active Roster - Add This Employee In Dealers First.',
+                  code: readFailed ? 'ROSTER_CHECK_FAILED' : 'DEALER_RECORD_NOT_FOUND',
+                  error: readFailed
+                      ? 'Unable To Read The Dealer Roster. Please Try Again.'
+                      : 'Could Not Add This Employee To The Dealer Roster. Please Try Again.',
               });
           }
-
-          if (!dealerId) {
-              return res.status(500).json({ success: false, error: 'Could Not Resolve Dealer Record' });
-          }
+          const dealerId = roster.dealerId;
+          const matchedDealer = roster.dealer;
 
           if (isDryRun) {
               return res.status(200).json({
@@ -312,9 +264,14 @@ export default async function handler(req, res) {
                           certified_games: matchedDealer?.certified_games || [],
                           is_guest_pass: Boolean(guestPass),
                           match_source: staffMatchSource || (guestPass ? 'guest_pass' : 'staff_badge'),
+                          ...(roster.willEnroll ? { will_enroll: true } : {}),
                       },
                   },
               });
+          }
+
+          if (!dealerId) {
+              return res.status(500).json({ success: false, error: 'Could Not Resolve Dealer Record' });
           }
 
           // Check outgoing dealer rotation & guard against same-dealer 60s double-scans
