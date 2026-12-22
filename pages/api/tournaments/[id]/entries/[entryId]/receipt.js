@@ -5,6 +5,7 @@ import { applyRateLimit, LIMITS } from '../../../../../../src/lib/apiRateLimit';
 import { denyNonDirector } from '../../../../../../src/lib/commander/tournamentRoles';
 import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
 import { ticketNumber } from '../../../../../../src/lib/commander/tournamentTicket';
+import { issueTournamentTicket } from '../../../../../../src/lib/commander/tournamentTicketToken';
 import { originalBuyIn } from '../../../../../../src/lib/commander/directorDesk';
 import { reportApiError } from '../../../../../../src/lib/apiErrorHandler';
 
@@ -64,6 +65,7 @@ export default async function handler(req, res) {
       ...receipt, isReprint: true, receipt_num: ticketNumber(entry.id), entry_number: ticketNumber(entry.id),
       player_name: entry.metadata?.ticket_name || receipt.player_name || entry.player_name,
       table_number: entry.table_number, seat_number: entry.seat_number, is_alternate: entry.status === 'alternate',
+      seat_ticket: issueTournamentTicket({ venueId: event.venue_id, tournamentId: event.id, entryId: entry.id }),
       tournament_name: event.name, scheduled_start: event.scheduled_start, flight_name: event.flight_label,
     } });
   } catch (err) {
