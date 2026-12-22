@@ -72,33 +72,31 @@ export async function fetchVenueTimeZone(client, venueId) {
   if (existing && existing.gen === tzGeneration) return existing.promise;
 
   const startGen = tzGeneration;
-  const flight = {
-    gen: startGen,
-    promise: (async () => {
-      let tz = DEFAULT_TIME_ZONE;
-      try {
-        const { data, error } = await client
-          .from('poker_venues')
-          .select('timezone, state')
-          .eq('id', venueId)
-          .maybeSingle();
-        if (error) throw error;
-        tz = venueTimeZone(data);
-        if (tzGeneration === startGen) {
-          writeBoundedLru(cache, key, { tz, at: Date.now() }, TTL_MS);
-        }
-      } catch (err) {
-        console.warn('[venueTimeZone] lookup failed, using fallback:', err?.message || err);
-      } finally {
-        if (tzInFlight.get(key) === flight) {
-          tzInFlight.delete(key);
-        }
-      }
-      return tz;
-    })(),
-  };
-
+  const flight = { gen: startGen, promise: null };
   tzInFlight.set(key, flight);
+  flight.promise = (async () => {
+    let tz = DEFAULT_TIME_ZONE;
+    try {
+      const { data, error } = await client
+        .from('poker_venues')
+        .select('timezone, state')
+        .eq('id', venueId)
+        .maybeSingle();
+      if (error) throw error;
+      tz = venueTimeZone(data);
+      if (tzGeneration === startGen) {
+        writeBoundedLru(cache, key, { tz, at: Date.now() }, TTL_MS);
+      }
+    } catch (err) {
+      console.warn('[venueTimeZone] lookup failed, using fallback:', err?.message || err);
+    } finally {
+      if (tzInFlight.get(key) === flight) {
+        tzInFlight.delete(key);
+      }
+    }
+    return tz;
+  })();
+
   return flight.promise;
 }
 
@@ -129,41 +127,42 @@ export async function fetchVenueRolloverHour(client, venueId) {
   const flight = {
     globalGen: startGlobalGen,
     venueEpoch: startVenueEpoch,
-    promise: (async () => {
-      let hour = 0;
-      try {
-        const { data, error } = await client
-          .from('commander_venue_settings')
-          .select('rollover_hour:desk_customization->tc_config->>business_day_rollover_hour')
-          .eq('venue_id', venueId)
-          .maybeSingle();
-        if (error) throw error;
-        const raw =
-          data?.rollover_hour !== undefined
-            ? data.rollover_hour
-            : data?.desk_customization?.tc_config?.business_day_rollover_hour;
-        if (raw !== undefined && raw !== null && raw !== '') {
-          const h = normalizeRolloverHour(raw);
-          hour = h <= 12 ? h : 0;
-        }
-        if (
-          rolloverGlobalGeneration === startGlobalGen &&
-          (rolloverEpochByVenue.get(key) || 0) === startVenueEpoch
-        ) {
-          writeBoundedLru(rolloverCache, key, { hour, at: Date.now() }, ROLLOVER_TTL_MS);
-        }
-      } catch (err) {
-        console.warn('[venueTimeZone] rollover lookup failed, using 0:', err?.message || err);
-      } finally {
-        if (rolloverInFlight.get(key) === flight) {
-          rolloverInFlight.delete(key);
-        }
-      }
-      return hour;
-    })(),
+    promise: null,
   };
-
   rolloverInFlight.set(key, flight);
+  flight.promise = (async () => {
+    let hour = 0;
+    try {
+      const { data, error } = await client
+        .from('commander_venue_settings')
+        .select('rollover_hour:desk_customization->tc_config->>business_day_rollover_hour')
+        .eq('venue_id', venueId)
+        .maybeSingle();
+      if (error) throw error;
+      const raw =
+        data?.rollover_hour !== undefined
+          ? data.rollover_hour
+          : data?.desk_customization?.tc_config?.business_day_rollover_hour;
+      if (raw !== undefined && raw !== null && raw !== '') {
+        const h = normalizeRolloverHour(raw);
+        hour = h <= 12 ? h : 0;
+      }
+      if (
+        rolloverGlobalGeneration === startGlobalGen &&
+        (rolloverEpochByVenue.get(key) || 0) === startVenueEpoch
+      ) {
+        writeBoundedLru(rolloverCache, key, { hour, at: Date.now() }, ROLLOVER_TTL_MS);
+      }
+    } catch (err) {
+      console.warn('[venueTimeZone] rollover lookup failed, using 0:', err?.message || err);
+    } finally {
+      if (rolloverInFlight.get(key) === flight) {
+        rolloverInFlight.delete(key);
+      }
+    }
+    return hour;
+  })();
+
   return flight.promise;
 }
 

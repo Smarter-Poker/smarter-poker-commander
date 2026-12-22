@@ -206,9 +206,12 @@ async function listTournaments(req, res) {
       const hasMoreCross = rawCross.length > limit;
       const slicedCross = hasMoreCross ? rawCross.slice(0, limit) : rawCross;
       const crossCounted = Number.isFinite(count);
+      const crossReturned = crossCounted
+        ? slicedCross.length
+        : (hasMoreCross ? limit : Math.min(rawCross.length, Math.max(0, limit - 1)));
       const crossListMeta = {
         list_window: 'cross_venue',
-        truncated: crossCounted ? count > slicedCross.length : hasMoreCross,
+        truncated: crossCounted ? count > crossReturned : crossReturned >= limit,
       };
 
       const crossRows = slicedCross

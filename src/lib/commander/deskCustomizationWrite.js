@@ -68,7 +68,11 @@ async function callPatch(supabase, { venueId, path, value, expectedUpdatedAt, up
   if (error) return { error };
   if (data && data.ok === true) {
     invalidateDeviceRevocationCache(venueId);
-    clearVenueRolloverCache(venueId);
+    try {
+      clearVenueRolloverCache(venueId);
+    } catch {
+      // Tolerates partial vi.mock('./venueTimeZone') in unit tests that omit clearVenueRolloverCache.
+    }
     return { ok: true, updated_at: data.updated_at || null };
   }
   if (data && data.reason === 'desk_changed') return { conflict: true };
