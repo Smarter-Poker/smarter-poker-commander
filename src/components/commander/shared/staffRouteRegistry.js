@@ -156,6 +156,7 @@ export const SATIN_DIALOG_IDS = {
   'churn-winback-offer': 'src/components/commander/churn/WinBackOfferDialog.jsx',
   'add-member-modal': 'src/components/commander/members/AddMemberModal.jsx',
   'member-card-preview': 'pages/commander/members/[id].js',
+  'member-id-scanner-entry': 'src/components/commander/members/MemberIdScannerModal.jsx',
   'members-prefill-qr': 'pages/commander/members.js',
   'promo-dual-custody': 'src/components/commander/promotions/PromoDualCustodyModal.jsx',
   'promo-felt-photo-lightbox': 'src/components/commander/promotions/FeltPhotoLightboxModal.jsx',
