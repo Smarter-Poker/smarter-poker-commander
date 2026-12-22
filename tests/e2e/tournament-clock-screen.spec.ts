@@ -12,6 +12,12 @@ const blinds = [
 ];
 const events = [a, b].map((id, i) => ({ id, venue_id: 990001, name: ['Thursday Open', 'Night Flight'][i], status: 'running', blind_structure: blinds, settings: { clock_preset_id: 'navy' } }));
 
+// Room TVs are Fire Sticks. A check-in without the TV's own credential counts only from one,
+// so a page standing in for the TV identifies as Silk (a desktop browser is a staff preview).
+const asFireStick = (page: Page) => page.addInitScript(() => {
+  Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (Linux; Android 11; AFTMA08C15) AppleWebKit/537.36 (KHTML, like Gecko) Silk/130.4.1 like Chrome/130.0.6723.102 Safari/537.36' });
+});
+
 async function screens(context: BrowserContext, baseURL?: string, publicScreen = false) {
   const origin = new URL(baseURL!).origin;
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) throw new Error('Synthetic screen fixtures require a local server.');
@@ -197,6 +203,7 @@ test('a paired TV reports the rendered event and recovers pause, resume and brea
   await card.getByLabel('Assigned Event For Rail TV').selectOption(b);
   await expect.poll(() => device.clock_tournament_id).toBe(b);
   const tv = await context.newPage();
+  await asFireStick(tv);
   await tv.goto('/commander/tournaments/' + a + '/clock-display?device_id=rail-tv&venue_id=990001');
   await expect(tv).toHaveURL(new RegExp(b + '/clock-display'));
   await expect(tv.getByText('Night Flight', {exact:true})).toBeVisible();
@@ -298,6 +305,7 @@ test('turning off preset rotation returns an already rotating screen to the cloc
 
 test('a cold paired clock automatically recovers after the clock feed returns', async ({page,context,baseURL}) => {
   const {state, observedEvents, writes} = await screens(context, baseURL);
+  await asFireStick(page);
   state.floorUnavailable = true;
   await page.goto('/commander/tournaments/' + a + '/clock-display?device_id=rail-tv&venue_id=990001');
   await expect(page.getByText('Clock Display Unavailable')).toBeVisible();

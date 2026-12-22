@@ -50,6 +50,8 @@ it('migrates short-code room storage into canonical TV storage without accepting
 });
 it.each(['staff', 'empty'])('the real heartbeat still reads device configuration with %s storage and no TV token', async session => {
   staffSession.value = session === 'staff' ? { venue_id: '12', role: 'owner' } : null;
+  // The screen is a Fire Stick: only a TV receiver checks in without its own credential.
+  const ua = vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Linux; Android 11; AFTMA08C15) Silk/130.4.1 like Chrome/130.0 Safari/537.36');
   const calls = [];
   const display = { device_id: 'tv-lobby', venue_id: '12', display_mode: 'waitlist', is_dimmed: true };
   vi.stubGlobal('fetch', vi.fn(async (url, init) => {
@@ -65,6 +67,7 @@ it.each(['staff', 'empty'])('the real heartbeat still reads device configuration
   expect(calls.filter(([url]) => !String(url).includes('health')).every(([, init]) => !init.headers['x-device-credential'])).toBe(true);
   expect(getTvCredential('tv-lobby')).toBeNull();
   expect(router.replace).not.toHaveBeenCalled();
+  ua.mockRestore();
 });
 it('the real heartbeat hook persists renewal before its config request', async () => {
   pair('old');
@@ -150,7 +153,7 @@ it.each(['canonical', 'legacy', 'renewed-legacy'])('real heartbeat refusal prese
   }
   vi.stubGlobal('fetch', vi.fn(async url => String(url).includes('health') ? Response.json({ success: true }) : Response.json({ error: { code: 'DEVICE_CREDENTIAL_REVOKED' } }, { status: 401 })));
   renderHook(() => useDisplayHeartbeat({ venueId: '12', currentScreen: 'waitlist' }));
-  await waitFor(() => expect(router.replace).toHaveBeenCalledWith(origin === 'canonical' ? '/commander/displays/pair?unpaired=1&venue=12' : '/tv?reset=1'));
+  await waitFor(() => expect(router.replace).toHaveBeenCalledWith(origin === 'canonical' ? '/commander/displays/pair?unpaired=1&venue=12' : '/commander/tv?reset=1'));
 });
 it('the wrapper preserves legacy origin after renewal migrates its token to canonical storage', async () => {
   window.history.replaceState({}, '', '/commander/displays/waitlist?device_id=tv-lobby&venue_id=12');
@@ -193,7 +196,7 @@ it.each(['heartbeat', 'wrapper', 'renewal'])('recovers exact live #516 legacy pr
   } else if (consumer === 'heartbeat') {
     vi.stubGlobal('fetch', vi.fn(async url => String(url).includes('health') ? Response.json({ success: true }) : Response.json({ error: { code: 'DEVICE_CREDENTIAL_REVOKED' } }, { status: 401 })));
     renderHook(() => useDisplayHeartbeat({ venueId: '12', currentScreen: 'waitlist' }));
-    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/tv?reset=1'));
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/commander/tv?reset=1'));
   } else {
     window.history.replaceState({}, '', '/commander/displays/waitlist?device_id=tv-lobby&venue_id=12');
     const revoked = vi.fn();

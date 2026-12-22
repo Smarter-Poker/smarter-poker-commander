@@ -99,7 +99,7 @@ it('a wall TV carrying only an expired staff session recovers its pairing throug
   localStorage.clear();
   const response = await fetchWithTvCredential('/api/commander/waitlist', {}, async () => refusal('INVALID_SESSION'));
   expect(response.status).toBe(401);
-  await waitFor(() => expect(replace).toHaveBeenCalledWith('/tv'));
+  await waitFor(() => expect(replace).toHaveBeenCalledWith('/commander/tv'));
   expect(getTvCredential('tv-lobby').token).toBe('recovered');
   ua.mockRestore();
 });
@@ -129,4 +129,28 @@ it('a staff desktop with an expired session is never sent to TV pairing', async 
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(fetchSpy).not.toHaveBeenCalled();
   expect(replace).not.toHaveBeenCalled();
+});
+
+it('a TV link opened on a staff computer never reports that TV as connected; a Fire Stick on a staff sign-in does', async () => {
+  staffSession.value = { venue_id: '12', role: 'owner' };
+  const urls = [];
+  vi.stubGlobal('fetch', vi.fn(async (url) => {
+    urls.push(String(url));
+    if (String(url).endsWith('/heartbeat')) return Response.json({ success: true });
+    return Response.json({ success: true, data: { display } });
+  }));
+  const desk = renderHook(() => useDisplayHeartbeat({ venueId: '12', currentScreen: 'waitlist' }));
+  await waitFor(() => expect(desk.result.current.deviceConfig).toMatchObject(display));
+  expect(urls.some((url) => url.endsWith('/heartbeat'))).toBe(false);
+  desk.unmount();
+  const ua = vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Linux; Android 11; AFTMA08C15) Silk/130.4.1 like Chrome/130.0 Safari/537.36');
+  renderHook(() => useDisplayHeartbeat({ venueId: '12', currentScreen: 'waitlist' }));
+  await waitFor(() => expect(urls.some((url) => url.endsWith('/heartbeat'))).toBe(true));
+  ua.mockRestore();
+});
+
+it('the pairing screen address answers on both origins and carries the lost TV', async () => {
+  const { tvPairingUrl } = await import('../../src/lib/commander/deviceCredentialClient');
+  expect(tvPairingUrl()).toBe('/commander/tv');
+  expect(tvPairingUrl({ lost: true, deviceId: 'tv-a' })).toBe('/commander/tv?lost=1&device_id=tv-a');
 });

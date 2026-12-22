@@ -117,6 +117,18 @@ export default function TvViewportFitController({ query = {}, pathname = '', isP
   const queryLowPower = readQueryString(query?.low_power);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showPrompt, setShowPrompt] = useState(false);
+  // A refused TV shows its Reconnect button (TvDisplayShell); this prompt must not cover it or take OK.
+  const [needsPairing, setNeedsPairing] = useState(false);
+  useEffect(() => {
+    const need = () => setNeedsPairing(true);
+    const recovered = () => setNeedsPairing(false);
+    window.addEventListener('commander:tv-needs-pairing', need);
+    window.addEventListener('commander:tv-credential-stored', recovered);
+    return () => {
+      window.removeEventListener('commander:tv-needs-pairing', need);
+      window.removeEventListener('commander:tv-credential-stored', recovered);
+    };
+  }, []);
   const [fullscreenLost, setFullscreenLost] = useState(false);
   const [blockedHint, setBlockedHint] = useState(false);
   const [audioUnlocked, setAudioUnlocked] = useState(false);
@@ -1190,14 +1202,14 @@ export default function TvViewportFitController({ query = {}, pathname = '', isP
 
   // Auto-focus the fullscreen trigger pill on Fire TV so a single remote OK press activates fullscreen + unlocks audio.
   useEffect(() => {
-    if (showPrompt && !isFullscreen && promptBtnRef.current) {
+    if (showPrompt && !needsPairing && !isFullscreen && promptBtnRef.current) {
       try {
         promptBtnRef.current.focus({ preventScroll: true });
       } catch {
         // ignore focus errors on restricted devices
       }
     }
-  }, [showPrompt, isFullscreen]);
+  }, [showPrompt, needsPairing, isFullscreen]);
 
   if (isPreview) return null;
 
@@ -1234,7 +1246,7 @@ export default function TvViewportFitController({ query = {}, pathname = '', isP
       </video>
 
       {/* Non-blocking bottom-center fullscreen + audio unlock pill (never covers Next Break or top metrics). */}
-      {!isFullscreen && showPrompt && (
+      {!isFullscreen && showPrompt && !needsPairing && (
         <div
           className="no-print"
           data-tv-fullscreen-prompt="1"
