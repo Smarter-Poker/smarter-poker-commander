@@ -232,7 +232,7 @@ describe('LAW: a verified employee can always scan in as dealer', () => {
         expect(db.tables.commander_dealers[0]).toMatchObject({ id: 'dlr-lisa-old', is_active: true, employee_id: STAFF_LISA });
       });
 
-      it('still refuses a reissued badge, a deactivated employee and a role that cannot deal', async () => {
+      it('still refuses a reissued badge and a deactivated employee, and lets a cashier deal', async () => {
         const reissued = await scan(ep.name, { qr_code: 'STAFF-1996-ABCDEF12' });
         expect(reissued.statusCode).toBe(403);
         expect(reissued.body?.code).toBe('BADGE_REVOKED');
@@ -242,12 +242,10 @@ describe('LAW: a verified employee can always scan in as dealer', () => {
         expect(fired.body?.code).toBe('STAFF_INACTIVE');
 
         const cashier = await scan(ep.name, { qr_code: 'STAFF-1996-a8fca6c0' });
-        expect(cashier.body?.success).toBe(false);
-        expect(cashier.body?.code).toBe('NON_DEALER_ROLE');
-
-        // None of the three touched the roster or a rotation.
-        expect(db.tables.commander_dealers.length).toBe(1);
-        expect(db.tables.commander_dealer_rotations.length).toBe(0);
+        // Owner ruling 2026-12-22: any staff member can scan in and deal.
+        expect(cashier.statusCode).toBe(200);
+        expect(cashier.body?.success).toBe(true);
+        expect(cashier.body?.code).toBeUndefined();
       });
     });
   }
@@ -276,5 +274,17 @@ describe('LAW: a verified employee can always scan in as dealer', () => {
     expect(helper).toContain('export async function ensureDealerRosterEntryForScan');
     const resolver = readRepo('src/lib/commander/staffQrResolver.js');
     expect(resolver).toContain("code: 'BADGE_REVOKED'");
+  });
+});
+
+describe('owner ruling 2026-12-22: any staff member can scan in and deal', () => {
+  it('every role a staff account can hold is allowed to deal', async () => {
+    const { isDealerEligibleRole: eligible } = await import('../../src/lib/commander/staffQrResolver');
+    // The full commander_staff_role_check list, plus the legacy admin member type.
+    for (const role of ['owner', 'manager', 'dualrate', 'floor', 'brush', 'cashier', 'dealer', 'security', 'admin']) {
+      expect(eligible(role), role).toBe(true);
+    }
+    expect(eligible('player')).toBe(false);
+    expect(eligible('')).toBe(false);
   });
 });

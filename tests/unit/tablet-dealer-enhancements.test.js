@@ -436,7 +436,7 @@ describe('7. Wave 2 Master Suite (live push-string, ROI crop, offline WASM cache
     })).toBeNull();
   });
 
-  it('syncStaffDealerLifecycle deactivates linked dealer row on role demotion and creates without phone/email', async () => {
+  it('syncStaffDealerLifecycle deactivates linked dealer row on deactivation and creates without phone/email', async () => {
     const { syncStaffDealerLifecycle } = await import('../../src/lib/commander/dealerRosterSync.js');
     const updates = [];
     const sb = {
@@ -467,7 +467,19 @@ describe('7. Wave 2 Master Suite (live push-string, ROI crop, offline WASM cache
       role: 'cashier',
       is_active: true,
     });
-    expect(res).toEqual({ synced: true, action: 'deactivated', dealer_id: 'dlr-9' });
+    // Owner ruling 2026-12-22: any staff member can deal, so a move to cashier
+    // keeps the roster row. Only a deactivated employee loses it.
+    expect(res).toEqual({ synced: true, action: 'unchanged', dealer_id: 'dlr-9' });
+    expect(updates).toEqual([]);
+    const fired = await syncStaffDealerLifecycle(sb, {
+      id: 'st-9',
+      venue_id: 42,
+      user_id: 'u-9',
+      display_name: 'Alex',
+      role: 'cashier',
+      is_active: false,
+    });
+    expect(fired).toEqual({ synced: true, action: 'deactivated', dealer_id: 'dlr-9' });
     expect(updates[0]).toEqual({ is_active: false });
   });
 
