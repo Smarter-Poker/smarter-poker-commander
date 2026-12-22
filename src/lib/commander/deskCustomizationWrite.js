@@ -29,7 +29,7 @@
  * their own staff and venue checks.
  */
 
-import { invalidateDeviceRevocationCache } from './deviceCredential';
+import { invalidateDeviceRevocationCache } from './deviceRevocationCache';
 
 export const DESK_VERSION_COLUMNS = 'desk_customization, updated_at';
 

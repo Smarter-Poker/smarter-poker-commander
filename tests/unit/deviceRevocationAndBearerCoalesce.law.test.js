@@ -665,6 +665,20 @@ describe('1. Bounded 15s single-flight device revocation cache (deviceCredential
 
     expect(deskWriters).toContain('src/lib/commander/deskCustomizationWrite.js');
     expect(deskWriters).toContain('src/lib/commander/deviceCredential.js');
+
+    // Client-bundle safety: deskCustomizationWrite.js and deviceRevocationCache.js
+    // must never import Node `crypto` or `deviceCredential.js`, preventing
+    // `crypto-browserify` from entering any client Webpack chunk.
+    for (const browserSafeRel of [
+      'src/lib/commander/deviceRevocationCache.js',
+      'src/lib/commander/deskCustomizationWrite.js',
+    ]) {
+      const browserSafeSrc = fs.readFileSync(path.join(ROOT, browserSafeRel), 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/^\s*\/\/.*$/gm, '');
+      expect(browserSafeSrc, `${browserSafeRel} must stay free of Node crypto`).not.toMatch(/from\s+['"](?:node:)?crypto['"]/);
+      expect(browserSafeSrc, `${browserSafeRel} must not import deviceCredential`).not.toMatch(/from\s+['"]\.\/deviceCredential(?:\.js)?['"]/);
+    }
   });
 });
 
