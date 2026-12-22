@@ -9,7 +9,9 @@
  * Games route calls before it answers 500:
  *   1. the trust refusals (trustDbError.js), with the contract body;
  *   2. the membership refusals (membershipRpcError.js), with their own words;
- *   3. any other refusal whose whole message is an UPPER_CODE and whose
+ *   3. a second open game on a group's date (the partial unique index
+ *      uq_commander_home_games_one_active_per_group_per_date), by name;
+ *   4. any other refusal whose whole message is an UPPER_CODE and whose
  *      SQLSTATE is a raised one (P0001, P0002, 42501, 22023, 23514), answered
  *      with the contract body { success, error, details, message } and a
  *      status read from the code's shape.
@@ -21,6 +23,17 @@
  */
 import { mapTrustDbError } from './trustDbError';
 import { mapMembershipRpcError } from './membershipRpcError';
+
+// One open game per group and date. A 23505 says only "duplicate key", so the
+// constraint name is what tells a taken date from a membership race: until
+// 2026-12-22 every 23505 was answered as a membership conflict, and a host
+// adding a second game that night was told their membership had changed.
+export const ONE_GAME_PER_DATE = 'uq_commander_home_games_one_active_per_group_per_date';
+export const DATE_CONFLICT_MESSAGE = 'This Group Already Has A Game On That Date. Choose Another Date Or Open The Existing Game.';
+export function isGameDateConflict(error) {
+  return error?.code === '23505'
+    && [error.message, error.details, error.constraint].some((part) => typeof part === 'string' && part.includes(ONE_GAME_PER_DATE));
+}
 
 const CODE = /^[A-Z][A-Z0-9_]{2,63}$/;
 const RAISED = new Set(['P0001', 'P0002', '42501', '22023', '23514']);
@@ -41,6 +54,15 @@ export function mapHomeGamesDbError(error) {
   if (!error || typeof error !== 'object') return null;
   const trust = mapTrustDbError(error);
   if (trust) return trust;
+  if (isGameDateConflict(error)) {
+    return { status: 409, body: { success: false, code: 'DATE_CONFLICT', error: DATE_CONFLICT_MESSAGE } };
+  }
+  // A duplicate on any other named, non-membership constraint is a conflict,
+  // but it is not about membership and must not say so.
+  const named = error.code === '23505' && /unique constraint "([^"]+)"/.exec(text(error.message) || '')?.[1];
+  if (named && !/member|rsvp/i.test(named)) {
+    return { status: 409, body: { success: false, code: 'ALREADY_EXISTS', error: 'This Was Already Saved. Refresh And Check Before Trying Again.' } };
+  }
   const member = mapMembershipRpcError(error);
   if (member) return { status: member.status, body: { success: false, code: member.code, error: member.error } };
   const code = String(error.message || '').trim();
