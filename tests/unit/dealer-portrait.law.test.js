@@ -12,7 +12,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { dealerPortraitUrl, matchStaffForDealerRow } from '../../src/lib/commander/dealerPortrait';
+import { dealerPortraits, dealerPortraitUrl, matchStaffForDealerRow } from '../../src/lib/commander/dealerPortrait';
 
 const VENUE = 1996;
 const AVATAR = 'https://smarter.poker/avatars/lisa.png';
@@ -80,6 +80,23 @@ describe('dealerPortraitUrl', () => {
     expect(await dealerPortraitUrl(makeDb({}), { venueId: null, staff: staffLisa })).toBeNull();
   });
 
+  it('uses the account the employee signs in with before the stand-in account on the staff record', async () => {
+    const mine = 'https://kuklfnapbkmacvwxktbh.supabase.co/storage/v1/object/public/avatars/u-real/avatar.jpg';
+    const db = makeDb({ profiles: [{ id: 'u-lisa', avatar_url: AVATAR }, { id: 'u-real', avatar_url: mine }] });
+    expect(await dealerPortraitUrl(db, { venueId: VENUE, staff: { ...staffLisa, linked_user_id: 'u-real' } })).toBe(mine);
+  });
+
+  it('answers a whole room in three reads, however many dealers are down', async () => {
+    const db = makeDb({
+      commander_dealers: ['1', '2', '3'].map((n) => ({ id: `dlr-${n}`, venue_id: VENUE, employee_id: `st-${n}`, user_id: null, name: `D ${n}` })),
+      commander_staff: ['1', '2', '3'].map((n) => ({ ...staffLisa, id: `st-${n}`, user_id: `u-${n}`, display_name: `D ${n}` })),
+      profiles: [{ id: 'u-1', avatar_url: AVATAR }, { id: 'u-3', avatar_url: AVATAR }],
+    });
+    const map = await dealerPortraits(db, { venueId: VENUE, dealerIds: ['dlr-1', 'dlr-2', 'dlr-3', null] });
+    expect([...map.keys()]).toEqual(['dlr-1', 'dlr-3']);
+    expect(db.reads).toHaveLength(3);
+  });
+
   it('matches a roster row to staff by staff id, then account, then a unique exact name', () => {
     const rows = [staffLisa, { ...staffLisa, id: 'st-2', user_id: 'u-2', display_name: 'Sam Reeves' }];
     expect(matchStaffForDealerRow({ employee_id: 'st-2', name: 'x' }, rows)?.id).toBe('st-2');
@@ -113,6 +130,16 @@ describe('source law: every dealer sign-in path and every tablet read carries th
     expect(trustedShape).toContain('photo_url: dealerPhotoUrl');
     expect(publicShape).not.toContain('photo_url');
     expect(src).toContain('const dealerPhotoUrl = trusted && rotation.dealer_id');
+  });
+
+  it('the Table Tablets page draws the dealer from the rotations feed, which carries the picture', () => {
+    const feed = read('pages/api/dealers/rotations.js');
+    expect(feed).toContain('dealer_photo_url: pictures.get(');
+    expect(feed).toContain('if (!staff.isTvDevice) {');
+    const page = read('pages/commander/table-tablets.js');
+    expect(page).toContain('avatar_url: r.dealer_photo_url || null');
+    // commander_dealers has no photo column; reading one is the 2026-12-22 fault.
+    expect(page).not.toContain('commander_dealers?.photo_url');
   });
 
   it('both tablet screens draw the dealer from photo_url', () => {

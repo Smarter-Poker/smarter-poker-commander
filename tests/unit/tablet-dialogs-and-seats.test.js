@@ -19,7 +19,8 @@ describe('A18: dialogs are dialogs and Escape closes them', () => {
     });
   }
   it('dealer seat buttons are labelled', () => {
-    expect(dealer).toMatch(/aria-label=\{tournamentMode \? `Seat \$\{pos\.seat\} Open/);
+    // 2026-12-22: the + leads with the scan in cash and tournaments alike.
+    expect(dealer).toContain('aria-label={`Seat ${pos.seat} Open - Scan A Player In`}');
     expect(dealer).toMatch(/aria-label=\{`Seat \$\{pos\.seat\} - \$\{player\.player_name/);
   });
 });

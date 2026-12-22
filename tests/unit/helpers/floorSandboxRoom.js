@@ -13,7 +13,7 @@ const ACTIVE_CALL = ['pending', 'acknowledged', 'en_route'];
 
 export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, isSandbox = true, tables = 2, dealers = 2,
   members = 2, activity = {}, realTable = false, realDealer = false, realMember = false, failOn = null,
-  venueType = 'texas', scanInNoTime = true, tabletAccess = 'staff', leakTabletPii = false } = {}) {
+  venueType = 'texas', scanInNoTime = true, tabletAccess = 'staff', leakTabletPii = false, badgeRefused = false } = {}) {
   const s = {
     venue: { id: venueId, is_sandbox: isSandbox, commander_enabled: true, name: 'Commander Floor Sandbox (Never A Real Room)' },
     tables: Array.from({ length: tables }, (_, i) => ({ id: randomUUID(), venue_id: venueId, table_number: i + 1,
@@ -26,6 +26,7 @@ export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, is
       last_name: `Seat ${['One', 'Two'][i] || i + 1}`, member_number: `SBX-${venueId}-${i + 1}`,
       qr_code: `SANDBOX-FLOOR-${venueId}-${i + 1}`, test_batch: realMember && i === 0 ? null : 'floor-sandbox',
       time_balance_minutes: 0, comp_balance: 0 })),
+    staff: [{ id: randomUUID(), venue_id: venueId, display_name: 'Floor Sandbox Probe', role: 'manager', is_active: true, qr_code: `STAFF-${venueId}-probe` }],
     games: [], seats: [], tableSeats: [], rotations: [], calls: [], waitlist: [],
     tableChanges: [], directives: [], auditEntries: [], lastPushSnapshot: null, deviceTokens: [], maintenanceIssues: new Map(),
     activity: { cash_transactions: 0, comp_transactions: 0, time_purchases: 0, card_time_receipts: 0, jackpot_ledger: 0,
@@ -474,6 +475,14 @@ export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, is
         ping_requested_at: null,
         active_directives: [],
       });
+    }],
+    ['GET', /^\/api\/commander\/staff$/, () => ok(200, { staff: s.staff })],
+    ['POST', /^\/api\/commander\/dealer\/scan-in$/, (b) => {
+      if (b.dry_run !== true) return fail(400, 'The Sandbox Probe Only Runs The Check Mode');
+      const badge = s.staff.find((x) => x.qr_code === b.qr_code);
+      if (!badge) return { status: 403, body: { success: false, code: 'NOT_STAFF_MEMBER', error: 'This Card Belongs To A Player' } };
+      if (badgeRefused) return { status: 422, body: { success: false, code: 'DEALER_RECORD_NOT_FOUND', error: 'Dealer Record Not Found In Active Roster' } };
+      return ok(200, { dry_run: true, verified: true, dealer: { id: null, name: badge.display_name, role: badge.role, will_enroll: true } });
     }],
     ['POST', /^\/api\/commander\/dealer\/player-scan-in$/, (b) => {
       const code = String(b.qr_code || '').trim();

@@ -143,6 +143,28 @@ export function matchStaffToDealerRow(staffRow, dealerRows = []) {
   );
 }
 
+/** The roster row this employee's badge lands on, matched exactly as a scan does. */
+export function matchRosterRowForStaff(staffRow, dealerRows = []) {
+  return (
+    strongMatchDealerRow(dealerRows, { staff: staffRow, member: null, dealerName: '' }) ||
+    matchActiveDealerRow(dealerRows, { staff: staffRow })
+  );
+}
+
+/**
+ * dealer id -> the staff account whose badge lands on that row. A roster row
+ * with no entry has no staff account, so no badge can scan it in.
+ */
+export function staffByRosterRow(staffRows = [], dealerRows = []) {
+  const out = new Map();
+  for (const s of Array.isArray(staffRows) ? staffRows : []) {
+    if (!s || s.is_active === false) continue;
+    const row = matchRosterRowForStaff(s, dealerRows);
+    if (row && !out.has(String(row.id))) out.set(String(row.id), s);
+  }
+  return out;
+}
+
 /**
  * Pure audit helper: returns active dealer/dualrate staff rows that have no
  * matching active row in `commander_dealers`.
@@ -153,7 +175,9 @@ export function findUnsyncedDealerStaff(staffRows = [], dealerRows = []) {
   for (const s of Array.isArray(staffRows) ? staffRows : []) {
     if (!s || s.is_active === false) continue;
     if (!isDealerRosterRole(s.role)) continue;
-    if (!matchStaffToDealerRow(s, activeDealers)) {
+    // The same match a scan uses, so nobody is reported missing (and then added
+    // a second time) when their badge already finds a roster row.
+    if (!matchRosterRowForStaff(s, activeDealers)) {
       missing.push({
         id: s.id,
         display_name: s.display_name || s.name || 'Dealer',

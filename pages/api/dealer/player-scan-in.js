@@ -14,6 +14,9 @@
  *     Checks seat occupancy across commander_table_sessions, commander_table_seats,
  *     and commander_seats, mirrors seat state, and clears matching commander_waitlist.
  *
+ * A tournament receipt / seat ticket QR (`TKT-V1...`) names one entry. It runs
+ * the same tournament path as a player card, and never registers anyone.
+ *
  * Body: { qr_code, table_number, seat_number?, venue_id? }
  */
 import { recordMemberVisit } from '../../../src/lib/commander/recordMemberVisit';
@@ -37,6 +40,7 @@ import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZ
 import { emitBlockedScanSecurityAlert } from '../../../src/lib/commander/blockedScanAlert';
 import { parseSeatTransferToken } from '../../../src/lib/commander/hardwareWedge';
 import { verifySeatTransferToken } from '../../../src/lib/commander/seatTransferToken';
+import { isTournamentTicketToken, verifyTournamentTicket } from '../../../src/lib/commander/tournamentTicketToken';
 import { denyTableStaff } from '../../../src/lib/commander/tournamentRoles';
 import {
   lookupVenueMemberByScan,
@@ -147,6 +151,64 @@ async function resolveSafeCashierStaffId(supabase, staffId) {
   }
 }
 
+const placeLabel = (table, seat) =>
+  `Table ${table}${seat != null && seat !== '' ? `, Seat ${seat}` : ''}`;
+
+/**
+ * Load the entry a verified ticket names, and the player behind it. A walk-up
+ * with no club card answers a member with no id, so nothing is linked to them.
+ */
+async function loadTicketPlayer(supabase, { ticket, venueId }) {
+  const { data: entry, error } = await supabase
+    .from('commander_tournament_entries')
+    .select(TOURNAMENT_ENTRY_COLUMNS)
+    .eq('id', ticket.entryId)
+    .eq('tournament_id', ticket.tournamentId)
+    .maybeSingle();
+  if (error) throw error;
+  if (!entry) return null;
+
+  const memberId = entry.metadata?.member_id || null;
+  let member = null;
+  for (const [column, value] of [['id', memberId], ['user_id', entry.player_id]]) {
+    if (member || !value) continue;
+    const { data: rows, error: memberErr } = await supabase
+      .from('commander_members')
+      .select('*')
+      .eq('venue_id', venueId)
+      .eq(column, value)
+      .limit(1);
+    if (memberErr) throw memberErr;
+    member = rows?.[0] || null;
+  }
+  return {
+    entry,
+    member: member || { id: null, user_id: entry.player_id || null, venue_id: venueId, photo_url: null },
+  };
+}
+
+/** A ticket scanned at a table that is not running its tournament: say where to go. */
+async function ticketWrongTable(supabase, { ticket, entry, venueId }) {
+  const { data: event, error } = await supabase
+    .from('commander_tournaments')
+    .select('id, venue_id, name, status')
+    .eq('id', ticket.tournamentId)
+    .eq('venue_id', venueId)
+    .maybeSingle();
+  if (error) throw error;
+  const name = event?.name || 'Another Tournament';
+  if (['completed', 'cancelled'].includes(event?.status)) {
+    return { code: 'TOURNAMENT_CLOSED', message: `This Ticket Is For ${name}, Which Is Already Completed Or Cancelled` };
+  }
+  const seated = LIVE_SEAT_STATUSES.includes(entry.status) && entry.table_number != null;
+  return {
+    code: 'TICKET_OTHER_TOURNAMENT',
+    message: seated
+      ? `This Ticket Is For ${name}. Go To ${placeLabel(entry.table_number, entry.seat_number)}.`
+      : `This Ticket Is For ${name}. Ask The Tournament Desk For The Table.`,
+  };
+}
+
 /**
  * Shared tournament table QR scan-in / seating / verification workflow.
  * Used by both POST /api/dealer/player-scan-in and POST /api/dealer/seat.
@@ -154,7 +216,7 @@ async function resolveSafeCashierStaffId(supabase, staffId) {
 export async function seatOrVerifyTournamentMember(
   supabase,
   res,
-  { caller, tableRow, tableNum, requestedSeat = null, member, playerName, resolvedVenueId, method = 'qr_scan' }
+  { caller, tableRow, tableNum, requestedSeat = null, member, playerName, resolvedVenueId, method = 'qr_scan', ticketEntry = null }
 ) {
   if (!tableRow.tournament_id) {
     return res.status(409).json({
@@ -204,7 +266,9 @@ export async function seatOrVerifyTournamentMember(
 
   // Look up any live seated/registered entry for this member (by player_id OR metadata->>member_id).
   // Strictly LIVE_SEAT_STATUSES ('registered', 'seated', 'active') — NEVER auto-seat 'alternate' or 'bagged'.
-  const [byUserRes, byMemberRes] = await Promise.all([
+  // A ticket already names its entry, so no lookup by player is made: a player
+  // with two entries is seated on the one printed on the paper.
+  const [byUserRes, byMemberRes] = ticketEntry ? [{ data: [] }, { data: [] }] : await Promise.all([
     member.user_id
       ? supabase
           .from('commander_tournament_entries')
@@ -228,9 +292,11 @@ export async function seatOrVerifyTournamentMember(
   if (byUserRes.error) throw byUserRes.error;
   if (byMemberRes.error) throw byMemberRes.error;
 
-  const existing = byUserRes.data?.[0] || byMemberRes.data?.[0] || null;
+  const existing = ticketEntry
+    ? (LIVE_SEAT_STATUSES.includes(ticketEntry.status) ? ticketEntry : null)
+    : (byUserRes.data?.[0] || byMemberRes.data?.[0] || null);
   if (!existing) {
-    const [holdByUserRes, holdByMemberRes] = await Promise.all([
+    const [holdByUserRes, holdByMemberRes] = ticketEntry ? [{ data: [ticketEntry] }, { data: [] }] : await Promise.all([
       member.user_id
         ? supabase
             .from('commander_tournament_entries')
@@ -269,6 +335,21 @@ export async function seatOrVerifyTournamentMember(
           code: 'BAGGED_REQUIRES_DAY_RESUME',
           message: 'Bagged Players Must Resume Through Multi-Day Resume Before Taking A Seat',
         },
+      });
+    }
+    // A ticket never registers anyone. An entry that is out stays out.
+    if (ticketEntry) {
+      return res.status(409).json({
+        success: false,
+        error: ticketEntry.status === 'eliminated'
+          ? {
+              code: 'ENTRY_ELIMINATED',
+              message: `${playerName} Is Out Of This Tournament On This Ticket. A Re-Entry Prints A New Receipt.`,
+            }
+          : {
+              code: 'ENTRY_NOT_LIVE',
+              message: 'This Entry Is No Longer In The Tournament. Check It At The Tournament Desk.',
+            },
       });
     }
   }
@@ -372,13 +453,40 @@ export async function seatOrVerifyTournamentMember(
       current_seat_number: existing.seat_number,
       error: {
         code: 'ALREADY_SEATED_OTHER_TABLE',
-        message: `${playerName} Is Already Seated At Table ${existing.table_number}, Seat ${existing.seat_number}. Use Move Player To Relocate Them.`,
+        message: ticketEntry
+          ? `${playerName} Is Assigned To ${placeLabel(existing.table_number, existing.seat_number)}. Go To That Table To Be Seated.`
+          : `${playerName} Is Already Seated At Table ${existing.table_number}, Seat ${existing.seat_number}. Use Move Player To Relocate Them.`,
       },
     });
   }
 
   // Case A: Already on THIS table -> Verify & activate (assign seat if seat_number was null)
   if (existing && Number(existing.table_number) === tableNum) {
+    // The same ticket scanned again after the player sat down changes nothing.
+    const meta = existing.metadata && typeof existing.metadata === 'object' ? existing.metadata : {};
+    const arrivalOpen = Boolean(
+      meta.absent_marked_at || meta.blinded_off
+      || (meta.incoming_move && typeof meta.incoming_move === 'object' && !meta.incoming_move.verified_at)
+    );
+    if (ticketEntry && existing.status === 'active' && meta.verified_at && existing.seat_number != null && !arrivalOpen) {
+      return res.status(200).json({
+        success: true,
+        data: {
+          mode: 'tournament',
+          action: 'already_seated',
+          already_seated: true,
+          already_registered: true,
+          tournament_id: tournament.id,
+          entry: existing,
+          ...extractEntryVerificationFields(existing),
+          player_name: existing.player_name || playerName,
+          table_number: tableNum,
+          seat_number: Number(existing.seat_number),
+          current_chips: existing.current_chips,
+          message: `${existing.player_name || playerName} Is Already Seated At Table ${tableNum}, Seat ${existing.seat_number}`,
+        },
+      });
+    }
     let targetSeat = existing.seat_number != null ? Number(existing.seat_number) : null;
     if (targetSeat == null) {
       const picked = await pickTableSeat(existing.id);
@@ -1111,7 +1219,30 @@ export default async function handler(req, res) {
 
       // ── 1. Authoritative case-insensitive, venue-scoped QR / member_number lookup + cross-club guard ──
       // Paired devices require physical QR/card scan OR cryptographically verified SEAT-MOVE-V2 token.
-      const lookup = await lookupVenueMemberByScan(supabase, {
+      // A tournament ticket is read before any member lookup: it is never a
+      // card code or a member number, even when it cannot be verified.
+      let tournamentTicket = null;
+      let ticketEntry = null;
+      let ticketMember = null;
+      if (isTournamentTicketToken(qr_code)) {
+        const verifiedTicket = verifyTournamentTicket(qr_code, { expectedVenueId: resolvedVenueId });
+        if (!verifiedTicket.ok) {
+          outRes.status(verifiedTicket.status).json({ success: false, code: verifiedTicket.code, error: verifiedTicket.error });
+          await finalizeIdem();
+          return;
+        }
+        tournamentTicket = verifiedTicket.ticket;
+        const holder = await loadTicketPlayer(supabase, { ticket: tournamentTicket, venueId: resolvedVenueId });
+        if (!holder) {
+          outRes.status(404).json({ success: false, code: 'TICKET_ENTRY_NOT_FOUND', error: 'No Entry Matches This Ticket. Check It At The Tournament Desk.' });
+          await finalizeIdem();
+          return;
+        }
+        ticketEntry = holder.entry;
+        ticketMember = holder.member;
+      }
+
+      const lookup = ticketMember ? { ok: true, member: ticketMember } : await lookupVenueMemberByScan(supabase, {
         venueId: resolvedVenueId,
         rawInput: activeTransferTicket ? activeTransferTicket.memberId : qr_code,
         allowUuid: caller.access === 'staff' || Boolean(verifiedTransferTicket),
@@ -1141,7 +1272,8 @@ export default async function handler(req, res) {
         return;
       }
 
-      const playerName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Player';
+      const playerName = ticketEntry?.player_name
+        || `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Player';
 
       // Resolve the table before the membership policy; regulatory exclusions
       // still apply at every venue, while paid membership is club cash only.
@@ -1158,6 +1290,18 @@ export default async function handler(req, res) {
         return;
       }
       if (denyCrossVenue(outRes, { venue_id: caller.venueId }, tableRow, 'Table')) {
+        await finalizeIdem();
+        return;
+      }
+      if (tournamentTicket && String(tableRow.tournament_id || '').toLowerCase() !== tournamentTicket.tournamentId) {
+        const refusal = await ticketWrongTable(supabase, { ticket: tournamentTicket, entry: ticketEntry, venueId: resolvedVenueId });
+        outRes.status(409).json({
+          success: false,
+          code: refusal.code,
+          error: refusal.message,
+          assigned_table_number: ticketEntry.table_number ?? null,
+          assigned_seat_number: ticketEntry.seat_number ?? null,
+        });
         await finalizeIdem();
         return;
       }
@@ -1207,7 +1351,8 @@ export default async function handler(req, res) {
           member,
           playerName,
           resolvedVenueId,
-          method: 'qr_scan',
+          method: tournamentTicket ? 'ticket_scan' : 'qr_scan',
+          ticketEntry,
         });
         await finalizeIdem();
         return;

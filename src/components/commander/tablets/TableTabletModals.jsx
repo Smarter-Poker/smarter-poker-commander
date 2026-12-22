@@ -25,6 +25,9 @@ import { SatinButton, SatinDialog } from '../shared/Satin';
 import CashChipCountEditor from './CashChipCountEditor';
 import MysteryKnockoutPicker, { isMysteryBounty } from './MysteryKnockoutPicker';
 import SeatPortrait from './SeatPortrait';
+import { CASH_SCAN_HINT, TOURNAMENT_SCAN_HINT, autoSubmitSeatCode, focusScanField } from '../../../lib/commander/seatScanInput';
+
+const SEAT_CAMERA_LIVE = { state: 'live', message: '' };
 
 function isTournamentTable(table) {
     const mode = table?.mode || table?.table_purpose || 'cash';
@@ -80,6 +83,10 @@ export default function TableTabletModals({
     handleSeatScan,
     seatSubmitRef,
     closeSeatScanner,
+    seatCamera = SEAT_CAMERA_LIVE,
+    onRetrySeatCamera,
+    seatScanError = '',
+    seatScanBusy = false,
     addTimeModal,
     addTimeMinutes,
     submitAddTimeModal,
@@ -146,6 +153,35 @@ export default function TableTabletModals({
         }
         el.play?.().catch?.(() => {});
     }, [scanCameraActive, dealerCameraFacing, videoRef, streamRef]);
+
+    // The code field is ready the moment the seat scan opens and again after a
+    // refusal, so a plugged-in scanner always has somewhere to type.
+    const seatCodeInputRef = React.useRef(null);
+    const seatScanKey = seatScanner ? `${seatScanner.tableNumber}:${seatScanner.seatNumber}` : '';
+    useEffect(() => {
+        if (seatScanKey && !seatScanBusy) focusScanField(seatCodeInputRef.current);
+    }, [seatScanKey, seatScanBusy]);
+    // Scanners that send no Enter: submit a complete, recognised code by itself.
+    const lastAutoSeatCodeRef = React.useRef('');
+    const submitSeatCode = (raw) => {
+        const code = String(raw || '').trim();
+        if (code && !playerActionLoading && !seatSubmitRef?.current) {
+            if (seatSubmitRef) seatSubmitRef.current = true;
+            lastAutoSeatCodeRef.current = code;
+            handleSeatScan(code, seatScanner.tableNumber, seatScanner.seatNumber);
+        }
+    };
+    const submitSeatCodeRef = React.useRef(submitSeatCode);
+    submitSeatCodeRef.current = submitSeatCode;
+    useEffect(() => {
+        const typed = String(manualSeatCode || '').trim();
+        if (!typed) { lastAutoSeatCodeRef.current = ''; return undefined; }
+        if (typed === lastAutoSeatCodeRef.current) return undefined;
+        lastAutoSeatCodeRef.current = ''; // new text: the same card may be scanned again
+        if (!seatScanKey || seatScanBusy || !autoSubmitSeatCode(typed)) return undefined;
+        const timer = setTimeout(() => submitSeatCodeRef.current(typed), 260);
+        return () => clearTimeout(timer);
+    }, [manualSeatCode, seatScanKey, seatScanBusy]);
 
     // A secondary overlay owns Escape and focus until it closes. The player
     // sheet otherwise delegates both to the shared dialog stack.
@@ -602,47 +638,85 @@ export default function TableTabletModals({
                 const scannerTable = tables.find(t => (t.table_number || t.number) === seatScanner.tableNumber);
                 const isScannerTourn = Boolean(seatScanner.isTournament || (scannerTable && isTournamentTable(scannerTable)));
                 return (
-                    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.92)', zIndex: 10003, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+                    <div
+                        role="group"
+                        aria-label={`Scan A Player Into Table ${seatScanner.tableNumber} Seat ${seatScanner.seatNumber}`}
+                        aria-busy={seatScanBusy}
+                        data-testid="seat-scan-window"
+                        style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.92)', zIndex: 10003, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'safe center', overflowY: 'auto', padding: 20 }}
+                    >
                         <div style={{ textAlign: 'center', marginBottom: 14, maxWidth: 440 }}>
                             <div style={{ marginBottom: 8, display: 'flex', justifyContent: 'center' }}><ScanLine size={36} color="#1054AE" /></div>
                             <h3 style={{ fontSize: 20, fontWeight: 800, color: '#F2F7FF', margin: 0 }}>
                                 {isScannerTourn ? 'Scan Player QR - Register, Seat & Verify' : 'Scan Player QR - Seat & Start Session'}
                             </h3>
                             <p style={{ fontSize: 13, color: '#9FB3C8', margin: '6px 0 0' }}>
-                                Table {seatScanner.tableNumber} · Seat {seatScanner.seatNumber} · Use Camera, USB / Bluetooth Scanner, Or Enter Member Number Below
+                                Table {seatScanner.tableNumber} · Seat {seatScanner.seatNumber}
+                            </p>
+                            <p style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF', margin: '6px 0 0' }}>
+                                {isScannerTourn ? TOURNAMENT_SCAN_HINT : CASH_SCAN_HINT}
                             </p>
                         </div>
-                        <div style={{ width: '100%', maxWidth: 400, aspectRatio: '4/3', borderRadius: 16, overflow: 'hidden', border: '3px solid #1054AE', position: 'relative', background: '#040D18' }}>
-                            <video ref={seatScannerVideoRef} style={{ width: '100%', height: '100%', objectFit: 'cover' }} autoPlay playsInline muted />
-                        </div>
-                        {typeof onToggleSeatCamera === 'function' && (
-                            <div style={{ width: '100%', maxWidth: 400, marginTop: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                                <SatinButton
-                                    variant="secondary"
-                                    size="sm"
-                                    onClick={() => { haptic('light'); onToggleSeatCamera(); }}
-                                    data-testid="toggle-seat-camera-btn"
-                                    style={{ minHeight: 44 }}
-                                >
-                                    <Camera size={15} aria-hidden="true" />
-                                    {seatCameraFacing === 'environment' ? 'Rear Camera (Switch To Front)' : 'Front Camera (Switch To Rear)'}
-                                </SatinButton>
-                                <span style={{ fontSize: 11, fontWeight: 700, color: '#BDD0E2', padding: '4px 10px', borderRadius: 999, background: 'rgba(16, 84, 174, 0.16)', border: '1px solid rgba(16, 84, 174, 0.45)' }}>
-                                    Hardware Wedge Ready
-                                </span>
+                        {seatScanError && !seatScanBusy && (
+                            <div role="alert" data-testid="seat-scan-error" style={{ width: '100%', maxWidth: 400, marginBottom: 12, padding: '12px 14px', borderRadius: 12, background: '#2A0A0A', border: '1px solid #EF4444', color: '#F2F7FF', fontSize: 14, fontWeight: 700, textAlign: 'center' }}>
+                                {seatScanError}
                             </div>
+                        )}
+                        {seatScanBusy ? (
+                            <div role="status" data-testid="seat-scan-busy" style={{ width: '100%', maxWidth: 400, padding: '34px 20px', borderRadius: 16, border: '1px solid #445E77', background: '#0A1829', color: '#F2F7FF', fontSize: 16, fontWeight: 700, textAlign: 'center' }}>
+                                {isScannerTourn ? 'Checking The Entry And Seating The Player...' : 'Checking The Card And Seating The Player...'}
+                            </div>
+                        ) : seatCamera?.state === 'error' ? (
+                            <div data-testid="seat-scan-no-camera" style={{ width: '100%', maxWidth: 400, padding: 20, borderRadius: 16, border: '1px solid #445E77', background: '#0A1829', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, textAlign: 'center' }}>
+                                <p role="status" style={{ margin: 0, fontSize: 14, fontWeight: 600, color: '#F2F7FF' }}>{seatCamera.message}</p>
+                                <SatinButton variant="secondary" size="md" onClick={() => { haptic('light'); onRetrySeatCamera?.(); }} style={{ minHeight: 44 }}>
+                                    <Camera size={15} aria-hidden="true" /> Try Camera Again
+                                </SatinButton>
+                            </div>
+                        ) : (
+                            <>
+                                <div style={{ width: '100%', maxWidth: 400, aspectRatio: '4/3', borderRadius: 16, overflow: 'hidden', border: '3px solid #1054AE', position: 'relative', background: '#040D18' }}>
+                                    <video ref={seatScannerVideoRef} style={{ width: '100%', height: '100%', objectFit: 'cover' }} autoPlay playsInline muted />
+                                    {seatCamera?.state === 'starting' && (
+                                        <div role="status" style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#BDD0E2', fontSize: 14, fontWeight: 700 }}>
+                                            Looking For A Camera...
+                                        </div>
+                                    )}
+                                </div>
+                                {typeof onToggleSeatCamera === 'function' && (
+                                    <div style={{ width: '100%', maxWidth: 400, marginTop: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                                        <SatinButton
+                                            variant="secondary"
+                                            size="sm"
+                                            onClick={() => { haptic('light'); onToggleSeatCamera(); }}
+                                            data-testid="toggle-seat-camera-btn"
+                                            style={{ minHeight: 44 }}
+                                        >
+                                            <Camera size={15} aria-hidden="true" />
+                                            {seatCameraFacing === 'environment' ? 'Rear Camera (Switch To Front)' : 'Front Camera (Switch To Rear)'}
+                                        </SatinButton>
+                                        <span style={{ fontSize: 11, fontWeight: 700, color: '#BDD0E2', padding: '4px 10px', borderRadius: 999, background: 'rgba(16, 84, 174, 0.16)', border: '1px solid rgba(16, 84, 174, 0.45)' }}>
+                                            Plugged-In Scanner Ready
+                                        </span>
+                                    </div>
+                                )}
+                            </>
                         )}
                         <div style={{ width: '100%', maxWidth: 400, marginTop: 12, display: 'flex', gap: 8 }}>
                             <input
+                                ref={seatCodeInputRef}
                                 type="text"
+                                aria-label="Player Card, Member Number Or QR Code"
+                                autoComplete="off"
+                                autoCapitalize="off"
+                                spellCheck={false}
                                 value={manualSeatCode}
+                                disabled={seatScanBusy}
                                 onChange={e => setManualSeatCode(e.target.value)}
                                 onKeyDown={e => {
-                                    if (e.key === 'Enter' && manualSeatCode.trim() && !playerActionLoading && !seatSubmitRef?.current) {
-                                        e.preventDefault();
-                                        if (seatSubmitRef) seatSubmitRef.current = true;
-                                        handleSeatScan(manualSeatCode.trim(), seatScanner.tableNumber, seatScanner.seatNumber);
-                                    }
+                                    if (e.key !== 'Enter') return;
+                                    e.preventDefault();
+                                    submitSeatCode(e.currentTarget.value);
                                 }}
                                 placeholder="Member Number Or QR Code..."
                                 style={{ flex: 1, minWidth: 0, padding: '12px 14px', borderRadius: 10, background: '#0A1829', border: '1px solid #445E77', color: '#F2F7FF', fontSize: 14 }}
@@ -650,17 +724,11 @@ export default function TableTabletModals({
                             <SatinButton
                                 variant="primary"
                                 size="md"
-                                disabled={!manualSeatCode.trim() || playerActionLoading}
-                                onClick={() => {
-                                    haptic();
-                                    if (manualSeatCode.trim() && !playerActionLoading && !seatSubmitRef?.current) {
-                                        if (seatSubmitRef) seatSubmitRef.current = true;
-                                        handleSeatScan(manualSeatCode.trim(), seatScanner.tableNumber, seatScanner.seatNumber);
-                                    }
-                                }}
+                                disabled={!String(manualSeatCode || '').trim() || playerActionLoading || seatScanBusy}
+                                onClick={() => { haptic(); submitSeatCode(manualSeatCode); }}
                                 style={{ minHeight: 44 }}
                             >
-                                {isScannerTourn ? 'Seat & Verify' : 'Seat'}
+                                {seatScanBusy ? 'Checking...' : isScannerTourn ? 'Seat & Verify' : 'Seat'}
                             </SatinButton>
                         </div>
                         <SatinButton

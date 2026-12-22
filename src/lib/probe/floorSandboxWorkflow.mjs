@@ -594,6 +594,29 @@ export async function runFloorSandbox({ api, publicApi = null, venueId, runTag, 
     };
   });
 
+  // 2026-12-22: dealer scan-in was broken for every floor, manager and owner
+  // badge and nothing here noticed. Check mode runs the real badge, role and
+  // roster rules and writes nothing, so the sandbox baseline is untouched.
+  const dealerScan = await step('Verify dealer badge scan-in (dealer_scan_check)', async () => {
+    const roster = expectOk(await api('GET', `/api/commander/staff?venue_id=${venueId}`), 'List the sandbox staff');
+    const badge = (roster?.staff || []).find((s) => s.is_active !== false && /^STAFF-/i.test(String(s.qr_code || '')));
+    if (!badge) throw new Error('No sandbox staff member has a badge code');
+    const dealersBefore = (await listDealers(api, venueId)).length;
+    const scan = (code) => api('POST', '/api/commander/dealer/scan-in', { venue_id: venueId, qr_code: code, dry_run: true });
+
+    const accepted = expectOk(await scan(badge.qr_code), 'Check a sandbox staff badge at the table', [200]);
+    if (accepted?.verified !== true || accepted?.dealer?.name !== badge.display_name) {
+      throw new Error(`The ${badge.role} badge was not accepted for dealing`);
+    }
+    const refused = await scan(room.memberQrCode);
+    const code = refused?.body?.code || refused?.body?.error?.code;
+    if (refused?.status !== 403 || code !== 'NOT_STAFF_MEMBER') {
+      throw new Error(`A player card was not refused as a dealer: HTTP ${refused?.status ?? 'none'} ${code || ''}`.trim());
+    }
+    if ((await listDealers(api, venueId)).length !== dealersBefore) throw new Error('The badge check changed the dealer roster');
+    return { role: badge.role, playerCardRefused: true };
+  });
+
   await step('Close both games and release the tables', async () => {
     for (const game of [feeder, main]) {
       expectOk(await api('PATCH', `/api/commander/games/${game.id}`, { status: 'closed' }), 'Close a sandbox game');
@@ -678,7 +701,7 @@ export async function runFloorSandbox({ api, publicApi = null, venueId, runTag, 
     return {
       before, after, main: main.id, feeder: feeder.id,
       moved: moved.moved, tableChanged: moved.tableChanged,
-      tabletQrAndVerify,
+      tabletQrAndVerify, dealerScan,
     };
   });
 }

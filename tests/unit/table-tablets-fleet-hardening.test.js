@@ -348,7 +348,7 @@ describe('3. TableTabletModals Hardening (Cross-Table Move, Verify Active, 0-Chi
     );
     expect(tournScanHtml).toContain('Scan Player QR - Register, Seat &amp; Verify');
     expect(tournScanHtml).toContain('Rear Camera (Switch To Front)');
-    expect(tournScanHtml).toContain('Hardware Wedge Ready');
+    expect(tournScanHtml).toContain('Plugged-In Scanner Ready');
     expect(tournScanHtml).toContain('Seat &amp; Verify');
 
     const cashScanHtml = renderToStaticMarkup(

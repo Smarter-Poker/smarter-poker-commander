@@ -864,6 +864,7 @@ export default function TDPlayers() {
           entry_number: recNum,
           staff_name: staffMeta.name || staffMeta.display_name || '',
           receipt_num: recNum,
+          seat_ticket: d.seat_ticket || '',
           timestamp: new Date().toISOString()
         };
         const cfg = floor?.tournament?.settings?.receipts || { player: true, dealer: true, cage: true };
@@ -917,6 +918,16 @@ export default function TDPlayers() {
     setActionLoading('print-seat');
     try {
       const resolvedVenueName = floor?.tournament?.venue_name || floor?.venue?.name || club?.name || 'Poker Room';
+      // The signed code that seats this entry at its table. The card still
+      // prints without it, with the player card code instead.
+      let seatTicket = '';
+      try {
+        const ticketRes = await commanderFetch(`/api/commander/tournaments/${tournamentId}/entries/${player.entry_id}/seat-ticket`);
+        const ticketJson = await readJson(ticketRes);
+        if (ticketRes.ok && ticketJson?.success) seatTicket = apiData(ticketJson).seat_ticket || '';
+      } catch (ticketErr) {
+        console.warn('[td/players] seat ticket code unavailable:', ticketErr?.message || ticketErr);
+      }
       const slip = formatSeatAssignmentSlip({
         venueName: resolvedVenueName,
         tournamentName: floor?.tournament?.name || 'Tournament',
@@ -925,7 +936,8 @@ export default function TDPlayers() {
         seatNumber: player.seat_number || '',
         startingChips: player.current_chips ?? floor?.tournament?.starting_chips ?? null,
         buyinAmount: (Number(floor?.tournament?.buyin_amount) || 0) + (Number(floor?.tournament?.buyin_fee) || 0),
-        qrCode: player.qr_code || player.entry_id || '',
+        qrCode: player.qr_code || '',
+        seatTicket,
         registeredAt: player.registered_at || new Date().toISOString(),
       });
       const localRes = await autoPrintReceipt({
@@ -948,6 +960,7 @@ export default function TDPlayers() {
         to_table: player.table_number || '',
         to_seat: player.seat_number || '',
         chips: player.current_chips ?? null,
+        seat_ticket: seatTicket,
         timestamp: new Date().toISOString()
       }];
       const res = await safety.write('/api/commander/print-jobs', {

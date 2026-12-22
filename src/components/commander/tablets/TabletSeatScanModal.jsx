@@ -33,10 +33,17 @@ import {
   HARDWARE_SCAN_EVENT,
   attachWindowHardwareWedge,
   classifyHardwareScan,
-  isMemberCardScan,
-  isSeatTransferScan,
   isStaffBadgeScan,
 } from '../../../lib/commander/hardwareWedge';
+import {
+  CASH_SCAN_HINT,
+  TOURNAMENT_SCAN_HINT,
+  autoSubmitSeatCode,
+  cameraFailureText,
+  focusScanField,
+  hardwareSeatScan,
+  seatScanCode,
+} from '../../../lib/commander/seatScanInput';
 import {
   getPreferredTabletCameraFacing,
   playScanTone,
@@ -58,7 +65,6 @@ import {
 } from '../../../lib/commander/cameraLifecycle';
 import {
   isWebNfcSupported,
-  parseCardPayload,
   startNfcScan,
 } from '../../../lib/commander/nfcReader';
 import {
@@ -174,6 +180,9 @@ export default function TabletSeatScanModal({
     if (open) refreshQueuedScans();
   }, [open, refreshQueuedScans]);
   const [scanning, setScanning] = useState(false);
+  const [cameraFailed, setCameraFailed] = useState(false);
+  const cameraFailedRef = useRef(false);
+  const codeInputRef = useRef(null);
   const [cameraPaused, setCameraPaused] = useState(false);
   const [burstSeatedCount, setBurstSeatedCount] = useState(0);
   const [submitting, setSubmitting] = useState(false);
@@ -360,7 +369,7 @@ export default function TabletSeatScanModal({
             const t1 = typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
             recordCameraScanMetric({ engine: 'native', decodeMs: Math.max(0, Math.round(t1 - t0)) });
           }
-          const normalized = parseCardPayload(decoded.value) || String(decoded.value).trim();
+          const normalized = seatScanCode(decoded.value);
           if (normalized) {
             await seatByCodeRef.current?.(normalized, { scanSource: isNative ? 'camera_native' : 'camera_zxing' });
             return;
@@ -376,6 +385,9 @@ export default function TabletSeatScanModal({
   }, []);
 
   const startCamera = useCallback(async (preferredFacing) => {
+    const isRetry = cameraFailedRef.current;
+    cameraFailedRef.current = false;
+    setCameraFailed(false);
     const targetFacing = preferredFacing || facingMode;
     const sessionId = ++cameraSessionRef.current;
     stopCamera();
@@ -388,7 +400,9 @@ export default function TabletSeatScanModal({
     setWrongTableAlert(null);
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       recordCameraScanMetric({ errorCode: 'CameraUnavailableError' });
-      setErrorMsg('Camera Is Unavailable On This Device. Use QR Scanner, NFC, Or Enter Card Code Below.');
+      cameraFailedRef.current = true;
+      setCameraFailed(true);
+      setErrorMsg(cameraFailureText('Camera Is Unavailable On This Device. Use QR Scanner, NFC, Or Enter Card Code Below.', isRetry));
       return;
     }
     try {
@@ -440,7 +454,9 @@ export default function TabletSeatScanModal({
       recordCameraScanMetric({ errorCode: String(err?.name || 'CameraError') });
       if (cameraSessionRef.current === sessionId) {
         stopCamera();
-        setErrorMsg(formatCameraError(err, { manualHint: 'Enter Card Code Below.' }));
+        cameraFailedRef.current = true;
+        setCameraFailed(true);
+        setErrorMsg(cameraFailureText(formatCameraError(err, { manualHint: 'Scan Or Type The Code Below.' }), isRetry));
       }
     }
   }, [facingMode, zoomLevel, stopCamera, stopNfc]);
@@ -502,7 +518,7 @@ export default function TabletSeatScanModal({
   };
 
   const seatByCode = useCallback(async (rawCode, { moveExisting = false, confirmReplace = false, scanSource = 'manual_code' } = {}) => {
-    const normalized = parseCardPayload(rawCode) || String(rawCode || '').trim();
+    const normalized = seatScanCode(rawCode);
     if (!normalized || busyRef.current) return;
     busyRef.current = true;
     clearRapidTimer();
@@ -566,7 +582,7 @@ export default function TabletSeatScanModal({
             return;
           }
           if (res.status === 422 || json?.code === 'DEALER_RECORD_NOT_FOUND') {
-            setErrorMsg('Dealer Record Not Found In Active Roster. Open Dealers To Sync Staff Roster.');
+            setErrorMsg(extractErr(json, 'Could Not Add This Employee To The Dealer Roster. Please Try Again.'));
             return;
           }
           if (json?.code === 'STAFF_INACTIVE') {
@@ -1001,6 +1017,8 @@ export default function TabletSeatScanModal({
       setErrorMsg('');
       setNeedsPair(false);
       setManualCode('');
+      setCameraFailed(false);
+      cameraFailedRef.current = false;
       autoSubmittedInitialRef.current = '';
       return undefined;
     }
@@ -1050,11 +1068,12 @@ export default function TabletSeatScanModal({
       return undefined;
     }
     if (trimmed === lastAutoSeatRef.current) return undefined;
-    const parsed = classifyHardwareScan(trimmed);
-    if ((parsed.kind !== 'member_card' && parsed.kind !== 'staff_badge' && parsed.kind !== 'seat_transfer') || !parsed.code) return undefined;
+    lastAutoSeatRef.current = ''; // new text: the same card may be scanned again
+    const code = autoSubmitSeatCode(trimmed);
+    if (!code) return undefined;
     const t = setTimeout(() => {
       lastAutoSeatRef.current = trimmed;
-      seatByCodeRef.current?.(parsed.code);
+      seatByCodeRef.current?.(code);
     }, 260);
     return () => clearTimeout(t);
   }, [open, submitting, seatedBanner, rapidFlashBanner, transferPrompt, wrongTableAlert, manualCode]);
@@ -1063,10 +1082,14 @@ export default function TabletSeatScanModal({
   useEffect(() => {
     if (!open) return undefined;
     const handleParsed = (parsed) => {
-      if (!isMemberCardScan(parsed) && !isStaffBadgeScan(parsed) && !isSeatTransferScan(parsed)) return false;
-      const code = parsed.code || parsed.raw;
-      if (!code) return false;
-      seatByCodeRef.current?.(code, { scanSource: 'hardware_wedge' });
+      // This window is waiting for a scan, so every code gets an answer here.
+      const scan = hardwareSeatScan(parsed);
+      if (!scan) return false;
+      if (scan.refusal) {
+        if (!busyRef.current) setErrorMsg(scan.refusal);
+        return true;
+      }
+      seatByCodeRef.current?.(scan.code, { scanSource: 'hardware_wedge' });
       return true;
     };
     const onHardwareScan = (event) => {
@@ -1087,6 +1110,13 @@ export default function TabletSeatScanModal({
       detach();
     };
   }, [open]);
+
+  // The code field is ready on open and again after a refusal.
+  const codeFieldShown = open && !submitting && !seatedBanner && !rapidFlashBanner && !tableFullBanner
+    && !transferPrompt && !wrongTableAlert && !quickReplacePrompt;
+  useEffect(() => {
+    if (codeFieldShown) focusScanField(codeInputRef.current);
+  }, [codeFieldShown, errorMsg]);
 
   // Cross-tab BroadcastChannel camera lease + online auto-drain for queued offline scans
   useEffect(() => {
@@ -1160,6 +1190,12 @@ export default function TabletSeatScanModal({
           <X className="w-4 h-4" />
         </SatinButton>
       </div>
+
+      {scanIntent !== 'dealer' && (
+        <p data-testid="seat-scan-hint" className="mb-3 text-sm font-bold text-[#F2F7FF]">
+          {isTournament ? TOURNAMENT_SCAN_HINT : CASH_SCAN_HINT}
+        </p>
+      )}
 
       {/* Rapid-Seat Mode Toggle (Player mode only) */}
       {scanIntent !== 'dealer' && (
@@ -1702,7 +1738,7 @@ export default function TabletSeatScanModal({
             >
               <Camera className="w-8 h-8" aria-hidden="true" />
               <span className="text-sm font-bold">
-                {scanIntent === 'dealer' ? 'Open Camera To Scan Dealer' : 'Open Camera To Sit Player'}
+                {cameraFailed ? 'Try Camera Again' : scanIntent === 'dealer' ? 'Open Camera To Scan Dealer' : 'Open Camera To Sit Player'}
               </span>
             </SatinButton>
           )}
@@ -1725,7 +1761,10 @@ export default function TabletSeatScanModal({
             <p className="text-xs text-[#BDD0E2] mb-1.5">Or Scan With Reader / Enter Card Code:</p>
             <div className="flex gap-2">
               <input
+                ref={codeInputRef}
                 type="text"
+                aria-label="Card, Member Number Or QR Code"
+                autoComplete="off"
                 value={manualCode}
                 onChange={(e) => setManualCode(e.target.value)}
                 onKeyDown={(e) => {

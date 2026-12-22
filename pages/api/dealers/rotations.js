@@ -13,6 +13,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDayStartISO } from '../../../src/lib/commander/businessDate';
+import { dealerPortraits } from '../../../src/lib/commander/dealerPortrait';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
@@ -166,6 +167,19 @@ async function getRotations(req, res) {
       } catch (enrichErr) {
         console.warn('[Rotations] Table enrichment warning (non-critical):', enrichErr?.message || enrichErr);
       }
+    }
+
+    // Table Tablets draws the dealer from this feed, so an open down carries the
+    // dealer's picture (2026-12-22: it asked for a photo column that does not
+    // exist and always showed the placeholder). Not sent to a TV, which draws none.
+    if (!staff.isTvDevice) {
+      const pictures = await dealerPortraits(getSupabase(), {
+        venueId: venue_id,
+        dealerIds: rotations.filter((r) => !r.ended_at).map((r) => r.dealer_id),
+      });
+      rotations = rotations.map((r) => (
+        !r.ended_at && r.dealer_id ? { ...r, dealer_photo_url: pictures.get(String(r.dealer_id)) || null } : r
+      ));
     }
 
     const sanitizedRotations = staff.isTvDevice

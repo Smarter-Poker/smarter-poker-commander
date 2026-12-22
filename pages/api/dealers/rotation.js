@@ -21,6 +21,7 @@ import {
   generatePushSchedule,
   summarizeShiftDowns,
 } from '../../../src/lib/commander/dealerRotation';
+import { dealersInPool } from '../../../src/lib/commander/dealerPool';
 import { dealerRestScore } from '../../../src/lib/commander/dealerString';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
@@ -311,7 +312,7 @@ export default async function handler(req, res) {
         });
       }
 
-      const rawDealers = dealersRes.data || [];
+      const rawDealers = await dealersInPool(supabase, venueId, dealersRes.data || []);
       const dealers = staff.isTvDevice
         ? rawDealers.map(({ employee_id: _omit, ...rest }) => rest)
         : rawDealers;

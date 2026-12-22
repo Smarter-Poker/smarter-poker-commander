@@ -292,7 +292,21 @@ export default function TdQrActionBar({
       let venueMeta = {};
       try { staffMeta = JSON.parse(localStorage.getItem('commander_staff') || '{}') || {}; } catch { /* ignore */ }
       try { venueMeta = JSON.parse(localStorage.getItem('commander_venue') || '{}') || {}; } catch { /* ignore */ }
+      // The signed code that seats this entry at its table. The card still
+      // prints without it.
+      let seatTicket = '';
+      const seatEntryId = entry?.entry_id || entry?.id;
+      if (seatEntryId && tournament?.id) {
+        try {
+          const ticketRes = await commanderFetch(`/api/commander/tournaments/${tournament.id}/entries/${seatEntryId}/seat-ticket`);
+          const ticketJson = await ticketRes.json();
+          if (ticketRes.ok && ticketJson?.success) seatTicket = ticketJson.data?.seat_ticket || '';
+        } catch (ticketErr) {
+          console.warn('[TdQrActionBar] seat ticket code unavailable:', ticketErr?.message || ticketErr);
+        }
+      }
       const receiptData = {
+        seatTicket,
         venueName: receiptClubName,
         venueLogoUrl: receiptClubLogo || venueMeta.logo_url || staffMeta.venue_logo_url || '',
         venueCity: staffMeta.venue_city || venueMeta.city || '',

@@ -744,6 +744,7 @@ export default function TDRegisterPlayer() {
         alternateNumber = '',
         buyinMethod = '',
         registeredAt,
+        seatTicket = '',
     }) => {
         const cfg = tournament?.settings?.receipts || { player: true, dealer: true, cage: true };
         const copies = resolveConfiguredReceiptCopies('tournament', [
@@ -785,6 +786,7 @@ export default function TDRegisterPlayer() {
             entry_number: receiptNum,
             staff_name: staff.name || staff.display_name || '',
             receipt_num: receiptNum,
+            seat_ticket: seatTicket || '',
             timestamp
         }));
     };
@@ -882,7 +884,8 @@ export default function TDRegisterPlayer() {
                 seatNumber: result.seatNumber,
                 startingChips: result.startingChips ?? tournament?.starting_chips ?? null,
                 buyinAmount: result.buyinAmount ?? ((Number(tournament?.buyin_amount) || 0) + (Number(tournament?.buyin_fee) || 0)),
-                qrCode: result.qrCode || result.memberNumber || result.entryId || '',
+                qrCode: result.qrCode || result.memberNumber || '',
+                seatTicket: result.seatTicket || '',
                 registeredAt: result.registeredAt || new Date().toISOString(),
             });
             const printRes = await autoPrintReceipt({
@@ -999,7 +1002,8 @@ export default function TDRegisterPlayer() {
                 playerName,
                 playerId,
                 memberNumber: memberNumber || null,
-                qrCode: selectedPlayer.qr_code || selectedPlayer.member_number || entry.id || '',
+                qrCode: selectedPlayer.qr_code || selectedPlayer.member_number || '',
+                seatTicket: resData.seat_ticket || '',
                 startingChips: entry.current_chips ?? tournament?.starting_chips ?? null,
                 buyinAmount: (Number(tournament?.buyin_amount) || 0) + (Number(tournament?.buyin_fee) || 0),
                 buyinMethod: paymentMethod,
@@ -1158,6 +1162,7 @@ export default function TDRegisterPlayer() {
                     tableNumber: c.table_number || '',
                     seatNumber: c.seat_number || '',
                     entryId: c.entry_id || c.id || '',
+                    seatTicket: c.seat_ticket || '',
                 }));
                 if (allReceipts.length > 0) {
                     const html = buildBuyinReceiptsHtml(allReceipts, {

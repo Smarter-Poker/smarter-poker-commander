@@ -39,7 +39,11 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { AlertTriangle, Coffee, Hash, Loader2, RefreshCw, UserX, Bell, RotateCcw, ScanLine, Camera, X, CheckCircle2, Shield, ShieldOff, Timer, Plus, DollarSign, AlertCircle, User, Power, Lock, Unlock, Trophy, ArrowRightLeft, Coins, Users, Pause, Play, UtensilsCrossed, Sparkles, Clock, Nfc, Hand, Radio, Wifi, WifiOff, MessageSquare, Delete, Printer } from 'lucide-react';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
-import { startNfcScan, isWebNfcSupported, parseCardPayload } from '../../../src/lib/commander/nfcReader';
+import { startNfcScan, isWebNfcSupported } from '../../../src/lib/commander/nfcReader';
+import {
+  CASH_SCAN_HINT, TOURNAMENT_SCAN_HINT, autoSubmitSeatCode, cameraFailureText, focusScanField,
+  hardwareSeatScan, isTournamentReceiptCode, seatScanCode,
+} from '../../../src/lib/commander/seatScanInput';
 import {
   HARDWARE_SCAN_EVENT,
   attachWindowHardwareWedge,
@@ -1708,23 +1712,39 @@ export default function DealerTablet() {
   const openScanner = (seatNum, { tournamentScan = false } = {}) => {
     setTournamentPlayerScanMode(Boolean(tournamentScan));
     setDealerScanMode(false);
+    cameraFailedRef.current = false; setCameraFailed(false); scanLoadingRef.current = false;
     setTargetSeat(seatNum); setScannerOpen(true); setScanError(''); setScannedMember(null); setManualCode('');
   };
   const closeScanner = () => {
     stopCamera(); stopNfc(); setScannerOpen(false); setTargetSeat(null); setScannedMember(null); setScanError(''); setManualCode(''); setDealerScanMode(false); setTournamentPlayerScanMode(false);
   };
 
+  // Set the moment a scan is sent and cleared once its answer is on screen.
+  const scanLoadingRef = useRef(false);
+  useEffect(() => { scanLoadingRef.current = scanLoading; }, [scanLoading]);
+  const scanCodeInputRef = useRef(null);
+  const cameraFailedRef = useRef(false);
+  const [cameraFailed, setCameraFailed] = useState(false);
+
   const scannerModeRef = useRef({ dealerScanMode: false, tournamentPlayerScanMode: false, tournamentMode: null, targetSeat: null });
   scannerModeRef.current = { dealerScanMode, tournamentPlayerScanMode, tournamentMode, targetSeat };
 
   const submitScannedPayload = (raw) => {
-    const normalized = parseCardPayload(raw);
-    if (!normalized) return;
+    const normalized = seatScanCode(raw);
+    if (!normalized || scanLoadingRef.current) return;
+    if (isPreview) {
+      setScanError('Preview Mode. Open This Table On Its Own Tablet To Scan Anyone In.');
+      return;
+    }
+    scanLoadingRef.current = true; // a second scan before the next render is dropped, not sent
     setManualCode(normalized);
+    lastAutoManualRef.current = normalized;
     const cur = scannerModeRef.current;
     if (cur.dealerScanMode || isStaffBadgeScan(classifyHardwareScan(normalized))) {
       dealerScanIn(normalized);
-    } else if (cur.tournamentPlayerScanMode || cur.tournamentMode) {
+    } else if (cur.tournamentPlayerScanMode || cur.tournamentMode || isTournamentReceiptCode(normalized)) {
+      // A receipt scanned at a cash table goes here too: the server answers
+      // with the table the player should go to, not "Member Not Found".
       tournamentPlayerScanIn(normalized, cur.targetSeat);
     } else {
       lookupMember(normalized);
@@ -1774,9 +1794,14 @@ export default function DealerTablet() {
     stopCamera();
     const sessionId = ++dealerCameraSessionRef.current;
     const gen = ++cameraGenRef.current;
+    const isRetry = cameraFailedRef.current;
+    cameraFailedRef.current = false;
+    setCameraFailed(false);
     setScanError(''); setScannedMember(null);
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      setScanError('Camera Access Is Unavailable On This Device. Enter Member Code Or QR Below.');
+      cameraFailedRef.current = true;
+      setCameraFailed(true);
+      setScanError(cameraFailureText('Camera Access Is Unavailable On This Device. Enter Member Code Or QR Below.', isRetry));
       return;
     }
     try {
@@ -1811,7 +1836,9 @@ export default function DealerTablet() {
       setScanning(true);
     } catch (err) {
       if (mountedRef.current && dealerMountedRef.current && cameraGenRef.current === gen && dealerCameraSessionRef.current === sessionId) {
-        setScanError(formatCameraError(err, { manualHint: 'Use Manual Entry Below.' }));
+        cameraFailedRef.current = true;
+        setCameraFailed(true);
+        setScanError(cameraFailureText(formatCameraError(err, { manualHint: 'Scan Or Type The Code Below.' }), isRetry));
       }
     }
   };
@@ -1850,7 +1877,7 @@ export default function DealerTablet() {
       if (!streamRef.current || !dealerMountedRef.current || dealerCameraSessionRef.current !== activeSession) return;
       const rawValue = decoded?.ok ? decoded.value : '';
       if (rawValue) {
-        const normalized = parseCardPayload(rawValue) || String(rawValue).trim();
+        const normalized = seatScanCode(rawValue);
         if (normalized) {
           stopCamera();
           stopNfc();
@@ -1875,8 +1902,6 @@ export default function DealerTablet() {
   stopCameraRef.current = stopCamera;
   const scannedMemberRef = useRef(scannedMember);
   scannedMemberRef.current = scannedMember;
-  const scanLoadingRef = useRef(scanLoading);
-  scanLoadingRef.current = scanLoading;
 
   // Attach MediaStream reliably once <video> mounts after setScanning(true)
   useEffect(() => {
@@ -1910,6 +1935,11 @@ export default function DealerTablet() {
     };
   }, [scannerOpen]);
 
+  // The code field is ready on open and again after a refusal.
+  useEffect(() => {
+    if (scannerOpen && !scannedMember && !scanLoading) focusScanField(scanCodeInputRef.current);
+  }, [scannerOpen, scannedMember, scanLoading, scanError]);
+
   // Auto-submit structured QR codes typed into manualCode without Enter suffix
   const lastAutoManualRef = useRef('');
   useEffect(() => {
@@ -1920,13 +1950,14 @@ export default function DealerTablet() {
       return undefined;
     }
     if (trimmed === lastAutoManualRef.current) return undefined;
-    const parsed = classifyHardwareScan(trimmed);
-    if ((parsed.kind !== 'member_card' && parsed.kind !== 'staff_badge') || !parsed.code) return undefined;
+    lastAutoManualRef.current = ''; // new text: the same card may be scanned again
+    const code = autoSubmitSeatCode(trimmed);
+    if (!code) return undefined;
     const t = setTimeout(() => {
       lastAutoManualRef.current = trimmed;
       stopCamera();
       stopNfc();
-      submitScannedPayloadRef.current(parsed.code);
+      submitScannedPayloadRef.current(code);
     }, 260);
     return () => clearTimeout(t);
   }, [scannerOpen, scannedMember, scanLoading, manualCode]);
@@ -1936,12 +1967,14 @@ export default function DealerTablet() {
   useEffect(() => {
     if (!scannerOpen) return undefined;
     const handleParsed = (parsed) => {
-      if (!isMemberCardScan(parsed) && !isStaffBadgeScan(parsed)) return false;
-      const code = parsed.code || parsed.raw;
-      if (!code) return false;
+      // This window is waiting for a scan, so every code gets an answer here.
+      const scan = hardwareSeatScan(parsed);
+      if (!scan) return false;
+      if (scanLoadingRef.current) return true;
+      if (scan.refusal) { setScanError(scan.refusal); return true; }
       stopCamera();
       stopNfc();
-      submitScannedPayloadRef.current(code);
+      submitScannedPayloadRef.current(scan.code);
       return true;
     };
     const onHardwareScan = (event) => {
@@ -2049,8 +2082,9 @@ export default function DealerTablet() {
         return true;
       }
       // Hands-Free Always-Armed Player QR Seat-In (no modal tap required)
-      if (isMemberCardScan(parsed)) {
-        const code = parsed.code || parsed.raw;
+      const isTicket = isTournamentReceiptCode(parsed?.raw);
+      if (isMemberCardScan(parsed) || isTicket) {
+        const code = isTicket ? String(parsed.raw).trim() : (parsed.code || parsed.raw);
         if (!code) return false;
         const vid = resolveVenueId();
         createDealerFetch(vid)('/api/commander/dealer/player-scan-in', {
@@ -2072,9 +2106,11 @@ export default function DealerTablet() {
                 downNumber: null,
               });
               broadcastChange('tables');
+            } else {
+              setToast({ type: 'error', text: apiError(json, 'Could Not Seat Player') });
             }
           })
-          .catch(() => {});
+          .catch(() => setToast({ type: 'error', text: 'Network Error. Check The Seat, Then Scan Again.' }));
         return true;
       }
       return false;
@@ -5081,14 +5117,11 @@ export default function DealerTablet() {
                   style={{ left, top: ((parseFloat(top) - 18) / 64 * 100) + '%', transform: 'translate(-50%, -50%)' }}>
                   <span className="tt-seat-number">{pos.seat}</span>
                   {isEmpty ? (
-                    <SatinButton variant="secondary" onClick={() => tournamentMode ? setEmptySeatAction(pos.seat) : openScanner(pos.seat)}
-                      aria-label={tournamentMode ? `Seat ${pos.seat} Open - Seat Actions` : `Seat ${pos.seat} Open - Scan A Player In`}
+                    <SatinButton variant="secondary" onClick={() => openScanner(pos.seat, { tournamentScan: Boolean(tournamentMode) })}
+                      aria-label={`Seat ${pos.seat} Open - Scan A Player In`}
                       className={`w-14 h-14 rounded-full border-2 border-dashed flex items-center justify-center ${tournamentMode ? 'border-[#445E77] active:bg-[#132A42]' : 'border-[#445E77] active:bg-[#132A42]'
                         }`}>
-                      {tournamentMode
-                        ? <span className="text-xs text-[#BDD0E2]">{pos.seat}</span>
-                        : <ScanLine className="w-5 h-5 text-[#BDD0E2]" />
-                      }
+                      <ScanLine className="w-5 h-5 text-[#BDD0E2]" />
                     </SatinButton>
                   ) : (
                     <SatinButton variant={seatVariant}
@@ -6151,8 +6184,8 @@ export default function DealerTablet() {
                     {dealerScanMode
                       ? 'Scan Employee QR Code'
                       : tournamentPlayerScanMode
-                        ? 'Scan Member QR Code To Register, Seat & Verify Active'
-                        : 'Scan Member QR Code'}
+                        ? TOURNAMENT_SCAN_HINT
+                        : CASH_SCAN_HINT}
                   </p>
                 </div>
                 <button onClick={closeScanner} aria-label="Close Scanner" style={{ minWidth: 44, minHeight: 44 }} className="p-2 rounded-lg flex items-center justify-center active:bg-[#132A42]"><X className="w-5 h-5 text-[#BDD0E2]" /></button>
@@ -6246,7 +6279,7 @@ export default function DealerTablet() {
                     ) : (
                       <button onClick={() => startCamera()} className="w-full py-10 border-2 border-dashed border-[#445E77] rounded-xl flex flex-col items-center gap-3 active:border-[#1054AE]">
                         <Camera className="w-10 h-10 text-[#BDD0E2]" />
-                        <span className="text-sm font-medium text-[#F2F7FF]">Open Camera To Scan</span>
+                        <span className="text-sm font-medium text-[#F2F7FF]">{cameraFailed ? 'Try Camera Again' : 'Open Camera To Scan'}</span>
                       </button>
                     )}
                     {nfcSupported && (
@@ -6271,7 +6304,7 @@ export default function DealerTablet() {
                     <div className="border-t border-[#445E77] pt-4">
                       <p className="text-xs text-[#BDD0E2] mb-2">Or Enter Code / RFID Card:</p>
                       <div className="flex gap-2">
-                        <input type="text" value={manualCode} onChange={e => setManualCode(e.target.value)} placeholder={dealerScanMode ? "Employee QR Or RFID Card" : "CMD-1996-abc12345 Or RFID"}
+                        <input ref={scanCodeInputRef} type="text" aria-label="Card, Member Number Or QR Code" autoComplete="off" value={manualCode} onChange={e => setManualCode(e.target.value)} placeholder={dealerScanMode ? "Employee QR Or RFID Card" : "CMD-1996-abc12345 Or RFID"}
                           className="flex-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
                           onKeyDown={e => {
                             if (e.key === 'Enter') {
@@ -6284,6 +6317,13 @@ export default function DealerTablet() {
                         </SatinButton>
                       </div>
                     </div>
+                    {tournamentMode && tournamentPlayerScanMode && targetSeat && (
+                      <SatinButton variant="secondary"
+                        onClick={() => { const seat = targetSeat; closeScanner(); setEmptySeatAction(seat); }}
+                        className="w-full py-3 rounded-xl text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2">
+                        <ArrowRightLeft className="w-4 h-4" /> Seat An Alternate Or Move A Player Here
+                      </SatinButton>
+                    )}
                   </>
                 )}
               </div>

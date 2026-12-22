@@ -25,8 +25,10 @@ import {
   chooseIdEntryMode,
   readIdScannerPayload,
   buildMemberIdDetailsPatch,
+  checkIdDetails,
   SCANNER_BURST_SETTLE_MS,
 } from '../../src/lib/commander/memberIdScannerEntry';
+import { HARDWARE_SCAN_EVENT } from '../../src/lib/commander/hardwareWedge';
 import MemberIdScannerModal from '../../src/components/commander/members/MemberIdScannerModal';
 
 const root = path.resolve(__dirname, '../..');
@@ -123,6 +125,25 @@ describe('details typed by hand', () => {
   });
 });
 
+describe('expired and under-age IDs follow Add Member', () => {
+  const opts = { minimumAge: 21, todayKey: '2026-12-22' };
+  it('names each problem as soon as the date is known', () => {
+    expect(checkIdDetails({ id_expiry: '2026-12-21' }, opts).map((x) => x.code)).toEqual(['ID_EXPIRED']);
+    expect(checkIdDetails({ id_expiry: '2026-12-22', date_of_birth: '2005-12-22' }, opts)).toEqual([]);
+    expect(checkIdDetails({ date_of_birth: '2005-12-23' }, opts).map((x) => x.code)).toEqual(['UNDER_MINIMUM_AGE']);
+    expect(checkIdDetails({ date_of_birth: '2005-12-23' }, { ...opts, minimumAge: 18 })).toEqual([]);
+  });
+  it('never guesses an age rule it has not read, and leaves a mistyped future date to its own message', () => {
+    expect(checkIdDetails({ date_of_birth: '2015-01-01' }, { todayKey: '2026-12-22' })).toEqual([]);
+    expect(checkIdDetails({ date_of_birth: '2030-01-01' }, opts)).toEqual([]);
+  });
+  it('is refused by the save as well as the screen', () => {
+    const out = buildMemberIdDetailsPatch({ date_of_birth: '2010-01-01' }, { today: new Date(2026, 11, 22), minimumAge: 21 });
+    expect(out.ok).toBe(false);
+    expect(out.error).toMatch(/Must Be At Least 21/);
+  });
+});
+
 describe('the scanner / by-hand window', () => {
   const baseProps = () => ({
     isOpen: true,
@@ -202,6 +223,34 @@ describe('the scanner / by-hand window', () => {
     await waitFor(() => expect(screen.getByTestId('member-id-scanner-notice').textContent).toMatch(/Network Error/));
   });
 
+  it('warns on screen and will not save an under-age or expired ID', () => {
+    const props = { ...baseProps(), minimumAge: 21 };
+    render(React.createElement(MemberIdScannerModal, props));
+    const thisYear = new Date().getFullYear();
+    fireEvent.change(screen.getByTestId('member-id-dob'), { target: { value: `${thisYear - 10}-01-01` } });
+    expect(screen.getByTestId('member-id-problem-UNDER_MINIMUM_AGE').textContent).toMatch(/At Least 21/);
+    fireEvent.change(screen.getByTestId('member-id-expiry'), { target: { value: '2020-01-01' } });
+    expect(screen.getByTestId('member-id-problem-ID_EXPIRED')).toBeTruthy();
+    expect(screen.getByTestId('member-id-scanner-save').disabled).toBe(true);
+    fireEvent.change(screen.getByTestId('member-id-dob'), { target: { value: '1980-01-01' } });
+    fireEvent.change(screen.getByTestId('member-id-expiry'), { target: { value: `${thisYear + 4}-01-01` } });
+    expect(screen.getByTestId('member-id-scanner-save').disabled).toBe(false);
+  });
+
+  it('takes a scan that lands while a button has the keyboard, and keeps it from the page behind', async () => {
+    render(React.createElement(MemberIdScannerModal, baseProps()));
+    const event = new CustomEvent(HARDWARE_SCAN_EVENT, { detail: { kind: 'aamva_id', raw: AAMVA_PAYLOAD }, cancelable: true, bubbles: true });
+    await act(async () => { document.dispatchEvent(event); });
+    expect(event.defaultPrevented).toBe(true);
+    expect(screen.getByTestId('member-id-number').value).toBe('TX90817263');
+  });
+
+  it('says in plain words when the browser cannot reach a flatbed or slot reader', () => {
+    render(React.createElement(MemberIdScannerModal, baseProps()));
+    expect(screen.getByTestId('member-id-direct-unsupported').textContent).toMatch(/Chrome Or Edge/);
+    expect(screen.queryByTestId('member-id-connect-flatbed')).toBeNull();
+  });
+
   it('Check For A Camera Again really looks, and says what it found', async () => {
     const props = baseProps();
     render(React.createElement(MemberIdScannerModal, props));
@@ -252,10 +301,21 @@ describe('the member page is wired to it', () => {
     expect(page).toContain("md.removeEventListener('devicechange', onChange)");
   });
 
-  it('a refused save comes back as words for the window to show', () => {
+  it('saves through the one save path, and shows the club age rule', () => {
     const save = page.slice(page.indexOf('const handleSaveIdDetails = useCallback'), page.indexOf('const handleRequestIdCapture = useCallback'));
-    expect(save).toContain("method: 'PUT'");
-    expect(save).toContain('return { ok: false, error: extractErrText(json,');
-    expect(save).toMatch(/catch \(err\) \{\s*return \{ ok: false, error:/);
+    expect(save).toContain('await saveMemberIdEntry(targetMemberId, patch, {');
+    expect(save).toContain('return outcome;');
+    expect(page).toContain('setMinimumAge(normalizedIdSec.minimum_age);');
+    expect(page).toContain('minimumAge={minimumAge}');
+    expect(page).toContain('onEnterByHand={() => openIdScannerEntry(');
+    expect(page).toContain('<MemberPageIdScan');
+  });
+
+  it('the Members desk panel hands its ID capture the same window', () => {
+    const desk = read('pages/commander/members.js');
+    expect(desk).toContain('onOpenIdScanner={canCreateMember ? handleOpenIdScanner : undefined}');
+    expect(desk).toContain('onSave={handleSaveScannedId}');
+    expect(desk).toContain('await saveMemberIdEntry(target.id, patch, {');
+    expect(desk).toContain('setMinimumAge(readIdSecurityFromSettings(settingsData).minimum_age);');
   });
 });
