@@ -17,6 +17,7 @@ import {
   computeOptimalDealerPush,
 } from '../../../src/lib/commander/dealerFairness';
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
+import { dealersInPool } from '../../../src/lib/commander/dealerPool';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -229,11 +230,12 @@ async function handleGet(req, res, staff) {
     const todayStartIso = businessDayStartISO(nowDate, timeZone, rolloverHour);
     const policy = buildPolicyOverride(req.query);
 
-    const { dealers, rotations, tables, games, activeTables } = await loadVenueFairnessContext(
+    const { dealers: roster, rotations, tables, games, activeTables } = await loadVenueFairnessContext(
       sb,
       venueId,
       todayStartIso
     );
+    const dealers = await dealersInPool(sb, venueId, roster);
 
     const metrics = computeDealerFairnessMetrics({
       dealers,
@@ -308,11 +310,12 @@ async function handlePost(req, res, staff) {
     const todayStartIso = businessDayStartISO(nowDate, timeZone, rolloverHour);
     const policy = buildPolicyOverride(requestedPolicy);
 
-    const { dealers, rotations, tables, games, activeTables } = await loadVenueFairnessContext(
+    const { dealers: roster, rotations, tables, games, activeTables } = await loadVenueFairnessContext(
       sb,
       venueId,
       todayStartIso
     );
+    const dealers = await dealersInPool(sb, venueId, roster);
 
     const metrics = computeDealerFairnessMetrics({
       dealers,
@@ -345,7 +348,8 @@ async function handlePost(req, res, staff) {
     }
 
     // apply_push: validate assignments and mandatory breaks against live venue records
-    const dealerById = new Map(dealers.map((d) => [String(d.id), d]));
+    // (the whole roster: a supervisor may place any staff member by hand)
+    const dealerById = new Map(roster.map((d) => [String(d.id), d]));
     const tableById = new Map(tables.map((t) => [String(t.id), t]));
     const tableByNumber = new Map(tables.map((t) => [String(t.table_number), t]));
 

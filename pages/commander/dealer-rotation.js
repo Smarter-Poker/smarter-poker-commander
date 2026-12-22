@@ -150,7 +150,7 @@ export default function DealerRotation() {
       const lower = code.toLowerCase();
       const suffix = lower.replace(/^(?:staff|dlr|emp)-/i, '');
       const matched = (dealers || []).find((d) => {
-        const candidates = [d?.qr_code, d?.badge_code, d?.employee_id, d?.staff_id, d?.id]
+        const candidates = [d?.badge_code, d?.qr_code, d?.employee_id, d?.staff_id, d?.id]
           .filter(Boolean)
           .map((v) => String(v).trim().toLowerCase());
         return candidates.includes(lower) || (suffix.length >= 4 && candidates.some((c) => c.endsWith(suffix)));
@@ -476,10 +476,13 @@ export default function DealerRotation() {
 
   // Dealer groups
   const dealingDealers = dealers.filter(d => getActiveRotation(d.id));
-  const breakDealers = dealers.filter(d => !getActiveRotation(d.id) && d.current_status === 'on_break');
+  const breakDealers = dealers.filter(d => !getActiveRotation(d.id) && d.in_rotation_pool !== false && d.current_status === 'on_break');
   const offDutyDealers = dealers.filter(d => !getActiveRotation(d.id) && d.current_status === 'off_duty');
+  // Any staff member can deal, but only people in the pool are counted, planned
+  // or suggested. The rest are reached by scanning a badge or searching a name.
+  const otherStaff = dealers.filter(d => d.in_rotation_pool === false && d.is_active !== false && !getActiveRotation(d.id));
   const availableDealers = dealers
-    .filter(d => !getActiveRotation(d.id) && d.current_status !== 'on_break' && d.current_status !== 'off_duty')
+    .filter(d => d.in_rotation_pool !== false && !getActiveRotation(d.id) && d.current_status !== 'on_break' && d.current_status !== 'off_duty')
     .sort((a, b) => {
       const aEnd = shiftStatsByDealer[String(a.id)]?.lastEndedAt ?? 0;
       const bEnd = shiftStatsByDealer[String(b.id)]?.lastEndedAt ?? 0;
@@ -944,7 +947,7 @@ export default function DealerRotation() {
 
   /* ─── Loading / Auth Guards ────────────────────────────────── */
 
-  const matchingDealers = availableDealers.filter(dealer =>
+  const matchingDealers = [...availableDealers, ...(dealerQuery.trim() ? otherStaff : [])].filter(dealer =>
     [dealer.name, dealer.display_name, ...(Array.isArray(dealer.certified_games) ? dealer.certified_games : [])]
       .join(' ').toLowerCase().includes(dealerQuery.trim().toLowerCase())
   );

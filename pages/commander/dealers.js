@@ -604,6 +604,7 @@ export default function DealersPage() {
   const [activeTab, setActiveTab] = useState('dealers');
   const [busyDealerId, setBusyDealerId] = useState(null);
   const [missingStaffDealers, setMissingStaffDealers] = useState([]);
+  const [noBadgeDealers, setNoBadgeDealers] = useState([]);
   const [syncingRoster, setSyncingRoster] = useState(false);
   const [testScanOpen, setTestScanOpen] = useState(false);
   const [testScanCode, setTestScanCode] = useState('');
@@ -674,6 +675,7 @@ export default function DealersPage() {
         const staffName = String(staffMatch.display_name || staffMatch.profiles?.display_name || '').trim().toLowerCase();
         const dealerMatch = enrichedDealersRef.current.find((d) =>
           d.is_active !== false && (
+            (d.badge_code && String(d.badge_code).trim().toLowerCase() === normCode) ||
             (staffName && String(d.name || '').trim().toLowerCase() === staffName) ||
             (staffMatch.id && d.employee_id && String(d.employee_id) === String(staffMatch.id))
           )
@@ -1018,11 +1020,15 @@ export default function DealersPage() {
   }, [dealers, activeRotationByDealer]);
 
   const activeDealers = enrichedDealers.filter(d => d.current_table != null);
-  const breakDealers = enrichedDealers.filter(d => d.current_table == null && d.current_status === 'on_break');
-  const availableDealers = enrichedDealers.filter(
+  // Every staff account is on the roster so its badge works. Only people in the
+  // rotation pool are counted as available.
+  const otherStaff = showArchived ? [] : enrichedDealers.filter(d => d.current_table == null && d.in_rotation_pool === false);
+  const inPool = showArchived ? enrichedDealers : enrichedDealers.filter(d => d.in_rotation_pool !== false);
+  const breakDealers = inPool.filter(d => d.current_table == null && d.current_status === 'on_break');
+  const availableDealers = inPool.filter(
     d => d.current_table == null && d.current_status !== 'on_break' && d.current_status !== 'off_duty'
   );
-  const offDutyDealers = enrichedDealers.filter(d => d.current_table == null && d.current_status === 'off_duty');
+  const offDutyDealers = inPool.filter(d => d.current_table == null && d.current_status === 'off_duty');
   const archivedCount = dealers.filter(d => d.is_active === false).length;
 
   if (!staff) {
@@ -1115,17 +1121,26 @@ export default function DealersPage() {
               onClick={async () => {
                 try {
                   const { printBatchMemberCards } = await import('../../src/lib/commander/memberCardPrint');
-                  const printable = dealers
-                    .filter((d) => d && d.is_active !== false)
+                  // Only the code on the staff account scans at a table. This
+                  // page used to make one up from the employee number.
+                  const activeRoster = dealers.filter((d) => d && d.is_active !== false);
+                  const printable = activeRoster
+                    .filter((d) => d.badge_code)
                     .map((d) => ({
                       id: d.id,
                       display_name: d.name,
                       role: 'dealer',
-                      member_number: d.employee_id || d.id,
-                      qr_code: `STAFF-${venueId || 'CLUB'}-${String(d.employee_id || d.id).slice(0, 8).toUpperCase()}`,
+                      member_number: d.badge_code,
+                      qr_code: d.badge_code,
                     }));
+                  setNoBadgeDealers(activeRoster.filter((d) => !d.badge_code).map((d) => d.name || 'Dealer'));
                   if (printable.length === 0) {
-                    setToast({ type: 'error', text: 'No Active Dealers To Print' });
+                    setToast({
+                      type: 'error',
+                      text: activeRoster.some((d) => d.has_staff_account)
+                        ? 'Only An Owner Or Manager Can Print Badges'
+                        : 'No Dealer Here Has A Staff Account To Print A Badge For',
+                    });
                     return;
                   }
                   printBatchMemberCards(printable, { venueName: staff?.venue_name || 'Poker Club', badgeLabel: 'DEALER' });
@@ -1166,7 +1181,7 @@ export default function DealersPage() {
               <button type="button" onClick={() => setTestScanOpen(false)} className="text-xs text-[#BDD0E2] hover:text-white px-2 py-1">Close</button>
             </div>
             <p className="text-xs text-[#BDD0E2]">
-              Scan Or Paste A Printed STAFF- Dealer QR Code To Verify Active Roster Matching Before Going To The Floor.
+              Scan Or Paste A Staff Badge Or Club Card To See If It Will Scan In At A Table.
             </p>
             <form
               onSubmit={async (e) => {
@@ -1194,40 +1209,18 @@ export default function DealersPage() {
                     });
                     return;
                   }
-                  if (res.status === 403 || res.status === 404 || res.status === 422 || res.status === 400) {
-                    setTestScanResult({
-                      ok: false,
-                      name: norm.toUpperCase(),
-                      status: apiError(json, 'Not Matched In Active Dealer Roster - Run Sync Staff Roster First'),
-                      games: null,
-                    });
-                    return;
-                  }
-                } catch {
-                  // Fall back to local roster check only if network/API is unreachable
-                }
-                const upper = norm.toUpperCase();
-                const parts = upper.startsWith('STAFF-') ? upper.split('-').filter(Boolean) : [];
-                const idToken = parts.length >= 3 ? parts[2] : upper;
-                const match = dealers.find((d) => {
-                  if (!d) return false;
-                  const emp = String(d.employee_id || '').toUpperCase();
-                  const idPrefix = String(d.id || '').replace(/-/g, '').slice(0, 8).toUpperCase();
-                  return (emp && (emp === upper || emp === idToken))
-                    || (idPrefix && (idToken === idPrefix || upper.endsWith(idPrefix)));
-                });
-                if (match) {
-                  setTestScanResult({
-                    ok: match.is_active !== false,
-                    name: match.name,
-                    status: match.is_active !== false ? 'Ready For Table Tablets' : 'Dealer Inactive In Roster',
-                    games: Array.isArray(match.certified_games) && match.certified_games.length > 0 ? match.certified_games.join(', ').toUpperCase() : 'All Games',
-                  });
-                } else {
                   setTestScanResult({
                     ok: false,
-                    name: upper,
-                    status: 'Not Matched In Active Dealer Roster - Run Sync Staff Roster First',
+                    name: norm.toUpperCase(),
+                    status: apiError(json, 'This Badge Could Not Be Checked. Please Try Again.'),
+                    games: null,
+                  });
+                } catch {
+                  // Only the server knows whether a badge scans. Never guess here.
+                  setTestScanResult({
+                    ok: false,
+                    name: norm.toUpperCase(),
+                    status: 'Network Error. This Badge Was Not Checked.',
                     games: null,
                   });
                 }
@@ -1257,14 +1250,28 @@ export default function DealersPage() {
         </SatinDialog>
 
         <main className="max-w-4xl mx-auto px-4 py-6 space-y-6">
+          {noBadgeDealers.length > 0 && (
+            <div role="status" data-testid="dealers-without-badges" className="cmd-panel p-4 border-[#1054AE] flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-[#F2F7FF]">
+                  {`${noBadgeDealers.length} Not Printed: A Staff Account Is Needed To Scan In`}
+                </p>
+                <p className="text-xs text-[#BDD0E2]">{noBadgeDealers.join(', ')}</p>
+                <Link href="/commander/staff" className="inline-flex items-center min-h-[44px] text-xs font-bold text-[#F2F7FF] underline">
+                  Add Them Under Staff
+                </Link>
+              </div>
+              <button type="button" onClick={() => setNoBadgeDealers([])} className="min-h-[44px] px-2 text-xs text-[#BDD0E2] hover:text-white">Close</button>
+            </div>
+          )}
           {missingStaffDealers.length > 0 && (
             <div className="cmd-panel p-4 border-[#1054AE] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
               <div>
                 <p className="text-sm font-bold text-[#F2F7FF]">
-                  {missingStaffDealers.length} Staff Dealer{missingStaffDealers.length === 1 ? '' : 's'} Missing From Active Dealer Roster
+                  {missingStaffDealers.length} Staff Dealer{missingStaffDealers.length === 1 ? '' : 's'} Not In The Push String Yet
                 </p>
                 <p className="text-xs text-[#BDD0E2]">
-                  Sync Now So Their Badges Work Immediately On Table Tablets.
+                  Their Badges Already Work. Sync To Put Them In The Rotation Before They Scan In.
                 </p>
               </div>
               <button
@@ -1452,6 +1459,36 @@ export default function DealersPage() {
                       </h2>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         {availableDealers.map(dealer => (
+                          <DealerCard
+                            key={dealer.id}
+                            dealer={dealer}
+                            downsCount={downsTodayByDealer[dealer.id] || 0}
+                            nowMs={now}
+                            busy={busyDealerId === dealer.id}
+                            onEdit={setEditingDealer}
+                            onRotate={setRotatingDealer}
+                            onBreak={(d) => handleStatusAction(d, 'break')}
+                            onReturn={(d) => handleStatusAction(d, 'return')}
+                            onClockOff={handleClockOff}
+                            onToggleArchive={handleToggleArchive}
+                            onDelete={handleDeleteDealer}
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                  {/* Staff who can deal but have not scanned in today */}
+                  {otherStaff.length > 0 && (
+                    <section>
+                      <h2 className="font-semibold text-[#BDD0E2]">
+                        {`${otherStaff.length} Other Staff Who Can Deal`}
+                      </h2>
+                      <p className="text-xs text-[#9FB3C8] mb-3">
+                        They Join The Rotation For The Day When They Scan In Or Are Put On A Table.
+                      </p>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        {otherStaff.map(dealer => (
                           <DealerCard
                             key={dealer.id}
                             dealer={dealer}

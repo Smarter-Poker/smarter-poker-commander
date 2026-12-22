@@ -70,7 +70,7 @@ export function categorizeDealers(dealers, rotations, tables) {
   }).sort((a, b) => (Number(a.table_number) || 999) - (Number(b.table_number) || 999));
 
   const onBreak = dealerList
-    .filter(d => !activeDealerIds.has(String(d.id)) && d.current_status === 'on_break')
+    .filter(d => !activeDealerIds.has(String(d.id)) && d.in_rotation_pool !== false && d.current_status === 'on_break')
     .sort((a, b) => {
       const tA = a.break_started_at ? new Date(a.break_started_at).getTime() : 0;
       const tB = b.break_started_at ? new Date(b.break_started_at).getTime() : 0;
@@ -80,6 +80,7 @@ export function categorizeDealers(dealers, rotations, tables) {
   const standby = dealerList.filter(d =>
     !activeDealerIds.has(String(d.id))
     && d.is_active !== false
+    && d.in_rotation_pool !== false
     && d.current_status !== 'on_break'
     && d.current_status !== 'off_duty'
   );

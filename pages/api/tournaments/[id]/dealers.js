@@ -31,6 +31,7 @@ import { logAction } from '../../../../src/lib/commander/audit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
+import { dealersInPool } from '../../../../src/lib/commander/dealerPool';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { computeDealerStringRotationAndTokes } from '../../../../src/lib/commander/tournamentAnalytics';
@@ -438,7 +439,7 @@ async function pushDealers(req, res, tournament, staff) {
     if (seedRoster.length === 0) {
       const { data: venueDealers, error: vdErr } = await supabase
         .from('commander_dealers')
-        .select('id, name')
+        .select('id, name, employee_id')
         .eq('venue_id', tournament.venue_id)
         .eq('is_active', true)
         .order('name', { ascending: true })
@@ -446,7 +447,8 @@ async function pushDealers(req, res, tournament, staff) {
       if (vdErr) {
         console.warn('[tournaments/dealers] venue dealer roster fallback warning:', vdErr.message || vdErr);
       } else if (Array.isArray(venueDealers) && venueDealers.length > 0) {
-        seedRoster = venueDealers.map((d, idx) => ({
+        const stringPool = await dealersInPool(supabase, tournament.venue_id, venueDealers);
+        seedRoster = stringPool.map((d, idx) => ({
           dealer_id: d.id || `dealer-${idx + 1}`,
           dealer_name: d.name || `Dealer ${idx + 1}`,
           downs_dealt: 0,

@@ -520,6 +520,56 @@ export async function resolveStaffByQrScan(
   };
 }
 
+const WEAK_MEMBER_MATCHES = new Set(['display_name', 'email', 'phone']);
+
+/**
+ * Remember which club card belongs to this employee, once a scan has matched
+ * them by name, email or phone only. From then on the card resolves by id, so
+ * a rename or a second person with the same name cannot break it.
+ *
+ * Writes only when the staff account has no card yet, the match points at one
+ * card and one employee, and the card belongs to nobody else. Never overwrites
+ * and never throws. Returns true when the link was written.
+ */
+export async function linkStaffMemberFromScan(supabase, { venueId, staff, member, matchSource } = {}) {
+  if (!supabase || !WEAK_MEMBER_MATCHES.has(matchSource)) return false;
+  if (!staff?.id || staff.member_id || !member?.id || member._is_staff_badge) return false;
+  try {
+    // The resolver proved one employee matches. Prove one card matches too.
+    let sameIdentity = supabase.from('commander_members').select('id').eq('venue_id', venueId);
+    if (matchSource === 'email') {
+      sameIdentity = sameIdentity.ilike('email', escapeIlikeExact(String(member.email || '').trim()));
+    } else if (matchSource === 'phone') {
+      sameIdentity = sameIdentity.eq('phone', member.phone);
+    } else {
+      sameIdentity = sameIdentity
+        .ilike('first_name', escapeIlikeExact(member.first_name || ''))
+        .ilike('last_name', escapeIlikeExact(member.last_name || ''));
+    }
+    const [cards, owners] = await Promise.all([
+      sameIdentity.limit(2),
+      supabase.from('commander_staff').select('id').eq('venue_id', venueId).eq('member_id', member.id).limit(1),
+    ]);
+    if (cards.error) throw cards.error;
+    if (owners.error) throw owners.error;
+    if (cards.data?.length !== 1 || String(cards.data[0].id) !== String(member.id)) return false;
+    if (owners.data?.length) return false;
+
+    const { data, error } = await supabase
+      .from('commander_staff')
+      .update({ member_id: member.id })
+      .eq('id', staff.id)
+      .eq('venue_id', venueId)
+      .is('member_id', null)
+      .select('id');
+    if (error) throw error;
+    return Array.isArray(data) && data.length > 0;
+  } catch (err) {
+    console.warn('[staffQrResolver] club card link skipped:', err?.message || err);
+    return false;
+  }
+}
+
 /**
  * Match a resolved staff/member identity against active `commander_dealers` rows.
  * Checks id, user_id, linked_user_id, employee_id, exact normalized name, and first+last parts.
