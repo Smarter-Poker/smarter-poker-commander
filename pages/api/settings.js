@@ -9,7 +9,7 @@ import { isTabletTheme, tabletTheme } from '../../src/lib/commander/tabletTheme'
 import crypto from 'node:crypto';
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff, guardManager } from '../../src/lib/commander/auth';
-import { guardStaffOrTvRead } from '../../src/lib/commander/deviceCredential';
+import { guardStaffOrTvRead, invalidateDeviceRevocationCache } from '../../src/lib/commander/deviceCredential';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { normalizeSdColors, normalizeSdDeep, DESK_COLOR_KEYS } from '../../src/lib/commander/sdPalette';
@@ -1337,6 +1337,7 @@ export default async function handler(req, res) {
             return res.status(500).json({ success: false, error: 'Failed To Rotate CloudPRNT Token' });
           }
           clearVenueSettingsCache(staff.venue_id);
+          invalidateDeviceRevocationCache(staff.venue_id);
           const origin = String(process.env.COMMANDER_PUBLIC_ORIGIN || 'https://commander.smarter.poker').replace(/\/+$/, '');
           return res.status(200).json({
             success: true,
@@ -1387,6 +1388,7 @@ export default async function handler(req, res) {
             return res.status(500).json({ success: false, error: 'Failed To Rotate Stream Deck Token' });
           }
           clearVenueSettingsCache(staff.venue_id);
+          invalidateDeviceRevocationCache(staff.venue_id);
           const origin = String(process.env.COMMANDER_PUBLIC_ORIGIN || 'https://commander.smarter.poker').replace(/\/+$/, '');
           return res.status(200).json({
             success: true,

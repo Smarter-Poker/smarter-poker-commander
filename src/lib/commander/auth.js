@@ -491,14 +491,20 @@ export async function platformSessionVerdict(userId, sid, now = Date.now()) {
 const MAX_CACHE_ENTRIES = 512;
 export const STAFF_VERIFY_CACHE_MAX_ENTRIES = MAX_CACHE_ENTRIES;
 export const STAFF_VERIFY_CACHE_TTL_MS = 15_000;
+export const BEARER_USER_CACHE_MAX_ENTRIES = MAX_CACHE_ENTRIES;
+export const BEARER_USER_CACHE_TTL_MS = 15_000;
 const MAX_INVALIDATION_LOG = 64;
 
 // Map preserves insertion order; hits delete+reinsert at MRU tail, evictions pop head.
 const _staffVerifyCache = new Map();
 const _staffVerifyInFlight = new Map();
+const _bearerUserCache = new Map();
+const _bearerUserInFlight = new Map();
 const _invalidationLog = [];
 let _staffCacheSeq = 0;
 let _lastAdminClientFrom = null;
+let _lastAdminClientAuthGetUser = null;
+let _authHelpersModPromise = null;
 
 function normalizeSelector(val) {
   if (val === undefined || val === null) return null;
@@ -506,17 +512,35 @@ function normalizeSelector(val) {
   return str ? str : null;
 }
 
+function clearBearerUserCaches() {
+  _bearerUserCache.clear();
+  for (const entry of _bearerUserInFlight.values()) {
+    entry.invalidated = true;
+  }
+  _bearerUserInFlight.clear();
+}
+
 function ensureCacheMatchesAdminClient() {
   try {
     const admin = getAdminClient();
     const currentFrom = admin && admin.from;
-    if (_lastAdminClientFrom && currentFrom !== _lastAdminClientFrom) {
+    const currentAuthGetUser = admin && admin.auth && admin.auth.getUser;
+    const fromChanged = Boolean(_lastAdminClientFrom && currentFrom !== _lastAdminClientFrom);
+    const authChanged = Boolean(
+      _lastAdminClientAuthGetUser && currentAuthGetUser !== _lastAdminClientAuthGetUser
+    );
+    if (fromChanged || authChanged) {
       _staffVerifyCache.clear();
+      for (const entry of _staffVerifyInFlight.values()) {
+        entry.invalidated = true;
+      }
       _staffVerifyInFlight.clear();
+      clearBearerUserCaches();
       _invalidationLog.length = 0;
       _staffCacheSeq += 1;
     }
     _lastAdminClientFrom = currentFrom;
+    _lastAdminClientAuthGetUser = currentAuthGetUser;
   } catch {
     // Missing service-role key is surfaced by the actual DB call path.
   }
@@ -682,6 +706,7 @@ export function invalidateCommanderStaffCache({ staffId, userId, venueId } = {})
       entry.invalidated = true;
     }
     _staffVerifyInFlight.clear();
+    clearBearerUserCaches();
     return;
   }
 
@@ -691,9 +716,28 @@ export function invalidateCommanderStaffCache({ staffId, userId, venueId } = {})
     }
   }
   for (const [key, entry] of _staffVerifyInFlight) {
-    if (entryMatchesSelector(entry.meta, selector)) {
+    // A `pin:<staffId>` query in flight has `entry.meta.userIds.size === 0`
+    // until its DB row returns, so any userId invalidation must detach it to
+    // prevent a post-invalidation caller from sharing a pre-invalidation PIN promise.
+    const unknownUserDuringUserInvalidation =
+      Boolean(uid) && (!entry.meta?.userIds || entry.meta.userIds.size === 0);
+    if (entryMatchesSelector(entry.meta, selector) || unknownUserDuringUserInvalidation) {
       entry.invalidated = true;
       _staffVerifyInFlight.delete(key);
+    }
+  }
+
+  if (uid) {
+    for (const [tokenHash, entry] of _bearerUserCache) {
+      if (entry.userId === uid) {
+        _bearerUserCache.delete(tokenHash);
+      }
+    }
+    for (const [tokenHash, entry] of _bearerUserInFlight) {
+      if (!entry.seedUserId || entry.seedUserId === uid) {
+        entry.invalidated = true;
+        _bearerUserInFlight.delete(tokenHash);
+      }
     }
   }
 }
@@ -705,6 +749,8 @@ export function clearCommanderStaffCacheForTests() {
     entry.invalidated = true;
   }
   _staffVerifyInFlight.clear();
+  clearBearerUserCaches();
+  _authHelpersModPromise = null;
   _invalidationLog.length = 0;
   _staffCacheSeq += 1;
 }
@@ -724,8 +770,140 @@ function verifySessionSignature(sessionData) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// User resolution (Bearer-first, cookie fallback)
+// User resolution (Bearer-first with bounded 15s single-flight cache, cookie fallback)
 // ─────────────────────────────────────────────────────────────────────────────
+
+function cloneUserRecord(user) {
+  if (!user || typeof user !== 'object') return user;
+  if (typeof structuredClone === 'function') {
+    try {
+      return structuredClone(user);
+    } catch {
+      // Fallback to shallow copy if mock user contains non-cloneable fields.
+    }
+  }
+  const copy = { ...user };
+  if (copy.user_metadata && typeof copy.user_metadata === 'object') {
+    copy.user_metadata = { ...copy.user_metadata };
+  }
+  if (copy.app_metadata && typeof copy.app_metadata === 'object') {
+    copy.app_metadata = { ...copy.app_metadata };
+  }
+  return copy;
+}
+
+function decodeUnverifiedJwtHints(token) {
+  if (typeof token !== 'string') return { expMs: null, sub: null };
+  const parts = token.split('.');
+  if (parts.length !== 3 || !parts[1]) return { expMs: null, sub: null };
+  try {
+    const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+    if (!claims || typeof claims !== 'object') return { expMs: null, sub: null };
+    const rawExp = claims.exp !== undefined && claims.exp !== null ? Number(claims.exp) : NaN;
+    const expMs = Number.isFinite(rawExp) ? Math.floor(rawExp * 1000) : null;
+    const sub = normalizeSelector(claims.sub);
+    return { expMs, sub };
+  } catch {
+    return { expMs: null, sub: null };
+  }
+}
+
+function readBearerUserCache(tokenHash, now = Date.now()) {
+  ensureCacheMatchesAdminClient();
+  const entry = _bearerUserCache.get(tokenHash);
+  if (!entry) return null;
+  if (now >= entry.expiresAt || now < entry.storedAt) {
+    _bearerUserCache.delete(tokenHash);
+    return null;
+  }
+  _bearerUserCache.delete(tokenHash);
+  _bearerUserCache.set(tokenHash, entry);
+  return cloneUserRecord(entry.user);
+}
+
+function writeBearerUserCache(tokenHash, user, expMs, now = Date.now()) {
+  const ttlExpiry = now + BEARER_USER_CACHE_TTL_MS;
+  const expiresAt = expMs !== null ? Math.min(ttlExpiry, expMs) : ttlExpiry;
+  // Never store a token that is already at or past its JWT `exp` boundary.
+  if (expiresAt <= now) return;
+
+  if (_bearerUserCache.has(tokenHash)) {
+    _bearerUserCache.delete(tokenHash);
+  }
+  if (_bearerUserCache.size >= BEARER_USER_CACHE_MAX_ENTRIES) {
+    for (const [k, existing] of _bearerUserCache) {
+      if (now >= existing.expiresAt) _bearerUserCache.delete(k);
+      if (_bearerUserCache.size < BEARER_USER_CACHE_MAX_ENTRIES) break;
+    }
+  }
+  while (_bearerUserCache.size >= BEARER_USER_CACHE_MAX_ENTRIES) {
+    const oldestKey = _bearerUserCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    _bearerUserCache.delete(oldestKey);
+  }
+  _bearerUserCache.set(tokenHash, {
+    user: cloneUserRecord(user),
+    userId: normalizeSelector(user.id),
+    storedAt: now,
+    expiresAt,
+  });
+}
+
+async function resolveBearerUserCoalesced(token) {
+  ensureCacheMatchesAdminClient();
+  const tokenHash = crypto.createHash('sha256').update(token, 'utf8').digest('hex');
+  const now = Date.now();
+  const cachedUser = readBearerUserCache(tokenHash, now);
+  if (cachedUser) return cachedUser;
+
+  const existing = _bearerUserInFlight.get(tokenHash);
+  if (existing && !existing.invalidated) {
+    const sharedUser = await existing.promise;
+    return sharedUser ? cloneUserRecord(sharedUser) : null;
+  }
+
+  const { expMs, sub: seedUserId } = decodeUnverifiedJwtHints(token);
+  const startSeq = _staffCacheSeq;
+  const inFlightEntry = {
+    seedUserId,
+    invalidated: false,
+    promise: null,
+  };
+
+  inFlightEntry.promise = (async () => {
+    try {
+      const { data, error } = await getAdminClient().auth.getUser(token);
+      if (!error && data && data.user) {
+        const cloned = cloneUserRecord(data.user);
+        const resolvedUid = normalizeSelector(cloned.id);
+        const bearerMeta = {
+          staffIds: new Set(),
+          userIds: resolvedUid ? new Set([resolvedUid]) : new Set(),
+          venueId: null,
+        };
+        const writeNow = Date.now();
+        if (
+          !inFlightEntry.invalidated &&
+          _bearerUserInFlight.get(tokenHash) === inFlightEntry &&
+          !wasInvalidatedSince(startSeq, bearerMeta)
+        ) {
+          writeBearerUserCache(tokenHash, cloned, expMs, writeNow);
+        }
+        return cloned;
+      }
+      if (error) console.warn('[commander-auth] Bearer token rejected:', error.message || error);
+      return null;
+    } finally {
+      if (_bearerUserInFlight.get(tokenHash) === inFlightEntry) {
+        _bearerUserInFlight.delete(tokenHash);
+      }
+    }
+  })();
+
+  _bearerUserInFlight.set(tokenHash, inFlightEntry);
+  const resolved = await inFlightEntry.promise;
+  return resolved ? cloneUserRecord(resolved) : null;
+}
 
 export async function getUser(req, res) {
   // Path 1: Authorization: Bearer <token>
@@ -734,9 +912,8 @@ export async function getUser(req, res) {
     const m = typeof headerVal === 'string' ? headerVal.match(/^Bearer\s+(.+)$/i) : null;
     const token = m ? m[1].trim() : '';
     if (token) {
-      const { data, error } = await getAdminClient().auth.getUser(token);
-      if (!error && data && data.user) return data.user;
-      if (error) console.warn('[commander-auth] Bearer token rejected:', error.message || error);
+      const user = await resolveBearerUserCoalesced(token);
+      if (user) return user;
     }
   } catch (e) {
     console.warn('[commander-auth] Bearer path failed:', e && e.message ? e.message : e);
@@ -744,10 +921,18 @@ export async function getUser(req, res) {
 
   // Path 2: cookie-based session (same-origin fallback)
   try {
-    const { createPagesServerClient } = await import('@supabase/auth-helpers-nextjs');
-    const sb = createPagesServerClient({ req, res });
-    const { data } = await sb.auth.getUser();
-    if (data && data.user) return data.user;
+    if (!_authHelpersModPromise) {
+      _authHelpersModPromise = import('@supabase/auth-helpers-nextjs').catch((err) => {
+        _authHelpersModPromise = null;
+        throw err;
+      });
+    }
+    const { createPagesServerClient } = await _authHelpersModPromise;
+    if (typeof createPagesServerClient === 'function') {
+      const sb = createPagesServerClient({ req, res });
+      const { data } = await sb.auth.getUser();
+      if (data && data.user) return data.user;
+    }
   } catch (e) {
     if (e && e.message && !/cookie/i.test(e.message)) {
       console.warn('[commander-auth] cookie path failed:', e.message);

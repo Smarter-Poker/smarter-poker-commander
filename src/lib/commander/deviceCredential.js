@@ -41,6 +41,8 @@ import { patchDeskKeyIfUnchanged } from './deskCustomizationWrite';
 export const DEVICE_CREDENTIAL_HEADER = 'x-device-credential';
 export const DEVICE_CREDENTIAL_TTL_MS = 180 * 24 * 60 * 60 * 1000;
 export const DEVICE_CREDENTIAL_RENEWAL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+export const DEVICE_REVOCATION_CACHE_TTL_MS = 15_000;
+export const DEVICE_REVOCATION_CACHE_MAX_ENTRIES = 512;
 export const DEVICE_KINDS = Object.freeze(['tablet', 'kiosk', 'tv']);
 export const PAIRING_CODE_TTL_SECONDS = 900;
 export const PAIRING_CODE_TTL_MS = PAIRING_CODE_TTL_SECONDS * 1000;
@@ -505,7 +507,8 @@ export function isDeviceCredentialRevoked(credential, revocationState, now = Dat
 }
 
 /**
- * Read a room's full device revocation state.
+ * Read a room's full device revocation state (100% live; never cached so
+ * optimistic CAS callers always see fresh `row.updated_at`).
  * Returns { version, revoked_table_versions, revoked_device_ids, row } or { error }.
  * An unreadable settings row fails closed (never treated as "not revoked").
  */
@@ -522,6 +525,190 @@ export async function readDeviceRevocationState(supabase, venueId, now = Date.no
   } catch (error) {
     return { error };
   }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Bounded 15s single-flight device revocation cache (Wave 4)
+// ─────────────────────────────────────────────────────────────────────────────
+// Keyed by (supabaseClientIdentity, venueId) via WeakMap on `supabase.from` /
+// `supabase` so mock clients in unit tests never leak state across tests and
+// no strong reference to any Supabase client or `desk_customization` JSONB row
+// is ever retained in memory.
+const _revocationClientIds = new WeakMap();
+let _nextRevocationClientId = 1;
+const _deviceRevocationCache = new Map();
+const _deviceRevocationInFlight = new Map();
+const _venueInvalidationSeq = new Map();
+let _revocationSeq = 0;
+let _revocationClearSeq = 0;
+const MAX_VENUE_SEQ_TRACKED = 2048;
+
+function normalizeVenueKey(venueId) {
+  if (venueId === undefined || venueId === null) return '';
+  return String(venueId).trim();
+}
+
+function resolveSupabaseClientId(supabase) {
+  const token =
+    supabase && (typeof supabase.from === 'function' || (supabase.from && typeof supabase.from === 'object'))
+      ? supabase.from
+      : supabase;
+  if (!token || (typeof token !== 'object' && typeof token !== 'function')) {
+    return 0;
+  }
+  let id = _revocationClientIds.get(token);
+  if (!id) {
+    id = _nextRevocationClientId;
+    _nextRevocationClientId += 1;
+    _revocationClientIds.set(token, id);
+  }
+  return id;
+}
+
+function cloneRevocationSnapshot(state) {
+  return {
+    version: state.version,
+    revoked_table_versions: { ...(state.revoked_table_versions || {}) },
+    revoked_device_ids: { ...(state.revoked_device_ids || {}) },
+  };
+}
+
+function readRevocationCacheEntry(cacheKey, now) {
+  const entry = _deviceRevocationCache.get(cacheKey);
+  if (!entry) return null;
+  if (now >= entry.expiresAt || now < entry.storedAt) {
+    _deviceRevocationCache.delete(cacheKey);
+    return null;
+  }
+  _deviceRevocationCache.delete(cacheKey);
+  _deviceRevocationCache.set(cacheKey, entry);
+  return cloneRevocationSnapshot(entry.snapshot);
+}
+
+function writeRevocationCacheEntry(cacheKey, normVenueId, snapshot, now) {
+  if (_deviceRevocationCache.has(cacheKey)) {
+    _deviceRevocationCache.delete(cacheKey);
+  }
+  if (_deviceRevocationCache.size >= DEVICE_REVOCATION_CACHE_MAX_ENTRIES) {
+    for (const [k, existing] of _deviceRevocationCache) {
+      if (now >= existing.expiresAt) _deviceRevocationCache.delete(k);
+      if (_deviceRevocationCache.size < DEVICE_REVOCATION_CACHE_MAX_ENTRIES) break;
+    }
+  }
+  while (_deviceRevocationCache.size >= DEVICE_REVOCATION_CACHE_MAX_ENTRIES) {
+    const oldestKey = _deviceRevocationCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    _deviceRevocationCache.delete(oldestKey);
+  }
+  _deviceRevocationCache.set(cacheKey, {
+    venueId: normVenueId,
+    snapshot: cloneRevocationSnapshot(snapshot),
+    storedAt: now,
+    expiresAt: now + DEVICE_REVOCATION_CACHE_TTL_MS,
+  });
+}
+
+/**
+ * Immediately evict cached device revocation state for `venueId` across all
+ * Supabase client singletons (or clear all venues when `venueId` is omitted),
+ * and detach any in-flight reads so pre-mutation snapshots can never repopulate
+ * stale state.
+ */
+export function invalidateDeviceRevocationCache(venueId) {
+  const normVenueId = normalizeVenueKey(venueId);
+  if (!normVenueId) {
+    _deviceRevocationCache.clear();
+    for (const entry of _deviceRevocationInFlight.values()) {
+      entry.invalidated = true;
+    }
+    _deviceRevocationInFlight.clear();
+    _venueInvalidationSeq.clear();
+    _revocationClearSeq += 1;
+    _revocationSeq += 1;
+    return;
+  }
+
+  _revocationSeq += 1;
+  if (_venueInvalidationSeq.size >= MAX_VENUE_SEQ_TRACKED && !_venueInvalidationSeq.has(normVenueId)) {
+    _venueInvalidationSeq.clear();
+    _revocationClearSeq += 1;
+  }
+  _venueInvalidationSeq.set(normVenueId, _revocationSeq);
+
+  for (const [key, entry] of _deviceRevocationCache) {
+    if (entry.venueId === normVenueId) {
+      _deviceRevocationCache.delete(key);
+    }
+  }
+  for (const [key, entry] of _deviceRevocationInFlight) {
+    if (entry.venueId === normVenueId) {
+      entry.invalidated = true;
+      _deviceRevocationInFlight.delete(key);
+    }
+  }
+}
+
+/** Test seam: unconditionally clear device revocation cache and in-flight state. */
+export function clearDeviceRevocationCacheForTests() {
+  invalidateDeviceRevocationCache();
+}
+
+/**
+ * Single-flight coalesced + bounded 15s cached revocation snapshot for hot-path
+ * floor device credential verification (`checkDeviceCredential`).
+ * Stores ONLY `{ version, revoked_table_versions, revoked_device_ids }` — never
+ * `row` or `desk_customization` — and never caches errors.
+ */
+export async function readDeviceRevocationStateCached(supabase, venueId, now = Date.now()) {
+  const normVenueId = normalizeVenueKey(venueId);
+  if (!normVenueId) return { error: new Error('venue required') };
+  if (!supabase || typeof supabase.from !== 'function') {
+    return readDeviceRevocationState(supabase, venueId, now);
+  }
+
+  const clientId = resolveSupabaseClientId(supabase);
+  const cacheKey = `${clientId}:${normVenueId}`;
+  const cached = readRevocationCacheEntry(cacheKey, now);
+  if (cached) return cached;
+
+  const existing = _deviceRevocationInFlight.get(cacheKey);
+  if (existing && !existing.invalidated) {
+    const shared = await existing.promise;
+    return shared.error ? shared : cloneRevocationSnapshot(shared);
+  }
+
+  const startClearSeq = _revocationClearSeq;
+  const startVenueSeq = _venueInvalidationSeq.get(normVenueId) || 0;
+  const inFlightEntry = {
+    venueId: normVenueId,
+    invalidated: false,
+    promise: null,
+  };
+
+  inFlightEntry.promise = (async () => {
+    try {
+      const live = await readDeviceRevocationState(supabase, venueId, now);
+      if (live.error) return { error: live.error };
+      const compact = cloneRevocationSnapshot(live);
+      if (
+        !inFlightEntry.invalidated &&
+        _deviceRevocationInFlight.get(cacheKey) === inFlightEntry &&
+        _revocationClearSeq === startClearSeq &&
+        (_venueInvalidationSeq.get(normVenueId) || 0) === startVenueSeq
+      ) {
+        writeRevocationCacheEntry(cacheKey, normVenueId, compact, now);
+      }
+      return compact;
+    } finally {
+      if (_deviceRevocationInFlight.get(cacheKey) === inFlightEntry) {
+        _deviceRevocationInFlight.delete(cacheKey);
+      }
+    }
+  })();
+
+  _deviceRevocationInFlight.set(cacheKey, inFlightEntry);
+  const outcome = await inFlightEntry.promise;
+  return outcome.error ? outcome : cloneRevocationSnapshot(outcome);
 }
 
 /**
@@ -555,9 +742,13 @@ export async function raiseDeviceCredentialVersion(supabase, venueId) {
     });
     if (saved.conflict) continue;
     if (saved.error) return { error: saved.error };
+    invalidateDeviceRevocationCache(venueId);
     const after = await readDeviceCredentialVersion(supabase, venueId);
     if (after.error) return { error: after.error };
-    if (after.version >= next) return { version: after.version };
+    if (after.version >= next) {
+      invalidateDeviceRevocationCache(venueId);
+      return { version: after.version };
+    }
   }
   return { error: new Error('device credential version did not persist') };
 }
@@ -588,9 +779,11 @@ export async function revokeTableDeviceCredentials(supabase, venueId, tableNumbe
     });
     if (saved.conflict) continue;
     if (saved.error) return { error: saved.error };
+    invalidateDeviceRevocationCache(venueId);
     const after = await readDeviceRevocationState(supabase, venueId, now);
     if (after.error) return { error: after.error };
     if (Number(after.revoked_table_versions[tableKey]) >= cutoff) {
+      invalidateDeviceRevocationCache(venueId);
       return {
         table_number: table,
         revoked_before_ms: after.revoked_table_versions[tableKey],
@@ -626,9 +819,11 @@ export async function revokeSingleDeviceCredential(supabase, venueId, rawDeviceI
     });
     if (saved.conflict) continue;
     if (saved.error) return { error: saved.error };
+    invalidateDeviceRevocationCache(venueId);
     const after = await readDeviceRevocationState(supabase, venueId, now);
     if (after.error) return { error: after.error };
     if (after.revoked_device_ids[pairingId]) {
+      invalidateDeviceRevocationCache(venueId);
       return {
         device_id: pairingId,
         revoked_at: after.revoked_device_ids[pairingId],
@@ -650,9 +845,15 @@ const DEVICE_ERRORS = {
  * Fully verify a presented token, room-wide + per-table + per-device revocation
  * included. `revocationState` (or `knownVersion` when no supabase client is
  * passed) lets a route that already read settings skip an extra DB read.
+ * Pass `{ live: true }` right before minting/renewing a long-lived credential
+ * so cross-instance revocations committed mid-request are always observed.
  * Returns { device } or { error: { status, code, message } }.
  */
-export async function checkDeviceCredential(token, supabaseOrGetter, { knownVersion, revocationState, now = Date.now() } = {}) {
+export async function checkDeviceCredential(
+  token,
+  supabaseOrGetter,
+  { knownVersion, revocationState, now = Date.now(), live = false } = {}
+) {
   const parsed = parseDeviceCredential(token, now);
   if (parsed.error) return { error: DEVICE_ERRORS.invalid };
   const credential = parsed.credential;
@@ -671,7 +872,9 @@ export async function checkDeviceCredential(token, supabaseOrGetter, { knownVers
           return { error: DEVICE_ERRORS.unavailable };
         }
       }
-      const read = await readDeviceRevocationState(supabase, credential.venue_id, now);
+      const read = live
+        ? await readDeviceRevocationState(supabase, credential.venue_id, now)
+        : await readDeviceRevocationStateCached(supabase, credential.venue_id, now);
       if (read.error) {
         console.warn('[device-credential] revocation read failed:', read.error?.message || read.error);
         return { error: DEVICE_ERRORS.unavailable };
@@ -701,7 +904,7 @@ export async function renewTvHeartbeatCredential(req, caller, deviceId, supabase
   const bound = device?.kind === 'tv' ? device.device_id
     : device?.kind === 'kiosk' && device.pairing_id?.startsWith('tv-') ? device.pairing_id : null;
   if (bound !== deviceId || device.table_number !== null || device.expires_at - now > DEVICE_CREDENTIAL_RENEWAL_WINDOW_MS) return null;
-  const checked = await checkDeviceCredential(headerValue(req, DEVICE_CREDENTIAL_HEADER), supabase, { now });
+  const checked = await checkDeviceCredential(headerValue(req, DEVICE_CREDENTIAL_HEADER), supabase, { now, live: true });
   if (checked.error) return null;
   const verified = checked.device;
   const token = signDeviceCredential({ ...verified, issued_at: now });
@@ -740,7 +943,7 @@ function headerValue(req, name) {
  * A presented-but-refused device credential is an error, not "none": the
  * device must learn it is no longer paired rather than be served as a stranger.
  */
-export async function resolveFloorCaller(req, supabaseOrGetter) {
+export async function resolveFloorCaller(req, supabaseOrGetter, { live = false } = {}) {
   let staffError = null;
   const staffHeader = headerValue(req, 'x-staff-session');
   if (staffHeader) {
@@ -762,7 +965,7 @@ export async function resolveFloorCaller(req, supabaseOrGetter) {
 
   const token = headerValue(req, DEVICE_CREDENTIAL_HEADER);
   if (token) {
-    const checked = await checkDeviceCredential(token, supabaseOrGetter);
+    const checked = await checkDeviceCredential(token, supabaseOrGetter, { live });
     if (checked.error) {
       const isRevoked = Boolean(checked.revoked || checked.error.code === 'DEVICE_CREDENTIAL_REVOKED');
       return {
@@ -864,6 +1067,8 @@ export function shortDisplayName(name, fallback = 'Player') {
 const deviceCredential = {
   DEVICE_CREDENTIAL_HEADER,
   DEVICE_CREDENTIAL_TTL_MS,
+  DEVICE_REVOCATION_CACHE_TTL_MS,
+  DEVICE_REVOCATION_CACHE_MAX_ENTRIES,
   DEVICE_KINDS,
   PAIRING_CODE_TTL_SECONDS,
   PAIRING_CODE_TTL_MS,
@@ -881,6 +1086,9 @@ const deviceCredential = {
   deviceRevocationStateOf,
   isDeviceCredentialRevoked,
   readDeviceRevocationState,
+  readDeviceRevocationStateCached,
+  invalidateDeviceRevocationCache,
+  clearDeviceRevocationCacheForTests,
   readDeviceCredentialVersion,
   raiseDeviceCredentialVersion,
   revokeTableDeviceCredentials,
