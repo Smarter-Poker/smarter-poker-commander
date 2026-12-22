@@ -32,6 +32,17 @@ function getSupabase() {
     return _supabase;
 }
 
+const MAX_PUBLIC_WAITLIST_INFLIGHT = 256;
+const _publicWaitlistInFlight = new Map();
+
+function cloneWaitlistResponse(val) {
+  if (!val || typeof val !== 'object') return val;
+  if (typeof structuredClone === 'function') {
+    try { return structuredClone(val); } catch { /* fall through */ }
+  }
+  return JSON.parse(JSON.stringify(val));
+}
+
 // Privacy-safe public alias - "First L." from a stored full name, else "Player".
 // Never expose the raw player_name (last name) or player_id on the public list.
 function publicAlias(name) {
@@ -73,102 +84,144 @@ export default async function handler(req, res) {
     }
 
     try {
-      // A hidden (unlisted) room has no public waiting list: internal test rooms
-      // must never surface to players (2026-12-07 sweep).
-      const { data: listedVenue, error: venueErr } = await getSupabase()
-        .from('poker_venues')
-        .select('id, is_active, is_suppressed, canonical_venue_id, commander_enabled')
-        .eq('id', venueId)
-        .eq('is_active', true)
-        .maybeSingle();
-      if (venueErr) throw venueErr;
-      if (!hasPublicWaitlist(listedVenue)) {
-        return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Venue Not Found' } });
-      }
-
-      // Call-in / phone / web arrival holds expire on read (QA wave 2 A24).
-      // 2026-12-08 (wave 2): that sweep is a WRITE, and this route is public,
-      // so any visitor wrote to the room's waiting list. The stored rows are
-      // now changed only when the reader is the room's own staff session or
-      // paired floor device. Everyone else gets the same answer computed
-      // without a write: an overdue hold is left out of the list.
       let callerOwnsRoom = false;
       if (req.headers && (req.headers['x-staff-session'] || req.headers['x-device-credential'])) {
         const caller = await resolveFloorCaller(req, getSupabase());
         callerOwnsRoom = (caller.kind === 'staff' || caller.kind === 'device')
           && isSameVenue(caller, { venue_id: venueId });
       }
-      let holdMinutes;
-      if (callerOwnsRoom) {
-        await expireSeatCalls(getSupabase(), venueId);
-        ({ holdMinutes } = await expireRemoteHolds(getSupabase(), venueId));
-      } else {
-        try {
-          holdMinutes = await loadRemoteHoldMinutes(getSupabase(), venueId);
-        } catch {
-          holdMinutes = undefined; // the default hold length applies
-        }
-      }
 
-      // Today's visible waiting/called entries, ordered by the floor queue.
-      const { data: entries, error } = await readPublicWaitlist(getSupabase(), venueId, holdMinutes, { includePlayers: true });
-
-      if (error) {
-        console.warn('Commander venue waitlist query error:', error);
-        return res.status(500).json({
-          success: false,
-          error: { code: 'DATABASE_ERROR', message: 'Failed To Fetch Waitlist' }
-        });
-      }
-
-      // Group by normalized game type and stakes so "$1/$3" and "1/3" merge cleanly
-      const waitlistMap = {};
-      (entries || []).forEach(entry => {
-        const key = `${String(entry.game_type || '').trim().toLowerCase()}|${normalizeStakes(entry.stakes)}`;
-        if (!waitlistMap[key]) {
-          waitlistMap[key] = {
-            game_type: entry.game_type,
-            stakes: entry.stakes,
-            players: [],
-            count: 0,
-            estimated_wait: 0
+      const computeWaitlistOutcome = async () => {
+        // A hidden (unlisted) room has no public waiting list: internal test rooms
+        // must never surface to players (2026-12-07 sweep).
+        const { data: listedVenue, error: venueErr } = await getSupabase()
+          .from('poker_venues')
+          .select('id, is_active, is_suppressed, canonical_venue_id, commander_enabled')
+          .eq('id', venueId)
+          .eq('is_active', true)
+          .maybeSingle();
+        if (venueErr) throw venueErr;
+        if (!hasPublicWaitlist(listedVenue)) {
+          return {
+            status: 404,
+            body: { success: false, error: { code: 'NOT_FOUND', message: 'Venue Not Found' } },
           };
         }
-        const group = waitlistMap[key];
-        group.players.push({
-          // Never the real entry id: /waitlist/[id]/self-action and /waitlist/checkin
-          // act on whoever knows it, so a public feed must not hand it out.
-          // A one-way key keeps list rendering stable.
-          id: publicEntryKey(entry.id),
-          position: group.players.length + 1,
-          alias: publicAlias(entry.player_name),
-          status: entry.status,
-          signup_method: entry.signup_method,
-          call_count: entry.call_count,
-          created_at: entry.created_at
+
+        let holdMinutes;
+        if (callerOwnsRoom) {
+          await expireSeatCalls(getSupabase(), venueId);
+          ({ holdMinutes } = await expireRemoteHolds(getSupabase(), venueId));
+        } else {
+          try {
+            holdMinutes = await loadRemoteHoldMinutes(getSupabase(), venueId);
+          } catch {
+            holdMinutes = undefined; // the default hold length applies
+          }
+        }
+
+        // Today's visible waiting/called entries, ordered by the floor queue.
+        const { data: entries, error } = await readPublicWaitlist(getSupabase(), venueId, holdMinutes, { includePlayers: true });
+
+        if (error) {
+          console.warn('Commander venue waitlist query error:', error);
+          return {
+            status: 500,
+            body: {
+              success: false,
+              error: { code: 'DATABASE_ERROR', message: 'Failed To Fetch Waitlist' },
+            },
+          };
+        }
+
+        // Group by normalized game type and stakes so "$1/$3" and "1/3" merge cleanly
+        const waitlistMap = {};
+        (entries || []).forEach(entry => {
+          const key = `${String(entry.game_type || '').trim().toLowerCase()}|${normalizeStakes(entry.stakes)}`;
+          if (!waitlistMap[key]) {
+            waitlistMap[key] = {
+              game_type: entry.game_type,
+              stakes: entry.stakes,
+              players: [],
+              count: 0,
+              estimated_wait: 0
+            };
+          }
+          const group = waitlistMap[key];
+          group.players.push({
+            // Never the real entry id: /waitlist/[id]/self-action and /waitlist/checkin
+            // act on whoever knows it, so a public feed must not hand it out.
+            // A one-way key keeps list rendering stable.
+            id: publicEntryKey(entry.id),
+            position: group.players.length + 1,
+            alias: publicAlias(entry.player_name),
+            status: entry.status,
+            signup_method: entry.signup_method,
+            call_count: entry.call_count,
+            created_at: entry.created_at
+          });
+          group.count++;
         });
-        group.count++;
-      });
 
-      // Calculate estimated wait for each waitlist
-      // Estimate from this room's own seating pace for each game (see
-      // src/lib/commander/waitEstimate.js), not a fixed fifteen minutes.
-      const waitlists = await Promise.all(Object.values(waitlistMap || {}).map(async (wl) => ({
-        ...wl,
-        estimated_wait: estimateWaitMinutes(
-          wl.count,
-          await venueMinutesPerPosition(getSupabase(), venueId, { gameType: wl.game_type })
-        ),
-      })));
+        // Deduplicate venueMinutesPerPosition across stakes sharing the same gameType
+        const paceByGameType = new Map();
+        const getMinutesPerPos = (rawGameType) => {
+          const gtKey = String(rawGameType || '').trim().toUpperCase();
+          let promise = paceByGameType.get(gtKey);
+          if (!promise) {
+            promise = venueMinutesPerPosition(getSupabase(), venueId, { gameType: rawGameType });
+            paceByGameType.set(gtKey, promise);
+          }
+          return promise;
+        };
 
-      const data = { waitlists };
-      if (req.query.mobile_access === '1') {
-        Object.assign(data, await mobileWaitlistAccess(getSupabase(), listedVenue, holdMinutes, waitlists));
+        // Calculate estimated wait for each waitlist
+        // Estimate from this room's own seating pace for each game (see
+        // src/lib/commander/waitEstimate.js), not a fixed fifteen minutes.
+        const waitlists = await Promise.all(Object.values(waitlistMap || {}).map(async (wl) => ({
+          ...wl,
+          estimated_wait: estimateWaitMinutes(
+            wl.count,
+            await getMinutesPerPos(wl.game_type)
+          ),
+        })));
+
+        const data = { waitlists };
+        if (req.query.mobile_access === '1') {
+          Object.assign(data, await mobileWaitlistAccess(getSupabase(), listedVenue, holdMinutes, waitlists));
+        }
+        return {
+          status: 200,
+          body: { success: true, data },
+        };
+      };
+
+      let outcome;
+      if (callerOwnsRoom) {
+        outcome = await computeWaitlistOutcome();
+      } else {
+        const flightKey = `${String(venueId)}|${req.query.mobile_access === '1' ? '1' : '0'}`;
+        let pending = _publicWaitlistInFlight.get(flightKey);
+        if (!pending) {
+          if (_publicWaitlistInFlight.size >= MAX_PUBLIC_WAITLIST_INFLIGHT) {
+            const oldestKey = _publicWaitlistInFlight.keys().next().value;
+            if (oldestKey !== undefined) _publicWaitlistInFlight.delete(oldestKey);
+          }
+          pending = (async () => {
+            try {
+              return await computeWaitlistOutcome();
+            } finally {
+              if (_publicWaitlistInFlight.get(flightKey) === pending) {
+                _publicWaitlistInFlight.delete(flightKey);
+              }
+            }
+          })();
+          _publicWaitlistInFlight.set(flightKey, pending);
+        }
+        outcome = cloneWaitlistResponse(await pending);
       }
-      return res.status(200).json({
-        success: true,
-        data
-      });
+
+      return res.status(outcome.status).json(outcome.body);
     } catch (error) {
       console.warn('Commander venue waitlist API error:', error);
       return res.status(500).json({
