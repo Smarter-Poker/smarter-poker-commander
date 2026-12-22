@@ -18,6 +18,7 @@ import {
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { respondToHomeGamesDbError } from '../../../../src/lib/home-games/homeGamesDbError';
 import { joinCodeAccountCaller, joinCodeAddressCaller, joinCodeLookupAllowed } from '../../../../src/lib/home-games/joinCodeGuessBudget';
+import { requestAsRelayedClient } from '../../../../src/lib/home-games/relayClientAddress';
 
 let _supabase = null;
 function getSupabase() {
@@ -33,7 +34,9 @@ export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
   if (req.method === 'GET') {
-      if (!applyRateLimit(req, res, LIMITS.read)) return;
+      // A lookup relayed by smarter.poker is counted on the caller's address
+      // the relay vouches for, never on smarter.poker's own.
+      if (!applyRateLimit(requestAsRelayedClient(req), res, LIMITS.read)) return;
     } else if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }

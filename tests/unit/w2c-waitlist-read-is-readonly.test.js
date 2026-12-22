@@ -12,7 +12,7 @@ import { harness, call, staffHeader, staffRow } from './helpers/w2cHarness';
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
 vi.mock('@supabase/auth-helpers-nextjs', () => ({ createPagesServerClient: () => ({ auth: { getUser: async () => ({ data: { user: null } }) } }) }));
-vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { read: {}, write: {} } }));
+vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, rateLimit: () => ({ ok: true }), provenCallerKey: () => null, LIMITS: { read: {}, write: {} } }));
 vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: vi.fn() }));
 vi.mock('../../src/lib/commander/audit', () => ({ logAction: vi.fn(async () => {}), AuditActions: {} }));
 vi.mock('../../src/lib/commander/waitEstimate', async (orig) => ({ ...(await orig()), estimateWaitMinutes: () => 10, venueMinutesPerPosition: async () => 10 }));

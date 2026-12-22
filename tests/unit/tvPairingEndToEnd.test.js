@@ -13,7 +13,7 @@ import { deskPatch } from './helpers/cmdRpcHarness';
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
-vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { read: {}, write: {} } }));
+vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, rateLimit: () => ({ ok: true }), provenCallerKey: () => null, LIMITS: { read: {}, write: {} } }));
 vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: vi.fn(), captureException: vi.fn() }));
 vi.mock('../../src/lib/commander/audit', () => ({ logAction: vi.fn(async () => {}) }));
 vi.mock('../../src/lib/commander/venueTimeZone', () => ({

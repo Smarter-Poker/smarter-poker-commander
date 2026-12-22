@@ -6,7 +6,9 @@
 import crypto from 'node:crypto';
 import { hasPublicWaitlist, mobileWaitlistAccess, readPublicWaitlist } from '../../../../src/lib/commander/publicWaitlistAccess';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
-import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
+import { applyRateLimit, provenCallerKey } from '../../../../src/lib/apiRateLimit';
+import { countedCaller } from '../../../../src/lib/requestPace/sharedAddressRoom.mjs';
+import { PUBLIC_WAITLIST_LIMIT, PUBLIC_WAITLIST_ROOM_LIMIT } from '../../../../src/lib/requestPace/publicRoomBudget.mjs';
 import { expireSeatCalls } from '../../../../src/lib/commander/waitlistTimeout';
 import { expireRemoteHolds, loadRemoteHoldMinutes } from '../../../../src/lib/commander/remoteHold';
 import { resolveFloorCaller } from '../../../../src/lib/commander/deviceCredential';
@@ -49,7 +51,10 @@ export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
 
-    if (!applyRateLimit(req, res, LIMITS.read)) return;
+    // Every screen of a card room and the players on its Wi-Fi read this
+    // board from one address (src/lib/requestPace/publicRoomBudget.mjs).
+    const counted = countedCaller(req, { limit: PUBLIC_WAITLIST_LIMIT, roomLimit: PUBLIC_WAITLIST_ROOM_LIMIT }, provenCallerKey(req));
+    if (!applyRateLimit(counted.request, res, counted.limit)) return;
 
     if (req.method !== 'GET') {
       return res.status(405).json({

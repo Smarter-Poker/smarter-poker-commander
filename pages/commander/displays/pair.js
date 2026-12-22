@@ -34,8 +34,10 @@ import {
 import useWakeLock from '../../../src/hooks/useWakeLock';
 import { busEmit } from '../../../src/engine/EventBus';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
+import { TV_PAIR_POLL_MS } from '../../../src/lib/requestPace/publicRoomBudget.mjs';
 
-const POLL_INTERVAL_MS = 3000;
+// The route's cap is computed from this pace (publicRoomBudget.mjs).
+const POLL_INTERVAL_MS = TV_PAIR_POLL_MS;
 
 function buildWaitlistScreenUrl(deviceId, venueId) {
   const params = new URLSearchParams();

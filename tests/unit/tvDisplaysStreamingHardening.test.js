@@ -28,7 +28,7 @@ vi.mock('@supabase/supabase-js', () => ({
   createClient: () => dynamicSupabaseClient,
 }));
 vi.mock('../../src/lib/apiRateLimit', () => ({
-  applyRateLimit: () => true,
+  applyRateLimit: () => true, rateLimit: () => ({ ok: true }), provenCallerKey: () => null,
   LIMITS: { read: {}, write: {} },
 }));
 vi.mock('../../src/lib/apiErrorHandler', () => ({

@@ -9,7 +9,9 @@
  */
 // Auth: PUBLIC — read-only live poker room widget feed (strictly zero PII).
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { applyRateLimit, provenCallerKey } from '../../../src/lib/apiRateLimit';
+import { countedCaller } from '../../../src/lib/requestPace/sharedAddressRoom.mjs';
+import { EMBED_FEED_LIMIT, EMBED_FEED_ROOM_LIMIT } from '../../../src/lib/requestPace/publicRoomBudget.mjs';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { lookupOutcome, sendLookupFailure } from '../../../src/lib/commander/publicLookup';
 import { mergeLiveTablesWithGames } from '../../../src/lib/commander/liveFloorSource';
@@ -405,7 +407,10 @@ export function sanitizePublicEmbedPayload({
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   try {
-    if (!applyRateLimit(req, res, LIMITS.read)) return;
+    // Every embed and desk display of a card room reads this feed from one
+    // address (src/lib/requestPace/publicRoomBudget.mjs).
+    const counted = countedCaller(req, { limit: EMBED_FEED_LIMIT, roomLimit: EMBED_FEED_ROOM_LIMIT }, provenCallerKey(req));
+    if (!applyRateLimit(counted.request, res, counted.limit)) return;
 
     if (req.method !== 'GET') {
       res.setHeader('Allow', ['GET']);
