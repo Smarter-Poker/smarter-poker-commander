@@ -279,3 +279,7 @@
   .tickerViewport { overflow-x: auto; }
   .tickerTrack { padding-inline-start: .5em; }
 }
+
+/* Room TVs (Fire TV, Silk): a rounded cut around the whole board redraws the full screen through a mask
+   on every ticker frame. See TournamentClockBoard.module.css. */
+:global(html[data-tv-low-power="1"]) .board { clip-path: none; }

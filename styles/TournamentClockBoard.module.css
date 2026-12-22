@@ -128,6 +128,10 @@
 .payoutScroll { transform: translate3d(0,0,0); will-change: transform; backface-visibility: hidden; }
 .bottom { display: flex; gap: .6%; height: auto; min-height: 5.15cqw; flex: none; padding: 0 .95%; }
 .leaders { flex: 1; min-width: 0; display: flex; align-items: stretch; }
+/* The moving list is cut by its own straight-edged viewport. A rounded cut around it makes the
+   graphics chip redraw the strip through a mask on every frame. */
+.bottom > .leaders, .gridBoard > .leaders { overflow: visible; }
+.leaders > h2 { border-start-start-radius: 7px; border-end-start-radius: 7px; }
 .leaders h2 { display: flex; flex-direction: column; align-items: center; gap: .12em; justify-content: center; flex-shrink: 0; font-size: 2cqw; padding: .3em .65em; border-right: 1px solid #e5f0ff; font-style: normal; white-space: nowrap; }
 .leaders h2 small { font-size: .8em; }
 .leaderViewport { display: flex; align-items: center; min-width: 0; overflow: auto; scrollbar-width: none; }
@@ -206,3 +210,8 @@
 .bottom[data-clock-large-text] .leaders h2 { font-size: 2.4cqw; }
 
 .resultLink svg { display: block; width: 26vmin; height: auto; }
+
+/* Room TVs (Fire TV, Silk): a rounded cut around the whole board made every ticker frame redraw the
+   full screen through a mask (about 1 frame a second on a Fire TV Stick). Room TVs show square outer corners. */
+:global(html[data-tv-low-power="1"]) .frame { clip-path: none; border-radius: 0; }
+[data-paged="true"] .leaderScroll, [data-paged="true"] .payoutScroll { will-change: auto; transform: none; }
