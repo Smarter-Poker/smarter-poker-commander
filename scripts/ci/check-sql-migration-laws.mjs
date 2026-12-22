@@ -14,7 +14,10 @@
  *   4. Dropping RLS or union-oversight policies/triggers on union-governed tables
  *      without updating/preserving the covering contract tripped `fn_union_law_selftest`.
  *
- * Enforces all 5 laws on:
+ *   5. A banned dash character inside an installed function, even in a comment, keeps
+ *      the nightly job check red (`fn_ca_banned_copy_characters`, 2026-12-18 to 12-22).
+ *
+ * Enforces all of these on:
  *   - every migration added or modified in `BASE...HEAD`, AND
  *   - every migration in `supabase/migrations/` with 14-digit version > `CUTOFF_VERSION`.
  */
@@ -391,6 +394,18 @@ export function checkMigrationLaws(sql) {
         });
       }
     }
+  }
+
+  // 5. No figure, en, em or horizontal-bar dash inside a function body. The database's own
+  // check reads the installed body, comments included; text outside $...$ is never installed.
+  for (const body of sql.matchAll(/(\$(?:[A-Za-z_]\w*)?\$)[\s\S]*?\1/g)) {
+    const at = body[0].search(/[\u2012-\u2015]/);
+    if (at < 0) continue;
+    findings.push({
+      rule: 'banned-dash-in-function',
+      line: lineOf(sql, (body.index ?? 0) + at),
+      detail: 'Use a plain hyphen inside a function body, comments included; fn_ca_banned_copy_characters refuses this character once installed',
+    });
   }
 
   return findings;
