@@ -189,7 +189,7 @@ async function fixtures(
 
 test('Send To TV assigns a screen to the chosen TV in one step and reports it', async ({ page, context, baseURL }) => {
   const { writes } = await fixtures(context, baseURL);
-  await page.goto('/commander/displays');
+  await page.goto('/commander/displays?advanced=1');
   const send = page.getByLabel('Send Waitlist Board To TV');
   await expect(send).toBeEnabled({ timeout: 60000 });
   await send.selectOption('tv-bar');
@@ -203,7 +203,7 @@ test('Send To TV assigns a screen to the chosen TV in one step and reports it', 
 
 test('Send To TV shows the failure when the server refuses', async ({ page, context, baseURL }) => {
   await fixtures(context, baseURL, { failSend: true });
-  await page.goto('/commander/displays');
+  await page.goto('/commander/displays?advanced=1');
   const send = page.getByLabel('Send Leaderboard To TV');
   await expect(send).toBeEnabled({ timeout: 60000 });
   await send.selectOption('tv-rail');
@@ -212,7 +212,7 @@ test('Send To TV shows the failure when the server refuses', async ({ page, cont
 
 test('with no paired TV, Send To TV is disabled with its reason', async ({ page, context, baseURL }) => {
   await fixtures(context, baseURL, { tvs: false });
-  await page.goto('/commander/displays');
+  await page.goto('/commander/displays?advanced=1');
   await expect(page.getByText('No Paired TV Devices Yet')).toBeVisible({ timeout: 60000 });
   const send = page.getByLabel('Send Waitlist Board To TV');
   await expect(send).toBeDisabled();
@@ -221,7 +221,7 @@ test('with no paired TV, Send To TV is disabled with its reason', async ({ page,
 
 test('an offline TV shows Offline Since in venue time and the heading counts it; the dashboard links to it', async ({ page, context, baseURL }) => {
   await fixtures(context, baseURL);
-  await page.goto('/commander/displays');
+  await page.goto('/commander/displays?advanced=1');
   await expect(page.getByTestId('tv-offline-count')).toHaveText('1 Offline', { timeout: 60000 });
   await expect(page.getByText('Offline Since Dec 11, 2:15 PM')).toBeVisible();
   await page.goto('/commander/dashboard');
@@ -232,7 +232,7 @@ test('an offline TV shows Offline Since in venue time and the heading counts it;
 
 test('Reset All TVs To Standard asks first, then lists each TV result', async ({ page, context, baseURL }) => {
   const { writes } = await fixtures(context, baseURL);
-  await page.goto('/commander/displays');
+  await page.goto('/commander/displays?advanced=1');
   await page.locator('summary', { hasText: 'Room-Wide TV Controls' }).click();
   const reset = page.getByRole('button', { name: 'Reset All TVs To Standard' });
   await expect(reset).toBeEnabled({ timeout: 60000 });
@@ -246,7 +246,7 @@ test('Reset All TVs To Standard asks first, then lists each TV result', async ({
 
 test('a floor role sees Reset All TVs disabled with its reason', async ({ page, context, baseURL }) => {
   await fixtures(context, baseURL, { role: 'floor' });
-  await page.goto('/commander/displays');
+  await page.goto('/commander/displays?advanced=1');
   await page.locator('summary', { hasText: 'Room-Wide TV Controls' }).click();
   await expect(page.getByText('Reset All TVs Is For Owners And Managers.')).toBeVisible({ timeout: 60000 });
   await expect(page.getByRole('button', { name: 'Reset All TVs To Standard' })).toBeDisabled();
@@ -254,7 +254,7 @@ test('a floor role sees Reset All TVs disabled with its reason', async ({ page, 
 
 test('the schedule editor saves time ranges and dimming into the TV config', async ({ page, context, baseURL }) => {
   const { writes } = await fixtures(context, baseURL);
-  await page.goto('/commander/displays');
+  await page.goto('/commander/displays?advanced=1');
   await page.locator('summary', { hasText: 'Time-Of-Day Schedule' }).first().click();
   const form = page.getByRole('form', { name: 'Time-Of-Day Schedule For Rail TV' });
   await form.getByRole('button', { name: 'Add Time Range' }).click();
@@ -273,7 +273,7 @@ test('the schedule editor saves time ranges and dimming into the TV config', asy
 
 test('Remove TV button on paired TV card confirms, sends DELETE, and removes the TV immediately', async ({ page, context, baseURL }) => {
   const { writes } = await fixtures(context, baseURL);
-  await page.goto('/commander/displays#display-devices');
+  await page.goto('/commander/displays?advanced=1#display-devices');
   const removeBtn = page.getByTestId('remove-device-btn-tv-bar');
   await expect(removeBtn).toBeVisible({ timeout: 60000 });
   await expect(removeBtn).toContainText('Remove TV');
@@ -299,7 +299,7 @@ test('Remove TV button on paired TV card confirms, sends DELETE, and removes the
 
 test('Remove TV shows server errors honestly and keeps the TV when DELETE is refused', async ({ page, context, baseURL }) => {
   await fixtures(context, baseURL, { failDelete: true });
-  await page.goto('/commander/displays#display-devices');
+  await page.goto('/commander/displays?advanced=1#display-devices');
   await page.getByTestId('tv-tools').locator('summary').click();
   const tileRemoveBtn = page.getByTestId('tv-wall-remove-btn-tv-rail');
   await expect(tileRemoveBtn).toBeVisible({ timeout: 60000 });
@@ -314,7 +314,7 @@ test('Remove TV shows server errors honestly and keeps the TV when DELETE is ref
 
 test('15-second Undo Restore re-creates a removed TV with its saved settings', async ({ page, context, baseURL }) => {
   const { writes } = await fixtures(context, baseURL);
-  await page.goto('/commander/displays#display-devices');
+  await page.goto('/commander/displays?advanced=1#display-devices');
   await page.getByTestId('remove-device-btn-tv-bar').click();
   await page.getByRole('dialog', { name: 'Remove TV Device' }).getByRole('button', { name: 'Remove TV', exact: true }).click();
   await expect(page.locator('#tv-card-tv-bar')).toHaveCount(0);
@@ -332,7 +332,7 @@ test('Bulk Remove Offline TVs modal removes selected offline TVs in one batch', 
       { device_id: 'tv-lobby-old', device_name: 'Lobby TV Old', device_type: 'tv', venue_id: 990001, display_mode: 'waitlist', rotation_screens: [], rotation_interval: 30, is_online: false, last_heartbeat: '2026-12-01T12:00:00.000Z', config: {} },
     ],
   });
-  await page.goto('/commander/displays#display-devices');
+  await page.goto('/commander/displays?advanced=1#display-devices');
   await page.getByTestId('tv-tools').locator('summary').click();
   const list = page.getByRole('list', { name: 'Paired TVs' });
   await expect(list.getByRole('listitem')).toHaveCount(3);
@@ -359,7 +359,7 @@ test('Inline Rename, Location Note, Playlist Reorder, Wall Order, Search/Filters
       { device_id: 'tablet-t1', device_name: 'Table 1 Tablet', device_type: 'tablet', venue_id: 990001, display_mode: 'tables', rotation_screens: [], rotation_interval: 30, is_online: true, last_heartbeat: new Date().toISOString(), config: {} },
     ],
   });
-  await page.goto('/commander/displays#display-devices');
+  await page.goto('/commander/displays?advanced=1#display-devices');
 
   // Pre-Shift TV Wall Readiness banner visible
   await expect(page.getByTestId('tv-readiness-banner')).toBeVisible({ timeout: 60000 });
@@ -435,7 +435,7 @@ test('Inline Rename, Location Note, Playlist Reorder, Wall Order, Search/Filters
 
 test('brush role sees supervisor fleet actions disabled and manager bulk remove hidden while keeping single Remove TV enabled', async ({ page, context, baseURL }) => {
   await fixtures(context, baseURL, { role: 'brush' });
-  await page.goto('/commander/displays#display-devices');
+  await page.goto('/commander/displays?advanced=1#display-devices');
   await expect(page.getByTestId('remove-device-btn-tv-bar')).toBeEnabled({ timeout: 60000 });
   await page.getByTestId('tv-tools').locator('summary').click();
   await expect(page.getByTestId('identify-all-tvs-btn')).toBeDisabled();
@@ -451,7 +451,7 @@ test('two paired receivers show independent reports and a manager can swap and l
       display_mode: screen, reported_screen: screen, is_online: true, last_heartbeat: new Date().toISOString(),
       reported_at: new Date().toISOString(), ...(i ? { reported_event: { name: 'Evening Bounty' } } : {}) });
   }
-  await page.goto('/commander/displays#display-devices');
+  await page.goto('/commander/displays?advanced=1#display-devices');
   const rail = page.getByTestId('fleet-tv-rail');
   await expect(rail).toContainText('Reported · Waitlist Board');
   await expect(page.getByTestId('fleet-tv-bar')).toContainText('Reported · Tournament Clock · Evening Bounty');
@@ -472,7 +472,7 @@ test('two paired receivers show independent reports and a manager can swap and l
 test('map follows nearest table without changing table assignments and floor staff cannot swap or lock', async ({ context, page, baseURL }) => {
   const id = '30000000-0000-0000-0000-000000000003';
   const { writes } = await fixtures(context, baseURL, { role: 'floor', tables: [{ id, table_number: 7, position_x: 260, position_y: 120 }] });
-  await page.goto('/commander/displays');
+  await page.goto('/commander/displays?advanced=1');
   const rail = page.getByTestId('fleet-tv-rail');
   await rail.locator('summary').click();
   await expect(rail.getByRole('button', { name: 'Lock Screen' })).toHaveCount(0);

@@ -70,7 +70,7 @@ async function room(context: BrowserContext, baseURL: string | undefined, role: 
 
 async function openGallery(page: import('@playwright/test').Page) {
   await page.setViewportSize({ width: 1100, height: 1400 });
-  await page.goto('/commander/displays?filter=clock');
+  await page.goto('/commander/displays?filter=clock&advanced=1');
   const gallery = page.getByRole('region', { name: 'Preset Gallery' });
   await gallery.getByRole('button', { name: /My Presets/ }).click();
   return gallery;

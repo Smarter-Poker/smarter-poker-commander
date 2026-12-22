@@ -177,7 +177,7 @@ test('legacy rehearsal deep links recover branding from the authoritative tourna
 
 test('a paired TV reports the rendered event and recovers pause, resume and break after a disconnect', async ({ page, context, baseURL }) => {
   const { device, state, writes, observedEvents } = await screens(context, baseURL);
-  await page.goto('/commander/displays?filter=clock');
+  await page.goto('/commander/displays?filter=clock&advanced=1');
   const card = page.getByRole('region', {name:'Paired Clock Screens'});
   await expect(card.getByText(/TV Is Showing A Different Event/)).toBeVisible();
   await expect(card.getByText(/Last Reported Screen: Night Flight/)).toBeVisible();
@@ -524,7 +524,7 @@ test('a room without saved clocks starts with the original board and can customi
     if (route.request().method() !== 'GET') writes.push('/clock-presets');
     return route.fulfill({ json: { success: true, data: [] } });
   });
-  await page.goto('/commander/displays?filter=clock');
+  await page.goto('/commander/displays?filter=clock&advanced=1');
   const gallery = page.getByRole('region', {name:'Preset Gallery'});
   await expect(gallery.getByRole('button',{name:'My Presets'})).toHaveAttribute('aria-pressed','true');
   const original = gallery.getByRole('button',{name:/Tournament Clock/});
@@ -548,7 +548,7 @@ test('a room without saved clocks starts with the original board and can customi
 test('clock gallery and editor preview both scenes without writing the event or preset', async ({page,context,baseURL}) => {
   const {writes} = await screens(context,baseURL);
   await page.setViewportSize({width:850,height:1100});
-  await page.goto('/commander/displays?filter=clock');
+  await page.goto('/commander/displays?filter=clock&advanced=1');
   const gallery = page.getByRole('region', {name:'Preset Gallery'});
   await expect(gallery.getByRole('button',{name:'Screen Theme'})).toHaveAttribute('aria-pressed','true');
   await expect(gallery.getByRole('button',{name:'Tournament Clock',exact:true})).toHaveAttribute('aria-pressed','false');
@@ -620,7 +620,7 @@ test('Displays colors persist through the existing preset API and are used by th
     // Stop polling timers so only the real cross-tab notification can update these clocks.
     await clock.clock.pauseAt(new Date(Date.now()+1000));
   }
-  await page.goto('/commander/displays?filter=clock');
+  await page.goto('/commander/displays?filter=clock&advanced=1');
   const editor=page.getByRole('region',{name:'Preset Editor'});
   const editSaved = async () => {
     const gallery=page.getByRole('region',{name:'Preset Gallery'});
@@ -802,7 +802,7 @@ test('Clock Elements builds a layout, saves it through the preset API, reaches o
   await clock.clock.pauseAt(new Date(Date.now() + 1000));
 
   await page.setViewportSize({ width: 1100, height: 1400 });
-  await page.goto('/commander/displays?filter=clock');
+  await page.goto('/commander/displays?filter=clock&advanced=1');
   const editor = page.getByRole('region', { name: 'Preset Editor' });
   const openBuilder = async () => {
     const gallery = page.getByRole('region', { name: 'Preset Gallery' });
@@ -1110,7 +1110,7 @@ test('Clock Elements sets Custom Text, a chosen image and Show When rules, previ
     return route.fulfill({ json: { success: true, data: { slides: library } } });
   });
   await page.setViewportSize({ width: 1100, height: 1500 });
-  await page.goto('/commander/displays?filter=clock');
+  await page.goto('/commander/displays?filter=clock&advanced=1');
   const editor = page.getByRole('region', { name: 'Preset Editor' });
   const openBuilder = async () => {
     const gallery = page.getByRole('region', { name: 'Preset Gallery' });
@@ -1308,7 +1308,7 @@ test('Clock Elements places the board on a snap grid by keyboard, styles tiles, 
   await clock.clock.pauseAt(new Date(Date.now() + 1000));
 
   await page.setViewportSize({ width: 1100, height: 1500 });
-  await page.goto('/commander/displays?filter=clock');
+  await page.goto('/commander/displays?filter=clock&advanced=1');
   const editor = page.getByRole('region', { name: 'Preset Editor' });
   const openBuilder = async () => {
     const gallery = page.getByRole('region', { name: 'Preset Gallery' });

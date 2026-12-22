@@ -252,6 +252,9 @@ export default function DisplayManagement() {
   const [paMessage, setPaMessage] = useState('');
   const [paBusy, setPaBusy] = useState(false);
   const [highlightedDeviceId, setHighlightedDeviceId] = useState('');
+  // Everything beyond the daily card (full per-TV settings, wall tools, filters, zones) stays
+  // folded away until someone asks for it. Once opened it stays open for the visit.
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [serverVersion, setServerVersion] = useState('');
   const [reloadingOutdated, setReloadingOutdated] = useState(false);
   const [showLiveWallPreviews, setShowLiveWallPreviews] = useState(false);
@@ -1173,18 +1176,26 @@ export default function DisplayManagement() {
 
   const focusDeviceCard = (deviceId) => {
     if (typeof document === 'undefined' || !deviceId) return;
+    setAdvancedOpen(true);
     setSelectedZoneFilter('');
     setDeviceTypeFilter('all');
     setStatusFilter('all');
     setDeviceSearch('');
     setHighlightedDeviceId(deviceId);
-    requestAnimationFrame(() => {
+    // Two frames: the folded section has to open before its card can be scrolled to.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
       const el = document.getElementById(`tv-card-${deviceId}`);
       if (el && typeof el.scrollIntoView === 'function') {
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
-    });
+    }));
   };
+
+  const wantsAdvanced = router.query.advanced === '1' || Boolean(focusDeviceParam);
+  useEffect(() => {
+    if (wantsAdvanced || lastRemovedDevice) { setAdvancedOpen(true); return; }
+    if (typeof window !== 'undefined' && ['#display-settings', '#display-wall-zones'].includes(window.location.hash)) setAdvancedOpen(true);
+  }, [wantsAdvanced, lastRemovedDevice]);
 
   // A schedule save answers its own editor (inline result) as well as a toast.
   const patchDeviceQuiet = async (deviceId, updates) => {
@@ -1738,7 +1749,7 @@ export default function DisplayManagement() {
               ['display-automation', 'Automation', Timer],
               ['display-settings', 'Settings', LayoutGrid],
             ].map(([id, label, Icon]) => (
-              <a key={id} href={`#${id}`} data-variant="secondary" className="cmd-satin-btn flex items-center justify-center gap-1.5 text-center text-xs font-semibold min-h-[44px] px-1">
+              <a key={id} href={`#${id}`} data-variant="secondary" onClick={id === 'display-settings' ? () => setAdvancedOpen(true) : undefined} className="cmd-satin-btn flex items-center justify-center gap-1.5 text-center text-xs font-semibold min-h-[44px] px-1">
                 <Icon size={16} aria-hidden="true" />{label}
               </a>
             ))}
@@ -1863,9 +1874,11 @@ export default function DisplayManagement() {
           {!loading && !screenFeed.unavailable && tvList.length < 2 && (
             <p className="text-sm mb-3 text-[#BDD0E2]">Missing A TV? A Standalone Clock Link Does Not Pair A Fire Stick. Open Commander TV Or commander.smarter.poker/tv On That Stick And Pair Its Own Code.</p>
           )}
-          <div id="display-settings" className="scroll-mt-24">
-            <TvFloorPlan devices={tvList} tables={tables} focus={focusDeviceCard} />
-          </div>
+          <details id="display-settings" data-testid="tv-advanced" className="cmd-hub-group scroll-mt-24 mb-3" open={advancedOpen}
+            onToggle={(e) => { if (e.target === e.currentTarget) setAdvancedOpen(Boolean(e.currentTarget.open)); }}>
+          <summary className="cursor-pointer py-2 font-semibold text-sm">Advanced TV Settings</summary>
+          <p className="text-sm mb-3 text-[#BDD0E2]">Every Setting For Each TV, Wall Tools, Filters And Recent Activity. Daily Use Needs None Of This.</p>
+          <TvFloorPlan devices={tvList} tables={tables} focus={focusDeviceCard} />
           <details className="cmd-hub-group mb-3" data-testid="tv-tools">
             <summary className="cursor-pointer py-2 font-semibold text-sm">Wall Previews &amp; Device Tools</summary>
             <div className="flex flex-wrap items-center gap-2">
@@ -2340,6 +2353,7 @@ export default function DisplayManagement() {
           )}
 
           <TvRecentActivityPanel venueId={venueId} formatSeen={formatSeen} />
+          </details>
         </div>
 
         {/* Room-Wide TV Takeover & Fleet Control */}
@@ -2953,12 +2967,15 @@ export default function DisplayManagement() {
           </details>
         </div>
 
-        <TvWallZonesPanel
-          venueId={venueId}
-          tvList={tvList}
-          onUpdated={fetchData}
-          onToast={setToast}
-        />
+        <details className="cmd-hub-group px-4 pb-3" data-testid="tv-wall-zones-group" open={advancedOpen}>
+          <summary className="cursor-pointer py-2 font-semibold text-sm">Multi-TV Wall Zones</summary>
+          <TvWallZonesPanel
+            venueId={venueId}
+            tvList={tvList}
+            onUpdated={fetchData}
+            onToast={setToast}
+          />
+        </details>
 
         <FireTvSetupAndQuickStartPanel onCopy={copyUrl} devices={devices} venueId={venueId} baseUrl={getBaseUrl()} />
 
