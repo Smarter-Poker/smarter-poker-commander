@@ -1742,7 +1742,9 @@ export default function DealerTablet() {
     const cur = scannerModeRef.current;
     if (cur.dealerScanMode || isStaffBadgeScan(classifyHardwareScan(normalized))) {
       dealerScanIn(normalized);
-    } else if (cur.tournamentPlayerScanMode || cur.tournamentMode) {
+    } else if (cur.tournamentPlayerScanMode || cur.tournamentMode || isTournamentReceiptCode(normalized)) {
+      // A receipt scanned at a cash table goes here too: the server answers
+      // with the table the player should go to, not "Member Not Found".
       tournamentPlayerScanIn(normalized, cur.targetSeat);
     } else {
       lookupMember(normalized);

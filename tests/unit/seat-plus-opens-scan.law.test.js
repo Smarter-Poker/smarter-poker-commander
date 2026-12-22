@@ -250,6 +250,11 @@ describe('source law: the dealer and locked tablets', () => {
     expect(tablet).not.toContain('} else if (!preview && !incomingHold) {');
   });
 
+  it('a receipt scanned at a cash table asks the server where to go, not the member lookup', () => {
+    const submit = dealer.slice(dealer.indexOf('const submitScannedPayload = '), dealer.indexOf('const submitScannedPayloadRef'));
+    expect(submit).toMatch(/isTournamentReceiptCode\(normalized\)\) \{[\s\S]*tournamentPlayerScanIn\(normalized, cur\.targetSeat\);[\s\S]*lookupMember\(normalized\);/);
+  });
+
   it('no screen tells staff to sync the dealer roster by hand', () => {
     expect(readFileSync('src/components/commander/tablets/TabletSeatScanModal.jsx', 'utf8')).not.toContain('Open Dealers To Sync');
   });
