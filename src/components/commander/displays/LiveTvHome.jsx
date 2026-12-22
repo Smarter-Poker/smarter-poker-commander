@@ -58,7 +58,7 @@ function CodeBox({ value, onChange, label, disabled, autoFocus = false }) {
   useEffect(() => { if (autoFocus) ref.current?.focus({ preventScroll: true }); }, [autoFocus]);
   return (
     <input ref={ref} aria-label={label} value={value} onChange={(e) => onChange(cleanCode(e.target.value))} disabled={disabled}
-      autoComplete="off" autoCapitalize="characters" spellCheck={false} maxLength={6} placeholder="ABC123"
+      autoComplete="off" autoCapitalize="characters" spellCheck={false} maxLength={8} placeholder="ABC123"
       className="block w-full min-w-0 rounded-xl border border-[#445E77] bg-[#040D18] px-3 py-3 text-center font-mono text-3xl font-bold uppercase tracking-[0.3em] text-white" />
   );
 }
@@ -132,7 +132,7 @@ function LiveTv({ dev, events, status, busy, editable, onChannel, onReconnect })
   };
 
   return (
-    <SatinPanel as="li" data-testid={`live-tv-${dev.device_id}`} className="min-w-0 space-y-4 p-4">
+    <SatinPanel as="li" data-testid={`live-tv-${dev.device_id}`} className={`min-w-0 space-y-4 p-4 ${choosing ? 'min-[740px]:col-span-2' : ''}`}>
       <div className="flex items-center gap-3">
         <span className={`inline-flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border-2 ${offline ? 'border-[#EF4444] text-[#FFAAAA]' : 'border-[#1054AE] text-white'}`}>
           <Tv size={30} aria-hidden="true" />
