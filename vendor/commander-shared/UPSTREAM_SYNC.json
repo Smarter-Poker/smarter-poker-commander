@@ -16,7 +16,7 @@
     "components/commander/home-games/EventCard.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "components/commander/home-games/GameCalendar.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "components/commander/home-games/GroupCard.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
-    "components/commander/home-games/PlayerRating.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
+    "components/commander/home-games/PlayerRating.jsx": "6f3198ed3707a733ce22edc5f8b1db6cd0c4c0f0",
     "components/commander/home-games/RsvpForm.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "components/commander/home-games/RSVPManager.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "components/commander/leaderboards/LeaderboardDisplay.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",

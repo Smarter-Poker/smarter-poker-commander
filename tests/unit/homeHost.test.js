@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { it, expect, vi, afterEach } from 'vitest';
 import { createElement } from 'react';
-import { render,screen,fireEvent,cleanup } from '@testing-library/react';
+import { render,screen,fireEvent,cleanup,waitFor } from '@testing-library/react';
 import { discoveryState, eventSummary, homeHostEnabled } from '../../src/lib/home-games/hostSummary';
 import HomeHost from '../../src/components/commander/dashboard/HomeHost';
 vi.mock('../../src/lib/supabase',()=>({supabase:{channel:()=>({on:()=>({subscribe:()=>({})})}),removeChannel:vi.fn(),auth:{getSession:async()=>({data:{session:{user:{id:'owner'},access_token:'fixture'}}})}}}));
@@ -165,4 +165,26 @@ it('optional covers must come from the signed host upload folder',async()=>{
   expect(validHomeCover(file,'host',origin)).toBe(true);
   for (const bad of [file.replace('/host/','/member/'),file+'?id=1',file+'.svg',file.replace('project','other'),file.replace('123','%2F')])
     expect(validHomeCover(bad,'host',origin)).toBe(false);
+});
+
+it('keeps the desk on a failed refresh, closes it when access is lost, and offers a co-host the stream',async()=>{
+  let answer=null;
+  const summary={owner:false,id:'a',name:'Friday Desk',slug:'group-a',events:[]};
+  vi.stubGlobal('fetch',vi.fn(async url=>answer?.() ?? (url.includes('my-commander') ? response({home_groups:[{id:'a',name:'Friday'}]}) : response(summary))));
+  render(createElement(HomeHost,{staff}));
+  expect(await screen.findByText('Friday Desk')).toBeTruthy();
+  expect(screen.getByText('Stream The Room').getAttribute('href')).toContain('?group=a');
+  for (const failure of [()=>({ok:false,status:503,json:async()=>({})}),()=>{throw new Error('Failed to fetch');}]) {
+    answer=failure;
+    fireEvent(window,new Event('focus'));
+    expect(await screen.findByText(/May Have Changed/)).toBeTruthy();
+    expect(screen.getByText('Friday Desk')).toBeTruthy();
+    answer=null;
+    fireEvent.click(screen.getByText('Try Again'));
+    await waitFor(()=>expect(screen.queryByText(/May Have Changed/)).toBeNull());
+  }
+  answer=()=>({ok:false,status:403,json:async()=>({})});
+  fireEvent(window,new Event('focus'));
+  expect((await screen.findByRole('alert')).textContent).toContain('Host Access Required');
+  expect(screen.queryByText('Friday Desk')).toBeNull();
 });

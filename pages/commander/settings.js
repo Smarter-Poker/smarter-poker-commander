@@ -1780,7 +1780,7 @@ export default function CommanderSettingsPage() {
 </div>
 <div role="tabpanel" id="settings-panel-more" aria-labelledby="settings-tab-more" hidden={currentTab.id !== 'more'} className="space-y-5">
   {currentTab.id === 'more' && (
-    <SettingsMorePanel router={router} linkGridClass={s.linkGrid} linkTileClass={s.linkTile} />
+    <SettingsMorePanel homeHost={isPersonalHomeHost(staff, tierKnown, currentTier)} router={router} linkGridClass={s.linkGrid} linkTileClass={s.linkTile} />
   )}
 </div>
 {canManageSettings && settingsLoaded && isDirty && (

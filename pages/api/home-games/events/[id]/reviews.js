@@ -62,10 +62,12 @@ async function handleGet(req, res, eventId) {
     const { data: reviews, error } = await getSupabase()
       .from('commander_home_game_reviews')
       .select(`
-        *,
+        id, game_id, reviewer_id, rating, review_text, is_edited, created_at, updated_at,
         profiles:reviewer_id (id, display_name, avatar_url)
       `)
       .eq('game_id', eventId)
+      // A review staff hid is not shown, and never says who hid it or why.
+      .or('is_hidden.is.null,is_hidden.eq.false')
       .order('created_at', { ascending: false })
           .limit(100);
 
@@ -79,7 +81,8 @@ async function handleGet(req, res, eventId) {
     return res.status(200).json({
       success: true,
       data: {
-        reviews: reviews || [],
+        // `comment` is the field's old name, kept for readers still on it.
+        reviews: (reviews || []).map(review => ({ ...review, comment: review.review_text })),
         average_rating: Math.round(avgRating * 10) / 10,
         total_reviews: reviews?.length || 0
       }
@@ -95,7 +98,11 @@ async function handleGet(req, res, eventId) {
 }
 
 async function handleCreate(req, res, eventId, _user) {
-  const { rating, comment } = req.body || {};
+  // The form sends `review_text`, the column's name. This route read only
+  // `comment`, so every written review was answered 201 and its text dropped.
+  // The table stores a rating and a text, nothing else.
+  const { rating } = req.body || {};
+  const text = req.body?.review_text ?? req.body?.comment;
   const player_id = _user.id;
 
   if (!rating) {
@@ -107,10 +114,10 @@ async function handleCreate(req, res, eventId, _user) {
 
   // 2026-12-10 (CMD-J): a fractional or non-number rating and an unbounded
   // comment were stored as sent.
-  if (comment !== undefined && comment !== null && (typeof comment !== 'string' || comment.length > 2000)) {
+  if (text !== undefined && text !== null && (typeof text !== 'string' || text.length > 2000)) {
     return res.status(400).json({
       success: false,
-      error: { code: 'INVALID_COMMENT', message: 'Comment Must Be Text Of At Most 2000 Characters' }
+      error: { code: 'INVALID_COMMENT', message: 'Review Must Be Text Of At Most 2000 Characters' }
     });
   }
   if (!Number.isInteger(Number(rating)) || typeof rating === 'boolean' || rating < 1 || rating > 5) {
@@ -183,7 +190,7 @@ async function handleCreate(req, res, eventId, _user) {
         game_id: eventId,
         reviewer_id: player_id,
         rating: Number(rating),
-        review_text: comment
+        review_text: (text || '').trim() || null
       })
       .select()
       .maybeSingle();

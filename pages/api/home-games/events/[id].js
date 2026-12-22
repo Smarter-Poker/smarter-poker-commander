@@ -409,7 +409,7 @@ async function cancelEvent(req, res, id) {
     // Get event
     const { data: event, error: eventErr } = await getSupabase()
       .from('commander_home_games')
-      .select('host_id, group_id')
+      .select('host_id, group_id, status')
       .eq('id', id)
       .maybeSingle();
 
@@ -446,12 +446,30 @@ async function cancelEvent(req, res, id) {
       return res.status(403).json({ success: false, error: 'Only The Host Or Admins Can Cancel This Event' });
     }
 
-    const { error } = await getSupabase()
+    // A finished game is history. Cancelling it rewrote the record and sent
+    // everybody who had replied an urgent "Home Game Cancelled" alert for a
+    // night that was already over. cancel_home_game refuses the same way
+    // (GAME_ALREADY_FINAL), but the service role is exempt from the lifecycle
+    // trigger, so this route has to check. The condition is on the write too,
+    // so a game that finishes in between is not cancelled either.
+    const refuseFinal = (status) => res.status(409).json({
+      success: false,
+      code: 'GAME_ALREADY_FINAL',
+      error: status === 'cancelled' ? 'This Game Is Already Cancelled' : 'A Finished Game Cannot Be Deleted',
+    });
+    if (event.status === 'completed' || event.status === 'cancelled') return refuseFinal(event.status);
+
+    const { data: cancelled, error } = await getSupabase()
       .from('commander_home_games')
       .update({ status: 'cancelled', updated_at: new Date().toISOString() })
-      .eq('id', id);
+      .eq('id', id)
+      .neq('status', 'completed')
+      .neq('status', 'cancelled')
+      .select('id')
+      .maybeSingle();
 
     if (error) throw error;
+    if (!cancelled) return refuseFinal('completed');
 
     return res.status(200).json({ success: true, message: 'Event Cancelled' });
   } catch (error) {

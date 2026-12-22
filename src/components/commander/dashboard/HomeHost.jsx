@@ -13,17 +13,18 @@ import styles from './HomeHost.module.css';
 const hub = 'https://smarter.poker';
 const groupsPath = hub + '/hub/commander/home-games';
 const tools = [
-  ['Tournament Director','tournaments'], ['Blind Clocks','tournament-clocks'],
+  ['Tournament Director','tournaments'], ['Blind Clocks','clock-setup'],
   ['Leagues','leagues'], ['Tables','tables'], ['Waitlist','waitlist/desk'], ['Settings','settings']
 ];
 
 async function request(userId, path, options) {
   const {data} = await supabase.auth.getSession();
-  if (!data.session || data.session.user.id !== userId) throw new Error('Sign In Again To Manage This Account');
+  if (!data.session || data.session.user.id !== userId) throw Object.assign(new Error('Sign In Again To Manage This Account'),{closed:true});
   const response = await fetch('/api/commander/' + path, {
     ...options, cache:'no-store', headers:{Authorization:'Bearer ' + data.session.access_token,'Content-Type':'application/json'}
   });
-  if (!response.ok) throw new Error(response.status === 403 ? 'Host Access Required' : 'Could Not Verify Game Details');
+  if (!response.ok) throw Object.assign(new Error(response.status === 403 ? 'Host Access Required' : 'Could Not Verify Game Details'),
+    {closed:[401,403,404].includes(response.status)});
   return response.json();
 }
 
@@ -217,7 +218,7 @@ function Workspace({group, userId, role, reload}) {
         <LinkKey href={members}><Users/>My Players</LinkKey>
         {board && <SatinButton size="lg" aria-expanded={sharing} onClick={()=>setSharing(!sharing)}><Share2/>Invite Players</SatinButton>}
         <LinkKey href={manage+'?tab=settings'}><MapPin/>My Listing</LinkKey>
-        {group.owner && <LinkKey href={hub+'/room-live?group='+id}><Video/>Stream The Room</LinkKey>}
+        <LinkKey href={hub+'/room-live?group='+id}><Video/>Stream The Room</LinkKey>
       </div>
       {sharing && board && <Invite url={group.events.length ? board+'?lineupEvent='+encodeURIComponent(group.events[0].id)+'#lineup' : board} name={group.name} when={flyerWhen(group.events[0],group.zone)}/>}
       <LinkKey href={manage+'?tab=night'}>Recaps, Seasons And Analytics</LinkKey>
@@ -236,7 +237,7 @@ function Workspace({group, userId, role, reload}) {
       <LinkKey href={hub+'/hub/messenger'}>Open Messenger</LinkKey>
     </>}
     {tab === 'Live Room' && <>
-      {group.owner && <LinkKey primary href={hub+'/room-live?group='+id}><Video/>Stream The Room</LinkKey>}
+      <LinkKey primary href={hub+'/room-live?group='+id}><Video/>Stream The Room</LinkKey>
       {!group.events.length && <LinkKey href={create}>Schedule A Game</LinkKey>}
       {board && group.events.map(e=><SatinPanel key={e.id} className={styles.panel}>
         <h2>{e.title}</h2>
@@ -275,6 +276,9 @@ export default function HomeHost({staff}) {
   const [selected,setSelected] = useState('');
   const [summary,setSummary] = useState(null);
   const [error,setError] = useState('');
+  const [stale,setStale] = useState(false);
+  // The account and game on screen, so a quiet refresh knows what it may keep.
+  const shown = useRef(null);
   const [revision,setRevision] = useState(0);
   const [refresh,setRefresh] = useState(0);
   useEffect(() => {
@@ -293,32 +297,46 @@ export default function HomeHost({staff}) {
       }).subscribe();
     return ()=>{clearTimeout(timer);supabase.removeChannel(channel);};
   },[groupId]);
-  const reload = () => { setSummary(null); setRevision(r=>r+1); };
+  const clear = () => { shown.current=null; setSummary(null); };
+  const reload = () => { clear(); setRevision(r=>r+1); };
   const userId = staff.user_id;
   useEffect(() => {
     const controller = new AbortController();
     const {signal} = controller;
     setError('');
+    if (shown.current && shown.current.userId!==userId) clear();
     async function load() {
       const {home_groups:list} = await request(userId,'my-commander-accounts',{signal});
       if (!Array.isArray(list)) throw new Error('Unable To Read Your Home Games');
       if (signal.aborted) return;
       setGroups(list);
       const id = list.find(item=>item.id===selected)?.id || list[0]?.id;
-      if (!id) {setSummary(null);return;}
+      if (!id) {clear();return;}
       const data = await request(userId,'home-games/host-summary?group_id='+encodeURIComponent(id),{signal});
       if (data.id !== id || !Array.isArray(data.events)) throw new Error('Unable To Verify Your Home Game');
-      if (!signal.aborted) setSummary(data);
+      if (signal.aborted) return;
+      shown.current={userId};
+      setSummary(data);
+      setStale(false);
     }
-    load().catch(e=>{if (!signal.aborted) { setSummary(null); setError(e.message || 'Unable To Load Games'); }});
+    load().catch(e=>{
+      if (signal.aborted) return;
+      // Focus, coming back online and every seat change re-read this page. One
+      // failed read used to blank the host's whole desk mid-game. Only an
+      // answer that this account may not see the game takes it away.
+      if (shown.current && !e.closed) { setStale(true); return; }
+      clear();
+      setError(e.message || 'Unable To Load Games');
+    });
     return ()=>controller.abort();
   }, [userId,selected,revision,refresh]);
   return <main className={styles.root}>
     <div className={styles.heading}><strong>Home Game</strong><SatinButton size="lg" className={styles.refresh} aria-label="Refresh Games" onClick={reload}><RefreshCw size={17}/></SatinButton></div>
     {groups?.length>1 && <select aria-label="Select Home Game" value={summary?.id || selected || groups[0].id}
-      onChange={e=>{setSummary(null);setSelected(e.target.value);}}>
+      onChange={e=>{clear();setSelected(e.target.value);}}>
       {groups.map(g=><option key={g.id} value={g.id}>{g.name} · {g.city}</option>)}
     </select>}
+    {stale && summary && <div role="status">Could Not Refresh. These Details May Have Changed. <SatinButton onClick={()=>setRefresh(n=>n+1)}>Try Again</SatinButton></div>}
     {error ? <div role="alert">{error} <SatinButton onClick={reload}>Retry</SatinButton></div> :
       groups?.length===0 ? <SatinPanel className={styles.panel}><h1>Host Your First Game</h1><p>Choose Your City, Set Membership Approval And Invite Players.</p>
         <HomePractice/>
