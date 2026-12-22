@@ -33,8 +33,6 @@ import {
 import { useFormExitGuard, useFormViewport } from '@smarter-poker/commander-shared/hooks/useFormExitGuard';
 import IdCaptureModal from '@smarter-poker/commander-shared/components/commander/members/IdCaptureModal';
 import { parseAamva, looksLikeAamva, ageOn, isExpired } from '@smarter-poker/commander-shared/lib/idscan/aamva.mjs';
-import { decodePdf417FromCandidates } from '@smarter-poker/commander-shared/lib/idscan/pdf417.mjs';
-import { readLicenceFace, hasFaceReader } from '@smarter-poker/commander-shared/lib/idscan/licenceFace.mjs';
 import {
   SUPPORTED_BAUD_RATES,
   DEFAULT_BAUD_RATE,
@@ -45,16 +43,12 @@ import {
 } from '@smarter-poker/commander-shared/lib/idscan/serialScanner.mjs';
 import {
   isWebUsbSupported,
-  renderM280FrameToCanvases,
-  decodeM280FlatbedFrame,
   getSharedFlatbedScanner,
 } from '@smarter-poker/commander-shared/lib/idscan/m280Flatbed.mjs';
 import { applyFlatbedAutoTrigger, writeFlatbedAutoTrigger } from '../../../lib/commander/flatbedAutoTrigger';
+import { readFlatbedId } from '../../../lib/commander/flatbedIdScan';
 import { recordScannerTelemetryEvent, scanClockNow } from '../../../lib/commander/scannerHealthTelemetry';
 import {
-  encodeEphemeralIdCanvas,
-  encodeIdPortraitPhoto,
-  assessPortraitImageQuality,
   encodeWaiverSignatureCanvas,
   isValidIdImagePayload,
 } from '@smarter-poker/commander-shared/lib/idscan/ephemeralIdImage.mjs';
@@ -97,7 +91,6 @@ import { HARDWARE_SCAN_EVENT, isWorldHubProfileScan } from '../../../lib/command
 const SCANNER_BAUD_PREF_KEY = 'commander_id_scanner_baud';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PIN_ENTRY_RE = /^\d{4,6}$/;
-const PORTRAIT_QUALITY_REGION = Object.freeze({ xRatio: 0.03, yRatio: 0.16, wRatio: 0.30, hRatio: 0.66 });
 const ID_UPLOAD_RETRY_DELAYS_MS = Object.freeze([1500, 4000]);
 const MIN_WAIVER_STROKE_PX = 24;
 const DEFAULT_WAIVER_SUMMARY = 'By Signing Below, The Member Confirms They Meet The Club Minimum Age Requirement, Agrees To Follow All Posted House Rules And Floor Rulings, And Consents To Private Club ID Verification For Membership Compliance.';
@@ -1357,7 +1350,6 @@ export default function AddMemberModal({
     setFlatbedDecoding(true);
     setFlatbedError('');
     setIdNotice(null);
-    let rgbaSnapshot = null;
     const scanStartedAt = scanClockNow();
     const logFlatbed = (ev) => recordScannerTelemetryEvent({
       scanner_type: 'eseek_m280',
@@ -1365,69 +1357,19 @@ export default function AddMemberModal({
       ...ev,
     });
     try {
-      const frame = await flatbed.captureRawFrame();
-      if (!frame || !frame.ok) {
-        if (frame && !frame.busy && frame.error) {
-          setFlatbedError(frame.error);
-          logFlatbed({ hardware_error: true, error_code: frame.error });
-        }
+      const have = flatbedSidesScannedRef.current;
+      const frame = await readFlatbedId(flatbed, {
+        // Barcode side already read: keep a front the reader cannot make out
+        // (laminate or hologram glare) as the ID picture and headshot.
+        keepUnreadFront: have.back && !have.front,
+      });
+      if (frame.reason === 'busy') return;
+      if (frame.reason === 'hardware') {
+        setFlatbedError(frame.error);
+        logFlatbed({ hardware_error: true, error_code: frame.error });
         return;
       }
-      // Snapshot pixels before decodeM280FlatbedFrame zeros frame.rgba on dispose
-      // so a successful scan (or glare-tolerant front photo capture after a back
-      // barcode scan) can encode the cropped image for private club DB storage.
-      rgbaSnapshot = frame.rgba ? new Uint8ClampedArray(frame.rgba) : null;
-      const decoded = await decodeM280FlatbedFrame(frame, {
-        decodePdf417FromCandidates,
-        parseAamva,
-        readLicenceFace,
-        hasFaceReader,
-      });
-      if (!decoded.ok) {
-        // Back-first workflow fallback: if the Back barcode is already scanned and
-        // Front OCR failed (e.g. laminate/hologram glare), still capture the front
-        // ID image and headshot from the flatbed frame instead of discarding it.
-        if (
-          flatbedSidesScannedRef.current.back &&
-          !flatbedSidesScannedRef.current.front &&
-          rgbaSnapshot &&
-          frame.width > 0 &&
-          frame.height > 0
-        ) {
-          const rendered = renderM280FrameToCanvases(
-            rgbaSnapshot,
-            frame.width,
-            frame.height,
-            frame.info,
-          );
-          if (rendered) {
-            try {
-              const encodedFront = encodeEphemeralIdCanvas(rendered.croppedCanvas);
-              const portraitPhotoUrl = encodeIdPortraitPhoto(rendered.croppedCanvas);
-              const pq = assessPortraitImageQuality(rendered.croppedCanvas, PORTRAIT_QUALITY_REGION);
-              if (encodedFront || portraitPhotoUrl) {
-                if (encodedFront) {
-                  attachPendingIdImages({ front: encodedFront });
-                }
-                if (portraitPhotoUrl) {
-                  setForm((prev) => (prev.photo_url ? prev : { ...prev, photo_url: portraitPhotoUrl }));
-                }
-                if (pq) setPortraitQuality(pq);
-                setFlatbedSidesScanned((prev) => ({ ...prev, front: true }));
-                setIdSource('scanner');
-                logFlatbed({ success: true, method: 'ocr' });
-                playFrontCaptureChime();
-                setIdNotice({
-                  tone: 'ok',
-                  text: 'Front ID Photo Captured. Using Verified Back Barcode Details.',
-                });
-                return;
-              }
-            } finally {
-              rendered.dispose();
-            }
-          }
-        }
+      if (!frame.ok) {
         logFlatbed({ success: false, method: 'barcode', error_code: 'no_id_detected' });
         setIdNotice({
           tone: 'warn',
@@ -1435,16 +1377,25 @@ export default function AddMemberModal({
         });
         return;
       }
+      const { images, portraitPhotoUrl, portraitQuality: flatbedPortraitQuality, detectedSide, sideKey } = frame;
+      if (frame.photoOnly) {
+        if (images) attachPendingIdImages(images);
+        if (portraitPhotoUrl) {
+          setForm((prev) => (prev.photo_url ? prev : { ...prev, photo_url: portraitPhotoUrl }));
+        }
+        if (flatbedPortraitQuality) setPortraitQuality(flatbedPortraitQuality);
+        setFlatbedSidesScanned((prev) => ({ ...prev, front: true }));
+        setIdSource('scanner');
+        logFlatbed({ success: true, method: 'ocr' });
+        playFrontCaptureChime();
+        setIdNotice({
+          tone: 'ok',
+          text: 'Front ID Photo Captured. Using Verified Back Barcode Details.',
+        });
+        return;
+      }
 
       // Guard against accidentally scanning the exact same side twice without flipping the card.
-      // TD1 Passport Cards (`id_card`) carry their 3-line MRZ on the BACK side and portrait on the FRONT.
-      const isBackMrzIdCard = Boolean(
-        (decoded.detectedSide === 'back' && decoded.mode === 'mrz')
-        || (decoded.fields?.id_type === 'id_card' && (decoded.mode === 'mrz' || decoded.meta?.source === 'mrz'))
-      );
-      const detectedSide = isBackMrzIdCard
-        ? 'back'
-        : (decoded.detectedSide || ((decoded.via === 'face' || decoded.mode === 'face') ? 'front' : 'back'));
       if (flatbedSidesScannedRef.current.front && !flatbedSidesScannedRef.current.back && detectedSide === 'front') {
         setIdNotice({
           tone: 'warn',
@@ -1460,55 +1411,18 @@ export default function AddMemberModal({
         return;
       }
 
-      const isFace = !isBackMrzIdCard && (detectedSide === 'front' || detectedSide === 'passport' || decoded.via === 'face' || decoded.mode === 'face');
-      const sideKey = isFace ? 'front' : 'back';
-      const isAuthoritativeScan = !isFace || decoded.mode === 'mrz' || decoded.meta?.source === 'mrz';
-      let flatbedImages = null;
-      let portraitPhotoUrl = null;
-      let flatbedPortraitQuality = null;
-      if (rgbaSnapshot && frame.width > 0 && frame.height > 0) {
-        const rendered = renderM280FrameToCanvases(
-          rgbaSnapshot,
-          frame.width,
-          frame.height,
-          frame.info,
-        );
-        if (rendered) {
-          try {
-            const frontCanvas = (isFace && decoded.orientation === 'rotated180' && rendered.rotated180Canvas)
-              ? rendered.rotated180Canvas
-              : rendered.croppedCanvas;
-            const encoded = encodeEphemeralIdCanvas(frontCanvas);
-            if (encoded) {
-              flatbedImages = { [sideKey]: encoded };
-            }
-            if (isFace) {
-              portraitPhotoUrl = encodeIdPortraitPhoto(frontCanvas);
-              flatbedPortraitQuality = decoded.portraitQuality || assessPortraitImageQuality(frontCanvas, PORTRAIT_QUALITY_REGION);
-            }
-          } finally {
-            rendered.dispose();
-          }
-        }
-      }
-      logFlatbed({
-        success: true,
-        method: (decoded.mode === 'mrz' || decoded.meta?.source === 'mrz') ? 'mrz' : (isFace ? 'ocr' : 'barcode'),
-      });
+      logFlatbed({ success: true, method: frame.method });
       if (sideKey === 'front') playFrontCaptureChime();
       else playBackCaptureChime();
-      applyIdFields(decoded.fields, decoded.meta || {}, 'scanner', flatbedImages, {
+      applyIdFields(frame.fields, frame.meta, 'scanner', images, {
         portraitPhotoUrl,
         portraitQuality: flatbedPortraitQuality,
         flatbedSide: sideKey,
-        isBarcode: isAuthoritativeScan,
+        isBarcode: frame.authoritative,
       });
     } finally {
       flatbedDecodingRef.current = false;
       setFlatbedDecoding(false);
-      if (rgbaSnapshot) {
-        try { rgbaSnapshot.fill(0); } catch (_err) { /* ignore */ }
-      }
     }
   }, [applyIdFields, attachPendingIdImages]);
 

@@ -67,7 +67,7 @@ test('AddMemberModal wires WebUSB M280 flatbed, shared Web Serial session, baud 
   assert.match(modal, /@smarter-poker\/commander-shared\/lib\/idscan\/m280Flatbed\.mjs/);
   assert.match(modal, /getSharedSerialScanner/);
   assert.match(modal, /getSharedFlatbedScanner/);
-  assert.match(modal, /decodeM280FlatbedFrame/);
+  assert.match(modal, /readFlatbedId/);
   assert.match(modal, /Connect M280 Flatbed Glass/);
   assert.match(modal, /Scan ID On Flatbed/);
   assert.match(modal, /Test Slot Reader/);
@@ -88,7 +88,8 @@ test('MembersPage wires shared Web Serial + WebUSB flatbed toolbar controls and 
   const page = read('pages/commander/members.js');
   assert.match(page, /getSharedSerialScanner/);
   assert.match(page, /getSharedFlatbedScanner/);
-  assert.match(page, /decodeM280FlatbedFrame/);
+  assert.match(page, /readFlatbedId/);
+  assert.match(read('src/lib/commander/flatbedIdScan.js'), /decodeM280FlatbedFrame/);
   assert.match(page, /Scan Flatbed/);
   assert.match(page, /diagnoseRawScanPayload/);
   assert.match(page, /looksLikeAamva/);
@@ -295,12 +296,17 @@ test('M280 flatbed 2x grayscale multi-pass OCR + portrait-border AAMVA face pars
 
 test('AddMemberModal holds ID images in ref only, uploads to Club DB endpoint, and wipes on close/unmount/post-upload', () => {
   const modal = read('src/components/commander/members/AddMemberModal.jsx');
-  assert.match(modal, /encodeEphemeralIdCanvas/);
+  // The flatbed pixels and their encoding have one owner (2026-12-22).
+  const flatbedReader = read('src/lib/commander/flatbedIdScan.js');
+  assert.match(modal, /readFlatbedId/);
+  assert.match(flatbedReader, /encodeEphemeralIdCanvas/);
+  assert.match(flatbedReader, /new Uint8ClampedArray\(frame\.rgba\)/);
+  assert.match(flatbedReader, /finally \{\s*if \(rgba\) \{\s*try \{ rgba\.fill\(0\)/);
+  assert.doesNotMatch(flatbedReader, /\b(sessionStorage|localStorage|indexedDB|console)\b/);
   assert.match(modal, /onReleaseFaceReader=\{releaseFaceReader\}/);
   assert.match(modal, /const pendingIdImagesRef = useRef\(null\)/);
   assert.match(modal, /\/api\/commander\/members\/\$\{encodeURIComponent\([^)]+\)\}\/id-images/);
   assert.match(modal, /ID Images Ready \(Club Database Only - Never Saved To Device\)/);
-  assert.match(modal, /new Uint8ClampedArray\(frame\.rgba\)/);
   // Wipes on Clear, unmount, resetAndClose, and successful post-upload (retained in memory only for Retry ID Image Upload on failure).
   assert.match(modal, /clearPendingIdImages/);
   assert.match(modal, /return \(\) => \{[\s\S]*?pendingIdImagesRef\.current = null;[\s\S]*?\};/);
