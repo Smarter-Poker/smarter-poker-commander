@@ -1108,7 +1108,7 @@ export default function TableTabletsPage() {
                     if (r.table_number && !r.ended_at) {
                         map[r.table_number] = {
                             name: r.dealer_name || r.commander_dealers?.name || 'Dealer',
-                            avatar_url: r.commander_dealers?.photo_url || null,
+                            avatar_url: r.dealer_photo_url || null,
                             dealer_id: r.dealer_id || r.commander_dealers?.id || null
                         };
                     }

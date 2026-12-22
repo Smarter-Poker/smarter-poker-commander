@@ -52,54 +52,71 @@ export function matchStaffForDealerRow(dealerRow, staffRows = []) {
   return null;
 }
 
+/**
+ * Accounts to take a profile picture from, best first. `linked_user_id` is the
+ * Smarter.Poker account the employee really signs in with; `user_id` can be the
+ * stand-in account made with the staff record, whose picture is a stock one.
+ */
+function pictureAccounts(staffRow, dealerRow, member) {
+  return [staffRow?.linked_user_id, staffRow?.user_id, dealerRow?.user_id, member?.user_id]
+    .filter(Boolean)
+    .map(String);
+}
+
+async function readProfilePictures(db, ids) {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return new Map();
+  const { data, error } = await db.from('profiles').select('id, avatar_url').in('id', unique);
+  if (error) throw error;
+  return new Map((data || []).map((p) => [String(p.id), normalizeHubAvatarUrl(p.avatar_url)]));
+}
+
+function firstPicture(staffRow, accounts, pictures, member = null) {
+  return ownPhoto(staffRow?.photo_url)
+    || accounts.map((id) => pictures.get(id)).find(Boolean)
+    || ownPhoto(member?.photo_url);
+}
+
+/**
+ * Pictures for several dealer roster rows of one room, as a Map of dealer id
+ * to URL. Three reads however many dealers there are. Never throws.
+ */
+export async function dealerPortraits(db, { venueId, dealerIds = [] } = {}) {
+  const out = new Map();
+  const ids = [...new Set((dealerIds || []).filter(Boolean).map(String))];
+  if (!db || venueId === null || venueId === undefined || venueId === '' || ids.length === 0) return out;
+  try {
+    const [dealersRes, staffRes] = await Promise.all([
+      db.from('commander_dealers').select('id, employee_id, user_id, name').eq('venue_id', venueId).in('id', ids),
+      db.from('commander_staff').select(STAFF_PORTRAIT_SELECT).eq('venue_id', venueId).eq('is_active', true).limit(500),
+    ]);
+    if (dealersRes.error) throw dealersRes.error;
+    if (staffRes.error) throw staffRes.error;
+    const people = (dealersRes.data || []).map((dealerRow) => {
+      const staffRow = matchStaffForDealerRow(dealerRow, staffRes.data || []);
+      return { id: String(dealerRow.id), staffRow, accounts: pictureAccounts(staffRow, dealerRow, null) };
+    });
+    const pictures = await readProfilePictures(db, people.flatMap((p) => p.accounts));
+    for (const person of people) {
+      const url = firstPicture(person.staffRow, person.accounts, pictures);
+      if (url) out.set(person.id, url);
+    }
+  } catch (err) {
+    console.warn('[dealer-portrait] picture lookup failed:', err?.code || err?.message || 'read failed');
+  }
+  return out;
+}
+
 export async function dealerPortraitUrl(db, { venueId, dealerId = null, staff = null, member = null } = {}) {
   if (!db || venueId === null || venueId === undefined || venueId === '') return null;
+  if (!staff?.id && dealerId) {
+    const url = (await dealerPortraits(db, { venueId, dealerIds: [dealerId] })).get(String(dealerId));
+    if (url || !member) return url || null;
+  }
   try {
-    let staffRow = staff && staff.id ? staff : null;
-    let dealerRow = null;
-
-    if (!staffRow && dealerId) {
-      const { data: dRow, error: dErr } = await db
-        .from('commander_dealers')
-        .select('id, employee_id, user_id, name')
-        .eq('id', dealerId)
-        .eq('venue_id', venueId)
-        .maybeSingle();
-      if (dErr) throw dErr;
-      dealerRow = dRow || null;
-      if (dealerRow) {
-        const { data: staffRows, error: sErr } = await db
-          .from('commander_staff')
-          .select(STAFF_PORTRAIT_SELECT)
-          .eq('venue_id', venueId)
-          .eq('is_active', true)
-          .limit(500);
-        if (sErr) throw sErr;
-        staffRow = matchStaffForDealerRow(dealerRow, staffRows || []);
-      }
-    }
-
-    const staffPhoto = ownPhoto(staffRow?.photo_url);
-    if (staffPhoto) return staffPhoto;
-
-    const profileIds = [staffRow?.user_id, staffRow?.linked_user_id, dealerRow?.user_id, member?.user_id]
-      .filter(Boolean)
-      .map(String);
-    if (profileIds.length > 0) {
-      const unique = [...new Set(profileIds)];
-      const { data: profiles, error: pErr } = await db
-        .from('profiles')
-        .select('id, avatar_url')
-        .in('id', unique);
-      if (pErr) throw pErr;
-      const byId = new Map((profiles || []).map((p) => [String(p.id), normalizeHubAvatarUrl(p.avatar_url)]));
-      for (const id of unique) {
-        const url = byId.get(id);
-        if (url) return url;
-      }
-    }
-
-    return ownPhoto(member?.photo_url);
+    const accounts = pictureAccounts(staff, null, member);
+    const pictures = ownPhoto(staff?.photo_url) ? new Map() : await readProfilePictures(db, accounts);
+    return firstPicture(staff, accounts, pictures, member) || null;
   } catch (err) {
     console.warn('[dealer-portrait] picture lookup failed:', err?.code || err?.message || 'read failed');
     return null;
