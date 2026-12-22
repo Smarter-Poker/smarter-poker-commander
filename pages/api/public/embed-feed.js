@@ -404,6 +404,30 @@ export function sanitizePublicEmbedPayload({
   };
 }
 
+const MAX_EMBED_FEED_INFLIGHT = 256;
+const _embedFeedInFlight = new Map();
+
+async function coalesceEmbedFeedBatch(venueId, loader) {
+  const key = String(venueId);
+  const existing = _embedFeedInFlight.get(key);
+  if (existing) return existing;
+  if (_embedFeedInFlight.size >= MAX_EMBED_FEED_INFLIGHT) {
+    const oldestKey = _embedFeedInFlight.keys().next().value;
+    if (oldestKey !== undefined) _embedFeedInFlight.delete(oldestKey);
+  }
+  const promise = (async () => {
+    try {
+      return await loader();
+    } finally {
+      if (_embedFeedInFlight.get(key) === promise) {
+        _embedFeedInFlight.delete(key);
+      }
+    }
+  })();
+  _embedFeedInFlight.set(key, promise);
+  return promise;
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   try {
@@ -433,19 +457,7 @@ export default async function handler(req, res) {
     const supabase = getSupabase();
     const lookbackIso = liveFreshCutoffIso();
 
-    const [
-      venueRes,
-      gamesRes,
-      waitlistRes,
-      liveTournamentsRes,
-      upcomingTournamentsRes,
-      promotionsRes,
-      tablesRes,
-      settingsRes,
-      sessionsRes,
-      jackpotsRes,
-      highHandsRes,
-    ] = await Promise.all([
+    const batchResults = await coalesceEmbedFeedBatch(venueId, () => Promise.all([
       supabase
         .from('poker_venues')
         .select('id, name, city, state, logo_url, timezone, is_active, is_suppressed, canonical_venue_id')
@@ -501,7 +513,7 @@ export default async function handler(req, res) {
         .limit(200),
       supabase
         .from('commander_venue_settings')
-        .select('desk_customization')
+        .select('table_house_rules:desk_customization->tc_config->table_house_rules')
         .eq('venue_id', venueId)
         .maybeSingle(),
       supabase
@@ -524,7 +536,21 @@ export default async function handler(req, res) {
         .gte('created_at', lookbackIso)
         .order('created_at', { ascending: false })
         .limit(20),
-    ]);
+    ]));
+
+    const [
+      venueRes,
+      gamesRes,
+      waitlistRes,
+      liveTournamentsRes,
+      upcomingTournamentsRes,
+      promotionsRes,
+      tablesRes,
+      settingsRes,
+      sessionsRes,
+      jackpotsRes,
+      highHandsRes,
+    ] = batchResults;
 
     const { data: venue, error: venueError } = venueRes;
     const { data: games, error: gamesError } = gamesRes;
@@ -580,7 +606,10 @@ export default async function handler(req, res) {
 
     const liveGames = mergeLiveTablesWithGames(tables || [], activeSessions || [], games || []);
 
-    const rawTableHouseRules = settingsRow?.desk_customization?.tc_config?.table_house_rules || {};
+    const rawTableHouseRules =
+      settingsRow?.table_house_rules ||
+      settingsRow?.desk_customization?.tc_config?.table_house_rules ||
+      {};
 
     const venueTodayKey = businessDateKey(new Date(), venueTimeZone(venue));
     const activePromotions = (promotions || []).filter((p) => {

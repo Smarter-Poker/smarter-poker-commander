@@ -309,11 +309,25 @@ function PersonalStatus({ router, id }) {
     setLoading(true);
     prevStatusRef.current = null;
     fetchStatus(ctrl.signal);
-    const poll = setInterval(() => fetchStatus(ctrl.signal), 15000);
+    const poll = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      fetchStatus(ctrl.signal);
+    }, 15000);
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        fetchStatus(ctrl.signal);
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
     return () => {
       statusRead.current++;
       ctrl.abort();
       clearInterval(poll);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
     };
   }, [router.isReady, id, fetchStatus]);
 
