@@ -22,6 +22,8 @@ import {
   tvCredentialHeaders,
   getTvCredential,
   reconnectTvCredential,
+  isTvReceiver,
+  tvPairingUrl,
   isDeviceCredentialRefusal,
   TV_CREDENTIAL_REVOKED_EVENT,
 } from '../lib/commander/deviceCredentialClient';
@@ -365,7 +367,7 @@ export default function useDisplayHeartbeat({
       refresh();
       if (!isPreview && !disabled) {
         const pairTarget = source === 'tv_short'
-          ? '/tv?reset=1'
+          ? '/commander/tv?reset=1'
           : (effectiveVenueId
               ? `/commander/displays/pair?unpaired=1&venue=${encodeURIComponent(effectiveVenueId)}`
               : '/commander/displays/pair?unpaired=1');
@@ -470,7 +472,7 @@ export default function useDisplayHeartbeat({
           const framed = (() => { try { return window.self !== window.top; } catch { return true; } })();
           if (lostPairingCyclesRef.current >= LOST_PAIRING_CYCLES && !framed) {
             // Show this screen's own pairing code instead of an error nobody can act on.
-            router.replace(`/tv?lost=1&device_id=${encodeURIComponent(deviceId)}`).catch(() => {});
+            router.replace(tvPairingUrl({ lost: true, deviceId })).catch(() => {});
             return;
           }
         }
@@ -539,7 +541,9 @@ export default function useDisplayHeartbeat({
       };
 
       // 1. Send heartbeat with live fleet telemetry (rendered_screen, build_sha, viewport, orientation, Fire TV state)
-      if (effectiveVenueId) {
+      // Opening a TV's link on a staff computer must not report that TV as connected:
+      // a check-in without the TV's own credential counts only from a Fire TV receiver.
+      if (effectiveVenueId && (credHeaders[DEVICE_CREDENTIAL_HEADER] || isTvReceiver())) {
         try {
           const buildSha = await resolveAppVersion(controller.signal);
           const viewport = typeof window !== 'undefined' && window.innerWidth > 0 && window.innerHeight > 0

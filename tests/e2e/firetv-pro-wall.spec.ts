@@ -185,7 +185,13 @@ test.describe('Fire TV Pro Wall System', () => {
     const hint = page.locator('[data-tv-pairing-hint]');
     await expect(hint).toBeVisible();
     await expect(hint).toContainText('Unpaired TV');
-    await expect(hint).toHaveAttribute('href', '/commander/tv');
+    await expect(hint).toHaveAttribute('href', '/commander/tv?lost=1');
+    await expect(hint).toBeFocused();
+    await expect(hint).toBeInViewport();
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/\/commander\/tv\?lost=1/);
+    await expect(page.locator('[data-tv-pair-code]')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('button', { name: 'New Code' })).toBeVisible();
     await page.goto(board + '&preview=1');
     await expect(page.getByRole('button', { name: 'Back', exact: true }).first()).toBeVisible();
     await expect(hint).toHaveCount(0);

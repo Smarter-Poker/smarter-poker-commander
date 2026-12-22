@@ -338,7 +338,16 @@ export function isTvReceiver() {
 
 let receiverUnauthorizedSince = 0;
 let receiverRecoveryBusy = false;
-const RECEIVER_PAIRING_AFTER_MS = 90 * 1000;
+const RECEIVER_PAIRING_AFTER_MS = 10 * 1000;
+
+/**
+ * The TV pairing screen. `/tv` alone exists only on the Commander origin; this
+ * path answers on both it and the World Hub proxy (smarter.poker).
+ */
+export function tvPairingUrl({ lost = false, deviceId = null } = {}) {
+  if (!lost) return '/commander/tv';
+  return deviceId ? `/commander/tv?lost=1&device_id=${encodeURIComponent(deviceId)}` : '/commander/tv?lost=1';
+}
 
 /**
  * A wall TV whose screen is being refused and that holds no credential: recover
@@ -361,9 +370,14 @@ function recoverUnpairedReceiver() {
     .then((recovered) => {
       if (recovered.ok) {
         receiverUnauthorizedSince = 0;
-        window.location.replace('/tv');
-      } else if (recovered.refused && Date.now() - receiverUnauthorizedSince >= RECEIVER_PAIRING_AFTER_MS) {
-        window.location.replace(deviceId ? `/tv?lost=1&device_id=${encodeURIComponent(deviceId)}` : '/tv?lost=1');
+        window.location.replace(tvPairingUrl());
+      } else if (recovered.refused) {
+        // The server answered that nothing is saved for this TV. Show its code after a short
+        // pause instead of waiting for the board's next poll.
+        const wait = Math.max(0, RECEIVER_PAIRING_AFTER_MS - (Date.now() - receiverUnauthorizedSince));
+        setTimeout(() => {
+          if (!getTvCredential(deviceId) && !getTvCredential(null)) window.location.replace(tvPairingUrl({ lost: true, deviceId }));
+        }, wait);
       }
     })
     .catch(() => {})
