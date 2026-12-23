@@ -16,7 +16,6 @@ import {
     Skull,
     XCircle,
     UtensilsCrossed,
-    Plus,
     UserMinus,
     Bell,
 } from 'lucide-react';
@@ -68,8 +67,6 @@ export default function TableTabletModals({
     lastBustedEntry,
     chipCountInput,
     setChipCountInput,
-    setAddTimeMinutes,
-    setAddTimeModal,
     tournamentNotice,
     setTournamentNotice,
     restoreConfirm,
@@ -87,9 +84,6 @@ export default function TableTabletModals({
     onRetrySeatCamera,
     seatScanError = '',
     seatScanBusy = false,
-    addTimeModal,
-    addTimeMinutes,
-    submitAddTimeModal,
     crossTableMoveFor,
     moveTournamentPlayer,
     highHandModal,
@@ -187,7 +181,7 @@ export default function TableTabletModals({
     // sheet otherwise delegates both to the shared dialog stack.
     const secondaryOverlayOpen = Boolean(
         showPinModal || scanningTable || highHandModal || crossTableMoveFor ||
-        addTimeModal || seatScanner || restoreConfirm || tournamentNotice
+        seatScanner || restoreConfirm || tournamentNotice
     );
     useEffect(() => {
         if (!secondaryOverlayOpen) return undefined;
@@ -197,7 +191,6 @@ export default function TableTabletModals({
             else if (scanningTable) { haptic('light'); closeDealerScan(); }
             else if (highHandModal) { setHighHandModal(false); }
             else if (crossTableMoveFor) { setCrossTableMoveFor(null); }
-            else if (addTimeModal) { setAddTimeModal(null); }
             else if (seatScanner) { haptic(); closeSeatScanner(); }
             else if (restoreConfirm) { haptic('light'); setRestoreConfirm(null); }
             else if (tournamentNotice) { haptic('light'); setTournamentNotice(null); }
@@ -205,10 +198,10 @@ export default function TableTabletModals({
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
     }, [
-        showPinModal, scanningTable, highHandModal, crossTableMoveFor, addTimeModal,
+        showPinModal, scanningTable, highHandModal, crossTableMoveFor,
         seatScanner, restoreConfirm, tournamentNotice, secondaryOverlayOpen,
         haptic, setShowPinModal, closeDealerScan, setHighHandModal, setCrossTableMoveFor,
-        setAddTimeModal, closeSeatScanner, setRestoreConfirm, setTournamentNotice,
+        closeSeatScanner, setRestoreConfirm, setTournamentNotice,
     ]);
 
     return (
@@ -353,7 +346,6 @@ export default function TableTabletModals({
                                     ),
                                     { label: 'Missed Blinds', icon: React.createElement(AlertTriangle, { size: iconSize }), color: '#EF4444', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'missed_blinds'); if (json.success) { const count = apiData(json).missed_blinds_count; if (count >= 3) { setToast({ type: 'error', text: `${apiData(json).player_name} Removed - 3 Missed Blinds` }); await removePlayer(showPlayerMenu.tableNumber, showPlayerMenu.number); } else { setToast({ type: 'success', text: `Missed Blind #${count} For ${apiData(json).player_name}` }); } fetchAll(); } else { setToast({ type: 'error', text: apiError(json, 'Failed') }); } setShowPlayerMenu(null); } },
                                     { label: hasTimeClock ? '30-Min Meal Break' : 'Meal Break', icon: React.createElement(UtensilsCrossed, { size: iconSize }), color: '#F2F7FF', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'meal_break'); if (json.success) { setToast({ type: 'success', text: `${hasTimeClock ? '30-Min Meal Break' : 'Meal Break'} For ${apiData(json).player_name}` }); } else { setToast({ type: 'error', text: apiError(json, 'Failed') }); } setShowPlayerMenu(null); fetchAll(); } },
-                                    ...(hasTimeClock ? [{ label: 'Add Time', icon: React.createElement(Plus, { size: iconSize }), color: '#F2F7FF', action: () => { setAddTimeMinutes('60'); setAddTimeModal({ tableNumber: showPlayerMenu.tableNumber, seatNumber: showPlayerMenu.number, playerName: pName }); setShowPlayerMenu(null); } }] : []),
                                 ];
                                 const openRunnerTickets = (Array.isArray(runnerRequests) ? runnerRequests : []).filter((req) => {
                                     if (!req || ['completed', 'cancelled'].includes(String(req.status || '').toLowerCase())) return false;
@@ -459,7 +451,7 @@ export default function TableTabletModals({
                                                 onClick={() => { haptic('heavy'); onVerifyTournamentPlayer(showPlayerMenu); }}
                                             >
                                                 <CheckCircle size={18} color="#F2F7FF" aria-hidden="true" />
-                                                <span>Verify Player Active</span>
+                                                <span>Receipt Or ID Checked</span>
                                             </SatinButton>
                                         )}
                                         {isTournMenu && typeof onMarkAbsentTournamentPlayer === 'function' && (
@@ -640,7 +632,7 @@ export default function TableTabletModals({
                 return (
                     <div
                         role="group"
-                        aria-label={`Scan A Player Into Table ${seatScanner.tableNumber} Seat ${seatScanner.seatNumber}`}
+                        aria-label={isScannerTourn ? `Verify A Player At Table ${seatScanner.tableNumber}` : `Scan A Player Into Table ${seatScanner.tableNumber} Seat ${seatScanner.seatNumber}`}
                         aria-busy={seatScanBusy}
                         data-testid="seat-scan-window"
                         style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.92)', zIndex: 10003, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'safe center', overflowY: 'auto', padding: 20 }}
@@ -648,10 +640,10 @@ export default function TableTabletModals({
                         <div style={{ textAlign: 'center', marginBottom: 14, maxWidth: 440 }}>
                             <div style={{ marginBottom: 8, display: 'flex', justifyContent: 'center' }}><ScanLine size={36} color="#1054AE" /></div>
                             <h3 style={{ fontSize: 20, fontWeight: 800, color: '#F2F7FF', margin: 0 }}>
-                                {isScannerTourn ? 'Scan Player QR - Register, Seat & Verify' : 'Scan Player QR - Seat & Start Session'}
+                                {isScannerTourn ? 'Verify Player' : 'Scan Player QR - Seat & Start Session'}
                             </h3>
                             <p style={{ fontSize: 13, color: '#9FB3C8', margin: '6px 0 0' }}>
-                                Table {seatScanner.tableNumber} · Seat {seatScanner.seatNumber}
+                                Table {seatScanner.tableNumber}{isScannerTourn ? '' : ` · Seat ${seatScanner.seatNumber}`}
                             </p>
                             <p style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF', margin: '6px 0 0' }}>
                                 {isScannerTourn ? TOURNAMENT_SCAN_HINT : CASH_SCAN_HINT}
@@ -664,7 +656,7 @@ export default function TableTabletModals({
                         )}
                         {seatScanBusy ? (
                             <div role="status" data-testid="seat-scan-busy" style={{ width: '100%', maxWidth: 400, padding: '34px 20px', borderRadius: 16, border: '1px solid #445E77', background: '#0A1829', color: '#F2F7FF', fontSize: 16, fontWeight: 700, textAlign: 'center' }}>
-                                {isScannerTourn ? 'Checking The Entry And Seating The Player...' : 'Checking The Card And Seating The Player...'}
+                                {isScannerTourn ? 'Checking The Entry...' : 'Checking The Card And Seating The Player...'}
                             </div>
                         ) : seatCamera?.state === 'error' ? (
                             <div data-testid="seat-scan-no-camera" style={{ width: '100%', maxWidth: 400, padding: 20, borderRadius: 16, border: '1px solid #445E77', background: '#0A1829', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, textAlign: 'center' }}>
@@ -728,7 +720,7 @@ export default function TableTabletModals({
                                 onClick={() => { haptic(); submitSeatCode(manualSeatCode); }}
                                 style={{ minHeight: 44 }}
                             >
-                                {seatScanBusy ? 'Checking...' : isScannerTourn ? 'Seat & Verify' : 'Seat'}
+                                {seatScanBusy ? 'Checking...' : isScannerTourn ? 'Verify' : 'Seat'}
                             </SatinButton>
                         </div>
                         <SatinButton
@@ -742,56 +734,6 @@ export default function TableTabletModals({
                     </div>
                 );
             })()}
-
-            {/* ── INLINE ADD TIME MODAL (replaces blocking window.prompt) ── */}
-            {addTimeModal && (
-                <div style={{ position: 'fixed', inset: 0, zIndex: 10006, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-                    <div
-                        role="button"
-                        tabIndex={0}
-                        aria-label="Close Add Time Modal"
-                        onClick={() => setAddTimeModal(null)}
-                        onKeyDown={(e) => handleBackdropKey(e, () => setAddTimeModal(null))}
-                        style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.85)' }}
-                    />
-                    <div style={{ position: 'relative', background: '#0A1829', border: '2px solid #445E77', borderRadius: 18, padding: 24, width: '100%', maxWidth: 360, display: 'flex', flexDirection: 'column', gap: 14 }}>
-                        <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#F2F7FF' }}>Add Time - {addTimeModal.playerName}</h3>
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
-                            {[30, 60, 120, 180].map(m => (
-                                <button
-                                    key={m}
-                                    type="button"
-                                    onClick={() => setAddTimeMinutes(String(m))}
-                                    style={{
-                                        padding: '12px 0',
-                                        borderRadius: 10,
-                                        cursor: 'pointer',
-                                        border: `1px solid ${addTimeMinutes === String(m) ? '#1054AE' : '#445E77'}`,
-                                        background: addTimeMinutes === String(m) ? '#1054AE' : '#132A42',
-                                        color: '#F2F7FF',
-                                        fontSize: 14,
-                                        fontWeight: 700,
-                                    }}
-                                >
-                                    +{m >= 60 ? `${m / 60}h` : `${m}m`}
-                                </button>
-                            ))}
-                        </div>
-                        <input
-                            type="number"
-                            inputMode="numeric"
-                            value={addTimeMinutes}
-                            onChange={e => setAddTimeMinutes(e.target.value)}
-                            placeholder="Minutes To Add"
-                            style={{ padding: '12px 14px', borderRadius: 10, background: '#040D18', border: '1px solid #445E77', color: '#F2F7FF', fontSize: 18, fontFamily: 'monospace', textAlign: 'center' }}
-                        />
-                        <div style={{ display: 'flex', gap: 10 }}>
-                            <button type="button" onClick={() => setAddTimeModal(null)} style={{ flex: 1, padding: '12px', borderRadius: 10, background: '#132A42', border: 'none', color: '#BDD0E2', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Cancel</button>
-                            <button type="button" onClick={submitAddTimeModal} disabled={playerActionLoading} style={{ flex: 1, padding: '12px', borderRadius: 10, background: '#1054AE', border: 'none', color: '#F2F7FF', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>Add Time</button>
-                        </div>
-                    </div>
-                </div>
-            )}
 
             {/* ── CROSS-TABLE MOVE PICKER MODAL (Cash & Tournament Balancing) ── */}
             {crossTableMoveFor && (

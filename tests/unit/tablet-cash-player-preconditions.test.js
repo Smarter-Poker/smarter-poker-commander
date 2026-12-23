@@ -27,7 +27,7 @@ const remove = (body) => call(unseat, { method: 'POST', headers, body: { table_n
 const playerWrites = () => db.writes.filter(write => ['commander_table_seats', 'commander_table_sessions', 'commander_seats'].includes(write.table));
 
 describe('cash actions retain the player chosen in the menu', () => {
-  it.each(['pause', 'resume', 'meal_break', 'missed_blinds', 'add_time', 'move'])('rejects a replaced timed player for %s before any write', async (name) => {
+  it.each(['pause', 'resume', 'meal_break', 'missed_blinds', 'move'])('rejects a replaced timed player for %s before any write', async (name) => {
     const response = await send({ action: name, expected_session_id: OTHER, minutes: 30, target_seat: 3 });
     expect(response.statusCode).toBe(409);
     expect(response.body.code).toBe('STALE_PLAYER');

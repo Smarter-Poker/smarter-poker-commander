@@ -141,7 +141,7 @@ export default function TabletActionModals({
                     style={{ width: '100%', minHeight: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, fontWeight: 800 }}
                   >
                     {isVerifying ? <Loader2 size={17} className="animate-spin" /> : <CheckCircle2 size={17} />}
-                    {isVerifying ? 'Verifying...' : 'Verify Player Active'}
+                    {isVerifying ? 'Verifying...' : 'Receipt Or ID Checked'}
                   </SatinButton>
                 </div>
               )}

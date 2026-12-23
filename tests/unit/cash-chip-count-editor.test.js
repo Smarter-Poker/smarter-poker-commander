@@ -170,8 +170,6 @@ function modalProps(overrides = {}) {
         chipCountInput: null,
         setChipCountInput: vi.fn(),
         lastBustedEntry: null,
-        setAddTimeMinutes: vi.fn(),
-        setAddTimeModal: vi.fn(),
         ...overrides,
     };
 }
@@ -192,15 +190,14 @@ describe('Fleet cash player menu parity', () => {
         expect(screen.queryByRole('button', { name: 'Dealer Break' })).toBeNull();
     });
 
-    it('preserves Add Time and pause/resume wording only on clocked seats', () => {
+    it('keeps pause/resume wording on clocked seats and never offers Add Time', () => {
         const props = modalProps();
         props.showPlayerMenu.taken.has_time_clock = true;
         props.showPlayerMenu.taken.membership_required = true;
         const { rerender } = render(React.createElement(TableTabletModals, props));
         expect(screen.getByRole('button', { name: 'Pause Timer' })).toBeTruthy();
         expect(screen.getByRole('button', { name: '30-Min Meal Break' })).toBeTruthy();
-        fireEvent.click(screen.getByRole('button', { name: 'Add Time' }));
-        expect(props.setAddTimeModal).toHaveBeenCalledWith({ tableNumber: 4, seatNumber: 3, playerName: 'River Player' });
+        expect(screen.queryByRole('button', { name: /Add Time/ })).toBeNull();
         rerender(React.createElement(TableTabletModals, {
             ...props, showPlayerMenu: { ...props.showPlayerMenu, taken: { ...props.showPlayerMenu.taken, session_status: 'paused' } },
         }));
