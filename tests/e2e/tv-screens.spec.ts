@@ -153,11 +153,12 @@ test('a scheduled dim veils the board, a takeover still shows over it, and the n
   await expect(page.getByText('Ava Stone', { exact: true })).toBeVisible();
 });
 
-test('Silk keeps its document and fullscreen permission when a new release appears', async ({browser,baseURL})=>{
+test('Silk in fullscreen keeps its document and fullscreen permission when a new release appears', async ({browser,baseURL})=>{
   const context=await browser.newContext({userAgent:'Mozilla/5.0 (Linux; Android 9; AFTMA08C15) AppleWebKit/537.36 Silk/112.1',viewport:{width:960,height:540},serviceWorkers:'block'});
   try {
     const state=await installTvRoom(context,baseURL,{version:'build-a'});
     await context.addInitScript(()=>Object.defineProperty(navigator,'webdriver',{configurable:true,get:()=>false}));
+    await context.addInitScript(()=>Object.defineProperty(document,'fullscreenElement',{configurable:true,get:()=>document.documentElement}));
     const page=await context.newPage();
     await page.clock.install();
     let loads=0;page.on('load',()=>loads++);
@@ -174,5 +175,25 @@ test('Silk keeps its document and fullscreen permission when a new release appea
     await page.clock.fastForward(1_000);
     expect(loads).toBe(1);
     expect(await page.evaluate(()=>localStorage.getItem('commander_tv_overnight_refresh_date'))).toBeNull();
+  } finally {await context.close();}
+});
+
+// 2026-12-22: both room TVs kept the page they had loaded, so neither could receive its own repair.
+for (const kind of ['out of fullscreen','failing in fullscreen'] as const) test(`Silk ${kind} takes a new release by itself`, async ({browser,baseURL})=>{
+  const context=await browser.newContext({userAgent:'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Silk/130.4 Safari/537.36',viewport:{width:980,height:490},serviceWorkers:'block'});
+  try {
+    const state=await installTvRoom(context,baseURL,{version:'build-a'});
+    if (kind==='failing in fullscreen') await context.addInitScript(()=>Object.defineProperty(document,'fullscreenElement',{configurable:true,get:()=>document.documentElement}));
+    const page=await context.newPage();
+    await page.clock.install();
+    let loads=0;page.on('load',()=>loads++);
+    await page.goto(screenUrl('/commander/displays/waitlist'));
+    await expect(page.getByRole('heading',{name:'Waiting List',exact:true})).toBeVisible();
+    await page.clock.fastForward(5*60_000);
+    state.version='build-b';
+    if (kind==='failing in fullscreen') state.failing=true;
+    for (let i=0;i<5&&loads<2;i++) { await page.clock.runFor(4*60_000+5_000); await page.waitForTimeout(300); }
+    await expect.poll(()=>loads).toBe(2);
+    expect(await page.evaluate(()=>sessionStorage.getItem('commander_tv_reloaded_for_version'))).toBe('build-b');
   } finally {await context.close();}
 });

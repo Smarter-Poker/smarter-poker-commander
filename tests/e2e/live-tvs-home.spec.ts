@@ -103,3 +103,18 @@ test('Settings holds everything else, returns in one tap, and nothing overflows 
   await expect(page.getByTestId('tv-advanced')).toHaveCount(0);
   await expect(page.getByTestId('live-tv-home')).toBeVisible();
 });
+
+test('a live TV that is not full screen says to press OK, and stops saying it once it is', async ({ page, context, baseURL }) => {
+  const { tvs } = await room(context, baseURL);
+  const telemetry = { is_fire_tv: true, is_fullscreen: false } as Record<string, unknown>;
+  (tvs[1].config as { telemetry: Record<string, unknown> }).telemetry = telemetry;
+  await page.goto('/commander/displays');
+  const card = page.getByTestId('live-tv-tv-wait');
+  await expect(card).toContainText("Not Full Screen. Press OK On This TV's Remote.");
+  await expect(page.getByTestId('live-tv-tv-old')).not.toContainText('Not Full Screen');
+  telemetry.is_fullscreen = true;
+  await page.reload();
+  await expect(card).toContainText('Live');
+  await expect(card).not.toContainText('Not Full Screen');
+});
+

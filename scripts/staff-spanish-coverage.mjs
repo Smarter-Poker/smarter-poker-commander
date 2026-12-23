@@ -107,6 +107,8 @@ export const SPANISH_COVERED_FILES = [
   'src/components/commander/settings/ScheduledReportsPanel.jsx',
   'src/components/commander/exports/AccountingConnections.jsx',
   'src/components/commander/reports/CurrencyReportsPanel.jsx',
+  // Cage Exceptions (2026-12-22): manager section inside Daily Summary.
+  'src/components/commander/reports/CageExceptionsSection.jsx',
   // Round 6 (R6-5): 35 operational signed-in staff pages
   'pages/commander/docs/index.js',
   'pages/commander/table-vibes.js',

@@ -1,5 +1,5 @@
 /**
- * Shared TV Discovery, Pairing & Wireless Cast Helpers (Pure / Isomorphic)
+ * Shared TV Discovery & Pairing Helpers (Pure / Isomorphic)
  *
  * Used by:
  * - /commander/displays/pair (fullscreen TV receiver screen)
@@ -118,82 +118,6 @@ export function sanitizePairOrientation(raw) {
 }
 
 /**
- * Inspect browser wireless casting capabilities.
- * - `presentationApi`: true in Chrome / Edge / Android Chrome (opens native
- *   Chromecast / Google TV / Cast-enabled TV / wireless display picker).
- * - `safariAirPlay`: true on Safari (macOS/iOS/iPadOS where AirPlay is handled
- *   by the OS Control Center / screen mirroring).
- */
-export function detectBrowserCastSupport(win = typeof window !== 'undefined' ? window : null) {
-  if (!win) {
-    return { presentationApi: false, safariAirPlay: false, label: 'Unavailable' };
-  }
-  const presentationApi = typeof win.PresentationRequest === 'function';
-  const ua = String(win.navigator?.userAgent || '');
-  const isSafari = /Safari/i.test(ua) && !/Chrome|Chromium|Edg|OPR|Firefox/i.test(ua);
-  const safariAirPlay = isSafari || typeof win.WebKitPlaybackTargetAvailabilityEvent !== 'undefined';
-  return {
-    presentationApi,
-    safariAirPlay,
-    label: presentationApi
-      ? 'Google Cast / Wireless Display'
-      : safariAirPlay
-        ? 'AirPlay / Smart TV Browser'
-        : 'Smart TV Browser / Code Pairing',
-  };
-}
-
-/**
- * Launch the browser's native W3C Presentation API device picker (Chromecast,
- * Google TV, Android TV, Cast-enabled Smart TVs, wireless external displays)
- * targeting an authenticated one-time pairing URL.
- *
- * Returns `{ ok: true, connection }` or `{ ok: false, reason, message }`.
- */
-export async function startWirelessPresentation(targetUrl, win = typeof window !== 'undefined' ? window : null) {
-  if (!win || typeof win.PresentationRequest !== 'function') {
-    return {
-      ok: false,
-      reason: 'unsupported',
-      message: 'This Browser Does Not Expose Native Cast Discovery. Use Chrome Or Edge To Cast Directly, Or Open The Setup Link / Code On Any Smart TV.',
-    };
-  }
-  if (!targetUrl || typeof targetUrl !== 'string') {
-    return {
-      ok: false,
-      reason: 'invalid_url',
-      message: 'Could Not Prepare TV Cast Link.',
-    };
-  }
-  try {
-    const request = new win.PresentationRequest([targetUrl]);
-    const connection = await request.start();
-    return { ok: true, connection };
-  } catch (err) {
-    const name = String(err?.name || '');
-    if (name === 'AbortError' || name === 'NotAllowedError') {
-      return {
-        ok: false,
-        reason: 'cancelled',
-        message: 'Cast Picker Closed Before Selecting A TV.',
-      };
-    }
-    if (name === 'NotFoundError') {
-      return {
-        ok: false,
-        reason: 'not_found',
-        message: 'No Cast-Enabled TVs Found On This Wi-Fi Network. Make Sure The TV Is On The Same Wi-Fi, Or Open The TV Setup Link On Any Smart TV Browser.',
-      };
-    }
-    return {
-      ok: false,
-      reason: 'error',
-      message: err?.message || 'Could Not Start Wireless Cast Session.',
-    };
-  }
-}
-
-/**
  * Resolve the direct Commander origin for root-level assets not proxied through
  * World Hub (such as `/tv` and `/downloads/commander-tv-kiosk.apk`).
  * When accessed via `smarter.poker` or `www.smarter.poker`, maps to
@@ -239,8 +163,6 @@ const tvPairing = {
   detectTvBrandFromUA,
   sanitizeScreenResolution,
   sanitizePairOrientation,
-  detectBrowserCastSupport,
-  startWirelessPresentation,
   resolveCommanderDirectOrigin,
 };
 export default tvPairing;
