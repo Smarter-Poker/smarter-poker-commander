@@ -18,7 +18,21 @@
  * here: it is reported, and the run fails so the dispatcher alerts.
  *
  * The comparison (compareDrawerFigures, rawLedgerDrawer) is pure and tested
- * on its own. Runbook: docs/runbooks/cashier.md
+ * on its own.
+ *
+ * Title 31 by member (2026-12-22). For the same venue-day it also computes
+ * every member's Title 31 cash in and cash out twice: with the code the
+ * cashier's Title 31 member check runs (pages/api/cashier/title31.js:
+ * resolveLinkedMembers, the member's settlement history, title31OwnerOf and
+ * aggregateAsOnePlayer, handed in as `deps.title31` because src/lib does not
+ * import pages), and as a raw sum over the day's non-voided rows whose note
+ * carries that member's tag (memberTagOf). A member whose two totals are more
+ * than a cent apart on either side is a finding, and fails the run like a
+ * drawer finding. The tag is how every reader ties cash to a member (Title 31,
+ * Player History, member merge); the 2026-12-17 rebuy replay and the
+ * 2026-12-18 untagged database writers both came from readers and writers
+ * disagreeing about it, and a member's compliance total is where that costs
+ * most. Runbook: docs/runbooks/cashier.md
  */
 import { addDaysToKey, businessDateKey, businessDayRange } from './businessDate';
 import { buildCageZReport, openingBankForDay, readCageTransactions, readSnapshotRows, roundMoney } from './cageReport';
@@ -27,6 +41,8 @@ import { computeDayMoneySummary } from './dayMoneySummary';
 import { expectedDrawerCash } from './expectedDrawerCash';
 import { fetchVenueBusinessContext } from './venueTimeZone';
 import { runInBatches } from './batchAsync';
+import { memberTagOf, normalizeMemberId } from './cashMemberTag';
+import { TITLE31_CASH_IN_TYPES, TITLE31_CASH_OUT_TYPES } from './complianceGuard';
 
 export const RUNBOOK_PATH = 'docs/runbooks/cashier.md';
 /** Differences of up to one cent are rounding, not findings. */
@@ -295,6 +311,104 @@ export function auditDeskCustodyInvariants(deskCustomization) {
   return issues;
 }
 
+/** Members a Title 31 comparison runs on concurrently (one history read each). */
+const TITLE31_MEMBER_BATCH = 8;
+
+/**
+ * A member's raw Title 31 sides for the rows given: every non-voided row whose
+ * note carries the member's tag, by its stored type (the Title 31 cash-in and
+ * cash-out type lists), paid in cash, amount above 0. Deliberately not the
+ * Title 31 code's own classifier or ownership rule: it is the independent leg.
+ * Returns { cash_in, cash_out } in dollars.
+ */
+export function rawMemberTitle31Cash(rows, memberId) {
+  const member = normalizeMemberId(String(memberId ?? ''));
+  let cashIn = 0;
+  let cashOut = 0;
+  if (!member) return { cash_in: 0, cash_out: 0 };
+  for (const row of rows || []) {
+    if (!row || row.voided_at || memberTagOf(row.notes) !== member) continue;
+    if (String(row.payment_method || 'cash').trim().toLowerCase() !== 'cash') continue;
+    const amount = cents(row.amount);
+    if (amount <= 0) continue;
+    const type = String(row.type || '').toLowerCase();
+    if (TITLE31_CASH_IN_TYPES.includes(type)) cashIn += amount;
+    else if (TITLE31_CASH_OUT_TYPES.includes(type)) cashOut += amount;
+  }
+  return { cash_in: cashIn / 100, cash_out: cashOut / 100 };
+}
+
+/**
+ * The members a day's Title 31 comparison covers: everyone a row is tagged to,
+ * and everyone the Title 31 code ties a row to through `linked` (the map
+ * resolveLinkedMembers returns; values that are not member ids are skipped).
+ */
+export function title31MembersOfDay(rows, linked) {
+  const members = new Set();
+  for (const row of rows || []) {
+    const tagged = memberTagOf(row?.notes);
+    if (tagged) members.add(tagged);
+  }
+  for (const value of (linked instanceof Map ? linked.values() : [])) {
+    const id = normalizeMemberId(String(value ?? ''));
+    if (id) members.add(id);
+  }
+  return [...members].sort();
+}
+
+/**
+ * Compare one member's two pairs of totals. Pure. `title31` and `raw` are
+ * { cash_in, cash_out }. Returns null when both sides agree within the
+ * tolerance, else { figures, disagreeing, direction, spread }.
+ */
+export function compareMemberTitle31(title31, raw, toleranceCents = TOLERANCE_CENTS) {
+  const figures = {
+    title31_cash_in: roundMoney(title31?.cash_in || 0),
+    raw_cash_in: roundMoney(raw?.cash_in || 0),
+    title31_cash_out: roundMoney(title31?.cash_out || 0),
+    raw_cash_out: roundMoney(raw?.cash_out || 0),
+  };
+  const disagreeing = [];
+  const direction = {};
+  let spread = 0;
+  for (const side of ['cash_in', 'cash_out']) {
+    const diff = cents(figures[`title31_${side}`]) - cents(figures[`raw_${side}`]);
+    if (Math.abs(diff) <= toleranceCents) continue;
+    disagreeing.push(`title31_${side}`);
+    direction[side] = diff > 0 ? 'title31_higher' : 'raw_higher';
+    spread = Math.max(spread, Math.abs(diff) / 100);
+  }
+  return disagreeing.length ? { figures, disagreeing, direction, spread } : null;
+}
+
+/**
+ * Every member's Title 31 totals for one venue-day, both ways.
+ * `title31` = { columns, resolveLinkedMembers, ownerOf, aggregate, historyLimit }
+ * from pages/api/cashier/title31.js. Returns the member findings (without the
+ * venue and day) and how many members were compared.
+ */
+export async function title31ByMemberForDay(db, venueId, range, title31) {
+  const rows = await readSnapshotRows(() => db.from('commander_cash_transactions')
+    .select(title31.columns)
+    .eq('venue_id', venueId)
+    .is('voided_at', null)
+    .gte('created_at', range.start)
+    .lt('created_at', range.end));
+  if (!rows.length) return { members: 0, findings: [] };
+  const linked = await title31.resolveLinkedMembers(db, venueId, rows);
+  const members = title31MembersOfDay(rows, linked);
+  const compared = await runInBatches(members, TITLE31_MEMBER_BATCH, async (memberId) => {
+    // The member's settlement receipts, read exactly as the Title 31 member check reads them.
+    const { data, error } = await db.rpc('commander_member_cashier_history', { p_venue: venueId, p_member: memberId, p_limit: title31.historyLimit });
+    if (error) throw error;
+    const ownerOf = title31.ownerOf(memberId, new Set((data || []).map((r) => r.id)), linked);
+    const own = title31.aggregate(rows.filter((row) => ownerOf(row) === memberId), memberId, 'Member', 'member');
+    const diff = compareMemberTitle31(own ? { cash_in: own.cash_in, cash_out: own.cash_out } : null, rawMemberTitle31Cash(rows, memberId));
+    return diff ? { member_id: memberId, ...diff } : null;
+  });
+  return { members: members.length, findings: compared.filter(Boolean) };
+}
+
 /** Venues with any cage row in the look-back window. */
 export async function venuesWithRecentCageActivity(db, now) {
   const since = new Date(now.getTime() - ACTIVITY_LOOKBACK_HOURS * 3600 * 1000).toISOString();
@@ -324,7 +438,10 @@ export async function runCageReconciliation(db, deps = {}) {
       if (!day.activity) return { venueId, dayKey, skipped: true };
       const verdict = compareDrawerFigures(day.figures);
       const drawers = deps.drawerRecords ? await deps.drawerRecords(db, venueId, dayKey) : [];
-      return { venueId, dayKey, day, verdict, drawers };
+      const title31 = deps.title31
+        ? await title31ByMemberForDay(db, venueId, businessDayRange(dayKey, timeZone, rolloverHour), deps.title31)
+        : null;
+      return { venueId, dayKey, day, verdict, drawers, title31 };
     } catch (err) {
       return { venueId, error: String(err?.message || err).slice(0, 240) };
     }
@@ -334,6 +451,8 @@ export async function runCageReconciliation(db, deps = {}) {
   const errors = [];
   const legsUnavailable = {};
   let checked = 0;
+  let membersCompared = 0;
+  if (!deps.title31) legsUnavailable.title31_by_member = 'no Title 31 reader was given';
   for (const r of results) {
     if (r.error) { errors.push({ venue_id: r.venueId, error: r.error }); continue; }
     if (r.skipped) continue;
@@ -358,6 +477,12 @@ export async function runCageReconciliation(db, deps = {}) {
         spread: r.verdict.spread,
       });
     }
+    if (r.title31) {
+      membersCompared += r.title31.members;
+      for (const m of r.title31.findings) {
+        findings.push({ venue_id: r.venueId, business_date: r.dayKey, check: 'title31_by_member', reference: 'raw_ledger', ...m });
+      }
+    }
     for (const custodyIssue of auditDeskCustodyInvariants(r.day.desk_customization)) {
       findings.push({
         venue_id: r.venueId,
@@ -370,6 +495,7 @@ export async function runCageReconciliation(db, deps = {}) {
     ok: findings.length === 0 && errors.length === 0,
     venues_seen: venues.length,
     checked,
+    title31_members_compared: membersCompared,
     findings,
     errors,
     legs_unavailable: legsUnavailable,
