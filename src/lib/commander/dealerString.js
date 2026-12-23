@@ -8,7 +8,15 @@
  * longest rested first; otherwise the longest-resting dealer on break, never
  * the dealer who is about to go to break. Rest is measured from the break start
  * when there is one, else from the end of the dealer's last down.
+ *
+ * A dealer on a timed break-table break (`break_ends_at` still ahead, see
+ * dealerBreakTable.js) is never picked: only a person can cut that break short.
  */
+export function isOnTimedBreak(dealer, nowMs = Date.now()) {
+  const ends = dealer?.current_status === 'on_break' && dealer.break_ends_at ? Date.parse(dealer.break_ends_at) : NaN;
+  return Number.isFinite(ends) && ends > nowMs;
+}
+
 export function dealerRestScore(dealer, lastEndedMs) {
   if (dealer?.break_started_at) {
     const ts = new Date(dealer.break_started_at).getTime();
@@ -26,7 +34,7 @@ function lastEndedFor(lastEnded, id) {
 
 export function pickIncomingDealer({ dealers, dealingIds, goingToBreakId = null, lastEnded = null }) {
   const dealing = dealingIds instanceof Set ? dealingIds : new Set((dealingIds || []).map(String));
-  const free = (Array.isArray(dealers) ? dealers : []).filter((d) => d && d.is_active !== false && !dealing.has(String(d.id)));
+  const free = (Array.isArray(dealers) ? dealers : []).filter((d) => d && d.is_active !== false && !dealing.has(String(d.id)) && !isOnTimedBreak(d));
   const byRest = (a, b) => dealerRestScore(a, lastEndedFor(lastEnded, a.id)) - dealerRestScore(b, lastEndedFor(lastEnded, b.id));
   const onDeck = free.filter((d) => d.current_status !== 'off_duty' && d.current_status !== 'on_break').sort(byRest);
   if (onDeck.length) return onDeck[0];

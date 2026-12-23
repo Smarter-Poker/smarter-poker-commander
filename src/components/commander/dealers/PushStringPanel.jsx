@@ -29,6 +29,7 @@ import { useCommanderSync, broadcastChange } from '../../../lib/commander/useCom
 import useLastGoodData from '../../../lib/commander/useLastGoodData';
 import FloorDataStatus from '../shared/FloorDataStatus';
 import { SatinChip } from '../shared/Satin';
+import { isOnTimedBreak } from '../../../lib/commander/dealerString';
 
 const INTERVAL_OPTIONS = [20, 30, 40];
 const DEFAULT_BREAK_TABLE_MINUTES = 30;
@@ -271,7 +272,7 @@ export default function PushStringPanel({
 
   const incomingOnDeck = useMemo(() => {
     if (onDeck.length > 0) return onDeck[0];
-    const fallbackBreak = onBreak.find((d) => !lastSlot?.dealer_id || String(d.id) !== String(lastSlot.dealer_id));
+    const fallbackBreak = onBreak.find((d) => !isOnTimedBreak(d) && (!lastSlot?.dealer_id || String(d.id) !== String(lastSlot.dealer_id)));
     return fallbackBreak || null;
   }, [onDeck, onBreak, lastSlot]);
 

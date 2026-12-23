@@ -100,7 +100,8 @@ async function loadVenueStringContext(venueId) {
     .slice()
     .sort((a, b) => Number(a.table_number || 0) - Number(b.table_number || 0));
   const activeRots = Array.isArray(activeRotRes.data) ? activeRotRes.data : [];
-  const dealers = await dealersInPool(sb, venueId, Array.isArray(dealersRes.data) ? dealersRes.data : []);
+  const dealers = (await dealersInPool(sb, venueId, Array.isArray(dealersRes.data) ? dealersRes.data : []))
+    .map((d) => (timedBreaks.has(String(d.id)) ? { ...d, break_ends_at: timedBreaks.get(String(d.id)) } : d));
   const recentRots = Array.isArray(recentRotRes.data) ? recentRotRes.data : [];
 
   const dealerById = new Map(dealers.map((d) => [String(d.id), d]));
@@ -381,6 +382,11 @@ export async function advanceDealerString(req, res, venueId, staff) {
     if (receiptErr) throw receiptErr;
     let answer = receipt?.result || null;
     if (!answer) {
+      // The parts are pushed separately, so the whole-room check that one push
+      // makes in the database is made here before the first part is written.
+      if (i === 0 && plan.all_tables && plan.slots.length !== tables.length) {
+        return res.status(409).json({ success: false, error: { code: 'ROTATION_TABLES_CHANGED', message: 'The Active Tables Changed. Review The Rotation Again.' } });
+      }
       let incomingId = plan.incoming_id;
       if (i > 0) {
         const rested = pickIncomingDealer({

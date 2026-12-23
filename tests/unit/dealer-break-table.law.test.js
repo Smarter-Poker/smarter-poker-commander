@@ -19,6 +19,8 @@ import {
   withBreakTableMark,
 } from '../../src/lib/commander/dealerBreakTable';
 
+import { pickIncomingDealer } from '../../src/lib/commander/dealerString';
+
 const read = (rel) => readFileSync(new URL(`../../${rel}`, import.meta.url), 'utf8');
 const T0 = Date.parse('2026-12-22T20:00:00.000Z');
 const iso = (ms) => new Date(ms).toISOString();
@@ -184,5 +186,16 @@ describe('every way a dealer pushes in uses the one rule', () => {
     expect(route).toMatch(/denyUnlessRole\(res, staff, SUPERVISOR_ROLES/);
     expect(route).toMatch(/denyCrossVenue\(res, staff, table/);
     expect(route).toMatch(/withBreakTableMark\(table\.features, body\.break_table\)/);
+  });
+});
+
+describe('the thirty minutes are kept', () => {
+  const resting = (id, extra) => ({ id, current_status: 'on_break', break_started_at: iso(Date.now() - 5 * 60000), ...extra });
+  const timed = resting('timed', { break_ends_at: iso(Date.now() + 25 * 60000) });
+
+  it('an automatic pick never pulls a dealer off a timed break, even when nobody else is left', () => {
+    expect(pickIncomingDealer({ dealers: [timed], dealingIds: [] })).toBeNull();
+    expect(pickIncomingDealer({ dealers: [timed, resting('hand')], dealingIds: [] }).id).toBe('hand');
+    expect(pickIncomingDealer({ dealers: [{ ...timed, break_ends_at: iso(Date.now() - 1000) }], dealingIds: [] }).id).toBe('timed');
   });
 });

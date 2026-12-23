@@ -64,6 +64,10 @@ rested the table stays open so the floor sees it. Each part is its own
 `commander_floor_push` with its own receipt, so a retry of the same request
 replays finished parts and runs only the rest.
 
+No automatic pick (string push, tournament push, suggested relief) takes a
+dealer whose timed break is still running (`isOnTimedBreak`,
+`src/lib/commander/dealerString.js`). A person can still seat them.
+
 The release: the roster reads (`dealers`, `dealers/rotation`,
 `dealers/push-string`, `tournaments/[id]/dealers`) release finished timed
 breaks before they answer and return `break_ends_at` for the ones still out.
@@ -77,6 +81,7 @@ was relieved.
 
 - `tests/unit/clock-in-badge-then-pin.law.test.js`
 - `tests/unit/dealer-break-table.law.test.js`
+- `tests/unit/dealer-break-table-routes.test.js` (real push handlers)
 - `tests/unit/forgotten-shifts.law.test.js` (clock-in after a forgotten shift
   now takes badge and PIN)
 - `tests/e2e/tablet-quick-claim-and-staff-qr.spec.ts` (tablet points to the

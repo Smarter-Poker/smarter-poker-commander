@@ -220,7 +220,9 @@ async function readRestedDealers(supabase, venueId) {
     ]);
     if (rosterRes.error) throw rosterRes.error;
     if (openRes.error) throw openRes.error;
-    const pool = await dealersInPool(supabase, venueId, rosterRes.data || []);
+    const timedBreaks = await settleBreakTableBreaks(supabase, venueId);
+    const pool = (await dealersInPool(supabase, venueId, rosterRes.data || []))
+      .map((d) => (timedBreaks.has(String(d.id)) ? { ...d, break_ends_at: timedBreaks.get(String(d.id)) } : d));
     const dealingIds = new Set((openRes.data || []).map((r) => String(r.dealer_id)));
     const picked = [];
     for (;;) {
