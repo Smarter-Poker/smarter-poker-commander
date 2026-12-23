@@ -45,8 +45,9 @@ named `check_in_at`.
 - `tests/unit/commanderVisits.test.js`: the routes and the helpers.
 - SQL law 6 (`dropped-function-callers-unchecked`, `check-sql-migration-laws.mjs`): a migration
   that drops a function must ask the live catalog whether any body still calls it, and stop if
-  one does. The World Hub copy of the gate carries the same law (the 2026-05-13 drop came from
-  there), and Club Arena's rehearsal re-checks the callers of a dropped function.
+  one does. World Hub, where the 2026-05-13 drop came from, gets the same rule in
+  `check-dropped-function-callers.mjs`, and Club Arena's rehearsal re-checks the callers of a
+  dropped function. Each ships in its own repository.
 
 Restoring a room after a mistaken Force Close puts the clocks back but not the visits: the hours
 up to the close are kept, and the next seat opens a new visit.
