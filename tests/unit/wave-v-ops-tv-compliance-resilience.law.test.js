@@ -285,11 +285,11 @@ describe('Wave V.5 — Player-Driven Interest Lists Crowd-Trigger', () => {
   it('groups active waiting entries by (game_type, stakes) and flags ready_to_launch >= 5', () => {
     expect(DEFAULT_INTEREST_THRESHOLD).toBe(5);
     const rows = [
-      { id: '1', game_type: 'plo', stakes: '2/5', status: 'waiting', signup_method: 'checked_in' },
+      { id: '1', game_type: 'plo', stakes: '2/5', status: 'waiting', signup_method: 'web', checked_in_at: '2026-12-01T18:00:00Z' },
       { id: '2', game_type: 'PLO', stakes: '$2/$5', status: 'waiting', signup_method: 'walk_in' },
       { id: '3', game_type: 'PLO', stakes: '$2/$5', status: 'waiting', signup_method: 'web' },
       { id: '4', game_type: 'PLO', stakes: '$2/$5', status: 'waiting', signup_method: 'walk_in' },
-      { id: '5', game_type: 'PLO', stakes: '$2/$5', status: 'waiting', signup_method: 'checked_in' },
+      { id: '5', game_type: 'PLO', stakes: '$2/$5', status: 'waiting', signup_method: 'web', checked_in_at: '2026-12-01T18:00:00Z' },
       { id: '6', game_type: 'nlh', stakes: '1/3', status: 'waiting', signup_method: 'web' },
       { id: '7', game_type: 'nlh', stakes: '1/3', status: 'seated', signup_method: 'walk_in' },
     ];
@@ -362,7 +362,8 @@ describe('Wave V.7 — Waitlist Transparency & Anti-Bump Audit Trail', () => {
       waitlistRows: [
         {
           status: 'seated',
-          signup_method: 'checked_in',
+          signup_method: 'web',
+          checked_in_at: '2026-12-03T17:50:00Z',
           pass_count: 0,
           last_called_at: '2026-12-03T18:00:00Z',
           seated_at: '2026-12-03T18:04:00Z',

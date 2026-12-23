@@ -45,10 +45,10 @@ export function createSandboxState(venueName = 'Demo Poker Room') {
       { id: 'sb-t3', table_number: 3, game_type: 'PLO', stakes: '$1/$2', seated: 6, max_seats: 9, status: 'in_use' },
     ],
     waitlist: [
-      { id: 'sb-w1', player_name: 'Alex R.', game_type: 'NLH', stakes: '$1/$3', status: 'waiting', signup_method: 'checked_in' },
+      { id: 'sb-w1', player_name: 'Alex R.', game_type: 'NLH', stakes: '$1/$3', status: 'waiting', signup_method: 'web', checked_in_at: '2026-12-01T18:00:00.000Z' },
       { id: 'sb-w2', player_name: 'Jordan M.', game_type: 'NLH', stakes: '$1/$3', status: 'waiting', signup_method: 'walk_in' },
       { id: 'sb-w3', player_name: 'Casey T.', game_type: 'NLH', stakes: '$2/$5', status: 'waiting', signup_method: 'web' },
-      { id: 'sb-w4', player_name: 'Morgan K.', game_type: 'PLO', stakes: '$1/$2', status: 'waiting', signup_method: 'checked_in' },
+      { id: 'sb-w4', player_name: 'Morgan K.', game_type: 'PLO', stakes: '$1/$2', status: 'waiting', signup_method: 'web', checked_in_at: '2026-12-01T18:00:00.000Z' },
     ],
     highHand: {
       player_name: 'Taylor S.',

@@ -158,7 +158,12 @@ function evalPgImatch(cell, pattern) {
     if (kind === 'contains') return jsonContains(cell, val);
     if (kind === 'eq') return cell !== null && cell !== undefined && String(cell) === String(val);
     if (kind === 'neq') return String(cell) !== String(val);
-    if (kind === 'ilike') return typeof cell === 'string' && cell.toLowerCase() === String(val).toLowerCase();
+    if (kind === 'ilike') {
+      if (typeof cell !== 'string') return false;
+      // An unescaped % matches any run of characters, as in Postgres.
+      const parts = String(val).split(/(?<!\\)%/).map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+      return parts.length === 1 ? cell.toLowerCase() === String(val).toLowerCase() : new RegExp(`^${parts.join('.*')}$`, 'is').test(cell);
+    }
     if (kind === 'like') return typeof cell === 'string' && new RegExp(`^${String(val).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*')}$`, 's').test(cell);
     if (kind === 'in') return val.map(String).includes(String(cell));
     if (kind === 'not') {

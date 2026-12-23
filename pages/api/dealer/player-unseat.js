@@ -178,6 +178,7 @@ export default async function handler(req, res) {
                               venueId: resolvedVenueId,
                               tableNumber: seatRow.table_number,
                               seatNumber: seatRow.seat_number,
+                              memberId: seatRow.member_id,
                           }), 'dealer/player-unseat:commander_seats.update', { venueId: resolvedVenueId });
 
                           broadcastTableSync({
@@ -342,6 +343,7 @@ export default async function handler(req, res) {
                   venueId: session.venue_id,
                   tableNumber: session.table_number,
                   seatNumber: session.seat_number,
+                  memberId: session.member_id,
               }), 'dealer/player-unseat:commander_seats.update', { venueId: session.venue_id });
           } catch (e) {
               console.warn('Seat clear failed (non-fatal):', e.message);

@@ -1999,7 +1999,7 @@ async function actGenerateSchedule(req, res, league, staff, body) {
   if (insErr) throw insErr;
 
   const createdList = created || [];
-  const firstLabel = formatDateKey(plannedStarts[0], tz);
+  const firstLabel = formatDateKey(businessDateKey(plannedStarts[0], tz));
   await writeLeagueAudit(
     sb,
     league,
@@ -2237,7 +2237,9 @@ async function actLaunchTocFinale(req, res, league, staff, body) {
     .insert({
       venue_id: venueId,
       name,
-      tournament_type: cfg.game_variant || 'NLH',
+      // The game (NLH, PLO) is the variant; the type is the format.
+      tournament_type: 'freezeout',
+      variant: cfg.game_variant || 'NLH',
       buyin_amount: buyinAmount,
       buyin_fee: 0,
       starting_chips: cfg.championship_base_stack || 20000,
@@ -2276,20 +2278,32 @@ async function actLaunchTocFinale(req, res, league, staff, body) {
   try {
     const voucherLines = qualifiers.slice(0, 60).map((q) => ({
       venue_id: venueId,
-      job_type: 'toc_seat_voucher',
+      job_type: 'custom',
       status: 'queued',
+      source: 'league_finale',
+      title: 'Finale Seat Voucher',
+      receipt_count: 1,
+      created_by: staffUuid(staff),
       payload: {
-        tournament_id: tournament.id,
-        tournament_name: tournament.name,
-        league_name: league.name,
-        player_name: q.player_name || 'Qualifier',
-        rank: q.rank,
-        points: q.points,
-        starting_chips: Number(q.championship_chips) || Number(cfg.championship_base_stack) || 20000,
+        receipts: [{
+          receipt_kind: 'cashier_receipt',
+          venueName: staff?.venue_name || 'Club Commander',
+          title: 'Finale Seat Voucher',
+          subtitle: tournament.name,
+          lines: [
+            { label: 'Player', value: q.player_name || 'Qualifier' },
+            { label: 'League', value: league.name },
+            { label: 'Rank', value: String(q.rank ?? '') },
+            { label: 'Points', value: String(q.points ?? '') },
+          ],
+          total: `Starting Chips ${(Number(q.championship_chips) || Number(cfg.championship_base_stack) || 20000).toLocaleString('en-US')}`,
+          footer: ['Smarter.Poker Club Commander'],
+        }],
       },
     }));
     const { error: pErr } = await sb.from('commander_print_jobs').insert(voucherLines);
-    if (!pErr) printJobsQueued = voucherLines.length;
+    if (pErr) console.warn('[leagues/season] finale voucher print warning:', pErr.message || pErr);
+    else printJobsQueued = voucherLines.length;
   } catch { /* non-fatal if print jobs table unavailable in mocks */ }
 
   await writeLeagueAudit(
@@ -2974,62 +2988,72 @@ async function actPayDuesComp(req, res, league, staff, body) {
   }
 
   const curBalance = Number(member.comp_balance) || 0;
-  if (curBalance < amount) {
-    return sendError(res, 409, 'INSUFFICIENT_COMP_BALANCE', `Insufficient Comp Balance ($${curBalance.toFixed(2)} Available, $${amount.toFixed(2)} Required)`);
-  }
-
-  const nextBalance = Math.round((curBalance - amount) * 100) / 100;
-  const prevRedeemed = Number(member.comp_lifetime_redeemed) || 0;
-  const nextRedeemed = Math.round((prevRedeemed + amount) * 100) / 100;
-  const receiptRef = `COMP-DUES-${league.id.slice(0, 6).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
   const fullName = [member.first_name, member.last_name].filter(Boolean).join(' ').trim() || 'Member';
   const nowIso = new Date().toISOString();
+  const duesKey = `league_dues:${league.id}:${member.id}`;
+  let receiptRef = `COMP-DUES-${league.id.slice(0, 6).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
+  let balanceAfter = Math.round((curBalance - amount) * 100) / 100;
 
-  // Optimistic concurrency guard: only deduct if comp_balance still matches
-  const { data: updatedMember, error: balErr } = await sb
-    .from('commander_members')
-    .update({
-      comp_balance: nextBalance,
-      comp_lifetime_redeemed: nextRedeemed,
-    })
-    .eq('id', member.id)
-    .eq('venue_id', venueId)
-    .eq('comp_balance', curBalance)
-    .select('id, comp_balance')
-    .maybeSingle();
-  if (balErr) throw balErr;
-  if (!updatedMember) {
-    return sendError(res, 409, 'COMP_BALANCE_CONFLICT', 'Comp Balance Changed Concurrently. Retry Checkout');
-  }
+  // Dues already on the comp ledger while the roster is unpaid (checked
+  // above) mean an earlier attempt stopped part way. Finish it on that entry;
+  // the comps are not taken twice.
+  const { data: taken, error: takenErr } = await sb.from('commander_member_comp_log')
+    .select('id, notes').eq('idempotency_key', duesKey).maybeSingle();
+  if (takenErr) throw takenErr;
+  if (taken) {
+    const { data: voided, error: voidedErr } = await sb.from('commander_member_comp_log')
+      .select('id').eq('venue_id', venueId).eq('type', 'void').like('notes', `VOID-REF:${taken.id} |%`).limit(1);
+    if (voidedErr) throw voidedErr;
+    if (voided?.length) return sendError(res, 409, 'DUES_VOIDED', 'This Dues Payment Was Voided. Collect The Dues At The Cage');
+    receiptRef = taken.notes || receiptRef;
+    balanceAfter = curBalance;
+  } else {
+    if (curBalance < amount) {
+      return sendError(res, 409, 'INSUFFICIENT_COMP_BALANCE', `Insufficient Comp Balance ($${curBalance.toFixed(2)} Available, $${amount.toFixed(2)} Required)`);
+    }
+    const prevRedeemed = Number(member.comp_lifetime_redeemed) || 0;
+    const nextRedeemed = Math.round((prevRedeemed + amount) * 100) / 100;
 
-  const refundBalanceOnFailure = async () => {
-    const { error: rbErr } = await sb
+    // Optimistic concurrency guard: only deduct if comp_balance still matches
+    const { data: updatedMember, error: balErr } = await sb
       .from('commander_members')
-      .update({
-        comp_balance: curBalance,
-        comp_lifetime_redeemed: prevRedeemed,
-      })
+      .update({ comp_balance: balanceAfter, comp_lifetime_redeemed: nextRedeemed })
       .eq('id', member.id)
       .eq('venue_id', venueId)
-      .eq('comp_balance', nextBalance);
-    if (rbErr) console.error('[leagues/season] CRITICAL comp refund rollback failed:', rbErr.message || rbErr);
-  };
+      .eq('comp_balance', curBalance)
+      .select('id, comp_balance')
+      .maybeSingle();
+    if (balErr) throw balErr;
+    if (!updatedMember) {
+      return sendError(res, 409, 'COMP_BALANCE_CONFLICT', 'Comp Balance Changed Concurrently. Retry Checkout');
+    }
 
-  const { error: logErr } = await sb.from('commander_member_comp_log').insert({
-    member_id: member.id,
-    venue_id: venueId,
-    type: 'redeem',
-    amount: -amount,
-    balance_after: nextBalance,
-    comp_category: 'league_dues',
-    reason: `League Season Dues: ${league.name}`,
-    processed_by: staffUuid(staff),
-    idempotency_key: `league_dues:${league.id}:${member.id}`,
-    notes: receiptRef,
-  });
-  if (logErr) {
-    await refundBalanceOnFailure();
-    throw logErr;
+    const refundBalanceOnFailure = async () => {
+      const { error: rbErr } = await sb
+        .from('commander_members')
+        .update({ comp_balance: curBalance, comp_lifetime_redeemed: prevRedeemed })
+        .eq('id', member.id)
+        .eq('venue_id', venueId)
+        .eq('comp_balance', balanceAfter);
+      if (rbErr) console.error('[leagues/season] CRITICAL comp refund rollback failed:', rbErr.message || rbErr);
+    };
+
+    const { error: logErr } = await sb.from('commander_member_comp_log').insert({
+      member_id: member.id,
+      venue_id: venueId,
+      type: 'redeem',
+      amount: -amount,
+      balance_after: balanceAfter,
+      comp_category: 'league_dues',
+      reason: `League Season Dues: ${league.name}`,
+      processed_by: staffUuid(staff),
+      idempotency_key: duesKey,
+      notes: receiptRef,
+    });
+    if (logErr) {
+      await refundBalanceOnFailure();
+      throw logErr;
+    }
   }
 
   const { error: memErr } = await sb.from('commander_league_memberships').upsert(
@@ -3049,10 +3073,9 @@ async function actPayDuesComp(req, res, league, staff, body) {
     },
     { onConflict: 'league_id,player_key' }
   );
-  if (memErr) {
-    await refundBalanceOnFailure();
-    throw memErr;
-  }
+  // The deduction and its ledger entry stand together. Refunding only the
+  // balance left an entry that blocked every retry; the retry finishes above.
+  if (memErr) throw memErr;
 
   await writeLeagueAudit(
     sb,
@@ -3060,7 +3083,7 @@ async function actPayDuesComp(req, res, league, staff, body) {
     staff,
     'dues_paid_comp',
     `Collected $${amount.toFixed(2)} season dues via comp balance for ${fullName}`,
-    { member_id: member.id, amount, balance_before: curBalance, balance_after: nextBalance, receipt_ref: receiptRef }
+    { member_id: member.id, amount, balance_before: curBalance, balance_after: balanceAfter, receipt_ref: receiptRef }
   );
 
   invalidateLeagueBoardCache(league.id);
@@ -3074,8 +3097,8 @@ async function actPayDuesComp(req, res, league, staff, body) {
       player_name: fullName,
       amount,
       balance_before: curBalance,
-      balance_after: nextBalance,
-      remaining_comp_balance: nextBalance,
+      balance_after: balanceAfter,
+      remaining_comp_balance: balanceAfter,
       receipt_ref: receiptRef,
     },
   });

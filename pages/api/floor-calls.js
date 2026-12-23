@@ -5,11 +5,9 @@
  * PUT  /api/commander/floor-calls - Acknowledge/en_route/resolve/release/cancel a floor call
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
-import { createHmac, timingSafeEqual } from 'node:crypto';
-import { DEFAULT_UNDO_TTL_MS } from '../../src/lib/commander/undoBus';
-import { deriveSessionSubkey, guardStaff } from '../../src/lib/commander/auth';
+import { transitionFloorCall } from '../../src/lib/commander/floorCallTransition';
+import { guardStaff } from '../../src/lib/commander/auth';
 import { guardStaffOrTvRead } from '../../src/lib/commander/deviceCredential';
-import { canRoleAccessRoute } from '../../src/lib/commander/roleAccess';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
@@ -29,23 +27,8 @@ function getSupabase() {
 }
 
 const VALID_PRIORITIES = ['urgent', 'high', 'normal', 'low'];
-const VALID_STATUSES = ['pending', 'acknowledged', 'en_route', 'resolved', 'cancelled'];
 const DUPLICATE_WINDOW_MS = 30 * 1000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-// Only the operator who just resolved this exact call may use its Undo action.
-function undoSignature(call, expiresAt) {
-  return createHmac('sha256', deriveSessionSubkey('floor-call-undo'))
-    .update(JSON.stringify([call.id, call.venue_id, call.responded_by, call.responded_at, call.resolution, expiresAt]))
-    .digest('hex');
-}
-
-function validUndo(token, call, actorId) {
-  if (call.status !== 'resolved' || String(call.responded_by) !== String(actorId) || typeof token !== 'string') return false;
-  const match = /^(\d{13})\.([a-f0-9]{64})$/.exec(token);
-  if (!match || Number(match[1]) <= Date.now()) return false;
-  return timingSafeEqual(Buffer.from(match[2], 'hex'), Buffer.from(undoSignature(call, Number(match[1])), 'hex'));
-}
 
 // Auth: STAFF - requires valid staff session
 export const MAX_CALLED_BY = 80;
@@ -344,100 +327,14 @@ export default async function handler(req, res) {
 
       // PUT - Acknowledge, en_route, resolve, release (pending), or cancel
       if (req.method === 'PUT') {
-        if (!canRoleAccessRoute(staffResult.role, '/commander/floor-calls')) {
-          return res.status(403).json({ success: false, error: 'Floor Dispatch Access Required' });
-        }
         const body = req.body && typeof req.body === 'object' ? req.body : {};
-        const { id, status, resolution } = body;
-        if (!id || !status) {
-          return res.status(400).json({ success: false, error: 'Call ID And Status Are Required' });
-        }
-        if (!VALID_STATUSES.includes(status)) {
-          return res.status(400).json({ success: false, error: 'Invalid Floor Call Status' });
-        }
-
-        const { data: existing, error: fetchErr } = await getSupabase()
-          .from('commander_floor_calls')
-          .select('id, status, created_at, responded_at, responded_by, venue_id, resolution')
-          .eq('id', id)
-          .maybeSingle();
-
-        if (fetchErr) {
-          console.warn('Floor call lookup error:', fetchErr);
-          return res.status(500).json({ success: false, error: 'Internal Server Error' });
-        }
-
-        if (!existing) {
-          return res.status(404).json({ success: false, error: 'Floor Call Not Found' });
-        }
-
-        if (denyCrossVenue(res, staffResult, existing, 'Floor Call')) return;
-
-        const now = new Date().toISOString();
-        const updates = { status };
-        // Always derive responder identity from authenticated staff session (never trust client-supplied responded_by)
+        const moved = await transitionFloorCall(getSupabase(), {
+          staff: staffResult, id: body.id, status: body.status, resolution: body.resolution, undoToken: body.undo_token,
+        });
+        if (moved.foreign) return denyCrossVenue(res, staffResult, moved.foreign, 'Floor Call');
+        if (moved.refusal) return res.status(moved.refusal.status).json({ success: false, error: moved.refusal.message });
+        const data = moved.call;
         const actorId = staffResult.id || staffResult.user_id || staffResult.linked_user_id || null;
-
-        if (!actorId) return res.status(403).json({ success: false, error: 'Staff Identity Required' });
-        const managerRelease = status === 'pending' && ['owner', 'manager', 'admin'].includes(staffResult.role);
-        if (!managerRelease && existing.responded_by && String(existing.responded_by) !== String(actorId)) {
-          return res.status(409).json({ success: false, error: 'Another Operator Has Claimed This Call' });
-        }
-        const undoRequested = body.undo_token !== undefined;
-        const undo = undoRequested && status === 'pending' && validUndo(body.undo_token, existing, actorId);
-        if (undoRequested && !undo) {
-          return res.status(409).json({ success: false, error: 'This Undo Is No Longer Available. Refresh The Queue.' });
-        }
-        if (status === existing.status) {
-          return res.status(200).json({ success: true, data: existing });
-        }
-        const allowed = {
-          pending: ['acknowledged', 'en_route', 'resolved', 'cancelled'],
-          acknowledged: ['en_route', 'pending', 'resolved', 'cancelled'],
-          en_route: ['pending', 'resolved', 'cancelled'],
-        };
-        if (!undo && !allowed[existing.status]?.includes(status)) {
-          return res.status(409).json({ success: false, error: 'This Call Has Already Changed. Refresh The Queue.' });
-        }
-
-        if (status === 'pending') {
-          // Release / unclaim back to open floor queue
-          if (undo) updates.resolution = null;
-          updates.responded_by = null;
-          updates.responded_at = null;
-        }
-
-        if (status === 'acknowledged' || status === 'en_route') {
-          if (actorId) updates.responded_by = actorId;
-          if (!existing.responded_at) {
-            updates.responded_at = now;
-          }
-        }
-
-        if (status === 'resolved') {
-          updates.resolution = resolution || 'Resolved';
-          if (actorId && !existing.responded_by) updates.responded_by = actorId;
-          if (!existing.responded_at) {
-            updates.responded_at = now;
-          }
-        }
-
-        if (status === 'cancelled') {
-          updates.resolution = resolution || 'Cancelled';
-        }
-
-        let update = getSupabase()
-          .from('commander_floor_calls')
-          .update(updates)
-          .eq('id', id)
-          .eq('venue_id', existing.venue_id)
-          .eq('status', existing.status);
-        update = existing.responded_by ? update.eq('responded_by', existing.responded_by) : update.is('responded_by', null);
-        if (undo) update = update.eq('resolution', existing.resolution).eq('responded_at', existing.responded_at);
-        const { data, error } = await update.select().maybeSingle();
-
-        if (error) throw error;
-        if (!data) return res.status(409).json({ success: false, error: 'Another Operator Updated This Call' });
 
         const responderName = data.responded_by
           ? (actorId && String(data.responded_by) === String(actorId)
@@ -445,10 +342,9 @@ export default async function handler(req, res) {
             : (UUID_RE.test(String(data.responded_by)) ? 'Floor Staff' : String(data.responded_by)))
           : null;
 
-        const expiresAt = Date.now() + DEFAULT_UNDO_TTL_MS;
         return res.status(200).json({
           success: true,
-          ...(status === 'resolved' ? { undo_token: `${expiresAt}.${undoSignature(data, expiresAt)}` } : {}),
+          ...(moved.undoToken ? { undo_token: moved.undoToken } : {}),
           data: { ...data, responded_by_name: responderName },
         });
       }

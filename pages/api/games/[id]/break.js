@@ -1,5 +1,6 @@
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardWriteStaff } from '../../../../src/lib/commander/auth';
+import { closeDepartedPlayerSessions } from '../../../../src/lib/commander/playerSessionClose';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { floorTransaction } from '../../../../src/lib/commander/floorOperationServer';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
@@ -45,8 +46,19 @@ export default async function handler(req, res) {
     }
     const plan = { game_id: gameId, dry_run: body.dry_run === true };
     if (!plan.dry_run) plan.expected = body.expected;
+    // Who is at the table, read before it empties: a player the break sends to
+    // the list instead of a seat has left the game, so their visit ends.
+    let seated = [];
+    if (!plan.dry_run) {
+      const { data, error } = await getSupabase().from('commander_seats').select('player_id')
+        .eq('game_id', gameId).in('status', ['occupied', 'away']).limit(30);
+      if (error) console.warn('[games/break] seat read warning:', error.message || error);
+      seated = data || [];
+    }
     return await floorTransaction(res, body.request_id, p_key => getSupabase().rpc('commander_floor_break', {
       p_venue: staff.venue_id, p_key, p_plan: plan,
+    }), 200, () => closeDepartedPlayerSessions(getSupabase(), {
+      venueId: staff.venue_id, playerIds: seated.map((s) => s.player_id),
     }));
   } catch (err) {
     try { reportApiError(err, req); } catch (_e) { console.warn('[games/break] report failed'); }

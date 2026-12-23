@@ -155,6 +155,7 @@ describe('2. Waitlist TV Display - resolveWaitlistFreerollBadge Off-Peak Window 
       status: 'qualifying',
       qualification_type: 'cash_hours',
       qualification_game_types: ['nlh', 'plo'],
+      venue_time_zone: 'America/New_York',
       settings: {
         off_peak_multiplier: 2,
         off_peak_schedule: 'Mon-Thu 10AM-4PM',
@@ -163,16 +164,18 @@ describe('2. Waitlist TV Display - resolveWaitlistFreerollBadge Off-Peak Window 
   ];
 
   it('shows 2x Freeroll Hours Active badge ONLY during the active off-peak window', () => {
-    // Monday 11:30 UTC -> INSIDE Mon-Thu 10AM-4PM
-    expect(resolveWaitlistFreerollBadge('NLH $1/$2', offPeakFreerolls, '2026-12-14T11:30:00Z')).toBe(
+    // The room's own clock: Monday 11:30 AM in New York -> INSIDE Mon-Thu 10AM-4PM
+    expect(resolveWaitlistFreerollBadge('NLH $1/$2', offPeakFreerolls, '2026-12-14T16:30:00Z')).toBe(
       '2x Freeroll Hours Active'
     );
-    // Monday 18:30 UTC -> OUTSIDE Mon-Thu 10AM-4PM
-    expect(resolveWaitlistFreerollBadge('NLH $1/$2', offPeakFreerolls, '2026-12-14T18:30:00Z')).toBe('');
-    // Saturday 12:00 UTC -> OUTSIDE Mon-Thu 10AM-4PM
-    expect(resolveWaitlistFreerollBadge('NLH $1/$2', offPeakFreerolls, '2026-12-19T12:00:00Z')).toBe('');
+    // Monday 6:30 PM -> OUTSIDE Mon-Thu 10AM-4PM
+    expect(resolveWaitlistFreerollBadge('NLH $1/$2', offPeakFreerolls, '2026-12-14T23:30:00Z')).toBe('');
+    // Monday 11:30 UTC is 6:30 AM there -> OUTSIDE
+    expect(resolveWaitlistFreerollBadge('NLH $1/$2', offPeakFreerolls, '2026-12-14T11:30:00Z')).toBe('');
+    // Saturday noon -> OUTSIDE Mon-Thu 10AM-4PM
+    expect(resolveWaitlistFreerollBadge('NLH $1/$2', offPeakFreerolls, '2026-12-19T17:00:00Z')).toBe('');
     // Non-matching game type even during off-peak window
-    expect(resolveWaitlistFreerollBadge('LHE $4/$8', offPeakFreerolls, '2026-12-14T11:30:00Z')).toBe('');
+    expect(resolveWaitlistFreerollBadge('LHE $4/$8', offPeakFreerolls, '2026-12-14T16:30:00Z')).toBe('');
   });
 
   it('supports Late Night off-peak schedules and still renders always-on stake_multipliers', () => {
@@ -180,16 +183,17 @@ describe('2. Waitlist TV Display - resolveWaitlistFreerollBadge Off-Peak Window 
       {
         status: 'qualifying',
         qualification_type: 'cash_hours',
+        venue_time_zone: 'America/New_York',
         off_peak_multiplier: 2,
         off_peak_schedule: 'Late Night 1AM-6AM',
         settings: { stake_multipliers: { '$2/$5': 1.5 } },
       },
     ];
-    // 02:30 UTC -> inside Late Night 1AM-6AM -> 2x beats 1.5x
-    expect(resolveWaitlistFreerollBadge('NLH $2/$5', lateNightFreerolls, '2026-12-14T02:30:00Z')).toBe(
+    // 2:30 AM in New York -> inside Late Night 1AM-6AM -> 2x beats 1.5x
+    expect(resolveWaitlistFreerollBadge('NLH $2/$5', lateNightFreerolls, '2026-12-14T07:30:00Z')).toBe(
       '2x Freeroll Hours Active'
     );
-    // 18:30 UTC -> outside Late Night 1AM-6AM -> falls back to 1.5x stake multiplier on $2/$5, empty on $1/$2
+    // 1:30 PM -> outside Late Night 1AM-6AM -> falls back to 1.5x stake multiplier on $2/$5, empty on $1/$2
     expect(resolveWaitlistFreerollBadge('NLH $2/$5', lateNightFreerolls, '2026-12-14T18:30:00Z')).toBe(
       '1.5x Freeroll Hours Active'
     );

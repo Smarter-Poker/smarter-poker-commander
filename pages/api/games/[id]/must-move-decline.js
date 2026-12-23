@@ -24,6 +24,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { computeSessionBillableDuration } from '../../../../src/lib/commander/compRateEarning';
 import { planSessionSettlement, returnUnusedPrepaidMinutes } from '../../../../src/lib/commander/sessionSettlement';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
+import { closeDepartedPlayerSessions } from '../../../../src/lib/commander/playerSessionClose';
 import { releaseTableSeatsForGameSeats } from '../../../../src/lib/commander/tableSeatMirror';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import {
@@ -211,6 +212,7 @@ export default async function handler(req, res) {
           await returnUnusedPrepaidMinutes(supabase, { session: ended, plan, route: 'games/must-move-decline' });
         }
       }
+      await closeDepartedPlayerSessions(supabase, { venueId: game.venue_id, playerIds: [declined.player_id], nowIso });
       const nextCount = Math.max(0, (seats || []).length - 1);
       const countUpd = await supabase
         .from('commander_games')

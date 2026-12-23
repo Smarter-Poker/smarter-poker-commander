@@ -259,6 +259,9 @@ async function handleGet(req, res, authStaff) {
     }
 
     const rangeStartIso = startBounds.start;
+    // Overtime is weekly, so the week the range opens in is read from its
+    // Sunday. Those earlier shifts only fill the 40 hours; they are not listed.
+    const weekStartIso = businessDayRange(startOfWeekKey(startKey, 0) || startKey, timeZone, rolloverHour)?.start || rangeStartIso;
     const rangeEndIso = new Date(new Date(endBounds.end).getTime() - 1).toISOString();
 
     const rangeRead = readAllPages(() => {
@@ -266,7 +269,7 @@ async function handleGet(req, res, authStaff) {
         .from('commander_time_clock')
         .select('*')
         .eq('venue_id', venue_id)
-        .gte('clock_in', rangeStartIso)
+        .gte('clock_in', weekStartIso)
         .lte('clock_in', rangeEndIso);
       if (!canViewAllStaff) q = q.eq('staff_id', selfStaffId);
       return q;
@@ -293,8 +296,10 @@ async function handleGet(req, res, authStaff) {
     for (const row of openResult.rows || []) {
       mergedMap.set(row.id, row);
     }
+    const rangeStartMs = Date.parse(rangeStartIso);
+    const earlierThisWeek = (rangeResult.rows || []).filter((row) => Date.parse(row.clock_in) < rangeStartMs);
     for (const row of rangeResult.rows || []) {
-      mergedMap.set(row.id, row);
+      if (Date.parse(row.clock_in) >= rangeStartMs) mergedMap.set(row.id, row);
     }
     const mergedRows = [...mergedMap.values()].sort(
       (a, b) => new Date(b.clock_in).getTime() - new Date(a.clock_in).getTime()
@@ -339,7 +344,6 @@ async function handleGet(req, res, authStaff) {
 
     // Per-employee rollup + weekly >40h overtime computation
     const byStaffMap = new Map();
-    const staffWeekHours = new Map(); // `${staff_id}:${weekStart}` -> hours
 
     for (const entry of entries) {
       const sid = String(entry.staff_id);
@@ -364,18 +368,25 @@ async function handleGet(req, res, authStaff) {
       const hrs = parseFloat(entry.hours_worked || 0) || 0;
       if (hrs > 0) {
         agg.total_hours += hrs;
-        const dayK = businessDateKey(new Date(entry.clock_in), timeZone, rolloverHour) || todayKey;
-        const wk = startOfWeekKey(dayK, 0) || dayK;
-        const wkKey = `${sid}:${wk}`;
-        staffWeekHours.set(wkKey, (staffWeekHours.get(wkKey) || 0) + hrs);
       }
     }
 
-    // Calculate regular vs overtime (>40h/week)
+    // Regular vs overtime: hours past 40 in a Sunday week, in the order worked.
+    // Only the overtime falling on a listed shift is reported.
     const overtimeByStaff = new Map();
-    for (const [wkKey, hrs] of staffWeekHours.entries()) {
-      const sid = wkKey.split(':')[0];
-      const ot = Math.max(0, hrs - 40);
+    const staffWeekHours = new Map(); // `${staff_id}:${weekStart}` -> hours so far
+    const weekShifts = [...entries, ...earlierThisWeek]
+      .sort((a, b) => Date.parse(a.clock_in) - Date.parse(b.clock_in));
+    for (const shift of weekShifts) {
+      const hrs = parseFloat(shift.hours_worked || 0) || 0;
+      if (hrs <= 0) continue;
+      const sid = String(shift.staff_id);
+      const dayK = businessDateKey(new Date(shift.clock_in), timeZone, rolloverHour) || todayKey;
+      const wkKey = `${sid}:${startOfWeekKey(dayK, 0) || dayK}`;
+      const before = staffWeekHours.get(wkKey) || 0;
+      staffWeekHours.set(wkKey, before + hrs);
+      if (!mergedMap.has(shift.id)) continue;
+      const ot = Math.max(0, before + hrs - 40) - Math.max(0, before - 40);
       overtimeByStaff.set(sid, (overtimeByStaff.get(sid) || 0) + ot);
     }
 

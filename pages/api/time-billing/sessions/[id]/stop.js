@@ -8,6 +8,7 @@
 import { createClient } from '../../../../../src/lib/supabaseServerClient';
 import * as commanderAuth from '../../../../../src/lib/commander/auth';
 import { guardWriteStaff } from '../../../../../src/lib/commander/auth';
+import { closeDepartedPlayerSessions } from '../../../../../src/lib/commander/playerSessionClose';
 import { denyCrossVenue } from '../../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
@@ -192,6 +193,11 @@ export default async function handler(req, res) {
         return res.status(500).json({ success: false, error: 'Internal Server Error' });
       }
       if (!updated) return res.status(409).json({ success: false, error: 'Session Already Stopped' });
+
+      // Stopping the clock is how a player with no seat record leaves the table.
+      await closeDepartedPlayerSessions(getSupabase(), {
+        venueId: session.venue_id, playerIds: [session.player_id], memberIds: [session.member_id], nowIso: endedAtIso,
+      });
 
       // Auto-Comp Accrual On Seat-Time Stop (idempotent, non-blocking).
       // A room member's comps live on commander_members.comp_balance and its

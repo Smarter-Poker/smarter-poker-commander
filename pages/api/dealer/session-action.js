@@ -726,6 +726,7 @@ export default async function handler(req, res) {
                       venueId: venueIdVal,
                       tableNumber: fromTableNum,
                       seatNumber: parseInt(seat_number, 10),
+                      moving: true,
                   });
                   noteWrite(movedOut, 'dealer/session-action:commander_seats.update', { venueId: venueIdVal });
                   if (movedOut.previous?.[0]) {
