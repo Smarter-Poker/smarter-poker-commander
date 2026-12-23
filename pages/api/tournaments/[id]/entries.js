@@ -25,6 +25,8 @@ import { isPreStart, readEntryRefund, sumRows, voidCageRows, UNREGISTER_REFUND_R
 import { transactionDayIsClosed } from '../../../../src/lib/commander/closedDayGuard';
 import { logAction } from '../../../../src/lib/commander/audit';
 import { resolveAuditActor } from '../../../../src/lib/commander/auditActor';
+import { releaseVoucher } from '../../../../src/lib/commander/crossVenueVouchers';
+import { notifySeatTables } from '../../../../src/lib/commander/seatTableSync';
 import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
 import { resolveApprovingStaff, refuseWithoutDualCustody } from '../../../../src/lib/commander/dualCustody';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
@@ -444,9 +446,14 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
     const assignedTable = isStaffCaller ? table_number : null;
     const assignedSeat = isStaffCaller ? seat_number : null;
 
+    // 'active' means a dealer checked the player, so nobody starts there. A chair
+    // makes them 'seated'. A player's own sign-up has paid nothing yet: it stays
+    // 'registered' with no chair and no chips, which is the one state the cage
+    // can take the buy-in for (isUnpaidSelfRegistration), and that seats them.
     const initialStatus = registerAsAlternate
       ? 'alternate'
-      : (isInProgressStatus ? 'active' : 'registered');
+      : (isInProgressStatus && assignedTable && assignedSeat ? 'seated' : 'registered');
+    const unpaidLateSignUp = !isStaffCaller && isInProgressStatus;
 
     // Phase 6: Apply active paid-plan tournament house-fee discount (NEVER reduces buyin_amount / prize pool).
     // Security: only staff callers may supply an explicit member_id; self-registering players always resolve via their own playerId.
@@ -468,7 +475,7 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
         table_number: assignedTable,
         seat_number: assignedSeat,
         status: initialStatus,
-        current_chips: registerAsAlternate ? 0 : tournament.starting_chips,
+        current_chips: registerAsAlternate || unpaidLateSignUp ? 0 : tournament.starting_chips,
         ...(feeDiscount.applied_tournament_discount_pct > 0 ? {
           applied_tournament_discount_pct: feeDiscount.applied_tournament_discount_pct,
           applied_tournament_discount_amount: feeDiscount.applied_tournament_discount_amount,
@@ -502,15 +509,14 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
       throw error;
     }
 
-    // 2026-08-20: random seat draw for late registrants. When the tournament
-    // is running and no seat was given, seat the player at a random open seat
-    // on the least-occupied table (matching the staff register route).
+    // 2026-08-20: seat for a late registrant the staff entered. When the
+    // tournament is running and no seat was given, take an open seat on the
+    // least-occupied table (matching the staff register route).
     let seatAssignment = null;
-    if (!registerAsAlternate && isInProgressStatus && entry && !entry.table_number) {
+    if (isStaffCaller && !registerAsAlternate && isInProgressStatus && entry && !entry.table_number) {
       try {
-        // Atomic claim so a self-registering late entry cannot be handed the
-        // same seat as a concurrent alternate promotion.
-        const seat = await claimOpenSeat(getSupabase(), tournamentId, entry.id, 'active');
+        // Atomic claim so two entries are never handed the same seat.
+        const seat = await claimOpenSeat(getSupabase(), tournamentId, entry.id, 'registered');
         if (seat) {
           seatAssignment = seat;
           const { data: seatedEntry, error: seatedEntryErr } = await getSupabase()
@@ -530,7 +536,7 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
           entry.status = 'alternate';
         }
       } catch (seatErr) {
-        console.warn('[entries.js] Auto-seat failed (entry stays active):', seatErr.message);
+        console.warn('[entries.js] Auto-seat failed (entry stays registered):', seatErr.message);
       }
     }
 
@@ -559,6 +565,13 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
       }
     }
 
+    notifySeatTables({
+      venueId: tournament.venue_id,
+      tournamentId,
+      tables: [entry?.table_number],
+      reason: 'entry_registered',
+    });
+
     return res.status(201).json({
       success: true,
       data: {
@@ -570,7 +583,9 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
           ? 'Field Is Full. You Are On The Alternates List And Will Be Seated As Seats Open.'
           : seatAssignment
             ? `Registered And Seated At Table ${seatAssignment.table_number}, Seat ${seatAssignment.seat_number}.`
-            : 'Registered.'
+            : unpaidLateSignUp
+              ? 'Registered. Pay At The Cage To Get Your Seat.'
+              : 'Registered.'
       }
     });
   } catch (error) {
@@ -779,6 +794,13 @@ export async function unregisterPlayer(req, res, tournamentId, auth = {}) {
         data: { message: 'Registration Was Already Cancelled', already_cancelled: true, refund: null },
         refund: null,
       });
+    }
+
+    // Cancelled before the start with the buy-in handed back: a seat voucher is
+    // handed back the same way, so the player can use it again.
+    const seatVoucher = entry.metadata?.cross_venue_settlement?.voucher_code;
+    if (seatVoucher && isPreStart(tournament.status) && !keepBuyIn) {
+      await releaseVoucher(getSupabase(), { tournament: { id: tournamentId, venue_id: tournament.venue_id }, voucherCode: seatVoucher, entryId: entry.id });
     }
 
     // Reverse any tournament entry comp awarded for this cancelled entry so

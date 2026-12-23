@@ -76,6 +76,7 @@ import {
   computeTournamentStaffTokePool,
   formatTournamentCurrencyAndFx,
 } from '../../../../src/lib/commander/tournamentOperationsWave8';
+import { DEALER_BONUS_NOTE, dealerBonusFiled, entryMoneyDue } from '../../../../src/lib/commander/tournamentBuyInSettlement';
 import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
 
 let _supabase = null;
@@ -289,10 +290,16 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
   const rebuyAmount = Math.max(0, Number(tournament.rebuy_amount) || 0);
   const addonAmount = Math.max(0, Number(tournament.addon_amount) || 0);
 
-  const expectedBuyins = money(totalEntries * (buyinAmount + buyinFee));
+  // What the field would pay at the listed price, and what each entry actually
+  // owed the cage after its discount or seat voucher (tournamentBuyInSettlement.js).
+  const listedBuyins = money(totalEntries * (buyinAmount + buyinFee));
+  const expectedBuyins = money(live.reduce((s, e) => s + entryMoneyDue(e, tournament), 0));
+  const paidEntryCount = live.filter(e => entryMoneyDue(e, tournament) > 0).length;
+  const expectedDealerBonus = money(live.reduce((s, e) => s + dealerBonusFiled(e), 0));
   const expectedRebuys = money(totalRebuys * rebuyAmount);
   const expectedAddons = money(totalAddons * addonAmount);
-  const expectedInTotal = money(expectedBuyins + expectedRebuys + expectedAddons);
+  const expectedInTotal = money(expectedBuyins + expectedRebuys + expectedAddons + expectedDealerBonus);
+  const listedInTotal = money(listedBuyins + expectedRebuys + expectedAddons);
 
   const counts = { entries: totalEntries, rebuys: totalRebuys, addons: totalAddons };
   const collectedPool = money(collectedPrizePool(tournament, counts));
@@ -364,18 +371,27 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
   // a price is configured so the bounty exceeds the buy-in and the shared
   // helper is clamping it, which would silently hide money.
   const sliceSum = money(collectedPool + bountyPool + houseFees);
-  if (Math.abs(sliceSum - expectedInTotal) > VARIANCE_EPSILON) {
+  if (Math.abs(sliceSum - listedInTotal) > VARIANCE_EPSILON) {
     add('PRIZE_SLICE_MISMATCH', 'error',
-      `Prize Pool Plus Bounty Pool Plus House Fees Is ${sliceSum.toLocaleString()} But The Gross Charge Is ${expectedInTotal.toLocaleString()}. Check The Bounty Amount Against The Buy-In.`,
-      { expected: expectedInTotal, actual: sliceSum, difference: money(sliceSum - expectedInTotal) });
+      `Prize Pool Plus Bounty Pool Plus House Fees Is ${sliceSum.toLocaleString()} But The Gross Charge Is ${listedInTotal.toLocaleString()}. Check The Bounty Amount Against The Buy-In.`,
+      { expected: listedInTotal, actual: sliceSum, difference: money(sliceSum - listedInTotal) });
   }
 
   // Buy-in row count against the field.
+  // An entry paid in several ways has a row for each, all naming that entry: the
+  // rows its own settlement wrote are one buy-in. A row beyond those is extra.
   const buyinRows = inRows.filter(t => t.kind === 'buyin');
-  if (buyinRows.length !== totalEntries) {
-    add('BUYIN_COUNT_MISMATCH', buyinRows.length < totalEntries ? 'error' : 'warning',
-      `${totalEntries} Entr${totalEntries === 1 ? 'y' : 'ies'} Recorded But ${buyinRows.length} Buy-In Cash Transaction${buyinRows.length === 1 ? '' : 's'} Found.`,
-      { expected: totalEntries, actual: buyinRows.length });
+  const rowsByEntry = new Map();
+  for (const t of buyinRows) if (t.entry_id) rowsByEntry.set(t.entry_id, (rowsByEntry.get(t.entry_id) || 0) + 1);
+  let buyinCount = buyinRows.length;
+  for (const [entryId, rows] of rowsByEntry) {
+    const legs = (entryById.get(entryId)?.metadata?.buyin_settlement?.legs || []).filter(leg => leg.kind === 'entry').length || 1;
+    buyinCount -= Math.min(rows, legs) - 1;
+  }
+  if (buyinCount !== paidEntryCount) {
+    add('BUYIN_COUNT_MISMATCH', buyinCount < paidEntryCount ? 'error' : 'warning',
+      `${paidEntryCount} Entr${paidEntryCount === 1 ? 'y' : 'ies'} Recorded But ${buyinCount} Buy-In Cash Transaction${buyinCount === 1 ? '' : 's'} Found.`,
+      { expected: paidEntryCount, actual: buyinCount });
   }
 
   const rebuyRows = inRows.filter(t => t.kind === 'rebuy');
@@ -851,9 +867,10 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
         dealer_bonus_count: dealerBonusCount
       },
       expected_in: {
-        buyins: { count: totalEntries, unit: money(buyinAmount + buyinFee), amount: expectedBuyins },
+        buyins: { count: totalEntries, unit: money(buyinAmount + buyinFee), amount: expectedBuyins, listed: listedBuyins },
         rebuys: { count: totalRebuys, unit: money(rebuyAmount), amount: expectedRebuys },
         addons: { count: totalAddons, unit: money(addonAmount), amount: expectedAddons },
+        dealer_bonus: expectedDealerBonus,
         total: expectedInTotal
       },
       derivation: {
@@ -1001,6 +1018,7 @@ async function loadTransactions(tournament, tournamentId, entryById) {
     let kind = row.type;
     if (/^Tournament Rebuy/i.test(noteBody(notes))) kind = 'rebuy';
     else if (/^Tournament Add-?on/i.test(noteBody(notes))) kind = 'addon';
+    else if (noteBody(notes).startsWith(DEALER_BONUS_NOTE)) kind = 'dealer_bonus';
     else if (row.type === 'buy_in') kind = 'buyin';
     else if (row.type === 'add_on') kind = 'addon';
     else if (row.type === 'cash_out') kind = 'payout';

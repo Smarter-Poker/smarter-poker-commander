@@ -253,6 +253,7 @@ export function buildReportCSV(tab, reportData, tournamentId) {
             ['Buy-Ins', reportData.expected_in?.buyins?.amount ?? 0, reportData.actual_in?.by_type?.buyin?.amount ?? 0, ''],
             ['Rebuys', reportData.expected_in?.rebuys?.amount ?? 0, reportData.actual_in?.by_type?.rebuy?.amount ?? 0, ''],
             ['Add-Ons', reportData.expected_in?.addons?.amount ?? 0, reportData.actual_in?.by_type?.addon?.amount ?? 0, ''],
+            ['Dealer Bonus', reportData.expected_in?.dealer_bonus ?? 0, reportData.actual_in?.by_type?.dealer_bonus?.amount ?? 0, ''],
             ['Total Cash In', v.cash_in?.expected ?? 0, v.cash_in?.actual ?? 0, v.cash_in?.variance ?? 0],
             ['Total Cash Out', v.cash_out?.expected ?? 0, v.cash_out?.actual ?? 0, v.cash_out?.variance ?? 0],
             ['Bounty Winnings (Paid At Table)', reportData.expected_out?.bounty_winnings ?? 0, 'Paid At Table', '--'],
@@ -1288,6 +1289,9 @@ function ReconciliationSection({ data, onOpenCageWindow, onOpenTaxCompliance }) 
                         expected={expIn.addons?.amount}
                         actual={actIn.by_type?.addon?.amount}
                     />
+                    {(Number(expIn.dealer_bonus) > 0 || Number(actIn.by_type?.dealer_bonus?.amount) > 0) && (
+                        <VarianceRow label="Dealer Bonus" expected={expIn.dealer_bonus} actual={actIn.by_type?.dealer_bonus?.amount} />
+                    )}
                     <VarianceRow label="Total In" expected={expIn.total} actual={actIn.total} />
                 </div>
                 {methods.length > 0 && (
