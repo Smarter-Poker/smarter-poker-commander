@@ -32,6 +32,28 @@ function getSupabase() {
   return _supabase;
 }
 
+/** The chair they busted from, when it is still open. uq_commander_entries_live_seat decides. */
+async function reclaimChair(chair, tournamentId, entryId) {
+  if (!Number.isInteger(chair?.table) || !Number.isInteger(chair?.seat)) return null;
+  const { data: table, error: tableErr } = await getSupabase()
+    .from('commander_tables')
+    .select('id, status')
+    .eq('tournament_id', tournamentId)
+    .eq('table_number', chair.table)
+    .maybeSingle();
+  if (tableErr || !table || table.status === 'maintenance') return null;
+  const { data, error } = await getSupabase()
+    .from('commander_tournament_entries')
+    .update({ table_number: chair.table, seat_number: chair.seat })
+    .eq('id', entryId)
+    .eq('tournament_id', tournamentId)
+    .eq('status', 'active')
+    .select('table_number, seat_number')
+    .maybeSingle();
+  if (error || !data) return null;
+  return { table_number: data.table_number, seat_number: data.seat_number };
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
   try {
@@ -248,7 +270,8 @@ export default async function handler(req, res) {
       try {
         // Atomic claim so the restored player cannot be dropped into a seat
         // another request is taking at the same moment.
-        const seat = await claimOpenSeat(getSupabase(), tournamentId, entryId, 'active');
+        const seat = await reclaimChair(entry.metadata?.seat_at_bust, tournamentId, entryId)
+          || await claimOpenSeat(getSupabase(), tournamentId, entryId, 'active');
         if (seat) {
           seatAssignment = seat;
           const { data: reseated, error: reseatedErr } = await getSupabase()
@@ -371,8 +394,8 @@ export default async function handler(req, res) {
     }
 
     // ── Did this bust already pull an alternate into the field? ───────────
-    // eliminate.js auto-seats the longest-waiting alternate into the freed
-    // chair during late registration, and stamps promoted_for_entry. Restoring
+    // The Director can seat an alternate in the freed chair, and promote.js
+    // then stamps promoted_for_entry. Restoring
     // the busted player WITHOUT noticing that grows the field by one, and
     // commander_claim_finish_position derives every subsequent place from the
     // field count - so the finishing order silently shifts.

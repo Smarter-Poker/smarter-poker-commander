@@ -74,6 +74,7 @@ import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { DEALER_REQUESTS, OPEN_REQUESTS } from '../../../src/lib/commander/dealerRequests';
 import { cashClockUrgent } from '../../../src/lib/commander/cashClockUrgent';
 import { floorOperationKey, finishFloorOperation } from '../../../src/lib/commander/floorOperationKey';
+import { alternatesWaitingNotice } from '../../../src/lib/commander/alternatesNotice';
 import { resilientWrite } from '../../../src/lib/commander/resilientWrite';
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
@@ -750,7 +751,7 @@ export default function DealerTablet() {
         try {
           const revision = ++rosterRevision.current;
           const tRes = await scopedFetch(
-            `/api/commander/tournaments/${tbl.tournament_id}/floor-view?include=tournament,clock,stats,alerts,tables,alternates`
+            `/api/commander/tournaments/${tbl.tournament_id}/floor-view?include=tournament,clock,stats,alerts,tables`
           );
           if (!tRes.ok) throw new Error(`Tournament Fetch Failed (${tRes.status})`);
           const tJson = await tRes.json();
@@ -779,7 +780,6 @@ export default function DealerTablet() {
               clock: tData?.clock || null,
               wave5_telemetry: tData?.wave5_telemetry || tData?.tournament?.wave5_telemetry || tData?.clock?.wave5_telemetry || null,
               tables: asArray(tData?.tables),
-              alternates: asArray(tData?.alternates),
               breaking_order: asArray(tData?.breaking_order || tData?.alerts?.breaking_order || tData?.clock?.breaking_order),
               next_to_break_table: tData?.next_to_break_table ?? tData?.alerts?.next_to_break_table ?? tData?.clock?.next_to_break_table ?? null,
             });
@@ -802,7 +802,7 @@ export default function DealerTablet() {
             if (revision < appliedRosterRevision.current) return;
             appliedRosterRevision.current = revision;
             if (thisTable && !isStale()) {
-              setSeatedPlayers(asArray(thisTable.players).map(p => ({
+              setSeatedPlayers(asArray(thisTable.players).filter(p => p.seat_paid !== false).map(p => ({
                 ...p,
                 entry_id: p.entry_id || p.id,
                 tournament_id: p.tournament_id || tbl.tournament_id,
@@ -2693,7 +2693,7 @@ export default function DealerTablet() {
         return;
       }
       // The eliminate response carries floor-level consequences the dealer has
-      // to know about: an alternate auto-seated into the freed seat, and a
+      // to know about: who the Director seats in the freed chair next, and a
       // table the server broke on its own (with seat cards already queued at
       // the print station). Discarding them left the floor blind.
       const d = json?.data || {};
@@ -2704,9 +2704,7 @@ export default function DealerTablet() {
       if (d.payout_receipt || d.winner_payout_receipt) lines.push('Payout Due Slip Queued At The Print Station.');
       if (d.payout_receipt_warning) lines.push(d.payout_receipt_warning);
       if (d.payoutWriteFailure?.message) lines.push(d.payoutWriteFailure.message);
-      if (d.promoted_alternate) {
-        lines.push(`Alternate ${d.promoted_alternate.player_name} Was Seated At Table ${d.promoted_alternate.table_number}, Seat ${d.promoted_alternate.seat_number}.`);
-      }
+      if (d.alternates_waiting) lines.push(alternatesWaitingNotice(d.alternates_waiting));
       if (d.auto_break && d.auto_break.executed) {
         const ab = d.auto_break;
         const moved = Number(ab.players_moved || 0);

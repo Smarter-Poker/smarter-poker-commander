@@ -17,6 +17,7 @@ import {
 import { logAction } from '../../../../src/lib/commander/audit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { claimOpenSeat, LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
+import { joinAlternatesIfFloorFull, readAlternates } from '../../../../src/lib/commander/alternateQueue';
 import { isUniqueViolation, conflictError } from '../../../../src/lib/commander/dbErrors';
 import { isLiveEntryIdentityConflict } from '../../../../src/lib/commander/liveEntryIdentity';
 import {
@@ -416,11 +417,9 @@ async function handleFindMySeat(req, res, tournamentId, staff) {
   const wave8StateGet = (tSettings.wave8_state && typeof tSettings.wave8_state === 'object' && !Array.isArray(tSettings.wave8_state))
     ? tSettings.wave8_state
     : {};
-  const wave8AlternatesGet = Array.isArray(wave8StateGet.alternates) && wave8StateGet.alternates.length > 0
-    ? wave8StateGet.alternates
-    : (seatedRows || [])
-        .filter((e) => e.status === 'alternate')
-        .map((e) => ({ id: e.id, player_name: e.player_name || 'Alternate', status: 'waiting' }));
+  const wave8AlternatesGet = (seatedRows || [])
+    .filter((e) => e.status === 'alternate')
+    .map((e) => ({ id: e.id, player_name: e.player_name || 'Alternate', status: 'waiting' }));
   const wave8AlternatesQueueGet = evaluateAlternatesQueue(wave8AlternatesGet, {
     now_ms: Date.now(),
     callout_window_seconds: Number(wave8StateGet.callout_window_seconds) || 300,
@@ -814,7 +813,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       player_id
         ? getSupabase()
             .from('commander_tournament_entries')
-            .select('id, status, player_id, payment_method, cashier_staff_id, metadata, notes')
+            .select('id, status, player_id, payment_method, cashier_staff_id, metadata, notes, registered_at')
             .eq('tournament_id', tournamentId)
             .eq('player_id', player_id)
             .not('status', 'in', '("eliminated","cancelled")')
@@ -916,6 +915,22 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         });
       }
       registerAsAlternate = true;
+    }
+    // Anyone already waiting is ahead of a new buy-in, even if a chair just
+    // opened. A player paying for the place they already hold keeps it.
+    const holdsPlace = Boolean(convertingSelfRegistration) && LIVE_ENTRY_STATUSES.includes(convertingSelfRegistration.status);
+    if (!registerAsAlternate && !holdsPlace) {
+      const ahead = (await readAlternates(getSupabase(), tournamentId))
+        .filter((e) => e.id !== convertingSelfRegistration?.id);
+      if (ahead.length > 0 || convertingSelfRegistration?.status === 'alternate') {
+        if (body?.as_alternate === false) {
+          return _result(400, {
+            success: false,
+            error: { code: 'TOURNAMENT_FULL', message: 'Alternates Are Waiting For Seats' }
+          });
+        }
+        registerAsAlternate = true;
+      }
     }
 
     if (exclusionVerdict?.excluded) {
@@ -1686,6 +1701,16 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       }
     }
 
+    // Paying at the cage does not cost an online alternate their place in line.
+    if (convertingSelfRegistration?.status === 'alternate' && convertingSelfRegistration.registered_at) {
+      const { error: placeErr } = await getSupabase()
+        .from('commander_tournament_entries')
+        .update({ registered_at: convertingSelfRegistration.registered_at })
+        .eq('id', entry.id)
+        .eq('tournament_id', tournamentId);
+      if (placeErr) console.error('[register.js] keeping the place in line failed:', placeErr.message || placeErr);
+    }
+
     // A converted online entry already committed its receipt in the RPC.
     if (totalAmount > 0 && !convertingSelfRegistration) {
       // 2026-07-28 audit fix: link the cash-drawer row to the tournament
@@ -1850,6 +1875,9 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
               entry.seat_number = seatedEntry.seat_number;
               entry.current_chips = seatedEntry.current_chips;
             }
+          } else if (tournament.status === 'running' && await joinAlternatesIfFloorFull(getSupabase(), tournament, entry)) {
+            registerAsAlternate = true;
+            entry.status = 'alternate';
           }
         } catch (seatErr) {
           console.warn('[register.js] Auto-seat failed (entry stays registered):', seatErr.message);
@@ -2016,53 +2044,6 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         bubble_protection_enabled: regSettings.bubble_protection_enabled !== false,
       }
     );
-    let wave8AlternatesList = Array.isArray(regWave8State.alternates) ? [...regWave8State.alternates] : [];
-    const isAlternateEntry = Boolean(registerAsAlternate || entry?.status === 'alternate');
-    if (isAlternateEntry && entry?.id) {
-      const altRecord = {
-        id: String(entry.id),
-        player_name: pName || entry.player_name || 'Alternate',
-        phone: trimmedPhone || '',
-        status: 'waiting',
-        added_at: new Date().toISOString(),
-      };
-      if (!wave8AlternatesList.some((a) => a && String(a.id) === altRecord.id)) {
-        wave8AlternatesList.push(altRecord);
-      }
-      try {
-        const altPatched = await applyTournamentSettingsPatch(getSupabase(), {
-          tournamentId,
-          venueId: tournament.venue_id,
-          computePatch: (fresh) => {
-            const prevW8 = (fresh.wave8_state && typeof fresh.wave8_state === 'object' && !Array.isArray(fresh.wave8_state))
-              ? fresh.wave8_state
-              : {};
-            const prevAlts = Array.isArray(prevW8.alternates) ? prevW8.alternates : [];
-            const nextAlts = prevAlts.some((a) => a && String(a.id) === altRecord.id)
-              ? prevAlts
-              : [...prevAlts, altRecord].slice(-250);
-            wave8AlternatesList = nextAlts;
-            return {
-              wave8_state: {
-                ...prevW8,
-                alternates: nextAlts,
-              },
-            };
-          },
-        });
-        if (altPatched?.error) {
-          console.warn('[register.js] Wave 8 alternate persist warning:', altPatched.error.message || altPatched.error);
-        }
-      } catch (altPatchErr) {
-        console.warn('[register.js] Wave 8 alternate persist skipped:', altPatchErr?.message || altPatchErr);
-      }
-    }
-    const wave8AlternatesQueue = evaluateAlternatesQueue(wave8AlternatesList, {
-      now_ms: Date.now(),
-      callout_window_seconds: Number(regWave8State.callout_window_seconds) || 300,
-      open_seats: Math.max(0, Number(regSettings.wave5_open_seats) || 0),
-    });
-
     broadcastTableSync({
       venueId: tournament.venue_id,
       tournamentId,
@@ -2092,7 +2073,6 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         ...(preRegVerification ? { pre_reg_verification: preRegVerification } : {}),
         ...(tagTeamRosterState ? { tag_team_roster: tagTeamRosterState } : {}),
         wave8_early_bird: wave8EarlyBird,
-        wave8_alternates_queue: wave8AlternatesQueue,
         message: registerAsAlternate
           ? 'Field Is Full. Player Added To The Alternates List.'
           : seatAssignment

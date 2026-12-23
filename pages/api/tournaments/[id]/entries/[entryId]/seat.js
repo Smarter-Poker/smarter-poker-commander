@@ -95,6 +95,12 @@ export default async function handler(req, res) {
       if (seatHasChanged(entry, req.body?.expected_seat)) return rejectChangedEntry(res, entry);
       if (await rejectChangedDestination(getSupabase(), res, tournament, req.body?.expected_table_id, tableNum, seatNum)) return;
 
+      // Alternates are seated by the Director from the ordered list, one way
+      // only: entries/[entryId]/promote checks payment and held seats.
+      if (entry.status === 'alternate') {
+        return res.status(409).json({ success: false, error: { code: 'USE_ALTERNATES_LIST', message: 'Seat Alternates From The Alternates List On The Tournament Director Screen' } });
+      }
+
       // Only live entries hold seats. Without this an eliminated or cancelled
       // player could be given a live seat that the floor then could not fill.
       // 'bagged' is permitted: this is the only route that puts a NAMED
