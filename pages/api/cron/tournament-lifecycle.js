@@ -3,10 +3,9 @@
  * GET / POST /api/cron/tournament-lifecycle
  *
  * Scheduled every 15 minutes via Vercel Cron.
- * Evaluates upcoming, Day-2 restart, and recently completed tournaments using
- * `buildTournamentLifecycleCadencePlan` (Wave 7), honors venue quiet hours and
- * fail-closed self-exclusion, and records dispatched cadence stages atomically
- * in `tournament.settings.wave7_lifecycle_cadence`.
+ * Finds upcoming, Day-2 restart, and recently completed tournaments and hands
+ * each due stage to dispatchLifecycleStage (src/lib/commander/tournamentLifecycle.js),
+ * the one send routine it shares with the director's button.
  */
 // Auth: CRON_SECRET - Vercel scheduled 15-minute tournament lifecycle automation
 import crypto from 'crypto';
@@ -14,10 +13,8 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { getExcludedPlayerIdsForVenue } from '../../../src/lib/commander/selfExclusionGuard';
-import { applyTournamentSettingsPatch } from '../../../src/lib/commander/tournamentSettingsPatch';
-import { buildTournamentLifecycleCadencePlan } from '../../../src/lib/commander/tournamentOperationsWave7';
-import { sendPushNotification } from '../../../src/lib/commander/pushNotifications';
+import { SANDBOX_SOURCES } from '../../../src/lib/commander/tournamentWatch';
+import { dispatchLifecycleStage, lifecycleStageSent } from '../../../src/lib/commander/tournamentLifecycle';
 
 let _supabase = null;
 function getSupabase() {
@@ -50,23 +47,6 @@ function verifyCronSecret(req) {
     return { ok: false, status: 401, code: 'UNAUTHORIZED', message: 'Invalid Cron Credentials' };
   }
   return { ok: true };
-}
-
-function resolveVenueLocalHour(nowDate, timeZone) {
-  try {
-    const tz = typeof timeZone === 'string' && timeZone.trim() ? timeZone.trim() : 'America/Chicago';
-    const parts = new Intl.DateTimeFormat('en-US', {
-      timeZone: tz,
-      hour: '2-digit',
-      hourCycle: 'h23',
-    }).formatToParts(nowDate);
-    const hrPart = parts.find((p) => p.type === 'hour');
-    const hr = Number(hrPart?.value);
-    if (Number.isFinite(hr) && hr >= 0 && hr <= 23) return hr;
-  } catch (_tzErr) {
-    // Fallback to UTC hour if timezone string is unrecognized
-  }
-  return nowDate.getUTCHours();
 }
 
 function determineDueStages(tournament, nowMs) {
@@ -120,8 +100,7 @@ export default async function handler(req, res) {
 
     const supabase = getSupabase();
     const nowMs = Date.now();
-    const nowDate = new Date(nowMs);
-    const nowIso = nowDate.toISOString();
+    const nowIso = new Date(nowMs).toISOString();
     const next26hIso = new Date(nowMs + 26 * 3600 * 1000).toISOString();
     const next2hIso = new Date(nowMs + 2 * 3600 * 1000).toISOString();
     const lookback74hIso = new Date(nowMs - 74 * 3600 * 1000).toISOString();
@@ -137,8 +116,8 @@ export default async function handler(req, res) {
     for (let from = 0; from < 2000; from += pageSize) {
       const { data: page, error } = await supabase
         .from('commander_tournaments')
-        .select('id, venue_id, name, status, scheduled_start, resume_time, ended_at, is_multi_day, settings, poker_venues(id, timezone)')
-        .in('status', ['scheduled', 'registration', 'running', 'paused', 'final_table', 'completed'])
+        .select('id, venue_id, name, status, scheduled_start, resume_time, ended_at, is_multi_day, settings, poker_venues(id, source)')
+        .in('status', ['scheduled', 'registration', 'registering', 'running', 'paused', 'final_table', 'completed'])
         .or(windowOrFilter)
         .range(from, from + pageSize - 1);
       if (error) throw error;
@@ -151,156 +130,42 @@ export default async function handler(req, res) {
     let dispatched = 0;
     let skippedQuietHours = 0;
     let skippedAlreadySent = 0;
+    let undelivered = 0;
     const plans = [];
-    const excludedCache = new Map();
 
     for (const tournament of tournaments) {
       const settings = (tournament.settings && typeof tournament.settings === 'object' && !Array.isArray(tournament.settings))
         ? tournament.settings
         : {};
       if (settings.is_test_data || settings.test_batch) continue;
+      if (SANDBOX_SOURCES.includes(tournament.poker_venues?.source)) continue;
 
       const dueStages = determineDueStages(tournament, nowMs);
       if (dueStages.length === 0) continue;
 
       processed += 1;
-      const existingHistory = Array.isArray(settings.wave7_lifecycle_cadence) ? settings.wave7_lifecycle_cadence : [];
-      const sentStageIds = new Set(existingHistory.map((h) => String(h?.stage_id || '')));
-
-      const venueTz = tournament.poker_venues?.timezone || settings.timezone || 'America/Chicago';
-      const localHour = resolveVenueLocalHour(nowDate, venueTz);
-      const quietHoursStart = Number(settings.lifecycle_quiet_hours_start ?? 21);
-      const quietHoursEnd = Number(settings.lifecycle_quiet_hours_end ?? 8);
-
-      let excludedSet = excludedCache.get(String(tournament.venue_id));
-      if (!excludedSet) {
-        try {
-          const excludedIds = await getExcludedPlayerIdsForVenue(supabase, tournament.venue_id);
-          excludedSet = new Set((excludedIds || []).map((id) => String(id)));
-          excludedCache.set(String(tournament.venue_id), excludedSet);
-        } catch (exErr) {
-          console.warn('[cron/tournament-lifecycle] Self-exclusion lookup unavailable for venue', tournament.venue_id, exErr?.message || exErr);
-          continue;
-        }
-      }
-
-      const { data: entryRows, error: entriesErr } = await supabase
-        .from('commander_tournament_entries')
-        .select('id, player_id, player_name, status, metadata')
-        .eq('tournament_id', tournament.id)
-        .neq('status', 'cancelled')
-        .limit(1000);
-      if (entriesErr) {
-        console.warn('[cron/tournament-lifecycle] Entries lookup failed for tournament', tournament.id, entriesErr.message || entriesErr);
-        continue;
-      }
-
       for (const stageId of dueStages) {
-        if (sentStageIds.has(stageId)) {
+        if (lifecycleStageSent(settings, stageId)) {
           skippedAlreadySent += 1;
           continue;
         }
-
-        const eligibleEntries = (entryRows || []).filter((e) => {
-          if (!e) return false;
-          if (e.player_id && excludedSet.has(String(e.player_id))) return false;
-          const st = String(e.status || '').toLowerCase();
-          if (stageId === 'day2_bag_90m') return st === 'bagged';
-          return true;
-        });
-
-        const recipients = eligibleEntries.map((e) => ({
-          id: e.id,
-          player_id: e.player_id || '',
-          player_name: e.player_name || 'Player',
-          phone: e?.metadata?.player_phone || '',
-          push_token: e?.metadata?.push_token || '',
-          sms_suppressed: Boolean(e?.metadata?.sms_suppressed),
-          opted_out: Boolean(e?.metadata?.opted_out),
-          unsubscribed: Boolean(e?.metadata?.unsubscribed),
-        }));
-
-        const plan = buildTournamentLifecycleCadencePlan({
-          tournamentName: tournament.name || 'Tournament',
-          stageId,
-          localHour,
-          quietHoursStart,
-          quietHoursEnd,
-          recipients,
-        });
-
-        if (plan.quiet_hours_active) {
-          skippedQuietHours += 1;
-          continue;
-        }
-        if (!plan.can_dispatch_now) {
-          continue;
-        }
-
-        // Best-effort push delivery per push-eligible recipient before marking stage sent
-        let deliveredCount = 0;
-        let failedCount = 0;
-        const recipientMetaById = new Map(recipients.map((r) => [String(r.player_id || r.id || ''), r]));
-        for (const recip of plan.recipients || []) {
-          if (!recip || recip.channel !== 'push') continue;
-          const rawRecip = recipientMetaById.get(String(recip.player_id || ''));
-          const pushToken = rawRecip?.push_token ? String(rawRecip.push_token) : '';
-          const extUserId = recip.player_id ? String(recip.player_id) : '';
-          if (!pushToken && !extUserId) continue;
-          try {
-            const pushRes = await sendPushNotification({
-              ...(pushToken ? { playerIds: [pushToken] } : { externalUserIds: [extUserId] }),
-              title: plan.stage_label || 'Tournament Update',
-              message: recip.message || `${plan.stage_label}: ${tournament.name || 'Tournament'}`,
-              url: `/hub/commander/tournament/${tournament.id}/my-status`,
-              data: {
-                type: 'tournament_lifecycle_cadence',
-                stage_id: stageId,
-                tournament_id: tournament.id,
-              },
-            });
-            if (pushRes?.success) deliveredCount += 1;
-            else failedCount += 1;
-          } catch (pushErr) {
-            failedCount += 1;
-            console.warn('[cron/tournament-lifecycle] Push delivery failed:', tournament.id, stageId, pushErr?.message || pushErr);
-          }
-        }
-
-        const cadenceRecord = {
-          id: `cron_${stageId}_${nowMs}`,
-          source: 'vercel_cron_tournament_lifecycle',
-          recorded_at: nowIso,
-          delivered_count: deliveredCount,
-          failed_count: failedCount,
-          ...plan,
-        };
-
-        const patched = await applyTournamentSettingsPatch(supabase, {
+        const outcome = await dispatchLifecycleStage(supabase, {
           tournamentId: tournament.id,
           venueId: tournament.venue_id,
-          computePatch: (fresh) => {
-            const prev = Array.isArray(fresh.wave7_lifecycle_cadence) ? fresh.wave7_lifecycle_cadence : [];
-            if (prev.some((r) => String(r?.stage_id || '') === stageId)) {
-              return { wave7_lifecycle_cadence: prev };
-            }
-            return {
-              wave7_lifecycle_cadence: [...prev, cadenceRecord].slice(-100),
-            };
-          },
+          stageId,
+          source: 'cron',
+          nowMs,
         });
-
-        if (!patched.error && !patched.notFound && !patched.conflict) {
-          sentStageIds.add(stageId);
+        if (outcome.ok) {
           dispatched += 1;
-          plans.push({
-            tournament_id: tournament.id,
-            stage_id: stageId,
-            eligible_count: plan.eligible_count,
-            suppressed_count: plan.suppressed_count,
-            delivered_count: deliveredCount,
-            failed_count: failedCount,
-          });
+          plans.push({ tournament_id: tournament.id, ...outcome.record });
+        } else if (outcome.code === 'QUIET_HOURS') {
+          skippedQuietHours += 1;
+        } else if (outcome.code === 'ALREADY_SENT') {
+          skippedAlreadySent += 1;
+        } else {
+          undelivered += 1;
+          plans.push({ tournament_id: tournament.id, stage_id: stageId, reason: outcome.code, ...(outcome.counts || {}) });
         }
       }
     }
@@ -310,6 +175,7 @@ export default async function handler(req, res) {
       data: {
         processed,
         dispatched,
+        undelivered,
         skipped_quiet_hours: skippedQuietHours,
         skipped_already_sent: skippedAlreadySent,
         plans,

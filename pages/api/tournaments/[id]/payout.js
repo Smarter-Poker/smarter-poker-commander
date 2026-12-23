@@ -1749,13 +1749,29 @@ async function handleWave5ActionSwaps(req, res, tournamentId, staff) {
       });
     }
 
-    if (req.body?.persist !== false && (req.body?.entry_id || req.body?.player_id || req.body?.player_name)) {
-      const key = String(req.body.entry_id || req.body.player_id || req.body.player_name);
+    if (req.body?.persist !== false) {
+      // A share belongs to one named player's winnings, so the entry is required
+      // and the player is read from it, never from the caller.
+      const entryId = String(req.body?.entry_id || '').trim();
+      if (!entryId) {
+        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Choose The Player Whose Winnings Are Shared' } });
+      }
+      const { data: entry, error: entryErr } = await getSupabase()
+        .from('commander_tournament_entries')
+        .select('id, player_id, player_name, status')
+        .eq('id', entryId)
+        .eq('tournament_id', tournament.id)
+        .maybeSingle();
+      if (entryErr && entryErr.code !== '22P02') throw entryErr;
+      if (!entry || entry.status === 'cancelled') {
+        return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'That Player Is Not In This Tournament' } });
+      }
+      const key = String(entry.id);
       const record = {
         key,
-        entry_id: req.body.entry_id || null,
-        player_id: req.body.player_id || null,
-        player_name: req.body.player_name || null,
+        entry_id: entry.id,
+        player_id: entry.player_id || null,
+        player_name: entry.player_name || null,
         swaps,
         total_payout_dollars: totalPayoutDollars,
         recorded_by: staff.id || null,

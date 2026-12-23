@@ -46,15 +46,15 @@ describe('Club Commander Tournament Suite - Wave 8 Law & Integration Contracts',
   it('wires all Wave 8 backend routes, actions, and Vercel cron registration cleanly', () => {
     const clockApi = read('pages/api/tournaments/[id]/clock.js');
     expect(clockApi).toContain('wave8_telemetry');
-    expect(clockApi).toContain("action === 'redraw_tables'");
+    expect(clockApi).not.toContain("action === 'redraw_tables'");
     expect(clockApi).toContain("action === 'mystery_bounty_reveal'");
     expect(clockApi).toContain("action === 'record_tda_penalty'");
     expect(clockApi).toContain("action === 'publish_media_update'");
     expect(clockApi).toContain("action === 'enroll_satellite_winner'");
-    expect(clockApi).toContain("action === 'update_last_longer'");
-    expect(clockApi).toContain("action === 'reconcile_outage_clock'");
+    expect(clockApi).not.toContain("action === 'update_last_longer'");
+    expect(clockApi).not.toContain("action === 'reconcile_outage_clock'");
     expect(clockApi).toContain("action === 'alternates_queue_action'");
-    expect(clockApi).toContain("action === 'emit_webhook'");
+    expect(clockApi).not.toContain("action === 'emit_webhook'");
     expect(clockApi).toContain("action === 'save_fx_currency'");
     expect(clockApi).toContain("action === 'replay_offline_queue'");
 

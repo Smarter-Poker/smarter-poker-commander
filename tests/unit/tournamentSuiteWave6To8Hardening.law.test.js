@@ -23,8 +23,6 @@ describe('Club Commander Tournament Suite - Waves 6 to 8 Permanent Hardening Reg
     // Exposes break_sponsor_slides in wave6_telemetry
     expect(src).toMatch(/break_sponsor_slides\s*:/);
 
-    // Uses serverNowMs for outage reconciliation snapshot timestamp on GET
-    expect(src).toMatch(/captured_at_ms\s*:\s*serverNowMs/);
   });
 
   it('clock.js: secures table-tablet TDA penalty decrement and supports all hardened Wave 6-8 POST actions', () => {
@@ -54,12 +52,10 @@ describe('Club Commander Tournament Suite - Waves 6 to 8 Permanent Hardening Reg
     expect(bsfBlock).toMatch(/Array\.isArray\(/);
     expect(bsfBlock).toMatch(/entry_id|player_name|chips|bag/i);
 
-    // redraw_tables loads active entries and updates commander_tournament_entries
-    const redrawIdx = src.indexOf("if (action === 'redraw_tables')");
-    expect(redrawIdx).toBeGreaterThan(-1);
-    const redrawBlock = src.slice(redrawIdx, redrawIdx + 6500);
-    expect(redrawBlock).toContain('commander_tournament_entries');
-    expect(redrawBlock).toMatch(/\.update\(/);
+    // One redraw, in seat-draw.js; the clock route never writes seats or repairs a clock that did not stop
+    for (const gone of ['redraw_tables', 'reconcile_outage_clock', 'emit_webhook', 'record_comp_accrual']) {
+      expect(src, gone).not.toContain(gone);
+    }
 
     // mystery_bounty_reveal marks the revealed envelope as claimed
     const mysteryIdx = src.indexOf("if (action === 'mystery_bounty_reveal')");
@@ -67,11 +63,6 @@ describe('Club Commander Tournament Suite - Waves 6 to 8 Permanent Hardening Reg
     const mysteryBlock = src.slice(mysteryIdx, mysteryIdx + 2600);
     expect(mysteryBlock).toMatch(/claimed\s*:\s*true/);
 
-    // emit_webhook signs payloads using HMAC-SHA256
-    const webhookIdx = src.indexOf("if (action === 'emit_webhook')");
-    expect(webhookIdx).toBeGreaterThan(-1);
-    const webhookBlock = src.slice(webhookIdx, webhookIdx + 2400);
-    expect(webhookBlock).toMatch(/createHmac\(\s*['"]sha256['"]/);
   });
 
   it('floor-view.js & table-tablets.js: hydrates wave8_telemetry (tda_rulings) onto table-tablet _tournamentData', () => {
@@ -123,14 +114,14 @@ describe('Club Commander Tournament Suite - Waves 6 to 8 Permanent Hardening Reg
     expect(modal).toMatch(/clone_series/);
   });
 
-  it('cron/tournament-lifecycle.js: does not filter by updated_at and imports/calls sendPushNotification', () => {
+  it('cron/tournament-lifecycle.js: does not filter by updated_at and sends through the shared routine', () => {
     const src = read('pages/api/cron/tournament-lifecycle.js');
     expect(src).not.toMatch(/\.gte\(\s*['"]updated_at['"]/);
-    expect(src).toMatch(/import[\s\S]*sendPushNotification/);
-    expect(src).toMatch(/sendPushNotification\(/);
+    expect(src).toMatch(/dispatchLifecycleStage\(/);
+    expect(read('pages/api/tournaments/[id]/clock.js')).toMatch(/dispatchLifecycleStage\(/);
   });
 
-  it('TD Console (clock.js, Wave6TdOperationsPanels, Wave8TdOperationsPanels): threads wave8Telemetry, requests tables+entries, and sends complete Wave 8 payloads', () => {
+  it('TD Console (clock.js, Wave6TdOperationsPanels, Wave8TdOperationsPanels): threads wave8Telemetry, requests tables+entries, and redraws through seat-draw', () => {
     const tdClock = read('pages/commander/td/[tournamentId]/clock.js');
     expect(tdClock).toContain('wave8Telemetry');
     expect(tdClock).toMatch(/floor-view\?include=[^'"`]*tables/);
@@ -140,21 +131,11 @@ describe('Club Commander Tournament Suite - Waves 6 to 8 Permanent Hardening Reg
     expect(wave6Panels).toContain('wave8Telemetry');
 
     const wave8Panels = read('src/components/commander/td/Wave8TdOperationsPanels.jsx');
-    const redrawIdx = wave8Panels.indexOf("action: 'redraw_tables'");
-    expect(redrawIdx).toBeGreaterThan(-1);
-    const redrawPayload = wave8Panels.slice(redrawIdx, redrawIdx + 600);
-    expect(redrawPayload).toMatch(/\bplayers\b/);
-    expect(redrawPayload).toMatch(/\btables\b/);
-
-    const lastLongerIdx = wave8Panels.indexOf("action: 'update_last_longer'");
-    expect(lastLongerIdx).toBeGreaterThan(-1);
-    const lastLongerPayload = wave8Panels.slice(lastLongerIdx, lastLongerIdx + 700);
-    expect(lastLongerPayload).toMatch(/\bpromo\s*:/);
-    expect(lastLongerPayload).toMatch(/\bname\b/);
-    expect(lastLongerPayload).toMatch(/\bentries\b/);
-
-    expect(wave8Panels).toContain("action: 'reconcile_outage_clock'");
-    expect(wave8Panels).toMatch(/outage|disconnected|captured_at_ms|outageStartedAt/i);
+    // The redraw is the Tables page's own request, behind a confirmation
+    expect(wave8Panels).toContain('/seat-draw`');
+    expect(wave8Panels).toContain('redraw_all: true');
+    expect(wave8Panels).toContain('requestConfirm(');
+    expect(wave8Panels).not.toContain("action: 'reconcile_outage_clock'");
   });
 
   it('TabletWave5Drawer.jsx: sends seats: mappedSeats on record_chip_race and contains zero em-dashes', () => {

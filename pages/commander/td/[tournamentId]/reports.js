@@ -321,6 +321,8 @@ export default function TDReports() {
     const [activityFilter, setActivityFilter] = useState('all');
     const [activityLimit, setActivityLimit] = useState(100);
     const [radarEntries, setRadarEntries] = useState([]);
+    const [scorecardData, setScorecardData] = useState(null);
+    const [scorecardVersion, setScorecardVersion] = useState(0);
     const latestRequest = useRef(0);
     const activeReport = useRef({ tournamentId, tab });
     activeReport.current = { tournamentId, tab };
@@ -388,6 +390,23 @@ export default function TDReports() {
         })();
         return () => controller.abort();
     }, [router.isReady, tournamentId, tab]);
+
+    // The owner scorecards sit under every tab but their figures live only in the
+    // drawer reconciliation, so they are read on their own.
+    useEffect(() => {
+        if (!router.isReady || !tournamentId) return;
+        const controller = new AbortController();
+        (async () => {
+            try {
+                const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/reconciliation`, { signal: controller.signal });
+                const json = await readJson(res);
+                if (!controller.signal.aborted) setScorecardData(apiFailed(res, json) ? null : normaliseReport(apiData(json)));
+            } catch {
+                if (!controller.signal.aborted) setScorecardData(null);
+            }
+        })();
+        return () => controller.abort();
+    }, [router.isReady, tournamentId, scorecardVersion]);
 
     const floorCageRadar = useMemo(() => {
         const source = reportData?.entries?.length > 0 ? reportData.entries : radarEntries;
@@ -716,16 +735,17 @@ td.num, th.num { text-align: right; }
                     <Wave5TdOperationsPanels
                         mode="reports"
                         tournamentId={tournamentId}
-                        reportData={reportData}
+                        reportData={scorecardData}
                         radarEntries={radarEntries}
                         onToast={setToast}
+                        onSaved={() => setScorecardVersion((v) => v + 1)}
                     />
 
                     {/* Wave 6: Best-Stack-Forward Forfeiture Audit & Player Satisfaction Pulse Vs. Owner Net P&L */}
                     <Wave6TdOperationsPanels
                         mode="reports"
                         tournamentId={tournamentId}
-                        reportData={reportData}
+                        reportData={scorecardData}
                         radarEntries={radarEntries}
                         onToast={setToast}
                     />

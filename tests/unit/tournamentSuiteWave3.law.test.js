@@ -159,7 +159,7 @@ describe('Wave 3 End-to-End Wiring Verification', () => {
     expect(readSrc('pages/api/tournaments/[id]/merge-flights.js')).toContain('summarizeMultiBagMerge');
     expect(readSrc('pages/api/tournaments/[id]/merge-flights.js')).toContain('multi_bag_summary');
     expect(readSrc('pages/api/tournaments/[id]/hand-for-hand.js')).toContain('record_h4h_bust');
-    expect(readSrc('pages/api/tournaments/[id]/mystery-bounty.js')).toContain('summarizeMysteryBountyVault');
+    expect(readSrc('pages/api/tournaments/[id]/mystery-bounty.js')).toContain('buildMysteryVaultState');
     expect(readSrc('pages/api/tournaments/[id]/clock.js')).toContain('fleet_shot_clock_activate');
     expect(readSrc('pages/api/tournaments/[id]/clock.js')).toContain('broadcast_preset_announcement');
     expect(readSrc('pages/api/tournaments/[id]/seat-draw.js')).toContain('buildKeepApartAvoidancePlan');
