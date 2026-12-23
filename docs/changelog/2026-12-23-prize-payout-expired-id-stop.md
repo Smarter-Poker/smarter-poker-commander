@@ -60,3 +60,12 @@ each route stops before dual custody and before its first write.
 down to enrollment). `tests/e2e/promo-id-expired.spec.ts` (required browser
 list): refused, dialog, override, the same payout sent once more with both
 fields.
+
+## First-load budget (same change)
+
+CI measured `/commander/dashboard` at 152.79 kB first load, 0.02 kB over its
+152.78 kB limit. The page is not changed here. Every staff page carries
+webpack's map of on-demand chunks, and the new `PromoIdExpiredModal` chunk adds
+an entry to it. Budget 145.5 -> 145.8. The 2026-12-22 settings raise gave the
+staff route registry as its reason; that was wrong (the registry is in no
+bundle), and its note in `first-load-budget.json` now names the chunk map.
