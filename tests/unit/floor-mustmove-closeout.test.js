@@ -162,6 +162,13 @@ describe('Title Case floor transaction messages', () => {
     'Choose a different game to merge into.': 'Choose A Different Game To Merge Into.',
     'That game is no longer on the board. Refresh and try again.': 'That Game Is No Longer On The Board. Refresh And Try Again.',
     'That table is no longer running this game. Refresh and choose the main game again.': 'That Table Is No Longer Running This Game. Refresh And Choose The Main Game Again.',
+    'Enter a name for the game.': 'Enter A Name For The Game.',
+    'That game is already on the board. Merge the two games instead.': 'That Game Is Already On The Board. Merge The Two Games Instead.',
+    'Choose a table to split out.': 'Choose A Table To Split Out.',
+    'That table is no longer running a game. Refresh and try again.': 'That Table Is No Longer Running A Game. Refresh And Try Again.',
+    'Enter a different name for the split table.': 'Enter A Different Name For The Split Table.',
+    'This game runs on one table. Rename the game instead.': 'This Game Runs On One Table. Rename The Game Instead.',
+    'Seat or release the players called to this table before splitting it.': 'Seat Or Release The Players Called To This Table Before Splitting It.',
     'Invalid Operation ID.': 'Invalid Operation ID.',
     // Formatted messages: names and numbers are kept as written.
     'Table 7 changed. Review the assignment again.': 'Table 7 Changed. Review The Assignment Again.',

@@ -18660,5 +18660,21 @@
   "If Another List On The Board Is This Same Game, Merge Them Into One List Instead": "Si otra lista del tablero es esta misma partida, únelas en una sola lista",
   "This Game Needs Two Tables Before One Can Be The Main Game": "Esta partida necesita dos mesas antes de que una pueda ser la principal",
   "This Game Is Running. Its Name Cannot Change While It Is In Play": "Esta partida está en curso. Su nombre no puede cambiar mientras se juega",
-  "This Game Is Running, So Its Name Is Locked. To Join It With Another List, Use Merge Game": "Esta partida está en curso, así que su nombre está bloqueado. Para unirla con otra lista, usa Unir partida"
+  "This Game Is Running, So Its Name Is Locked. To Join It With Another List, Use Merge Game": "Esta partida está en curso, así que su nombre está bloqueado. Para unirla con otra lista, usa Unir partida",
+  "Break Feeder": "Romper mesa alimentadora",
+  "Checking The Room": "Revisando la sala",
+  "Could Not Confirm. Please Try Again": "No se pudo confirmar. Inténtalo de nuevo.",
+  "Could Not Review The Break. Please Try Again": "No se pudo revisar el cierre de la mesa. Inténtalo de nuevo.",
+  "Feeder List Order": "Orden de la lista de alimentadoras",
+  "New Game": "Partida nueva",
+  "No Open Seat For {{1}} Of These Players. They Head The Waitlist In This Order": "No hay asiento libre para {{1}} de estos jugadores. Encabezan la lista de espera en este orden.",
+  "Original Time": "Hora original",
+  "Review Again": "Revisar de nuevo",
+  "Reviewed With The Room As It Is Now. T{{1}} Closes When You Confirm": "Revisado con la sala como está ahora. La M{{1}} se cierra al confirmar.",
+  "Seated {{1}}": "Sentado hace {{1}}",
+  "Stays": "Se queda",
+  "Tables That Fed T{{1}} Then Feed T{{2}}: {{3}}": "Las mesas que alimentaban la M{{1}} pasan a alimentar la M{{2}}: {{3}}",
+  "Two Games": "Dos partidas",
+  "T{{1}} Into T{{2}}": "M{{1}} hacia M{{2}}",
+  "T{{1}} Leaves The Must-Move Chain. Tables That Fed It Feed The Table It Fed. Waiting Players Stay With {{2}}": "La M{{1}} sale de la cadena must-move. Las mesas que la alimentaban pasan a alimentar la mesa que ella alimentaba. Los jugadores en espera siguen con {{2}}."
 }

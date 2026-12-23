@@ -57,6 +57,7 @@ import {
   validateVenuePosPrintSettings,
 } from '../../src/lib/commander/posSettingsSchema';
 import { sanitizePaSchedule } from '../../src/lib/commander/paScheduler';
+import { isFeederOrder } from '../../src/lib/commander/feederOrder';
 
 export { ALLOWED_VENUE_PROFILE_FIELDS };
 // The canonical venue type is read-only here. It controls the cashier's club
@@ -952,6 +953,10 @@ function validateSettingsPayload(updates) {
     if (updates.desk_customization && updates.desk_customization.desk_stations !== undefined) {
       const stationsErr = validateDeskStations(updates.desk_customization.desk_stations);
       if (stationsErr) return stationsErr;
+    }
+    // Feeder list order: the database reads this value on every seat move (commander_seat_time_after_move).
+    if (updates.desk_customization && !isFeederOrder(updates.desk_customization.feederOrder)) {
+      return 'Feeder Order Must Be Original Or Reseat';
     }
   }
 
