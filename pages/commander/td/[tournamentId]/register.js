@@ -52,6 +52,7 @@ import PageBar from '../../../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, asArray, apiError, apiFailed, readJson } from '../../../../src/lib/commander/apiShape';
+import { ticketIsLive, ticketSummary } from '../../../../src/lib/commander/ticketScan';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS, DEFAULT_PAYMENT_METHOD } from '../../../../src/lib/commander/paymentMethods';
 
 import { ticketNumber, registrationAttempt } from '../../../../src/lib/commander/tournamentTicket';
@@ -495,11 +496,20 @@ export default function TDRegisterPlayer() {
             const scanRes = await commanderFetch('/api/commander/members/scan', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ qr_code: trimmed, venue_id: vid, record_visit: false })
+                body: JSON.stringify({ qr_code: trimmed, venue_id: vid, record_visit: false, accept_ticket: true })
             });
             const scanJson = await readJson(scanRes);
             if (scanRes.ok && scanJson?.success) {
-                const member = apiData(scanJson).member;
+                const { member, ticket } = apiData(scanJson);
+                // A receipt for this event never starts a second buy-in for someone still in.
+                const sameEvent = ticket && String(ticket.tournament_id) === String(tournamentId);
+                if (ticket && ((sameEvent && ticketIsLive(ticket)) || !member)) {
+                    const live = sameEvent && ticketIsLive(ticket);
+                    setMessage({ type: live ? 'success' : 'error', text: live
+                        ? `${ticketSummary(ticket)}. Already Registered.`
+                        : `${ticket.player_name} Has No Player Card On File. Search By Name To Register Them.` });
+                    return { matched: live, terminal: true };
+                }
                 if (member) {
                     selectPlayer(member);
                     return { matched: true, terminal: true };

@@ -8,6 +8,7 @@ import { createClient } from '../../src/lib/supabaseServerClient';
 import { hasRecordedRoomOpening, OPEN_DAY_REQUIRED } from '../../src/lib/commander/roomOpening';
 import { guardStaff, guardManager, verifyPin } from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
+import { isForgottenShift } from '../../src/lib/commander/staffShift';
 import { openPinGate, sendPinRefusal } from '../../src/lib/commander/pinGuessBudget';
 import { logAudit } from '../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
@@ -929,7 +930,9 @@ async function performClockOutAll(supabase, venueId, now) {
     .limit(200);
   if (error) throw error;
 
-  const results = await runWithConcurrency(openEntries || [], 8, async (entry) => {
+  // A forgotten shift is left for a manager: closing it now would pay for every hour since.
+  const working = (openEntries || []).filter((entry) => !isForgottenShift(entry, now.getTime()));
+  const results = await runWithConcurrency(working, 8, async (entry) => {
     const meta = parseBreakMeta(entry);
     let totalBreakMins = meta.break_minutes;
     if (meta.on_break && meta.break_start) {
@@ -1734,7 +1737,7 @@ async function listCloses(req, res, staff) {
       const serverVarianceThreshold = resolveServerVarianceThreshold(venueSettingsRes.data || null);
 
       // Enrich clocked-in staff names (real column is display_name, not name)
-      const openClocks = clockOpenRes.data || [];
+      const openClocks = (clockOpenRes.data || []).filter((c) => !isForgottenShift(c));
       let staffMap = {};
       if (openClocks.length > 0) {
         const sIds = [...new Set(openClocks.map((c) => c.staff_id).filter(Boolean))];

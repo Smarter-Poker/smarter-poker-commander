@@ -39,6 +39,7 @@ import {
     computeMultiDayEscrowLedger,
     reconcilePhysicalBountyTokens,
 } from '../../../../src/lib/commander/tournamentAnalytics';
+import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
 
 const Wave4TdOperationsPanels = dynamic(
     () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
@@ -168,7 +169,7 @@ export function buildReportCSV(tab, reportData, tournamentId) {
     if (tab === 'registration') {
         const lines = [['Player', 'Status', 'Table', 'Seat', 'Payment', 'Rebuys', 'Add-On', 'Payout', 'Registered'].map(csvCell).join(',')];
         (reportData.entries || []).forEach(e => {
-            const name = e.profiles?.display_name || e.player_name || 'Unknown';
+            const name = entryPlayerName(e, undefined, 'Unknown');
             lines.push([
                 name,
                 e.status || '',
@@ -560,7 +561,7 @@ td.num, th.num { text-align: right; }
         const q = regQuery.trim().toLowerCase();
         if (!q) return list;
         return list.filter(e => {
-            const name = String(e.profiles?.display_name || e.player_name || '').toLowerCase();
+            const name = String(entryPlayerName(e, undefined, '')).toLowerCase();
             const method = String(e.payment_method || '').toLowerCase();
             return name.includes(q) || method.includes(q);
         });
@@ -825,7 +826,7 @@ td.num, th.num { text-align: right; }
                                                                 ['active', 'seated'].includes(e.status) ? 'bg-[#0C55C0]' : 'bg-[#0C55C0]'
                                                         }`} />
                                                     <div className="flex-1 min-w-0">
-                                                        <p className="text-sm text-[#F2F7FF] truncate">{e.profiles?.display_name || e.player_name || 'Unknown'}</p>
+                                                        <p className="text-sm text-[#F2F7FF] truncate">{entryPlayerName(e, undefined, 'Unknown')}</p>
                                                         <p className="text-xs text-[#BDD0E2] capitalize">
                                                             T{e.table_number || '?'}-S{e.seat_number || '?'} | {e.payment_method || 'Unknown'} | {e.rebuy_count || 0}R
                                                             {e.addon_taken ? ' +A' : ''}

@@ -22,6 +22,8 @@ import {
   evaluateCardSharingAnomaly,
   evaluateScanVelocityLock,
 } from '../../../src/lib/commander/blockedScanAlert';
+import { isTournamentTicketToken } from '../../../src/lib/commander/tournamentTicketToken';
+import { lookupTicketForDesk } from '../../../src/lib/commander/tournamentTicketPlayer';
 import { buildMemberDigitalPassUrl } from '../../../src/lib/commander/memberPassToken';
 import {
   evaluateAndAwardMemberMilestones,
@@ -70,9 +72,31 @@ export default async function handler(req, res) {
     }
     if (denyCrossVenue(res, _authResult, { venue_id: effectiveVenueId }, 'Member')) return;
 
+    // A tournament receipt finds its player only for a screen that asks for one
+    // (the tournament desk, the cage's registration, check-in). Receipts are left
+    // on tables and thrown away, so everywhere else, comps, cash and the kiosk
+    // included, a receipt is never accepted in place of the player card.
+    let deskTicket = null;
+    if (isTournamentTicketToken(token)) {
+      if (req.body?.accept_ticket !== true || req.body?.source === 'kiosk') {
+        return res.status(409).json({
+          success: false,
+          code: 'TICKET_NOT_A_CARD',
+          error: 'This Is A Tournament Receipt. Scan The Player Card Here.',
+        });
+      }
+      deskTicket = await lookupTicketForDesk(getSupabase(), { raw: token, venueId: effectiveVenueId });
+      if (!deskTicket.ok) {
+        return res.status(deskTicket.status).json({ success: false, code: deskTicket.code, error: deskTicket.error });
+      }
+      if (!deskTicket.member) {
+        return res.status(200).json({ success: true, data: { member: null, ticket: deskTicket.ticket } });
+      }
+    }
+
     // 1-3. Authoritative case-insensitive, venue-scoped lookup (qr_code -> member_number -> UUID)
     //      plus cross-club card refusal (403 CARD_OTHER_VENUE, zero PII leaked)
-    const lookup = await lookupVenueMemberByScan(getSupabase(), {
+    const lookup = deskTicket ? { ok: true, member: deskTicket.member } : await lookupVenueMemberByScan(getSupabase(), {
       venueId: effectiveVenueId,
       rawInput: rawScan,
       allowUuid: true,
@@ -310,6 +334,7 @@ export default async function handler(req, res) {
       success: true,
       data: {
         member: scannedPayload,
+        ...(deskTicket ? { ticket: deskTicket.ticket } : {}),
         active_table_number: activeTableNumber,
         active_seat_number: activeSeatNumber,
         ...(digitalPassUrl ? { digital_pass_url: digitalPassUrl } : {}),

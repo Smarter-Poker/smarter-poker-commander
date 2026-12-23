@@ -6,7 +6,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import useDebounce from '../../../hooks/useDebounce';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiFailed, asArray, readJson } from '../../../lib/commander/apiShape';
-import { IDLE_LOOKUP, canOpenFlow, flowSurface, settleLookup, startLookup } from '../../../lib/commander/cashierFlow';
+import { IDLE_LOOKUP, canOpenFlow, flowSurface, isLookupPending, settleLookup, startLookup } from '../../../lib/commander/cashierFlow';
 
 export function useCashierPlayerSearch({
   venueId,
@@ -46,6 +46,9 @@ export function useCashierPlayerSearch({
     pendingModalRef.current = settled.state;
     return settled.resume;
   }, [showClubFeatures]);
+
+  /** Is a flow waiting for this lookup to name its player? A tournament receipt never answers one. */
+  const lookupPending = () => isLookupPending(pendingModalRef.current);
 
   const resumePendingFlow = (outcome = 'cancelled') => {
     const flow = settlePendingLookup(outcome);
@@ -118,6 +121,7 @@ export function useCashierPlayerSearch({
     pendingModalRef,
     openCashierFlow,
     settlePendingLookup,
+    lookupPending,
     resumePendingFlow,
     openPlayerSearch,
     closePlayerSearch,

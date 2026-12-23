@@ -13,7 +13,7 @@ const ACTIVE_CALL = ['pending', 'acknowledged', 'en_route'];
 
 export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, isSandbox = true, tables = 2, dealers = 2,
   members = 2, activity = {}, realTable = false, realDealer = false, realMember = false, failOn = null,
-  venueType = 'texas', scanInNoTime = true, tabletAccess = 'staff', leakTabletPii = false, badgeRefused = false, acceptsAnyCode = false } = {}) {
+  venueType = 'texas', scanInNoTime = true, tabletAccess = 'staff', leakTabletPii = false, badgeRefused = false, acceptsAnyCode = false, refusalNotRecorded = false } = {}) {
   const s = {
     venue: { id: venueId, is_sandbox: isSandbox, commander_enabled: true, name: 'Commander Floor Sandbox (Never A Real Room)' },
     tables: Array.from({ length: tables }, (_, i) => ({ id: randomUUID(), venue_id: venueId, table_number: i + 1,
@@ -478,7 +478,16 @@ export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, is
     }],
     ['GET', /^\/api\/commander\/staff$/, () => ok(200, { staff: s.staff })],
     ['POST', /^\/api\/commander\/dealer\/scan-in$/, (b) => {
-      if (b.dry_run !== true) return fail(400, 'The Sandbox Probe Only Runs The Check Mode');
+      // The one real scan the probe sends is a code nobody owns, refused before any write.
+      if (b.dry_run !== true) {
+        if (s.staff.some((x) => x.qr_code === b.qr_code) || s.members.some((x) => x.qr_code === b.qr_code)) {
+          return fail(400, 'The Sandbox Probe Never Scans A Real Badge Outside Check Mode');
+        }
+        if (!refusalNotRecorded) {
+          s.auditEntries.push({ id: randomUUID(), action_type: 'dealer_scan', raw_action: 'dealer_scan_refused', created_at: new Date().toISOString() });
+        }
+        return { status: 404, body: { success: false, code: 'NOT_FOUND', error: 'This Code Is Not A Staff Badge Or Club Card Here' } };
+      }
       // Production's sandbox cards have member_type 'employee', so they may deal.
       const card = s.members.find((x) => x.qr_code === b.qr_code);
       const badge = s.staff.find((x) => x.qr_code === b.qr_code)

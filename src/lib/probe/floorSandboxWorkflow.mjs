@@ -614,8 +614,28 @@ export async function runFloorSandbox({ api, publicApi = null, venueId, runTag, 
     if (refused?.status !== 404 || refused?.body?.success === true) {
       throw new Error(`An unknown code was not refused as a dealer: HTTP ${refused?.status ?? 'none'}`);
     }
+    // Check mode records nothing, so one real scan proves a refusal reaches the
+    // audit trail. The code belongs to nobody: it is refused before any table,
+    // rotation or roster write, and the record is the only thing it leaves.
+    const refusals = async () => {
+      const feed = expectOk(await api('GET', `/api/commander/floor/audit?venue_id=${venueId}&limit=200`), 'Read the dealer scan records');
+      return (feed?.entries || []).filter((e) => e.raw_action === 'dealer_scan_refused').map((e) => e.id);
+    };
+    const refusalsBefore = new Set(await refusals());
+    const realRefusal = await api('POST', '/api/commander/dealer/scan-in', {
+      venue_id: venueId, table_number: t1.table_number, qr_code: `SANDBOX-NOBODY-${venueId}`,
+    });
+    if (realRefusal?.status !== 404 || realRefusal?.body?.success === true) {
+      throw new Error(`An unknown code was not refused at the table: HTTP ${realRefusal?.status ?? 'none'}`);
+    }
+    let recorded = false;
+    for (let attempt = 0; attempt < 3 && !recorded; attempt += 1) {
+      if (attempt > 0) await new Promise((resolve) => { setTimeout(resolve, 1000); });
+      recorded = (await refusals()).some((id) => !refusalsBefore.has(id));
+    }
+    if (!recorded) throw new Error('A refused dealer scan was not recorded in the audit trail');
     if ((await listDealers(api, venueId)).length !== dealersBefore) throw new Error('The badge check changed the dealer roster');
-    return { role: badge.role, unknownCodeRefused: true };
+    return { role: badge.role, unknownCodeRefused: true, refusalRecorded: true };
   });
 
   await step('Close both games and release the tables', async () => {

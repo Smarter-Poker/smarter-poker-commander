@@ -1,3 +1,4 @@
+import { entryPlayerName } from './tournamentTicket';
 // Read-only award totals. The chest transaction already credits the selected
 // amount to bounty_winnings. Neither the reveal history nor a print job is a
 // second source of money. Cage settlement continues to use payout_amount only.
@@ -71,7 +72,7 @@ export function mysteryPayouts(entries) {
   return [...groups.values()].filter(g => g.finish || g.bounty || g.knockouts)
     .map(({ last, entries: count, finish, bounty, knockouts }) => ({
       entry_id: last.id,
-      player_name: last.profiles?.display_name || last.player_name || 'Player',
+      player_name: entryPlayerName(last),
       status: last.status,
       table_number: last.table_number,
       seat_number: last.seat_number,

@@ -21,6 +21,7 @@ import {
   isSatelliteVoucherScan,
 } from '../../../lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../../lib/commander/scanFeedback';
+import { ticketRefusal, ticketSummary } from '../../../lib/commander/ticketScan';
 import { SatinButton, SatinChip } from '../shared/Satin';
 
 function makeIdemKey(prefix, id) {
@@ -125,7 +126,7 @@ export default function TdQrActionBar({
           commanderFetch('/api/commander/members/scan', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ qr_code: code, venue_id: resolvedVenueId, record_visit: false }),
+            body: JSON.stringify({ qr_code: code, venue_id: resolvedVenueId, record_visit: false, accept_ticket: true }),
             ...(signal ? { signal } : {}),
           }),
           commanderFetch(
@@ -135,7 +136,16 @@ export default function TdQrActionBar({
         ]);
         const [scanJson, floorJson] = await Promise.all([readJson(scanRes), readJson(floorRes)]);
         if (signal?.aborted || !mountedRef.current) return;
-        const member = apiData(scanJson).member;
+        const { member, ticket } = apiData(scanJson);
+        const ticketNote = ticketRefusal(ticket, tournamentId) || (ticket && !member ? ticketSummary(ticket) : '');
+        if (ticketNote) {
+          playScanTone(ticketRefusal(ticket, tournamentId) ? 'error' : 'success');
+          if (ticketRefusal(ticket, tournamentId)) setErrorMsg(ticketNote);
+          else setStatusMsg(ticketNote);
+          setScannedMember(null);
+          setEntry(null);
+          return;
+        }
         if (!scanRes.ok || !scanJson?.success || !member?.id) {
           playScanTone('error');
           setErrorMsg((typeof scanJson?.error === 'string' && scanJson.error) || scanJson?.error?.message || 'Member Card Not Found');
@@ -150,6 +160,7 @@ export default function TdQrActionBar({
         const fd = apiData(floorJson);
         const entries = asArray(fd.entries).length > 0 ? asArray(fd.entries) : asArray(fd.players);
         const matches = entries.filter((e) => {
+          if (ticket) return String(e.entry_id || e.id) === String(ticket.entry_id);
           const entUserId = e.user_id || e.player_id;
           if (entUserId && targetIds.has(String(entUserId))) return true;
           if (e.member_id && targetIds.has(String(e.member_id))) return true;
@@ -186,7 +197,7 @@ export default function TdQrActionBar({
     };
   }, [tournamentId, venueId, scannedMember, onRefresh]);
 
-  if (!scannedMember && !errorMsg && !busy && !rapidReg) return null;
+  if (!scannedMember && !errorMsg && !statusMsg && !busy && !rapidReg) return null;
 
   const fullName = scannedMember
     ? `${scannedMember.first_name || ''} ${scannedMember.last_name || ''}`.trim() || 'Member'

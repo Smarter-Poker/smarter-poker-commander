@@ -23,6 +23,7 @@
  * open Floor Calls screen in the room, with its staff session, at the moment
  * one of the room's urgent calls becomes due.
  */
+import { isForgottenShift } from './staffShift';
 import { sendWebPushNotification, isWebPushConfigured, pruneExpiredVenueSettingsSubs } from './webPushSender';
 import { FIRST_ALERT_MS, ESCALATION_MS, STALE_AFTER_MS, STAGE_AFTER_MS, dueStages, nextDueMs } from './floorCallAlertTiming';
 import { canRoleAccessRoute } from './roleAccess';
@@ -344,13 +345,14 @@ export async function loadPeople(sb, venueId, subs, { loadEscalationRoster = fal
   if (allStaffIds.length) {
     const { data: clockData, error: clockErr } = await sb
       .from('commander_time_clock')
-      .select('staff_id')
+      .select('staff_id, clock_in')
       .eq('venue_id', venueId)
       .is('clock_out', null)
       .in('staff_id', allStaffIds)
       .limit(MAX_STAFF);
     if (clockErr) throw clockErr;
-    for (const r of clockData || []) onShift.add(String(r.staff_id));
+    // Someone who forgot to clock out days ago is not here to answer.
+    for (const r of clockData || []) if (!isForgottenShift(r)) onShift.add(String(r.staff_id));
   }
 
   return { staffById, onShift, activeOwnerIds, escalationStaff, smsQuota };

@@ -22,6 +22,7 @@ import { logAction } from '../../../../src/lib/commander/audit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { claimOpenSeat } from '../../../../src/lib/commander/tournamentSeating';
 import { rowConflict, countCollisions, isUniqueViolation, conflictError } from '../../../../src/lib/commander/dbErrors';
+import { issueTournamentTicket } from '../../../../src/lib/commander/tournamentTicketToken';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
@@ -280,6 +281,7 @@ export default async function handler(req, res) {
         to_table: r.to_table,
         to_seat: r.to_seat,
         chips: r.chips,
+        seat_ticket: issueTournamentTicket({ venueId: tournament.venue_id, tournamentId, entryId: r.entry_id }),
         timestamp: new Date().toISOString()
       }));
 

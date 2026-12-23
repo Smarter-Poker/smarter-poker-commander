@@ -21,6 +21,7 @@ import {
   MEMBER_ID_DOCUMENT_FIELDS,
 } from '../../../src/lib/commander/memberPrivacy';
 import { withIdExpired, venueTodayKey } from '../../../src/lib/commander/memberIdExpiry';
+import { memberIdEditRefusal } from '../../../src/lib/commander/memberIdRules';
 import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
 import { formatHoursMinutes } from '../../../src/lib/commander/cardTimeSlip';
 import { readMemberPlayRewards } from '../../../src/lib/commander/sisterClubs';
@@ -238,7 +239,7 @@ export default async function handler(req, res) {
     // Venue ownership: the member must belong to the caller's venue.
     const { data: owner, error: ownerErr } = await getSupabase()
       .from('commander_members')
-      .select('id, venue_id, user_id, time_balance_minutes, date_of_birth, id_number, membership_status, membership_tier, notes, first_name, last_name')
+      .select('id, venue_id, user_id, time_balance_minutes, date_of_birth, id_number, id_type, id_expiry, membership_status, membership_tier, notes, first_name, last_name')
       .eq('id', id)
       .maybeSingle();
 
@@ -587,6 +588,14 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
     );
     if (idExpiryMissing) return res.status(idExpiryMissing.status).json(idExpiryMissing.body);
   }
+
+  const idRefusal = await memberIdEditRefusal(getSupabase(), {
+    venueId: existingMember.venue_id,
+    existing: existingMember,
+    updates,
+    mayRecordExpiredId: actorCanSeeFullIdDocs,
+  });
+  if (idRefusal) return res.status(idRefusal.status).json(idRefusal.body);
 
   if (body.time_balance_delta !== undefined || body.reverse_receipt_id !== undefined) {
     const reverse = body.reverse_receipt_id !== undefined;

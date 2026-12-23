@@ -19,6 +19,7 @@ import { fetchVenueBusinessContext } from './venueTimeZone';
 import { leagueForLiveTournament, sortStandingsByTiebreakers } from './leagueStandings';
 import { calculateEventPoints, getScoringLabel, parseLeagueConfig } from './leagueConfig';
 import { cutLineCount } from './leagueBoard';
+import { entryPlayerName } from './tournamentTicket';
 
 export const CLOCK_EXTRA_TILES = Object.freeze(['re_entries', 'last_eliminated', 'seating', 'league_standings', 'mystery_bounties', 'next_tournament']);
 const NOT_STARTED = ['scheduled', 'registration', 'registering'];
@@ -142,7 +143,7 @@ export async function loadClockExtras(supabase, { tournament, tiles, fullNames =
       .order('points', { ascending: false }).order('wins', { ascending: false }).limit(100);
     if (error) throw error;
     const sorted = sortStandingsByTiebreakers((data || []).map(row => ({
-      player_name: row.profiles?.display_name || row.player_name || 'Player',
+      player_name: entryPlayerName(row),
       points: num(row.points), wins: num(row.wins), cashes: num(row.cashes), earnings: num(row.earnings), events_played: num(row.events_played),
     })), cfg.tiebreakers);
     const cutRank = cutLineCount(cfg, sorted.length);

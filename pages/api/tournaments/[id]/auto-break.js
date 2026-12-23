@@ -21,6 +21,7 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { enqueueSeatChangeReceipts } from '../../../../src/lib/commander/printQueue';
 import { rowConflict, countCollisions } from '../../../../src/lib/commander/dbErrors';
+import { issueTournamentTicket } from '../../../../src/lib/commander/tournamentTicketToken';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
 import { createSeatSlipReference } from '../../../../src/lib/commander/seatSlipReference';
@@ -603,6 +604,7 @@ async function handleExecute(req, res, tournament, staff) {
     to_seat: a.to_seat,
     chips: a.chips,
     timestamp: a.moved_at,
+    seat_ticket: issueTournamentTicket({ venueId: tournament.venue_id, tournamentId: tournament.id, entryId: a.entry_id }),
     seat_slip_reference: createSeatSlipReference({
       venueId: tournament.venue_id,
       tournamentId: tournament.id,
