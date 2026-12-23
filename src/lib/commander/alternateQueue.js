@@ -7,6 +7,7 @@
  * while anyone is still waiting.
  */
 import { LIVE_SEAT_STATUSES } from './tournamentSeating';
+import { readAllPages } from './pagedRead';
 
 const PRE_START = ['scheduled', 'registration', 'registering'];
 export const isBeforeStart = (tournament) => PRE_START.includes(tournament?.status);
@@ -41,14 +42,14 @@ export async function readFloorSeats(supabase, tournament) {
   const [tablesRes, entriesRes] = await Promise.all([
     supabase.from('commander_tables').select('id, table_number, max_seats, status')
       .eq('venue_id', tournament.venue_id).eq('tournament_id', tournament.id).limit(200),
-    supabase.from('commander_tournament_entries').select('id, table_number, seat_number')
-      .eq('tournament_id', tournament.id).in('status', LIVE_SEAT_STATUSES).limit(5000),
+    // Every page: a field over 1,000 would otherwise be counted short.
+    readAllPages(() => supabase.from('commander_tournament_entries').select('id, table_number, seat_number')
+      .eq('tournament_id', tournament.id).in('status', LIVE_SEAT_STATUSES), { maxRows: 50000 }),
   ]);
   if (tablesRes.error) throw tablesRes.error;
-  if (entriesRes.error) throw entriesRes.error;
   const tables = (tablesRes.data || []).filter((t) => t.table_number != null && t.status !== 'maintenance');
   const numbers = new Set(tables.map((t) => Number(t.table_number)));
-  const live = entriesRes.data || [];
+  const live = entriesRes.rows || [];
   const seated = live.filter((e) => e.seat_number != null && numbers.has(Number(e.table_number))).length;
   const chairs = tables.reduce((sum, t) => sum + (Number(t.max_seats) || 9), 0);
   return { tables, live: live.length, unseated: live.filter((e) => e.seat_number == null).length, open: Math.max(0, chairs - seated) };
