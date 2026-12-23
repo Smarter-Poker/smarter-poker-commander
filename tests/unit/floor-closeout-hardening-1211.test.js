@@ -11,6 +11,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { harness, call, staffHeader, staffRow } from './helpers/w2cHarness';
+import { installSettlementRpcs } from './helpers/settlementRpcs';
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
@@ -279,6 +280,12 @@ describe('API route guards (push-subscribe, push-string, table-assignments, must
     expect(missingSeat.statusCode).toBe(409);
     expect(missingSeat.body?.error?.code).toBe('SEAT_NOT_OCCUPIED');
 
+    // A prepaid player who cashes out takes their unused minutes with them.
+    installSettlementRpcs(harness.db);
+    harness.db.tables.commander_members = [{ id: 'mem-1', venue_id: 12, time_balance_minutes: 0 }];
+    Object.assign(harness.db.tables.commander_table_sessions[0], {
+      member_id: 'mem-1', time_allocated_minutes: 120, time_added_minutes: 0, started_at: new Date(Date.now() - 60 * 60000).toISOString(),
+    });
     const cashOut = await call(mustMoveDeclineHandler, {
       method: 'POST',
       query: { id: GAME_FEEDER },
@@ -287,6 +294,7 @@ describe('API route guards (push-subscribe, push-string, table-assignments, must
     });
     expect(cashOut.statusCode).toBe(200);
     expect(harness.db.tables.commander_table_sessions[0].status).toBe('ended');
+    expect(harness.db.tables.commander_members[0].time_balance_minutes).toBeGreaterThanOrEqual(59);
     expect(harness.db.tables.commander_games[0].current_players).toBe(1);
     expect(harness.db.tables.commander_audit_logs[0].staff_id).toBe(MGR_ID);
   });

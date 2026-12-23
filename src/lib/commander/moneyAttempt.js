@@ -33,6 +33,11 @@ export function createMoneyAttempts(makeKey, now = Date.now) {
       last = open.get(id).key;
       return last;
     },
+    /** Goes on with a key kept somewhere else (the offline queue) for this operation. */
+    adopt(parts, key) {
+      const id = JSON.stringify(parts);
+      open.set(id, { id, at: now(), key, unanswered: true });
+    },
     /** The key of the latest operation, while its outcome is not known. */
     openKey() { return byKey(last)?.key || null; },
     /** Is this key still owed an answer? */
