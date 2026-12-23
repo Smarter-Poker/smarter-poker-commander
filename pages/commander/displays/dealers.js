@@ -29,13 +29,21 @@ import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
 import {
+  DEFAULT_DEALER_DOWN_MINUTES,
+  classifyDown,
+  downCountLabel,
+  normalizeDownMinutes,
+} from '../../../src/lib/commander/dealerDownAlerts';
+import {
   saveTvBoardSnapshot,
   loadTvBoardSnapshot,
   formatSnapshotAgeLabel,
 } from '../../../src/lib/commander/tvOfflineSnapshot';
 
-const DOWN_DURATION_MIN = 30;
-const WARN_DOWN_MIN = 25;
+// Defaults until the room's saved Down Length arrives with the push string
+// (push-string `down_minutes`). The TV counts the same down as Dealer Rotation.
+const DOWN_DURATION_MIN = DEFAULT_DEALER_DOWN_MINUTES;
+const WARN_LEAD_MIN = 5;
 
 export function categorizeDealers(dealers, rotations, tables) {
   const dealerList = asArray(dealers);
@@ -275,6 +283,8 @@ export default function DealerRotationDisplay() {
   );
 
   const nowMs = now ? now.getTime() : 0;
+  // The room's saved down length, the same one Dealer Rotation shows.
+  const downMin = pushString?.down_minutes != null ? normalizeDownMinutes(pushString.down_minutes) : DOWN_DURATION_MIN;
 
   // Compute earliest due push across active downs (30-minute standard down)
   const minutesUntilNextPush = useMemo(() => {
@@ -284,8 +294,8 @@ export default function DealerRotationDisplay() {
       .map(d => Math.max(0, Math.floor((nowMs - new Date(d.started_at).getTime()) / 60000)));
     if (elapsedList.length === 0) return null;
     const longestDown = Math.max(...elapsedList);
-    return Math.max(0, DOWN_DURATION_MIN - longestDown);
-  }, [dealing, nowMs]);
+    return Math.max(0, downMin - longestDown);
+  }, [dealing, nowMs, downMin]);
 
   useEffect(() => {
     const isDue = minutesUntilNextPush === 0;
@@ -420,9 +430,13 @@ export default function DealerRotationDisplay() {
                     const elapsedMin = d.started_at && nowMs > 0
                       ? Math.max(0, Math.floor((nowMs - new Date(d.started_at).getTime()) / 60000))
                       : 0;
-                    const isOverdue = elapsedMin >= DOWN_DURATION_MIN;
-                    const isWarning = !isOverdue && elapsedMin >= WARN_DOWN_MIN;
-                    const minsLeft = Math.max(0, DOWN_DURATION_MIN - elapsedMin);
+                    const isOverdue = elapsedMin >= downMin;
+                    const isWarning = !isOverdue && elapsedMin >= downMin - WARN_LEAD_MIN;
+                    const minsLeft = Math.max(0, downMin - elapsedMin);
+                    const downState = classifyDown(elapsedMin, downMin);
+                    const dueLabel = downState.state === 'double'
+                      ? downCountLabel(downState.downs).toUpperCase()
+                      : downState.state === 'late' ? 'LATE PUSH' : 'PUSH DUE';
 
                     return (
                       <div
@@ -447,7 +461,7 @@ export default function DealerRotationDisplay() {
                         <div className="text-right shrink-0">
                           {isOverdue ? (
                             <span className="inline-block px-3 py-1 rounded-lg bg-[#EF4444] text-white text-lg font-black tracking-wide">
-                              {tr('PUSH DUE')}
+                              {tr(dueLabel)}
                             </span>
                           ) : (
                             <p className={`text-2xl font-mono font-black ${isWarning ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
@@ -455,7 +469,7 @@ export default function DealerRotationDisplay() {
                             </p>
                           )}
                           <p className="text-lg text-[#9FB3C8] font-semibold mt-0.5">
-                            {isOverdue ? `+${elapsedMin - DOWN_DURATION_MIN}m Over` : `${minsLeft}m Left`}
+                            {isOverdue ? `+${elapsedMin - downMin}m Over` : `${minsLeft}m Left`}
                           </p>
                         </div>
                       </div>

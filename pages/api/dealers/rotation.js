@@ -25,6 +25,8 @@ import { dealersInPool } from '../../../src/lib/commander/dealerPool';
 import { dealerRestScore, isOnTimedBreak } from '../../../src/lib/commander/dealerString';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
+import { broadcastTvDealerRotation } from '../../../src/lib/commander/dealerRotationSync';
+import { loadRoomDownMinutes } from './push-string';
 import { settleBreakTableBreaks } from '../../../src/lib/commander/dealerBreakTable';
 
 const BREAK_GAP_MS = 10 * 60 * 1000;
@@ -273,7 +275,8 @@ export default async function handler(req, res) {
 
     if (req.method === 'GET') {
       const shiftMinutes = Math.max(30, Math.min(720, Number(req.query?.shift_minutes) || 240));
-      const pushInterval = Math.max(15, Math.min(60, Number(req.query?.push_interval_minutes) || DEFAULT_PUSH_INTERVAL_MINUTES));
+      const pushInterval = Math.max(15, Math.min(60, Number(req.query?.push_interval_minutes)
+        || await loadRoomDownMinutes(supabase, venueId)));
       const includeTournaments = ['1', 'true'].includes(String(req.query?.include_tournaments || '').toLowerCase());
 
       // Dealers whose break-table break is over come back before the roster is read.
@@ -455,6 +458,9 @@ export default async function handler(req, res) {
       reason: 'dealer_rotation_recorded',
       event_type: 'dealer_rotation',
     });
+    // Wall TVs: the same change, on the channel they listen to. Awaited (2 s cap):
+    // a serverless function can stop as soon as its handler returns.
+    await broadcastTvDealerRotation({ venueId, reason: 'dealer_rotation_recorded' });
 
     timer.flush();
     return res.status(201).json({

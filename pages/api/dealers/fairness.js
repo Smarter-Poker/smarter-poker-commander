@@ -19,6 +19,7 @@ import {
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
 import { dealersInPool } from '../../../src/lib/commander/dealerPool';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { broadcastDealerRotationSync } from '../../../src/lib/commander/dealerRotationSync';
 
 let _supabase = null;
 function getSupabase() {
@@ -457,6 +458,20 @@ async function handlePost(req, res, staff) {
       }
     }
 
+    // Older tablets record a down by table number only.
+    if (affectedTableNumbers.length > 0) {
+      const { error: endNumberErr } = await sb
+        .from('commander_dealer_rotations')
+        .update({ ended_at: nowIso })
+        .eq('venue_id', venueId)
+        .in('table_number', affectedTableNumbers)
+        .is('ended_at', null);
+      if (endNumberErr) {
+        console.error('[dealers/fairness] End table number rotations error:', endNumberErr.message || endNumberErr);
+        throw endNumberErr;
+      }
+    }
+
     if (validatedAssignments.length > 0) {
       const newRows = validatedAssignments.map((a) => ({
         venue_id: venueId,
@@ -484,6 +499,22 @@ async function handlePost(req, res, staff) {
           }
         }
         throw insertErr;
+      }
+
+      // A dealer moved off a table and given no new one goes back in line. Left
+      // "dealing" with no table, they were in nobody's list.
+      const displacedIds = [...new Set(activeRotations
+        .filter((r) => previouslyOpenRotationIds.includes(r.id) && r.dealer_id && !affectedDealerSet.has(String(r.dealer_id)))
+        .map((r) => r.dealer_id))];
+      if (displacedIds.length > 0) {
+        const { error: displacedErr } = await sb
+          .from('commander_dealers')
+          .update({ current_status: 'available', break_started_at: null })
+          .eq('venue_id', venueId)
+          .in('id', displacedIds);
+        if (displacedErr) {
+          console.error('[dealers/fairness] Free displaced dealers error:', displacedErr.message || displacedErr);
+        }
       }
 
       const assignedIds = validatedAssignments.map((a) => a.dealer_id);
@@ -516,6 +547,7 @@ async function handlePost(req, res, staff) {
       breakDealerIds,
       policy: metrics.policy,
     });
+    await broadcastDealerRotationSync({ venueId, reason: 'dealer_fair_push' });
 
     return res.status(200).json({
       success: true,

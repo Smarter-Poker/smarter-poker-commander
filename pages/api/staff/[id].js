@@ -20,6 +20,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { validateNewStaffPin } from '../../../src/lib/commander/staffPinRules';
 import { permissionChangeRefusal } from '../../../src/lib/commander/staffPermissionRules';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { broadcastDealerRotationSync } from '../../../src/lib/commander/dealerRotationSync';
 
 let _supabase = null;
 function getSupabase() {
@@ -498,6 +499,9 @@ async function handlePatch(req, res, id) {
       });
     }
 
+    if (updates.is_active === false || updates.role !== undefined) {
+      await broadcastDealerRotationSync({ venueId: target.venue_id, reason: 'staff_roster_changed' });
+    }
     return res.status(200).json({
       success: true,
       data: { staff: sanitizeStaffRow(staff, updatingPin) }
@@ -628,6 +632,7 @@ async function handleDelete(req, res, id) {
       });
     }
 
+    await broadcastDealerRotationSync({ venueId: target.venue_id, reason: 'staff_deactivated' });
     return res.status(200).json({
       success: true,
       data: { staff: sanitizeStaffRow(staff), message: 'Staff Member Deactivated' }

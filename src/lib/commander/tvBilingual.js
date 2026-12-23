@@ -64,6 +64,9 @@ export const TV_ES_DICTIONARY = Object.freeze({
   'push string': 'Orden De Rotacion',
   'push due': 'Cambio Pendiente',
   'push due now': 'Cambio Ahora',
+  'late push': 'Cambio Atrasado',
+  'double down': 'Doble Turno',
+  'triple down': 'Triple Turno',
   'on deck': 'Siguiente',
   'next up': 'Siguiente',
   'no dealers at tables': 'Sin Repartidores En Mesas',
@@ -298,6 +301,9 @@ export function tvTranslate(en, locale = 'en') {
 
   m = /^Next\s+Push\s+In\s+(\d+)\s+Min$/i.exec(trimmed);
   if (m) return matchCasing(trimmed, `Proximo Cambio En ${m[1]} Min`);
+
+  m = /^(\d+\+?)\s+Downs\s+In\s+A\s+Row$/i.exec(trimmed);
+  if (m) return matchCasing(trimmed, `${m[1]} Turnos Seguidos`);
 
   m = /^Table\s+(\d+)$/i.exec(trimmed);
   if (m) return matchCasing(trimmed, `Mesa ${m[1]}`);

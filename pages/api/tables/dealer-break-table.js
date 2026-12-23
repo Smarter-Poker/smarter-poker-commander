@@ -17,7 +17,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
+import { broadcastDealerRotationSync } from '../../../src/lib/commander/dealerRotationSync';
 import { BREAK_TABLE_BREAK_MINUTES, isBreakTable, withBreakTableMark } from '../../../src/lib/commander/dealerBreakTable';
 
 let _supabase = null;
@@ -92,7 +92,7 @@ export default async function handler(req, res) {
       } catch (auditErr) {
         console.warn('[tables/dealer-break-table] audit record failed:', auditErr?.message || auditErr);
       }
-      broadcastTableSync({ venueId: table.venue_id, tableNumber: table.table_number, reason: 'break_table_changed' });
+      await broadcastDealerRotationSync({ venueId: table.venue_id, tableNumber: table.table_number, reason: 'break_table_changed' });
     }
 
     return res.status(200).json({

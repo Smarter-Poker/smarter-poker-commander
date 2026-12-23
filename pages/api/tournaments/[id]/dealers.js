@@ -35,6 +35,7 @@ import { dealersInPool } from '../../../../src/lib/commander/dealerPool';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { computeDealerStringRotationAndTokes } from '../../../../src/lib/commander/tournamentAnalytics';
+import { broadcastDealerRotationSync } from '../../../../src/lib/commander/dealerRotationSync';
 import { pickIncomingDealer } from '../../../../src/lib/commander/dealerString';
 import {
   BREAK_TABLE_BREAK_MINUTES,
@@ -713,6 +714,7 @@ async function pushDealers(req, res, tournament, staff) {
       metadata: { table_number: table.table_number, dealer_id: current.dealer_id, dealer_name: current.dealer_name },
       req
     });
+    await broadcastDealerRotationSync({ venueId: tournament.venue_id, reason: `tournament_dealer_${action}` });
     return res.status(200).json({
       success: true,
       data: {
@@ -1008,6 +1010,7 @@ async function pushDealers(req, res, tournament, staff) {
     metadata: { tournament_id: tournament.id, action, forced: force || undefined, moves, sent_to_break: sentToBreak.length ? sentToBreak : undefined },
     req
   });
+  await broadcastDealerRotationSync({ venueId: tournament.venue_id, reason: 'tournament_dealer_push' });
 
   return res.status(200).json({
     success: true,

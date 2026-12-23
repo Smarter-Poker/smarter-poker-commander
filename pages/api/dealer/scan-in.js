@@ -36,6 +36,7 @@ import {
   denyWrongDeviceTable,
   broadcastTableSync,
 } from '../../../src/lib/commander/tableTabletAuth';
+import { broadcastTvDealerRotation } from '../../../src/lib/commander/dealerRotationSync';
 import { computePushStringMismatch, computeOutgoingDealerNextAssignment } from '../../../src/lib/commander/dealerString';
 import { BREAK_TABLE_BREAK_MINUTES, breakTableAssignment, isBreakTable, sendRelievedDealerToBreak } from '../../../src/lib/commander/dealerBreakTable';
 import { isGuestDealerPassToken, verifyGuestDealerPass } from '../../../src/lib/commander/guestDealerPass';
@@ -603,6 +604,9 @@ async function scanDealerIn(req, res, scan) {
               tableNumber: tableNum,
               reason: 'dealer_scan_in',
           });
+          // Wall TVs: the same change, on the channel they listen to. Awaited (2 s cap):
+          // a serverless function can stop as soon as its handler returns.
+          await broadcastTvDealerRotation({ venueId, reason: 'dealer_scan_in' });
 
           const responseData = {
               // 2026-07-28 audit fix: minimum the screen needs. Dropped id,

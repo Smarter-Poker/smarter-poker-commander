@@ -82,7 +82,7 @@ describe('GET /api/dealer/tablet-data', () => {
     expect(players[0].time_remaining).toBeGreaterThan(0);
     expect(players[0].membership_tier).toBeNull();
     expect(players[0].session_id).toBe('seat-3-2');
-    expect(dealer).toEqual({ name: 'Alex M.', started_at: startedAt });
+    expect(dealer).toEqual({ name: 'Alex M.', started_at: startedAt, down_minutes: 30 });
     expect(highHand.player_name).toBe('Sam R.');
     const wire = JSON.stringify(res.body);
     for (const secret of ['member-uuid-1', 'RC-00042', 'sess-uuid-1', 'EMP-7781', 'senior', 'dealer-uuid-1', 'Alexander', 'Morgan', 'Rivera', 'member_number', 'member_id', 'employee_id', 'skill_level']) {

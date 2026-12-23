@@ -61,7 +61,7 @@ export function extractIdSecurity(source) {
 // Per-room switches (Settings, Waitlist & Floor). A switch that was never
 // saved is ON. Floor Calls, Dealer Coverage and Must-Move are always on.
 export const FLOOR_ALERT_SWITCHES = [
-  { key: 'floor_alert_push_due', label: 'Push Due', description: 'Show Dealers Past The Push Point In Needs Attention And Shift Handoff' },
+  { key: 'floor_alert_push_due', label: 'Push Due', description: 'Show Dealers Due A Push, Late Pushes And Double Downs In Needs Attention And Shift Handoff' },
   { key: 'floor_alert_tablets', label: 'Table Tablets', description: 'Show Paired Tablets On Open Tables That Stopped Checking In' },
   { key: 'floor_alert_clocks', label: 'Clocks Running', description: 'Show Timed Seats Running Past The Longest Sitting Counted' },
 ];

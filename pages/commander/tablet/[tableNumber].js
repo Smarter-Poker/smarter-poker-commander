@@ -14,6 +14,7 @@
  * - Real-time via Supabase Realtime (sessions, rotations, games, entries, tournaments, announcements, promotions, high_hands) + 10s fallback polling
  * - Promotion & room announcement marquee ticker (heartbeat handled automatically by tablet-data.js)
  */
+import { classifyDown, formatDownClock } from '../../../src/lib/commander/dealerDownAlerts';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 const MysteryChestOverlay = dynamic(() => import('../../../src/components/commander/MysteryChestOverlay'), { ssr: false });
@@ -2435,9 +2436,13 @@ export default function TabletDisplay() {
                                         const startMs = Date.parse(dealer.started_at);
                                         if (!Number.isFinite(startMs)) return null;
                                         const mins = Math.max(0, Math.floor((now - startMs) / 60000));
+                                        // Red once the push is 10+ minutes late or a double down, on the
+                                        // room's saved down length (same rule as Dealer Rotation).
+                                        const downState = classifyDown(mins, dealer.down_minutes).state;
+                                        const lateDown = downState === 'late' || downState === 'double';
                                         return (
-                                            <span style={{ fontSize: sp(10, 7), fontWeight: 700, color: mins >= 35 ? '#EF4444' : '#BDD0E2', marginTop: 1 }}>
-                                                {mins}m
+                                            <span style={{ fontSize: sp(10, 7), fontWeight: 700, color: lateDown ? '#EF4444' : '#BDD0E2', marginTop: 1 }}>
+                                                {formatDownClock(mins)}
                                             </span>
                                         );
                                     })()}

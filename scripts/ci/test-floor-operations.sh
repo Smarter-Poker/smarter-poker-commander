@@ -54,6 +54,16 @@ psql -Xq -v ON_ERROR_STOP=1 -f "$merge_migration" -f "$merge_migration" -f tests
   echo "The merge migration's @live-proof is false after installing it" >&2; exit 1;
 }
 
+# A table leaving play frees its dealer, whichever path released it. The failing
+# case first: without the migration the same proof must fail.
+freed_migration="supabase/migrations/20261223070500_commander_dealer_freed_when_table_leaves_play.sql"
+if psql -Xq -v ON_ERROR_STOP=1 -f tests/fixtures/dealer-freed-proof.sql >/dev/null 2>&1; then
+  echo "The dealer proof passed without its migration, so it proves nothing" >&2; exit 1
+fi
+psql -Xq -v ON_ERROR_STOP=1 -f "$freed_migration" -f "$freed_migration" -f tests/fixtures/dealer-freed-proof.sql
+[[ $(psql -XAtq -v ON_ERROR_STOP=1 -c "select $(sed -n '1s/^-- @live-proof: //p' "$freed_migration")") == t ]] || {
+  echo "The dealer migration's @live-proof is false after installing it" >&2; exit 1;
+}
 # A list cannot be split from its running game again (name lock), and a merge can be undone for ten minutes.
 # The merge proof runs again on the replaced merge function, under the new guard.
 undo_migration="supabase/migrations/20261223053130_commander_waitlist_name_lock_and_merge_undo.sql"

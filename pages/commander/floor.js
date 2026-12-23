@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
+import useDealerRotationSignal from '../../src/lib/commander/useDealerRotationSignal';
 import { hasPermission } from '../../src/lib/commander/roleGuard';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { createFloorRefresh } from '../../src/lib/commander/floorRefresh';
@@ -866,6 +867,7 @@ export default function FloorMap() {
   }, [venueId, readMap, fetchAll]);
 
   useCommanderSync(venueId, fetchAll, { entities: ['tables', 'games', 'floor_calls', 'dealers', 'waitlist'] });
+  useDealerRotationSignal(venueId, fetchAll);
 
   const savePositions = async () => {
     const updates = Array.from(dirtyTables.current)

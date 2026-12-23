@@ -15,6 +15,7 @@
  */
 import { isToolOn } from '../../../src/lib/commander/tournamentToolSwitches';
 import { tabletRoomStyle } from '../../../src/lib/commander/tabletBackground';
+import { classifyDown, formatDownClock } from '../../../src/lib/commander/dealerDownAlerts';
 import { sameCashSitting } from '../../../src/lib/commander/tabletPlayerIdentity';
 import { saveCashChipCount } from '../../../src/lib/commander/saveCashChipCount';
 import { tabletTheme } from '../../../src/lib/commander/tabletTheme';
@@ -4890,9 +4891,11 @@ export default function DealerTablet() {
                   const startMs = Date.parse(currentDealer.started_at);
                   if (!Number.isFinite(startMs)) return null;
                   const mins = Math.max(0, Math.floor((timerNowMs - startMs) / 60000));
+                  // Red when the push is 10+ minutes late or a double down (room's down length).
+                  const lateDown = ['late', 'double'].includes(classifyDown(mins, currentDealer.down_minutes).state);
                   return (
-                    <span style={{ marginLeft: 4, fontWeight: 700, color: mins >= 35 ? '#EF4444' : '#BDD0E2' }}>
-                      · {mins}m
+                    <span style={{ marginLeft: 4, fontWeight: 700, color: lateDown ? '#EF4444' : '#BDD0E2' }}>
+                      · {formatDownClock(mins)}
                     </span>
                   );
                 })()}

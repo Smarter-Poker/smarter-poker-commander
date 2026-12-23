@@ -1,5 +1,6 @@
 import { canRoleAccessRoute } from './roleAccess';
 import { canAccessRoute } from './tierConfig';
+import { classifyDown, downCountLabel, formatDownClock, normalizeDownMinutes } from './dealerDownAlerts';
 import {
   DEFAULT_MAX_SESSION_HOURS,
   DEFAULT_SEAT_HOLD_ALERT_MINUTES,
@@ -854,17 +855,34 @@ export function floorAttentionRows(feed, data, handoff, now, switches = {}) {
       href: feed.route + '?tableId=' + encodeURIComponent(slot.table_id) + '&focus=assign-dealer',
       label: 'Table ' + slot.table_number + ' Needs A Dealer', detail: slot.game_label, rank: 1,
     }));
+    // The room's own down length (push-string sends it); 30 when it is absent.
+    const downMinutes = normalizeDownMinutes(data?.down_minutes ?? DEALER_PUSH_DUE_MINUTES);
     // A dealer who has been down longer than the push point is waiting on relief.
+    // A late push (10+ minutes over) and a double down (two full downs, no
+    // push) are floor alerts: they rank with an urgent call. The room's Push
+    // Due switch turns all three off here; Dealer Rotation always shows them.
     const dueRelief = switches.floor_alert_push_due === false ? [] : rows.filter(slot => slot?.table_id && slot.dealer_id && slot.started_at).flatMap(slot => {
       const since = Date.parse(slot.started_at);
       const minutes = Math.floor((now - since) / 60000);
-      if (!Number.isFinite(minutes) || minutes < DEALER_PUSH_DUE_MINUTES) return [];
+      if (!Number.isFinite(minutes) || minutes < downMinutes) return [];
+      const down = classifyDown(minutes, downMinutes);
+      const alert = down.state === 'double' ? 'double_down' : down.state === 'late' ? 'late_push' : null;
+      const name = slot.dealer_name || 'Dealer';
       return [{
         href: feed.route + '?tableId=' + encodeURIComponent(slot.table_id) + '&focus=push',
-        label: 'Table ' + slot.table_number + ' Dealer Push Due',
-        detail: (slot.dealer_name || 'Dealer') + ' · ' + minutes + ' Min On Table',
-        rank: 1,
+        label: alert === 'double_down'
+          ? 'Table ' + slot.table_number + ' ' + downCountLabel(down.downs)
+          : alert === 'late_push'
+            ? 'Table ' + slot.table_number + ' Late Push'
+            : 'Table ' + slot.table_number + ' Dealer Push Due',
+        detail: alert === 'double_down'
+          ? name + ' · ' + formatDownClock(minutes) + ' On Table, No Push'
+          : alert === 'late_push'
+            ? name + ' · ' + down.over + ' Min Late'
+            : name + ' · ' + minutes + ' Min On Table',
+        rank: alert ? 0 : 1,
         since,
+        ...(alert ? { alert } : {}),
         inlineAction: {
           type: 'advance_push',
           label: 'Advance Push',

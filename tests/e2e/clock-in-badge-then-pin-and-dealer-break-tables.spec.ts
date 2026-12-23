@@ -124,7 +124,9 @@ test('a table on the dealer string can be marked a dealer break table, and a tim
   const three = page.getByTestId('break-table-toggle-3');
   await expect(two).toBeVisible({ timeout: 30_000 });
   await expect(two).toHaveAttribute('aria-pressed', 'true');
-  await expect(two).toContainText('Dealer Break · 30m');
+  await expect(two).toContainText('T2');
+  await expect(page.locator('.dr-row').filter({ hasText: 'Blake Hart' })).toContainText('Dealer Break · 30m');
+  await expect(page.locator('.dr-row').filter({ hasText: 'Avery Stone' })).not.toContainText('Dealer Break');
   await expect(three).toHaveAttribute('aria-pressed', 'false');
   await expect(page.getByTestId('break-table-back-in').first()).toContainText(/Back In 1[78]m/);
   // The push sends the break table's dealer and the end of the string to break.
