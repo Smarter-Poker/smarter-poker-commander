@@ -197,6 +197,7 @@ export default function LeaderboardDisplay() {
   const tr = bilingual.tr;
   const [offlineSnapLabel, setOfflineSnapLabel] = useState('');
   const boardLoadedRef = useRef(false);
+  const rosterRefusedRef = useRef(false);
   boardLoadedRef.current = boardLoaded;
   const lastGoodSectionsRef = useRef({ custom: [], leagues: [], hours: [], roster: [] });
   const trackedTvSponsorsRef = useRef(new Set());
@@ -261,9 +262,11 @@ export default function LeaderboardDisplay() {
     let offset = 0;
     let total = 0;
     let ok = true;
+    // A paired TV is not staff: its visit boards come with the hours feed instead.
+    if (rosterRefusedRef.current) return { ok: false, refused: true, members: [], total: 0 };
     for (let page = 0; page < 4; page++) {
       const mRes = await commanderFetch(`/api/commander/members?venue_id=${vid}&limit=${PAGE_SIZE}&offset=${offset}`, fetchOpts);
-      if (!mRes.ok) { ok = false; break; }
+      if (!mRes.ok) { ok = false; rosterRefusedRef.current = mRes.status === 401 || mRes.status === 403; break; }
       const mJson = await mRes.json().catch(() => null);
       const d = apiData(mJson);
       const batch = asArray(d.members).length > 0 ? asArray(d.members) : asArray(mJson?.members);
@@ -272,7 +275,7 @@ export default function LeaderboardDisplay() {
       if (batch.length < PAGE_SIZE || all.length >= total) break;
       offset += PAGE_SIZE;
     }
-    return { ok, members: all.filter(m => m.membership_status === 'active'), total: total || all.length };
+    return { ok, refused: rosterRefusedRef.current, members: all.filter(m => m.membership_status === 'active'), total: total || all.length };
   };
 
   const fetchData = useCallback(async (signal) => {
@@ -406,14 +409,15 @@ export default function LeaderboardDisplay() {
       }
 
       const roster = await fetchFullRoster(venueId, fetchOpts);
-      const { members, total } = roster;
+      let { members, total } = roster;
       // Track section-level health so fresh custom boards keep updating even if
       // an optional feed (leagues, hours, or member roster) temporarily fails.
       let customOk = false;
       let leaguesOk = false;
       let hoursOk = false;
       let nextTotalMembers = null;
-      const rosterOk = Boolean(roster.ok);
+      let rosterOk = Boolean(roster.ok);
+      let activeMembers = members.length;
 
       const customBuilt = [];
       const leagueBuilt = [];
@@ -530,6 +534,12 @@ export default function LeaderboardDisplay() {
           const hJson = await hRes.json().catch(() => null);
           const hd = apiData(hJson);
           const players = asArray(hd.players);
+          if (roster.refused && Array.isArray(hd.roster)) {
+            members = hd.roster;
+            activeMembers = Number(hd.roster_total) || members.length;
+            total = activeMembers;
+            rosterOk = true;
+          }
           if (players.length > 0 && players.some(p => Number(p.total_hours || 0) > 0)) {
             const maxH = Math.max(...players.map(p => Number(p.total_hours || 0)), 1);
             const periodLabel = PERIOD_OPTIONS.find(o => o.value === period)?.label || 'All Time';
@@ -566,7 +576,7 @@ export default function LeaderboardDisplay() {
           rosterBuilt.push({
             id: 'visits',
             title: 'Most Visits - All Time',
-            subtitle: `Top ${byVisits.length} By Total Check-Ins · ${members.length} Active Members`,
+            subtitle: `Top ${byVisits.length} By Total Check-Ins · ${activeMembers} Active Members`,
             scoreHeader: 'VISITS',
             source: 'auto',
             entries: byVisits.map((m, i) => ({
