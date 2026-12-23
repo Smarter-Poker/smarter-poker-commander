@@ -66,6 +66,7 @@ import { playUrgentFloorCall } from '../../../lib/commander/soundEngine';
 
 const DIAGNOSTICS_INIT_DELAY_MS = 1500;
 
+import { sampleFrames, tvGpuName, tvMotionIsPaged } from '../../../lib/commander/tvFrameRate';
 import { shouldPreserveTvDocument } from '../../../lib/commander/tvFullscreenPolicy';
 
 const PROMPT_AUTO_HIDE_MS = 12000;
@@ -1109,21 +1110,18 @@ export default function TvViewportFitController({ query = {}, pathname = '', isP
 
     let wsReconnects = 0;
     let cancelled = false;
-    let fpsRafId = 0;
+    let sampling = false;
     let initTimer = null;
 
     const sampleDiagnostics = () => {
       if (cancelled || document.visibilityState === 'hidden') return;
-      if (fpsRafId) {
-        cancelAnimationFrame(fpsRafId);
-        fpsRafId = 0;
-      }
+      if (sampling) return;
+      sampling = true;
 
-      const started = performance.now();
-      let frames = 0;
-
-      const finishSample = (fpsVal) => {
+      const finishSample = (sample) => {
+        sampling = false;
         if (cancelled) return;
+        const fpsVal = sample ? sample.fps : null;
         let heapMb = null;
         try {
           const usedBytes = performance?.memory?.usedJSHeapSize;
@@ -1142,7 +1140,9 @@ export default function TvViewportFitController({ query = {}, pathname = '', isP
         });
 
         publishTelemetry({
-          ...(fpsVal !== null ? { fps: fpsVal } : {}),
+          ...(fpsVal !== null ? { fps: fpsVal, frame_gap_ms: sample.gap } : {}),
+          motion: tvMotionIsPaged() ? 'lite' : 'full',
+          gpu: tvGpuName(),
           ...(heapMb !== null ? { heap_mb: heapMb } : {}),
           ws_reconnects: wsReconnects,
           ...(apiP95Ms !== null ? { api_p95_ms: apiP95Ms } : {}),
@@ -1151,24 +1151,8 @@ export default function TvViewportFitController({ query = {}, pathname = '', isP
         });
       };
 
-      const step = () => {
-        if (cancelled) return;
-        frames += 1;
-        const elapsed = performance.now() - started;
-        if (frames >= 10 || elapsed >= 450) {
-          fpsRafId = 0;
-          const fpsVal = elapsed > 0 ? Number(Math.min(240, (frames * 1000) / elapsed).toFixed(1)) : null;
-          finishSample(fpsVal);
-          return;
-        }
-        fpsRafId = requestAnimationFrame(step);
-      };
-
-      if (typeof requestAnimationFrame === 'function') {
-        fpsRafId = requestAnimationFrame(step);
-      } else {
-        finishSample(null);
-      }
+      // A settled two-second window: the first frame after a config update measures that update, not the screen.
+      sampleFrames().then(finishSample);
     };
 
     const onWsReconnect = () => {
@@ -1193,7 +1177,6 @@ export default function TvViewportFitController({ query = {}, pathname = '', isP
     return () => {
       cancelled = true;
       if (initTimer) clearTimeout(initTimer);
-      if (fpsRafId) cancelAnimationFrame(fpsRafId);
       window.removeEventListener('commander-tv-ws-reconnect', onWsReconnect);
       window.removeEventListener('commander-tv-config', onHeartbeatConfig);
       document.removeEventListener('visibilitychange', onVisibility);

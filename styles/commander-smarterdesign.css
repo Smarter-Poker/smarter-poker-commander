@@ -898,6 +898,7 @@ html[data-tv-low-power="1"][data-tv-display-active="1"][data-tv-burn-in-orbit="1
 html[data-tv-low-power="1"][data-tv-display-active="1"][data-tv-burn-in-orbit="1"] [data-tv-stage-canvas="scaled"] > .h-screen {
   animation-timing-function: step-end;
 }
+html[data-tv-lite="1"][data-tv-display-active="1"][data-tv-burn-in-orbit="1"] [data-tv-stage-canvas="scaled"] > [data-tv-orientation] { will-change: auto; }
 
 /* Low-RAM Fire TV / Silk compositor profile: eliminate GPU-heavy backdrop blurs
    and expensive shadows so 1 GB Fire TV Sticks hold steady frame pacing 24/7. */

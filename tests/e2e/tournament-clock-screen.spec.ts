@@ -101,6 +101,27 @@ async function screens(context: BrowserContext, baseURL?: string, publicScreen =
   return { device, state, writes, observedEvents };
 }
 
+for (const contrast of ['standard', 'high']) test(`the light clock for slow TVs keeps every title readable (${contrast} contrast)`, async ({ page, context, baseURL }) => {
+  const { state } = await screens(context, baseURL);
+  if (contrast === 'high') state.presetDisplay = normalizeClockDisplayOptions({ layout: setClockLook(cloneClockLayout(), { contrast: 'high' }) });
+  await asFireStick(page);
+  await page.setViewportSize({ width: 960, height: 540 });
+  await page.goto('/commander/tournaments/' + a + '/clock-display?venue_id=990001');
+  await expect(page.getByRole('timer').first()).toBeVisible();
+  // Only the light switch changes between the two readings, so a title that loses its band or its words shows here.
+  const faces = (lite: boolean) => page.evaluate((on) => {
+    if (on) document.documentElement.dataset.tvLite = '1'; else delete document.documentElement.dataset.tvLite;
+    const board = document.querySelector('[class*="TournamentClockBoard_main"]')!.parentElement!;
+    return [...board.querySelectorAll('h2, [class*="_compact"] > span, [class*="_progress"] span')].map((el) => {
+      const style = getComputedStyle(el);
+      return { text: el.textContent, face: style.backgroundImage, base: style.backgroundColor, color: style.color };
+    });
+  }, lite);
+  const full = await faces(false);
+  expect(full.filter((f) => f.face.includes('gradient')).length).toBeGreaterThan(3);
+  expect(await faces(true)).toEqual(full);
+});
+
 test('premium clock keeps translated labels after the material and bilingual integration', async ({ page, context, baseURL }) => {
   await screens(context, baseURL);
   await page.setViewportSize({ width: 960, height: 540 });
