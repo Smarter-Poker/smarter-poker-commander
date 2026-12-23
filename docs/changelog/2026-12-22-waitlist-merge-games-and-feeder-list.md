@@ -25,7 +25,7 @@ columns. Edit Game only renames waiting entries, never a game in play, and Close
 
 ## Files
 
-`supabase/migrations/20261223022000_commander_waitlist_merge_games.sql`, `pages/api/waitlist/merge-game.js`,
+`supabase/migrations/20261223023747_commander_waitlist_merge_games.sql`, `pages/api/waitlist/merge-game.js`,
 `pages/api/waitlist/main-game.js`, `src/lib/commander/waitlistMerge.js`,
 `src/components/commander/waitlist/MergeGameDialog.jsx`, `WaitlistMustMoveColumns.jsx`, `CloseGameDialog.jsx`,
 `WaitlistSecondaryModals.jsx`, `pages/commander/waitlist/desk.js`, `src/lib/commander/mustMoveChain.js`,

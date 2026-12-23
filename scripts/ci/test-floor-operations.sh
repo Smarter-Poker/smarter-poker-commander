@@ -48,7 +48,7 @@ psql -Xq -v ON_ERROR_STOP=1 \
   -f tests/fixtures/waitlist-reorder-proof.sql
 
 # One game under two names on the desk: merged into one list, with a main table and its feeders.
-merge_migration="supabase/migrations/20261223022000_commander_waitlist_merge_games.sql"
+merge_migration="supabase/migrations/20261223023747_commander_waitlist_merge_games.sql"
 psql -Xq -v ON_ERROR_STOP=1 -f "$merge_migration" -f "$merge_migration" -f tests/fixtures/waitlist-game-merge-proof.sql
 [[ $(psql -XAtq -v ON_ERROR_STOP=1 -c "select $(sed -n '1s/^-- @live-proof: //p' "$merge_migration")") == t ]] || {
   echo "The merge migration's @live-proof is false after installing it" >&2; exit 1;

@@ -4071,7 +4071,7 @@
         "p_signer",
         "p_venue"
       ],
-      "sourceMigration": "20261223022000_commander_waitlist_merge_games.sql"
+      "sourceMigration": "20261223023747_commander_waitlist_merge_games.sql"
     },
     "commander_waitlist_assign_main_game": {
       "params": [
@@ -4082,7 +4082,7 @@
         "p_type",
         "p_venue"
       ],
-      "sourceMigration": "20261223022000_commander_waitlist_merge_games.sql"
+      "sourceMigration": "20261223023747_commander_waitlist_merge_games.sql"
     },
     "commander_waitlist_reorder": {
       "params": [

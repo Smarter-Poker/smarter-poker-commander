@@ -154,7 +154,7 @@ describe('the desk offers the merge where the dead end was', () => {
   it('carries no dash characters or emoji in the new files', () => {
     for (const file of ['src/components/commander/waitlist/MergeGameDialog.jsx', 'src/lib/commander/waitlistMerge.js',
       'pages/api/waitlist/merge-game.js', 'pages/api/waitlist/main-game.js',
-      'supabase/migrations/20261223022000_commander_waitlist_merge_games.sql', 'tests/fixtures/waitlist-game-merge-proof.sql']) {
+      'supabase/migrations/20261223023747_commander_waitlist_merge_games.sql', 'tests/fixtures/waitlist-game-merge-proof.sql']) {
       expect(read(file)).not.toMatch(/[\u2012-\u2015]|\p{Extended_Pictographic}/u);
     }
   });
