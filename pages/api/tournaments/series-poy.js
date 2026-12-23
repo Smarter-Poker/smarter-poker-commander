@@ -11,6 +11,7 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { attachPlayerPhotos } from '../../../src/lib/commander/playerPhotos';
 import { businessDateKey, yearOfKey, zonedDayStart } from '../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import {
@@ -237,7 +238,14 @@ export default async function handler(req, res) {
         available_formulas: POY_FORMULAS,
         total_events: leaderboard.total_events,
         total_players: leaderboard.total_players,
-        standings: leaderboard.standings,
+        // The engine keys a signed-in player as "id:<profile>"; the board row
+        // gains that player's picture and nothing else.
+        standings: (await attachPlayerPhotos(
+          supabase,
+          leaderboard.standings.map((row) => (String(row.player_key || '').startsWith('id:')
+            ? { ...row, player_id: String(row.player_key).slice(3) }
+            : row)),
+        )).map(({ player_id: _pid, ...row }) => row),
       },
     });
   } catch (err) {

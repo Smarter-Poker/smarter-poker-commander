@@ -221,3 +221,45 @@ test('an empty promotions venue keeps its summary and creation workflow availabl
   await expect(page.getByRole('button', { name: 'New Promo', exact: true })).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('the Announcements manager never lies over the board and posts a timed announcement', async ({ page, context, baseURL }) => {
+  await installTvRoom(context, baseURL);
+  const sent: Array<{ method: string; body: Record<string, unknown> }> = [];
+  await page.route('**/api/commander/announcements', async (route) => {
+    const request = route.request();
+    if (request.method() === 'GET') return route.fallback();
+    sent.push({ method: request.method(), body: request.postDataJSON() });
+    return route.fulfill({ json: { success: true, data: {} } });
+  });
+  await page.goto(screenUrl('/commander/displays/announcements?manage=1'));
+  const panel = page.locator('.mgmt-panel');
+  await expect(panel).toBeVisible({ timeout: 45_000 });
+  const area = page.locator('.announcements-area');
+  // 606 is the width the overlap was reported at.
+  for (const width of [320, 390, 606, 700, 860, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await expect.poll(async () => {
+      const panelBox = (await panel.boundingBox())!;
+      if (panelBox.x < -1 || panelBox.x + panelBox.width > width + 1) return 'panel outside the screen';
+      const areaBox = await area.boundingBox();
+      if (areaBox && areaBox.x + areaBox.width > panelBox.x + 1) return 'panel over the board';
+      return 'clear';
+    }, { message: `width ${width}` }).toBe('clear');
+  }
+  await page.getByRole('button', { name: 'New Announcement', exact: true }).click();
+  const sheet = page.getByRole('dialog', { name: 'New Announcement' });
+  await sheet.getByLabel('Message').fill('Seats Open On The 2/5 PLO.');
+  await sheet.getByRole('button', { name: '30 Min', exact: true }).click();
+  const before = Date.now();
+  await sheet.getByRole('button', { name: 'Put It On The Screens' }).click();
+  await expect(sheet).toBeHidden();
+  expect(sent[0].method).toBe('POST');
+  expect(sent[0].body.starts_at).toBeNull();
+  const minutes = (new Date(String(sent[0].body.expires_at)).getTime() - before) / 60000;
+  expect(minutes).toBeGreaterThan(29);
+  expect(minutes).toBeLessThan(31);
+  await panel.getByRole('button', { name: 'End Now' }).first().click();
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[1].method).toBe('PATCH');
+  expect(new Date(String(sent[1].body.expires_at)).getTime()).toBeLessThanOrEqual(Date.now());
+});

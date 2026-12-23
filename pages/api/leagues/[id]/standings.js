@@ -12,6 +12,7 @@ import { SUPERVISOR_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { attachPlayerPhotos } from '../../../../src/lib/commander/playerPhotos';
 
 let _supabase = null;
 function getSupabase() {
@@ -119,6 +120,8 @@ export default async function handler(req, res) {
       }
 
       const { event_rows: _rows, memberships: _m, ...rest } = board;
+      // Player pictures for the rows a board shows (leaderboard TV, 2026-12-23).
+      rest.standings = await attachPlayerPhotos(getSupabase(), rest.standings);
       const payload = { success: true, data: _authResult.isTvDevice ? tvLeagueBoard(rest) : rest };
       return res.status(200).json(payload);
 

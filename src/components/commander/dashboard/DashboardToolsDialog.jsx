@@ -71,6 +71,9 @@ const toolDescriptions = {
   "reputation": "View And Manage Player Reputation, Ratings And Standing History."
 };
 
+// Tools with popup art of their own. Kept here, not in PokerToolArtwork, so the dashboard's first load does not carry it.
+const approvedPopupArt = new Set(['reports', 'reports-tournament-results', 'reports-daily-summary', 'reports-revenue', 'reports-staff-activity', 'reports-player-activity', 'analytics', 'reports-analytics-daily', 'reports-table-utilization', 'reports-waitlist-metrics', 'reports-tax-compliance', 'activity', 'churn-prediction', 'settings', 'system-info', 'close-day', 'exports', 'downloads', 'responsible-gaming', 'reputation', 'cashier', 'comps', 'displays', 'displays-announcements', 'displays-combined', 'displays-filter-clock', 'displays-leaderboard', 'displays-promotions', 'displays-waitlist', 'floor', 'floor-calls', 'incidents', 'kiosk', 'leaderboard-builder', 'leagues', 'leagues-tab-freerolls', 'member-import', 'members', 'membership-plans', 'poker-room', 'schedule', 'shift-handoff', 'staff', 'streaming', 'table-assignments', 'tables', 'time-billing', 'time-clock', 'tournament-controls', 'tournament-maintenance', 'tournament-settings', 'tournaments', 'waitlist-desk']);
+
 export default function DashboardToolsDialog({ card, staff, tier, onClose, onSelect, isLocked, badges }) {
   const dialogRef = useRef(null);
   const [filter, setFilter] = useState(null);
@@ -149,7 +152,7 @@ export default function DashboardToolsDialog({ card, staff, tier, onClose, onSel
               const count = badges[feature.href.split('?')[0]] || 0;
               return (
                 <button key={feature.href} type="button" className={styles.tool} data-cobalt-tool-card="" data-feature-href={feature.href} hidden={matches && !matches.has(feature.href)} onClick={() => onSelect(feature)} aria-label={locked ? `${feature.label} (Upgrade Required)` : feature.label}>
-                  <span className={styles.illustration}><PokerToolArtwork feature={feature} popup className={styles.toolArtwork} /></span>
+                  <span className={styles.illustration}><PokerToolArtwork feature={feature} folder={approvedPopupArt.has(feature.art) ? 'cobalt-dashboard-tools' : undefined} className={styles.toolArtwork} /></span>
                   <span className={styles.toolCopy}><span className={styles.toolLabel} data-cobalt-tool-title="">{feature.label}</span>
                   <span className={styles.toolDescription} data-tool-description="">{toolDescriptions[feature.art]}</span>
                   <span className={styles.toolMeta} data-cobalt-tool-action="">

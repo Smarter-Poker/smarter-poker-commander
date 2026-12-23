@@ -236,7 +236,7 @@ async function setupLeagueRoom(context: BrowserContext, baseURL: string | undefi
     if (path === '/public/league-sponsor-track') {
       return route.fulfill({ headers, json: { success: true, data: { tracked: true } } });
     }
-    if (path === '/public/league-career') {
+    if (path === '/leagues/career') {
       return route.fulfill({
         headers,
         json: {
