@@ -9,7 +9,7 @@ import { useState, useEffect, useRef } from 'react';
 import {
   Loader2, PhoneCall, Armchair, SkipForward, Trash2, X, Settings,
   Upload, Trash, CheckCircle, ArrowUp, ArrowDown,
-  Clock, UserX, Volume2,
+  Clock, UserX, Volume2, Combine, Crown,
 } from 'lucide-react';
 import { isEnterableStaffPin, STAFF_PIN_ENTRY_MAX } from '../../../lib/commander/staffPinRules';
 import { lighten } from '../../../lib/commander/colorUtils';
@@ -212,6 +212,7 @@ export function WaitlistEditGameModal({
   custom: c,
   onSave,
   onRemove,
+  onMerge,
   onClose,
 }) {
   return (
@@ -245,6 +246,22 @@ export function WaitlistEditGameModal({
             <button type="button" onClick={onClose} style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: '#132A42', color: '#F2F7FF', border: `1px solid ${c.borderColor}` }}>Cancel</button>
             <button type="button" disabled={busy} onClick={onSave} style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: c.accentColor, color: '#040D18', fontWeight: 800 }}>Save</button>
           </div>
+          {onMerge && (editGame.canMerge || editGame.canSetMain) && (
+            <div style={{ display: 'flex', gap: '8px', marginTop: '6px' }}>
+              {editGame.canMerge && (
+                <button type="button" onClick={() => onMerge(editGame.oldLabel, 'merge')}
+                  style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: '#132A42', color: '#F2F7FF', border: `1px solid ${c.borderColor}` }}>
+                  <Combine size={15} /> Merge Game
+                </button>
+              )}
+              {editGame.canSetMain && (
+                <button type="button" onClick={() => onMerge(editGame.oldLabel, 'main')}
+                  style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: '#132A42', color: '#F2F7FF', border: `1px solid ${c.borderColor}` }}>
+                  <Crown size={15} /> Main Game
+                </button>
+              )}
+            </div>
+          )}
           <button
             type="button"
             onClick={() => onRemove(editGame.oldLabel)}
@@ -611,6 +628,7 @@ function WaitlistDeskForms(props) {
           custom={props.custom}
           onSave={() => submit(props.onRenameGame)}
           onRemove={props.onRemoveGame}
+          onMerge={props.onMergeGame}
           onClose={props.onCloseEditGame}
         />
       )}

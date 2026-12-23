@@ -4058,6 +4058,32 @@
       ],
       "sourceMigration": "20261213104001_commander_waitlist_open_game.sql"
     },
+    "commander_waitlist_merge_games": {
+      "params": [
+        "p_from_label",
+        "p_from_stakes",
+        "p_from_type",
+        "p_into_label",
+        "p_into_stakes",
+        "p_into_type",
+        "p_key",
+        "p_main_table",
+        "p_signer",
+        "p_venue"
+      ],
+      "sourceMigration": "20261223022000_commander_waitlist_merge_games.sql"
+    },
+    "commander_waitlist_assign_main_game": {
+      "params": [
+        "p_key",
+        "p_main_table",
+        "p_signer",
+        "p_stakes",
+        "p_type",
+        "p_venue"
+      ],
+      "sourceMigration": "20261223022000_commander_waitlist_merge_games.sql"
+    },
     "commander_waitlist_reorder": {
       "params": [
         "p_actor",
@@ -4431,5 +4457,5 @@
       "sourceMigration": "20261218160712_commander_seeding_adopts_live_entry.sql"
     }
   },
-  "rpcCount": 145
+  "rpcCount": 147
 }

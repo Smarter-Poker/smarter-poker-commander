@@ -105,6 +105,11 @@ export const FLOOR_ERROR_TEXT = {
   'This Room Has Reached Its Table Limit': 'This Room Has Reached Its Table Limit.',
   'Staff Access Required': 'Staff Access Required.',
   'Choose a waitlist game.': 'Choose A Waitlist Game.',
+  // 20261223022000_commander_waitlist_merge_games
+  'Choose two waitlist games.': 'Choose Two Waitlist Games.',
+  'Choose a different game to merge into.': 'Choose A Different Game To Merge Into.',
+  'That game is no longer on the board. Refresh and try again.': 'That Game Is No Longer On The Board. Refresh And Try Again.',
+  'That table is no longer running this game. Refresh and choose the main game again.': 'That Table Is No Longer Running This Game. Refresh And Choose The Main Game Again.',
   // Raised by the API layer itself.
   'Invalid Operation ID.': 'Invalid Operation ID.',
 };

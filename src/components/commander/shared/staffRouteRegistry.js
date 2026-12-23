@@ -135,6 +135,7 @@ export const SATIN_DIALOG_IDS = {
   'floor-quick-jump': 'src/components/commander/floor/FloorQuickJumpBar.jsx',
   'waitlist-priority': 'src/components/commander/waitlist/WaitlistPriorityDialog.jsx',
   'waitlist-close-game': 'src/components/commander/waitlist/CloseGameDialog.jsx',
+  'waitlist-merge-game': 'src/components/commander/waitlist/MergeGameDialog.jsx',
   'seat-waitlist-bridge': 'src/components/commander/tables/SeatWaitlistBridgeModal.jsx',
   'bulk-time-credit': 'src/components/commander/tables/BulkTimeCreditModal.jsx',
   'table-directive-modal': 'src/components/commander/tablets/TableDirectiveModal.jsx',
