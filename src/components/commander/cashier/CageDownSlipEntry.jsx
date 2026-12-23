@@ -218,7 +218,7 @@ export default function CageDownSlipEntry() {
 
               {message && (
                 <SatinPanel className="p-3" role={message.tone === 'error' ? 'alert' : 'status'}>
-                  <span style={{ color: message.tone === 'error' ? '#F87171' : '#86DAFF' }}>{message.text}</span>
+                  <span style={{ color: message.tone === 'error' ? '#F87171' : '#F2F7FF' }}>{message.text}</span>
                 </SatinPanel>
               )}
 

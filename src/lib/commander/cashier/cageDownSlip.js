@@ -22,6 +22,7 @@
  *
  * Dependency-free: imported by the API route, the cashier POST and the pages.
  */
+import { CASH_TX_PAYMENT_METHODS } from '../paymentMethods';
 
 /** Rows printed on one slip. Entry accepts row numbers 1..CAGE_DOWN_MAX_ROW. */
 export const CAGE_DOWN_ROWS_PER_SLIP = 15;
@@ -52,7 +53,10 @@ export const CAGE_DOWN_TYPE_LABELS = Object.freeze({
  * Tenders a slip row may carry. Comp is refused: redeeming comps deducts a
  * member balance that could not be checked while the cage was down.
  */
-export const CAGE_DOWN_METHODS = Object.freeze(['cash', 'card', 'chips', 'transfer', 'other']);
+// The cashier's vocabulary minus what a paper row cannot carry: comp (above),
+// and credit and marker, which draw on a balance that could not be checked.
+const onASlip = (m) => m !== 'comp' && m !== 'credit' && m !== 'marker';
+export const CAGE_DOWN_METHODS = Object.freeze(CASH_TX_PAYMENT_METHODS.filter(onASlip));
 
 /** Serial: letters, digits and dashes, 4 to 32 characters, stored upper case. */
 const SERIAL_RE = /^[A-Z0-9][A-Z0-9-]{3,31}$/;
