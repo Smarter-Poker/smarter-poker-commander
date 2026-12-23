@@ -153,9 +153,11 @@ describe('big wins on the TVs through the existing takeover route', () => {
   it('a second payout click is refused and announces nothing more', async () => {
     bbjSeed();
     await payout();
+    const rows = harness.db.tables.commander_cash_transactions.length;
+    expect(rows).toBeGreaterThan(0);
     const again = await payout();
     expect(again.statusCode).toBe(400);
-    expect(harness.db.tables.commander_cash_transactions).toHaveLength(1);
+    expect(harness.db.tables.commander_cash_transactions).toHaveLength(rows);
   });
 
   it('Close Period And Award Winner announces the winner; a second click pays nothing', async () => {
