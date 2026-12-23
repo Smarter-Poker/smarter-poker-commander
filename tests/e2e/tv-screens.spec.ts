@@ -218,3 +218,26 @@ for(const clock of ['a live','an unavailable'] as const) test(`a TV rotates exac
   for(let i=0;i<60&&seen.length<7;i++){await page.clock.runFor(5_000);await page.waitForTimeout(60);}
   expect(seen.slice(0,7)).toEqual(['high_hand','clock','promotions','high_hand','clock','promotions','high_hand']);
 });
+
+test('a paired TV fills its Leaderboard without the staff roster, in a room with no custom board or league', async ({page,context,baseURL})=>{
+  await installTvRoom(context,baseURL);
+  let rosterAsks=0;
+  const ok=(data:unknown)=>({json:{success:true,data}});
+  await context.route('**/api/commander/members?**',route=>{rosterAsks++;return route.fulfill({status:401,json:{success:false,error:{code:'AUTH_REQUIRED',message:'Staff Session Required'}}});});
+  await context.route('**/api/commander/leaderboards**',route=>route.fulfill(ok({leaderboards:[]})));
+  await context.route('**/api/commander/leagues**',route=>route.fulfill(ok({leagues:[]})));
+  const person={first_name:'Sophia',last_name:'Z',photo_url:null,membership_tier:'gold'};
+  await context.route('**/api/commander/members/hours**',route=>route.fulfill(ok({players:[{...person,rank:1,total_hours:31,visit_count:9,session_count:9}],total:1,period:'all',has_session_data:false,roster_total:101,roster:[{...person,total_visits:9,last_visit:new Date().toISOString(),membership_status:'active',created_at:'2026-01-01T00:00:00Z'}]})));
+  await page.clock.install();
+  await page.goto(screenUrl('/commander/displays/leaderboard'),{timeout:90_000});
+  await expect(page.getByText('Hours Played - All Time').first()).toBeVisible({timeout:30_000});
+  await expect(page.getByText('Leaderboard Setup')).toHaveCount(0);
+  const saved=()=>page.evaluate(()=>(window as unknown as {__commanderTvFeedHealth?:{last_good_at?:number}}).__commanderTvFeedHealth?.last_good_at||0);
+  await expect.poll(saved).toBeGreaterThan(0);
+  const asked=rosterAsks;
+  const titles=new Set<string>();
+  for(let i=0;i<12&&titles.size<3;i++){for(const t of ['Hours Played - All Time','Most Visits - All Time',"Today's Check-Ins"])if(await page.getByText(t).first().isVisible())titles.add(t);await page.clock.runFor(10_000);await page.waitForTimeout(80);}
+  expect(titles.size).toBe(3);
+  await page.clock.runFor(120_000);
+  expect(rosterAsks).toBe(asked); // refused on the first load, never asked again
+});

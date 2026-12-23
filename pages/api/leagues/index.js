@@ -5,6 +5,8 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { guardStaffOrTvRead } from '../../../src/lib/commander/deviceCredential';
+import { tvLeague } from '../../../src/lib/commander/tvLeaderboardRead';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -33,7 +35,9 @@ export default async function handler(req, res) {
     // 2026-08-20 audit fix: was guardWriteStaff, which returns `true` for GET
     // without verifying anything - the league list (organizer ids, member
     // venues, prize pools) was public.
-    const _g = await guardStaff(req, res); if (!_g) return;
+    // A paired room TV reads its own room's list for the Leaderboard, trimmed (tvLeaderboardRead.js).
+    const _g = req.method === 'GET' ? await guardStaffOrTvRead(req, res, getSupabase) : await guardStaff(req, res);
+    if (!_g) return;
     res.setHeader('Cache-Control', 'private, no-store');
 
     if (req.method === 'POST') {
@@ -211,7 +215,7 @@ async function listLeagues(req, res, staff) {
 
     return res.status(200).json({
       success: true,
-      data: { leagues: enrichedLeagues }
+      data: { leagues: staff?.isTvDevice ? enrichedLeagues.map(tvLeague) : enrichedLeagues }
     });
 
   } catch (error) {

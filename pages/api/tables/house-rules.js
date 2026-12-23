@@ -145,6 +145,8 @@ export default async function handler(req, res) {
     const supabase = getSupabase();
     const caller = await resolveTableTabletCaller(req, res, supabase, {
       allowDevice: req.method === 'GET',
+      // Live Tables on a paired room TV shows each table's rules.
+      allowKiosk: req.method === 'GET',
     });
     if (!caller.ok) return;
 
