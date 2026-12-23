@@ -1,5 +1,5 @@
 import { floorTransaction } from '../../../src/lib/commander/floorOperationServer';
-import { advanceDealerString } from './push-string';
+import { advanceDealerString, loadRoomDownMinutes } from './push-string';
 /**
  * Dealer Rotations API
  * POST /api/commander/dealers/rotations - Assign, push, push_string, break, return, clock_off
@@ -17,6 +17,7 @@ import { dealerPortraits } from '../../../src/lib/commander/dealerPortrait';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
+import { broadcastTvDealerRotation } from '../../../src/lib/commander/dealerRotationSync';
 
 let _supabase = null;
 function getSupabase() {
@@ -180,7 +181,9 @@ async function getRotations(req, res) {
 
     return res.status(200).json({
       success: true,
-      data: { rotations: sanitizedRotations },
+      data: { rotations: sanitizedRotations,
+        // The room's saved down length, for the pit wallboard.
+        down_minutes: await loadRoomDownMinutes(getSupabase(), venue_id), },
     });
   } catch (error) {
     console.warn('Get rotations error:', error);
@@ -272,6 +275,9 @@ async function createRotation(req, res) {
         reason: `dealer_rotation_${change.action}`,
         event_type: 'dealer_rotation',
       });
+      // Wall TVs: the same change, on the channel they listen to. Awaited (2 s cap):
+      // a serverless function can stop as soon as its handler returns.
+      await broadcastTvDealerRotation({ venueId: effectiveVenueId, reason: `dealer_rotation_${change.action}` });
     }
     return result;
   } catch (error) {

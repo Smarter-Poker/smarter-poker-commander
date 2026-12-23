@@ -1119,10 +1119,16 @@ describe('3. pages/api/tables/dealer-scan.js (One-Tap Badge Push-In & Handoff Su
     const activeNew = db.tables.commander_dealer_rotations.find((r) => r.dealer_id === UUID_DEALER_2 && r.ended_at === null);
     expect(activeNew).toBeTruthy();
     expect(activeNew.table_number).toBe(1);
-    // Broadcast fired
-    expect(broadcastPayloads().at(-1)?.payload).toMatchObject({
+    // Broadcast fired: the table tablets, then (2026-12-22) the wall TVs.
+    const sent = broadcastPayloads();
+    const isTv = (m) => String(m.topic || '').startsWith('commander-tv-venue-');
+    expect(sent.filter((m) => !isTv(m)).at(-1)?.payload).toMatchObject({
       table_number: 1,
       reason: 'dealer_push_in',
+    });
+    expect(sent.filter(isTv).at(-1)).toMatchObject({
+      event: 'dealer_rotation',
+      payload: { event: 'dealer_rotation', reason: 'dealer_push_in' },
     });
   });
 });

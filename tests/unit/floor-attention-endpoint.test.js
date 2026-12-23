@@ -103,7 +103,7 @@ describe('one combined Needs Attention read', () => {
     expect(labels(feeds.calls)).toEqual(['Table 4 · Urgent Chip Fill']);
     expect(feeds.dealers.rows).toEqual(expect.arrayContaining([
       expect.objectContaining({ label: 'Table 2 Needs A Dealer', href: '/commander/dealer-rotation?tableId=t2&focus=assign-dealer' }),
-      expect.objectContaining({ label: 'Table 1 Dealer Push Due', href: '/commander/dealer-rotation?tableId=t1&focus=push', detail: 'Ana · 45 Min On Table' }),
+      expect.objectContaining({ label: 'Table 1 Late Push', href: '/commander/dealer-rotation?tableId=t1&focus=push', detail: 'Ana · 15 Min Late', alert: 'late_push' }),
     ]));
     expect(feeds.moves.rows).toEqual([expect.objectContaining({
       label: 'Table 7 To Table 5', href: '/commander/must-move?gameId=g-feed&focus=move-g-feed', detail: 'Seat Available For Ben',
@@ -169,7 +169,7 @@ describe('per-room alert switches', () => {
     seed({ tc: { floor_alert_tablets: false } });
     const { feeds } = (await get(S.manager)).body;
     expect(feeds.tablets).toBeUndefined();
-    expect(labels(feeds.dealers)).toContain('Table 1 Dealer Push Due');
+    expect(labels(feeds.dealers)).toContain('Table 1 Late Push');
     expect(feeds.clocks.rows).toHaveLength(2);
   });
 });

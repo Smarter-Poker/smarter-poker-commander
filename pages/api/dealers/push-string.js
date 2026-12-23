@@ -15,6 +15,14 @@ import { dealerRestScore, pickIncomingDealer } from '../../../src/lib/commander/
 import { dealersInPool } from '../../../src/lib/commander/dealerPool';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
+import { broadcastTvDealerRotation, broadcastDealerRotationSync } from '../../../src/lib/commander/dealerRotationSync';
+import { setDeskKey } from '../../../src/lib/commander/deskCustomizationWrite';
+import {
+  DEALER_DOWN_OPTIONS,
+  LATE_PUSH_GRACE_MINUTES,
+  dealerDownAlerts,
+  normalizeDownMinutes,
+} from '../../../src/lib/commander/dealerDownAlerts';
 
 const DEFAULT_PUSH_INTERVAL_MINUTES = 30;
 const MIN_PUSH_INTERVAL_MINUTES = 10;
@@ -34,6 +42,28 @@ function clampPushInterval(raw) {
   const parsed = parseInt(raw, 10);
   if (!Number.isFinite(parsed)) return DEFAULT_PUSH_INTERVAL_MINUTES;
   return Math.min(MAX_PUSH_INTERVAL_MINUTES, Math.max(MIN_PUSH_INTERVAL_MINUTES, parsed));
+}
+
+/**
+ * The room's down length (desk_customization.dealer_rotation.down_minutes).
+ * One value for the whole room: Dealer Rotation, the wall TVs and the table
+ * tablets all count the same down. It used to live in each browser's
+ * localStorage, so a floor on 20 minutes and a TV on 30 disagreed about who
+ * was late. A failed read gives the default; it never fails the string.
+ */
+export async function loadRoomDownMinutes(sb, venueId) {
+  try {
+    const { data, error } = await sb
+      .from('commander_venue_settings')
+      .select('dealer_rotation:desk_customization->dealer_rotation')
+      .eq('venue_id', venueId)
+      .maybeSingle();
+    if (error) throw error;
+    return normalizeDownMinutes(data?.dealer_rotation?.down_minutes);
+  } catch (err) {
+    console.warn('[PushString] room down length read failed, using default:', err?.message || err);
+    return normalizeDownMinutes(null);
+  }
 }
 
 function formatGameLabel(table) {
@@ -59,7 +89,7 @@ function findRotationForTable(activeRots, table) {
 
 async function loadVenueStringContext(venueId) {
   const sb = getSupabase();
-  const [tablesRes, activeRotRes, dealersRes, recentRotRes] = await Promise.all([
+  const [tablesRes, activeRotRes, dealersRes, recentRotRes, downMinutes] = await Promise.all([
     sb
       .from('commander_tables')
       .select('id, table_number, game_type, stakes, status')
@@ -85,6 +115,7 @@ async function loadVenueStringContext(venueId) {
       .not('ended_at', 'is', null)
       .order('ended_at', { ascending: false })
       .limit(200),
+    loadRoomDownMinutes(sb, venueId),
   ]);
 
   if (tablesRes.error) throw tablesRes.error;
@@ -111,7 +142,7 @@ async function loadVenueStringContext(venueId) {
     }
   }
 
-  return { tables, activeRots, dealers, dealerById, lastEndedByDealer };
+  return { tables, activeRots, dealers, dealerById, lastEndedByDealer, downMinutes };
 }
 
 export default async function handler(req, res) {
@@ -165,10 +196,11 @@ async function handleGet(req, res, staff) {
 
   if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Dealer Push String')) return;
 
-  const pushIntervalMinutes = clampPushInterval(req.query?.push_interval_minutes);
-
   try {
-    const { tables, activeRots, dealers, dealerById, lastEndedByDealer } = await loadVenueStringContext(venueId);
+    const { tables, activeRots, dealers, dealerById, lastEndedByDealer, downMinutes } = await loadVenueStringContext(venueId);
+    // The room's saved down length is the answer. A screen can no longer ask
+    // for its own (the old push_interval_minutes query value is ignored).
+    const pushIntervalMinutes = clampPushInterval(downMinutes);
 
     const dealingIds = new Set(activeRots.map((r) => String(r.dealer_id)));
 
@@ -230,6 +262,13 @@ async function handleGet(req, res, staff) {
         on_deck: onDeck,
         on_break: onBreak,
         push_interval_minutes: pushIntervalMinutes,
+        down_minutes: pushIntervalMinutes,
+        down_options: DEALER_DOWN_OPTIONS,
+        late_push_grace_minutes: LATE_PUSH_GRACE_MINUTES,
+        // Double downs and pushes 10+ minutes late, worked out once here so the
+        // staff screen, Needs Attention and the TVs name the same dealers.
+        alerts: dealerDownAlerts(stringSlots, Date.now(), pushIntervalMinutes),
+        server_now: new Date().toISOString(),
         last_push_at: lastPushAt,
       },
     });
@@ -247,7 +286,7 @@ async function handlePost(req, res, staff) {
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const { action, venue_id, push_interval_minutes } = body;
 
-  if (action !== 'advance') {
+  if (action !== 'advance' && action !== 'set_down_minutes') {
     return res.status(400).json({
       success: false,
       error: { code: 'INVALID_ACTION', message: 'Action Must Be Advance' },
@@ -267,9 +306,53 @@ async function handlePost(req, res, staff) {
   // in the room and stopped at a staff session. The panel is on Dealer
   // Rotation and Dealers, pages for owner, manager, dual rate and floor.
   // A dealer tablet pushes one dealer through /dealers/rotations, unchanged.
+  if (action === 'set_down_minutes') {
+    if (denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Changing The Dealer Down Length')) return;
+    return await saveRoomDownMinutes(res, venueId, staff, body.down_minutes ?? push_interval_minutes);
+  }
   if (denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Advancing The Dealer String')) return;
 
   return await advanceDealerString(req, res, venueId, staff);
+}
+
+/**
+ * Save the room's down length and tell every tablet and TV at once. Only this
+ * one key is written (the desk writer patches a single path under a row lock),
+ * so a settings save, a chip fill and this never overwrite each other.
+ */
+async function saveRoomDownMinutes(res, venueId, staff, raw) {
+  const minutes = Number(raw);
+  if (!DEALER_DOWN_OPTIONS.includes(minutes)) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: `Down Length Must Be ${DEALER_DOWN_OPTIONS.join(', ')} Minutes` },
+    });
+  }
+  const saved = await setDeskKey(getSupabase(), {
+    venueId,
+    path: ['dealer_rotation', 'down_minutes'],
+    value: minutes,
+    updatedBy: staff.linked_user_id || staff.user_id || null,
+  });
+  if (!saved || saved.error || saved.conflict) {
+    console.warn('[PushString] down length save failed:', saved?.error?.message || saved?.error || 'conflict');
+    return res.status(500).json({
+      success: false,
+      error: { code: 'DATABASE_ERROR', message: 'Could Not Save The Down Length' },
+    });
+  }
+  await broadcastDealerRotationSync({
+    venueId,
+    tableNumber: null,
+    reason: 'dealer_down_minutes',
+    eventType: 'dealer_rotation',
+    downMinutes: minutes,
+  });
+  return res.status(200).json({
+    success: true,
+    data: { down_minutes: minutes, push_interval_minutes: minutes },
+    message: `Down Length Set To ${minutes} Minutes`,
+  });
 }
 
 const SLOT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -325,6 +408,9 @@ export async function advanceDealerString(req, res, venueId, staff) {
       reason: 'dealer_push_string',
       event_type: 'dealer_push_string',
     });
+    // Wall TVs: the same change, on the channel they listen to. Awaited (2 s cap):
+    // a serverless function can stop as soon as its handler returns.
+    await broadcastTvDealerRotation({ venueId, reason: 'dealer_push_string' });
   }
   return result;
 }

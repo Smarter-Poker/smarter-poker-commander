@@ -28,6 +28,7 @@ import {
   isTournamentTableRow,
   extractEntryVerificationFields,
 } from '../../../src/lib/commander/tableTabletAuth';
+import { broadcastTvDealerRotation } from '../../../src/lib/commander/dealerRotationSync';
 import { computePushStringMismatch } from '../../../src/lib/commander/dealerString';
 import {
   isFloorRequestId,
@@ -688,6 +689,9 @@ async function scanDealerToTable(req, res, scan) {
               reason: 'dealer_push_in',
               event_type: 'dealer_push_in',
           });
+          // Wall TVs: the same change, on the channel they listen to. Awaited (2 s cap):
+          // a serverless function can stop as soon as its handler returns.
+          await broadcastTvDealerRotation({ venueId: venue_id, reason: 'dealer_push_in' });
 
           const dealerPhotoUrl = await dealerPortraitUrl(sb, {
               venueId: venue_id,

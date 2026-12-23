@@ -296,11 +296,21 @@ function seedBase(overrides = {}) {
   return db;
 }
 
-function broadcastPayloads() {
+function allBroadcasts() {
   return broadcastFetchSpy.mock.calls.map(([, init]) => {
     const parsed = JSON.parse(init.body);
     return parsed.messages?.[0] || parsed;
   });
+}
+
+// Table tablets and TD screens (commander-table-sync-<venue>). Dealer writes
+// also signal the wall TVs on their own channel: see tvBroadcasts().
+function broadcastPayloads() {
+  return allBroadcasts().filter((m) => !String(m.topic || '').startsWith('commander-tv-venue-'));
+}
+
+function tvBroadcasts() {
+  return allBroadcasts().filter((m) => String(m.topic || '').startsWith('commander-tv-venue-'));
 }
 
 beforeEach(() => {
@@ -1104,6 +1114,9 @@ describe('Lane 1.7: resolveAuditActor, broadcastTableSync parity & push-string T
       action: 'dealer_swap',
     });
     expect(broadcastPayloads().map((m) => m.payload.table_number)).toEqual([1, 2]);
+    // 2026-12-22: the same write reaches the wall TVs, once, on the channel they listen to.
+    expect(tvBroadcasts()).toHaveLength(1);
+    expect(tvBroadcasts()[0]).toMatchObject({ event: 'dealer_rotation', payload: { event: 'dealer_rotation', reason: 'dealer_swap' } });
 
     // 3. dealers/undo-push POST (Path-2 owner -> FK-safe audit + broadcastTableSync)
     broadcastFetchSpy.mockClear();
@@ -1159,6 +1172,7 @@ describe('Lane 1.7: resolveAuditActor, broadcastTableSync parity & push-string T
     });
     expect(pushRes.statusCode).toBe(200);
     expect(broadcastPayloads().at(-1)?.payload).toMatchObject({ reason: 'dealer_push_string' });
+    expect(tvBroadcasts().at(-1)).toMatchObject({ event: 'dealer_rotation', payload: { reason: 'dealer_push_string' } });
 
     // 6. dealers/rotation POST -> broadcastTableSync
     broadcastFetchSpy.mockClear();
@@ -1169,6 +1183,7 @@ describe('Lane 1.7: resolveAuditActor, broadcastTableSync parity & push-string T
     });
     expect(rotPost.statusCode).toBe(201);
     expect(broadcastPayloads().at(-1)?.payload).toMatchObject({ table_number: 1, reason: 'dealer_rotation_recorded' });
+    expect(tvBroadcasts().at(-1)).toMatchObject({ event: 'dealer_rotation', payload: { reason: 'dealer_rotation_recorded' } });
 
     // 7. dealers/rotations POST -> broadcastTableSync
     broadcastFetchSpy.mockClear();
@@ -1179,6 +1194,7 @@ describe('Lane 1.7: resolveAuditActor, broadcastTableSync parity & push-string T
     });
     expect(rotsPost.statusCode).toBe(201);
     expect(broadcastPayloads().at(-1)?.payload).toMatchObject({ table_number: 1, reason: 'dealer_rotation_assign' });
+    expect(tvBroadcasts().at(-1)).toMatchObject({ event: 'dealer_rotation', payload: { reason: 'dealer_rotation_assign' } });
 
     // 8. dealers/push-string GET strips employee_id for TV callers, preserves for staff!
     db.tables.commander_dealer_rotations = [];

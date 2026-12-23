@@ -20,7 +20,8 @@ import { join } from 'node:path';
 
 const ROOT = join(__dirname, '..', '..');
 
-const { auditLog, tableSync } = vi.hoisted(() => ({
+const { auditLog, tableSync, tvSync } = vi.hoisted(() => ({
+  tvSync: vi.fn(async () => null),
   auditLog: vi.fn(async () => null),
   tableSync: vi.fn(async () => null),
 }));
@@ -35,6 +36,11 @@ vi.mock('../../src/lib/commander/audit', async (importOriginal) => ({
 vi.mock('../../src/lib/commander/tableTabletAuth', async (importOriginal) => ({
   ...await importOriginal(),
   broadcastTableSync: tableSync,
+}));
+// The same write also signals the wall TVs on their own Realtime channel.
+vi.mock('../../src/lib/commander/dealerRotationSync', async (importOriginal) => ({
+  ...await importOriginal(),
+  broadcastTvDealerRotation: tvSync,
 }));
 
 // ── Shared mock infrastructure ───────────────────────────────────────────────
@@ -145,6 +151,7 @@ afterEach(() => {
 beforeEach(() => {
   auditLog.mockClear();
   tableSync.mockClear();
+  tvSync.mockClear();
   vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('Unexpected external HTTP in handler test'); }));
   mockState.staff = {
     id: '11111111-1111-1111-1111-111111111111',
@@ -399,6 +406,8 @@ describe('pages/api/dealers/rotations.js', () => {
     expect(tableSync).toHaveBeenCalledWith({
       venueId: 42, tableNumber: null, reason: 'dealer_rotation_push', event_type: 'dealer_rotation',
     });
+    expect(tvSync).toHaveBeenCalledOnce();
+    expect(tvSync).toHaveBeenCalledWith({ venueId: 42, reason: 'dealer_rotation_push' });
   });
 
   it('returns a conflict when a pushed-off dealer changed after preview', async () => {
@@ -409,6 +418,7 @@ describe('pages/api/dealers/rotations.js', () => {
     expect(res.statusCode).toBe(409);
     expect(res.body.success).toBe(false);
     expect(tableSync).not.toHaveBeenCalled();
+    expect(tvSync).not.toHaveBeenCalled();
   });
 
   it('P1-24: POST action:"push_string" shifts active dealers forward, sends last dealer to Break, brings longest-resting dealer onto T1', async () => {
@@ -505,6 +515,8 @@ describe('pages/api/dealers/rotations.js', () => {
     expect(tableSync).toHaveBeenCalledWith({
       venueId: 42, tableNumber: null, reason: 'dealer_push_string', event_type: 'dealer_push_string',
     });
+    expect(tvSync).toHaveBeenCalledOnce();
+    expect(tvSync).toHaveBeenCalledWith({ venueId: 42, reason: 'dealer_push_string' });
   });
 });
 

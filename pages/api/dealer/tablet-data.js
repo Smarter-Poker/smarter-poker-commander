@@ -20,6 +20,7 @@
  * No response carries member_number, dealer employee id or skill rating;
  * member_id goes to staff sessions only.
  */
+import { normalizeDownMinutes } from '../../../src/lib/commander/dealerDownAlerts';
 import { normalizeToolSwitches } from '../../../src/lib/commander/tournamentToolSwitches';
 import { tabletBackground } from '../../../src/lib/commander/tabletBackground';
 import { tabletTheme } from '../../../src/lib/commander/tabletTheme';
@@ -120,6 +121,9 @@ const TABLET_VENUE_SETTINGS_SELECT = [
     'legacy_tablet_pings:desk_customization->tablet_pings',
     'floor_directives:desk_customization->floor_directives',
     'tournament_tools:desk_customization->tournament_tools',
+    // The room's saved dealer down length, so the tablet's dealer timer turns
+    // red at the same minute Dealer Rotation calls the push late.
+    'dealer_rotation:desk_customization->dealer_rotation',
 ].join(', ');
 
 function extractTabletDeskProjection(venueSettings) {
@@ -1030,11 +1034,13 @@ export default async function handler(req, res) {
                           name: dealerName,
                           photo_url: dealerPhotoUrl,
                           started_at: rotation.started_at,
-                          rotation_id: rotation.id
+                          rotation_id: rotation.id,
+                          down_minutes: normalizeDownMinutes(venueSettingsRes.data?.dealer_rotation?.down_minutes)
                       }
                       : {
                           name: dealerName ? shortDisplayName(dealerName, 'Dealer') : null,
-                          started_at: rotation.started_at
+                          started_at: rotation.started_at,
+                          down_minutes: normalizeDownMinutes(venueSettingsRes.data?.dealer_rotation?.down_minutes)
                       };
               }
           } catch (e) {

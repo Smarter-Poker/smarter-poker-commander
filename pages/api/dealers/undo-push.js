@@ -31,6 +31,7 @@ import {
 } from '../../../src/lib/commander/floorOperationServer';
 import { resolveAuditActor } from '../../../src/lib/commander/auditActor';
 import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
+import { broadcastTvDealerRotation } from '../../../src/lib/commander/dealerRotationSync';
 
 export const UNDO_WINDOW_MS = 300_000; // 5 minutes strict bound
 const BATCH_CLUSTER_MS = 5_000;
@@ -632,6 +633,9 @@ export default async function handler(req, res) {
       reason: 'dealer_push_undo',
       event_type: 'dealer_push_undo',
     });
+    // Wall TVs: the same change, on the channel they listen to. Awaited (2 s cap):
+    // a serverless function can stop as soon as its handler returns.
+    await broadcastTvDealerRotation({ venueId, reason: 'dealer_push_undo' });
 
     const answer = {
       undone_at: undoneAt,

@@ -25,6 +25,7 @@ import { dealersInPool } from '../../../src/lib/commander/dealerPool';
 import { dealerRestScore } from '../../../src/lib/commander/dealerString';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
+import { broadcastTvDealerRotation } from '../../../src/lib/commander/dealerRotationSync';
 
 const BREAK_GAP_MS = 10 * 60 * 1000;
 const OVERDUE_CONSECUTIVE_DOWNS = 4;
@@ -451,6 +452,9 @@ export default async function handler(req, res) {
       reason: 'dealer_rotation_recorded',
       event_type: 'dealer_rotation',
     });
+    // Wall TVs: the same change, on the channel they listen to. Awaited (2 s cap):
+    // a serverless function can stop as soon as its handler returns.
+    await broadcastTvDealerRotation({ venueId, reason: 'dealer_rotation_recorded' });
 
     timer.flush();
     return res.status(201).json({

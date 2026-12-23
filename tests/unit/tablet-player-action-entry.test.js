@@ -92,6 +92,7 @@ const pageImports = {
     '../../../src/components/commander/shared/ClubArenaTable': await import('../../src/components/commander/shared/ClubArenaTable'),
     '../../../src/components/commander/shared/EarnedTierBadge': await import('../../src/components/commander/shared/EarnedTierBadge'),
     '../../../src/lib/commander/apiShape': await import('../../src/lib/commander/apiShape'),
+    '../../../src/lib/commander/dealerDownAlerts': await import('../../src/lib/commander/dealerDownAlerts'),
     '../../../src/hooks/useAppHeaderOffset': await import('../../src/hooks/useAppHeaderOffset'),
     '../../../src/hooks/useEscapeToClose': await import('../../src/hooks/useEscapeToClose'),
     '../../../src/lib/commander/tabletCredentialClient': await import('../../src/lib/commander/tabletCredentialClient'),
