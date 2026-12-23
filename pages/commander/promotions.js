@@ -222,7 +222,9 @@ export default function PromotionsPage() {
   const [payoutJackpot, setPayoutJackpot] = useState(null);
   const [payoutForm, setPayoutForm] = useState({
     loser_name: '',
+    loser_member_id: '',
     winner_name: '',
+    winner_member_id: '',
     table_number: '',
     table_seats: '6',
     loser_pct: '50',
@@ -1048,7 +1050,9 @@ export default function PromotionsPage() {
         promotion_id: activeBadBeatPromo?.id || null,
         payout_amount: plan.total,
         loser_name: payoutForm.loser_name,
+        loser_member_id: payoutForm.loser_member_id || undefined,
         winner_name: payoutForm.winner_name,
+        winner_member_id: payoutForm.winner_member_id || undefined,
         table_number: payoutForm.table_number,
         table_seats: plan.seats,
         loser_pct: plan.loserPct,
@@ -1097,7 +1101,8 @@ export default function PromotionsPage() {
       jackpotResultToast(json, json?.message || 'Jackpot Paid Out And Reset!');
       busEmit.celebration('confetti');
       setPayoutJackpot(null);
-      setPayoutForm((f) => ({ ...f, photo_data_url: '' }));
+      // The next jackpot starts with no people: names and member links never carry over.
+      setPayoutForm((f) => ({ ...f, photo_data_url: '', loser_name: '', loser_member_id: '', winner_name: '', winner_member_id: '' }));
       fetchJackpots();
       fetchPromotions();
     } catch (err) {

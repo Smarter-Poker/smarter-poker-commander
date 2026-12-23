@@ -564,7 +564,7 @@ describe('3. Self-exclusion enforcement on members/checkin and time-billing/sess
       const blocked = await call(timeBillingSessions, {
         method: 'POST',
         headers: await staffHeader(CASHIER),
-        body: { player_name: 'Blocked Player', member_id: memberId, table_number: 1, seat_number: 2, rate_per_hour: 12 },
+        body: { operation_id: crypto.randomUUID(), player_name: 'Blocked Player', member_id: memberId, table_number: 1, seat_number: 2, rate_per_hour: 12 },
       });
       expect(blocked.statusCode).toBe(403);
       expect(blocked.body.code).toBe('SELF_EXCLUDED');
@@ -575,7 +575,7 @@ describe('3. Self-exclusion enforcement on members/checkin and time-billing/sess
     const outage = await call(timeBillingSessions, {
       method: 'POST',
       headers: await staffHeader(CASHIER),
-      body: { player_name: 'Alice Aces', member_id: MEMBER_LINKED, table_number: 1, seat_number: 3, rate_per_hour: 12 },
+      body: { operation_id: crypto.randomUUID(), player_name: 'Alice Aces', member_id: MEMBER_LINKED, table_number: 1, seat_number: 3, rate_per_hour: 12 },
     });
     expect(outage.statusCode).toBe(503);
     expect(outage.body.code).toBe('EXCLUSION_CHECK_UNAVAILABLE');
@@ -585,7 +585,7 @@ describe('3. Self-exclusion enforcement on members/checkin and time-billing/sess
     const started = await call(timeBillingSessions, {
       method: 'POST',
       headers: await staffHeader(CASHIER),
-      body: { player_name: 'Alice Aces', member_id: MEMBER_LINKED, table_number: 1, seat_number: 3, rate_per_hour: 12 },
+      body: { operation_id: crypto.randomUUID(), player_name: 'Alice Aces', member_id: MEMBER_LINKED, table_number: 1, seat_number: 3, rate_per_hour: 12 },
     });
     expect(started.statusCode).toBe(201);
     expect(harness.db.tables.commander_player_sessions).toEqual(

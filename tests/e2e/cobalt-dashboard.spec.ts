@@ -2165,7 +2165,7 @@ test.describe('Home Game Employee Maintenance', () => {
     await add.getByRole('button', { name: 'Add Staff', exact: true }).click();
     await expect(page.getByText('Fixture Employee', { exact: true })).toBeVisible();
 
-    await page.getByRole('button', { name: 'Edit Staff Member', exact: true }).click();
+    await page.getByRole('button', { name: 'Edit Fixture Employee', exact: true }).click();
     const edit = page.getByRole('dialog', { name: 'Edit Staff' });
     await edit.getByPlaceholder('e.g., John Smith').fill('Updated Fixture Employee');
     await edit.getByRole('button', { name: 'Save Changes', exact: true }).click();
