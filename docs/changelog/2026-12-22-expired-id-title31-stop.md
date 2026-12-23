@@ -89,3 +89,10 @@ recorded. Everything else stays a warning.
    drew its keys touching (now a gap and wrap, all five users); the reason box
    had no padding. Equal choices use the new `.footChoices`. The spec fails on
    touching keys or an unpadded reason box.
+
+## First-load budget (same change)
+
+CI measured `/commander/settings` at 162.98 kB first load, 0.02 kB over its
+162.96 kB limit (155.2 + 5%). The page is not changed here; the growth is the
+shared staff route registry entry for the ID Expired dialog, which every staff
+page carries. Budget 155.2 -> 155.5 in `scripts/ci/first-load-budget.json`.
