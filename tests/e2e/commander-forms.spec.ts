@@ -349,7 +349,7 @@ for (const width of [390, 1440]) {
       staff: [{ id: 'staff-1', display_name: 'Fixture Staff', role: 'dealer', is_active: true }],
     } } }));
     await page.goto('/commander/staff');
-    await page.getByRole('button', { name: 'Reset PIN', exact: true }).click();
+    await page.getByRole('button', { name: 'Set PIN', exact: true }).click();
     for (const label of ['New 4-Digit PIN', 'Confirm New PIN']) {
       const input = page.getByLabel(label, { exact: true });
       await expect(input).toHaveAttribute('type', 'password');
