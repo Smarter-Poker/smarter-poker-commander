@@ -67,6 +67,12 @@ psql -Xq -v ON_ERROR_STOP=1 -f "$undo_migration" -f "$undo_migration" \
 [[ $(psql -XAtq -v ON_ERROR_STOP=1 -c "select $(sed -n '1s/^-- @live-proof: //p' "$undo_migration")") == t ]] || {
   echo "The name lock migration's @live-proof is false after installing it" >&2; exit 1;
 }
+# A game renamed everywhere at once (in play or not); one table of a game split out as its own game.
+rename_migration="supabase/migrations/20261223051731_commander_waitlist_rename_and_split.sql"
+psql -Xq -v ON_ERROR_STOP=1 -f "$rename_migration" -f "$rename_migration" -f tests/fixtures/waitlist-game-rename-split-proof.sql
+[[ $(psql -XAtq -v ON_ERROR_STOP=1 -c "select $(sed -n '1s/^-- @live-proof: //p' "$rename_migration")") == t ]] || {
+  echo "The rename and split migration's @live-proof is false after installing it" >&2; exit 1;
+}
 
 # Seed pre-R7 commander_member_invites shape so R7 migration 20261213170000
 # installs in full and its @live-proof predicate transitions cleanly from f -> t.
@@ -340,6 +346,20 @@ psql -Xq -v ON_ERROR_STOP=1 \
   -f tests/fixtures/tablet-cash-chip-moves-proof.sql \
   -f tests/fixtures/floor-wave3-atomic-proof.sql \
   -f tests/fixtures/floor-break-proof.sql
+# Feeder order: seat time kept across seat changes and table moves inside one game, and a feeder
+# broken into its main game longest seated first. The migration replaces the four latest floor
+# functions (move, table change, tablet seat move, break), so it installs after them and every
+# proof of those functions runs again on the replaced bodies.
+feeder_migration="supabase/migrations/20261223051732_commander_feeder_order_and_feeder_break.sql"
+psql -Xq -v ON_ERROR_STOP=1 -f "$feeder_migration" -f "$feeder_migration" \
+  -f tests/fixtures/feeder-order-proof.sql \
+  -f tests/fixtures/tablet-untimed-move-proof.sql \
+  -f tests/fixtures/tablet-cash-chip-moves-proof.sql \
+  -f tests/fixtures/floor-wave3-atomic-proof.sql \
+  -f tests/fixtures/floor-break-proof.sql
+[[ $(psql -XAtq -v ON_ERROR_STOP=1 -c "select $(sed -n '1s/^-- @live-proof: //p' "$feeder_migration")") == t ]] || {
+  echo "The feeder order migration's @live-proof is false after installing it" >&2; exit 1;
+}
 createdb tabletchips
 psql -Xq -v ON_ERROR_STOP=1 --dbname=tabletchips \
   -f tests/fixtures/tablet-cash-chips-schema.sql \

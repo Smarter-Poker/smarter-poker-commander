@@ -137,6 +137,8 @@ export const SATIN_DIALOG_IDS = {
   'waitlist-close-game': 'src/components/commander/waitlist/CloseGameDialog.jsx',
   'waitlist-merge-game': 'src/components/commander/waitlist/MergeGameDialog.jsx',
   'waitlist-running-game': 'src/components/commander/waitlist/RunningGameSheet.jsx',
+  'waitlist-split-table': 'src/components/commander/waitlist/SplitTableDialog.jsx',
+  'waitlist-break-feeder': 'src/components/commander/waitlist/BreakFeederDialog.jsx',
   'seat-waitlist-bridge': 'src/components/commander/tables/SeatWaitlistBridgeModal.jsx',
   'bulk-time-credit': 'src/components/commander/tables/BulkTimeCreditModal.jsx',
   'table-directive-modal': 'src/components/commander/tablets/TableDirectiveModal.jsx',

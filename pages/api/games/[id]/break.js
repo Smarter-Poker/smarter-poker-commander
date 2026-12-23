@@ -43,8 +43,13 @@ export default async function handler(req, res) {
     if (body.dry_run !== true && (typeof body.expected !== 'string' || !/^[a-f0-9]{32}$/.test(body.expected))) {
       return res.status(400).json({ success: false, error: { message: 'Invalid Table Break Preview.' } });
     }
+    // "order":"feeder" breaks a feeder into the game it feeds: longest seated first, up the chain only.
+    if (body.order !== undefined && body.order !== 'feeder') {
+      return res.status(400).json({ success: false, error: { message: 'Invalid Table Break Order.' } });
+    }
     const plan = { game_id: gameId, dry_run: body.dry_run === true };
     if (!plan.dry_run) plan.expected = body.expected;
+    if (body.order === 'feeder') plan.order = 'feeder';
     return await floorTransaction(res, body.request_id, p_key => getSupabase().rpc('commander_floor_break', {
       p_venue: staff.venue_id, p_key, p_plan: plan,
     }));
