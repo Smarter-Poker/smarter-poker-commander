@@ -39,6 +39,7 @@ import {
   buildDailySummary,
   creditMemberCompBalance,
   enforceCashierMemberInflowGuard,
+  guardCashierMemberInflow,
   handleSplitTenderPost,
   notifyPrepaidActiveTables,
   refuseHighDollarCashOut,
@@ -51,6 +52,9 @@ import {
   MEMBER_HISTORY_COLUMNS, memberTagFor, normalizeMemberId, resolveLinkedMembers,
   exactNamePattern, ledgerNameKey, memberNamesToMatch, readOptionalPlayerName,
 } from './cashier/title31';
+import { cageDownNote, stripCageDownMarkers } from '../../src/lib/commander/cashier/cageDownSlip';
+import { openCageDownRow } from '../../src/lib/commander/cashier/cageDownGuards.server';
+import { gateCashierRowOnExpiredId } from '../../src/lib/commander/expiredIdStop';
 
 const { guardStaff, guardCageSecondFactor } = commanderAuth;
 
@@ -502,6 +506,13 @@ export async function handlePost(req, res, staff, operation) {
 
     if (denyCrossVenue(res, staff, { venue_id }, 'Cashier Transaction')) return;
 
+    // Cage Down slip rows (2026-12-22): a manager enters paper rows written
+    // while the cage was offline. Same write path; the slip decides the key,
+    // the marker and the real time (src/lib/commander/cashier/cageDownSlip.js).
+    const cageDown = operation === 'cage_down';
+    const cageDownEntry = cageDown ? await openCageDownRow(getSupabase(), res, { req, venueId: venue_id, actorStaff, denyUnlessRole, MANAGER_ROLES }) : null;
+    if (cageDown && !cageDownEntry) return;
+
     const membershipSale = operation === 'membership';
     if (membershipSale !== (type === 'membership')) {
       return res.status(409).json({ success: false, error: 'Refresh The Cashier To Process A Membership Sale' });
@@ -509,7 +520,7 @@ export async function handlePost(req, res, staff, operation) {
 
     // No cage writes into a business day that Close Day has filed (O-6).
     // The prepaid RPC checks the filed day after looking up a committed retry.
-    if (!membershipSale && !req.body?.prepaid_card && await refuseIfDayClosed(getSupabase(), res, venue_id)) return;
+    if (!membershipSale && !req.body?.prepaid_card && !cageDown && await refuseIfDayClosed(getSupabase(), res, venue_id)) return;
 
     if (!VALID_TYPES.includes(type)) {
       return res.status(400).json({ success: false, error: 'Invalid Transaction Type' });
@@ -519,7 +530,7 @@ export async function handlePost(req, res, staff, operation) {
       return res.status(400).json({ success: false, error: 'Valid Table Number Required' });
     }
 
-    const clientIdempotencyKey = readCashierIdempotencyKey(req);
+    const clientIdempotencyKey = cageDown ? cageDownEntry.clientKey : readCashierIdempotencyKey(req);
     if (!clientIdempotencyKey) {
       return res.status(400).json({
         success: false,
@@ -576,7 +587,8 @@ export async function handlePost(req, res, staff, operation) {
     const defaultMethod = isTableChipOp ? 'chips' : 'cash';
     const normalizedMethod = normalizeCashTxPaymentMethod(payment_method, defaultMethod);
 
-    let notes = stripForgedCompTags(rawNotes);
+    // Only the slip path writes a [CAGE DOWN ...] marker.
+    let notes = cageDown ? cageDownNote(cageDownEntry, stripForgedCompTags(rawNotes)) : stripCageDownMarkers(stripForgedCompTags(rawNotes));
     if (type === 'chip_fill') {
       const prefix = '[CHIP FILL]';
       if (!notes) notes = `${prefix} Table #${parsedTableNumber}`;
@@ -653,7 +665,23 @@ export async function handlePost(req, res, staff, operation) {
       processed_by: actorStaff.id,
       notes,
       idempotency_key: idempotencyKey,
+      ...(cageDown ? { created_at: cageDownEntry.occurredAt } : {}),
     };
+
+    // Expired-ID stop for Title 31 cash (2026-12-22, expiredIdStop.js), before any write.
+    const idStopMemberId = linkedMemberId
+      || (membershipSale ? req.body?.member_id : null)
+      || (req.body?.prepaid_card ? req.body.prepaid_card.member_id : null);
+    // A cage-down row records money that already moved: an expired ID flags it, never stops it.
+    const idGate = await gateCashierRowOnExpiredId(getSupabase(), {
+      req, venueId: venue_id, memberId: idStopMemberId, type, notes: baseRow.notes, amount: baseRow.amount,
+      approvingStaff: actorStaff, recordedKey: idempotencyKey, afterTheFact: cageDown, maxNotesLength: MAX_NOTES_LENGTH,
+      paymentMethods: Array.isArray(req.body?.split_tender)
+        ? req.body.split_tender.map((leg) => normalizeCashTxPaymentMethod(leg?.method)) : [normalizedMethod],
+    });
+    if (idGate.refuse) return res.status(idGate.refuse.status).json(idGate.refuse.body);
+    baseRow.notes = idGate.notes;
+    const cageDownIdFlag = idGate.flag;
 
     if (membershipSale) {
       const { member_id, plan_id, operation_id, promo_code, apply_credit } = req.body || {};
@@ -765,14 +793,14 @@ export async function handlePost(req, res, staff, operation) {
       });
     }
 
+    // A cage-down row (money already moved) is recorded and flagged, not refused (guardCashierMemberInflow).
+    let cageDownRgFlag = null;
     if (INFLOW_RG_TYPES.has(type) && (linkedMemberId || req.body?.user_id)) {
-      if (await enforceCashierMemberInflowGuard(getSupabase(), res, {
-        venueId: venue_id,
-        memberId: linkedMemberId,
-        userId: req.body?.user_id,
-        amount: baseRow.amount,
-        excludeIdempotencyKeys: [idempotencyKey],
-      })) return;
+      const rg = await guardCashierMemberInflow(getSupabase(), res, {
+        venueId: venue_id, memberId: linkedMemberId, userId: req.body?.user_id, amount: baseRow.amount, excludeIdempotencyKeys: [idempotencyKey],
+      }, { afterTheFact: cageDown });
+      if (rg.answered) return;
+      cageDownRgFlag = rg.flag;
     }
 
     let compDeductedAmount = 0;
@@ -867,6 +895,7 @@ export async function handlePost(req, res, staff, operation) {
         method: normalizedMethod,
         table_number: baseRow.table_number,
         ...(linkedMemberId ? { member_id: linkedMemberId } : {}),
+        ...(cageDown ? { cage_down: { serial: cageDownEntry.serial, row: cageDownEntry.row, occurred_at: cageDownEntry.occurredAt, ...(cageDownRgFlag ? { rg_flag: cageDownRgFlag } : {}), ...(cageDownIdFlag ? { id_flag: cageDownIdFlag } : {}) } } : {}),
       },
       req,
     });
@@ -876,6 +905,8 @@ export async function handlePost(req, res, staff, operation) {
     return res.status(201).json({
       success: true, data: { ...saved, ...await readCashierStaffAttribution(getSupabase(), saved, actorStaff) },
       player_totals: playerTotals,
+      ...(cageDownRgFlag ? { rg_flag: cageDownRgFlag } : {}),
+      ...(cageDownIdFlag ? { id_flag: cageDownIdFlag } : {}),
     });
   } catch (err) {
     console.warn('Cashier POST error:', err);

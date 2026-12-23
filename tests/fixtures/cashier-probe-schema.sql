@@ -15,7 +15,9 @@ ALTER TABLE public.commander_members
   ALTER COLUMN id SET DEFAULT gen_random_uuid(),
   ADD COLUMN qr_code text, ADD COLUMN member_type text, ADD COLUMN membership_active boolean,
   ADD COLUMN membership_expires_at timestamptz, ADD COLUMN comp_balance numeric DEFAULT 0,
-  ADD COLUMN test_batch text, ADD COLUMN user_id uuid;
+  ADD COLUMN test_batch text, ADD COLUMN user_id uuid,
+  -- Read by the expired-ID stop on every Title 31 cash write (production: text, date).
+  ADD COLUMN id_type text, ADD COLUMN id_expiry date;
 ALTER TABLE public.commander_venue_settings
   ADD COLUMN desk_customization jsonb DEFAULT '{}', ADD COLUMN club_logo_url text, ADD COLUMN sms_notifications_enabled boolean,
   ADD COLUMN push_notifications_enabled boolean, ADD COLUMN hard_stop_enabled boolean,

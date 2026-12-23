@@ -34,6 +34,7 @@ import { PAGE_HEADERS } from './pageHeaders.js';
 export const HEADLESS_STAFF_ROUTES = {
   '/commander/table/[id]': 'Table Seating View, Opened From Tables, Inside CommanderLayout With No Page Image Header',
   '/commander/cashier/practice': 'Practice Cashier: The Cashier Page On An Imaginary Room, Under Its Own Practice Bar Instead Of A Page Image Header',
+  '/commander/cashier/cage-down': 'Enter Cage Down Slips: Manager Entry Of Paper Cage Rows, Opened From Cashier More Tools, Inside CommanderLayout With No Page Image Header (The Header Art Library Has No Free Image)',
 };
 
 /** Routes the signed-in staff census deliberately does not visit, with why. */
@@ -66,6 +67,7 @@ export const EXCLUDED_ROUTES = {
   '/commander/displays/embed': 'Embeddable Broadcast Display On Chroma',
   '/commander/displays/league-embed': 'Embeddable League Standings Widget For The Room Website, Not A Staff Page',
   '/commander/leagues/print': 'Printable League Rules Poster And Standings Sheet Opened In Its Own Tab',
+  '/commander/cashier/cage-down-slip': 'Printable Cage Down Slip, Black On White Paper For The Cage While The Internet Is Down',
   '/commander/displays/floor-wallboard': 'Room Pit Boss Command Wallboard, Not A Staff Page',
   '/commander/displays/freerolls': 'Room TV Wall Display, Not A Staff Page',
   '/commander/displays/l-bar': 'Sports And Live-TV L-Bar Overlay Display, Not A Staff Page',
@@ -222,6 +224,7 @@ export const SATIN_DIALOG_IDS = {
   'cashier-cage-compliance-drawer': 'src/components/commander/cashier/CageComplianceDrawer.jsx',
   'cashier-cage-vault-markers-drawer': 'src/components/commander/cashier/CageVaultMarkersDrawer.jsx',
   'cashier-chip-fill-runner-drawer': 'src/components/commander/cashier/ChipFillRunnerDrawer.jsx',
+  'cashier-id-expired-stop': 'src/components/commander/cashier/CashierIdExpiredStopDialog.jsx',
   'tablet-seat-scan-modal': 'src/components/commander/tablets/TabletSeatScanModal.jsx',
   'dealer-test-scan-modal': 'pages/commander/dealers.js',
   'tv-distance-simulator': 'src/components/commander/displays/TvDistanceSimulatorModal.jsx',
