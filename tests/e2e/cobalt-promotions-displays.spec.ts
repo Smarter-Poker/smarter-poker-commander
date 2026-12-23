@@ -5,7 +5,7 @@ test.use({ serviceWorkers: 'block', video: 'off' });
 test.describe.configure({ timeout: 120_000 });
 
 const STAFF_ROUTES = [
-  ['TV Displays', '/commander/displays'],
+  ['TV Displays', '/commander/displays?advanced=1'],
   ['Comps', '/commander/comps'],
   ['Leaderboard Builder', '/commander/leaderboard-builder'],
   ['Streaming', '/commander/streaming'],

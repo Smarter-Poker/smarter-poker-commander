@@ -143,6 +143,7 @@ export const SPANISH_COVERED_FILES = [
   'pages/commander/tournaments/[id]/settings.js',
   'pages/commander/table-tablets.js',
   'pages/commander/displays/index.js',
+  'src/components/commander/displays/LiveTvHome.jsx',
   // Round 6 (R6-5): child panels rendered inside covered staff screens
   'src/components/commander/tablets/FloorReadinessDiagnosticModal.jsx',
   'src/components/commander/promotions/PromotionsLedgerTab.jsx',

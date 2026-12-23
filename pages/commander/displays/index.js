@@ -15,7 +15,7 @@ import {
   Megaphone, Loader2, Timer, Plus, Trash2, RefreshCw,
   LayoutGrid, Sparkles, Sliders, Radio, XCircle, RotateCw, ShieldAlert,
   Volume2, Globe, Eye, Play, Pause, Search, Camera, RotateCcw,
-  Minimize2, Maximize2
+  Minimize2, Maximize2, ArrowLeft
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
@@ -33,6 +33,7 @@ import { tableDisplayName } from '../../../src/lib/commander/tableLabel';
 import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
 import { takeoverMsLeft } from '../../../src/lib/commander/takeoverExpiry';
 import TvFleetCards, { TvFloorPlan } from '../../../src/components/commander/displays/TvFleetCards';
+import LiveTvHome from '../../../src/components/commander/displays/LiveTvHome';
 import { fleetStatus } from '../../../src/lib/commander/tvFleetStatus';
 import { SendToTvControl, modeLabel } from '../../../src/components/commander/displays/TvDeviceControls';
 import { isTvDevice } from '../../../src/lib/commander/tvSchedule';
@@ -252,8 +253,7 @@ export default function DisplayManagement() {
   const [paMessage, setPaMessage] = useState('');
   const [paBusy, setPaBusy] = useState(false);
   const [highlightedDeviceId, setHighlightedDeviceId] = useState('');
-  // Everything beyond the daily card (full per-TV settings, wall tools, filters, zones) stays
-  // folded away until someone asks for it. Once opened it stays open for the visit.
+  // The everyday view is LiveTvHome. Every other control on this page is behind its Settings button.
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [serverVersion, setServerVersion] = useState('');
   const [reloadingOutdated, setReloadingOutdated] = useState(false);
@@ -953,6 +953,48 @@ export default function DisplayManagement() {
     }
   };
 
+  // Add A TV: the code on the TV plus the channel it should show.
+  const handleAddTv = async ({ code, mode, eventId, name }) => {
+    if (!venueId) return false;
+    const taken = new Set(devices.map((d) => String(d.device_name || '').trim().toLowerCase()));
+    let label = name;
+    for (let n = 2; taken.has(label.toLowerCase()); n += 1) label = `${name} ${n}`;
+    try {
+      const res = await commanderFetch('/api/commander/displays/pair', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          code,
+          device_id: `tv-${code.toLowerCase()}`,
+          device_name: label,
+          display_mode: mode,
+          ...(mode === 'clock' && eventId ? { clock_tournament_id: eventId } : {}),
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, 'That Code Did Not Work. Check The TV And Try Again.') });
+        return false;
+      }
+      setToast({ type: 'success', text: 'TV Added. It Turns On In A Few Seconds.' });
+      clearPairingQueryParams();
+      broadcastChange('displays');
+      broadcastTvSignal(venueId, 'config', { pair_code: code });
+      await fetchData();
+      return true;
+    } catch {
+      setToast({ type: 'error', text: 'No Connection. Try Again.' });
+      return false;
+    }
+  };
+
+  const handleChangeChannel = (dev, mode, eventId = null) => handleUpdateDeviceConfig(
+    dev.device_id,
+    { display_mode: mode, clock_tournament_id: mode === 'clock' ? eventId : null },
+    'Channel Changed'
+  );
+
   // A command only reaches a TV that is checking in. Say so instead of reporting it sent.
   const tvIsReachable = (dev) => fleetStatus(dev, screenFeed.unavailable, timeZone).state !== 'Offline';
   const NOT_REACHABLE_TEXT = 'This TV Is Not Connected, So Nothing Was Sent. Open Commander TV On Its Fire Stick, Or Press Reconnect And Enter The Code On The TV.';
@@ -1194,7 +1236,9 @@ export default function DisplayManagement() {
   const wantsAdvanced = router.query.advanced === '1' || Boolean(focusDeviceParam);
   useEffect(() => {
     if (wantsAdvanced || lastRemovedDevice) { setAdvancedOpen(true); return; }
-    if (typeof window !== 'undefined' && ['#display-settings', '#display-wall-zones'].includes(window.location.hash)) setAdvancedOpen(true);
+    // Links to one of the detailed sections open Settings; the TV list itself is the everyday view.
+    const hash = typeof window !== 'undefined' ? window.location.hash : '';
+    if (hash.startsWith('#display-') && hash !== '#display-devices') setAdvancedOpen(true);
   }, [wantsAdvanced, lastRemovedDevice]);
 
   // A schedule save answers its own editor (inline result) as well as a toast.
@@ -1329,6 +1373,13 @@ export default function DisplayManagement() {
       resetInFlight.current = false;
       setTakeoverBusy(null);
     }
+  };
+
+  const closeSettings = () => {
+    setLastRemovedDevice(null);
+    setAdvancedOpen(false);
+    window.scrollTo(0, 0);
+    router.replace('/commander/displays', undefined, { shallow: true }).catch(() => {});
   };
 
   const clearPairingQueryParams = useCallback(() => {
@@ -1727,6 +1778,8 @@ export default function DisplayManagement() {
     },
   });
 
+  const simpleView = !clockOnly && !advancedOpen;
+
   return (
     <CommanderLayout title={clockOnly ? 'Tournament Clocks' : 'TV Displays'} backHref={clockOnly ? '/commander/dashboard?card=tournaments' : '/commander/dashboard?card=displays'}>
       <SEOHead
@@ -1734,9 +1787,23 @@ export default function DisplayManagement() {
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
-      <CobaltWorkspace section="displays" navigation={!clockOnly} className={cobaltStyles.workspace}>
+      <CobaltWorkspace section="displays" navigation={!clockOnly && advancedOpen} className={cobaltStyles.workspace}>
+        {simpleView && (
+          <LiveTvHome devices={tvList} events={activeTournaments} timeZone={timeZone} loading={loading}
+            unavailable={screenFeed.unavailable} busy={Boolean(updatingDeviceId)} editable={canManageDisplays}
+            initialCode={claimTvCode || queryPairCode}
+            onChannel={handleChangeChannel} onAdd={handleAddTv} onReconnect={handleReconnectTv}
+            onSettings={() => { setAdvancedOpen(true); window.scrollTo(0, 0); }} onAddClosed={clearPairingQueryParams} />
+        )}
+        {!clockOnly && !simpleView && (
+          <div className="px-4 pt-2">
+            <SatinButton variant="primary" size="lg" className="inline-flex min-h-[52px] items-center gap-2 px-5 text-base font-bold" onClick={closeSettings}>
+              <ArrowLeft size={20} aria-hidden="true" /> Back To Live TVs
+            </SatinButton>
+          </div>
+        )}
 
-        <PageBar
+        {!simpleView && <PageBar
           title={clockOnly ? "Tournament Clocks" : "Display Management"}
           summary={clockOnly ? 'Create Clock Presets, Preview Events And Manage Tournament Screens.' : 'Choose A Screen, Preview It, Or Copy Its TV Link. Pair A Device To Control It Remotely.'}
           steps={clockOnly ? CLOCK_STEPS : DISPLAY_STEPS}
@@ -1749,12 +1816,12 @@ export default function DisplayManagement() {
               ['display-automation', 'Automation', Timer],
               ['display-settings', 'Settings', LayoutGrid],
             ].map(([id, label, Icon]) => (
-              <a key={id} href={`#${id}`} data-variant="secondary" onClick={id === 'display-settings' ? () => setAdvancedOpen(true) : undefined} className="cmd-satin-btn flex items-center justify-center gap-1.5 text-center text-xs font-semibold min-h-[44px] px-1">
+              <a key={id} href={`#${id}`} data-variant="secondary" className="cmd-satin-btn flex items-center justify-center gap-1.5 text-center text-xs font-semibold min-h-[44px] px-1">
                 <Icon size={16} aria-hidden="true" />{label}
               </a>
             ))}
           </nav>}
-        </PageBar>
+        </PageBar>}
 
         {toast && (
           <div className="fixed top-24 right-4 left-4 sm:left-auto sm:max-w-sm z-[9999]">
@@ -1768,6 +1835,7 @@ export default function DisplayManagement() {
           </div>
         )}
 
+        {!simpleView && <>
         {!clockOnly && <>
         {(activeEmergency?.id || activeTakeover?.id) && <a href="#display-automation" className="block px-4 pb-3 font-semibold">{activeEmergency?.id ? 'Emergency Notice Active' : 'Takeover Active'} · Room-Wide TV Controls</a>}
         {/* Connected TVs & Devices — Table Captain Device Pairing & Remote Playlist Manager */}
@@ -1874,10 +1942,7 @@ export default function DisplayManagement() {
           {!loading && !screenFeed.unavailable && tvList.length < 2 && (
             <p className="text-sm mb-3 text-[#BDD0E2]">Missing A TV? A Standalone Clock Link Does Not Pair A Fire Stick. Open Commander TV Or commander.smarter.poker/tv On That Stick And Pair Its Own Code.</p>
           )}
-          <details id="display-settings" data-testid="tv-advanced" className="cmd-hub-group scroll-mt-24 mb-3" open={advancedOpen}
-            onToggle={(e) => { if (e.target === e.currentTarget) setAdvancedOpen(Boolean(e.currentTarget.open)); }}>
-          <summary className="cursor-pointer py-2 font-semibold text-sm">Advanced TV Settings</summary>
-          <p className="text-sm mb-3 text-[#BDD0E2]">Every Setting For Each TV, Wall Tools, Filters And Recent Activity. Daily Use Needs None Of This.</p>
+          <section id="display-settings" data-testid="tv-advanced" className="scroll-mt-24 mb-3" aria-label="Advanced TV Settings">
           <TvFloorPlan devices={tvList} tables={tables} focus={focusDeviceCard} />
           <details className="cmd-hub-group mb-3" data-testid="tv-tools">
             <summary className="cursor-pointer py-2 font-semibold text-sm">Wall Previews &amp; Device Tools</summary>
@@ -2353,7 +2418,7 @@ export default function DisplayManagement() {
           )}
 
           <TvRecentActivityPanel venueId={venueId} formatSeen={formatSeen} />
-          </details>
+          </section>
         </div>
 
         {/* Room-Wide TV Takeover & Fleet Control */}
@@ -2967,7 +3032,7 @@ export default function DisplayManagement() {
           </details>
         </div>
 
-        <details className="cmd-hub-group px-4 pb-3" data-testid="tv-wall-zones-group" open={advancedOpen}>
+        <details className="cmd-hub-group px-4 pb-3" data-testid="tv-wall-zones-group" open>
           <summary className="cursor-pointer py-2 font-semibold text-sm">Multi-TV Wall Zones</summary>
           <TvWallZonesPanel
             venueId={venueId}
@@ -3590,6 +3655,7 @@ export default function DisplayManagement() {
 
         {/* Public Website Embed Widget & Promo Links */}
         <PublicEmbedSnippetCard venueId={venueId} origin={getBaseUrl()} copied={copied} onCopy={copyUrl} />
+        </>}
         </>}
       </CobaltWorkspace>
       {showDistanceSim && (
