@@ -287,10 +287,10 @@ describe('a re-entry', () => {
 
 describe('the removed hand-for-hand bust door', () => {
   it('writes nothing: no caller, no role check, and it took payouts from the request', async () => {
-    seed({ status: 'running' }, { commander_tournament_entries: [{ id: 'e1', tournament_id: T, player_name: 'Bubble', status: 'active', table_number: 1, seat_number: 1 }] });
+    seed({ status: 'running' }, { commander_tournament_entries: [{ id: 'eeeeeeee-0000-4000-8000-000000000009', tournament_id: T, player_name: 'Bubble', status: 'active', table_number: 1, seat_number: 1 }] });
     const res = await call(eliminate, {
       method: 'POST', query: { id: T }, headers: await staffHeader(TD),
-      body: { action: 'resolve_h4h_busts', busted_players: [{ entry_id: 'e1', player_name: 'Bubble', pre_hand_chips: 5 }], payout_slots: [{ position: 1, amount: 9000 }] },
+      body: { action: 'resolve_h4h_busts', busted_players: [{ entry_id: 'eeeeeeee-0000-4000-8000-000000000009', player_name: 'Bubble', pre_hand_chips: 5 }], payout_slots: [] },
     });
     expect(res.statusCode).toBe(400);
     expect(entries()[0]).toMatchObject({ status: 'active' });
