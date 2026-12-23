@@ -226,6 +226,7 @@ export const SATIN_DIALOG_IDS = {
   'cashier-cage-vault-markers-drawer': 'src/components/commander/cashier/CageVaultMarkersDrawer.jsx',
   'cashier-chip-fill-runner-drawer': 'src/components/commander/cashier/ChipFillRunnerDrawer.jsx',
   'cashier-id-expired-stop': 'src/components/commander/cashier/CashierIdExpiredStopDialog.jsx',
+  'promo-id-expired': 'src/components/commander/promotions/PromoIdExpiredModal.jsx',
   'tablet-seat-scan-modal': 'src/components/commander/tablets/TabletSeatScanModal.jsx',
   'dealer-test-scan-modal': 'pages/commander/dealers.js',
   'tv-distance-simulator': 'src/components/commander/displays/TvDistanceSimulatorModal.jsx',
