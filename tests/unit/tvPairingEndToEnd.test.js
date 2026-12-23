@@ -1,5 +1,5 @@
 /**
- * End-to-end TV Discovery, 6-Character Pairing Handshake, Wireless Cast/QR
+ * End-to-end TV Discovery, 6-Character Pairing Handshake, One-Time QR
  * Invites, Signed TV Device Credentials & Authenticated TV Runtime Tests.
  *
  * Uses REAL route handlers, REAL auth.js, REAL deviceCredential.js, REAL
@@ -179,7 +179,7 @@ beforeEach(() => {
   currentDb = db;
 });
 
-describe('tvPairing pure helpers & browser Cast detection', () => {
+describe('tvPairing pure helpers', () => {
   it('normalizes and formats 6-character pairing codes cleanly', () => {
     expect(tvPairing.normalizePairCode(' k7m-4p2 ')).toBe('K7M4P2');
     expect(tvPairing.formatPairCode('k7m4p2')).toBe('K7M-4P2');
@@ -195,34 +195,6 @@ describe('tvPairing pure helpers & browser Cast detection', () => {
     expect(tvPairing.sanitizeScreenResolution('1920x1080')).toBe('1920x1080');
     expect(tvPairing.sanitizeScreenResolution('3840 × 2160')).toBe('3840x2160');
     expect(tvPairing.sanitizeScreenResolution('10x10')).toBe('');
-  });
-
-  it('handles W3C PresentationRequest wireless Cast discovery cleanly', async () => {
-    const startedUrls = [];
-    const fakeWin = {
-      navigator: { userAgent: 'Chrome/130' },
-      PresentationRequest: class {
-        constructor(urls) { this.urls = urls; }
-        async start() { startedUrls.push(...this.urls); return { id: 'cast-conn-1' }; }
-      },
-    };
-    expect(tvPairing.detectBrowserCastSupport(fakeWin).presentationApi).toBe(true);
-    const ok = await tvPairing.startWirelessPresentation('https://commander.smarter.poker/commander/displays/pair?invite=abc', fakeWin);
-    expect(ok.ok).toBe(true);
-    expect(startedUrls).toEqual(['https://commander.smarter.poker/commander/displays/pair?invite=abc']);
-
-    const notFoundWin = {
-      PresentationRequest: class {
-        async start() { const e = new Error('none'); e.name = 'NotFoundError'; throw e; }
-      },
-    };
-    const nf = await tvPairing.startWirelessPresentation('https://commander.smarter.poker/x', notFoundWin);
-    expect(nf.ok).toBe(false);
-    expect(nf.reason).toBe('not_found');
-
-    const unsupported = await tvPairing.startWirelessPresentation('https://commander.smarter.poker/x', { navigator: { userAgent: 'Safari' } });
-    expect(unsupported.ok).toBe(false);
-    expect(unsupported.reason).toBe('unsupported');
   });
 });
 
@@ -537,7 +509,7 @@ describe('Live TV Discovery + 6-Char Code Pairing Handshake (/api/displays/pair)
     expect(afterRevoke.body.error.code).toBe('DEVICE_CREDENTIAL_REVOKED');
   });
 
-  it('supports one-time QR / Wireless Cast invite creation and single-use redemption', async () => {
+  it('supports one-time QR invite creation and single-use redemption', async () => {
     const createRes = await call(pairHandler, {
       method: 'POST',
       headers: await staffHeader(MANAGER_A),

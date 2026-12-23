@@ -363,7 +363,7 @@ test('Pair TV Device discovers a live waiting TV, pairs it, and auto-launches wi
   await staffContext.close();
 });
 
-test('Wireless Cast & One-Time QR flow invokes native PresentationRequest with authenticated invite URL', async ({ browser, baseURL }) => {
+test('One-Time QR gives an authenticated invite link, and no casting option is offered for Fire Sticks', async ({ browser, baseURL }) => {
   const origin = new URL(baseURL || 'http://127.0.0.1:3001').origin;
   const backend = createPairBackend();
 
@@ -382,30 +382,17 @@ test('Wireless Cast & One-Time QR flow invokes native PresentationRequest with a
     }));
     localStorage.setItem('commander_venue', JSON.stringify(venue));
     localStorage.setItem('commander_subscription', JSON.stringify({ venue_id: venue.id, status: 'active', tier: 'enterprise' }));
-    (window as unknown as Record<string, unknown>).__castUrls = [];
-    (window as unknown as Record<string, unknown>).PresentationRequest = class {
-      urls: string[];
-      constructor(urls: string[]) { this.urls = urls; }
-      async start() {
-        ((window as unknown as Record<string, unknown>).__castUrls as string[]).push(...this.urls);
-        return { id: 'e2e-cast-session' };
-      }
-    };
   }, VENUE);
   await backend.installOn(staffContext, origin);
 
   const page = await staffContext.newPage();
   await page.goto(`${origin}/commander/displays?advanced=1`);
   await page.getByRole('button', { name: /Pair TV Device/i }).click();
-  await page.getByRole('tab', { name: /Wireless Cast & QR/i }).click();
-
-  await page.getByTestId('tv-wireless-cast-btn').click();
-  await expect(page.getByText(/Casting .* To Selected TV!/i)).toBeVisible({ timeout: 15000 });
-  await expect(page.getByTestId('tv-invite-qr-card')).toBeVisible();
-
-  const castUrls = await page.evaluate(() => (window as unknown as Record<string, string[]>).__castUrls);
-  expect(castUrls).toHaveLength(1);
-  expect(castUrls[0]).toContain('/commander/displays/pair?invite=inv-e2e-token-123456');
+  await expect(page.getByTestId('tv-pair-panel')).not.toContainText(/cast|chromecast|google tv/i);
+  await page.getByRole('tab', { name: 'One-Time QR' }).click();
+  await page.getByTestId('tv-generate-qr-btn').click();
+  await expect(page.getByTestId('tv-invite-qr-card')).toBeVisible({ timeout: 15000 });
+  await expect(page.getByTestId('tv-pair-panel')).not.toContainText(/cast|chromecast|google tv/i);
 
   await staffContext.close();
 });
@@ -462,7 +449,7 @@ test(source === 'tv_pair' ? 'revoked TV credential clears itself and returns the
 });
 }
 
-test('Connect / Cast QR on an existing TV survives parent fetchData refreshes without being wiped', async ({ browser, baseURL }) => {
+test('Connect QR on an existing TV survives parent fetchData refreshes without being wiped', async ({ browser, baseURL }) => {
   const origin = new URL(baseURL || 'http://127.0.0.1:3001').origin;
   const backend = createPairBackend();
   backend.devices.push({
@@ -500,9 +487,9 @@ test('Connect / Cast QR on an existing TV survives parent fetchData refreshes wi
   await page.goto(`${origin}/commander/displays?advanced=1`);
   await expect(page.locator('#tv-card-tv-101-existing')).toContainText('Lobby Main TV', { timeout: 30000 });
 
-  // Open Connect / Cast panel for the existing TV and generate a 1-time QR (triggers parent fetchData!)
-  await page.getByRole('button', { name: /Connect Or Cast Lobby Main TV/i }).click();
-  await expect(page.getByTestId('tv-pair-panel')).toContainText('Connect Or Cast: Lobby Main TV');
+  // Open the Connect panel for the existing TV and generate a 1-time QR (triggers parent fetchData!)
+  await page.getByRole('button', { name: 'Connect Lobby Main TV', exact: true }).click();
+  await expect(page.getByTestId('tv-pair-panel')).toContainText('Connect: Lobby Main TV');
   await page.getByTestId('tv-generate-qr-btn').click();
   await expect(page.getByTestId('tv-invite-qr-card')).toBeVisible({ timeout: 15000 });
 
@@ -837,3 +824,36 @@ test('Phase C fleet hardware, automation, OLED saver, Proof-of-Play & AV Rack fo
 
   await staffContext.close();
 });
+
+// Nobody stands at a wall TV with a remote: each of these used to wait for someone to press OK.
+test('the TV code screen renews an expired code and gets past a failed start by itself', async ({ browser, baseURL }) => {
+  const origin = new URL(baseURL || 'http://127.0.0.1:3001').origin;
+  const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 960, height: 540 }, userAgent: 'Mozilla/5.0 (Linux; Android 11; AFTT) AppleWebKit/537.36 Silk/130.4 Safari/537.36' });
+  const backend = createPairBackend();
+  await backend.installOn(context, origin);
+  let down = true;
+  // A stick that starts before the Wi-Fi: its saved pairing cannot be checked, then its code cannot be registered.
+  await context.route('**/api/commander/displays/reconnect', (route) => (down ? route.abort('internetdisconnected') : route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ success: false, error: { code: 'RECONNECT_UNAVAILABLE' } }) })));
+  await context.route('**/api/commander/displays/pair', (route) => (down ? route.fulfill({ status: 503, body: '{}' }) : route.fallback()));
+  const page = await context.newPage();
+  await page.clock.install();
+  await page.goto(`${origin}/commander/tv`);
+  await expect(page.locator('[data-tv-pairing-screen="1"]')).toBeVisible({ timeout: 20000 });
+  await page.clock.runFor(20_000);
+  down = false;
+  const code = () => page.evaluate(() => sessionStorage.getItem('commander_pending_pair_code_v1'));
+  const announced = () => backend.announces.map((a) => a.preferred_code);
+  for (let i = 0; i < 20 && !announced().length; i += 1) { await page.clock.runFor(5_000); await page.waitForTimeout(100); }
+  const first = await code();
+  expect(announced()).toEqual([first]);
+  await expect(page.getByText(`${first!.slice(0, 3)} ${first!.slice(3)}`)).toBeVisible();
+
+  await page.clock.fastForward(15 * 60_000 + 1_000);
+  await expect.poll(code).not.toBe(first);
+  const second = await code();
+  await expect(page.getByText(`${second!.slice(0, 3)} ${second!.slice(3)}`)).toBeVisible();
+  await expect.poll(async () => { await page.clock.runFor(3_000); return announced(); }).toEqual([first, second]);
+  await expect(page.getByText('Pairing Code Expired')).toHaveCount(0);
+  await context.close();
+});
+
