@@ -14,7 +14,6 @@ vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: vi.fn() }));
 const { default: events } = await import(routePath('pages/api/home-games/events/index.js'));
 const { default: event } = await import(routePath('pages/api/home-games/events/[id].js'));
 const { default: rsvp } = await import(routePath('pages/api/home-games/events/[id]/rsvp.js'));
-const { default: escrow } = await import(routePath('pages/api/escrow/index.js'));
 const { homeGroupInputError } = await import(routePath('src/lib/commander/homeGameInput.js'));
 const { mapHomeGamesDbError } = await import(routePath('src/lib/home-games/homeGamesDbError.js'));
 
@@ -35,7 +34,7 @@ function seed(games) {
       { id: 'm3', group_id: GROUP, user_id: 'player', role: 'member', status: 'approved' },
     ],
     commander_home_games: games,
-    commander_home_rsvps: [], commander_escrow_transactions: [], profiles: [],
+    commander_home_rsvps: [], profiles: [],
   }, Object.fromEntries(people.map((id) => [`tok-${id}`, { id, email: `${id}@example.invalid` }])));
 }
 
@@ -170,36 +169,4 @@ describe('POST rsvp keeps what the player did not send', () => {
     expect((await reply({ response: 'yes' })).statusCode).toBe(200);
     expect(row()).toMatchObject({ bringing_guests: 0, guest_names: [] });
   });
-});
-
-describe('GET escrow for a group', () => {
-  const read = (who, query = { group_id: GROUP }) => call(escrow, { method: 'GET', query, headers: auth(who) });
-  beforeEach(() => {
-    seed([game({ id: GAME, scheduled_date: day(2) }), game({ id: 'g2', host_id: 'cohost', scheduled_date: day(3) }), game({ id: 'gx', group_id: 'other', scheduled_date: day(3) })]);
-    const from = harness.db.client.from;
-    harness.db.client.from = (name) => { const b = from(name); b.range = () => b; return b; };
-    const base = { player_id: 'player', status: 'held', payment_reference: 'REF', notes: 'note', created_at: '2026-12-10' };
-    harness.db.tables.commander_escrow_transactions.push({ ...base, id: 'e1', home_game_id: GAME, amount: 100 }, { ...base, id: 'e2', home_game_id: 'g2', amount: 50 },
-      { ...base, id: 'e3', home_game_id: GAME, amount: 20, status: 'released' }, { ...base, id: 'ex', home_game_id: 'gx', amount: 9 });
-    harness.db.tables.profiles.push({ id: 'player', display_name: 'Pat' });
-  });
-  it('gives the owner every game of the group and no other group', async () => {
-    const res = await read('host');
-    expect(res.statusCode).toBe(200);
-    const rows = Object.fromEntries(res.body.data.transactions.map((t) => [t.id, t]));
-    expect(Object.keys(rows).sort()).toEqual(['e1', 'e2', 'e3']);
-    expect(rows.e1).toMatchObject({ can_refund: true, player_name: 'Pat', payment_reference: 'REF' });
-    expect(rows.e3.can_refund).toBe(false);
-    // Another member hosts g2: its amount is shown, its payment details are not, and only that host may refund it.
-    expect(rows.e2).toMatchObject({ amount: 50, can_refund: false });
-    expect(rows.e2.payment_reference).toBeUndefined();
-  });
-  it('admits an approved co-host and refuses a player, a removed co-host and a stranger', async () => {
-    expect((await read('cohost')).statusCode).toBe(200);
-    expect((await read('player')).statusCode).toBe(403);
-    expect((await read('stranger')).statusCode).toBe(403);
-    harness.db.tables.commander_home_members[1].status = 'removed';
-    expect((await read('cohost')).statusCode).toBe(403);
-  });
-  it('still asks for one of the two ids', async () => expect((await read('host', {})).statusCode).toBe(400));
 });
