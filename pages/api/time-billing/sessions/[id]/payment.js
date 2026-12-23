@@ -16,6 +16,9 @@ import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceR
 import { hasRole, CASHIER_ROLES } from '../../../../../src/lib/commander/roleGuard';
 import { recordFinancialRollbackFailure } from '../../../../../src/lib/commander/rollbackAudit';
 import { stripMemberTags } from '../../../../../src/lib/commander/cashMemberTag';
+import {
+  checkExpiredIdStop, recordExpiredIdOverride, withIdExpiredOverrideMarker, OVERRIDE_NOT_RECORDED,
+} from '../../../../../src/lib/commander/expiredIdStop';
 
 function escapeLikePattern(str) {
   return String(str || '').replace(/[\\%_]/g, '\\$&');
@@ -195,6 +198,23 @@ export default async function handler(req, res) {
         idemTag,
       ].filter(Boolean);
 
+      // Expired-ID stop for Title 31 cash (2026-12-22, expiredIdStop.js), before
+      // any write. The session's member is the member this row belongs to.
+      const idStop = await checkExpiredIdStop(getSupabase(), {
+        venueId: session.venue_id, memberId: session.member_id || null, type: 'time_purchase',
+        paymentMethods: [dbPaymentMethod], body: req.body, approvingStaff: actorStaff,
+      });
+      if (!idStop.ok) return res.status(idStop.status).json({ success: false, code: idStop.code, error: idStop.message });
+      let rowNotes = noteParts.join(' | ');
+      if (idStop.override) {
+        if (!(await recordExpiredIdOverride(idStop.override, {
+          venueId: session.venue_id, amount: parsedAmount, type: 'time_purchase', operationKey: claimKey, route: 'time_billing_payment', req,
+        }))) {
+          return res.status(OVERRIDE_NOT_RECORDED.status).json({ success: false, code: OVERRIDE_NOT_RECORDED.code, error: OVERRIDE_NOT_RECORDED.message });
+        }
+        rowNotes = withIdExpiredOverrideMarker(rowNotes);
+      }
+
       const { data: claimRow, error: claimErr } = await getSupabase()
         .from('commander_cash_transactions')
         .insert({
@@ -208,7 +228,7 @@ export default async function handler(req, res) {
           chip_count: parsedAmount,
           payment_method: dbPaymentMethod,
           processed_by: actorId,
-          notes: noteParts.join(' | '),
+          notes: rowNotes,
           idempotency_key: claimKey,
         })
         .select('id')

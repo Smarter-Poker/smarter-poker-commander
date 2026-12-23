@@ -18623,5 +18623,18 @@
   "Camera Access Still Blocked": "El Acceso A La Cámara Sigue Bloqueado",
   "Camera Still In Use": "La Cámara Sigue En Uso",
   "Camera Still Unavailable": "La Cámara Sigue Sin Estar Disponible",
-  "No Camera Is Connected To This Computer. Plug One In And Try Again, Or Use The ID Scanner Or Enter The Details By Hand": "No Hay Ninguna Cámara Conectada A Esta Computadora. Conecte Una E Intente De Nuevo, O Use El Escáner De ID O Ingrese Los Datos A Mano"
+  "No Camera Is Connected To This Computer. Plug One In And Try Again, Or Use The ID Scanner Or Enter The Details By Hand": "No Hay Ninguna Cámara Conectada A Esta Computadora. Conecte Una E Intente De Nuevo, O Use El Escáner De ID O Ingrese Los Datos A Mano",
+  "ID Expired": "ID Vencida",
+  "Capture Updated ID": "Capturar ID Actualizada",
+  "Manager Override": "Autorización Del Gerente",
+  "Reason For The Override": "Motivo De La Autorización",
+  "Continue To Manager PIN": "Continuar Al PIN Del Gerente",
+  "Updated ID Saved. Nothing Was Recorded Yet: Press Try Again To Finish The Transaction": "ID Actualizada Guardada. Todavía No Se Registró Nada: Presione Intentar De Nuevo Para Terminar La Transacción",
+  "At Least {{1}} Characters. A Manager Or Owner PIN Is Asked Next, And The Override Is Recorded For This Transaction Only": "Al Menos {{1}} Caracteres. A Continuación Se Pide El PIN De Un Gerente O Propietario, Y La Autorización Se Registra Solo Para Esta Transacción",
+  "The ID On File For {{1}} Has Expired. Cash That Counts Toward Title 31 Cannot Be Taken Or Paid Until An Updated ID Is Captured. Nothing Was Recorded": "La ID Registrada De {{1}} Está Vencida. No Se Puede Recibir Ni Pagar Efectivo Que Cuenta Para El Título 31 Hasta Capturar Una ID Actualizada. No Se Registró Nada",
+  "This Member's ID Has Expired. Capture An Updated ID Or Get A Manager Override": "La ID De Este Miembro Está Vencida. Capture Una ID Actualizada O Pida La Autorización De Un Gerente",
+  "Manager Or Owner PIN Required To Override An Expired ID": "Se Requiere El PIN De Un Gerente O Propietario Para Autorizar Una ID Vencida",
+  "Enter A Reason Of At Least 3 Characters For The Manager Override": "Ingrese Un Motivo De Al Menos 3 Caracteres Para La Autorización Del Gerente",
+  "Could Not Check The Member's ID Expiry, Try Again": "No Se Pudo Verificar El Vencimiento De La ID Del Miembro, Intente De Nuevo",
+  "Could Not Record The Manager Override. Nothing Was Recorded, Try Again": "No Se Pudo Registrar La Autorización Del Gerente. No Se Registró Nada, Intente De Nuevo"
 }
