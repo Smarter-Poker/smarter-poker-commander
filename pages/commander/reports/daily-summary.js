@@ -35,6 +35,10 @@ const CardTimeAdjustmentsSection = dynamic(
   () => import('../../../src/components/commander/reports/CardTimeAdjustmentsSection'),
   { ssr: false }
 );
+const CageExceptionsSection = dynamic(
+  () => import('../../../src/components/commander/reports/CageExceptionsSection'),
+  { ssr: false }
+);
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData, getVenueId } from '../../../src/lib/commander/clientAuth';
 import { hasRole, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
@@ -732,6 +736,11 @@ export default function DailySummaryReport() {
                 refreshKey={currencyRefresh}
                 shiftLabel={shift !== 'all' ? shiftLabel : ''}
               />
+            )}
+
+            {/* Per-cashier voids, refunds and manual payouts against their own baseline (manager read). */}
+            {venueId && hasRole(staff, MANAGER_ROLES) && (
+              <CageExceptionsSection venueId={venueId} date={requestedDate} refreshKey={currencyRefresh} />
             )}
 
             {/* Full Transaction Ledger */}
