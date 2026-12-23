@@ -31,6 +31,7 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, readJson } from '../../../lib/commander/apiShape';
 import { getMemberCardQrPayload } from '../../../lib/commander/memberCardQr';
 import { classifyHardwareScan, extractSatelliteVoucherToken } from '../../../lib/commander/hardwareWedge';
+import { ticketSummary } from '../../../lib/commander/ticketScan';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
 import { resolveConfiguredReceiptCopies } from '../../../lib/commander/receiptCopyPolicy';
@@ -262,7 +263,7 @@ export default function CashierSeatAndTournamentModal({
       const res = await commanderFetch('/api/commander/members/scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ qr_code: trimmed, venue_id: venueId, record_visit: false }),
+        body: JSON.stringify({ qr_code: trimmed, venue_id: venueId, record_visit: false, accept_ticket: mode === 'register_tournament' }),
       });
       const json = await readJson(res);
       if (!res.ok || !json?.success) {
@@ -270,7 +271,13 @@ export default function CashierSeatAndTournamentModal({
         setErrorMsg(extractErrorMessage(json, 'Card Scan Failed'));
         return;
       }
-      const member = apiData(json).member;
+      const { member, ticket } = apiData(json);
+      if (ticket && !member) {
+        scanSignal('failure');
+        setErrorMsg(`${ticketSummary(ticket)}. They Have No Player Card On File, So Search By Name.`);
+        setScanInput('');
+        return;
+      }
       if (member) {
         scanSignal('success');
         setChangingPlayer(false);

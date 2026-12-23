@@ -86,6 +86,7 @@ import { resolveMemberCashTag, placeMemberTag, stripMemberTags, memberTagOf } fr
 import {
   checkExpiredIdStop, readIdExpiredOverrideReason, recordExpiredIdOverride, withIdExpiredOverrideMarker, OVERRIDE_NOT_RECORDED,
 } from '../../../../../../src/lib/commander/expiredIdStop';
+import { entryPlayerName } from '../../../../../../src/lib/commander/tournamentTicket';
 
 let _supabase = null;
 /**
@@ -174,7 +175,7 @@ function payKeyPrefix(entryId) {
 
 /** The name the cage knows this player by, and the ledger stores. */
 function entryName(entry) {
-  return entry?.profiles?.display_name || entry?.player_name || 'Unknown Player';
+  return entryPlayerName(entry, undefined, 'Unknown Player');
 }
 
 // Auth: STAFF - requires valid staff session

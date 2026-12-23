@@ -1,3 +1,15 @@
+/**
+ * The one name a tournament player goes by on staff screens, receipts, payouts
+ * and tax forms: the ticket correction, else the name they registered with (the
+ * name on their card or ID). A Smarter.Poker profile name is only a last resort.
+ * Before 2026-12-22 the floor view and every payout screen put the profile name
+ * first, so one player was Lucas Rivera on the tablet and receipt and Kayla
+ * Griffin on the floor map and the tax form.
+ */
+export function entryPlayerName(entry, profileName = entry?.profiles?.display_name, fallback = 'Player') {
+  return entry?.metadata?.ticket_name || entry?.player_name || profileName || fallback;
+}
+
 export function ticketNumber(entryId) {
   return String(entryId || '').slice(0, 8).toUpperCase();
 }

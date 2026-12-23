@@ -11,6 +11,7 @@
 import crypto from 'node:crypto';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMemoryDb } from './helpers/memoryDb';
+import { installAdoptLiveEntry, installTaggedRebuyAddon } from './helpers/cashierProbeStandIns';
 
 const state = { db: null };
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => state.db.client }));
@@ -57,6 +58,9 @@ beforeEach(() => {
     commander_tournaments: [{
       id: TOURNEY, venue_id: VENUE, name: 'Probe Event', status: 'registration', buyin_amount: 5, buyin_fee: 1,
       starting_chips: 1000, max_entries: 100, settings: {},
+      // What the probe's rebuy and add-on need (cashierProbeCharges.mjs).
+      allows_rebuys: true, rebuy_amount: 4, rebuy_chips: 1000, max_rebuys: 1, rebuy_end_level: null, current_level: 0,
+      allows_addon: true, addon_amount: 3, addon_chips: 1000,
     }],
     commander_members: [{ id: MEMBER, venue_id: VENUE, user_id: null, first_name: 'Cage', last_name: 'Probe', membership_status: 'active', notes: '' }],
     commander_staff: [{ id: STAFF, venue_id: VENUE, role: 'manager', is_active: true, display_name: 'Probe Manager', permissions: {} }],
@@ -90,6 +94,8 @@ beforeEach(() => {
     };
     return builder;
   };
+  installTaggedRebuyAddon(state.db);
+  installAdoptLiveEntry(state.db);
   state.db.rpcHandlers.commander_floor_sandbox_audit = ({ p_venue }) => {
     const v = state.db.tables.poker_venues.find((r) => String(r.id) === String(p_venue));
     return { data: { venue_id: p_venue, venue_found: Boolean(v), venue_is_sandbox: Boolean(v?.is_sandbox) }, error: null };
@@ -120,7 +126,15 @@ describe('cashier probe through the real handlers', () => {
     expect(report.steps.map((s) => s.name)).toEqual(expect.arrayContaining([
       'cash_buy_in_retry', 'cash_buy_in_lookup', 'cash_buy_in_receipt', 'title31_check', 'cash_buy_in_receipt_voided',
       'cash_out_undo_confirm', 'chip_fill_undo_confirm', 'payout_pay_again', 'payout_undo_confirm', 'fill_ticket_undo_confirm',
+      'adoption_check', 'adoption_undo', 'rebuy_retry', 'rebuy_undo_confirm', 'addon_retry', 'addon_undo_confirm',
     ]));
+    // The real rebuy and add-on routes: one tagged row each, the retry replayed, both voided by the probe.
+    const charges = state.db.tables.commander_cash_transactions.filter((r) => /^cashier-probe:[0-9a-f-]{36}:(rebuy|addon)$/.test(String(r.idempotency_key)));
+    expect(charges.map((r) => [r.amount, r.notes.startsWith(`[MEMBER:${MEMBER}] Tournament`), Boolean(r.voided_at), r.void_reason]))
+      .toEqual([[4, true, true, 'Cashier Probe Undo'], [3, true, true, 'Cashier Probe Undo']]);
+    for (const k of ['probe_adoption_check', 'adopted_by_seeding_at', 'adopted_from_status']) {
+      expect(state.db.tables.commander_tournament_entries[0].metadata).not.toHaveProperty(k);
+    }
     expect(report.skipped.map((s) => s.name)).toEqual(['cashier_drawer', 'table_credit', 'add_time', 'membership']);
     const payouts = state.db.tables.commander_cash_transactions.filter((r) => String(r.idempotency_key).startsWith('tournament-payout:'));
     expect(payouts).toEqual([expect.objectContaining({ type: 'cash_out', amount: 5, payment_method: 'cash', processed_by: STAFF, void_reason: 'Cashier Probe Undo' })]);
@@ -130,7 +144,7 @@ describe('cashier probe through the real handlers', () => {
     expect(state.db.tables.commander_cash_transactions.filter((r) => !r.voided_at)).toEqual([]);
     const entry = state.db.tables.commander_tournament_entries[0];
     expect(entry.status).toBe('cancelled');
-    const buyIns = state.db.tables.commander_cash_transactions.filter((r) => r.type === 'buy_in' && r.tournament_id);
+    const buyIns = state.db.tables.commander_cash_transactions.filter((r) => r.type === 'buy_in' && r.tournament_id && String(r.idempotency_key).startsWith('tournament_register:'));
     expect(buyIns).toHaveLength(1);
     expect(buyIns[0]).toMatchObject({ venue_id: VENUE, amount: 6, idempotency_key: `tournament_register:${entry.id}`, void_reason: 'Cashier Probe Undo' });
     expect(buyIns[0].voided_at).toBeTruthy();

@@ -50,6 +50,7 @@ import {
   isMemberCardScan,
 } from '../../../../src/lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../../../src/lib/commander/scanFeedback';
+import { ticketRefusal } from '../../../../src/lib/commander/ticketScan';
 const FloorDesk = dynamic(() => import('../../../../src/components/commander/td/FloorDesk'), { ssr: false });
 const TdLeagueContextStrip = dynamic(
   () => import('../../../../src/components/commander/leagues/TdLeagueContextStrip'),
@@ -387,10 +388,18 @@ export default function TDPlayers() {
         const scanRes = await commanderFetch('/api/commander/members/scan', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ qr_code: code, venue_id: vid, record_visit: false }),
+          body: JSON.stringify({ qr_code: code, venue_id: vid, record_visit: false, accept_ticket: true }),
         });
         const scanJson = await readJson(scanRes);
-        const member = apiData(scanJson).member;
+        const ticket = apiData(scanJson).ticket || null;
+        const wrongEvent = ticketRefusal(ticket, tournamentId);
+        if (wrongEvent) {
+          playScanTone('error');
+          setQrBanner({ tone: 'error', text: wrongEvent });
+          return;
+        }
+        // A walk-up's receipt names an entry but no player card.
+        const member = apiData(scanJson).member || (ticket ? { id: `entry:${ticket.entry_id}`, first_name: ticket.player_name, last_name: '' } : null);
         if (!scanRes.ok || !scanJson?.success || !member?.id) {
           playScanTone('error');
           setQrBanner({ tone: 'error', text: apiError(scanJson, 'Member Card Not Found') });
@@ -401,6 +410,7 @@ export default function TDPlayers() {
         const targetIds = new Set([member.id, member.user_id].filter(Boolean).map(String));
         const roster = allPlayersRef.current || [];
         const matches = roster.filter((p) => {
+          if (ticket) return String(p.entry_id) === String(ticket.entry_id);
           const pUid = p.user_id || p.player_id;
           if (pUid && targetIds.has(String(pUid))) return true;
           if (p.member_id && targetIds.has(String(p.member_id))) return true;

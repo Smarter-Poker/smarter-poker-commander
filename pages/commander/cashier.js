@@ -50,6 +50,7 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { usePinPadKeys } from '../../src/lib/commander/usePinPadKeys';
 import useCashierIdExpiredStop from '../../src/components/commander/cashier/useCashierIdExpiredStop';
 import { apiData, readJson } from '../../src/lib/commander/apiShape';
+import { looksLikeTicket, ticketSummary } from '../../src/lib/commander/ticketScan';
 import { dismissCashierMessage, normalizeScanMode, pushCashierMessage, unpromptedScanFlow } from '../../src/lib/commander/cashierFlow';
 import { expectedDrawerCashFromSummary } from '../../src/lib/commander/expectedDrawerCash';
 
@@ -228,7 +229,7 @@ export default function Cashier() {
   const {
     showPlayerSearch, setShowPlayerSearch, searchQuery, setSearchQuery, searchResults, setSearchResults,
     searchError, setSearchError, searchLoading, searchLoadedOnce, debouncedSearchQuery, pendingModalRef,
-    openCashierFlow, settlePendingLookup, resumePendingFlow, openPlayerSearch, closePlayerSearch, executeSearch,
+    openCashierFlow, settlePendingLookup, lookupPending, resumePendingFlow, openPlayerSearch, closePlayerSearch, executeSearch,
   } = useCashierPlayerSearch({
     venueId, showClubFeatures, setShowBuyIn, setCageOpMode, setShowAddTime, setSelectedTier, setShowMembership,
     setSeatOrTournMode,
@@ -352,7 +353,7 @@ export default function Cashier() {
       const scanRes = await commanderFetch('/api/commander/members/scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ qr_code: code, venue_id: venueId, record_visit: false }),
+        body: JSON.stringify({ qr_code: code, venue_id: venueId, record_visit: false, accept_ticket: (looksLikeTicket(code) && !anyFlowOpen && !lookupPending()) || undefined }),
       });
       const scanJson = await readJson(scanRes);
       if (scanRes.status === 403) {
@@ -368,11 +369,13 @@ export default function Cashier() {
         return;
       }
       if (scanRes.ok) {
-        const scannedMember = apiData(scanJson).member;
-        if (scanJson?.success && scannedMember) {
+        const { member: scannedMember, ticket } = apiData(scanJson);
+        if (scanJson?.success && (scannedMember || ticket)) {
           signal('success');
           announceScanFeedback('success', 'Card Verified');
-          selectMember(scannedMember, { fromQrScan: true });
+          if (!ticket) { selectMember(scannedMember, { fromQrScan: true }); return; }
+          if (scannedMember) { selectMember(scannedMember); openCashierFlow('register_tournament'); }
+          setMessage({ type: 'success', text: ticketSummary(ticket) });
           return;
         }
       }
@@ -430,6 +433,7 @@ export default function Cashier() {
   }, [venueId, announceScanFeedback]);
 
   // Select a member from search results or scan
+  const anyFlowOpen = Boolean(showBuyIn || showAddTime || showMembership || cageOpMode || seatOrTournMode || showTournamentCashOut || showCancelRegistration || showDrawers);
   const selectMember = (member, { fromQrScan = false } = {}) => {
     if (!member) {
       setSelectedPlayer(null);
@@ -481,7 +485,7 @@ export default function Cashier() {
     const scanFlow = unpromptedScanFlow({
       fromQrScan,
       resumed,
-      anyFlowOpen: Boolean(showBuyIn || showAddTime || showMembership || cageOpMode || seatOrTournMode || showTournamentCashOut || showCancelRegistration || showDrawers),
+      anyFlowOpen,
       defaultScanMode,
     });
     if (scanFlow) {

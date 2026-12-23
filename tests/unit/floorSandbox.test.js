@@ -154,6 +154,12 @@ describe('floor sandbox workflow (in-memory room)', () => {
       .rejects.toThrow(/An unknown code was not refused as a dealer: HTTP 200/);
   });
 
+  it('fails when a refused dealer scan leaves no record', async () => {
+    const room = createSandboxRoom({ venueId: VENUE, refusalNotRecorded: true });
+    await expect(runFloorSandbox({ api: room.api, venueId: VENUE, runTag: 'unit-unrecorded' }))
+      .rejects.toThrow(/A refused dealer scan was not recorded in the audit trail/);
+  });
+
   it('completes tablet_qr_and_verify cleanly on Texas zero-balance sandbox rooms without writing timed sessions', async () => {
     const room = createSandboxRoom({ venueId: VENUE, venueType: 'texas', scanInNoTime: true });
     await assertSandbox(room.api, guardInput(room));

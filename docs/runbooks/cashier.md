@@ -89,6 +89,35 @@ second Pay must be refused, the payment is voided and the recorded payout
 cleared. The single payout form is not used: it marks the entry `cashed`, and a
 cashed entry can never be cancelled again before the start.
 
+Before the payout it proves seeding adoption (`src/lib/probe/cashierProbeAdoption.mjs`,
+2026-12-22): it calls `commander_adopt_live_entry` on the registered entry the
+way the freeroll seeders and the league Championship Final do for a qualifier
+known by member card (no account, the probe member's id, the marker
+`probe_adoption_check`, no stack and no seat). The answer must be that same
+entry, the member must still have exactly one live entry, and the entry must
+keep its status, stack and seat. `adoption_undo` then writes the entry's
+metadata back without the marker and the two keys the function stamps. No
+freeroll is created.
+
+After the payout it takes a paid rebuy and a paid add-on on the same entry
+(`src/lib/probe/cashierProbeCharges.mjs`, 2026-12-22), through the real
+`POST /api/commander/tournaments/<id>/entries/<entryId>/rebuy` and `.../addon`,
+each with an idempotency key, and sends each a second time with the same key.
+The second answer must be the replay (200, `replayed: true`), with still one
+cash row, tagged `[MEMBER:<member id>]`, reading as that kind of charge for that
+entry. Each row is voided with the Cashier void and the books must be as they
+were. This is the 2026-12-17 incident: a paid member rebuy retried with its key
+was answered `MAX_REBUYS_REACHED` instead of the original charge, so a cashier
+could collect twice. The rebuy goes first because it puts the entry in play
+(status `active`), which an add-on needs.
+
+The probe tournament must allow both, or `rebuy` / `addon` fails with
+`PROBE_TOURNAMENT_NOT_CONFIGURED` (never a skip). Set on the sandbox tournament
+(`CASHIER_PROBE_TOURNAMENT_ID`): `allows_rebuys` true, `rebuy_amount` above 0,
+`max_rebuys` 1 (with no cap a retry that is not replayed is not refused, so the
+regression could not show), `rebuy_end_level` empty or at least 1,
+`allows_addon` true, `addon_amount` above 0.
+
 Once per business day it works a cash drawer of its own: opens one with 100,
 sends the same open again (one drawer) and a different open (refused), takes a
 10 buy-in and voids it (the row joins the drawer and comes back out of it), adds
@@ -174,6 +203,14 @@ once adds them and marks the room; after that a missing one is a failure.
 | `payout_pay_again` (`PAYOUT_PAID_TWICE`) | A second Pay was not refused. A prize can leave the drawer twice: treat as an incident. |
 | `payout_undo_void`, `payout_undo_clear`, `payout_undo_confirm` | The payment could not be voided, or the entry is still paid or owed. The next run finishes it. |
 | `payout` (skipped, `STOPPED`) | Not started because the registration or the books before it were already wrong; see the failing step. |
+| `adoption_check` (`ADOPTED_ANOTHER_ENTRY`, `ADOPTION_WRONG`, `ADOPTION_FAILED`, `ADOPTION_IDENTITY`) | Seeding would give this player a second seat or the wrong entry (another id, two live entries), moved an entry it was given no stack or seat for, or the function is missing or failing (migration 20261218160712). A qualifier who also registered would be seated twice or abort the seeding: treat as an incident before the next freeroll or league final. `ADOPTION_IDENTITY`: the probe entry has an account; use a member card with none. |
+| `adoption_undo` (`UNDO_INCOMPLETE`) | The marker could not be taken back off the probe entry. Harmless to money; the entry is cancelled by the undo anyway. |
+| `charge_settings` | The probe tournament's rebuy and add-on settings could not be read; neither charge was taken. |
+| `rebuy`, `addon` (`PROBE_TOURNAMENT_NOT_CONFIGURED`) | The sandbox tournament does not allow a paid rebuy or add-on; the detail says which setting. Set them as above. Any other code is the route's own (`CHARGE_FAILED` when it had none); `FIRST_SEND_REPLAYED`: a new key was answered as a replay. |
+| `rebuy_retry`, `addon_retry` (`MAX_REBUYS_REACHED`, `ADDON_ALREADY_TAKEN`, `RETRY_REFUSED`, `RETRY_NOT_REPLAYED`) | A paid charge sent again with its key was refused or charged again instead of replayed: the 2026-12-17 incident. A double tap can make the cashier collect twice: treat as an incident. Check `src/lib/commander/tournamentChargeReplay.js` reads the note with `noteBody`. |
+| `rebuy_confirm`, `addon_confirm` (`CHARGE_WRONG`) | The charge did not leave exactly one live cash row of the right amount, tagged to the member and naming the entry, or the entry's rebuy count or add-on flag, or the drawer net, is wrong. |
+| `rebuy_undo`, `rebuy_undo_confirm`, `addon_undo`, `addon_undo_confirm` | The charge could not be voided or the books did not come back; the next run voids what is left (its key `cashier-probe:<id>:rebuy` or `:addon` marks it as the probe's). |
+| `rebuy`, `addon` (skipped, `STOPPED`) | Not started: the registration or the books before it were wrong, the rebuy was not undone, or the rebuy that puts the entry in play did not land. See the failing step. |
 | `drawer_open`, `drawer_open_retry`, `drawer_second_open` | A drawer cannot be opened; a repeated press made a second one; one person could hold two. |
 | `drawer_buy_in_confirm`, `drawer_buy_in_undo_confirm` | A sale did not join the open drawer of the person who took it, or its void did not come back out of it. A cashier's count would be wrong: treat as an incident. Check the two triggers on `commander_cash_transactions` (migration 20261218191243). |
 | `drawer_add`, `drawer_add_retry`, `drawer_drop`, `drawer_moves_confirm` | Cash to or from the bank is refused, counted twice or wrong. |
@@ -213,6 +250,24 @@ valid active Player Marker bounds (`player_markers`), and non-negative Player
 Safe-Deposit Chip Box balances matching their complete signed history within one
 cent (`player_chip_boxes`). A venue that cannot be read is in `errors`.
 Either fails the run.
+
+Title 31 by member (2026-12-22). For the same venue-day every member's Title 31
+cash in and cash out is computed twice: with the cashier's own Title 31 member
+code (`pages/api/cashier/title31.js`: `resolveLinkedMembers`, the member's
+settlement history, `title31OwnerOf`, `aggregateAsOnePlayer`, the same code
+`GET /api/commander/cashier/title31?member_id=` runs) and as a raw sum of the
+day's live cash rows whose note carries `[MEMBER:<member id>]`. The members
+compared are everyone a row is tagged to or tied to by a table session;
+`title31_members_compared` says how many. A side more than one cent apart is a
+finding with `check: title31_by_member`, `member_id`, `figures`
+(`title31_cash_in`, `raw_cash_in`, `title31_cash_out`, `raw_cash_out`),
+`disagreeing`, `direction` (`title31_higher` or `raw_higher` per side) and
+`spread`; the 500 answers `TITLE31_BY_MEMBER_DISAGREE` when it is the first
+finding. `title31_higher`: member cash with no tag (a writer that did not tag
+the row, or a sale settled for the member without one): find the row's writer
+and make it tag, as `src/lib/commander/cashMemberTag.js` requires. `raw_higher`:
+the Title 31 code left out cash tagged to the member (its classifier or
+ownership rule): fix that code. Never edit the rows.
 
 What a finding means: two screens are telling the cage different numbers for
 the same day. The raw ledger is the arithmetic truth over the rows; a screen

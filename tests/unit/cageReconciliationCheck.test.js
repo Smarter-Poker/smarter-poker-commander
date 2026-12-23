@@ -8,8 +8,17 @@ import { describe, it, expect } from 'vitest';
 import { createMemoryDb } from './helpers/memoryDb';
 import {
   compareDrawerFigures, rawLedgerDrawer, runCageReconciliation, TOLERANCE_CENTS,
+  compareMemberTitle31, rawMemberTitle31Cash, title31MembersOfDay,
 } from '../../src/lib/commander/cageReconciliationCheck';
 import { classifyCashTxType, summarizeCashierDay } from '../../pages/api/cashier';
+import {
+  TITLE31_ROW_COLUMNS, MEMBER_HISTORY_LIMIT, aggregateAsOnePlayer, resolveLinkedMembers, title31OwnerOf,
+} from '../../pages/api/cashier/title31';
+
+/** The cashier's Title 31 member code, as pages/api/internal/cage-reconciliation.js hands it in. */
+const TITLE31 = {
+  columns: TITLE31_ROW_COLUMNS, resolveLinkedMembers, ownerOf: title31OwnerOf, aggregate: aggregateAsOnePlayer, historyLimit: MEMBER_HISTORY_LIMIT,
+};
 
 const NOW = Date.parse('2026-12-18T11:10:00Z'); // 05:10 in Chicago
 const DAY = '2026-12-17';
@@ -34,7 +43,7 @@ function dbFor(rows, banks = {}) {
   });
 }
 
-const deps = (extra = {}) => ({ classify: classifyCashTxType, now: () => NOW, fetchVenueBusinessContext: ctx, ...extra });
+const deps = (extra = {}) => ({ classify: classifyCashTxType, now: () => NOW, fetchVenueBusinessContext: ctx, title31: TITLE31, ...extra });
 
 describe('compareDrawerFigures (pure)', () => {
   it('one cent is rounding: agrees', () => {
@@ -178,5 +187,94 @@ describe('the cashier probe sandbox in the nightly check', () => {
   it('operations a killed run left live still agree on every leg', async () => {
     const report = await check(operations.map(([type, amount, extra]) => tx(SANDBOX, type, amount, extra)));
     expect(report).toMatchObject({ ok: true, checked: 1, findings: [] });
+  });
+});
+
+/**
+ * Title 31 by member (2026-12-22): the cashier's Title 31 member code
+ * (pages/api/cashier/title31.js, real) against a raw sum of the rows tagged to
+ * the member. Expected totals are worked out by hand.
+ */
+describe('Title 31 by member', () => {
+  const ANN = 'aaaaaaaa-0000-4000-8000-000000000001';
+  const BOB = 'bbbbbbbb-0000-4000-8000-000000000002';
+  const SESSION = 'cccccccc-0000-4000-8000-000000000003';
+  const tag = (id) => `[MEMBER:${id}]`;
+  const withSessions = (rows, sessions = [], history = {}) => {
+    const db = dbFor(rows, { 7: 500 });
+    db.tables.commander_table_sessions = sessions;
+    db.rpcHandlers.commander_member_cashier_history = ({ p_member }) => ({ data: (history[p_member] || []).map((id) => ({ id })), error: null });
+    return db;
+  };
+  const check = (db, extra = {}) => runCageReconciliation(db.client, deps({ cashierSummary: summarizeCashierDay, ...extra }));
+
+  it('pure: one cent apart agrees, two cents is a finding with the side and the direction', () => {
+    expect(compareMemberTitle31({ cash_in: 100.01, cash_out: 0 }, { cash_in: 100, cash_out: 0 })).toBeNull();
+    expect(compareMemberTitle31({ cash_in: 100.02, cash_out: 5 }, { cash_in: 100, cash_out: 7 })).toEqual({
+      figures: { title31_cash_in: 100.02, raw_cash_in: 100, title31_cash_out: 5, raw_cash_out: 7 },
+      disagreeing: ['title31_cash_in', 'title31_cash_out'],
+      direction: { cash_in: 'title31_higher', cash_out: 'raw_higher' },
+      spread: 2,
+    });
+    expect(compareMemberTitle31(null, { cash_in: 0, cash_out: 0 })).toBeNull();
+  });
+
+  it('pure: the raw leg sums only live cash rows tagged to the member, by stored type', () => {
+    const rows = [
+      tx(7, 'buy_in', 100, { notes: `${tag(ANN)} Tournament Rebuy: Ann (ID: x)` }),
+      tx(7, 'membership', 25, { notes: `Membership ${tag(ANN)}` }),
+      tx(7, 'cash_out', 40, { notes: tag(ANN) }),
+      tx(7, 'buy_in', 70, { notes: tag(ANN), payment_method: 'card' }),
+      tx(7, 'buy_in', 60, { notes: tag(ANN), voided_at: AT }),
+      tx(7, 'buy_in', 10, { notes: tag(BOB) }),
+      tx(7, 'buy_in', 10, { notes: '' }),
+    ];
+    expect(rawMemberTitle31Cash(rows, ANN)).toEqual({ cash_in: 125, cash_out: 40 });
+    expect(rawMemberTitle31Cash(rows, ANN.toUpperCase())).toEqual({ cash_in: 125, cash_out: 40 });
+    expect(title31MembersOfDay(rows, new Map([[1, SESSION.replace('c', 'd')], [2, 'linked'], [3, null]]))).toEqual([ANN, BOB, SESSION.replace('c', 'd')].sort());
+  });
+
+  it('tagged members agree: the run passes and says how many members it compared', async () => {
+    const db = withSessions([
+      tx(7, 'buy_in', 100, { notes: `${tag(ANN)} Tournament: Ann (ID: e1)` }), tx(7, 'cash_out', 40, { notes: `${tag(ANN)} Cash Out` }),
+      tx(7, 'buy_in', 30, { notes: tag(BOB) }),
+    ]);
+    const r = await check(db);
+    expect(r).toMatchObject({ ok: true, findings: [], errors: [], title31_members_compared: 2, legs_unavailable: {} });
+  });
+
+  it('member cash the Title 31 check counts but no tag carries is a finding: venue, day, member, both totals, direction', async () => {
+    // A cash buy-in tied to Ann only by her table session: Title 31 counts it for her, her tagged rows do not.
+    const db = withSessions([
+      tx(7, 'buy_in', 100, { notes: tag(ANN) }),
+      tx(7, 'buy_in', 60, { notes: 'Cash Game Buy-In', session_id: SESSION }),
+    ], [{ id: SESSION, venue_id: 7, member_id: ANN }]);
+    const r = await check(db);
+    expect(r.ok).toBe(false);
+    expect(r.findings).toEqual([{
+      venue_id: 7, business_date: DAY, check: 'title31_by_member', reference: 'raw_ledger', member_id: ANN,
+      figures: { title31_cash_in: 160, raw_cash_in: 100, title31_cash_out: 0, raw_cash_out: 0 },
+      disagreeing: ['title31_cash_in'], direction: { cash_in: 'title31_higher' }, spread: 60,
+    }]);
+  });
+
+  it('an untagged sale in the member\'s settlement history is a finding too', async () => {
+    const sale = tx(7, 'membership', 25, { notes: 'Membership Sale' });
+    const db = withSessions([tx(7, 'buy_in', 10, { notes: tag(ANN) }), sale], [], { [ANN]: [sale.id] });
+    const r = await check(db);
+    expect(r.findings).toEqual([expect.objectContaining({ member_id: ANN, figures: expect.objectContaining({ title31_cash_in: 35, raw_cash_in: 10 }) })]);
+  });
+
+  it('a settlement history that cannot be read fails the venue as an error, never a pass', async () => {
+    const db = withSessions([tx(7, 'buy_in', 10, { notes: tag(ANN) })]);
+    db.rpcHandlers.commander_member_cashier_history = () => ({ data: null, error: { message: 'history unavailable' } });
+    const r = await check(db);
+    expect(r.ok).toBe(false);
+    expect(r.errors).toEqual([expect.objectContaining({ venue_id: 7, error: expect.stringMatching(/history unavailable/) })]);
+  });
+
+  it('without the Title 31 reader the comparison is named as not run', async () => {
+    const r = await check(withSessions([tx(7, 'buy_in', 10, { notes: tag(ANN) })]), { title31: undefined });
+    expect(r.legs_unavailable).toEqual({ title31_by_member: 'no Title 31 reader was given' });
   });
 });

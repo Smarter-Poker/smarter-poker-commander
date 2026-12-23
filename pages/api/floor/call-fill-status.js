@@ -18,6 +18,7 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { canRoleAccessRoute } from '../../../src/lib/commander/roleAccess';
 import { hasRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { isForgottenShift } from '../../../src/lib/commander/staffShift';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
@@ -521,7 +522,7 @@ export default async function handler(req, res) {
             .limit(200),
           supabase
             .from('commander_time_clock')
-            .select('staff_id, clock_out')
+            .select('staff_id, clock_in, clock_out')
             .eq('venue_id', scopedVenueId)
             .is('clock_out', null)
             .limit(200),
@@ -534,7 +535,7 @@ export default async function handler(req, res) {
           }
           const clockedInSet = new Set(
             (Array.isArray(clockResp.data) ? clockResp.data : [])
-              .filter((r) => r && r.staff_id && !r.clock_out)
+              .filter((r) => r && r.staff_id && !r.clock_out && !isForgottenShift(r))
               .map((r) => String(r.staff_id))
           );
           availableRunners = (Array.isArray(staffResp.data) ? staffResp.data : [])

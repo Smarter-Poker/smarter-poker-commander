@@ -84,6 +84,15 @@ function answer(query) {
   });
 }
 
+const setReturning = new Map();
+function returnsSet(fn) {
+  if (!setReturning.has(fn)) {
+    setReturning.set(fn, answer(`SELECT to_json(coalesce(bool_or(p.proretset), false)) FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname = ${literal(fn)}`)
+      .then((r) => r.data === true));
+  }
+  return setReturning.get(fn);
+}
+
 export function psqlClient() {
   const from = (table) => {
     const q = { op: 'select', cols: '*', where: [], order: [], limit: '', offset: '', head: false };
@@ -124,8 +133,13 @@ export function psqlClient() {
     }
     return b;
   };
+  // A function that returns a table answers a list, as PostgREST does
+  // (commander_member_cashier_history, read by the nightly Title 31 check).
   const rpc = (fn, args = {}) => ({
-    then: (ok, bad) => answer(`SELECT to_json(public.${ident(fn)}(${Object.entries(args).map(([k, v]) => `${ident(k)} => ${argument(v)}`).join(', ')}))`).then(ok, bad),
+    then: (ok, bad) => returnsSet(fn).then((set) => {
+      const call = `public.${ident(fn)}(${Object.entries(args).map(([k, v]) => `${ident(k)} => ${argument(v)}`).join(', ')})`;
+      return answer(set ? `SELECT coalesce(json_agg(r), '[]') FROM ${call} r` : `SELECT to_json(${call})`);
+    }).then(ok, bad),
   });
   return { from, rpc, auth: { getUser: async () => ({ data: { user: null }, error: { message: 'no account' } }) } };
 }

@@ -3317,6 +3317,8 @@ export function formatTableMoveSlip({
   movedAt,
   moved_at,
   seat_slip_reference,
+  seatTicket,
+  seat_ticket,
 } = {}) {
   const venue = String(venueName ?? venue_name ?? 'Poker Room').trim() || 'Poker Room';
   const tournament = String(tournamentName ?? tournament_name ?? 'Tournament').trim() || 'Tournament';
@@ -3332,6 +3334,7 @@ export function formatTableMoveSlip({
   const routeLine = `Table ${fromT} Seat ${fromS} -> Table ${toT} Seat ${toS}`;
   const stampTs = movedAt ?? moved_at ?? new Date().toISOString();
   const verifyUrl = resolveSeatSlipVerificationUrl(seat_slip_reference);
+  const ticket = String(seatTicket ?? seat_ticket ?? '').trim();
   const stampText = `${fmtDate(stampTs)} ${fmtTime(stampTs)}`.trim();
 
   const htmlBody = `<div class="slip" data-slip-kind="table_move">
@@ -3351,6 +3354,7 @@ export function formatTableMoveSlip({
   <div class="info-row"><span>Moved To:</span><span class="info-val">Table ${escapeHtml(toT)} Seat ${escapeHtml(toS)}</span></div>
   ${stampText ? `<div class="info-row"><span>Issued:</span><span class="info-val">${escapeHtml(stampText)}</span></div>` : ''}
   ${verifyUrl ? `<div class="qr-wrap">${buildQrSvgMarkup(verifyUrl, 32)}<div>${SEAT_SLIP_VERIFY_CAPTION}</div></div>` : ''}
+  ${seatTicketHtmlBlock(ticket)}
   <div class="verify-note">Present To Destination Dealer For Verification</div>
   <div class="foot">Smarter.Poker Club Commander</div>
 </div>`;
@@ -3374,7 +3378,9 @@ export function formatTableMoveSlip({
       { label: 'Seat', value: toS },
     ],
     centeredName: player,
+    // Thermal paper carries one QR. The code that seats the player wins it.
     ...(verifyUrl ? { qrCode: verifyUrl, qrCaption: SEAT_SLIP_VERIFY_CAPTION } : {}),
+    ...(ticket ? { qrCode: ticket, qrCaption: SEAT_TICKET_CAPTION } : {}),
     lines,
     footer: ['Present To Destination Dealer For Verification', 'Smarter.Poker Club Commander'],
   };

@@ -23,7 +23,7 @@ import { fetchVenueBusinessContext } from '../../src/lib/commander/venueTimeZone
 import { readAllPages } from '../../src/lib/commander/pagedRead';
 import { hasRole, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
 import { isEnterableStaffPin, STAFF_PIN_ENTRY_MESSAGE } from '../../src/lib/commander/staffPinRules';
-import { insertClockIn } from '../../src/lib/commander/staffShift';
+import { FORGOTTEN_SHIFT_MESSAGE, insertClockIn, isForgottenShift } from '../../src/lib/commander/staffShift';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import {
   assertCardMatchesVenue,
@@ -332,7 +332,8 @@ async function handleGet(req, res, authStaff) {
         break_start: meta.break_start,
         break_minutes: meta.break_minutes,
         clean_notes: meta.clean_notes,
-        is_overnight: Boolean(!row.clock_out && clockInDayKey && clockInDayKey < todayKey),
+        is_forgotten: isForgottenShift(row),
+        is_overnight: Boolean(!row.clock_out && !isForgottenShift(row) && clockInDayKey && clockInDayKey < todayKey),
       };
     });
 
@@ -358,7 +359,7 @@ async function handleGet(req, res, authStaff) {
       const agg = byStaffMap.get(sid);
       agg.shifts += 1;
       agg.break_minutes += entry.break_minutes || 0;
-      if (!entry.clock_out) agg.on_shift = true;
+      if (!entry.clock_out && !entry.is_forgotten) agg.on_shift = true;
 
       const hrs = parseFloat(entry.hours_worked || 0) || 0;
       if (hrs > 0) {
@@ -394,8 +395,8 @@ async function handleGet(req, res, authStaff) {
       };
     }).sort((a, b) => b.total_hours - a.total_hours);
 
-    const onShift = entries.filter((e) => !e.clock_out);
-    const onBreak = entries.filter((e) => e.on_break);
+    const onShift = entries.filter((e) => !e.clock_out && !e.is_forgotten);
+    const onBreak = entries.filter((e) => e.on_break && !e.is_forgotten);
 
     return res.status(200).json({
       success: true,
@@ -406,6 +407,7 @@ async function handleGet(req, res, authStaff) {
           total_entries: entries.length,
           on_shift: onShift.length,
           on_break: onBreak.length,
+          forgotten: entries.filter((e) => e.is_forgotten).length,
           total_hours: Math.round(totalHours * 100) / 100,
           regular_hours: Math.round(Math.max(0, totalHours - totalOvertime) * 100) / 100,
           overtime_hours: Math.round(totalOvertime * 100) / 100,
@@ -619,11 +621,13 @@ async function handlePost(req, res, authStaff) {
       .eq('venue_id', venue_id)
       .is('clock_out', null)
       .order('clock_in', { ascending: false })
-      .limit(1);
+      .limit(10);
     if (openShiftsErr) throw openShiftsErr;
 
-    const openShift = openShifts?.[0] || null;
     const now = new Date();
+    // Closing a forgotten shift with this punch would pay for every hour since.
+    const openShift = (openShifts || []).find((row) => !isForgottenShift(row, now.getTime())) || null;
+    const forgottenShift = (openShifts || []).some((row) => isForgottenShift(row, now.getTime()));
     const nowIso = now.toISOString();
 
     // ── Break Start ──
@@ -757,6 +761,14 @@ async function handlePost(req, res, authStaff) {
       });
     }
 
+    if (action === 'clock_out' && !openShift && forgottenShift) {
+      return res.status(409).json({
+        success: false,
+        code: 'FORGOTTEN_SHIFT',
+        error: `${staffName}'s Last Shift Was Never Clocked Out. Ask A Manager To Enter The Time.`,
+      });
+    }
+
     if (action === 'clock_out' && !openShift) {
       return res.status(400).json({
         success: false,
@@ -783,6 +795,7 @@ async function handlePost(req, res, authStaff) {
         staff_name: staffName,
         staff_role: staff.role,
         clock_in: entry.clock_in,
+        forgotten_shift: forgottenShift,
         entry,
       },
     });
@@ -870,6 +883,9 @@ async function handlePatch(req, res) {
     let nextBreakStart = meta.break_start;
     const nextCleanNotes = notes !== undefined ? String(notes || '').trim() : meta.clean_notes;
 
+    if (action === 'force_clock_out' && isForgottenShift(existing)) {
+      return res.status(409).json({ success: false, code: 'FORGOTTEN_SHIFT', error: FORGOTTEN_SHIFT_MESSAGE });
+    }
     if (action === 'force_clock_out') {
       nextClockOut = new Date().toISOString();
       if (meta.on_break && meta.break_start) {

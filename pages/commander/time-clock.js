@@ -547,10 +547,10 @@ export default function TimeClock() {
       entry.staff_name || 'Unknown',
       formatRole(entry.staff_role),
       entry.clock_in ? new Date(entry.clock_in).toLocaleString() : '',
-      entry.clock_out ? new Date(entry.clock_out).toLocaleString() : 'On Shift',
+      entry.clock_out ? new Date(entry.clock_out).toLocaleString() : entry.is_forgotten ? 'Never Clocked Out' : 'On Shift',
       String(entry.break_minutes || 0),
       entry.hours_worked !== null && entry.hours_worked !== undefined ? String(entry.hours_worked) : '',
-      entry.clock_out ? 'Completed' : entry.on_break ? 'On Break' : 'On Shift',
+      entry.clock_out ? 'Completed' : entry.is_forgotten ? 'Never Clocked Out' : entry.on_break ? 'On Break' : 'On Shift',
       entry.clean_notes || '',
     ]);
 
@@ -589,6 +589,10 @@ export default function TimeClock() {
     return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   };
 
+  const formatDayAndTime = (iso) => new Date(iso).toLocaleString([], {
+    weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+  });
+
   const getLiveElapsedLabel = (entry) => {
     if (!nowMs || !entry.clock_in) return 'On Shift';
     const startMs = new Date(entry.clock_in).getTime();
@@ -626,6 +630,9 @@ export default function TimeClock() {
           ? 'Break Started'
           : 'Break Ended'
     : '';
+
+  // Only a manager can enter the time, so only a manager gets the list.
+  const forgottenShifts = isManager ? entries.filter((entry) => entry.is_forgotten) : [];
 
   const isPositiveResult = scanResult && (scanResult.action === 'clock_in' || scanResult.action === 'break_end');
 
@@ -715,6 +722,9 @@ export default function TimeClock() {
                     scanResult.clock_out || scanResult.break_ended_at || scanResult.break_start || scanResult.clock_in
                   )}
                 </div>
+                {scanResult.forgotten_shift && (
+                  <div className="text-xs text-[#BDD0E2] mt-0.5">Your Last Shift Was Never Clocked Out. A Manager Will Enter The Time.</div>
+                )}
               </div>
             </div>
           )}
@@ -736,6 +746,33 @@ export default function TimeClock() {
                 <X className="w-4 h-4" />
               </button>
             </div>
+          )}
+
+          {forgottenShifts.length > 0 && (
+            <CobaltSection title={`Forgotten Shifts (${forgottenShifts.length})`} icon={AlertCircle} data-testid="forgotten-shifts">
+              <p className="text-xs text-[#BDD0E2] mb-3">
+                These Were Never Clocked Out And Are Not Paid Yet. Enter The Time Each Person Left. They Can Still Clock In Today.
+              </p>
+              <ul className="divide-y divide-[#2A4560]">
+                {forgottenShifts.map((entry) => (
+                  <li key={entry.id} className="py-2.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-[#F2F7FF] truncate">{entry.staff_name}</div>
+                      <div className="text-xs text-[#BDD0E2]">Clocked In {formatDayAndTime(entry.clock_in)}</div>
+                    </div>
+                    <SatinButton
+                      variant="primary"
+                      size="sm"
+                      onClick={() => setEditingEntry(entry)}
+                      aria-label={`Enter Clock-Out Time For ${entry.staff_name}`}
+                      className="px-3 text-xs font-semibold flex-shrink-0"
+                    >
+                      Enter Time
+                    </SatinButton>
+                  </li>
+                ))}
+              </ul>
+            </CobaltSection>
           )}
 
           {/* Punch Terminal Panel (PIN Keypad + Camera/Manual QR) */}
@@ -1126,6 +1163,8 @@ export default function TimeClock() {
                         >
                           {entry.clock_out
                             ? formatShiftDuration(entry.hours_worked, true)
+                            : entry.is_forgotten
+                            ? 'Never Clocked Out'
                             : entry.on_break
                               ? `On Break (${getLiveElapsedLabel(entry)})`
                               : `On Shift (${getLiveElapsedLabel(entry)})`}
@@ -1134,7 +1173,7 @@ export default function TimeClock() {
 
                       {isManager && (
                         <div className="flex items-center gap-1.5">
-                          {!entry.clock_out && (
+                          {!entry.clock_out && !entry.is_forgotten && (
                             <SatinButton
                               variant="danger"
                               size="sm"
@@ -1219,6 +1258,10 @@ function EditTimecardModal({ entry, onClose, onSave }) {
       setError('Invalid Clock-Out Time');
       return;
     }
+    if (!outDate && entry.is_forgotten) {
+      setError('Enter The Time They Left');
+      return;
+    }
     if (outDate && outDate.getTime() < inDate.getTime()) {
       setError('Clock-Out Time Cannot Be Earlier Than Clock-In Time');
       return;
@@ -1279,7 +1322,7 @@ function EditTimecardModal({ entry, onClose, onSave }) {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-white mb-1">Clock-Out Time (Leave Blank If On Shift)</label>
+            <label className="block text-sm font-medium text-white mb-1">{entry.is_forgotten ? 'Time They Left' : 'Clock-Out Time (Leave Blank If On Shift)'}</label>
             <input
               type="datetime-local"
               value={clockOutLocal}
