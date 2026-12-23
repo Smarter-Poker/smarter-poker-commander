@@ -218,10 +218,11 @@
 
 /* A change inside one tile (the countdown, every second) is laid out and painted inside that tile. */
 .timeFrame, .compact, .payouts, .leaders, .blindsFrame, .stat { contain: layout style; }
-/* A TV that measured itself too slow (tvFrameRate.js) draws flat faces: same tiles, same frame, no shadows. */
+/* A TV that measured itself too slow (tvFrameRate.js) draws plain faces: same tiles, same frame, no shadows. */
 :global(html[data-tv-lite="1"]) .frame, :global(html[data-tv-lite="1"]) .frame *, :global(html[data-tv-lite="1"]) .frame *::before, :global(html[data-tv-lite="1"]) .frame *::after {
   box-shadow: none !important; text-shadow: none !important; filter: none !important; }
 :global(html[data-tv-lite="1"]) .frame { border-image: none; }
-:global(html[data-tv-lite="1"]) :is(.stat, .timeFrame, .blindsFrame, .compact, .payouts, .leaders, .qr, .note, .media) {
-  background: var(--clock-tile-base, #081425); border: 2px solid #aebdcd; }
-:global(html[data-tv-lite="1"]) :is(.payouts h2, .leaders h2, .note h2, .compact > span, .registration, .progress span) { background: var(--clock-accent); }
+:global(html[data-tv-lite="1"]) :is(.stat, .timeFrame, .blindsFrame, .compact, .payouts, .leaders, .qr, .note, .media):not([data-clock-finish="high_contrast"]) {
+  background: linear-gradient(180deg, #0004, #000a), var(--clock-tile-base, var(--clock-bg)); border: 2px solid #aebdcd; }
+:global(html[data-tv-lite="1"]) .finish[data-clock-finish="black_chrome"] { background: #05080c; }
+/* Title bands and the progress bar keep their own faces: they are drawn once, and the accent alone can equal the words. */
