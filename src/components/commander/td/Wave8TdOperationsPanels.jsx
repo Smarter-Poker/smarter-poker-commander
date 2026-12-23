@@ -6,7 +6,7 @@
  *      3. Guarantee Overlay Velocity & Early-Warning Forecast
  *      4. Interactive 2D Room Floorplan (active tables, next-to-break, imbalance delta, floor calls)
  *      5. TDA Floor Ruling & Penalty Log (1-orbit / 2-orbit / warning dispatch)
- *      6. Live Alternates Queue & Auto-Callout + Early-Bird & Bubble Protection + ISP-Outage Clock Continuity
+ *      6. Early-Bird & Bubble Protection + ISP-Outage Clock Continuity
  *      7. Live Media & Blog Reporting Console, Mystery Bounty Podium Reveal, Last-Longer Tracker & Signed Webhooks
  *  - `reports` / `results` mode:
  *      1. 1-Click Hendon Mob / GPI CSV Export
@@ -59,7 +59,6 @@ import {
   computeMysteryBountyPodiumState,
   computeOfflineClockContinuity,
   computeTournamentStaffTokePool,
-  evaluateAlternatesQueue,
   evaluateEarlyBirdAndBubbleProtection,
   evaluateLastLongerSidePromo,
   evaluateSatelliteSeatBridge,
@@ -255,24 +254,6 @@ function Wave8ClockEnterpriseSuite({
       table_players: Number(safeTournament.max_players_per_table || 9) || 9,
     });
   }, [safeW8.tda_rulings, safeW7.active_penalties, safeFloor.penalties, safeTournament.max_players_per_table]);
-
-  // 6a. Live Alternates Queue (prefer server-authoritative wave8Telemetry)
-  const alternatesQueue = useMemo(() => {
-    const serverAlts = safeW8.alternates_queue;
-    if (serverAlts && typeof serverAlts === 'object' && serverAlts.waiting_count != null) {
-      return {
-        ...serverAlts,
-        next_to_call: asArray(serverAlts.next_to_call),
-      };
-    }
-    const rawAlts = asArray(safeFloor.alternates || safeW6.alternates);
-    const totalOpenSeats = floorplan.tables.reduce((sum, tb) => sum + tb.open_seats, 0);
-    return evaluateAlternatesQueue(rawAlts, {
-      now_ms: nowMs,
-      callout_window_seconds: 300,
-      open_seats: totalOpenSeats,
-    });
-  }, [safeW8.alternates_queue, safeFloor.alternates, safeW6.alternates, floorplan.tables, nowMs]);
 
   // 6b. Early-Bird & Bubble Protection summary
   const earlyBirdSummary = useMemo(() => {
@@ -791,7 +772,7 @@ function Wave8ClockEnterpriseSuite({
             </div>
           </div>
 
-          {/* 6. Alternates Queue & Early-Bird / Bubble Protection */}
+          {/* 6. Early-Bird / Bubble Protection */}
           <div
             className="rounded-lg p-3 space-y-2"
             style={{ background: '#0A1829', border: '1px solid #445E77' }}
@@ -799,15 +780,9 @@ function Wave8ClockEnterpriseSuite({
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-bold uppercase tracking-wider text-[#F2F7FF] flex items-center gap-1.5">
-                <Users className="w-3.5 h-3.5" /> Alternates &amp; Bubble Protection
-              </span>
-              <span className="text-[11px] text-[#BDD0E2]">
-                {alternatesQueue.waiting_count} Waiting · {alternatesQueue.called_active_count} Called
+                <Users className="w-3.5 h-3.5" /> Early-Bird &amp; Bubble Protection
               </span>
             </div>
-            <p className="text-xs text-[#BDD0E2]">
-              Open Seats: {alternatesQueue.open_seats} · Next Auto-Callout: {alternatesQueue.next_to_call.length} · No-Shows: {alternatesQueue.expired_no_show_count}
-            </p>
             <p className="text-xs text-[#F2F7FF]">
               Early-Bird Eligible: {earlyBirdSummary.early_bird_count} · Bubble Protected: {earlyBirdSummary.bubble_protected_count} · Refund Vouchers: {earlyBirdSummary.refund_vouchers_triggered}
             </p>

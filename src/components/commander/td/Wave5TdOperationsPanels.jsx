@@ -9,7 +9,6 @@
  *     - Pre-Flight Hardware Readiness Scorecard
  *  2. Wave5TablesLogisticsPanel (td/[tournamentId]/tables.js):
  *     - Multi-Room Zone-Aware Table Break Planner
- *     - Alternate Seat-Hold Countdown Queue
  *     - Seating Conflict-Of-Interest Guard
  *     - Auto-Targeted Seat Move Alerts & Find My Seat Lookup
  *  3. Wave5DealNegotiationPanel (td/[tournamentId]/payouts.js):
@@ -68,7 +67,6 @@ import {
   summarizeFloorDispatchQueue,
   TDA_PENALTY_TYPES,
   evaluatePlayerPenaltyState,
-  evaluateAlternateSeatHoldQueue,
   planZoneAwareTableBreakOrder,
   WAVE5_MIXED_GAME_ROTATIONS,
   computeMixedGameRotationState,
@@ -981,15 +979,11 @@ export function Wave5TablesLogisticsPanel({
   tournamentId,
   tournament = {},
   tables = [],
-  alternates = [],
   wave5TablesData = null,
   onToast,
 }) {
   const [expanded, setExpanded] = useState(false);
   const [seatQuery, setSeatQuery] = useState('');
-  const [holdSeconds, setHoldSeconds] = useState(
-    Number(tournament?.settings?.wave5_alternate_hold_seconds) || 180
-  );
   const [conflictInputA, setConflictInputA] = useState('');
   const [conflictInputB, setConflictInputB] = useState('');
   const [conflictPairs, setConflictPairs] = useState(
@@ -1009,9 +1003,6 @@ export function Wave5TablesLogisticsPanel({
     }
     if (Number(tSettings.wave5_overflow_cutoff) >= 2) {
       setOverflowCutoff(Number(tSettings.wave5_overflow_cutoff));
-    }
-    if (Number(tSettings.wave5_alternate_hold_seconds) >= 30) {
-      setHoldSeconds(Number(tSettings.wave5_alternate_hold_seconds));
     }
   }, [tournament?.settings, wave5TablesData?.tournament?.settings]);
 
@@ -1074,11 +1065,6 @@ export function Wave5TablesLogisticsPanel({
     return planZoneAwareTableBreakOrder(zones, mappedTables);
   }, [tables, overflowCutoff, tournament?.settings?.table_max]);
 
-  const alternateQueue = useMemo(
-    () => evaluateAlternateSeatHoldQueue(asArray(alternates), { holdSeconds, openSeats: Math.max(1, asArray(tables).length) }),
-    [alternates, holdSeconds, tables]
-  );
-
   const conflictAudit = useMemo(
     () => auditAndResolveSeatingConflicts(seatAssignments, conflictPairs, { totalOpenTables: Math.max(1, asArray(tables).length) }),
     [seatAssignments, conflictPairs, tables]
@@ -1106,7 +1092,6 @@ export function Wave5TablesLogisticsPanel({
       {
         wave5_seating_conflicts: nextPairs,
         wave5_overflow_cutoff: overflowCutoff,
-        wave5_alternate_hold_seconds: holdSeconds,
       },
       'Saved Mutual Separation Pair To Conflict Guard.'
     );
@@ -1117,9 +1102,8 @@ export function Wave5TablesLogisticsPanel({
       {
         wave5_seating_conflicts: conflictPairs,
         wave5_overflow_cutoff: overflowCutoff,
-        wave5_alternate_hold_seconds: holdSeconds,
       },
-      'Saved Zone Break & Alternate Hold Settings.'
+      'Saved Zone Break Settings.'
     );
   };
 
@@ -1216,36 +1200,6 @@ export function Wave5TablesLogisticsPanel({
                 </span>
               </div>
             ))}
-          </div>
-
-          {/* Alternate Seat-Hold Countdown Queue */}
-          <div className="p-3 rounded-lg bg-[#0A1829] border border-[#1E3A5F] space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[#F2F7FF]">Alternate Seat-Hold Queue</span>
-              <label className="text-[11px] text-[#A9BDD1] flex items-center gap-1">
-                Hold (Sec)
-                <input
-                  type="number"
-                  min="30"
-                  max="900"
-                  value={holdSeconds}
-                  onChange={(e) => setHoldSeconds(Number(e.target.value) || 180)}
-                  className="w-16 px-1.5 py-0.5 rounded bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
-                />
-              </label>
-            </div>
-            <p className="text-[11px] text-[#A9BDD1]">
-              {alternateQueue.active_holds.length} Active Holds · {alternateQueue.expired_holds.length} Expired · {alternateQueue.waiting_count} Waiting
-            </p>
-            {alternateQueue.lobby_banner_items.length === 0 ? (
-              <p className="text-xs text-[#A9BDD1]">No Active Alternate Seat Holds Currently Calling.</p>
-            ) : (
-              alternateQueue.lobby_banner_items.slice(0, 4).map((b, i) => (
-                <div key={i} className="p-2 rounded bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]">
-                  {b.banner_text}
-                </div>
-              ))
-            )}
           </div>
 
           {/* Seating Conflict-of-Interest Guard & Auto-Targeted Move Preview */}

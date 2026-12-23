@@ -65,7 +65,6 @@ import {
   buildFloorDispatchTicket,
   summarizeFloorDispatchQueue,
   evaluatePlayerPenaltyState,
-  evaluateAlternateSeatHoldQueue,
   computeMixedGameRotationState,
   reconcileOfflineMutationQueue,
   predictCashFloorSurgeFromTournament,
@@ -1508,14 +1507,6 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         Array.isArray(settings.wave5_break_chips) ? settings.wave5_break_chips : [],
         { totalChipsInPlay: Number(tournament.total_chips_in_play) || 0 }
       ),
-      alternate_seat_holds: evaluateAlternateSeatHoldQueue(
-        Array.isArray(settings.wave5_alternate_holds) ? settings.wave5_alternate_holds : [],
-        {
-          holdSeconds: Number(settings.wave5_alternate_hold_seconds) || 180,
-          openSeats: Number(settings.wave5_open_seats) || 1,
-          nowMs: serverNowMs,
-        }
-      ),
       active_penalties: wave5ActivePenalties,
       tag_team_rosters: (Array.isArray(settings.wave5_tag_team) ? settings.wave5_tag_team : [])
         .filter((team) => team && typeof team === 'object')
@@ -1544,7 +1535,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
       || (allocatedTablesNow * tableMaxSeats);
     const wave6AlternatesWaiting = loadedEntries.length > 0
       ? loadedEntries.filter((e) => String(e?.status || '').toLowerCase() === 'alternate').length
-      : (Array.isArray(settings.wave5_alternate_holds) ? settings.wave5_alternate_holds.length : Number(settings.alternates_waiting) || 0);
+      : 0;
     const wave6AvgBustsPerHour = Number(settings.wave6_avg_busts_per_hour)
       || Math.max(1, (Number(recentBusts30m) || 0) * 2 || 12);
     const wave6RawIntegrity = detectTournamentIntegrityAnomalies({
@@ -3359,7 +3350,6 @@ export async function handleClockAction(req, res, tournamentId, staff) {
     if (action === 'wave5_settings_patch') {
       const WAVE5_ALLOWED_KEYS = new Set([
         'wave5_hardware',
-        'wave5_alternate_holds',
         'wave5_zones',
         'wave5_seating_conflicts',
         'wave5_cage_shift',

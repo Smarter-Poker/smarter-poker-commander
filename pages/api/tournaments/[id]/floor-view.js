@@ -739,6 +739,7 @@ export default async function handler(req, res) {
             payout_amount: e.payout_amount,
             registered_at: e.registered_at || e.created_at,
             queue_position: alternatePositions.get(e.id),
+            ...(e.status === 'alternate' ? { seat_paid: isTableSeatPaid(e, tournament) } : {}),
             avatar_url: avatarMap[e.player_id]?.avatar_url || undefined,
             // Bounty state, only for tournaments that actually pay knockouts.
             // The TD needs the head value to read a PKO knockout out loud, and

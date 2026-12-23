@@ -12,7 +12,6 @@ import { harness, call, staffHeader, staffRow } from './helpers/w2cHarness';
 const broadcastFetchSpy = vi.fn(async () => ({ ok: true, status: 202 }));
 const logActionSpy = vi.fn(async () => null);
 const checkAutoBreakMock = vi.fn(async () => null);
-const promoteAlternateMock = vi.fn(async () => null);
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
@@ -35,13 +34,6 @@ vi.mock('../../src/lib/commander/tournamentAutoBreak', async (importOriginal) =>
   return {
     ...actual,
     checkAndExecuteAutoBreak: (...args) => checkAutoBreakMock(...args),
-  };
-});
-vi.mock('../../src/lib/commander/tournamentSeating', async (importOriginal) => {
-  const actual = await importOriginal();
-  return {
-    ...actual,
-    promoteNextAlternate: (...args) => promoteAlternateMock(...args),
   };
 });
 vi.mock('../../src/lib/commander/venueTimeZone', () => ({
@@ -497,7 +489,6 @@ beforeEach(() => {
   broadcastFetchSpy.mockClear();
   logActionSpy.mockClear();
   checkAutoBreakMock.mockReset().mockResolvedValue(null);
-  promoteAlternateMock.mockReset().mockResolvedValue(null);
   vi.stubGlobal('fetch', broadcastFetchSpy);
 });
 
@@ -1152,7 +1143,7 @@ describe('5. Audit Actor FK Safety, register.js late_reg_open & unregister broad
     expect(broadcastFetchSpy).not.toHaveBeenCalled();
   });
 
-  it('eliminate.js preserves fresh claim.entry.metadata (not stale pre-RPC entry.metadata) and broadcasts eliminated table, promoted alternate table, AND every auto-break source/destination table', async () => {
+  it('eliminate.js preserves fresh claim.entry.metadata (not stale pre-RPC entry.metadata) and broadcasts eliminated table AND every auto-break source/destination table', async () => {
     const db = seedLane2Room();
     const floorHeaders = await staffHeader(FLOOR_STAFF);
 
@@ -1170,13 +1161,6 @@ describe('5. Audit Actor FK Safety, register.js late_reg_open & unregister broad
       return origClaim(args);
     };
 
-    promoteAlternateMock.mockResolvedValue({
-      id: '22222222-2222-4222-8222-999999999999',
-      player_name: 'Alt Anna',
-      table_number: 4,
-      seat_number: 8,
-      metadata: {},
-    });
     checkAutoBreakMock.mockResolvedValue({
       executed: true,
       break_table: 5,
@@ -1207,10 +1191,6 @@ describe('5. Audit Actor FK Safety, register.js late_reg_open & unregister broad
     // 1. Eliminated player's table (Table 3)
     expect(payloads).toContainEqual(
       expect.objectContaining({ table_number: 3, reason: 'player_eliminated' })
-    );
-    // 2. Promoted alternate's table (Table 4)
-    expect(payloads).toContainEqual(
-      expect.objectContaining({ table_number: 4, reason: 'alternate_promoted' })
     );
     // 3. Auto-break touched tables: source Table 5 + destinations Table 3 & Table 4
     const autoBreakTables = payloads
