@@ -574,10 +574,6 @@ describe('1. player-scan-in.js concurrency guards, 23505->409, already_registere
     expect(raceA.body.error.code).toBe('ENTRY_STATE_CHANGED');
     expect(db.tables.commander_tournament_entries.find((e) => e.id === ENTRY_SEATED).status).toBe('eliminated');
   });
-    expect(raceB.statusCode).toBe(409);
-    expect(raceB.body.error.code).toBe('ENTRY_STATE_CHANGED');
-    expect(db.tables.commander_tournament_entries.find((e) => e.id === ENTRY_UNSEATED).status).toBe('eliminated');
-  });
 
   it('guards cash 1-tap move against concurrently ended sessions (409) and maps cash insert 23505 to 409 SEAT_OCCUPIED with time rollback', async () => {
     const db = seedLane2Room();
