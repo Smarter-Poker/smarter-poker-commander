@@ -18,9 +18,8 @@ import { CASHIER_ROLES } from '../../../lib/commander/roleGuard';
 import { STATION_STEPS, deviceName } from '../../../lib/commander/stationCheck';
 import { openDrawerNoSale } from './cashierChipActions';
 import dlg from './CashierDialogs.module.css';
+import { STATION_NAME_KEY as NAME_KEY, readStationName as readName } from '../../../lib/commander/cashier/stationName';
 
-const NAME_KEY = 'commander_station_name';
-const readName = () => { try { return localStorage.getItem(NAME_KEY) || ''; } catch { return ''; } };
 const when = (iso) => { const at = new Date(iso || ''); return Number.isNaN(at.getTime()) ? '' : at.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); };
 const PIN = '1234';
 

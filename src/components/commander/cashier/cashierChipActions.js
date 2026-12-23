@@ -7,6 +7,7 @@ import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { ATTEMPT_UNKNOWN_TEXT, ATTEMPT_RECORDED_TEXT } from '../../../lib/commander/moneyAttempt';
 import { cashTxPaymentMethodLabel } from '../../../lib/commander/paymentMethods';
 import { formatCurrency, loadResilientWrite, buildStaffOverrideHeaders, loadCashierUtils, extractErrorMessage, CAGE_OPERATION_LABELS } from './cashierPageBasics';
+import { isIdExpiredStop, idExpiredOverrideFields } from './expiredIdStopClient';
 
 export async function openDrawerNoSale(staff, { setMessage, actionLoading, setActionLoading }) {
   if (actionLoading) return;
@@ -40,6 +41,7 @@ export async function recordBuyIn(staff, {
   setShowBuyIn, buyInAmount, setBuyInAmount, payMethod, splitTender = null, setSplitTender = null,
   activeSession = null, emitCustomerDisplay, fetchData, moneyAttemptsRef,
   trackAttempt, playSuccessSound, showSuccessPopup, onPrintFailed = null, onNetworkRetryAvailable = null,
+  idExpiredOverride = null, onIdExpiredStop = null,
 }) {
   if (actionLoading) return;
   const amt = parseFloat(buyInAmount);
@@ -81,6 +83,7 @@ export async function recordBuyIn(staff, {
           amount: amt,
           payment_method: validSplit ? validSplit[0].method : payMethod,
           ...(validSplit ? { split_tender: validSplit } : {}),
+          ...idExpiredOverrideFields(idExpiredOverride),
           override_staff_session: staff?.sig ? staff : undefined,
         },
       },
@@ -148,6 +151,10 @@ export async function recordBuyIn(staff, {
       fetchData();
       broadcastChange('cashier');
       broadcastChange('members');
+    } else if (buyInKnown && isIdExpiredStop(json) && onIdExpiredStop) {
+      // Nothing was recorded: the cashier captures an updated ID or a manager overrides.
+      setMessage({ type: 'error', text: extractErrorMessage(json, 'ID Expired') });
+      onIdExpiredStop({ memberId: realMemberId(selectedPlayer), memberName: selectedPlayer?.player_name || '' });
     } else {
       setMessage({ type: 'error', text: buyInKnown ? extractErrorMessage(json, 'Transaction Failed') : ATTEMPT_UNKNOWN_TEXT });
     }
@@ -167,7 +174,7 @@ export async function recordBuyIn(staff, {
 export async function recordCageOperation(payload, staff, {
   venueId, receiptOptions, setMessage, actionLoading, setActionLoading, setCageOpMode, emitCustomerDisplay,
   fetchData, moneyAttemptsRef, trackAttempt, playSuccessSound, showSuccessPopup,
-  onPrintFailed = null, onNetworkRetryAvailable = null,
+  onPrintFailed = null, onNetworkRetryAvailable = null, idExpiredOverride = null, onIdExpiredStop = null,
 }) {
   if (actionLoading) return;
   const amt = parseFloat(payload?.amount);
@@ -200,6 +207,7 @@ export async function recordCageOperation(payload, staff, {
         amount: amt,
         payment_method: payload.payment_method || 'cash',
         notes: payload.notes || null,
+        ...idExpiredOverrideFields(idExpiredOverride),
         override_staff_session: staff?.sig ? staff : undefined,
       }),
     });
@@ -247,6 +255,9 @@ export async function recordCageOperation(payload, staff, {
       fetchData();
       broadcastChange('cashier');
       broadcastChange('members');
+    } else if (outcomeKnown && isIdExpiredStop(json) && onIdExpiredStop) {
+      setMessage({ type: 'error', text: extractErrorMessage(json, 'ID Expired') });
+      onIdExpiredStop({ memberId: payload.member_id || null, memberName: payload.player_name || '' });
     } else {
       setMessage({ type: 'error', text: outcomeKnown ? extractErrorMessage(json, 'Cage Operation Failed') : ATTEMPT_UNKNOWN_TEXT });
     }

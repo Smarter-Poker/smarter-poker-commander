@@ -33,6 +33,11 @@ import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEnt
 import { isUnpaidSelfRegistration } from '../../../../src/lib/commander/checkinCode';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { resolveMemberCashTag, placeMemberTag } from '../../../../src/lib/commander/cashMemberTag';
+import { memberTagOf } from '../../../../src/lib/commander/cashMemberTag';
+import {
+  checkExpiredIdStop, readIdExpiredOverrideReason, recordExpiredIdOverride, withIdExpiredOverrideMarker, OVERRIDE_NOT_RECORDED,
+} from '../../../../src/lib/commander/expiredIdStop';
+import { resolveApprovingStaff } from '../../../../src/lib/commander/dualCustody';
 import { awardTournamentEntryComp } from '../../../../src/lib/commander/compRateEarning';
 import { lookupVenueMemberByScan, checkMemberScanEligibility } from '../../../../src/lib/commander/memberQrLookup';
 import { emitBlockedScanSecurityAlert } from '../../../../src/lib/commander/blockedScanAlert';
@@ -186,7 +191,7 @@ export function buyInChargeNotes({ tournament, entry, memberTag = '' }) {
  * index: a second writer for the same entry is refused by the database and
  * answers from the row that is already there.
  */
-async function recordBuyInCharge({ tournament, tournamentId, entry, playerName, paymentMethod, staff, totalAmount, chargeKey = null, memberId = null, playerId = null }) {
+async function recordBuyInCharge({ tournament, tournamentId, entry, playerName, paymentMethod, staff, totalAmount, chargeKey = null, memberId = null, playerId = null, idExpiredOverride = false }) {
   let memberTag = '';
   try {
     memberTag = await resolveMemberCashTag(getSupabase(), tournament.venue_id, { memberId, playerId });
@@ -207,7 +212,9 @@ async function recordBuyInCharge({ tournament, tournamentId, entry, playerName, 
     payment_method: normalizeCashTxPaymentMethod(paymentMethod),
     // 2026-07-25 audit fix: _staff is out of scope here; use the staff param
     processed_by: staff.id || null,
-    notes: buyInChargeNotes({ tournament, entry, memberTag }),
+    notes: idExpiredOverride
+      ? withIdExpiredOverrideMarker(buyInChargeNotes({ tournament, entry, memberTag }), 500)
+      : buyInChargeNotes({ tournament, entry, memberTag }),
     ...(chargeKey ? { idempotency_key: chargeKey } : {}),
   });
   if (error && chargeKey && isUniqueViolation(error)) {
@@ -1007,6 +1014,41 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       }
     }
 
+    // Expired-ID stop for Title 31 cash (2026-12-22, expiredIdStop.js), before
+    // any write. The member judged is the one the buy-in row will be tied to
+    // (the same resolveMemberCashTag call recordBuyInCharge makes).
+    let idExpiredOverride = null;
+    const idStopAmount = (tournament.buyin_amount || 0) + (tournament.buyin_fee || 0);
+    if (idStopAmount > 0 && (venueMemberId || player_id)) {
+      let idStopMemberTag = '';
+      try {
+        idStopMemberTag = await resolveMemberCashTag(getSupabase(), tournament.venue_id, { memberId: venueMemberId, playerId: player_id });
+      } catch (tagError) {
+        console.error('[tournaments/register] expired-ID member lookup failed', tagError?.message || tagError);
+        return _result(503, { success: false, error: { code: 'ID_EXPIRY_CHECK_UNAVAILABLE', message: 'Could Not Check The Member\'s ID Expiry, Try Again' } });
+      }
+      const overrideReason = readIdExpiredOverrideReason(body);
+      const approving = overrideReason.supplied && req ? await resolveApprovingStaff(req, staff) : { staff };
+      if (approving.error) {
+        return _result(approving.error.status, { success: false, error: { code: 'MANAGER_APPROVAL_REQUIRED', message: approving.error.message } });
+      }
+      const idStop = await checkExpiredIdStop(getSupabase(), {
+        venueId: tournament.venue_id, memberId: memberTagOf(idStopMemberTag), type: 'buy_in',
+        paymentMethods: [normalizeCashTxPaymentMethod(paymentMethod)], body, approvingStaff: approving.staff,
+        recordedKey: operation?.key || null,
+      });
+      if (!idStop.ok) return _result(idStop.status, { success: false, error: { code: idStop.code, message: idStop.message } });
+      if (idStop.override) {
+        if (!(await recordExpiredIdOverride(idStop.override, {
+          venueId: tournament.venue_id, amount: idStopAmount, type: 'buy_in',
+          operationKey: operation?.key || ticketId || null, route: 'tournament_register', req,
+        }))) {
+          return _result(OVERRIDE_NOT_RECORDED.status, { success: false, error: { code: OVERRIDE_NOT_RECORDED.code, message: OVERRIDE_NOT_RECORDED.message } });
+        }
+        idExpiredOverride = idStop.override;
+      }
+    }
+
     const { data: limits } = limitsResult;
 
     if (limits?.daily_limit) {
@@ -1659,6 +1701,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         // Verified above against this venue's member records; never body.member_id.
         memberId: venueMemberId,
         playerId: player_id,
+        idExpiredOverride: Boolean(idExpiredOverride),
       });
 
       if (cashTxError) {

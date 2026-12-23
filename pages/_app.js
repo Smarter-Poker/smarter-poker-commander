@@ -172,6 +172,9 @@ const PUBLIC_SCREEN_ROUTES = new Set([
   // Paper output: the league poster prints without the app header. Its data
   // still comes from staff-only routes.
   '/commander/leagues/print',
+  // Paper output: the cage down slip prints without the app header. Blank
+  // slips carry no data; entering them is the staff page /commander/cashier/cage-down.
+  '/commander/cashier/cage-down-slip',
   '/commander/tournaments/[id]/clock-display',
   '/commander/tournaments/[id]/seating-display',
   '/commander/tournaments/[id]/structure-display',

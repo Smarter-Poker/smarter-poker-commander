@@ -283,7 +283,11 @@
 .eventActions { display: flex; flex-wrap: wrap; gap: 8px; }
 .eventPrimary { flex: 1 1 180px; min-height: 46px; padding: 8px 14px; font-size: 16px; }
 .eventSecondary { flex: 0 1 auto; min-height: 46px; padding: 8px 14px; font-size: 13px; font-weight: 700; }
-.footRow { display: flex; justify-content: flex-end; padding-top: 14px; border-top: 1px solid var(--sd-border, #2f4a64); }
+/* Keys in a foot row never touch: a gap, and they wrap on a narrow sheet. */
+.footRow { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; padding-top: 14px; border-top: 1px solid var(--sd-border, #2f4a64); }
+/* A foot row of equal choices (not Cancel / Confirm): equal widths, one column when narrow. */
+.footChoices { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.footChoices > * { width: 100%; justify-content: center; }
 .footKey { min-height: 48px; padding: 8px 18px; font-size: 15px; font-weight: 700; gap: 10px; }
 .camera { position: relative; overflow: hidden; border: 1px solid #46627d; border-radius: 12px; background: #000; box-shadow: var(--sd-field-depth); }
 .camera video { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
