@@ -41,7 +41,7 @@ import { verifySameOperatorSisterVenues } from './freerollSecurity';
 import { PLAYER_STATS_COLUMNS, QUALIFICATION_COLUMNS } from './rewardPointsRetirement';
 import { computeReferralAndIronmanBonuses } from './freerollPhase5Engine';
 import { computeOffPeakOverlapMinutes } from './freerollOffPeak';
-import { fetchVenueTimeZone } from './venueTimeZone';
+import { fetchVenueBusinessContext } from './venueTimeZone';
 import { readAllPages } from './pagedRead';
 
 export { computeOffPeakOverlapMinutes };
@@ -639,7 +639,7 @@ export async function runFreerollQualificationSync(
   }
 
   const existingByPlayer = await loadExistingQualificationsForSync(supabase, freerollId);
-  const venueTimeZone = await fetchVenueTimeZone(supabase, venueId);
+  const { timeZone: venueTimeZone } = await fetchVenueBusinessContext(supabase, venueId);
 
   const [tabletInfo, disputesInfo, priorSeriesInfo] = await Promise.all([
     queryBestEffortOccupiedTabletSeats(
