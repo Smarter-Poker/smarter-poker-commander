@@ -27,6 +27,8 @@ import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeat
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
+import { matchEntrySnapshot } from '../../../../src/lib/commander/tournamentTicket';
+import { seatMovePatch } from '../../../../src/lib/commander/seatMovePatch';
 import { runInBatches } from '../../../../src/lib/commander/batchAsync';
 import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
 import { buildKeepApartAvoidancePlan } from '../../../../src/lib/commander/tournamentAnalytics';
@@ -104,7 +106,7 @@ export default async function handler(req, res) {
       ({ rows: allEntries } = await readAllPages(
         () => getSupabase()
           .from('commander_tournament_entries')
-          .select('id, player_id, player_name, status, table_number, seat_number, current_chips')
+          .select('id, player_id, player_name, status, table_number, seat_number, current_chips, metadata')
           .eq('tournament_id', tournamentId)
           .in('status', ['registered', 'seated', 'active']),
         { maxRows: 50000 }
@@ -355,25 +357,29 @@ export default async function handler(req, res) {
     // Apply assignments in bounded concurrent batches; each is a single-row write.
     // Chips are granted ONLY to entries that do not have a stack yet. A player
     // who already has chips (already active, or rebought before the draw ran)
-    // must never be reset to the starting stack by a seat draw. Likewise an
-    // already-'active' player keeps that status rather than being demoted.
+    // must never be reset to the starting stack by a seat draw.
     const chips = tournament.starting_chips || 0;
     const toSeatById = new Map(toSeat.map(e => [e.id, e]));
     const batchOutcomes = await runInBatches(assignments, 10, async (a) => {
       const source = toSeatById.get(a.entry_id);
-      const hasChips = Number(source?.current_chips) > 0;
-      const payload = {
-        table_number: a.table_number,
-        seat_number: a.seat_number,
-        status: source?.status === 'active' ? 'active' : 'seated'
-      };
+      const hasChips = Number(source.current_chips) > 0;
+      // Drawn into a chair is not sat in it: the dealer there checks them.
+      const payload = seatMovePatch(source, { table: a.table_number, seat: a.seat_number }, {
+        actor: staff.display_name || staff.name || 'Staff',
+        metadata: { move_reason: 'seat_draw' },
+      });
       if (!hasChips && chips > 0) payload.current_chips = chips;
 
-      const { error } = await getSupabase()
+      const write = getSupabase()
         .from('commander_tournament_entries')
         .update(payload)
         .eq('id', a.entry_id)
         .eq('tournament_id', tournamentId);
+      const { data: saved, error } = await matchEntrySnapshot(write, source).select('id').maybeSingle();
+      if (!error && !saved) {
+        const message = `${a.player_name || 'This Player'} Changed On Another Device`;
+        return { errorRow: { entry_id: a.entry_id, player_name: a.player_name, code: 'ENTRY_CHANGED', error: message, message, collision: false } };
+      }
       // One player's collision must NOT abort the draw. The rest of the field
       // still gets seated and the failures are reported row by row.
       // uq_commander_entries_live_seat rejects a chair that was claimed after

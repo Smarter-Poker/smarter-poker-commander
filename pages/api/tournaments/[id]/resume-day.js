@@ -22,6 +22,8 @@
  * bag-and-tag that closed the previous day RELEASED the tables back to the
  * room, so the floor has to assign them again before the field can sit down.
  */
+import { seatMovePatch } from '../../../../src/lib/commander/seatMovePatch';
+import { notifySeatTables } from '../../../../src/lib/commander/seatTableSync';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { secureShuffle } from '../../../../src/lib/commander/secureShuffle';
 import { guardStaff } from '../../../../src/lib/commander/auth';
@@ -361,25 +363,23 @@ export default async function handler(req, res) {
     const errors = [];
 
     await runInBatches(assignments, 10, async (a) => {
-      const { error: uErr } = await getSupabase()
+      const { data: saved, error: uErr } = await getSupabase()
         .from('commander_tournament_entries')
         .update({
-          status: 'seated',
-          table_number: a.table_number,
-          seat_number: a.seat_number,
+          // Yesterday's dealer check says nothing about today's chair.
+          ...seatMovePatch({ status: 'bagged', metadata: a.metadata }, { table: a.table_number, seat: a.seat_number }, {
+            at: resumedAt,
+            metadata: { resumed_at: resumedAt, resumed_day: targetDay, resumed_chips: a.chips },
+          }),
           current_chips: a.chips,
-          metadata: {
-            ...a.metadata,
-            resumed_at: resumedAt,
-            resumed_day: targetDay,
-            resumed_chips: a.chips
-          }
         })
         .eq('id', a.entry_id)
         .eq('tournament_id', tournamentId)
         // Only a still-bagged entry can be resumed, so a double-tap writes
         // zero rows instead of re-seating a player who already sat down.
-        .eq('status', 'bagged');
+        .eq('status', 'bagged')
+        .select('id')
+        .maybeSingle();
 
       if (uErr) {
         // One returning player's collision must not abort the whole resume:
@@ -395,6 +395,11 @@ export default async function handler(req, res) {
         // `message` is the field this route has always used; `error` and
         // `collision` are the shared shape.
         errors.push({ ...row, message: row.error });
+      } else if (!saved) {
+        // Another request seated this player first, in a different chair. This
+        // draw's chair is not theirs, so it gets no card.
+        const message = `${a.player_name || 'This Player'} Was Already Seated By Another Device`;
+        errors.push({ entry_id: a.entry_id, player_name: a.player_name, code: 'ENTRY_CHANGED', error: message, message, collision: false });
       } else {
         seatedNow.push(a);
       }
@@ -402,6 +407,12 @@ export default async function handler(req, res) {
 
     const collided = countCollisions(errors);
 
+    if (seatedNow.length === 0 && errors.every(e => e.code === 'ENTRY_CHANGED')) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'DAY_ALREADY_RESUMED', message: 'Another Device Already Brought These Players Back. Reload The Table Map.' }
+      });
+    }
     if (seatedNow.length === 0) {
       return res.status(500).json({
         success: false,
@@ -435,6 +446,13 @@ export default async function handler(req, res) {
         tournamentId, code: tUpdateErr.code, message: tUpdateErr.message, details: tUpdateErr.details
       });
     }
+
+    notifySeatTables({
+      venueId: tournament.venue_id,
+      tournamentId,
+      tables: seatedNow.map(a => a.table_number),
+      reason: 'day_resumed',
+    });
 
     // ── Seat assignment cards ──
     let venueName = '';
