@@ -861,7 +861,8 @@ html[data-tv-cursor-idle="1"] * {
   position: relative;
   overflow: visible;
   box-sizing: border-box;
-  will-change: transform;
+  /* Never will-change here: Chromium then keeps the whole 1080p stage at the TV's full pixel ratio
+     (3866x2160 on a Fire TV) and shrinks it again on every frame that anything moves. */
 }
 
 html[data-tv-display-active="1"] [data-tv-stage-canvas] > [data-tv-orientation] {
