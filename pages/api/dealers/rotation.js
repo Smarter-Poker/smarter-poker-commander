@@ -22,9 +22,10 @@ import {
   summarizeShiftDowns,
 } from '../../../src/lib/commander/dealerRotation';
 import { dealersInPool } from '../../../src/lib/commander/dealerPool';
-import { dealerRestScore } from '../../../src/lib/commander/dealerString';
+import { dealerRestScore, isOnTimedBreak } from '../../../src/lib/commander/dealerString';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
+import { settleBreakTableBreaks } from '../../../src/lib/commander/dealerBreakTable';
 
 const BREAK_GAP_MS = 10 * 60 * 1000;
 const OVERDUE_CONSECUTIVE_DOWNS = 4;
@@ -186,7 +187,7 @@ export function computeBreakQueueAndRelief({
         const did = String(d.id);
         if (activeByDealer.has(did)) return false;
         const status = String(d.current_status || 'available').toLowerCase();
-        if (status === 'off_duty' || status === 'dealing') return false;
+        if (status === 'off_duty' || status === 'dealing' || isOnTimedBreak(d)) return false;
         return isDealerCertifiedForGame(d, targetGame);
       })
       .sort((a, b) => {
@@ -275,6 +276,8 @@ export default async function handler(req, res) {
       const pushInterval = Math.max(15, Math.min(60, Number(req.query?.push_interval_minutes) || DEFAULT_PUSH_INTERVAL_MINUTES));
       const includeTournaments = ['1', 'true'].includes(String(req.query?.include_tournaments || '').toLowerCase());
 
+      // Dealers whose break-table break is over come back before the roster is read.
+      const timedBreaks = await settleBreakTableBreaks(supabase, venueId);
       const [dealersRes, tablesRes, rotationsRes] = await Promise.all([
         supabase
           .from('commander_dealers')
@@ -312,7 +315,8 @@ export default async function handler(req, res) {
         });
       }
 
-      const rawDealers = await dealersInPool(supabase, venueId, dealersRes.data || []);
+      const rawDealers = (await dealersInPool(supabase, venueId, dealersRes.data || []))
+        .map((d) => (timedBreaks.has(String(d.id)) ? { ...d, break_ends_at: timedBreaks.get(String(d.id)) } : d));
       const dealers = staff.isTvDevice
         ? rawDealers.map(({ employee_id: _omit, ...rest }) => rest)
         : rawDealers;
