@@ -351,7 +351,7 @@ export default function Cashier() {
       const scanRes = await commanderFetch('/api/commander/members/scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ qr_code: code, venue_id: venueId, record_visit: false, accept_ticket: looksLikeTicket(code) && !anyFlowOpen && !lookupPending() }),
+        body: JSON.stringify({ qr_code: code, venue_id: venueId, record_visit: false, accept_ticket: (looksLikeTicket(code) && !anyFlowOpen && !lookupPending()) || undefined }),
       });
       const scanJson = await readJson(scanRes);
       if (scanRes.status === 403) {
