@@ -22,6 +22,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { authorizeInternalProbe, recordCronRun } from '../../../src/lib/probe/internalJobAuth';
 import { runCageReconciliation, RUNBOOK_PATH } from '../../../src/lib/commander/cageReconciliationCheck';
 import { drawerRecordFindings } from '../../../src/lib/commander/cashierDrawersRead';
+import { cageExceptionFlagsForLog } from '../../../src/lib/commander/cageExceptionWatchRead';
 import { classifyCashTxType, summarizeCashierDay } from '../cashier';
 import {
   TITLE31_ROW_COLUMNS, MEMBER_HISTORY_LIMIT, aggregateAsOnePlayer, resolveLinkedMembers, title31OwnerOf,
@@ -73,7 +74,15 @@ export default async function handler(req, res) {
     return res.status(500).json({ ok: false, failure_code: 'RECONCILIATION_UNAVAILABLE', error, request_id: requestId, runbook: RUNBOOK_PATH });
   }
 
-  const summary = { ...report, elapsed_ms: Date.now() - startedAt, at: new Date().toISOString(), request_id: requestId, auth: auth.via };
+  // Yesterday's void, refund and quick-void flags per venue, kept on the run
+  // record so the morning reader sees them with the reconciliation. They are
+  // for review and never decide the outcome; the reader never throws and keeps
+  // to its own time budget (LOG_BUDGET_MS) inside this route's 60 s.
+  const cageExceptions = await cageExceptionFlagsForLog(db, { now: Date.now() });
+  const summary = {
+    ...report, cage_exceptions: cageExceptions,
+    elapsed_ms: Date.now() - startedAt, at: new Date().toISOString(), request_id: requestId, auth: auth.via,
+  };
   if (!report.ok) {
     const first = report.findings[0];
     const error = [
@@ -90,7 +99,7 @@ export default async function handler(req, res) {
       ...summary,
     });
   }
-  console.log(`[cage-reconciliation] ok checked=${report.checked} req=${requestId}`);
+  console.log(`[cage-reconciliation] ok checked=${report.checked} cage_exception_flags=${cageExceptions.flags.length} req=${requestId}`);
   await recordCronRun(db, { jobName: CRON_JOB_NAME, startedAt, ok: true, result: summary, tag: '[cage-reconciliation]' });
   return res.status(200).json(summary);
 }
