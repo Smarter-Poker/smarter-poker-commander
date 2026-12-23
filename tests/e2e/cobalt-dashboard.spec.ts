@@ -2844,6 +2844,7 @@ test('a rejected custom TV alert keeps the headline available for review', async
   });
   await dashboard.open('/commander/dashboard?card=displays');
   await page.getByRole('dialog', { name: 'Promotions & Displays' }).getByRole('button', { name: 'TV Displays', exact: true }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByText('Room-Wide TV Controls', { exact: true }).click();
   await page.getByRole('button', { name: 'Custom Alert', exact: true }).click();
   const headline = page.getByRole('textbox', { name: 'Alert Headline' });

@@ -12,6 +12,7 @@ tests/e2e/tournament-setup.spec.ts
 tests/e2e/tournament-tool-switches.spec.ts
 tests/e2e/tournament-clock-screen.spec.ts
 tests/e2e/tv-hub-device-control.spec.ts
+tests/e2e/live-tvs-home.spec.ts
 tests/e2e/tournament-schedule.spec.ts
 tests/e2e/member-directory.spec.ts
 tests/e2e/commander-forms.spec.ts
