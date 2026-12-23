@@ -271,3 +271,64 @@ void it on the Transaction Log if money goes back.
 - Results are `commander_activity_log` rows, event type `station_check`
   (`metadata.station`, `device`, `results`). No card number or PIN is kept.
 - Opening the drawer needs a staff PIN and is logged as No Sale, as always.
+
+## When The Cage Goes Down (2026-12-22)
+
+Commander has no offline mode. When the room's internet drops, the cage keeps
+working on paper and the paper is entered afterwards, row by row, into the
+same ledger.
+
+**Before it happens.** Print a stack of blank slips and keep them at the
+window: `/commander/cashier/cage-down-slip?count=10` (also Print Blank Slips on
+the entry screen). Each sheet has its own serial (`CD-YYMMDD-XXXX`), 15
+numbered rows (time, member card number or name, type, amount, cash or other,
+cashier initials, notes) and the venue name. The page needs no network once
+open, so it can be printed from a device that is already on it.
+
+**While the cage is down.** One transaction per row. Type is `BI` Buy-In, `AO`
+Add-On, `CO` Cash Out, `TP` Time Purchase. Chip fills, table credits,
+memberships, prepaid card time and voids are not taken on paper. Keep the cash
+from paper rows together; it is reconciled against the main bank.
+
+**When it is back.** A manager (owner, manager or admin) opens Cashier, More
+Cashier Tools, Cage Down Slips (`/commander/cashier/cage-down`), types the
+serial and presses Open Slip, then enters each row: row number, the time it
+happened, the member (scan the card or search) or the name on the slip, type,
+amount, tender and initials. Record Row sends it to
+`POST /api/commander/cashier/cage-down`, which runs the cashier POST itself
+(`pages/api/cashier.js`, `handlePost` with operation `cage_down`). Each row
+gets:
+
+- the member tag (`[MEMBER:<uuid>]`, `src/lib/commander/cashMemberTag.js`), so
+  Title 31 totals and Player History count it for that member;
+- the marker `[CAGE DOWN <serial>#<row>]` right after the member tag, followed
+  by `Slip Initials <XX>.` and `Entered <date time> UTC.`, so anyone reading the
+  ledger can see the row was recorded after the fact and find the paper
+  (`parseCageDownMarker` in `src/lib/commander/cashier/cageDownSlip.js`);
+- `created_at` set to the time it happened, so it lands in the right business
+  day, Z-report and Title 31 window. `processed_by` is the manager who entered
+  it;
+- the idempotency key `cashier:<venue>:cage-down:<serial>:<row>`. Entering the
+  same row again changes nothing (the screen says it was already recorded); the
+  same row number with different details is refused with
+  `IDEMPOTENCY_KEY_REUSED`. Check the paper, then void and re-enter if the
+  first entry was wrong.
+
+The summary under the form (`GET /api/commander/cashier/cage-down?serial=`)
+lists the slip's rows with totals by type and by tender. Compare it with the
+paper before filing the slip.
+
+**Refusals.**
+
+| Code | Meaning | Fix |
+| --- | --- | --- |
+| `DAY_CLOSED` | The business day the slip time falls in has a filed close (an earlier day always counts as closed; today counts unless the owner reopened the room). | Reopen that day with the Owner PIN, then enter the row. |
+| `CAGE_DOWN_DAY_CHECK_UNAVAILABLE` | The close state of that day could not be read. Nothing was written. | Try again. |
+| `CAGE_DOWN_DRAWER_OPEN` | The manager entering slips has an open cash drawer. The database puts every new row in the open drawer of the person who records it, so the paper cash would land in that drawer. | Close the drawer, or enter from a manager session without one. Rows then land in the main bank. |
+| `CAGE_DOWN_DRAWER_CHECK_UNAVAILABLE` | The drawer state could not be read. Nothing was written. | Try again. |
+| `CAGE_DOWN_BAD_SERIAL`, `CAGE_DOWN_BAD_ROW`, `CAGE_DOWN_BAD_TIME`, `CAGE_DOWN_FUTURE_TIME`, `CAGE_DOWN_TOO_OLD` | Serial not as printed, row outside 1 to 50, time missing, in the future, or more than 7 days old. | Correct the entry. |
+| `CAGE_DOWN_BAD_TYPE`, `CAGE_DOWN_BAD_METHOD`, `CAGE_DOWN_UNSUPPORTED` | Not a Buy-In, Add-On, Cash Out or Time Purchase; comp, credit or marker tender; or a session, split tender or prepaid card. | These go through their own cage screens once the cage is back. |
+
+Every other cage rule applies exactly as at the window: amount limits, the
+member must belong to this room, responsible gaming (self-exclusion and daily
+limit) for member inflows, and the high-dollar cash-out second approval.

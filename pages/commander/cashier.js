@@ -989,6 +989,7 @@ export default function Cashier() {
                   }}
                 />
               )}
+              {toolsOpened && <SatinButton className="self-start px-3 py-1.5" size="sm" onClick={() => router.push('/commander/cashier/cage-down')}>Cage Down Slips</SatinButton>}
               {showLog && (
                 <CashierTransactionLogPanel
                   venueId={venueId} businessDate={businessDate} transactions={transactions} totalCount={transactionTotal}

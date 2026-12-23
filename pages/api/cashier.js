@@ -51,6 +51,8 @@ import {
   MEMBER_HISTORY_COLUMNS, memberTagFor, normalizeMemberId, resolveLinkedMembers,
   exactNamePattern, ledgerNameKey, memberNamesToMatch, readOptionalPlayerName,
 } from './cashier/title31';
+import { cageDownNote, readCageDownEntry, stripCageDownMarkers } from '../../src/lib/commander/cashier/cageDownSlip';
+import { refuseCageDownWrite } from '../../src/lib/commander/cashier/cageDownGuards.server';
 
 const { guardStaff, guardCageSecondFactor } = commanderAuth;
 
@@ -502,6 +504,18 @@ export async function handlePost(req, res, staff, operation) {
 
     if (denyCrossVenue(res, staff, { venue_id }, 'Cashier Transaction')) return;
 
+    // Cage Down slip rows (2026-12-22): a manager enters paper rows written
+    // while the cage was offline. Same write path; the slip decides the key,
+    // the marker and the real time (src/lib/commander/cashier/cageDownSlip.js).
+    const cageDown = operation === 'cage_down';
+    let cageDownEntry = null;
+    if (cageDown) {
+      if (denyUnlessRole(res, actorStaff, MANAGER_ROLES, 'Cage Down Slip Entry')) return;
+      cageDownEntry = readCageDownEntry(req.body);
+      if (!cageDownEntry.ok) return res.status(400).json({ success: false, code: cageDownEntry.code, error: cageDownEntry.error });
+      if (await refuseCageDownWrite(getSupabase(), res, { venueId: venue_id, occurredAt: cageDownEntry.occurredAt, actorStaff })) return;
+    }
+
     const membershipSale = operation === 'membership';
     if (membershipSale !== (type === 'membership')) {
       return res.status(409).json({ success: false, error: 'Refresh The Cashier To Process A Membership Sale' });
@@ -509,7 +523,7 @@ export async function handlePost(req, res, staff, operation) {
 
     // No cage writes into a business day that Close Day has filed (O-6).
     // The prepaid RPC checks the filed day after looking up a committed retry.
-    if (!membershipSale && !req.body?.prepaid_card && await refuseIfDayClosed(getSupabase(), res, venue_id)) return;
+    if (!membershipSale && !req.body?.prepaid_card && !cageDown && await refuseIfDayClosed(getSupabase(), res, venue_id)) return;
 
     if (!VALID_TYPES.includes(type)) {
       return res.status(400).json({ success: false, error: 'Invalid Transaction Type' });
@@ -519,7 +533,7 @@ export async function handlePost(req, res, staff, operation) {
       return res.status(400).json({ success: false, error: 'Valid Table Number Required' });
     }
 
-    const clientIdempotencyKey = readCashierIdempotencyKey(req);
+    const clientIdempotencyKey = cageDown ? cageDownEntry.clientKey : readCashierIdempotencyKey(req);
     if (!clientIdempotencyKey) {
       return res.status(400).json({
         success: false,
@@ -576,7 +590,8 @@ export async function handlePost(req, res, staff, operation) {
     const defaultMethod = isTableChipOp ? 'chips' : 'cash';
     const normalizedMethod = normalizeCashTxPaymentMethod(payment_method, defaultMethod);
 
-    let notes = stripForgedCompTags(rawNotes);
+    // Only the slip path writes a [CAGE DOWN ...] marker.
+    let notes = cageDown ? cageDownNote(cageDownEntry, stripForgedCompTags(rawNotes)) : stripCageDownMarkers(stripForgedCompTags(rawNotes));
     if (type === 'chip_fill') {
       const prefix = '[CHIP FILL]';
       if (!notes) notes = `${prefix} Table #${parsedTableNumber}`;
@@ -653,6 +668,7 @@ export async function handlePost(req, res, staff, operation) {
       processed_by: actorStaff.id,
       notes,
       idempotency_key: idempotencyKey,
+      ...(cageDown ? { created_at: cageDownEntry.occurredAt } : {}),
     };
 
     if (membershipSale) {
@@ -867,6 +883,7 @@ export async function handlePost(req, res, staff, operation) {
         method: normalizedMethod,
         table_number: baseRow.table_number,
         ...(linkedMemberId ? { member_id: linkedMemberId } : {}),
+        ...(cageDown ? { cage_down: { serial: cageDownEntry.serial, row: cageDownEntry.row, occurred_at: cageDownEntry.occurredAt } } : {}),
       },
       req,
     });
