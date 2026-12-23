@@ -9,6 +9,7 @@ import { isTabletTheme, tabletTheme } from '../../src/lib/commander/tabletTheme'
 import crypto from 'node:crypto';
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff, guardManager } from '../../src/lib/commander/auth';
+import { mergeRolesError } from '../../src/lib/commander/waitlistMergeRoles';
 import { guardStaffOrTvRead, invalidateDeviceRevocationCache } from '../../src/lib/commander/deviceCredential';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
@@ -952,6 +953,11 @@ function validateSettingsPayload(updates) {
     if (updates.desk_customization && updates.desk_customization.desk_stations !== undefined) {
       const stationsErr = validateDeskStations(updates.desk_customization.desk_stations);
       if (stationsErr) return stationsErr;
+    }
+    // Who may merge waitlist games: only role names the role guard knows.
+    if (updates.desk_customization && updates.desk_customization.mergeRoles !== undefined) {
+      const mergeRolesErr = mergeRolesError(updates.desk_customization.mergeRoles);
+      if (mergeRolesErr) return mergeRolesErr;
     }
   }
 

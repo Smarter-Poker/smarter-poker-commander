@@ -6,8 +6,10 @@ import { promiseLike } from './helpers/memoryDb';
 import { feederList, feederLists, mergeChoices, mergePreview, readMainTable } from '../../src/lib/commander/waitlistMerge';
 import { planMustMoveChain } from '../../src/lib/commander/mustMoveChain';
 
-const mocks = vi.hoisted(() => ({ rpc: vi.fn(), guard: vi.fn(), signer: vi.fn() }));
-vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => ({ rpc: mocks.rpc }) }));
+const mocks = vi.hoisted(() => ({ rpc: vi.fn(), guard: vi.fn(), signer: vi.fn(), settings: vi.fn() }));
+// The room's own choice of who may merge (desk_customization.mergeRoles) is read from its settings row.
+const settingsTable = () => ({ select: () => ({ eq: () => ({ maybeSingle: () => mocks.settings() }) }) });
+vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => ({ rpc: mocks.rpc, from: settingsTable }) }));
 vi.mock('../../src/lib/apiRateLimit', () => ({ LIMITS: { write: {} }, applyRateLimit: () => true }));
 vi.mock('../../src/lib/commander/auth', () => ({ guardWriteStaff: mocks.guard }));
 vi.mock('../../src/lib/commander/deskGameSigner', () => ({ requireDeskGameSigner: mocks.signer }));
@@ -26,6 +28,7 @@ describe('merging two desk columns that are one game', () => {
     vi.resetAllMocks();
     mocks.guard.mockResolvedValue({ id: 'terminal', venue_id: 1996, role: 'owner' });
     mocks.signer.mockResolvedValue({ id: 'verified-signer', role: 'floor' });
+    mocks.settings.mockResolvedValue({ data: null, error: null });
     mocks.rpc.mockImplementation(() => promiseLike({ data: { label: 'PLO2510 2/5', moved_waiting: 3 } }));
   });
 

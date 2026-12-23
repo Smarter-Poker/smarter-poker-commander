@@ -15,6 +15,7 @@ import { isEnterableStaffPin, STAFF_PIN_ENTRY_MAX } from '../../../lib/commander
 import { lighten } from '../../../lib/commander/colorUtils';
 import { titleCase } from '../../../lib/commander/formatters';
 import { SMARTERDESIGN_WAITLIST_COLORS as SD_STD, applySmarterDesignWaitlistColors, isSmarterDesignWaitlistColors } from '../../../lib/commander/waitlistBoardPreset';
+import { MERGE_ROLE_CHOICES, chosenMergeRoles, mergeRoleTitle } from '../../../lib/commander/waitlistMergeRoles';
 
 function makeBtn(c) {
   return {
@@ -419,7 +420,25 @@ export function WaitlistDeskSettingsModal({
   const tabs = [
     { id: 'colors', label: 'Colors' },
     { id: 'branding', label: 'Logo & Branding' },
+    { id: 'permissions', label: 'Merge Games' },
   ];
+
+  // Who may sign Merge Game, Set Main Game and Undo Merge with their PIN. Saved with the
+  // rest of this dialog (desk_customization.mergeRoles); the server reads the same list.
+  const mergeRolesOn = chosenMergeRoles(draft);
+  const toggleMergeRole = (role) => update('mergeRoles', MERGE_ROLE_CHOICES
+    .filter(choice => (choice === role ? !mergeRolesOn.includes(choice) : mergeRolesOn.includes(choice))));
+  const roleKey = (on, locked) => ({
+    display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', width: '100%',
+    padding: '12px 14px', borderRadius: '8px', fontSize: '14px', fontWeight: 700, color: '#F2F7FF',
+    cursor: locked ? 'default' : 'pointer', textAlign: 'left',
+    background: on
+      ? 'linear-gradient(180deg, #2A74D6 0%, #1054AE 14%, #1054AE 86%, #0A3A7C 100%)'
+      : 'linear-gradient(180deg, #1B3653 0%, #0F2236 14%, #0F2236 86%, #06101C 100%)',
+    border: on ? '1px solid #4C8FE6' : '1px solid #2A4560',
+    boxShadow: 'var(--sd-key-depth, inset 0 1px 0 rgba(255,255,255,0.14), 0 2px 6px rgba(0,0,0,0.5))',
+    opacity: locked ? 0.85 : 1,
+  });
 
   const colorFields = [
     { key: 'headerColor', label: 'Column Header' },
@@ -549,6 +568,31 @@ export function WaitlistDeskSettingsModal({
                   style={{ width: '100%', padding: '10px 12px', background: '#0F2236', border: '1px solid #2A4560', borderRadius: '6px', color: '#F2F7FF', fontSize: '14px', boxSizing: 'border-box' }}
                 />
               </div>
+            </div>
+          )}
+
+          {activeTab === 'permissions' && (
+            <div data-testid="merge-roles-settings" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div>
+                <div style={{ fontSize: '14px', fontWeight: 700, color: '#F2F7FF' }}>Who May Merge Games</div>
+                <div style={{ fontSize: '12px', color: '#BDD0E2', marginTop: '4px' }}>
+                  These Roles May Sign Merge Game, Set Main Game And Undo Merge With Their PIN
+                </div>
+              </div>
+              <button type="button" disabled aria-pressed="true" style={roleKey(true, true)}>
+                <span>Owner And Manager</span>
+                <span style={{ fontSize: '12px', fontWeight: 600 }}>Always</span>
+              </button>
+              {MERGE_ROLE_CHOICES.map((role) => {
+                const on = mergeRolesOn.includes(role);
+                return (
+                  <button key={role} type="button" aria-pressed={on} data-testid={`merge-role-${role}`}
+                    onClick={() => toggleMergeRole(role)} style={roleKey(on, false)}>
+                    <span>{mergeRoleTitle(role)}</span>
+                    <span style={{ fontSize: '12px', fontWeight: 600 }}>{on ? 'Allowed' : 'Not Allowed'}</span>
+                  </button>
+                );
+              })}
             </div>
           )}
 
