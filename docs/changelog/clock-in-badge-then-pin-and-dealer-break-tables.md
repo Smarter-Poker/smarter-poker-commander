@@ -86,3 +86,9 @@ was relieved.
   now takes badge and PIN)
 - `tests/e2e/tablet-quick-claim-and-staff-qr.spec.ts` (tablet points to the
   Time Clock)
+
+## Dashboard first load
+
+Main itself was 0.01 kB over the dashboard's first-load limit after #827, which
+blocked every PR. This change carries commit 4c331c25 from #849 unchanged (the
+popup artwork list loads with the tools dialog). The budget is not raised.
