@@ -114,6 +114,15 @@ export function decideExpiredIdStop({ counts, memberId, idExpired, approvingStaf
  * (the request body, for the override reason), approvingStaff (the PIN
  * override staff or the device session), now (tests).
  *
+ * recordedKey (REQUIRED, may be null only where the route answers a repeat
+ * before calling this): the commander_cash_transactions.idempotency_key the
+ * route writes. A stop never refuses an operation that is already recorded:
+ * an override send whose answer was lost is retried by the cashier without
+ * the override, and refusing that retry made the cashier override again
+ * under a new key, a second row for one payment (2026-12-22). When the key is
+ * on file the stop steps aside ({ ok: true, alreadyRecorded: true }) and the
+ * route's own replay answers.
+ *
  * Returns { ok: true, override: null } to carry on,
  *         { ok: true, override: { reason, manager, memberId } } to carry on
  *           under a manager override (call recordExpiredIdOverride before the
@@ -123,7 +132,9 @@ export function decideExpiredIdStop({ counts, memberId, idExpired, approvingStaf
  */
 export async function checkExpiredIdStop(supabase, {
   venueId, memberId, type, paymentMethods, notes = null, body = null, approvingStaff = null, now = new Date(),
+  recordedKey,
 } = {}) {
+  if (recordedKey === undefined) throw new Error('checkExpiredIdStop: recordedKey is required (null only where the route answers a repeat first)');
   const cleanMemberId = normalizeMemberId(typeof memberId === 'string' ? memberId : (memberId == null ? '' : String(memberId)));
   const counts = countsTowardTitle31({ type, paymentMethods, notes });
   if (!counts || !cleanMemberId) return { ok: true, override: null };
@@ -163,7 +174,22 @@ export async function checkExpiredIdStop(supabase, {
   if (verdict.action === 'override') {
     return { ok: true, override: { reason: verdict.reason, manager: verdict.manager, memberId: cleanMemberId } };
   }
-  return { ok: false, status: verdict.status, code: verdict.code, message: verdict.message };
+  const refusal = { ok: false, status: verdict.status, code: verdict.code, message: verdict.message };
+  if (!recordedKey) return refusal;
+  try {
+    let q = supabase.from('commander_cash_transactions').select('id').eq('idempotency_key', String(recordedKey));
+    if (venueId !== undefined && venueId !== null) q = q.eq('venue_id', venueId);
+    const { data, error } = await q.limit(1);
+    if (error) throw error;
+    if (Array.isArray(data) ? data.length > 0 : Boolean(data)) return { ok: true, override: null, alreadyRecorded: true };
+  } catch (err) {
+    console.error('[expiredIdStop] recorded-key lookup failed:', err?.message || err);
+    return {
+      ok: false, status: 503, code: 'ID_EXPIRY_CHECK_UNAVAILABLE',
+      message: 'Could Not Check Whether This Was Already Recorded, Try Again',
+    };
+  }
+  return refusal;
 }
 
 /**
@@ -264,6 +290,8 @@ export async function refuseTournamentChargeIfIdExpired(supabase, req, res, {
   if (approving.error) return send(approving.error.status, 'MANAGER_APPROVAL_REQUIRED', approving.error.message);
   const stop = await checkExpiredIdStop(supabase, {
     venueId, memberId, type, paymentMethods: ['cash'], body: req?.body, approvingStaff: approving.staff,
+    // Callers skip this on a replay too (isReplay); the charge key is the ledger key.
+    recordedKey: operationKey,
   });
   if (!stop.ok) return send(stop.status, stop.code, stop.message);
   if (stop.override && !(await recordExpiredIdOverride(stop.override, { venueId, amount, type, operationKey, route, req }))) {

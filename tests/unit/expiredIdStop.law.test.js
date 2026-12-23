@@ -167,3 +167,23 @@ describe('the cashier client handles the refusal', () => {
       .toMatch(/'cashier-id-expired-stop': 'src\/components\/commander\/cashier\/CashierIdExpiredStopDialog\.jsx'/);
   });
 });
+
+describe('the stop never refuses a recorded operation (2026-12-22 double post)', () => {
+  it('every route that calls checkExpiredIdStop names the ledger key it writes', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { execSync } = await import('node:child_process');
+    const files = execSync("grep -rl 'checkExpiredIdStop(' pages src --include=*.js", { encoding: 'utf8' })
+      .trim().split('\n').filter((f) => f && !f.endsWith('src/lib/commander/expiredIdStop.js.map'));
+    const missing = [];
+    for (const f of files) {
+      const src = readFileSync(f, 'utf8');
+      const calls = src.split('checkExpiredIdStop(').slice(1);
+      for (const call of calls) {
+        if (call.startsWith('supabase, {\n  venueId, memberId, type, paymentMethods')) continue; // the definition
+        const args = call.slice(0, call.indexOf('});') + 3);
+        if (!/recordedKey:/.test(args)) missing.push(f);
+      }
+    }
+    expect(missing, 'pass recordedKey (null only where the route answers a repeat before the stop, with a comment)').toEqual([]);
+  });
+});

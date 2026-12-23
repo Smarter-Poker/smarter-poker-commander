@@ -131,7 +131,7 @@ describe('the rule, pure', () => {
 describe('checkExpiredIdStop reads the member and the venue day on the server', () => {
   const check = async (over) => {
     const { checkExpiredIdStop } = await import('../../src/lib/commander/expiredIdStop');
-    return checkExpiredIdStop(state.sb, { venueId: 10, type: 'buy_in', paymentMethods: ['cash'], approvingStaff: CASHIER, ...over });
+    return checkExpiredIdStop(state.sb, { venueId: 10, type: 'buy_in', paymentMethods: ['cash'], approvingStaff: CASHIER, recordedKey: null, ...over });
   };
 
   it('expired + counting = refuse; current, no expiry on file, walk-up, other room, non-cash = allow', async () => {
@@ -160,7 +160,7 @@ describe('checkExpiredIdStop reads the member and the venue day on the server', 
   it('a member record that cannot be read is a 503, never a pass', async () => {
     const broken = { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: { message: 'timeout' } }) }) }) }) };
     const { checkExpiredIdStop } = await import('../../src/lib/commander/expiredIdStop');
-    expect(await checkExpiredIdStop(broken, { venueId: 10, memberId: EXPIRED, type: 'buy_in', paymentMethods: ['cash'] }))
+    expect(await checkExpiredIdStop(broken, { venueId: 10, memberId: EXPIRED, type: 'buy_in', paymentMethods: ['cash'], recordedKey: null }))
       .toMatchObject({ ok: false, status: 503, code: 'ID_EXPIRY_CHECK_UNAVAILABLE' });
   });
 
@@ -258,6 +258,44 @@ describe('cashier POST: refused before any write, override once, cleared by an u
     state.override = null;
     expect((await post({ member_id: EXPIRED })).statusCode).toBe(409);
     expect(rows()).toHaveLength(1);
+  });
+
+  it('the override answer is lost and the retry comes without it: the retry is the replay, never a refusal or a second row', async () => {
+    // The 2026-12-22 double post: refusing a recorded operation made the
+    // cashier override again under a new key.
+    state.override = MANAGER;
+    const key = 'cashier_lost-override-answer-abcdefgh';
+    const first = await post({ member_id: EXPIRED, id_expired_override_reason: 'Renewal receipt seen' }, { 'x-staff-override': JSON.stringify(MANAGER), 'x-idempotency-key': key });
+    expect(first.statusCode).toBe(201);
+    state.override = null;
+    const retry = await post({ member_id: EXPIRED }, { 'x-idempotency-key': key });
+    expect(retry.statusCode).toBe(200);
+    expect(retry.body.replayed).toBe(true);
+    expect(rows()).toHaveLength(1);
+    // A new operation for the same member is still stopped.
+    expect((await post({ member_id: EXPIRED })).statusCode).toBe(409);
+    expect(rows()).toHaveLength(1);
+  });
+
+  it('a recorded-key lookup that fails refuses with 503, never a pass and never a plain stop', async () => {
+    const { checkExpiredIdStop } = await import('../../src/lib/commander/expiredIdStop');
+    const failing = {
+      from(table) {
+        if (table === 'commander_members') return state.sb.from(table);
+        const q = { select: () => q, eq: () => q, limit: async () => ({ data: null, error: new Error('down') }) };
+        return q;
+      },
+    };
+    const r = await checkExpiredIdStop(failing, {
+      venueId: 10, memberId: EXPIRED, type: 'buy_in', paymentMethods: ['cash'], body: {}, approvingStaff: CASHIER,
+      recordedKey: 'cashier_x', now: new Date('2026-12-22T18:00:00Z'),
+    });
+    expect(r).toMatchObject({ ok: false, status: 503, code: 'ID_EXPIRY_CHECK_UNAVAILABLE' });
+  });
+
+  it('every caller names the ledger key it writes (recordedKey), or the stop throws', async () => {
+    const { checkExpiredIdStop } = await import('../../src/lib/commander/expiredIdStop');
+    await expect(checkExpiredIdStop(state.sb, { venueId: 10, memberId: EXPIRED, type: 'buy_in', paymentMethods: ['cash'] })).rejects.toThrow(/recordedKey is required/);
   });
 
   it('an override the audit log cannot record is refused and writes nothing', async () => {

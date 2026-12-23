@@ -1247,6 +1247,7 @@ async function collectDuesFor(league, staff, body) {
   if (approving.error) return { ok: false, status: approving.error.status, code: 'MANAGER_APPROVAL_REQUIRED', message: approving.error.message };
   const idStop = await checkExpiredIdStop(sb, {
     venueId, memberId: memberTagOf(memberTag), type: 'membership', paymentMethods: [method], body, approvingStaff: approving.staff,
+    recordedKey: `league-dues:${league.id}:${p.player_key}`.slice(0, 200),
   });
   if (!idStop.ok) return { ok: false, status: idStop.status, code: idStop.code, message: idStop.message };
   let duesNotes = placeMemberTag(`League dues: ${league.name}${league.season ? ` (${league.season})` : ''}`, memberTag, { maxLength: 500 });

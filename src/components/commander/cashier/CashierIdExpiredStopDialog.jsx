@@ -106,6 +106,7 @@ export default function CashierIdExpiredStopDialog({
               maxLength={200}
               rows={3}
               autoFocus
+              className="w-full px-3 py-2.5 text-sm resize-y"
             />
             <p className={dlg.hint}>{`At Least ${ID_EXPIRED_OVERRIDE_REASON_MIN} Characters. A Manager Or Owner PIN Is Asked Next, And The Override Is Recorded For This Transaction Only.`}</p>
             <div className={dlg.footRow}>
@@ -125,7 +126,7 @@ export default function CashierIdExpiredStopDialog({
             <p className={dlg.hint}>
               {`The ID On File For ${memberName} Has Expired. Cash That Counts Toward Title 31 Cannot Be Taken Or Paid Until An Updated ID Is Captured. Nothing Was Recorded.`}
             </p>
-            <div className={dlg.footRow}>
+            <div className={`${dlg.footRow} ${dlg.footChoices}`}>
               {canCapture && (
                 <SatinButton className="px-4 py-2" variant="primary" data-testid="cashier-id-expired-capture" onClick={() => setStep('capture')}>
                   <IdCard className="w-4 h-4" aria-hidden="true" /> Capture Updated ID

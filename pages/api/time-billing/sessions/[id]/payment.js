@@ -203,6 +203,7 @@ export default async function handler(req, res) {
       const idStop = await checkExpiredIdStop(getSupabase(), {
         venueId: session.venue_id, memberId: session.member_id || null, type: 'time_purchase',
         paymentMethods: [dbPaymentMethod], body: req.body, approvingStaff: actorStaff,
+        recordedKey: claimKey,
       });
       if (!idStop.ok) return res.status(idStop.status).json({ success: false, code: idStop.code, error: idStop.message });
       let rowNotes = noteParts.join(' | ');

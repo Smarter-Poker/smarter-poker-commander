@@ -543,6 +543,8 @@ async function payEntry(req, res, { tournament, entry }, staff) {
     const idStop = await checkExpiredIdStop(getSupabase(), {
       venueId: tournament.venue_id, memberId: memberTagOf(payoutMember.memberTag), type: 'cash_out',
       paymentMethods: [paymentMethod], body: req.body, approvingStaff: approving.staff,
+      // A recorded payout was already answered (ALREADY_PAID, loadPayRows) above.
+      recordedKey: null,
     });
     if (!idStop.ok) return res.status(idStop.status).json({ success: false, error: { code: idStop.code, message: idStop.message } });
     if (idStop.override) {

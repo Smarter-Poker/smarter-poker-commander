@@ -664,6 +664,7 @@ export async function handlePost(req, res, staff, operation) {
       || (req.body?.prepaid_card ? req.body.prepaid_card.member_id : null);
     const idStop = await checkExpiredIdStop(getSupabase(), {
       venueId: venue_id, memberId: idStopMemberId, type, notes: baseRow.notes, body: req.body, approvingStaff: actorStaff,
+      recordedKey: idempotencyKey,
       paymentMethods: Array.isArray(req.body?.split_tender)
         ? req.body.split_tender.map((leg) => normalizeCashTxPaymentMethod(leg?.method)) : [normalizedMethod],
     });

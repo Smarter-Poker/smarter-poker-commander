@@ -1035,6 +1035,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       const idStop = await checkExpiredIdStop(getSupabase(), {
         venueId: tournament.venue_id, memberId: memberTagOf(idStopMemberTag), type: 'buy_in',
         paymentMethods: [normalizeCashTxPaymentMethod(paymentMethod)], body, approvingStaff: approving.staff,
+        recordedKey: operation?.key || null,
       });
       if (!idStop.ok) return _result(idStop.status, { success: false, error: { code: idStop.code, message: idStop.message } });
       if (idStop.override) {
