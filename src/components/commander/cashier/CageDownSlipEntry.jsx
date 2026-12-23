@@ -15,7 +15,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../components/seo/SEOHead';
-import CommanderLayout from '../../../components/commander/shared/CommanderLayout';
 import { SatinButton, SatinPanel } from '../../../components/commander/shared/Satin';
 import { SatinInput, SatinSelect } from '../../../components/commander/shared/SatinForms';
 import { getStaffSession } from '../../../lib/commander/clientAuth';
@@ -188,7 +187,7 @@ export default function CageDownSlipEntry() {
   const methodTotals = useMemo(() => Object.entries(summary?.by_method || {}), [summary]);
 
   return (
-    <CommanderLayout title="Cage Down Slips" backHref="/commander/cashier">
+    <>
       <SEOHead title="Commander - Cage Down Slips" description="Club Commander Poker Room Management Tool." noindex={true} />
       <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans p-4 md:p-6" data-testid="cage-down-entry">
         <div className="mx-auto max-w-5xl flex flex-col gap-4">
@@ -338,6 +337,6 @@ export default function CageDownSlipEntry() {
           )}
         </div>
       </div>
-    </CommanderLayout>
+    </>
   );
 }
