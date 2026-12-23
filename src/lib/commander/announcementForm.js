@@ -73,6 +73,42 @@ export function announcementCountLabel(list, nowMs = Date.now(), liveLabel = 'Li
   return c.scheduled > 0 ? `${c.live} ${liveLabel} | ${c.scheduled} Scheduled` : `${c.live} ${liveLabel}`;
 }
 
+/** How long an announcement stays on the screens: one tap instead of a date and time. */
+export const ANNOUNCEMENT_DURATIONS = [
+  { value: 'none', label: 'Until Removed' },
+  { value: '15', label: '15 Min' },
+  { value: '30', label: '30 Min' },
+  { value: '60', label: '1 Hour' },
+  { value: '120', label: '2 Hours' },
+  { value: 'custom', label: 'Pick A Time' },
+];
+
+/** The choices a stored announcement opens the form with. Pure. */
+export function scheduleChoiceFor(announcement = null) {
+  const a = announcement || {};
+  return { start: a.starts_at ? 'later' : 'now', show: a.expires_at ? 'custom' : 'none' };
+}
+
+/**
+ * The form with its start and end resolved from the two choices:
+ * start 'now' clears the start time; a timed 'show' ends that many minutes
+ * after the announcement goes on the screens (its start when that is still
+ * ahead, otherwise now). 'custom' keeps the typed end, 'none' clears it. Pure.
+ */
+export function resolveAnnouncementSchedule(form = {}, { start = 'now', show = 'none' } = {}, nowMs = Date.now()) {
+  const starts_at = start === 'later' ? (form.starts_at || '') : '';
+  let expires_at = '';
+  if (show === 'custom') {
+    expires_at = form.expires_at || '';
+  } else if (show !== 'none') {
+    const minutes = Number(show);
+    const startMs = starts_at ? new Date(starts_at).getTime() : NaN;
+    const base = Number.isFinite(startMs) && startMs > nowMs ? startMs : nowMs;
+    if (Number.isFinite(minutes) && minutes > 0) expires_at = new Date(base + minutes * 60000).toISOString();
+  }
+  return { ...form, starts_at, expires_at };
+}
+
 const announcementForm = {
   announcementScheduleError,
   blankAnnouncementForm,
@@ -80,5 +116,8 @@ const announcementForm = {
   announcementPhase,
   countAnnouncementPhases,
   announcementCountLabel,
+  ANNOUNCEMENT_DURATIONS,
+  scheduleChoiceFor,
+  resolveAnnouncementSchedule,
 };
 export default announcementForm;

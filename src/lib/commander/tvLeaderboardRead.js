@@ -55,19 +55,24 @@ export function tvHoursRow(row) {
 }
 
 /** The members on the TV's three visit boards: most visits, today, and the tier board. */
-export function tvRoster(members, nowMs = Date.now()) {
+export function tvRosterPicks(members, nowMs = Date.now()) {
   const active = (Array.isArray(members) ? members : []).filter((m) => m && m.membership_status === 'active');
   const visits = (m) => Number(m.total_visits) || 0;
   const tier = (m) => TIER_ORDER[String(m.membership_tier || '').toLowerCase()] ?? 99;
   const seen = (m) => Date.parse(m.last_visit || '') || 0;
-  const picked = new Set([
+  return [...new Set([
     ...active.filter((m) => visits(m) > 0).sort((a, b) => visits(b) - visits(a)).slice(0, TV_ROWS),
     ...active.filter((m) => nowMs - seen(m) < 86400000).sort((a, b) => seen(b) - seen(a)).slice(0, TV_ROWS),
     ...active.filter((m) => m.membership_tier && m.membership_tier !== 'daily').sort((a, b) => tier(a) - tier(b) || visits(b) - visits(a)).slice(0, TV_ROWS),
-  ]);
+  ])];
+}
+
+/** `picks` are the same members with their pictures resolved; without it the club photo is used. */
+export function tvRoster(members, nowMs = Date.now(), picks = null) {
+  const active = (Array.isArray(members) ? members : []).filter((m) => m && m.membership_status === 'active');
   return {
     roster_total: active.length,
-    roster: [...picked].map((m) => ({
+    roster: (picks || tvRosterPicks(members, nowMs)).map((m) => ({
       ...only(m, ['photo_url', 'total_visits', 'last_visit', 'membership_tier', 'membership_status', 'created_at']),
       first_name: m.first_name || '', last_name: initial(m.last_name),
     })),
