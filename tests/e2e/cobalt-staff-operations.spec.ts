@@ -154,3 +154,114 @@ test('narrow Staff and Reports pages keep actions, tabs and filter choices in bo
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), path).toBeLessThanOrEqual(1);
   }
 });
+
+for (const width of [390, 1440]) {
+  test(`Staff page tools, scans and saves work from Settings and Edit at ${width}px`, async ({ page, context, baseURL }, info) => {
+    test.setTimeout(120_000);
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    const people = [
+      { id: 'device-fixture', display_name: 'Device Test Owner', role: 'owner', is_active: true, has_pin: true, qr_code: 'STAFF-990001-OWNER1' },
+      { id: 'staff-alexandria', display_name: 'Alexandria Montgomery-Rivera', role: 'dealer', is_active: true, has_pin: false, qr_code: 'STAFF-990001-ALEX01', phone: '111', linked_member_number: 'P-100', user_id: 'u1' },
+      { id: 'staff-morgan', display_name: 'Morgan Lee', role: 'floor', is_active: true, has_pin: true, qr_code: null, phone: '222' },
+    ];
+    await fakeRoom(context, baseURL, (path) => {
+      if (path.startsWith('/staff/venue/')) return { staff: people };
+      if (path === '/dealers/sync-from-staff') return { synced_count: 2, failed_count: 0 };
+      return roomData(path);
+    });
+    const patches: Array<{ id: string; body: unknown }> = [];
+    const tested: string[] = [];
+    await page.route('**/api/commander/staff/staff-*', (route) => {
+      patches.push({ id: route.request().url().split('/').pop()!, body: route.request().postDataJSON() });
+      return route.fulfill({ json: { success: true, data: { staff: {} } } });
+    });
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/commander/staff', { waitUntil: 'domcontentloaded' });
+    await settle(page);
+    await unlockIfGated(page);
+    await page.route('**/api/commander/staff/verify-pin', (route) => {
+      tested.push(route.request().postDataJSON().qr_code);
+      return route.fulfill({ json: { success: true, data: { valid: true, staff: { display_name: 'Tested Person', role: 'dealer' } } } });
+    });
+    // The scanner itself: a fast burst of keys and Enter, as the S740 sends it.
+    const scan = async (code: string) => {
+      await page.waitForTimeout(1700); // the same badge inside 1.5 s is a duplicate
+      await page.keyboard.type(code, { delay: 8 });
+      await page.keyboard.press('Enter');
+    };
+
+    // A long name is shown whole, beside Set PIN and Edit.
+    const name = page.getByRole('heading', { name: 'Alexandria Montgomery-Rivera' });
+    await expect(name).toBeVisible();
+    expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    expect(await name.evaluate((el) => {
+      const range = document.createRange();
+      const text = el.firstChild as Text;
+      return text.data.split(/[ -]/).every((word) => {
+        const at = text.data.indexOf(word);
+        range.setStart(text, at);
+        range.setEnd(text, at + word.length);
+        return range.getClientRects().length === 1;
+      });
+    }), 'no word is broken in two').toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+    await page.screenshot({ path: info.outputPath(`staff-${width}.png`), fullPage: true });
+
+    // Settings: sync says what happened, above the window; a scan goes to the tester.
+    await page.getByTestId('staff-settings-btn').click();
+    const settings = page.getByRole('dialog', { name: 'Staff Settings' });
+    await settings.getByTestId('staff-sync-dealers-btn').click();
+    const message = page.getByText('Synced 2 Staff Accounts To Dealer Roster');
+    await expect(message).toBeVisible();
+    expect(await message.evaluate((el) => {
+      const b = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+    }), 'the message is on top of the open window').toBe(true);
+    await scan('STAFF-990001-ALEX01');
+    await expect(settings.getByTestId('staff-desk-badge-result')).toContainText('Tested Person');
+    expect(tested).toEqual(['STAFF-990001-ALEX01']);
+    await expect(page.getByRole('dialog', { name: 'Edit Staff' })).toHaveCount(0);
+    await settings.getByRole('button', { name: 'Close Staff Settings' }).click();
+
+    // A scan opens that person; a second scan cannot swap them under the form.
+    await scan('STAFF-990001-ALEX01');
+    const edit = page.getByRole('dialog', { name: 'Edit Staff' });
+    const nameField = edit.getByPlaceholder('e.g., John Smith');
+    await expect(nameField).toHaveValue('Alexandria Montgomery-Rivera');
+    await scan('STAFF-990001-OWNER1');
+    await expect(page.getByText('Finish Or Close This Window Before Scanning Another Badge')).toBeVisible();
+    await expect(nameField).toHaveValue('Alexandria Montgomery-Rivera');
+    await page.screenshot({ path: info.outputPath(`edit-${width}.png`) });
+    await edit.getByTestId('staff-more-details').click();
+    await expect(edit.getByTestId('staff-linked-card-staff-alexandria')).toContainText('P-100');
+    await expect(edit.getByRole('button', { name: 'Get Link Code' })).toHaveCount(0);
+
+    // Save sends only the field that changed.
+    await edit.getByPlaceholder('(555) 123-4567').fill('333');
+    await edit.getByRole('button', { name: 'Save Changes' }).click();
+    await expect(edit).toHaveCount(0);
+    expect(patches).toEqual([{ id: 'staff-alexandria', body: { phone: '333' } }]);
+
+    // Nothing changed, nothing sent. No badge yet: Create Badge. Deactivate through the switch.
+    await page.getByRole('button', { name: 'Edit Morgan Lee' }).click();
+    await expect(edit.getByRole('button', { name: 'Create Badge' })).toBeVisible();
+    await edit.getByRole('button', { name: 'Save Changes' }).click();
+    await expect(edit).toHaveCount(0);
+    expect(patches).toHaveLength(1);
+    await page.getByRole('button', { name: 'Edit Morgan Lee' }).click();
+    await edit.getByRole('switch', { name: 'Toggle Active Status' }).click();
+    await edit.getByRole('button', { name: 'Save Changes' }).click();
+    await expect(edit).toHaveCount(0);
+    expect(patches[1]).toEqual({ id: 'staff-morgan', body: { is_active: false } });
+
+    // Never your own account; an unknown badge says so and leaves the list alone.
+    await page.getByRole('button', { name: 'Edit Device Test Owner' }).click();
+    await expect(edit.getByRole('switch', { name: 'Toggle Active Status' })).toBeDisabled();
+    await edit.getByRole('button', { name: 'Close Dialog' }).click();
+    await scan('STAFF-990001-NOBODY');
+    await expect(page.getByText('This Badge Does Not Belong To Anyone On Your Staff')).toBeVisible();
+    await expect(name).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+}

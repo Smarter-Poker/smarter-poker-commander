@@ -46,4 +46,24 @@ describe('Staff page: simple page, tools in Settings', () => {
     const patch = api.slice(0, api.indexOf('async function handleDelete'));
     expect(patch).toContain('is_active === false && String(authResult.staff?.id) === String(id)');
   });
+
+  it('gives every person their own form, routes scans through the rules, and saves only changes', () => {
+    expect(page).toContain("key={editingStaff ? String(editingStaff.id) : 'new'}");
+    expect(page).toContain('staffScanAction({');
+    expect(page).toContain('changedStaffFields(buildStaffPatchPayload(loadedForm), payload)');
+    expect(page).toContain('setToast(dealerSyncMessage(json.data))');
+    expect(page.match(/purpose: 'desk_test'/g)).toHaveLength(1);
+  });
+
+  it('opens Add and Edit on the essentials, with the rest behind More Details', () => {
+    const form = page.slice(page.indexOf('function StaffModal('));
+    const more = form.indexOf('{showMore && (');
+    for (const essential of ['Employee Name *', '{/* Role */}', '{/* 4-Digit PIN', 'Active Status']) {
+      expect(form.indexOf(essential), essential).toBeGreaterThan(0);
+      expect(form.indexOf(essential), essential).toBeLessThan(more);
+    }
+    for (const extra of ['{/* Email */}', '{/* Government ID */}', 'Smarter.Poker Account', 'Custom Permissions']) {
+      expect(form.indexOf(extra), extra).toBeGreaterThan(more);
+    }
+  });
 });

@@ -19,6 +19,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { validateNewStaffPin } from '../../../src/lib/commander/staffPinRules';
 import { permissionChangeRefusal } from '../../../src/lib/commander/staffPermissionRules';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { attachLinkedMemberNumbers } from '../../../src/lib/commander/staffMemberLinks';
 import { signGuestDealerPass } from '../../../src/lib/commander/guestDealerPass';
 
 /** False when the card carries an account, email or phone that is someone else's. */
@@ -129,62 +130,8 @@ async function handleGet(req, res) {
       });
     }
 
-    // Best-effort enrichment: attach linked player/member club number so managers
-    // can see at a glance which staff have a linked player card for tablet & time-clock scans.
-    const staffRows = Array.isArray(staff) ? staff : [];
-    const memberById = new Map();
-    const memberByUserId = new Map();
-    const memberByEmail = new Map();
-    if (staffRows.length > 0) {
-      try {
-        const { data: venueMembers, error: memErr } = await getSupabase()
-          .from('commander_members')
-          .select('id, user_id, email, member_number, member_type')
-          .eq('venue_id', venue_id)
-          .limit(500);
-        if (memErr) {
-          console.warn('[staff] linked member_number enrichment warning:', memErr.message || memErr);
-        } else if (Array.isArray(venueMembers)) {
-          for (const m of venueMembers) {
-            if (!m?.member_number) continue;
-            if (m.id) memberById.set(String(m.id), m);
-            // Prefer personal player card over employee-only row when user_id has both
-            if (m.user_id) {
-              const prev = memberByUserId.get(String(m.user_id));
-              if (!prev || (prev.member_type === 'employee' && m.member_type !== 'employee')) {
-                memberByUserId.set(String(m.user_id), m);
-              }
-            }
-            if (m.email && typeof m.email === 'string') {
-              const key = m.email.trim().toLowerCase();
-              if (key) {
-                const prev = memberByEmail.get(key);
-                if (!prev || (prev.member_type === 'employee' && m.member_type !== 'employee')) {
-                  memberByEmail.set(key, m);
-                }
-              }
-            }
-          }
-        }
-      } catch (enrichErr) {
-        console.warn('[staff] linked member enrichment exception (non-fatal):', enrichErr?.message || enrichErr);
-      }
-    }
-
-    const enriched = staffRows.map((row) => {
-      const sanitized = sanitizeStaffRow(row);
-      const uid = row.user_id || row.linked_user_id;
-      const emailKey = typeof row.email === 'string' ? row.email.trim().toLowerCase() : '';
-      const matchedMember =
-        (uid ? memberByUserId.get(String(uid)) : null) ||
-        (row.member_id ? memberById.get(String(row.member_id)) : null) ||
-        (emailKey ? memberByEmail.get(emailKey) : null) ||
-        null;
-      return {
-        ...sanitized,
-        linked_member_number: matchedMember?.member_number || null,
-      };
-    });
+    const staffRows = (Array.isArray(staff) ? staff : []).map((row) => sanitizeStaffRow(row));
+    const enriched = await attachLinkedMemberNumbers(getSupabase(), staffRows, venue_id);
 
     return res.status(200).json({
       success: true,

@@ -107,7 +107,7 @@ async function handlePatch(req, res, id) {
 
     const { data: target, error: fetchError } = await getSupabase()
       .from('commander_staff')
-      .select('id, venue_id, role, permissions, user_id, linked_user_id, display_name, qr_code, member_id')
+      .select('id, venue_id, role, permissions, is_active, user_id, linked_user_id, display_name, qr_code, member_id')
       .eq('id', id)
       .maybeSingle();
 
@@ -262,6 +262,32 @@ async function handlePatch(req, res, id) {
         success: false,
         error: { code: 'VALIDATION_ERROR', message: 'You Cannot Deactivate Your Own Staff Account' }
       });
+    }
+
+    // A venue always keeps an owner who can sign in: the last active one
+    // cannot be given another role (nobody left could give it back).
+    if (target.role === 'owner' && role && role !== 'owner') {
+      const { data: otherOwners, error: ownersError } = await getSupabase()
+        .from('commander_staff')
+        .select('id')
+        .eq('venue_id', target.venue_id)
+        .eq('role', 'owner')
+        .eq('is_active', true)
+        .neq('id', id)
+        .limit(1);
+      if (ownersError) {
+        console.warn('Commander staff owner check error:', ownersError);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Failed To Update Staff Member' }
+        });
+      }
+      if (!otherOwners?.length) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'LAST_OWNER', message: 'Add Another Owner Before Changing This Role' }
+        });
+      }
     }
 
     // 2026-12-08: a manager could switch any permission on for any row,
@@ -488,7 +514,9 @@ async function handlePatch(req, res, id) {
     }
 
     if (authResult.staff) {
-      await logAction(AuditActions.STAFF_UPDATE, {
+      // Switching somebody off is a removal in the log, whichever button did it.
+      const removed = updates.is_active === false && target.is_active !== false;
+      await logAction(removed ? AuditActions.STAFF_REMOVE : AuditActions.STAFF_UPDATE, {
         venueId: target.venue_id,
         staffId: authResult.staff.id,
         targetId: id,

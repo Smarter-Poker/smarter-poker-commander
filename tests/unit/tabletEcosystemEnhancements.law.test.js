@@ -89,9 +89,15 @@ describe('Tablet Ecosystem Complete Suite (Phase 3)', () => {
   });
 
   it('GET /api/commander/staff enriches linked_member_number and /commander/staff displays Card badge + Sync To Dealer Roster', () => {
-    const apiSrc = read('pages/api/staff/index.js');
-    expect(apiSrc).toMatch(/linked_member_number/);
-    expect(apiSrc).toMatch(/commander_members/);
+    // Both rosters, because the page reads the venue one (2026-12-23: this test
+    // looked only at the other, so a card number that never showed stayed green).
+    // staffApiHardening.test.js runs the endpoint itself.
+    for (const api of ['pages/api/staff/index.js', 'pages/api/staff/venue/[venueId].js']) {
+      expect(read(api), api).toMatch(/await attachLinkedMemberNumbers\(getSupabase\(\), /);
+    }
+    const linkSrc = read('src/lib/commander/staffMemberLinks.js');
+    expect(linkSrc).toMatch(/linked_member_number/);
+    expect(linkSrc).toMatch(/commander_members/);
 
     const pageSrc = read('pages/commander/staff.js');
     expect(pageSrc).toMatch(/staff\.linked_member_number/);
