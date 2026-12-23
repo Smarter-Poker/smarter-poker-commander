@@ -181,6 +181,16 @@ export default function RunningGameSheet({
         })}
       </div>
       <InlineStyle css={`
+        /* The view's own colours. Dark is the approved look; the light theme takes the shared tokens
+           (styles/commander-light-mode.css) so no dark-only colour is left on a light sheet. */
+        .wl-tv { --wtv-text:#f2f7ff; --wtv-soft:#bdd0e2; --wtv-well:#040d18; --wtv-line:#2f4962; --wtv-row-line:#1d3550; --wtv-edge:#46627d;
+          --wtv-chip:#132a42; --wtv-chip-text:#f2f7ff; --wtv-picked:#1054ae33; --wtv-role:#04142a88; --wtv-error:#3a1620; --wtv-error-line:#a26370; --wtv-error-text:#ffd9dd; }
+        @media screen {
+          html[data-sd-theme="light"] .wl-tv { --wtv-text:var(--sd-text, #0b1c2e); --wtv-soft:var(--sd-silver, #334d68); --wtv-well:var(--sd-surface-inset, #ffffff);
+            --wtv-line:var(--sd-border, #b4c7da); --wtv-row-line:var(--sd-border, #b4c7da); --wtv-edge:var(--sd-line, #8ea7c0);
+            --wtv-chip:#e6eff8; --wtv-chip-text:var(--sd-text, #0b1c2e); --wtv-picked:#1054ae1f; --wtv-role:#04142acc; --wtv-error:#fff1f2; --wtv-error-line:#dc2626; --wtv-error-text:#7f1d1d; }
+          html[data-sd-theme="light"] .wl-tv .wl-tv-pick.wl-tv-pick[aria-pressed="true"] { color:#ffffff; }
+        }
         .wl-tv.wl-tv { display:grid; gap:14px; }
         .wl-tv-head { display:flex; align-items:center; gap:12px; }
         .wl-tv-id { flex:1; min-width:0; }
@@ -190,36 +200,37 @@ export default function RunningGameSheet({
           border:1px solid #6e93b8; background-color:#0e2236; background-image:var(--sd-cobalt); box-shadow:var(--sd-key-depth), 0 0 18px #1672e655; }
         .wl-tv-keys, .wl-tv-row, .wl-tv-move-keys { display:flex; flex-wrap:wrap; gap:8px; }
         .wl-tv-tables { display:grid; grid-template-columns:repeat(auto-fit, minmax(270px, 1fr)); gap:12px; align-items:start; }
-        .wl-tv-table { min-width:0; border:1px solid #46627d; border-radius:12px; overflow:hidden; background-color:var(--sd-surface, #0a1829); background-image:var(--sd-navy); box-shadow:var(--sd-panel-depth); }
+        .wl-tv-table { min-width:0; border:1px solid var(--wtv-edge); border-radius:12px; overflow:hidden; background-color:var(--sd-surface, #0a1829); background-image:var(--sd-navy); box-shadow:var(--sd-panel-depth); }
         .wl-tv-table[data-role="Main"] { border-color:#8fc0ff; box-shadow:var(--sd-panel-depth), 0 0 18px #1672e644; }
         .wl-tv-table > header { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 12px; background-image:var(--sd-cobalt); background-color:#1054ae; border-bottom:1px solid #46627d; }
         .wl-tv-table-name { display:flex; align-items:center; gap:8px; min-width:0; }
         .wl-tv-table-name b { font-size:22px; font-weight:800; color:#fff; }
-        .wl-tv-role { padding:2px 8px; border:1px solid #cfe3ff66; border-radius:999px; font-size:11px; font-weight:800; letter-spacing:.05em; text-transform:uppercase; color:#fff; background:#04142a88; box-shadow:var(--sd-row-depth); }
+        .wl-tv-role { padding:2px 8px; border:1px solid #cfe3ff66; border-radius:999px; font-size:11px; font-weight:800; letter-spacing:.05em; text-transform:uppercase; color:#fff; background:var(--wtv-role); box-shadow:var(--sd-row-depth); }
         .wl-tv-count { font-size:12px; font-weight:800; color:#e6f1ff; white-space:nowrap; }
-        .wl-tv-dealer { display:flex; align-items:center; gap:6px; margin:0; padding:8px 12px; font-size:13px; color:var(--sd-silver, #bdd0e2); border-bottom:1px solid #2f4962; }
+        .wl-tv-dealer { display:flex; align-items:center; gap:6px; margin:0; padding:8px 12px; font-size:13px; color:var(--sd-silver, #bdd0e2); border-bottom:1px solid var(--wtv-line); }
         .wl-tv-dealer strong { color:var(--sd-text, #f2f7ff); }
         .wl-tv-table ul { list-style:none; margin:0; padding:0; }
-        .wl-tv-table li { display:flex; align-items:center; gap:10px; padding:7px 12px; border-bottom:1px solid #1d3550; box-shadow:var(--sd-row-depth); }
-        .wl-tv-table li[data-picked] { background:#1054ae33; }
-        .wl-tv-seatno { flex:none; display:grid; place-items:center; width:28px; height:28px; border-radius:7px; font-size:13px; font-weight:800; color:#f2f7ff; background:#132a42; border:1px solid #46627d; box-shadow:var(--sd-key-depth); }
+        .wl-tv-table li { display:flex; align-items:center; gap:10px; padding:7px 12px; border-bottom:1px solid var(--wtv-row-line); box-shadow:var(--sd-row-depth); }
+        .wl-tv-table li[data-picked] { background:var(--wtv-picked); }
+        .wl-tv-seatno { flex:none; display:grid; place-items:center; width:28px; height:28px; border-radius:7px; font-size:13px; font-weight:800; color:var(--wtv-chip-text); background:var(--wtv-chip); border:1px solid var(--wtv-edge); box-shadow:var(--sd-key-depth); }
         .wl-tv-player { flex:1; min-width:0; display:grid; }
         .wl-tv-player strong { font-size:16px; font-weight:800; color:var(--sd-text, #f2f7ff); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
         .wl-tv-player small, .wl-tv-held, .wl-tv-empty, .wl-tv-note { font-size:12px; font-weight:650; color:var(--sd-silver, #9fb3c8); }
         .wl-tv-empty { justify-content:center; }
-        .wl-tv-table > footer { border-top:1px solid #1d3550; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:8px 12px; font-size:12px; font-weight:800; color:var(--sd-silver, #bdd0e2); }
-        .wl-tv-move { display:grid; gap:10px; padding:12px 14px; border:1px solid #8fc0ff; border-radius:12px; background:#040d18; box-shadow:var(--sd-field-depth); }
+        .wl-tv-table > footer { border-top:1px solid var(--wtv-row-line); display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:8px 12px; font-size:12px; font-weight:800; color:var(--sd-silver, #bdd0e2); }
+        .wl-tv-move { display:grid; gap:10px; padding:12px 14px; border:1px solid #8fc0ff; border-radius:12px; background:var(--wtv-well); box-shadow:var(--sd-field-depth); }
         .wl-tv-move fieldset { margin:0; padding:0; border:0; min-width:0; display:grid; gap:6px; }
         .wl-tv-move legend, .wl-tv-pin { padding:0; font-size:12px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; color:var(--sd-silver, #bdd0e2); }
-        .wl-tv-move-who { display:flex; align-items:center; flex-wrap:wrap; gap:8px; color:#f2f7ff; }
+        .wl-tv-move-who { display:flex; align-items:center; flex-wrap:wrap; gap:8px; color:var(--wtv-text); }
         .wl-tv-move-who strong { font-size:18px; font-weight:800; }
-        .wl-tv-move-who span { font-size:13px; font-weight:700; color:#bdd0e2; }
+        .wl-tv-move-who span { font-size:13px; font-weight:700; color:var(--wtv-soft); }
         .wl-tv-pick.wl-tv-pick { display:grid; justify-items:center; gap:0; min-width:64px; height:auto; min-height:52px; padding:5px 10px; }
         .wl-tv-pick b { font-size:18px; font-weight:800; }
         .wl-tv-pick small { font-size:10px; font-weight:800; letter-spacing:.05em; text-transform:uppercase; opacity:.85; }
-        .wl-tv-pick.wl-tv-pick[aria-pressed="true"] { border-color:#8fc0ff; background-image:var(--sd-cobalt); box-shadow:var(--sd-key-depth), 0 0 14px #1672e666; }
+        /* One more class than the light theme's key face, so the chosen key stays cobalt there too. */
+        .wl-tv .wl-tv-pick.wl-tv-pick[aria-pressed="true"] { border-color:#8fc0ff; background-color:#1054ae; background-image:var(--sd-cobalt); box-shadow:var(--sd-key-depth), 0 0 14px #1672e666; }
         .wl-tv-pin { display:grid; gap:6px; max-width:260px; }
-        .wl-tv-error { margin:0; padding:8px 12px; border:1px solid #a26370; border-radius:8px; background:#3a1620; color:#ffd9dd; font-size:13px; font-weight:700; }
+        .wl-tv-error { margin:0; padding:8px 12px; border:1px solid var(--wtv-error-line); border-radius:8px; background:var(--wtv-error); color:var(--wtv-error-text); font-size:13px; font-weight:700; }
         .wl-tv-move-keys { justify-content:flex-end; }
       `} />
     </SatinDialog>

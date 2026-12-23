@@ -88,8 +88,18 @@ function formInputStyle(c) {
   };
 }
 
-// Edit Game and Add Game size their keys by padding (39px, and a 30px close key). On a phone every key in
-// these two windows takes the 44px touch height the satin keys use (styles/commander-satin-primitives.css).
+// Edit Game, Add Game and Desk Settings size their keys by padding (39 to 43px, and 30 to 32px close keys). On a
+// phone every key in these windows takes the 44px touch height the satin keys use (styles/commander-satin-primitives.css).
+const MERGE_ROLE_CSS = `
+  .wl-mrole { --wmr-on-text:#F2F7FF; --wmr-off-text:#F2F7FF; --wmr-on-line:#4C8FE6; --wmr-off-line:#2A4560; --wmr-head:#F2F7FF; --wmr-note:#BDD0E2;
+    --wmr-on-face:linear-gradient(180deg, #2A74D6 0%, #1054AE 14%, #1054AE 86%, #0A3A7C 100%);
+    --wmr-off-face:linear-gradient(180deg, #1B3653 0%, #0F2236 14%, #0F2236 86%, #06101C 100%); }
+  @media screen {
+    html[data-sd-theme="light"] .wl-mrole { --wmr-on-text:#ffffff; --wmr-off-text:var(--sd-text, #0b1c2e); --wmr-off-line:var(--sd-line, #8ea7c0);
+      --wmr-head:var(--sd-text, #0b1c2e); --wmr-note:var(--sd-silver, #334d68); --wmr-off-face:var(--sd-control); }
+  }
+`;
+
 const GAME_SHEET_CSS = `
   @media (max-width: 639px) {
     .wl-game-sheet button { min-height:44px; min-width:44px; }
@@ -568,14 +578,14 @@ export function WaitlistDeskSettingsModal({
   const mergeRolesOn = chosenMergeRoles(draft);
   const toggleMergeRole = (role) => update('mergeRoles', MERGE_ROLE_CHOICES
     .filter(choice => (choice === role ? !mergeRolesOn.includes(choice) : mergeRolesOn.includes(choice))));
+  // The faces are variables (MERGE_ROLE_CSS): the approved dark values, and in the light theme a light key for a
+  // role that is off. Written as fixed dark colours, the light theme darkened the words and left the key dark.
   const roleKey = (on, locked) => ({
     display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', width: '100%',
-    padding: '12px 14px', borderRadius: '8px', fontSize: '14px', fontWeight: 700, color: '#F2F7FF',
+    padding: '12px 14px', borderRadius: '8px', fontSize: '14px', fontWeight: 700, color: on ? 'var(--wmr-on-text)' : 'var(--wmr-off-text)',
     cursor: locked ? 'default' : 'pointer', textAlign: 'left',
-    background: on
-      ? 'linear-gradient(180deg, #2A74D6 0%, #1054AE 14%, #1054AE 86%, #0A3A7C 100%)'
-      : 'linear-gradient(180deg, #1B3653 0%, #0F2236 14%, #0F2236 86%, #06101C 100%)',
-    border: on ? '1px solid #4C8FE6' : '1px solid #2A4560',
+    backgroundImage: on ? 'var(--wmr-on-face)' : 'var(--wmr-off-face)',
+    border: on ? '1px solid var(--wmr-on-line)' : '1px solid var(--wmr-off-line)',
     boxShadow: 'var(--sd-key-depth, inset 0 1px 0 rgba(255,255,255,0.14), 0 2px 6px rgba(0,0,0,0.5))',
     opacity: locked ? 0.85 : 1,
   });
@@ -591,7 +601,8 @@ export function WaitlistDeskSettingsModal({
 
   return (
     <div style={overlayStyle} onClick={handleCancel}>
-      <div style={{ background: '#0A1829', border: '1px solid #2A4560', borderRadius: '12px', width: '100%', maxWidth: '520px', maxHeight: '85vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }} onClick={(e) => e.stopPropagation()}>
+      <div className="wl-game-sheet" style={{ background: '#0A1829', border: '1px solid #2A4560', borderRadius: '12px', width: '100%', maxWidth: '520px', maxHeight: '85vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }} onClick={(e) => e.stopPropagation()}>
+        <InlineStyle css={GAME_SHEET_CSS} />
         {/* Header */}
         <div style={{ padding: '16px 20px', borderBottom: '1px solid #2A4560', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -712,10 +723,11 @@ export function WaitlistDeskSettingsModal({
           )}
 
           {activeTab === 'permissions' && (
-            <div data-testid="merge-roles-settings" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div data-testid="merge-roles-settings" className="wl-mrole" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <InlineStyle css={MERGE_ROLE_CSS} />
               <div>
-                <div style={{ fontSize: '14px', fontWeight: 700, color: '#F2F7FF' }}>Who May Merge Games</div>
-                <div style={{ fontSize: '12px', color: '#BDD0E2', marginTop: '4px' }}>
+                <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--wmr-head)' }}>Who May Merge Games</div>
+                <div style={{ fontSize: '12px', color: 'var(--wmr-note)', marginTop: '4px' }}>
                   These Roles May Sign Merge Game, Set Main Game And Undo Merge With Their PIN
                 </div>
               </div>

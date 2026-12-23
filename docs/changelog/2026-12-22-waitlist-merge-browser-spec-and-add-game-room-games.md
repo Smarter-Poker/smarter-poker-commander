@@ -26,3 +26,14 @@ forms, Add Game is the free-typed window it was, and the three Add Game browser 
 ## Proof
 
 `tests/unit/waitlistGameMatch.test.js`, `tests/unit/waitlistAddGameModal.test.js`, `tests/e2e/waitlist-merge.spec.ts`.
+
+## Second pass, 2026-12-22: the integrated desk
+
+The spec now drives the integrated desk (table view, rename, split, break feeder, Same Game prompt, Undo Merge,
+Merge Games settings): 31 browser tests. Fixed at the root while doing so, dark values unchanged and pinned:
+
+- Light theme: the table view, Split Table, Break Feeder, the Same Game prompt, the Undo bar refusal, the Feeder
+  List Order keys and the merge role keys wrote dark-only colours. Their colours are now variables on each
+  surface: the approved values in dark, the shared tokens in light. Chosen keys carry one more class so they stay
+  cobalt in the light theme.
+- Phone: Desk Settings keys (32px close key, 43px Cancel and Save) take the 44px height.
