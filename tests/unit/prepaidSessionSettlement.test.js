@@ -204,7 +204,8 @@ describe('voiding a Time Billing payment gives back what it took', () => {
 
 describe('the Time Billing page', () => {
   it('shows a prepaid session owing nothing, and a pay-as-you-go one owing what Stop will bill', () => {
-    const now = Date.now();
+    // A fixed 50 minutes: exactly one hour would tip into the next half hour.
+    const now = Date.parse(row('payg').started_at) + 50 * 60000;
     expect(liveSessionCharge(row('prepaid'), 12, now)).toBe(0);
     expect(liveSessionCharge(row('payg'), 12, now)).toBe(12);
     expect(liveSessionCharge({ ...row('payg'), time_added_minutes: 60, unfunded_added_minutes: 60 }, 12, now)).toBe(12);
