@@ -267,7 +267,7 @@ export default function CommanderStaffPage() {
         if (clockJson && clockJson.success !== false) {
           const activeIds = new Set(
             asArray(apiData(clockJson).entries)
-              .filter((entry) => !entry.clock_out)
+              .filter((entry) => !entry.clock_out && !entry.is_forgotten)
               .map((entry) => String(entry.staff_id))
           );
           setOnShiftIds(activeIds);
