@@ -176,18 +176,6 @@ export default async function handler(req, res) {
     // Dispatch verified event; ANY DB failure throws -> HTTP 500 so Stripe retries
     try {
       switch (event.type) {
-        case 'payment_intent.succeeded':
-          await handlePaymentSuccess(event.data.object);
-          break;
-
-        case 'payment_intent.payment_failed':
-          await handlePaymentFailed(event.data.object);
-          break;
-
-        case 'charge.refunded':
-          await handleRefund(event.data.object);
-          break;
-
         case 'checkout.session.completed':
           await handleCheckoutCompleted(event.data.object);
           break;
@@ -215,61 +203,6 @@ export default async function handler(req, res) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[stripe-webhook] unhandled error:', err?.message || err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
-  }
-}
-
-async function handlePaymentSuccess(paymentIntent) {
-  const { id, metadata } = paymentIntent;
-  if (!metadata?.escrow_id) return;
-
-  const { error } = await getSupabase()
-    .from('commander_escrow_transactions')
-    .update({
-      status: 'held',
-      held_at: new Date().toISOString(),
-      payment_reference: id,
-    })
-    .eq('id', metadata.escrow_id)
-    .in('status', ['pending', 'failed']);
-
-  if (error) {
-    throw error;
-  }
-}
-
-async function handlePaymentFailed(paymentIntent) {
-  const { metadata, last_payment_error } = paymentIntent;
-  if (!metadata?.escrow_id) return;
-
-  const { error } = await getSupabase()
-    .from('commander_escrow_transactions')
-    .update({
-      status: 'failed',
-      notes: last_payment_error?.message || 'Payment Failed',
-    })
-    .eq('id', metadata.escrow_id)
-    .eq('status', 'pending');
-
-  if (error) {
-    throw error;
-  }
-}
-
-async function handleRefund(charge) {
-  const { metadata } = charge;
-  if (!metadata?.escrow_id) return;
-
-  const { error } = await getSupabase()
-    .from('commander_escrow_transactions')
-    .update({
-      status: 'refunded',
-      refunded_at: new Date().toISOString(),
-    })
-    .eq('id', metadata.escrow_id)
-    .neq('status', 'refunded');
-
-  if (error) {
-    throw error;
   }
 }
 
