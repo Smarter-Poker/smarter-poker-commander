@@ -47,6 +47,13 @@ psql -Xq -v ON_ERROR_STOP=1 \
   -f supabase/migrations/20261213110100_commander_waitlist_reorder.sql \
   -f tests/fixtures/waitlist-reorder-proof.sql
 
+# One game under two names on the desk: merged into one list, with a main table and its feeders.
+merge_migration="supabase/migrations/20261223023747_commander_waitlist_merge_games.sql"
+psql -Xq -v ON_ERROR_STOP=1 -f "$merge_migration" -f "$merge_migration" -f tests/fixtures/waitlist-game-merge-proof.sql
+[[ $(psql -XAtq -v ON_ERROR_STOP=1 -c "select $(sed -n '1s/^-- @live-proof: //p' "$merge_migration")") == t ]] || {
+  echo "The merge migration's @live-proof is false after installing it" >&2; exit 1;
+}
+
 # Seed pre-R7 commander_member_invites shape so R7 migration 20261213170000
 # installs in full and its @live-proof predicate transitions cleanly from f -> t.
 psql -Xq -v ON_ERROR_STOP=1 <<'SQL'
