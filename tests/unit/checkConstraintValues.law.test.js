@@ -232,6 +232,33 @@ describe('Database allowed-value law', () => {
     expect(violations).toEqual([]);
   });
 
+  it('no route names an audit actor the database refuses, written inline or through a variable', () => {
+    // 2026-12-23: three tablet routes sent 'device' behind an optional chain
+    // (`caller?.access`), and the scan above reads only plain ternaries, so
+    // every one of those audit rows was refused. Every string on a line that
+    // sets the actor is read here instead, whatever the expression around it.
+    // Each comparison (`access === 'device'`) is a question, not a value.
+    const ALLOWED = CHECKS.commander_audit_logs.actor_type;
+    // Owned by the tournament lane; remove when that file is corrected.
+    const PENDING = new Set(['pages/api/tournaments/[id]/hand-for-hand.js']);
+    const bad = (src) => stripComments(src).split('\n').flatMap((line, i) => {
+      const m = /(?:\bactor_type\s*:|\bp_actor_type\s*:|\bactorType\s*[:=](?!=))(.*)$/.exec(line);
+      if (!m) return [];
+      const values = [...m[1].replace(/[!=]==?\s*'[^']*'/g, '').matchAll(/'([^']*)'/g)].map((v) => v[1]);
+      return values.filter((v) => !ALLOWED.includes(v)).map((v) => `${i + 1}: ${v}`);
+    });
+    expect(bad(`actor_type: caller?.access === 'device' ? 'device' : 'staff',`)).toEqual(['1: device']);
+    expect(bad(`const actorType = caller.access === 'device' ? 'api' : 'staff';`)).toEqual([]);
+    const violations = [];
+    for (const dir of ['pages/api', 'src/lib', 'vendor/commander-shared/src/lib']) {
+      for (const file of walk(join(ROOT, dir))) {
+        const rel = relative(ROOT, file);
+        if (!PENDING.has(rel)) violations.push(...bad(readFileSync(file, 'utf8')).map((v) => `${rel}:${v}`));
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+
   it('audit categories outside the CHECK are mapped onto accepted ones', () => {
     for (const label of ['cashier', 'compliance', 'security', 'marketing', 'dealers', 'floor', 'member', 'unknown_new_label']) {
       expect(AUDIT_DB_CATEGORIES).toContain(normalizeAuditCategory(label));
