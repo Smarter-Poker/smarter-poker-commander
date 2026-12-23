@@ -31,6 +31,7 @@ import {
   escapeIlikeExact,
   lookupVenueMemberByScan,
 } from './memberQrLookup';
+import { invalidateCommanderStaffCache } from './auth';
 
 export const DEFAULT_STAFF_SELECT =
   'id, user_id, linked_user_id, member_id, display_name, role, venue_id, is_active, email, phone, qr_code, photo_url';
@@ -563,7 +564,15 @@ export async function linkStaffMemberFromScan(supabase, { venueId, staff, member
       .is('member_id', null)
       .select('id');
     if (error) throw error;
-    return Array.isArray(data) && data.length > 0;
+    const linked = Array.isArray(data) && data.length > 0;
+    if (linked) {
+      invalidateCommanderStaffCache({
+        staffId: staff.id,
+        userId: staff.user_id || staff.linked_user_id || undefined,
+        venueId,
+      });
+    }
+    return linked;
   } catch (err) {
     console.warn('[staffQrResolver] club card link skipped:', err?.message || err);
     return false;

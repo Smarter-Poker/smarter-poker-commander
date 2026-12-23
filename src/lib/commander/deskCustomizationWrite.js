@@ -30,6 +30,7 @@
  */
 
 import { invalidateDeviceRevocationCache } from './deviceRevocationCache';
+import { clearVenueSettingsCache } from './venueSettingsCache';
 import { clearVenueRolloverCache } from './venueTimeZone';
 
 export const DESK_VERSION_COLUMNS = 'desk_customization, updated_at';
@@ -72,6 +73,11 @@ async function callPatch(supabase, { venueId, path, value, expectedUpdatedAt, up
       clearVenueRolloverCache(venueId);
     } catch {
       // Tolerates partial vi.mock('./venueTimeZone') in unit tests that omit clearVenueRolloverCache.
+    }
+    try {
+      clearVenueSettingsCache(venueId);
+    } catch {
+      // Tolerates partial vi.mock('./venueSettingsCache') in unit tests.
     }
     return { ok: true, updated_at: data.updated_at || null };
   }

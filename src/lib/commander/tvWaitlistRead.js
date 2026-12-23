@@ -12,15 +12,39 @@ import { venueTimeZone } from './businessDate';
 import { normalizeVenueThemeConfig } from '@smarter-poker/commander-shared/lib/commander/themeMode';
 
 const DESK_DISPLAY_KEYS = ['headerColor', 'accentColor', 'bgColor', 'cardBgColor', 'textColor', 'borderColor', 'logoUrl', 'tickerMessage', 'gameTypes', 'playerFontSize', 'waitlistTheme'];
+const TV_WAITLIST_SETTINGS_SELECT = [
+  'show_player_names_on_display',
+  'auto_refresh_interval',
+  ...DESK_DISPLAY_KEYS.map((key) => `desk_${key}:desk_customization->${key}`),
+  'theme_config:desk_customization->tc_config->theme_config',
+  'call_in_hold_minutes:desk_customization->tc_config->call_in_hold_minutes',
+].join(', ');
 const QUEUE_DISPLAY_KEYS = ['id', 'game_type', 'stakes', 'position', 'status', 'signup_method', 'created_at', 'called_at', 'last_called_at', 'call_count', 'call_expires_at', 'checked_in_at', 'hold_expires_at', 'called_table_number', 'place_in_line', 'live_wait_minutes'];
 const TABLE_DISPLAY_KEYS = ['id', 'table_number', 'game_type', 'stakes', 'status', 'current_game_id'];
 const GAME_DISPLAY_KEYS = ['game_type', 'stakes', 'status'];
 const pick = (row, keys) => Object.fromEntries(keys.filter(key => row?.[key] !== undefined).map(key => [key, row[key]]));
 
+function extractProjectedDeskDisplay(row) {
+  const out = {};
+  const legacyDesk =
+    row?.desk_customization && typeof row.desk_customization === 'object' && !Array.isArray(row.desk_customization)
+      ? row.desk_customization
+      : null;
+  for (const key of DESK_DISPLAY_KEYS) {
+    const alias = `desk_${key}`;
+    if (row && row[alias] !== undefined) {
+      if (row[alias] !== null) out[key] = row[alias];
+    } else if (legacyDesk && legacyDesk[key] !== undefined) {
+      out[key] = legacyDesk[key];
+    }
+  }
+  return out;
+}
+
 /** Read-only projection for a verified, same-room TV. Never returns staff settings or player contacts. */
 export async function readTvWaitlistSettings(db, venueId) {
   const [settings, venue] = await Promise.all([
-    db.from('commander_venue_settings').select('show_player_names_on_display, auto_refresh_interval, desk_customization').eq('venue_id', venueId).maybeSingle(),
+    db.from('commander_venue_settings').select(TV_WAITLIST_SETTINGS_SELECT).eq('venue_id', venueId).maybeSingle(),
     db.from('poker_venues').select('id, name, logo_url, timezone, is_active, is_suppressed, canonical_venue_id').eq('id', venueId).maybeSingle(),
   ]);
   if (settings.error) throw settings.error;
@@ -28,7 +52,10 @@ export async function readTvWaitlistSettings(db, venueId) {
   if (!venue.data) throw new Error('TV Venue Not Found');
   const row = settings.data || {};
   const timeZone = venueTimeZone(venue.data);
-  const rawThemeConfig = row.desk_customization?.tc_config?.theme_config;
+  const rawThemeConfig =
+    row.theme_config !== undefined
+      ? row.theme_config
+      : row.desk_customization?.tc_config?.theme_config;
   return {
     settings: {
       venue_profile: {
@@ -39,7 +66,7 @@ export async function readTvWaitlistSettings(db, venueId) {
       },
       show_player_names_on_display: row.show_player_names_on_display === true,
       auto_refresh_interval: row.auto_refresh_interval,
-      desk_customization: pick(row.desk_customization || {}, DESK_DISPLAY_KEYS),
+      desk_customization: extractProjectedDeskDisplay(row),
       theme_config: normalizeVenueThemeConfig(rawThemeConfig),
     },
     holdMinutes: remoteHoldMinutes(row),

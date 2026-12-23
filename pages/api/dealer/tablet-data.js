@@ -108,6 +108,46 @@ const SESSION_COLUMNS = [
     'current_chips', 'last_chip_count_at'
 ].join(', ');
 
+const TABLET_VENUE_SETTINGS_SELECT = [
+    'venue_type',
+    'time_billing_rate',
+    'auto_comp_rate',
+    'call_timeout_minutes',
+    'club_logo_url',
+    'tablet_ops:desk_customization->tablet_ops',
+    'table_house_rules:desk_customization->tc_config->table_house_rules',
+    'tc_tablet_pings:desk_customization->tc_config->tablet_pings',
+    'legacy_tablet_pings:desk_customization->tablet_pings',
+    'floor_directives:desk_customization->floor_directives',
+    'tournament_tools:desk_customization->tournament_tools',
+].join(', ');
+
+function extractTabletDeskProjection(venueSettings) {
+    if (!venueSettings || typeof venueSettings !== 'object') return null;
+    const legacyDesk =
+        venueSettings.desk_customization &&
+        typeof venueSettings.desk_customization === 'object' &&
+        !Array.isArray(venueSettings.desk_customization)
+            ? venueSettings.desk_customization
+            : null;
+    const legacyTc =
+        legacyDesk?.tc_config &&
+        typeof legacyDesk.tc_config === 'object' &&
+        !Array.isArray(legacyDesk.tc_config)
+            ? legacyDesk.tc_config
+            : null;
+    return {
+        tablet_ops: venueSettings.tablet_ops ?? legacyDesk?.tablet_ops ?? null,
+        tablet_pings: venueSettings.legacy_tablet_pings ?? legacyDesk?.tablet_pings ?? null,
+        floor_directives: venueSettings.floor_directives ?? legacyDesk?.floor_directives ?? null,
+        tournament_tools: venueSettings.tournament_tools ?? legacyDesk?.tournament_tools ?? null,
+        tc_config: {
+            table_house_rules: venueSettings.table_house_rules ?? legacyTc?.table_house_rules ?? null,
+            tablet_pings: venueSettings.tc_tablet_pings ?? legacyTc?.tablet_pings ?? null,
+        },
+    };
+}
+
 const ANNOUNCEMENT_PRIORITY_RANK = { urgent: 0, high: 1, normal: 2, low: 3 };
 const OUTGOING_MOVE_WINDOW_MS = 15 * 60 * 1000;
 const RUNNER_REQUEST_TYPES = new Set(['rebuy_runner', 'addon_runner']);
@@ -667,7 +707,7 @@ export default async function handler(req, res) {
               resolvedVenueId
                   ? getSupabase()
                       .from('commander_venue_settings')
-                      .select('venue_type, time_billing_rate, auto_comp_rate, call_timeout_minutes, desk_customization, club_logo_url')
+                      .select(TABLET_VENUE_SETTINGS_SELECT)
                       .eq('venue_id', resolvedVenueId)
                       .maybeSingle()
                   : Promise.resolve(noRows),
@@ -1311,7 +1351,7 @@ export default async function handler(req, res) {
           }
 
           // 8. Ping request & active floor-to-table directives (staff or table-bound tablet only; never lobby kiosks)
-          const deskCustomization = venueSettings?.desk_customization || null;
+          const deskCustomization = extractTabletDeskProjection(venueSettings);
           const tabletOps = normalizeTabletOps(deskCustomization);
           const hydratedHouseRules = await hydrateTableHouseRules(
               getSupabase(),
