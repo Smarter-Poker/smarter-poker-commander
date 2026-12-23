@@ -15,16 +15,3 @@ export function cashierTenderFields(tx) {
     ...(change === null ? [] : [{ label: 'Change Due', amount: change }]),
   ];
 }
-
-/**
- * The two payments of a split sale, each with its own method, amount and
- * receipt number, or [] for a sale paid one way (2026-12-23: the receipt
- * printed the whole total under the first payment's method).
- */
-export function splitTenderLegs(tx) {
-  const legs = Array.isArray(tx?.split_transactions) ? tx.split_transactions : [];
-  if (legs.length !== 2) return [];
-  return legs.map((leg) => ({
-    method: leg.payment_method || leg.method || 'cash', amount: Number(leg.amount) || 0, id: leg.id || null,
-  }));
-}

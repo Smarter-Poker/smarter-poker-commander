@@ -328,7 +328,6 @@ jobs:
           bash scripts/ci/test-home-announcements.sh
           bash scripts/ci/test-r5-rg-rls-and-indexes.sh
           bash scripts/ci/test-cashier-settlement.sh
-          bash scripts/ci/test-session-settlement.sh
           bash scripts/ci/test-cashier-probe.sh
           bash scripts/ci/test-membership-lifecycle.sh
           bash scripts/ci/test-reward-loyalty.sh

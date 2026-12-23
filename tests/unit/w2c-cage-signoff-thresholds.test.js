@@ -4,7 +4,6 @@
  * a huge marker sign-off threshold, and no manager PIN was asked for.
  * Real handler, real auth.js, in-memory database.
  */
-import { randomUUID } from 'node:crypto';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { harness, call, staffHeader, staffRow, installPinLimiter } from './helpers/w2cHarness';
 
@@ -33,7 +32,7 @@ function seed(thresholds) {
 }
 beforeEach(() => seed(null));
 
-const post = async (body) => call(vault, { method: 'POST', headers: await staffHeader(CASHIER), body: { venue_id: 12, idempotency_key: randomUUID(), ...body } });
+const post = async (body) => call(vault, { method: 'POST', headers: await staffHeader(CASHIER), body: { venue_id: 12, ...body } });
 const stored = () => harness.db.tables.commander_venue_settings[0].desk_customization.tc_config;
 const drops = () => stored().drop_reconciliations || [];
 const markers = () => stored().player_markers || [];

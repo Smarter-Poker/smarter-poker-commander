@@ -37,17 +37,17 @@ import {
   INFLOW_RG_TYPES,
   attachCompDeductedTag,
   buildDailySummary,
+  creditMemberCompBalance,
   enforceCashierMemberInflowGuard,
   guardCashierMemberInflow,
   handleSplitTenderPost,
   notifyPrepaidActiveTables,
   refuseHighDollarCashOut,
   resolvePayoutDualCustodyThreshold,
+  restoreCompOnCashierVoid,
   stripForgedCompTags,
+  verifyAndDeductMemberCompBalance,
 } from '../../src/lib/commander/cashier/cashierInflowGuards';
-import {
-  isSessionPayment, redeemMemberComp, undoCompRedemption, voidLedgerRow, voidSessionPayment,
-} from '../../src/lib/commander/cashier/cashierCompLedger';
 import {
   MEMBER_HISTORY_COLUMNS, memberTagFor, normalizeMemberId, resolveLinkedMembers,
   exactNamePattern, ledgerNameKey, memberNamesToMatch, readOptionalPlayerName,
@@ -696,7 +696,6 @@ export async function handlePost(req, res, staff, operation) {
         venueId: venue_id, memberId: member_id, amount: baseRow.amount, excludeIdempotencyKeys: [idempotencyKey],
       })) return;
       const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venue_id);
-      res.beginPosting?.();
       // Promo and unused-term credit are sent only when the desk used the quote,
       // so the older desk screen keeps its exact original call.
       const result = await getSupabase().rpc('commander_purchase_membership', {
@@ -804,14 +803,18 @@ export async function handlePost(req, res, staff, operation) {
       cageDownRgFlag = rg.flag;
     }
 
-    let redemption = null;
+    let compDeductedAmount = 0;
     if (isDirectCompBuyIn) {
-      baseRow.id = crypto.randomUUID();
-      redemption = await redeemMemberComp(getSupabase(), {
-        venueId: venue_id, memberId: linkedMemberId, amount: baseRow.amount, txId: baseRow.id, actor: actorStaff,
+      const compRes = await verifyAndDeductMemberCompBalance(getSupabase(), {
+        venueId: venue_id,
+        memberId: linkedMemberId,
+        amount: baseRow.amount,
       });
-      if (!redemption.ok) return res.status(redemption.status).json(redemption.body);
-      baseRow.notes = attachCompDeductedTag(baseRow.notes, redemption.deductedAmount);
+      if (!compRes.ok) {
+        return res.status(compRes.status).json(compRes.body);
+      }
+      compDeductedAmount = compRes.deductedAmount;
+      baseRow.notes = attachCompDeductedTag(baseRow.notes, compDeductedAmount);
     }
     if (type === 'table_credit') {
       // A retry keeps the original dealer snapshot, even if another push has since occurred.
@@ -858,7 +861,13 @@ export async function handlePost(req, res, staff, operation) {
     }
 
     if (insertResult.error || !insertResult.data) {
-      await undoCompRedemption(getSupabase(), { venueId: venue_id, redemption, actor: actorStaff });
+      if (compDeductedAmount > 0 && linkedMemberId) {
+        await creditMemberCompBalance(getSupabase(), {
+          venueId: venue_id,
+          memberId: linkedMemberId,
+          amount: compDeductedAmount,
+        });
+      }
       if (isUniqueViolation(insertResult.error)) {
         return replayIdempotentCashierWrite(res, {
           idempotencyKey,
@@ -894,11 +903,7 @@ export async function handlePost(req, res, staff, operation) {
     const playerTotals = await computeSessionTotals();
 
     return res.status(201).json({
-      success: true,
-      data: {
-        ...saved, ...await readCashierStaffAttribution(getSupabase(), saved, actorStaff),
-        ...(redemption ? { comp_balance_after: redemption.newBalance } : {}),
-      },
+      success: true, data: { ...saved, ...await readCashierStaffAttribution(getSupabase(), saved, actorStaff) },
       player_totals: playerTotals,
       ...(cageDownRgFlag ? { rg_flag: cageDownRgFlag } : {}),
       ...(cageDownIdFlag ? { id_flag: cageDownIdFlag } : {}),
@@ -997,7 +1002,7 @@ async function respondPrepaid(req,res,{data,error},actor,action,fallbackMemberId
 async function respondMembership(req, res, { data, error }, actor, action) {
   if (error) {
     if (error.code === '22023') {
-      return res.status(409).json({ success: false, code: 'MEMBERSHIP_NOT_POSTED', not_posted: true, error: error.message });
+      return res.status(409).json({ success: false, code: 'MEMBERSHIP_NOT_POSTED', error: error.message });
     }
     if (error.code === '23505') {
       return res.status(409).json({ success: false, error: 'Membership Receipt Key Conflict. Review The Original Receipt.' });
@@ -1166,7 +1171,7 @@ export async function handlePatch(req, res, staff, operation) {
 
     const { data: existing, error: fetchErr } = await getSupabase()
       .from('commander_cash_transactions')
-      .select('id, voided_at, venue_id, type, created_at, amount, session_id, notes, idempotency_key, prepaid_receipt_id, prepaid_void_receipt_id')
+      .select('id, voided_at, venue_id, type, created_at, amount, session_id, notes, prepaid_receipt_id, prepaid_void_receipt_id')
       .eq('id', transaction_id)
       .maybeSingle();
 
@@ -1241,10 +1246,26 @@ export async function handlePatch(req, res, staff, operation) {
       return respondPrepaid(req,res,result,actorStaff,'cashier_void');
     }
 
-    // What the sale took goes back with it, or nothing is voided.
-    const voidRow = isSessionPayment(existing) ? voidSessionPayment : voidLedgerRow;
-    const voided = await voidRow(getSupabase(), { row: existing, actor: actorStaff, reason: void_reason });
-    if (!voided.ok) return res.status(voided.status).json(voided.body);
+    // Conditional `.is('voided_at', null)` closes concurrent double-void races
+    const { data, error } = await getSupabase()
+      .from('commander_cash_transactions')
+      .update({
+        voided_at: new Date().toISOString(),
+        voided_by: actorStaff.id,
+        void_reason: void_reason,
+      })
+      .eq('id', transaction_id)
+      .eq('venue_id', existing.venue_id)
+      .is('voided_at', null)
+      .select()
+      .maybeSingle();
+
+    if (error) throw error;
+    if (!data) {
+      return res.status(409).json({ success: false, error: 'Transaction Already Voided' });
+    }
+
+    await restoreCompOnCashierVoid(getSupabase(), existing);
 
     await logAction({ action: 'cashier_void', category: 'cashier' }, {
       venueId: existing.venue_id,
@@ -1256,8 +1277,7 @@ export async function handlePatch(req, res, staff, operation) {
     });
 
     return res.status(200).json({
-      success: true, data: { ...normalizeRow(voided.transaction), ...await readCashierStaffAttribution(getSupabase(), voided.transaction, actorStaff) },
-      ...voided.extras,
+      success: true, data: { ...normalizeRow(data), ...await readCashierStaffAttribution(getSupabase(), data, actorStaff) },
     });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }

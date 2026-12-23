@@ -478,27 +478,39 @@ describe('1. Financial rollback RPCs surface/log errors & record audit trail on 
     expect(harness.db.tables.commander_audit_logs[0].action).toBe('kiosk_credit_transfer_rollback_failed');
   });
 
-  it('PATCH /api/time-billing/sessions/[id] add_time is one database call, so a failure leaves nothing to roll back', async () => {
-    const calls = [];
-    for (const fn of ['commander_adjust_member_balances', 'commander_adjust_session_added_minutes']) {
-      harness.db.rpcHandlers[fn] = () => { calls.push(fn); return { data: null, error: null }; };
-    }
-    harness.db.rpcHandlers.commander_add_session_time = () => ({ data: null, error: { code: 'XX000', message: 'add_time rpc failed' } });
+  it('PATCH /api/time-billing/sessions/[id] surfaces add_time rollback RPC error with rollback_failed: true + audit log', async () => {
+    let balCalls = 0;
+    harness.db.rpcHandlers.commander_adjust_member_balances = () => {
+      balCalls += 1;
+      if (balCalls === 1) return { data: null, error: null };
+      return { data: null, error: { code: '53300', message: 'too many connections' } };
+    };
+    harness.db.rpcHandlers.commander_adjust_session_added_minutes = () => ({
+      data: null,
+      error: { code: 'XX000', message: 'add_time rpc failed' },
+    });
 
     const res = await call(timeSessionByIdHandler, {
       method: 'PATCH',
       query: { id: 'ts-1' },
       headers: await as('cashier'),
-      body: { action: 'add_time', minutes: 30, operation_id: '7d6b1c1e-2f0a-4b57-9a53-0f6b8c1d2e3f' },
+      body: { action: 'add_time', minutes: 30 },
     });
 
     expect(res.statusCode).toBe(500);
-    expect(calls).toEqual([]);
+    expect(res.body.rollback_failed).toBe(true);
+    expect(balCalls).toBe(2);
+    expect(errorSpy).toHaveBeenCalledWith(
+      expect.stringContaining('[CRITICAL][time-billing/sessions/[id]]'),
+      expect.objectContaining({ member_id: 'mem-1', session_id: 'ts-1', minutes: 30, error_code: '53300' })
+    );
+    expect(harness.db.tables.commander_audit_logs).toHaveLength(1);
+    expect(harness.db.tables.commander_audit_logs[0].action).toBe('time_session_add_time_rollback_failed');
   });
 
   it('POST /api/time-billing/sessions surfaces start-session rollback RPC error with rollback_failed: true + audit log', async () => {
     let balCalls = 0;
-    harness.db.rpcHandlers.commander_adjust_card_minutes = () => {
+    harness.db.rpcHandlers.commander_adjust_member_balances = () => {
       balCalls += 1;
       if (balCalls === 1) return { data: null, error: null };
       return { data: null, error: { code: '57P01', message: 'admin shutdown during rollback' } };
@@ -531,7 +543,6 @@ describe('1. Financial rollback RPCs surface/log errors & record audit trail on 
         seat_number: 7,
         rate_per_hour: 12,
         time_allocated_minutes: 60,
-        operation_id: '1b0c7f0e-65a1-4f0e-8a53-3c2f9d7a4b10',
       },
     });
 

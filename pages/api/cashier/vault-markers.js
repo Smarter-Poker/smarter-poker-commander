@@ -51,10 +51,6 @@ import {
   finalizeIssuedMarkerRecord,
 } from '../../../src/lib/commander/cashier/vaultMarkersActions';
 
-import {
-  VAULT_KEYED_ACTIONS, findVaultReplay, readVaultRequestKey, stampVaultRequest,
-} from '../../../src/lib/commander/cashier/vaultRequestKeys';
-
 export {
   MAX_MARKER_AMOUNT_USD,
   MAX_OPEN_MARKERS,
@@ -579,34 +575,10 @@ export default async function handler(req, res) {
       });
     }
 
-    const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const action = String(body.action || '').trim().toLowerCase();
-
-    // 2026-12-23: a repayment or a new marker whose answer was lost was pressed
-    // again and recorded twice. The record itself carries the press's key, in
-    // the same write, so a repeat finds it and gets the first answer back.
-    const requestKey = readVaultRequestKey(req);
-    if (requestKey.invalid || (VAULT_KEYED_ACTIONS.has(action) && !requestKey.key)) {
-      return res.status(400).json({ success: false, code: 'IDEMPOTENCY_KEY_REQUIRED', error: 'Refresh The Cashier Before Recording This' });
-    }
-    const answerReplay = (drops, markers) => {
-      const hit = findVaultReplay({ key: requestKey.key, action, body, drops, markers });
-      if (!hit) return false;
-      if (!hit.same) {
-        res.status(409).json({ success: false, code: 'IDEMPOTENCY_KEY_REUSED', error: 'This Request Was Already Used For Another Vault Entry' });
-      } else {
-        res.status(200).json({
-          success: true,
-          replayed: true,
-          data: { venue_id, business_date: businessDate, vault_state: currentVaultState, drop_reconciliations: drops, player_markers: markers, ...hit.record },
-        });
-      }
-      return true;
-    };
-    if (answerReplay(currentDrops, currentMarkers)) return;
-
     if (await refuseIfDayClosed(supabase, res, venue_id)) return;
 
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const action = String(body.action || '').trim().toLowerCase();
     const actor = staff.display_name || staff.name || staff.email || 'Staff';
     const nowIso = new Date().toISOString();
     const cleanNote = typeof body.note === 'string' ? body.note.trim().slice(0, 300) : '';
@@ -847,8 +819,6 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'Invalid Vault Or Marker Action' });
     }
 
-    stampVaultRequest({ key: requestKey.key, body, action, nextDrops, nextMarkers, responseExtras });
-
     const entryHash = computeAuditEntryHash(
       {
         venue_id,
@@ -896,12 +866,6 @@ export default async function handler(req, res) {
       updatedBy: staff.id || null,
     });
     if (saved.conflict) {
-      // Two copies of one press can race: the loser answers from the winner's record.
-      const { data: latest, error: latestErr } = await supabase
-        .from('commander_venue_settings').select(DESK_VERSION_COLUMNS).eq('venue_id', venue_id).maybeSingle();
-      if (latestErr) console.error('[Vault Markers] Conflict read error:', latestErr.message || latestErr);
-      const latestState = latest ? extractVaultDeskState(latest) : null;
-      if (latestState && answerReplay(latestState.currentDrops, latestState.currentMarkers)) return;
       return res.status(409).json(DESK_CONFLICT_BODY);
     }
     const upsertErr = saved.error || null;

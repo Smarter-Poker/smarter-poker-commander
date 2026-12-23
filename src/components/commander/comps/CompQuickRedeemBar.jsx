@@ -7,9 +7,8 @@
  */
 import { useState } from 'react';
 import { Coffee, Gift, Loader2, Printer, ShoppingBag, Utensils } from 'lucide-react';
-import { apiData } from '../../../lib/commander/apiShape';
-import { ATTEMPT_UNKNOWN_TEXT } from '../../../lib/commander/moneyAttempt';
-import { sendCompRequest } from '../../../lib/commander/compRequest';
+import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { apiData, readJson } from '../../../lib/commander/apiShape';
 import { playScanTone, recordScanTelemetry } from '../../../lib/commander/scanFeedback';
 import { SatinButton } from '../shared/Satin';
 
@@ -37,22 +36,24 @@ export default function CompQuickRedeemBar({
     if (busyId || balance < preset.amount) return;
     setBusyId(preset.id);
     try {
-      // The comp's own key (compRequest.js): a second tap after a lost answer redeems once.
-      const { ok, known, json } = await sendCompRequest({
-        venueId,
-        url: '/api/commander/comps/redeem',
-        body: {
+      const idempotencyKey = `quick_comp_${member.id}_${preset.id}_${Date.now()}`;
+      const res = await commanderFetch('/api/commander/comps/redeem', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
           venue_id: venueId,
           member_id: member.id,
           amount: preset.amount,
           redemption_type: preset.redemptionType,
           description: preset.description,
-        },
+          idempotency_key: idempotencyKey,
+        }),
       });
-      if (!ok) {
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
         playScanTone('error');
-        const refusal = (typeof json?.error === 'string' && json.error) || json?.error?.message || 'Comp Redemption Failed';
-        onNotify?.({ type: 'error', text: known ? refusal : ATTEMPT_UNKNOWN_TEXT });
+        const err = (typeof json?.error === 'string' && json.error) || json?.error?.message || 'Comp Redemption Failed';
+        onNotify?.({ type: 'error', text: err });
         return;
       }
       const voucher = apiData(json);

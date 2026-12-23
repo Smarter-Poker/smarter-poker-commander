@@ -12,7 +12,6 @@
  *    that was read; the request that lost the race gets 409 and writes nothing.
  * Real handlers, real auth.js, in-memory database.
  */
-import { randomUUID } from 'node:crypto';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { harness, call, staffHeader, staffRow, installPinLimiter } from './helpers/w2cHarness';
 import { resetWithExtras } from './helpers/cmdbHarness';
@@ -143,7 +142,7 @@ describe('two cage saves at the same moment cannot erase one another', () => {
     otherSaveLands((tc) => { tc.player_markers[0] = { ...tc.player_markers[0], repaid_usd: 500, remaining_usd: 0, status: 'paid' }; });
     const res = await call(vault, {
       method: 'POST', headers: await staffHeader(CASHIER),
-      body: { venue_id: 12, idempotency_key: randomUUID(), action: 'issue_marker', player_name: 'Quinn Player', member_limit_usd: 1000, requested_amount_usd: 200 },
+      body: { venue_id: 12, action: 'issue_marker', player_name: 'Quinn Player', member_limit_usd: 1000, requested_amount_usd: 200 },
     });
     expect(res.statusCode).toBe(409);
     const markers = desk().tc_config.player_markers;
@@ -180,7 +179,7 @@ describe('two cage saves at the same moment cannot erase one another', () => {
     ];
     const f = await call(fills, { method: 'POST', headers: await staffHeader(CASHIER), body: { venue_id: 12, ticket_type: 'table_fill', table_number: 7, amount: 300 } });
     expect(f.statusCode).toBe(200);
-    const m = await call(vault, { method: 'POST', headers: await staffHeader(CASHIER), body: { venue_id: 12, idempotency_key: randomUUID(), action: 'issue_marker', player_name: 'Quinn Player', member_limit_usd: 1000, requested_amount_usd: 200 } });
+    const m = await call(vault, { method: 'POST', headers: await staffHeader(CASHIER), body: { venue_id: 12, action: 'issue_marker', player_name: 'Quinn Player', member_limit_usd: 1000, requested_amount_usd: 200 } });
     expect(m.statusCode).toBe(200);
     const j = await call(jackpot, { method: 'POST', headers: await staffHeader(MANAGER_A), body: { venue_id: 12, pool: 'primary_bbj', entry_type: 'drop', amount: 50 } });
     expect(j.statusCode).toBe(200);

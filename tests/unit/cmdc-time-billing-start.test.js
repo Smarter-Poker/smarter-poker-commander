@@ -12,10 +12,8 @@
  * Real handlers, real auth.js, in-memory database.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { randomUUID } from 'node:crypto';
 import { harness, call, staffHeader, staffRow } from './helpers/w2cHarness';
 import { resetWithExtras } from './helpers/cmdbHarness';
-import { installSettlementRpcs } from './helpers/settlementRpcs';
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
@@ -36,6 +34,8 @@ const BRUSH = staffRow('brush-a', 12, 'brush');
 const CASHIER = staffRow('cashier-a', 12, 'cashier');
 const DUAL = staffRow('dual-a', 12, 'dualrate');
 
+let balanceCalls;
+
 function seed({ settingsFail = false } = {}) {
   const db = resetWithExtras({
     commander_staff: [DEALER, BRUSH, CASHIER, DUAL],
@@ -51,22 +51,22 @@ function seed({ settingsFail = false } = {}) {
       { id: 's-payg', venue_id: 12, member_id: 'mem-0', player_name: 'Gil Go', table_number: 4, seat_number: 2, status: 'active', started_at: new Date(Date.now() - 600000).toISOString(), rate_per_hour: 12, time_allocated_minutes: null, time_added_minutes: 0 },
     ],
   });
-  installSettlementRpcs(db);
+  balanceCalls = [];
+  db.rpcHandlers.commander_adjust_member_balances = (args) => { balanceCalls.push(args); return { data: null, error: null }; };
+  db.rpcHandlers.commander_adjust_session_added_minutes = (args) => ({ data: args.p_delta, error: null });
   if (settingsFail) db.failTables.commander_venue_settings = true;
   return db;
 }
 
 beforeEach(() => { seed(); });
 
-/** Every change to mem-1's card minutes since the seed. */
-const cardMoved = () => harness.db.tables.commander_members[0].time_balance_minutes - 300;
 const rows = () => harness.db.tables.commander_table_sessions;
 const start = async (row, body) => call(sessions, {
   method: 'POST', headers: await staffHeader(row),
-  body: { player_name: 'New Player', table_number: 4, seat_number: 5, operation_id: randomUUID(), ...body },
+  body: { player_name: 'New Player', table_number: 4, seat_number: 5, ...body },
 });
 const addTime = async (row, id, body) => call(sessionById, {
-  method: 'PATCH', query: { id }, headers: await staffHeader(row), body: { action: 'add_time', minutes: 60, operation_id: randomUUID(), ...body },
+  method: 'PATCH', query: { id }, headers: await staffHeader(row), body: { action: 'add_time', minutes: 60, ...body },
 });
 
 describe('time-billing sessions are cage work', () => {
@@ -126,33 +126,33 @@ describe('prepaid minutes always come off the member\'s balance', () => {
   it('restricted: deduct_prepaid false no longer grants a member allocated minutes for nothing', async () => {
     const res = await start(CASHIER, { member_id: 'mem-1', rate_per_hour: 12, time_allocated_minutes: 240, deduct_prepaid: false });
     expect(res.statusCode).toBe(201);
-    expect(cardMoved()).toBe(-240);
+    expect(balanceCalls).toEqual([expect.objectContaining({ p_member_id: 'mem-1', p_time_delta: -240 })]);
     expect(res.body.deducted_prepaid_minutes).toBe(240);
   });
 
   it('restricted: an allocation above the ceiling is refused', async () => {
     const res = await start(CASHIER, { member_id: 'mem-1', rate_per_hour: 12, time_allocated_minutes: 5000000 });
     expect(res.statusCode).toBe(400);
-    expect(cardMoved()).toBe(0);
+    expect(balanceCalls).toHaveLength(0);
   });
 
   it('restricted: time added to a prepaid session is deducted even when the request says not to', async () => {
     const res = await addTime(CASHIER, 's-prepaid', { deduct_prepaid: false });
     expect(res.statusCode).toBe(200);
-    expect(cardMoved()).toBe(-60);
+    expect(balanceCalls).toEqual([expect.objectContaining({ p_member_id: 'mem-1', p_time_delta: -60 })]);
     expect(res.body.deducted_prepaid).toBe(true);
   });
 
   it('allowed: a member with no prepaid minutes on a pay-as-you-go session is not deducted, as before', async () => {
     const res = await addTime(CASHIER, 's-payg', { deduct_prepaid: false });
     expect(res.statusCode).toBe(200);
-    expect(cardMoved()).toBe(0);
+    expect(balanceCalls).toHaveLength(0);
   });
 
   it('allowed: a walk-in with a time limit is not deducted (there is no balance)', async () => {
     const res = await start(CASHIER, { rate_per_hour: 12, time_allocated_minutes: 120 });
     expect(res.statusCode).toBe(201);
-    expect(cardMoved()).toBe(0);
+    expect(balanceCalls).toHaveLength(0);
   });
 });
 
@@ -166,6 +166,16 @@ it('seats, charges card time, moves, ends and retries one member session without
   db.tables.commander_members.push(other);
   db.tables.commander_table_sessions = [];
   db.tables.commander_tables.push({ id: 'tbl-5', venue_id: 12, table_number: 5, max_seats: 9, mode: 'cash' });
+  db.rpcHandlers.commander_adjust_member_balances = ({p_member_id, p_time_delta}) => {
+    expect(p_member_id).toBe(card.id);
+    card.time_balance_minutes += p_time_delta;
+    return { data: null, error: null };
+  };
+  db.rpcHandlers.commander_adjust_session_added_minutes = ({p_session_id,p_delta}) => {
+    const s = rows().find(r => r.id === p_session_id);
+    s.time_added_minutes = (s.time_added_minutes || 0) + p_delta;
+    return { data: s.time_added_minutes, error: null };
+  };
   db.rpcHandlers.commander_end_table_session = ({p_session_id}) => {
     const s = rows().find(r => r.id === p_session_id && r.status === 'active');
     if (s) s.status = 'ended';

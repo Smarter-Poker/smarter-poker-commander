@@ -46,9 +46,6 @@ import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import StaffPinModal from '../../src/components/commander/shared/StaffPinModal';
-import { billableElapsedMs, liveSessionCharge } from '../../src/lib/commander/prepaidSession';
-import { ATTEMPT_UNKNOWN_TEXT, createMoneyAttempts, sendMoneyAttempt } from '../../src/lib/commander/moneyAttempt';
-import { generateCashierUuid } from '../../src/components/commander/cashier/cashierPageBasics';
 import { buildTimeBillingThermalPayload } from '../../src/lib/commander/timeBillingReceipt';
 import { autoPrintReceipt, receiptLogoHtml } from '../../src/lib/commander/receiptTemplates';
 import useClientNow from '../../src/hooks/useClientNow';
@@ -84,6 +81,18 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
+function getBillableElapsedMs(session, nowMs) {
+  if (!session?.started_at) return 0;
+  const startedMs = new Date(session.started_at).getTime();
+  if (!Number.isFinite(startedMs)) return 0;
+  const refMs = Number.isFinite(nowMs) ? nowMs : Date.now();
+  const priorPausedMs = (Number(session.total_paused_minutes) || 0) * 60000;
+  const openPausedMs = session.paused_at
+    ? Math.max(0, refMs - new Date(session.paused_at).getTime())
+    : 0;
+  return Math.max(0, refMs - startedMs - priorPausedMs - openPausedMs);
+}
+
 function formatMinutesLabel(totalMins) {
   const mins = Math.max(0, Math.floor(Number(totalMins) || 0));
   const h = Math.floor(mins / 60);
@@ -93,7 +102,7 @@ function formatMinutesLabel(totalMins) {
 
 function formatDuration(session, nowMs) {
   if (!session?.started_at) return '0m';
-  const elapsedMins = Math.floor(billableElapsedMs(session, nowMs) / 60000);
+  const elapsedMins = Math.floor(getBillableElapsedMs(session, nowMs) / 60000);
   return formatMinutesLabel(elapsedMins);
 }
 
@@ -102,17 +111,25 @@ function formatMoney(n) {
   return '$' + (Number.isFinite(num) ? num : 0).toFixed(2);
 }
 
+function calculateCharge(session, fallbackRate, nowMs) {
+  const rate = Number(session?.rate_per_hour) || Number(fallbackRate) || 0;
+  if (!session?.started_at || rate <= 0) return 0;
+  const hours = getBillableElapsedMs(session, nowMs) / 3600000;
+  if (hours <= 0) return 0;
+  const halfHours = Math.ceil(hours * 2);
+  return Math.round(((halfHours / 2) * rate) * 100) / 100;
+}
+
 function getPrepaidRemainingMinutes(session, nowMs) {
   const allocated = (Number(session?.time_allocated_minutes) || 0) + (Number(session?.time_added_minutes) || 0);
   if (allocated <= 0) return null;
-  const elapsedMins = Math.floor(billableElapsedMs(session, nowMs) / 60000);
+  const elapsedMins = Math.floor(getBillableElapsedMs(session, nowMs) / 60000);
   return Math.max(0, allocated - elapsedMins);
 }
 
-// One id per press, kept until its answer is known (moneyAttempt.js). It lives
-// outside the page component so closing a window or leaving the page and coming
-// back does not turn a retry into a second charge.
-const pressAttempts = createMoneyAttempts(generateCashierUuid);
+function makeIdempotencyKey(prefix, sessionId) {
+  return `${prefix}_${sessionId}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
 
 export default function TimeBilling() {
   const { clubName: receiptClubName, logoUrl: receiptClubLogo } = useClubBranding();
@@ -130,6 +147,7 @@ export default function TimeBilling() {
   const [payModal, setPayModal] = useState(null);
   const [payAmount, setPayAmount] = useState('');
   const [payMethod, setPayMethod] = useState('cash');
+  const [payIdemKey, setPayIdemKey] = useState('');
   const [paying, setPaying] = useState(false);
 
   // Start session + searchable member picker state
@@ -489,16 +507,14 @@ export default function TimeBilling() {
     actionBusyRef.current = session.id;
     setActionBusyId(session.id);
     try {
-      const { ok, known, status, json } = await sendMoneyAttempt(pressAttempts, [action, session.id, extraBody.minutes || null], async (key) => {
-        const res = await commanderFetch(`/api/commander/time-billing/sessions/${session.id}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action, ...extraBody, operation_id: key }),
-        });
-        return { res, json: await readJson(res) };
+      const res = await commanderFetch(`/api/commander/time-billing/sessions/${session.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, ...extraBody }),
       });
-      if (!ok) {
-        setToast({ type: 'error', text: known ? extractError(json, `Session Action Failed (${status})`) : ATTEMPT_UNKNOWN_TEXT });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, `Session Action Failed (${res.status})`) });
         return;
       }
       const actionLabels = {
@@ -561,14 +577,10 @@ export default function TimeBilling() {
       });
 
       setToast({
-        type: updated.unused_minutes_not_returned > 0 ? 'error' : 'success',
+        type: 'success',
         text: outstanding > 0
           ? `Session Stopped. Balance Due: ${formatMoney(outstanding)}`
-          : updated.unused_minutes_not_returned > 0
-            ? `Session Stopped. ${formatMinutesLabel(updated.unused_minutes_not_returned)} Could Not Be Returned To The Card. Ask A Supervisor`
-            : updated.unused_minutes_returned > 0
-              ? `Session Stopped. ${formatMinutesLabel(updated.unused_minutes_returned)} Returned To The Member Card`
-              : 'Session Stopped And Settled',
+          : 'Session Stopped And Settled',
       });
 
       await fetchData();
@@ -614,16 +626,14 @@ export default function TimeBilling() {
         time_allocated_minutes: startForm.allocate_minutes ? parseInt(startForm.allocate_minutes, 10) : undefined,
         deduct_prepaid: Boolean(startForm.member_id && startForm.allocate_minutes),
       };
-      const { ok, known, status, json } = await sendMoneyAttempt(pressAttempts, ['start', payload], async (key) => {
-        const res = await commanderFetch('/api/commander/time-billing/sessions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...payload, operation_id: key }),
-        });
-        return { res, json: await readJson(res) };
+      const res = await commanderFetch('/api/commander/time-billing/sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
       });
-      if (!ok) {
-        setToast({ type: 'error', text: known ? extractError(json, `Failed To Start Session (${status})`) : ATTEMPT_UNKNOWN_TEXT });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, `Failed To Start Session (${res.status})`) });
         return;
       }
       setStartForm({
@@ -731,32 +741,31 @@ export default function TimeBilling() {
     payingRef.current = true;
     setPaying(true);
     try {
+      const idemKey = payIdemKey || makeIdempotencyKey('tb_pay', payModal.id);
       const headers = { 'Content-Type': 'application/json' };
       if (staff && typeof staff === 'object' && staff.sig) {
         headers['x-staff-override'] = JSON.stringify(staff);
       }
-      const { ok, known, status, json } = await sendMoneyAttempt(pressAttempts, ['pay', payModal.id, numericAmount, payMethod], async (key) => {
-        const res = await commanderFetch(`/api/commander/time-billing/sessions/${payModal.id}/payment`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            amount: numericAmount,
-            payment_method: payMethod,
-            idempotency_key: `tb_pay_${key}`,
-            override_staff_session: staff?.sig ? staff : undefined,
-          }),
-        });
-        return { res, json: await readJson(res) };
+      const res = await commanderFetch(`/api/commander/time-billing/sessions/${payModal.id}/payment`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          amount: numericAmount,
+          payment_method: payMethod,
+          idempotency_key: idemKey,
+          override_staff_session: staff?.sig ? staff : undefined,
+        }),
       });
-      if (!ok) {
-        setToast({ type: 'error', text: known ? extractError(json, `Payment Failed (${status})`) : ATTEMPT_UNKNOWN_TEXT });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, `Payment Failed (${res.status})`) });
         return;
       }
 
       const updated = apiData(json);
       const billableMins = ['ended', 'completed'].includes(payModal.status)
         ? (Number(updated.duration_minutes ?? payModal.duration_minutes) || 0)
-        : Math.floor(billableElapsedMs(payModal, now) / 60000);
+        : Math.floor(getBillableElapsedMs(payModal, now) / 60000);
 
       if (!json.replayed) await printTimeBillingReceipt({
         player_name: payModal.player_name,
@@ -782,6 +791,7 @@ export default function TimeBilling() {
       setPayModal(null);
       setPayAmount('');
       setPayMethod('cash');
+      setPayIdemKey('');
       await fetchData();
       broadcastChange('tables');
     } catch (err) {
@@ -793,15 +803,16 @@ export default function TimeBilling() {
     }
   };
 
-  // Open payment modal prefilled with outstanding balance
+  // Open payment modal prefilled with outstanding balance + fresh idempotency key
   const openPayModal = (session) => {
     const due = ['ended', 'completed'].includes(session.status)
       ? asNumber(session.total_charge, 0)
-      : liveSessionCharge(session, pricing.time_billing_rate, now);
+      : calculateCharge(session, pricing.time_billing_rate, now);
     const outstanding = Math.max(0, due - asNumber(session.amount_paid, 0));
     setPayModal(session);
     setPayAmount(outstanding > 0 ? outstanding.toFixed(2) : '');
     setPayMethod('cash');
+    setPayIdemKey(makeIdempotencyKey('tb_pay', session.id));
   };
 
   // Active filter includes active, paused, and meal_break sessions (TB-P0-4)
@@ -817,7 +828,7 @@ export default function TimeBilling() {
 
   // Header KPI totals — matches row card calculation with fallback rate (TB-P0-5)
   const totalActive = useMemo(() => activeSessions.reduce((sum, s) => {
-    const charge = liveSessionCharge(s, pricing.time_billing_rate, now);
+    const charge = calculateCharge(s, pricing.time_billing_rate, now);
     const paid = asNumber(s.amount_paid, 0);
     return sum + Math.max(0, charge - paid);
   }, 0), [activeSessions, pricing.time_billing_rate, now]);
@@ -1187,7 +1198,7 @@ export default function TimeBilling() {
               {displaySessions.map(s => {
                 const isActiveGroup = ACTIVE_STATUSES.includes(s.status);
                 const charge = isActiveGroup
-                  ? liveSessionCharge(s, pricing.time_billing_rate, now)
+                  ? calculateCharge(s, pricing.time_billing_rate, now)
                   : asNumber(s.total_charge, 0);
                 const paid = asNumber(s.amount_paid, 0);
                 const balanceDue = Math.max(0, Math.round((charge - paid) * 100) / 100);

@@ -16,7 +16,6 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { harness, call, staffHeader, staffRow } from './helpers/w2cHarness';
-import { installSettlementRpcs } from './helpers/settlementRpcs';
 
 const auditCalls = vi.hoisted(() => []);
 
@@ -161,7 +160,6 @@ beforeEach(() => {
     commander_member_comp_log: [],
     commander_audit_logs: [],
   });
-  installSettlementRpcs(db);
   db.uniqueKeys = {
     commander_cash_transactions: ['idempotency_key'],
     commander_cashier_drawers: ['idempotency_key'],

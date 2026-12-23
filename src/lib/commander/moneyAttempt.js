@@ -7,8 +7,8 @@
  * key and the cage pays twice on paper (2026-12-18). So the same operation
  * keeps its key until an answer settles it:
  *  - a confirmed success, or a refusal (4xx): settled, the next press is new;
- *  - no answer, an unreadable answer, a timeout (408), a rate limit (429) or a
- *    server failure (5xx): unknown, the next press repeats it.
+ *  - no answer, an unreadable answer, a timeout (408) or a server failure
+ *    (5xx): unknown, the next press repeats it.
  * An unknown attempt is dropped after ATTEMPT_TTL_MS, so the same amount for
  * the same player later in the shift is never mistaken for a retry.
  */
@@ -17,68 +17,25 @@ export const ATTEMPT_UNKNOWN_TEXT = 'No Answer From The Server. Confirm The Same
 export const ATTEMPT_RECORDED_TEXT = 'The Transaction Is Recorded. Check The Transaction Log And Print Station Before Reprinting';
 
 export function createMoneyAttempts(makeKey, now = Date.now) {
-  // Every operation whose answer is still owed, by what it is. One slot was not
-  // enough (2026-12-23): an unrelated sale pushed out the key of the operation
-  // still owed an answer, and pressing that one again recorded it twice.
-  const open = new Map();
-  let last = null;
-  const byKey = (key) => [...open.values()].find((attempt) => attempt.key === key) || null;
-  const drop = (attempt) => { if (attempt) open.delete(attempt.id); };
+  let open = null;
   return {
     /** The key for this operation: the open one when it is the same operation. */
     key(parts) {
       const id = JSON.stringify(parts);
-      for (const attempt of [...open.values()]) if (now() - attempt.at > ATTEMPT_TTL_MS) drop(attempt);
-      if (!open.has(id)) open.set(id, { id, at: now(), key: makeKey() });
-      last = open.get(id).key;
-      return last;
+      if (!open || open.id !== id || now() - open.at > ATTEMPT_TTL_MS) open = { id, at: now(), key: makeKey() };
+      return open.key;
     },
-    /** Goes on with a key kept somewhere else (the offline queue) for this operation. */
-    adopt(parts, key) {
-      const id = JSON.stringify(parts);
-      open.set(id, { id, at: now(), key, unanswered: true });
-    },
-    /** The key of the latest operation, while its outcome is not known. */
-    openKey() { return byKey(last)?.key || null; },
-    /** Is this key still owed an answer? */
-    isOpen(key) { return Boolean(byKey(key)); },
+    /** The key of the operation whose outcome is not known, or null. */
+    openKey() { return open ? open.key : null; },
     /** The server was asked and has this operation. */
-    confirm(key) { drop(byKey(key)); },
-    /**
-     * Records the answer to `key` (the latest operation). True when this
-     * request's own outcome is known. A refusal ends the operation only when no
-     * earlier send of the same key went unanswered: refusing the retry says
-     * nothing about the first one, so its key is kept (2026-12-23).
-     */
-    settle(status, confirmed, key = last) {
-      const attempt = byKey(key);
-      const refused = status >= 400 && status < 500 && status !== 408 && status !== 429;
-      if (confirmed || (refused && !attempt?.unanswered)) drop(attempt);
-      else if (!refused && attempt) attempt.unanswered = true;
-      return Boolean(confirmed) || refused;
+    confirm(key) { if (open?.key === key) open = null; },
+    /** Records the answer. Returns true when the outcome is known. */
+    settle(status, confirmed) {
+      const known = Boolean(confirmed) || (status >= 400 && status < 500 && status !== 408);
+      if (known) open = null;
+      return known;
     },
-    /** The request for `key` ended with no answer at all. */
-    unanswered(key = last) { const attempt = byKey(key); if (attempt) attempt.unanswered = true; },
   };
-}
-
-/**
- * One press of one money operation: takes its key, sends it, and records what
- * is known. `send(key)` returns `{ res, json }`. No answer, or one that cannot
- * be read, is never "failed": the same press repeats the same key.
- */
-export async function sendMoneyAttempt(attempts, parts, send) {
-  const key = attempts.key(parts);
-  let res = null;
-  let json = null;
-  try {
-    ({ res, json } = await send(key));
-  } catch (error) {
-    attempts.unanswered(key);
-    return { key, ok: false, known: false, status: 0, json: null, error };
-  }
-  const ok = Boolean(res?.ok && json?.success);
-  return { key, ok, known: attempts.settle(res?.status ?? 0, ok, key), status: res?.status ?? 0, json, error: null };
 }
 
 /**

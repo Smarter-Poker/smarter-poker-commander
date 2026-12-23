@@ -441,9 +441,7 @@ describe('4. the registration dialog never chooses its own job', () => {
 /* 5. A FAILED LOAD IS NOT AN EMPTY LIST                                  */
 /* ====================================================================== */
 
-// `return { res, json: await readJson(res) }` is the answer handed to
-// sendMoneyAttempt (moneyAttempt.js), which decides ok / refused / unknown.
-const RESPONSE_CHECK = /return \{ res, json: await readJson\(res\) \}|\.ok\b|\bapiFailed\(|\??\.success\b|\.status\s*(?:===|!==|>=|<)/;
+const RESPONSE_CHECK = /\.ok\b|\bapiFailed\(|\??\.success\b|\.status\s*(?:===|!==|>=|<)/;
 
 /** The text from `at` to the end of the block that encloses it. */
 function restOfBlock(src, at) {

@@ -6,14 +6,14 @@
  *  - Item 10: Fail-closed Responsible Gaming checks (`SELF_EXCLUDED`,
  *    `MEMBER_BANNED`, `MEMBER_SUSPENDED`, `LIMIT_EXCEEDED`,
  *    `503 EXCLUSION_CHECK_UNAVAILABLE`) on member-linked inflow writes.
- *  - Item 11: comps spent at the cashier moved to cashierCompLedger.js.
+ *  - Item 11: Atomic `comp_balance` verification, deduction, `[COMP_DEDUCTED:<amt>]`
+ *    tagging, insert-failure rollback, and void restoration.
  *  - Item 5: Atomic two-leg `split_tender` validation, deterministic
  *    `${idempotencyKey}:split:0` / `:split:1` idempotency, comp-leg settlement,
  *    and balanced multi-row insertion.
  *  - Item 12: High-dollar `cash_out` dual-custody manager approval gate
  *    (`resolvePayoutDualCustodyThreshold`, default $5,000).
  */
-import crypto from 'node:crypto';
 import { businessDateKey, businessDayRange } from '../businessDate';
 import { fetchVenueBusinessContext } from '../venueTimeZone';
 import { hasRole, MANAGER_ROLES } from '../roleGuard';
@@ -21,7 +21,6 @@ import { isCashTxPaymentMethod, normalizeCashTxPaymentMethod } from '../paymentM
 import { readSnapshotRows } from '../cageReport';
 import { PROMO_PAYOUT_PREFIX } from '../cageTags';
 import { memberTagFor, placeMemberTag, stripMemberTags } from '../cashMemberTag';
-import { redeemMemberComp, undoCompRedemption } from './cashierCompLedger';
 import { readCashierStaffAttribution } from '../cashierReceiptDetails.server';
 import { broadcastTableSync } from '../tableTabletAuth';
 import { logAction } from '../audit';
@@ -35,9 +34,10 @@ export const DEFAULT_PAYOUT_DUAL_CUSTODY_THRESHOLD = 5000;
 export const INFLOW_RG_TYPES = new Set(['buy_in', 'add_on', 'time_purchase', 'membership']);
 
 const GLOBAL_EXCLUSION_SCOPES = new Set(['network', 'global', 'all']);
-const COMP_DEDUCTED_TAG_GLOBAL_RE = /\[COMP_DEDUCTED:[^\]]*\]/gi;
-const MEMBER_TAG_PARSE_RE = /\[MEMBER:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]/i;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const COMP_DEDUCTED_TAG_GLOBAL_RE = /\[COMP_DEDUCTED:[^\]]*\]/gi;
+const COMP_DEDUCTED_PARSE_RE = /\[COMP_DEDUCTED:([0-9]+(?:\.[0-9]{1,2})?)\]/i;
+const MEMBER_TAG_PARSE_RE = /\[MEMBER:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]/i;
 
 export function roundMoney(value) {
   const n = Number(value);
@@ -53,7 +53,8 @@ export function stripForgedCompTags(notes) {
 }
 
 export function attachCompDeductedTag(notes, deductedAmount) {
-  const compTag = `[COMP_DEDUCTED:${roundMoney(deductedAmount).toFixed(2)}]`;
+  const amtText = roundMoney(deductedAmount).toFixed(2);
+  const compTag = `[COMP_DEDUCTED:${amtText}]`;
   const memberMatch = String(notes || '').match(MEMBER_TAG_PARSE_RE);
   const memberTag = memberMatch ? memberTagFor(memberMatch[1].toLowerCase()) : '';
   const baseBody = stripForgedCompTags(stripMemberTags(notes));
@@ -499,6 +500,123 @@ export async function guardCashierMemberInflow(supabase, res, params, { afterThe
 }
 
 /**
+ * Item 11: Atomically verify & deduct `commander_members.comp_balance`.
+ */
+export async function verifyAndDeductMemberCompBalance(supabase, { venueId, memberId, amount }) {
+  const deductAmt = roundMoney(amount);
+  if (!memberId) {
+    return refusal(400, 'COMP_REQUIRES_MEMBER', 'Select A Member Card Before Redeeming Comps');
+  }
+
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const { data: memberRow, error: readErr } = await supabase
+      .from('commander_members')
+      .select('id, venue_id, comp_balance')
+      .eq('id', memberId)
+      .eq('venue_id', venueId)
+      .maybeSingle();
+
+    if (readErr) {
+      console.error('[cashier/comp] member comp_balance lookup error:', readErr.message || readErr);
+      return refusal(503, 'MEMBER_CHECK_UNAVAILABLE', 'Could Not Verify Member Comp Balance, Try Again');
+    }
+
+    if (!memberRow) {
+      return refusal(404, 'MEMBER_NOT_FOUND', 'Member Not Found For This Room');
+    }
+
+    const currentComp = roundMoney(Number(memberRow.comp_balance || 0));
+    if (currentComp + 1e-6 < deductAmt) {
+      return refusal(409, 'INSUFFICIENT_COMP_BALANCE', 'Insufficient Comp Balance For This Transaction');
+    }
+
+    const nextComp = roundMoney(Math.max(0, currentComp - deductAmt));
+    let updQuery = supabase
+      .from('commander_members')
+      .update({ comp_balance: nextComp })
+      .eq('id', memberId)
+      .eq('venue_id', venueId)
+      .gte('comp_balance', deductAmt);
+    if (memberRow.comp_balance !== null && memberRow.comp_balance !== undefined) {
+      updQuery = updQuery.eq('comp_balance', memberRow.comp_balance);
+    }
+
+    const { data: updated, error: updErr } = await updQuery.select('id, comp_balance').maybeSingle();
+    if (updErr) {
+      console.error('[cashier/comp] member comp_balance deduction error:', updErr.message || updErr);
+      return refusal(500, null, 'Failed To Update Member Comp Balance');
+    }
+    if (updated) {
+      return { ok: true, deductedAmount: deductAmt, newBalance: roundMoney(Number(updated.comp_balance || 0)) };
+    }
+  }
+
+  return refusal(409, 'INSUFFICIENT_COMP_BALANCE', 'Insufficient Comp Balance For This Transaction');
+}
+
+/**
+ * Credits `amount` back onto `commander_members.comp_balance` (used on failed insert rollback
+ * and on `handlePatch` void restoration of a `[COMP_DEDUCTED:<amt>]` row).
+ */
+export async function creditMemberCompBalance(supabase, { venueId, memberId, amount }) {
+  const creditAmt = roundMoney(amount);
+  if (!memberId || !(creditAmt > 0)) return { ok: false };
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const { data: memberRow, error: readErr } = await supabase
+      .from('commander_members')
+      .select('id, venue_id, comp_balance')
+      .eq('id', memberId)
+      .eq('venue_id', venueId)
+      .maybeSingle();
+
+    if (readErr || !memberRow) {
+      if (readErr) console.error('[cashier/comp] comp credit read error:', readErr.message || readErr);
+      return { ok: false, error: readErr || null };
+    }
+
+    const currentComp = roundMoney(Number(memberRow.comp_balance || 0));
+    const nextComp = roundMoney(currentComp + creditAmt);
+    let updQuery = supabase
+      .from('commander_members')
+      .update({ comp_balance: nextComp })
+      .eq('id', memberId)
+      .eq('venue_id', venueId);
+    if (memberRow.comp_balance !== null && memberRow.comp_balance !== undefined) {
+      updQuery = updQuery.eq('comp_balance', memberRow.comp_balance);
+    }
+    const { data: updated, error: updErr } = await updQuery.select('id, comp_balance').maybeSingle();
+    if (updErr) {
+      console.error('[cashier/comp] comp credit update error:', updErr.message || updErr);
+      return { ok: false, error: updErr };
+    }
+    if (updated) {
+      return { ok: true, restoredAmount: creditAmt, newBalance: roundMoney(Number(updated.comp_balance || 0)) };
+    }
+  }
+  return { ok: false };
+}
+
+export async function restoreCompOnCashierVoid(supabase, existingRow) {
+  if (!existingRow) return null;
+  const kind = classifyTxForSpend(existingRow);
+  if (kind !== 'buy_in' && kind !== 'add_on') return null;
+  const notes = String(existingRow.notes || '');
+  const compMatch = notes.match(COMP_DEDUCTED_PARSE_RE);
+  const memberMatch = notes.match(MEMBER_TAG_PARSE_RE);
+  if (!compMatch || !memberMatch) return null;
+  const taggedAmount = roundMoney(Number(compMatch[1]));
+  const maxTxAmount = roundMoney(Number(existingRow.amount) || 0);
+  const refundAmt = maxTxAmount > 0 ? Math.min(taggedAmount, maxTxAmount) : taggedAmount;
+  if (!(refundAmt > 0)) return null;
+  return await creditMemberCompBalance(supabase, {
+    venueId: existingRow.venue_id,
+    memberId: memberMatch[1].toLowerCase(),
+    amount: refundAmt,
+  });
+}
+
+/**
  * Item 5: Validate and execute atomic two-leg split_tender on `buy_in` / `add_on`.
  */
 export function validateSplitTenderInput(rawSplitTender, totalAmount, type, maxTxnAmount) {
@@ -631,19 +749,17 @@ export async function handleSplitTenderPost(supabase, req, res, {
     }
   }
 
-  const legIds = [crypto.randomUUID(), crypto.randomUUID()];
-  let redemption = null;
+  let compDeductedAmt = 0;
   if (compLegIndex >= 0) {
-    redemption = await redeemMemberComp(supabase, {
+    const compResult = await verifyAndDeductMemberCompBalance(supabase, {
       venueId: baseRow.venue_id,
       memberId: linkedMemberId,
       amount: legs[compLegIndex].amount,
-      txId: legIds[compLegIndex],
-      actor: actorStaff,
     });
-    if (!redemption.ok) {
-      return res.status(redemption.status).json(redemption.body);
+    if (!compResult.ok) {
+      return res.status(compResult.status).json(compResult.body);
     }
+    compDeductedAmt = compResult.deductedAmount;
   }
 
   const totalRounded = roundMoney(parsedAmount);
@@ -659,7 +775,6 @@ export async function handleSplitTenderPost(supabase, req, res, {
   const legRows = [
     {
       ...baseRow,
-      id: legIds[0],
       amount: legs[0].amount,
       chip_count: leg0Chips,
       payment_method: legs[0].method,
@@ -668,7 +783,6 @@ export async function handleSplitTenderPost(supabase, req, res, {
     },
     {
       ...baseRow,
-      id: legIds[1],
       amount: legs[1].amount,
       chip_count: leg1Chips,
       payment_method: legs[1].method,
@@ -683,7 +797,13 @@ export async function handleSplitTenderPost(supabase, req, res, {
     .select();
 
   if (insertRes.error || !Array.isArray(insertRes.data) || insertRes.data.length < 2) {
-    await undoCompRedemption(supabase, { venueId: baseRow.venue_id, redemption, actor: actorStaff });
+    if (compDeductedAmt > 0) {
+      await creditMemberCompBalance(supabase, {
+        venueId: baseRow.venue_id,
+        memberId: linkedMemberId,
+        amount: compDeductedAmt,
+      });
+    }
     if (insertRes.error && String(insertRes.error.code) === '23505') {
       if (await replaySplitTenderIfPresent(supabase, res, {
         venueId: baseRow.venue_id,
@@ -752,7 +872,7 @@ export async function handleSplitTenderPost(supabase, req, res, {
 
   return res.status(201).json({
     success: true,
-    data: { ...attrLeg0, ...(redemption ? { comp_balance_after: redemption.newBalance } : {}) },
+    data: attrLeg0,
     split_transactions: [attrLeg0, attrLeg1],
     player_totals: playerTotals,
   });

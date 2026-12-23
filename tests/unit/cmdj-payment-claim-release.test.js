@@ -37,16 +37,12 @@ beforeEach(() => {
   throwOn = null;
   const baseFrom = db.client.from;
   db.client.from = (name) => {
-    const builder = baseFrom(name);
-    if (throwOn !== name) return builder;
-    // Only the payment's own read of the rate; the closed-day check reads the
-    // same table for other columns.
-    const baseSelect = builder.select;
-    builder.select = (columns, ...rest) => {
-      if (columns === 'time_billing_rate') throw new Error(`connection dropped reading ${name}`);
-      return baseSelect(columns, ...rest);
-    };
-    return builder;
+    // Only after the claim row exists: the closed-day check reads the same
+    // table before the claim.
+    if (throwOn === name && (db.tables.commander_cash_transactions || []).length > 0) {
+      throw new Error(`connection dropped reading ${name}`);
+    }
+    return baseFrom(name);
   };
   db.rpcHandlers.commander_adjust_member_balances = (a) => {
     if (throwOn === 'deduction') throw new Error('connection dropped mid deduction');
@@ -66,7 +62,7 @@ const ledger = () => harness.db.tables.commander_cash_transactions;
 const BODY = { amount: 12, payment_method: 'time_balance', idempotency_key: 'tb_pay_ts-j_1' };
 
 describe('POST /api/time-billing/sessions/[id]/payment after an exception', () => {
-  it('restricted: an exception before any money moved leaves no claim, so the retry takes the payment', async () => {
+  it('restricted: an exception before any money moved releases the claim, so the retry takes the payment', async () => {
     throwOn = 'commander_venue_settings';
     const first = await submit(BODY);
     expect(first.statusCode).toBe(500);

@@ -22,7 +22,6 @@
  *  5. src/lib/commander/auth.js (L682, L697) & src/lib/commander/billingState.js (L57, L59)
  *     - All 4 Supabase query errors are captured, logged, and handled fail-closed/honestly
  */
-import { randomUUID } from 'node:crypto';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { harness, call, staffHeader, staffRow, installPinLimiter } from './helpers/w2cHarness';
 import { resetWithExtras } from './helpers/cmdbHarness';
@@ -417,7 +416,6 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
       headers: await staffHeader(MANAGER_A),
       body: {
         venue_id: VENUE_ID,
-        idempotency_key: randomUUID(),
         action: 'issue_marker',
         player_name: 'High Roller',
         member_limit_usd: 5000,
@@ -438,7 +436,6 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
       headers: await staffHeader(MANAGER_A),
       body: {
         venue_id: VENUE_ID,
-        idempotency_key: randomUUID(),
         action: 'reconcile_drop',
         expected_table_drop_usd: 5000,
         counted_drop_usd: 4000,
@@ -458,7 +455,6 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
       headers: await staffHeader(MANAGER_A),
       body: {
         venue_id: VENUE_ID,
-        idempotency_key: randomUUID(),
         action: 'issue_marker',
         player_name: 'High Roller',
         member_limit_usd: 5000,
@@ -482,7 +478,6 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
       headers: await staffHeader(CASHIER),
       body: {
         venue_id: VENUE_ID,
-        idempotency_key: randomUUID(),
         action: 'issue_marker',
         member_id: 'mem-vip-1',
         player_name: 'Alice VIP',
@@ -500,7 +495,6 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
       headers: await staffHeader(CASHIER),
       body: {
         venue_id: VENUE_ID,
-        idempotency_key: randomUUID(),
         action: 'issue_marker',
         member_id: 'mem-vip-1',
         player_name: 'Alice VIP',
@@ -518,7 +512,6 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
       headers: await staffHeader(CASHIER),
       body: {
         venue_id: VENUE_ID,
-        idempotency_key: randomUUID(),
         action: 'issue_marker',
         member_id: 'mem-vip-1',
         player_name: 'Alice VIP',
@@ -582,7 +575,6 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
       headers: await staffHeader(CASHIER),
       body: {
         venue_id: VENUE_ID,
-        idempotency_key: randomUUID(),
         action: 'issue_marker',
         member_id: 'MEM-VIP-1',
         player_name: 'Alias Name',
@@ -599,7 +591,6 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
       headers: await staffHeader(CASHIER),
       body: {
         venue_id: VENUE_ID,
-        idempotency_key: randomUUID(),
         action: 'issue_marker',
         member_id: 'MEM-VIP-1',
         player_name: 'Alias Name',
@@ -623,7 +614,6 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
       headers: h,
       body: {
         venue_id: VENUE_ID,
-        idempotency_key: randomUUID(),
         action: 'issue_marker',
         member_id: 'fake-1',
         player_name: 'Alice VIP',
@@ -639,7 +629,6 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
       headers: h,
       body: {
         venue_id: VENUE_ID,
-        idempotency_key: randomUUID(),
         action: 'issue_marker',
         member_id: 'mem-other-venue',
         player_name: 'Cross Venue',
@@ -685,7 +674,6 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
       headers: await staffHeader(CASHIER),
       body: {
         venue_id: VENUE_ID,
-        idempotency_key: randomUUID(),
         action: 'issue_marker',
         player_name: '  ALICE  VIP ',
         member_limit_usd: 5000,
@@ -703,7 +691,6 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
       headers: await staffHeader(CASHIER),
       body: {
         venue_id: VENUE_ID,
-        idempotency_key: randomUUID(),
         action: 'issue_marker',
         member_id: 'mem-vip-1',
         player_name: 'Alice VIP',
@@ -733,7 +720,6 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
       headers: await staffHeader(CASHIER),
       body: {
         venue_id: VENUE_ID,
-        idempotency_key: randomUUID(),
         action: 'issue_marker',
         player_name: 'legacy patron',
         member_limit_usd: 5000,
@@ -752,7 +738,7 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
     const banned = await call(vaultMarkersHandler, {
       method: 'POST',
       headers: h,
-      body: { venue_id: VENUE_ID, idempotency_key: randomUUID(), action: 'issue_marker', member_id: 'mem-banned-1', player_name: 'Barry Banned', member_limit_usd: 1000, requested_amount_usd: 200 },
+      body: { venue_id: VENUE_ID, action: 'issue_marker', member_id: 'mem-banned-1', player_name: 'Barry Banned', member_limit_usd: 1000, requested_amount_usd: 200 },
     });
     expect(banned.statusCode).toBe(403);
     expect(banned.body.code).toBe('PLAYER_SELF_EXCLUDED');
@@ -761,7 +747,7 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
     const suspendedOmitted = await call(vaultMarkersHandler, {
       method: 'POST',
       headers: h,
-      body: { venue_id: VENUE_ID, idempotency_key: randomUUID(), action: 'issue_marker', player_name: 'sue   suspended', member_limit_usd: 1000, requested_amount_usd: 200 },
+      body: { venue_id: VENUE_ID, action: 'issue_marker', player_name: 'sue   suspended', member_limit_usd: 1000, requested_amount_usd: 200 },
     });
     expect(suspendedOmitted.statusCode).toBe(403);
     expect(suspendedOmitted.body.code).toBe('PLAYER_SELF_EXCLUDED');
@@ -770,7 +756,7 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
     const selfExDirect = await call(vaultMarkersHandler, {
       method: 'POST',
       headers: h,
-      body: { venue_id: VENUE_ID, idempotency_key: randomUUID(), action: 'issue_marker', member_id: 'mem-selfex-1', player_name: 'Sam Excluded', member_limit_usd: 1000, requested_amount_usd: 200 },
+      body: { venue_id: VENUE_ID, action: 'issue_marker', member_id: 'mem-selfex-1', player_name: 'Sam Excluded', member_limit_usd: 1000, requested_amount_usd: 200 },
     });
     expect(selfExDirect.statusCode).toBe(403);
     expect(selfExDirect.body.code).toBe('PLAYER_SELF_EXCLUDED');
@@ -778,7 +764,7 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
     const selfExOmitted = await call(vaultMarkersHandler, {
       method: 'POST',
       headers: h,
-      body: { venue_id: VENUE_ID, idempotency_key: randomUUID(), action: 'issue_marker', player_name: 'Sam Excluded', member_limit_usd: 1000, requested_amount_usd: 200 },
+      body: { venue_id: VENUE_ID, action: 'issue_marker', player_name: 'Sam Excluded', member_limit_usd: 1000, requested_amount_usd: 200 },
     });
     expect(selfExOmitted.statusCode).toBe(403);
     expect(selfExOmitted.body.code).toBe('PLAYER_SELF_EXCLUDED');
@@ -789,7 +775,7 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
     const dbDown = await call(vaultMarkersHandler, {
       method: 'POST',
       headers: h,
-      body: { venue_id: VENUE_ID, idempotency_key: randomUUID(), action: 'issue_marker', member_id: 'mem-vip-1', player_name: 'Alice VIP', member_limit_usd: 1000, requested_amount_usd: 200 },
+      body: { venue_id: VENUE_ID, action: 'issue_marker', member_id: 'mem-vip-1', player_name: 'Alice VIP', member_limit_usd: 1000, requested_amount_usd: 200 },
     });
     expect(dbDown.statusCode).toBe(503);
     expect(dbDown.body.code).toBe('EXCLUSION_CHECK_UNAVAILABLE');
@@ -830,7 +816,6 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
       headers: h,
       body: {
         venue_id: VENUE_ID,
-        idempotency_key: randomUUID(),
         action: 'issue_marker',
         member_id: 'mem-456',
         player_name: 'Linked Patron',
@@ -847,7 +832,6 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
       headers: h,
       body: {
         venue_id: VENUE_ID,
-        idempotency_key: randomUUID(),
         action: 'issue_marker',
         player_name: 'Linked Patron',
         member_limit_usd: 1000,
@@ -890,7 +874,6 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
       headers: await staffHeader(CASHIER),
       body: {
         venue_id: VENUE_ID,
-        idempotency_key: randomUUID(),
         action: 'issue_marker',
         member_id: 'mem-456',
         player_name: 'Linked Patron',
@@ -960,7 +943,6 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
       headers: h,
       body: {
         venue_id: VENUE_ID,
-        idempotency_key: randomUUID(),
         action: 'issue_marker',
         member_id: 'mem-scope-1',
         player_name: 'Scope Tester',
@@ -987,7 +969,6 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
       headers: h,
       body: {
         venue_id: VENUE_ID,
-        idempotency_key: randomUUID(),
         action: 'issue_marker',
         member_id: 'mem-scope-1',
         player_name: 'Scope Tester',
@@ -1049,7 +1030,6 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
         headers: h,
         body: {
           venue_id: VENUE_ID,
-          idempotency_key: randomUUID(),
           action: 'issue_marker',
           member_id: 'mem-err-1',
           player_name: 'Error Tester',
@@ -1099,7 +1079,6 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
       headers: h,
       body: {
         venue_id: VENUE_ID,
-        idempotency_key: randomUUID(),
         action: 'issue_marker',
         player_name: 'John Duplicate',
         member_limit_usd: 1000,
@@ -1153,7 +1132,6 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
       headers: h,
       body: {
         venue_id: VENUE_ID,
-        idempotency_key: randomUUID(),
         action: 'issue_marker',
         player_name: 'Jane Twin',
         member_limit_usd: 1000,
@@ -1214,7 +1192,6 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
       headers: { 'x-staff-session': JSON.stringify(ownerSession) },
       body: {
         venue_id: VENUE_ID,
-        idempotency_key: randomUUID(),
         action: 'issue_marker',
         player_name: 'High Roller',
         member_limit_usd: 5000,
@@ -1254,7 +1231,7 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
       const postRes = await call(vaultMarkersHandler, {
         method: 'POST',
         headers: h,
-        body: { venue_id: VENUE_ID, idempotency_key: randomUUID(), ...payload },
+        body: { venue_id: VENUE_ID, ...payload },
       });
       expect(postRes.statusCode, payload.action).toBe(409);
       expect(postRes.body.code, payload.action).toBe('DAY_CLOSED');

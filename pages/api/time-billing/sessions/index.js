@@ -19,7 +19,6 @@ import {
 import { ensureActivePlayerSession } from '../../../../src/lib/commander/resolveMemberUserId';
 import { refuseIfDayClosed } from '../../../../src/lib/commander/closedDayGuard';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
-import { derivedOperationId, readOperationId } from '../../../../src/lib/commander/operationId';
 import { recordFinancialRollbackFailure } from '../../../../src/lib/commander/rollbackAudit';
 
 const MAX_ALLOCATED_MINUTES = 100000;
@@ -116,21 +115,7 @@ export default async function handler(req, res) {
           }
         }
 
-        // Minutes added as a time limit only are not prepaid (prepaidSession.js).
-        const unfundedBySession = {};
-        const addedIds = rows.filter(s => s.member_id && Number(s.time_added_minutes) > 0
-          && ['active', 'paused', 'meal_break'].includes(s.status)).map(s => s.id);
-        if (addedIds.length > 0) {
-          const { data: adds, error: addsErr } = await getSupabase()
-            .from('commander_session_time_adds').select('session_id, minutes').in('session_id', addedIds).eq('deducted', false);
-          if (addsErr) console.warn('[time-billing/sessions] added minutes lookup failed:', addsErr.message || addsErr);
-          for (const add of Array.isArray(adds) ? adds : []) {
-            unfundedBySession[add.session_id] = (unfundedBySession[add.session_id] || 0) + (Number(add.minutes) || 0);
-          }
-        }
-
-        const enriched = rows.map(row => {
-          const s = unfundedBySession[row.id] ? { ...row, unfunded_added_minutes: unfundedBySession[row.id] } : row;
+        const enriched = rows.map(s => {
           const m = s.member_id ? memberMap[s.member_id] : null;
           if (!m) return s;
           return {
@@ -162,35 +147,6 @@ export default async function handler(req, res) {
           rate_per_hour,
           time_allocated_minutes,
         } = req.body || {};
-
-        // 2026-12-23: the press's own id is the session's id. A retry after a
-        // lost answer finds the session it already started, before any check
-        // that the running session itself would now fail (the seat is taken).
-        const operationId = readOperationId(req);
-        if (!operationId) {
-          return res.status(400).json({ success: false, code: 'OPERATION_REQUIRED', error: 'Refresh Time Billing Before Starting A Session' });
-        }
-        const replayStarted = async () => {
-          const { data: started, error: startedErr } = await getSupabase()
-            .from('commander_table_sessions').select('*').eq('id', operationId).maybeSingle();
-          if (startedErr) throw startedErr;
-          if (!started) return false;
-          const same = String(started.venue_id) === String(staff.venue_id)
-            && Number(started.table_number) === parseInt(table_number, 10)
-            && Number(started.seat_number) === parseInt(seat_number, 10)
-            && String(started.member_id || '') === String(member_id || '')
-            && (Number(started.time_allocated_minutes) || 0) === (parseInt(time_allocated_minutes, 10) || 0);
-          if (same) {
-            res.status(200).json({
-              success: true, data: started, replayed: true,
-              deducted_prepaid_minutes: started.member_id ? Number(started.time_allocated_minutes) || 0 : 0,
-            });
-          } else {
-            res.status(409).json({ success: false, error: 'This Request Was Already Used For Another Session' });
-          }
-          return true;
-        };
-        if (await replayStarted()) return;
 
         const trimmedName = typeof player_name === 'string' ? player_name.trim() : '';
         if (!trimmedName) {
@@ -410,7 +366,6 @@ export default async function handler(req, res) {
         }
 
         const insertPayload = {
-          id: operationId,
           venue_id: staff.venue_id,
           player_name: trimmedName,
           table_number: Number.isFinite(parsedTable) ? parsedTable : null,
@@ -440,35 +395,19 @@ export default async function handler(req, res) {
         // time. The page always deducts in this case; the request no longer
         // has a say.
         if (resolvedMemberId && Number.isFinite(parsedAllocated) && parsedAllocated > 0) {
-          // Under the press's id the card is charged once, however often it is sent.
-          const { data: taken, error: deductErr } = await getSupabase().rpc('commander_adjust_card_minutes', {
-            p_venue: staff.venue_id,
-            p_member: resolvedMemberId,
-            p_delta: -parsedAllocated,
-            p_updates: {},
-            p_actor: staff.id || null,
-            p_actor_name: staff.display_name || 'Staff',
-            p_kind: 'adjustment',
-            p_reason: 'Time Billing Session Started',
-            p_operation: operationId,
-            p_reverses: null,
+          const { error: deductErr } = await getSupabase().rpc('commander_adjust_member_balances', {
+            p_member_id: resolvedMemberId,
+            p_comp_delta: 0,
+            p_time_delta: -parsedAllocated,
+            p_earned_delta: 0,
+            p_redeemed_delta: 0,
           });
           if (deductErr) {
-            if (deductErr.code === '22023') {
+            if (deductErr.code === 'P0001') {
               return res.status(400).json({ success: false, error: 'Insufficient Prepaid Time Balance' });
             }
             console.warn('Start session prepaid deduction error:', deductErr);
             return res.status(500).json({ success: false, error: 'Internal Server Error' });
-          }
-          if (taken?.replayed) {
-            // An earlier try took the minutes and started nothing. If it also
-            // gave them back, this id is spent: starting on it would be free.
-            const { data: givenBack, error: givenBackErr } = await getSupabase()
-              .from('commander_card_time_receipts').select('id').eq('operation_id', derivedOperationId(operationId, 'returned')).maybeSingle();
-            if (givenBackErr) throw givenBackErr;
-            if (givenBack) {
-              return res.status(409).json({ success: false, error: 'That Session Did Not Start And The Minutes Were Returned. Start It Again' });
-            }
           }
           deductedPrepaidMinutes = parsedAllocated;
         }
@@ -480,22 +419,15 @@ export default async function handler(req, res) {
           .maybeSingle();
 
         if (error || !session) {
-          // The same press sent twice: the other copy started the session.
-          if (await replayStarted()) return;
           let rollbackFailed = false;
           if (deductedPrepaidMinutes > 0 && resolvedMemberId) {
             try {
-              const { error: rollbackError } = await getSupabase().rpc('commander_adjust_card_minutes', {
-                p_venue: staff.venue_id,
-                p_member: resolvedMemberId,
-                p_delta: deductedPrepaidMinutes,
-                p_updates: {},
-                p_actor: staff.id || null,
-                p_actor_name: staff.display_name || 'Staff',
-                p_kind: 'adjustment',
-                p_reason: 'Time Billing Session Did Not Start',
-                p_operation: derivedOperationId(operationId, 'returned'),
-                p_reverses: null,
+              const { error: rollbackError } = await getSupabase().rpc('commander_adjust_member_balances', {
+                p_member_id: resolvedMemberId,
+                p_comp_delta: 0,
+                p_time_delta: deductedPrepaidMinutes,
+                p_earned_delta: 0,
+                p_redeemed_delta: 0,
               });
               if (rollbackError) {
                 rollbackFailed = true;
@@ -533,9 +465,6 @@ export default async function handler(req, res) {
               rollback_failed: true,
               error: 'Failed To Create Session And Prepaid Balance Rollback Could Not Be Confirmed. Supervisor Reconciliation Required.',
             });
-          }
-          if (error?.code === '23505') {
-            return res.status(409).json({ success: false, error: 'That Seat Or Player Already Has An Active Session' });
           }
           if (error) {
             return res.status(500).json({ success: false, error: 'Internal Server Error' });
