@@ -18667,5 +18667,12 @@
   "(Full)": "(Llena)",
   "Cancel Move": "Cancelar movimiento",
   "To Seat": "Al asiento",
-  "No Other Table Of This Game Has An Open Seat": "Ninguna otra mesa de esta partida tiene un asiento libre"
+  "No Other Table Of This Game Has An Open Seat": "Ninguna otra mesa de esta partida tiene un asiento libre",
+  "Room Games": "Partidas de la sala",
+  "Other Game": "Otra partida",
+  "Type A Game That Is Not In The Room List": "Escribe una partida que no está en la lista de la sala",
+  "Not On The Board": "No está en el tablero",
+  "Interest List On The Board": "Lista de interés en el tablero",
+  "Adding This Makes A Second List For The Same Game": "Agregarla crea una segunda lista para la misma partida",
+  "Opening This Leaves Two Lists For One Game Until They Are Merged": "Abrirla deja dos listas para una misma partida hasta que se unan"
 }

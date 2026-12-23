@@ -5,7 +5,7 @@
  * comfortably below its First-Load JS performance budget while preserving
  * exact keyboard, customization, logo upload, and #SMARTERDESIGN contracts.
  */
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Loader2, PhoneCall, Armchair, SkipForward, Trash2, X, Settings,
   Upload, Trash, CheckCircle, ArrowUp, ArrowDown,
@@ -15,6 +15,10 @@ import { isEnterableStaffPin, STAFF_PIN_ENTRY_MAX } from '../../../lib/commander
 import { lighten } from '../../../lib/commander/colorUtils';
 import { titleCase } from '../../../lib/commander/formatters';
 import { SMARTERDESIGN_WAITLIST_COLORS as SD_STD, applySmarterDesignWaitlistColors, isSmarterDesignWaitlistColors } from '../../../lib/commander/waitlistBoardPreset';
+import { choiceKey, gameChoiceTitles, gameLabelFromParts, waitlistGameKey } from '../../../lib/commander/waitlistGameChoices';
+import { likelySameGame } from '../../../lib/commander/waitlistGameMatch';
+import { SatinButton } from '../shared/Satin';
+import InlineStyle from '../shared/InlineStyle';
 
 function makeBtn(c) {
   return {
@@ -81,6 +85,14 @@ function formInputStyle(c) {
     fontSize: '14px', outline: 'none', boxSizing: 'border-box',
   };
 }
+
+// Edit Game and Add Game size their keys by padding (39px, and a 30px close key). On a phone every key in
+// these two windows takes the 44px touch height the satin keys use (styles/commander-satin-primitives.css).
+const GAME_SHEET_CSS = `
+  @media (max-width: 639px) {
+    .wl-game-sheet button { min-height:44px; min-width:44px; }
+  }
+`;
 
 export function WaitlistPlayerActionBar({
   entry,
@@ -217,7 +229,8 @@ export function WaitlistEditGameModal({
 }) {
   return (
     <div onClick={onClose} style={overlayStyle}>
-      <div onClick={(e) => e.stopPropagation()} style={{ ...modalStyle(c), maxWidth: '400px' }}>
+      <div onClick={(e) => e.stopPropagation()} className="wl-game-sheet" style={{ ...modalStyle(c), maxWidth: '400px' }}>
+        <InlineStyle css={GAME_SHEET_CSS} />
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
           <h3 style={{ fontSize: '18px', fontWeight: 700, color: c.accentColor, margin: 0 }}>Edit Game</h3>
           <button type="button" onClick={onClose} aria-label="Close Edit Game Modal" style={modalCloseStyle(c)}><X size={16} /></button>
@@ -282,6 +295,43 @@ export function WaitlistEditGameModal({
   );
 }
 
+/**
+ * The room's own games, as Add Game offers them: active catalog games that
+ * have a code and stakes, once each, under the name the room gave them.
+ */
+export function addGameCatalog(venueGameTypes) {
+  const seen = new Set();
+  const games = [];
+  for (const game of Array.isArray(venueGameTypes) ? venueGameTypes : []) {
+    const gameType = String(game?.short_code || '').trim().toUpperCase();
+    const stakes = String(game?.stakes || '').trim();
+    if (!gameType || !stakes || game.is_active === false) continue;
+    const key = waitlistGameKey(gameType, stakes);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    games.push({ key, gameType, stakes, label: gameLabelFromParts(gameType, stakes) });
+  }
+  const titles = gameChoiceTitles(games.map(game => game.label), Array.isArray(venueGameTypes) ? venueGameTypes : []);
+  return games.map(game => ({ ...game, title: (titles.get(game.label) || game.label).replace('::', ' ').trim() }));
+}
+
+const boardLine = column => {
+  if (!column) return 'Not On The Board';
+  const tables = Array.isArray(column.tables) ? column.tables : [];
+  return tables.length ? 'Running At ' + tables.map(number => 'T' + number).join(' · ') : 'Interest List On The Board';
+};
+
+/**
+ * Add Game / Interest List.
+ *
+ * 2026-12-22: a list typed by hand ("PL 2/5/10") beside the running game it
+ * was meant for ("PLO2510 2/5") is how one game became two columns. When the
+ * desk passes the room's game list (`venueGameTypes`) the room's games are
+ * offered first and choosing one fills the exact code and stakes; typing is
+ * the "Other Game" fallback. With `boardColumns` a typed entry that is
+ * probably a game already on the board, or in the game list, is named before
+ * it is added. Without either prop the form is the free-typed one it was.
+ */
 export function WaitlistAddGameModal({
   busy,
   newGameType,
@@ -293,9 +343,46 @@ export function WaitlistAddGameModal({
   custom: c,
   onSubmit,
   onClose,
+  venueGameTypes,
+  boardColumns,
 }) {
   const [pin, setPin] = useState('');
+  const [other, setOther] = useState(false);
   const operation = useRef(null);
+  const typeInput = useRef(null);
+  const catalog = useMemo(() => addGameCatalog(venueGameTypes), [venueGameTypes]);
+  const typedKey = waitlistGameKey(newGameType, newGameStakes);
+  const typed = Boolean(newGameType.trim() || newGameStakes.trim());
+  const picked = typed ? catalog.find(game => game.key === typedKey) || null : null;
+  const offersCatalog = catalog.length > 0;
+  const showFields = !offersCatalog || other || (typed && !picked);
+  const onBoard = useMemo(() => {
+    const columns = new Map();
+    for (const column of Array.isArray(boardColumns) ? boardColumns : []) {
+      if (column?.label) columns.set(choiceKey(column.label), column);
+    }
+    return columns;
+  }, [boardColumns]);
+  const same = useMemo(() => likelySameGame(newGameType, newGameStakes, boardColumns, venueGameTypes),
+    [newGameType, newGameStakes, boardColumns, venueGameTypes]);
+  // The room's spelling is the one to keep: a catalog pick is never swapped for a hand-typed list.
+  const canUse = Boolean(same) && !picked;
+  useEffect(() => { if (other) typeInput.current?.focus(); }, [other]);
+
+  const choose = game => {
+    setOther(false);
+    setNewGameType(game.gameType);
+    setNewGameStakes(game.stakes);
+  };
+  const chooseOther = () => {
+    if (picked) { setNewGameType(''); setNewGameStakes(''); }
+    setOther(true);
+  };
+  const adoptSame = () => {
+    setNewGameType(same.gameType);
+    setNewGameStakes(same.stakes);
+    setOther(!catalog.some(game => game.key === waitlistGameKey(same.gameType, same.stakes)));
+  };
   const submit = () => {
     const signature = JSON.stringify([newGameType.trim().toUpperCase(), newGameStakes.trim(), newGameTable.trim()]);
     if (operation.current?.signature !== signature) operation.current = { signature, id: crypto.randomUUID() };
@@ -303,33 +390,62 @@ export function WaitlistAddGameModal({
   };
   return (
     <div onClick={busy ? undefined : onClose} style={overlayStyle}>
-      <div onClick={(e) => e.stopPropagation()} style={{ ...modalStyle(c), maxWidth: '400px' }}>
+      <div onClick={(e) => e.stopPropagation()} className="wl-game-sheet wl-addgame" style={{ ...modalStyle(c), maxWidth: offersCatalog ? '440px' : '400px', maxHeight: 'calc(100dvh - 32px)', overflowY: 'auto' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
           <h3 style={{ fontSize: '18px', fontWeight: 700, color: c.accentColor, margin: 0 }}>Add Game / Interest List</h3>
           <button type="button" disabled={busy} onClick={onClose} aria-label="Close Add Game Modal" style={modalCloseStyle(c)}><X size={16} /></button>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          <div>
-            <label style={{ fontSize: '13px', color: '#BDD0E2', marginBottom: '4px', display: 'block' }}>Game Type</label>
-            <input
-              disabled={busy}
-              value={newGameType}
-              onChange={(e) => setNewGameType(e.target.value)}
-              placeholder="NLH, PLO, Etc."
-              style={{ ...formInputStyle(c), textTransform: 'uppercase' }}
-              autoFocus
-            />
-          </div>
-          <div>
-            <label style={{ fontSize: '13px', color: '#BDD0E2', marginBottom: '4px', display: 'block' }}>Stakes</label>
-            <input
-              disabled={busy}
-              value={newGameStakes}
-              onChange={(e) => setNewGameStakes(e.target.value)}
-              placeholder="$1/$3, $2/$5, Etc."
-              style={formInputStyle(c)}
-            />
-          </div>
+          {offersCatalog && (
+            <fieldset className="wl-addgame-group" disabled={busy}>
+              <legend>Room Games</legend>
+              <div className="wl-addgame-list">
+                {catalog.map(game => (
+                  <SatinButton key={game.key} variant="card" pressed={picked?.key === game.key && !other}
+                    className="wl-addgame-choice" onClick={() => choose(game)}>
+                    <strong>{game.title}</strong>
+                    <span>{boardLine(onBoard.get(game.key))}</span>
+                  </SatinButton>
+                ))}
+                <SatinButton variant="card" pressed={showFields} className="wl-addgame-choice" onClick={chooseOther}>
+                  <strong>Other Game</strong>
+                  <span>Type A Game That Is Not In The Room List</span>
+                </SatinButton>
+              </div>
+            </fieldset>
+          )}
+          {showFields && (
+            <>
+              <div>
+                <label style={{ fontSize: '13px', color: '#BDD0E2', marginBottom: '4px', display: 'block' }}>Game Type</label>
+                <input
+                  ref={typeInput}
+                  disabled={busy}
+                  value={newGameType}
+                  onChange={(e) => setNewGameType(e.target.value)}
+                  placeholder="NLH, PLO, Etc."
+                  style={{ ...formInputStyle(c), textTransform: 'uppercase' }}
+                  autoFocus={!offersCatalog}
+                />
+              </div>
+              <div>
+                <label style={{ fontSize: '13px', color: '#BDD0E2', marginBottom: '4px', display: 'block' }}>Stakes</label>
+                <input
+                  disabled={busy}
+                  value={newGameStakes}
+                  onChange={(e) => setNewGameStakes(e.target.value)}
+                  placeholder="$1/$3, $2/$5, Etc."
+                  style={formInputStyle(c)}
+                />
+              </div>
+            </>
+          )}
+          {same && (
+            <div role="status" className="wl-addgame-same">
+              <p>{same.message}. {picked ? 'Opening This Leaves Two Lists For One Game Until They Are Merged.' : 'Adding This Makes A Second List For The Same Game.'}</p>
+              {canUse && <SatinButton variant="primary" disabled={busy} className="wl-addgame-use" onClick={adoptSame}>Use {same.title}</SatinButton>}
+            </div>
+          )}
           <div>
             <label style={{ fontSize: '13px', color: '#BDD0E2', marginBottom: '4px', display: 'block' }}>Table Number (Optional)</label>
             <input
@@ -353,6 +469,21 @@ export function WaitlistAddGameModal({
           </div>
         </div>
       </div>
+      <InlineStyle css={GAME_SHEET_CSS + `
+        .wl-addgame-group { margin:0; padding:0; border:0; min-width:0; display:grid; gap:8px; }
+        .wl-addgame-group legend { padding:0; font-size:12px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; color:var(--sd-silver, #bdd0e2); }
+        .wl-addgame-list { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; max-height:min(40dvh, 300px); overflow-y:auto; padding:2px; }
+        .wl-addgame-choice.wl-addgame-choice { display:grid; gap:2px; align-content:center; justify-items:start; justify-content:start; text-align:left; width:100%; height:auto; min-height:60px; padding:9px 12px; }
+        /* The chosen key is cobalt with white words in both themes; the extra class outranks the light theme's frost face for card keys. */
+        .wl-addgame .wl-addgame-choice.wl-addgame-choice[aria-pressed="true"] { border-color:#8fc0ff; background-color:#1054ae; background-image:var(--sd-cobalt); box-shadow:var(--sd-key-depth), 0 0 16px #1672e666; }
+        .wl-addgame-choice strong { font-size:16px; font-weight:800; line-height:1.15; color:var(--sd-text, #f2f7ff); overflow-wrap:anywhere; }
+        .wl-addgame-choice span { font-size:12px; font-weight:650; line-height:1.25; color:var(--sd-silver, #bdd0e2); }
+        .wl-addgame-choice[aria-pressed="true"] :is(strong, span) { color:#ffffff; }
+        .wl-addgame-same { display:grid; gap:10px; padding:12px 14px; border:1px solid var(--sd-blue, #1054ae); border-radius:10px; background-color:var(--sd-surface-inset, #040d18); box-shadow:var(--sd-field-depth); }
+        .wl-addgame-same p { margin:0; font-size:13.5px; font-weight:700; line-height:1.4; color:var(--sd-text, #f2f7ff); }
+        .wl-addgame-use.wl-addgame-use { width:100%; height:auto; min-height:44px; white-space:normal; }
+        @media (max-width: 380px) { .wl-addgame-list { grid-template-columns:minmax(0, 1fr); } }
+      `} />
     </div>
   );
 }
@@ -651,6 +782,8 @@ function WaitlistDeskForms(props) {
           custom={props.custom}
           onSubmit={(pin, requestId) => submit(() => props.onAddGame(pin, requestId))}
           onClose={props.onCloseAddGame}
+          venueGameTypes={props.venueGameTypes}
+          boardColumns={props.boardColumns}
         />
       )}
       {props.showSettings && (
