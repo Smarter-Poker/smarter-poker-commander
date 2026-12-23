@@ -53,6 +53,7 @@ import { apiData, readJson } from '../../src/lib/commander/apiShape';
 import { looksLikeTicket, ticketSummary } from '../../src/lib/commander/ticketScan';
 import { dismissCashierMessage, normalizeScanMode, pushCashierMessage, unpromptedScanFlow } from '../../src/lib/commander/cashierFlow';
 import { expectedDrawerCashFromSummary } from '../../src/lib/commander/expectedDrawerCash';
+import { pairedStationName } from '../../src/lib/commander/cashier/stationName';
 
 const loadVoidAction = () => import('../../src/components/commander/cashier/cashierVoidAction');
 const loadCashierDeviceActions = () => import('../../src/components/commander/cashier/cashierDeviceActions');
@@ -82,14 +83,6 @@ const CashierOperationalAlerts = dynamic(() => import('../../src/components/comm
 const PrinterHealthBanner = dynamic(() => import('../../src/components/commander/print/PrinterHealthBanner'), { ssr: false });
 
 const QUICK_AMOUNTS = [50, 100, 200, 300, 500, 1000];
-const readPairedStationName = () => {
-  if (typeof window === 'undefined') return 'Station 01';
-  try {
-    return String(window.localStorage.getItem('commander_station_name') || '').trim() || 'Station 01';
-  } catch {
-    return 'Station 01';
-  }
-};
 
 export default function Cashier() {
   const club = useConfirmationClub();
@@ -250,7 +243,7 @@ export default function Cashier() {
   const idStop = useCashierIdExpiredStop({ requestPinFor: (a) => requestPinFor(a), setPinError, setSelectedPlayer, pinStep });
   const isPinCached = () => Boolean(verifiedStaff && Date.now() < pinCacheExpiry);
   const pinCachedNow = isPinCached();
-  const syncStationName = useCallback(() => setStationName(readPairedStationName()), []);
+  const syncStationName = useCallback(() => setStationName(pairedStationName()), []);
 
   const mirrorEmitRef = useRef(null);
   const emitCustomerDisplay = useCallback((snapshot) => {
@@ -1127,7 +1120,7 @@ export default function Cashier() {
         )}
 
         {showDrawers && (
-          <CashierDrawersModal key={`drawers-${venueId}`} venueId={venueId} onClose={() => { setShowDrawers(false); setStationName(readPairedStationName()); }} onNotify={setMessage} onChanged={fetchData} />
+          <CashierDrawersModal key={`drawers-${venueId}`} venueId={venueId} onClose={() => { setShowDrawers(false); setStationName(pairedStationName()); }} onNotify={setMessage} onChanged={fetchData} />
         )}
 
         {voidDraft && (
