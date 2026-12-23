@@ -312,7 +312,8 @@ for (const [width, height] of [[1920, 1080], [768, 1024], [390, 844]]) {
     await page.getByRole('button', { name: /^Next (waitlist )?page$/i }).click();
     await expect(firstCard).toBeHidden();
     await expect(call).toContainText('Alex J.');
-    await expect(page.getByText(/^next up$/i)).toHaveCount(0);
+    // Other pages wait behind the one on show, out of sight and out of the reading order.
+    await expect(page.locator('[data-queue-page="shown"]').getByText(/^next up$/i)).toHaveCount(0);
     expect((await bounds(qr)).y).toBeCloseTo(q.y, 0);
     expect(state.writes).toEqual([]);
     expect(state.errors).toEqual([]);
@@ -354,6 +355,56 @@ test('the announcements enter from the right and travel left without moving deal
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect.poll(() => ticker.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0);
   await expect(ticker.getByLabel('Room Announcement', { exact: true })).toContainText(notice);
+});
+
+test('turning the page of queues draws nothing new and never disturbs the announcements', async ({ page, context, baseURL }) => {
+  await page.setViewportSize({ width: 960, height: 540 });
+  const labels = [...games, 'NLH 10/20', 'PLO 5/10', 'STUD 5/10'];
+  await room(page, context, baseURL, labels.flatMap((label, game) => Array.from({ length: 10 }, (_, i) => entry(`turn-${game}-${i}`, `Guest${i + 1} Surname`, label, i + 1))), notice);
+  await page.route('**/api/commander/settings*', route => route.fulfill({ json: { success: true, data: {
+    venue_profile: { id: venueId, name: 'Fixture Poker Room', public_waitlist_available: true },
+    show_player_names_on_display: false, desk_customization: { gameTypes: labels, tickerMessage: notice },
+  } } }));
+  await page.goto('/commander/displays/waitlist?venue_id=' + venueId);
+  const queues = page.getByRole('region', { name: 'Game Queues' });
+  await expect(page.getByText(/^Page 1\/\d+$/)).toBeVisible();
+  await expect(queues.getByRole('article', { name: labels[0], exact: true })).toBeVisible();
+  // Let the first measurement and the fonts settle, so only page turns are watched.
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(1500);
+  const count = await queues.locator('[data-queue-page]').count();
+  expect(count).toBeGreaterThan(2);
+  const turned = await page.evaluate(async () => {
+    const board = document.querySelector('[aria-label="Game Queues"]')!;
+    const lane = document.querySelector('[aria-label="Room Announcements"]')!;
+    const motion = lane.getAnimations({ subtree: true })[0];
+    let rebuilt = 0;
+    const watch = new MutationObserver(list => { rebuilt += list.filter(m => m.type !== 'attributes').length; });
+    watch.observe(board, { childList: true, characterData: true, attributes: true, subtree: true });
+    const shown = () => board.querySelector('[data-queue-page="shown"] article')!.getAttribute('aria-label');
+    const seen = [shown()];
+    const times = [Number(motion.currentTime)];
+    for (let i = 0; i < 3; i += 1) {
+      window.dispatchEvent(new CustomEvent('commander-tv-remote-nav', { detail: { direction: 'next' } }));
+      await new Promise(resolve => setTimeout(resolve, 300));
+      seen.push(shown());
+      times.push(Number(motion.currentTime));
+    }
+    watch.disconnect();
+    const now = lane.getAnimations({ subtree: true });
+    return { seen, times, rebuilt, same: now.length === 1 && now[0] === motion, state: motion.playState,
+      layers: [...board.querySelectorAll('[data-queue-page]')].map(sheet => getComputedStyle(sheet).transform) };
+  });
+  expect(new Set(turned.seen).size).toBeGreaterThan(1);
+  expect(turned.rebuilt).toBe(0);
+  expect(turned.same).toBe(true);
+  expect(turned.state).toBe('running');
+  for (let i = 1; i < turned.times.length; i += 1) expect(turned.times[i] - turned.times[i - 1]).toBeGreaterThan(200);
+  // Each sheet keeps its own layer; without one, every turn repaints the board.
+  expect(turned.layers.every(value => value !== 'none')).toBe(true);
+  // Only the sheet on show can be read or reached.
+  await expect(queues.locator('[data-queue-page="shown"]')).toHaveCount(1);
+  await expect(queues.locator('[data-queue-page="waiting"]:not([inert])')).toHaveCount(0);
 });
 
 test('a public room without an open mobile option has a first-party room-view QR', async ({ page, context, baseURL }) => {

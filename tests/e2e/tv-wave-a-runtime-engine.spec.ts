@@ -55,7 +55,7 @@ test('Waitlist Crowd Mode activates at 8+ games while keeping 4 desktop columns 
 
   await expect.poll(async () => page.evaluate(() => {
     const main = document.querySelector('main');
-    const grid = document.querySelector('section[aria-label="Game Queues"]') as HTMLElement | null;
+    const grid = document.querySelector('section[aria-label="Game Queues"] [data-queue-page="shown"]') as HTMLElement | null;
     const style = main ? getComputedStyle(main) : null;
     return {
       crowdMode: main?.getAttribute('data-tv-crowd-mode') || '',

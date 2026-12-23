@@ -75,8 +75,8 @@ test('Waitlist TV with 7 games renders 4 desktop columns on Roku/Fire TV (960x54
       async () =>
         page.evaluate((expectedW) => {
           const canvas = document.querySelector('[data-tv-stage-canvas]') as HTMLElement | null;
-          const grid = document.querySelector('section[aria-label="Game Queues"]') as HTMLElement | null;
-          const cards = document.querySelectorAll('section[aria-label="Game Queues"] article').length;
+          const grid = document.querySelector('section[aria-label="Game Queues"] [data-queue-page="shown"]') as HTMLElement | null;
+          const cards = document.querySelectorAll('section[aria-label="Game Queues"] [data-queue-page="shown"] article').length;
           const header = document.querySelector('[data-artwork="approved-global-header"], [data-public-commander-header]');
           const canvasRectW = canvas?.getBoundingClientRect()?.width || 0;
           return {
