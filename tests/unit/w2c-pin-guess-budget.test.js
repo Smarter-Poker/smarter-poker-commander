@@ -6,6 +6,7 @@
  * (src/lib/commander/pinGuessBudget.js). Real handlers, real auth.js,
  * in-memory database with the database limiter emulated.
  */
+import { randomUUID } from 'node:crypto';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { harness, call, staffHeader, staffRow, installPinLimiter } from './helpers/w2cHarness';
 
@@ -63,7 +64,7 @@ const ROUTES = {
   },
   'cashier/vault-markers drop sign-off': {
     by: CASHIER,
-    send: (pin, h) => call(vault, { method: 'POST', headers: h, body: { venue_id: 12, action: 'reconcile_drop', expected_table_drop_usd: 5000, counted_drop_usd: 1000, manager_pin: pin } }),
+    send: (pin, h) => call(vault, { method: 'POST', headers: h, body: { venue_id: 12, idempotency_key: randomUUID(), action: 'reconcile_drop', expected_table_drop_usd: 5000, counted_drop_usd: 1000, manager_pin: pin } }),
     wrongStatus: 403, rightPin: MANAGER.pin,
   },
   'time-clock punch': {

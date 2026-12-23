@@ -4,12 +4,25 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
+/**
+ * Every refusal given before the sale is sent to the database says so
+ * (not_posted: true), whoever gives it: the cashier may then drop that sale's
+ * key and choose again. handlePost calls beginPosting() just before the write.
+ */
+function markRefusalsNotPosted(res) {
+  const send = res.json.bind(res);
+  let posting = false;
+  res.beginPosting = () => { posting = true; };
+  res.json = (body) => send(!posting && body?.success === false ? { ...body, not_posted: true } : body);
+}
+
 export default async function membership(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
   if (!['POST', 'PATCH'].includes(req.method)) {
     res.setHeader('Allow', ['POST', 'PATCH']);
     return res.status(405).json({ success: false, error: 'Method Not Allowed' });
   }
+  if (req.method === 'POST') markRefusalsNotPosted(res);
   try {
     if (!applyRateLimit(req, res, LIMITS.write)) return;
     const staff = await guardStaff(req, res);

@@ -28,3 +28,22 @@ export function fundedSessionMinutes(session, unfundedAdded = session?.unfunded_
 export function isPrepaidSession(session, unfundedAdded) {
   return fundedSessionMinutes(session, unfundedAdded) > 0;
 }
+
+/** Played time: the clock less every pause, finished or still running. */
+export function billableElapsedMs(session, nowMs) {
+  if (!session?.started_at) return 0;
+  const startedMs = new Date(session.started_at).getTime();
+  if (!Number.isFinite(startedMs)) return 0;
+  const refMs = Number.isFinite(nowMs) ? nowMs : Date.now();
+  const priorPausedMs = (Number(session.total_paused_minutes) || 0) * 60000;
+  const openPausedMs = session.paused_at ? Math.max(0, refMs - new Date(session.paused_at).getTime()) : 0;
+  return Math.max(0, refMs - startedMs - priorPausedMs - openPausedMs);
+}
+
+/** What a live session owes right now, as Stop will bill it: half hours, rounded up. */
+export function liveSessionCharge(session, fallbackRate, nowMs) {
+  if (isPrepaidSession(session)) return 0;
+  const rate = Number(session?.rate_per_hour) || Number(fallbackRate) || 0;
+  const hours = rate > 0 ? billableElapsedMs(session, nowMs) / 3600000 : 0;
+  return hours > 0 ? Math.round((Math.ceil(hours * 2) / 2) * rate * 100) / 100 : 0;
+}
