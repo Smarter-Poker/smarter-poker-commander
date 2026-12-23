@@ -291,6 +291,75 @@ describe('expired ID stops a cash prize payout', () => {
   });
 });
 
+describe('a bad beat jackpot leaves the cage as one row per recipient (2026-12-23)', () => {
+  const jackpotBody = (extra = {}) => ({
+    resource: 'jackpot', action: 'payout_jackpot', venue_id: VENUE, jackpot_id: 'jp', payout_amount: 1000,
+    loser_name: 'Cara Current', loser_member_id: CURRENT, winner_name: 'Walk In', table_number: 4, table_seats: 5,
+    loser_pct: 50, winner_pct: 25, table_pct: 25, approver_pin: PIN_MGR2, photo_data_url: TINY_PNG_DATA_URL, ...extra,
+  });
+  const seedJackpot = () => seed({
+    commander_members: members(),
+    commander_progressive_jackpots: [{ id: 'jp', venue_id: VENUE, name: 'Main Bad Beat', current_amount: 1000, seed_amount: 200, status: 'active' }],
+  });
+
+  it('loser, winner and table share rows sum to the payout; the loser\'s row carries the loser\'s member', async () => {
+    seedJackpot();
+    const res = await call(promotionsIndex, { method: 'POST', headers: { ...(await staffHeader(MANAGER_1)), 'idempotency-key': key() }, body: jackpotBody() });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data?.cage_recorded ?? res.body.cage_recorded).toBe(true);
+    const rows = cash();
+    expect(rows.map((r) => r.idempotency_key.split(':').pop()).sort()).toEqual(['loser', 'table', 'winner']);
+    expect(rows.every((r) => r.type === 'cash_out' && r.payment_method === 'cash')).toBe(true);
+    expect(rows.reduce((t, r) => t + Number(r.amount), 0)).toBe(1000);
+    const loser = rows.find((r) => r.idempotency_key.endsWith(':loser'));
+    expect(loser.amount).toBe(500);
+    expect(loser.notes).toContain(`[MEMBER:${CURRENT}]`);
+    // A name typed by hand ties no member: the winner and table share rows carry none.
+    expect(rows.filter((r) => /\[MEMBER:/.test(r.notes))).toHaveLength(1);
+  });
+
+  it('the W-2G draft for the loser names the loser\'s account, now that the screen sends the member', async () => {
+    const LOSER_USER = 'bbbbbbbb-0000-4000-8000-0000000000u1';
+    seed({
+      commander_members: members().map((m) => (m.id === CURRENT ? { ...m, user_id: LOSER_USER } : m)),
+      commander_progressive_jackpots: [{ id: 'jp', venue_id: VENUE, name: 'Main Bad Beat', current_amount: 4000, seed_amount: 200, status: 'active' }],
+    });
+    const res = await call(promotionsIndex, { method: 'POST', headers: { ...(await staffHeader(MANAGER_1)), 'idempotency-key': key() }, body: jackpotBody({ payout_amount: 4000 }) });
+    expect(res.statusCode).toBe(200);
+    const drafts = harness.db.tables.commander_tax_events || [];
+    const loserDraft = drafts.find((d) => String(d.notes || '').includes(':loser'));
+    expect(loserDraft, 'a W-2G draft for the 2000 loser share').toBeTruthy();
+    expect(loserDraft.player_id).toBe(LOSER_USER);
+    expect(Number(loserDraft.gross_amount)).toBe(2000);
+  });
+});
+
+describe('the jackpot payout writes its cage cash one row per recipient, never one row for the whole payout', () => {
+  it('every cage row in the jackpot payout is keyed by splitPayoutKey', async () => {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync('pages/api/promotions/index.js', 'utf8');
+    const start = src.indexOf("const cageSourceKey = `bbj:${jackpot_id}:${payoutStamp}`;");
+    expect(start).toBeGreaterThan(0);
+    const block = src.slice(start, src.indexOf('const split = {', start));
+    const writes = block.match(/recordPromoPayout\(getSupabase\(\), \{[\s\S]*?\}\)\)/g) || [];
+    expect(writes.length).toBe(1);
+    expect(writes[0]).toMatch(/sourceKey: splitPayoutKey\(cageSourceKey, p\.part\)/);
+    expect(writes[0]).toMatch(/memberId: p\.memberId/);
+    expect(block).not.toMatch(/sourceKey: cageSourceKey[,\s]/);
+  });
+});
+
+describe('the promotions ledger counts a split jackpot payout once', () => {
+  it('from its cage rows; a share with no cage row is counted from the ledger row', async () => {
+    const { splitPayoutBase, splitPayoutKey } = await import('../../src/lib/commander/splitPayoutKey');
+    expect(splitPayoutBase('bbj:jp:1:loser')).toBe('bbj:jp:1');
+    expect(splitPayoutBase('bbj:jp:1')).toBe('bbj:jp:1');
+    expect(splitPayoutBase('high-hand:hh-1')).toBe('high-hand:hh-1');
+    expect(splitPayoutKey('bbj:jp:1', 'table')).toBe('bbj:jp:1:table');
+    expect(() => splitPayoutKey('bbj:jp:1', 'house')).toThrow(/unknown part/);
+  });
+});
+
 describe('the payout stop, directly', () => {
   it('awardPaysCageCash: high hand and bad beat awards are paid at their own routes; non-cash prizes move no cash', async () => {
     const { awardPaysCageCash } = await import('../../src/lib/commander/promoPayoutIdStop');

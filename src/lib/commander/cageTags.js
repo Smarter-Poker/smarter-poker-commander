@@ -14,6 +14,7 @@
  */
 import { resolveMemberCashTag, placeMemberTag } from './cashMemberTag';
 
+
 export const PROMO_PAYOUT_PREFIX = '[PROMO PAYOUT]';
 
 const LEADING_KIND_TAG_RE = /^\s*\[(CHIP FILL|TABLE CREDIT|PROMO PAYOUT)\]\s*/i;

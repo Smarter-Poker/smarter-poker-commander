@@ -56,7 +56,9 @@ export default function BbjTableShareScanner({
     const shareCount = nextRoster.filter((p) => p.role === 'table_share').length;
     onApplyRoster?.({
       loserName: loser?.name || '',
+      loserMemberId: loser?.id || '',
       winnerName: winner?.name || '',
+      winnerMemberId: winner?.id || '',
       tableSeats: shareCount > 0 ? String(shareCount) : undefined,
       tableNumber: loser?.tableNumber || winner?.tableNumber || undefined,
       roster: nextRoster,

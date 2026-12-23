@@ -5,11 +5,22 @@
  * Auto-Seed transfer that will run on payout.
  */
 import dynamic from 'next/dynamic';
-import { RefreshCw, X } from 'lucide-react';
+import { BadgeCheck, QrCode, RefreshCw, X } from 'lucide-react';
 import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
 import FeltPhotoPickerField from './FeltPhotoPickerField';
 
 const BbjTableShareScanner = dynamic(() => import('./BbjTableShareScanner'), { ssr: false });
+
+// Whether a share is tied to a member (their card was scanned): only then is
+// it judged for an expired ID and counted in their Title 31 cash out.
+function MemberLinkNote({ linked, testId }) {
+  return (
+    <p data-testid={testId} data-linked={linked ? 'true' : 'false'} className="mt-1 text-[11px] font-semibold flex items-center gap-1 text-[#9FB3C8]">
+      {linked ? <BadgeCheck className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" /> : <QrCode className="w-3.5 h-3.5 text-[#9FB3C8]" aria-hidden="true" />}
+      {linked ? 'Linked To Their Member Card' : 'Scan Their Card To Link The Member'}
+    </p>
+  );
+}
 
 export default function JackpotPayoutModal({
   payoutJackpot,
@@ -55,11 +66,11 @@ export default function JackpotPayoutModal({
 
       <BbjTableShareScanner
         tableNumber={payoutForm.table_number}
-        onApplyRoster={({ loserName, winnerName, tableSeats, tableNumber }) => {
+        onApplyRoster={({ loserName, loserMemberId, winnerName, winnerMemberId, tableSeats, tableNumber }) => {
           setPayoutForm((f) => ({
             ...f,
-            ...(loserName ? { loser_name: loserName } : {}),
-            ...(winnerName ? { winner_name: winnerName } : {}),
+            ...(loserName ? { loser_name: loserName, loser_member_id: loserMemberId || '' } : {}),
+            ...(winnerName ? { winner_name: winnerName, winner_member_id: winnerMemberId || '' } : {}),
             ...(tableSeats ? { table_seats: tableSeats } : {}),
             ...(tableNumber && !f.table_number ? { table_number: String(tableNumber) } : {}),
           }));
@@ -72,20 +83,22 @@ export default function JackpotPayoutModal({
           <input
             type="text"
             value={payoutForm.loser_name}
-            onChange={(e) => setPayoutForm((f) => ({ ...f, loser_name: e.target.value }))}
+            onChange={(e) => setPayoutForm((f) => ({ ...f, loser_name: e.target.value, loser_member_id: '' }))}
             placeholder="Player Name"
             className="cmd-input w-full text-sm min-h-[44px]"
           />
+          <MemberLinkNote linked={Boolean(payoutForm.loser_member_id)} testId="bbj-loser-link" />
         </div>
         <div>
           <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Winning Hand Player</label>
           <input
             type="text"
             value={payoutForm.winner_name}
-            onChange={(e) => setPayoutForm((f) => ({ ...f, winner_name: e.target.value }))}
+            onChange={(e) => setPayoutForm((f) => ({ ...f, winner_name: e.target.value, winner_member_id: '' }))}
             placeholder="Player Name"
             className="cmd-input w-full text-sm min-h-[44px]"
           />
+          <MemberLinkNote linked={Boolean(payoutForm.winner_member_id)} testId="bbj-winner-link" />
         </div>
         <div>
           <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Table Number</label>
