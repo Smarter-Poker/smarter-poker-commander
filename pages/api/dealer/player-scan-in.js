@@ -40,6 +40,7 @@ import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZ
 import { emitBlockedScanSecurityAlert } from '../../../src/lib/commander/blockedScanAlert';
 import { parseSeatTransferToken } from '../../../src/lib/commander/hardwareWedge';
 import { verifySeatTransferToken } from '../../../src/lib/commander/seatTransferToken';
+import { loadTicketPlayer } from '../../../src/lib/commander/tournamentTicketPlayer';
 import { isTournamentTicketToken, verifyTournamentTicket } from '../../../src/lib/commander/tournamentTicketToken';
 import { denyTableStaff } from '../../../src/lib/commander/tournamentRoles';
 import {
@@ -153,39 +154,6 @@ async function resolveSafeCashierStaffId(supabase, staffId) {
 
 const placeLabel = (table, seat) =>
   `Table ${table}${seat != null && seat !== '' ? `, Seat ${seat}` : ''}`;
-
-/**
- * Load the entry a verified ticket names, and the player behind it. A walk-up
- * with no club card answers a member with no id, so nothing is linked to them.
- */
-async function loadTicketPlayer(supabase, { ticket, venueId }) {
-  const { data: entry, error } = await supabase
-    .from('commander_tournament_entries')
-    .select(TOURNAMENT_ENTRY_COLUMNS)
-    .eq('id', ticket.entryId)
-    .eq('tournament_id', ticket.tournamentId)
-    .maybeSingle();
-  if (error) throw error;
-  if (!entry) return null;
-
-  const memberId = entry.metadata?.member_id || null;
-  let member = null;
-  for (const [column, value] of [['id', memberId], ['user_id', entry.player_id]]) {
-    if (member || !value) continue;
-    const { data: rows, error: memberErr } = await supabase
-      .from('commander_members')
-      .select('*')
-      .eq('venue_id', venueId)
-      .eq(column, value)
-      .limit(1);
-    if (memberErr) throw memberErr;
-    member = rows?.[0] || null;
-  }
-  return {
-    entry,
-    member: member || { id: null, user_id: entry.player_id || null, venue_id: venueId, photo_url: null },
-  };
-}
 
 /** A ticket scanned at a table that is not running its tournament: say where to go. */
 async function ticketWrongTable(supabase, { ticket, entry, venueId }) {
@@ -1232,7 +1200,7 @@ export default async function handler(req, res) {
           return;
         }
         tournamentTicket = verifiedTicket.ticket;
-        const holder = await loadTicketPlayer(supabase, { ticket: tournamentTicket, venueId: resolvedVenueId });
+        const holder = await loadTicketPlayer(supabase, { ticket: tournamentTicket, venueId: resolvedVenueId, columns: TOURNAMENT_ENTRY_COLUMNS });
         if (!holder) {
           outRes.status(404).json({ success: false, code: 'TICKET_ENTRY_NOT_FOUND', error: 'No Entry Matches This Ticket. Check It At The Tournament Desk.' });
           await finalizeIdem();

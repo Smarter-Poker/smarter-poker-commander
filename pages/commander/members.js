@@ -70,6 +70,7 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { apiData, apiError, asArray, readJson } from '../../src/lib/commander/apiShape';
+import { ticketSummary } from '../../src/lib/commander/ticketScan';
 import { collectMemberExport, readMemberPage } from '../../src/lib/commander/memberDirectory';
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import { earnedTierCells, earnedTierFilterOptions, indexMemberTiers } from '../../src/lib/commander/earnedTierTools';
@@ -814,7 +815,7 @@ export default function MembersPage() {
       const res = await commanderFetch('/api/commander/members/scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ qr_code: raw, venue_id: venueId }),
+        body: JSON.stringify({ qr_code: raw, venue_id: venueId, accept_ticket: true }),
       });
       const json = await readJson(res).catch(() => null);
       // Only fall back to the local offline cache when the backend is genuinely unreachable
@@ -829,6 +830,10 @@ export default function MembersPage() {
         return;
       }
       const payload = apiData(json);
+      if (payload.ticket && !payload.member) {
+        setToast({ type: 'success', text: ticketSummary(payload.ticket) });
+        return;
+      }
       const scanned = payload.member;
       const milestonesAwarded = asArray(payload.milestones_awarded);
       // Mirror check-in welcome & digital pass QR to any paired counter Desk Display (best-effort, zero first-load impact)
