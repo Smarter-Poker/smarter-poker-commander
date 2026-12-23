@@ -751,7 +751,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   const allGameEntries = useMemo(() => boardColumns.map(column => [column.label, withFeederRows(
     column.entries, feederLists.filter(board => board?.game_key === column.key), capacityRows)]), [boardColumns, feederLists, capacityRows]);
   const rawWallSlice = router.query.wall_slice || deviceConfig?.config?.wall_slice || '';
-  const wallSliceResult = partitionItemsForWallSlice(allGameEntries, rawWallSlice);
+  const wallSliceResult = useMemo(() => partitionItemsForWallSlice(allGameEntries, rawWallSlice), [allGameEntries, rawWallSlice]);
   const gameEntries = wallSliceResult.items;
   const fallbackScreen = normalizeFallbackScreen(router.query.fallback || deviceConfig?.config?.fallback_screen || '');
   const showEmptyFallback = Boolean(
@@ -834,16 +834,17 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         // Reusing the numeric page can switch to a different header, making
         // wrapped and short pages repeatedly undo each other's measurement.
         const before = queuePages(gameEntries, capacity.columns, capacity.rows);
-        const previousPage = before[Math.min(currentPage, before.length - 1)];
+        const shown = pageSnapshotRef.current.page;
+        const previousPage = before[Math.min(shown, before.length - 1)];
         const anchor = pageAnchorRef.current || (previousPage ? { key: previousPage.games[0]?.[0], offset: previousPage.offset } : null);
         const after = queuePages(gameEntries, columns, rows);
         if (anchor) {
           const matching = after.map((candidate, index) => ({ candidate, index })).filter(({ candidate }) => candidate.games.some(([key]) => key === anchor.key));
           const target = matching.filter(({ candidate }) => candidate.offset <= anchor.offset).at(-1) || matching[0];
-          const nextPage = target?.index ?? Math.max(0, Math.min(currentPage, after.length - 1));
+          const nextPage = target?.index ?? Math.max(0, Math.min(shown, after.length - 1));
           const next = after[nextPage];
           pageAnchorRef.current = next ? { key: target ? anchor.key : next.games[0]?.[0], offset: Math.max(next.offset, Math.min(anchor.offset, next.offset + rows - 1)) } : null;
-          if (nextPage !== currentPage) setCurrentPage(nextPage);
+          setCurrentPage(nextPage);
         }
       }
       setCapacity(previous => previous.columns === columns && previous.rows === rows ? previous : { columns, rows });
@@ -853,20 +854,19 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
     observer.observe(board);
     // Observe the fixed header blocks, not player rows whose height we set.
     // Font loading and wrapped live labels can change them without resizing
-    // the grid; page/data changes attach observation to the current cards.
+    // the grid. Every page is on the board, so turning one changes no size here.
     board.querySelectorAll('ol').forEach(list => {
       for (let header = list.previousElementSibling; header; header = header.previousElementSibling) {
         observer.observe(header);
       }
     });
     return () => observer.disconnect();
-  }, [loading, preferredPlayerFont, isLargeScale, isPortrait, isPreview, crowdDensity.crowdMode, crowdDensity.rowHeight, currentPage, capacity.columns, capacity.rows, allGameEntries]);
+  }, [loading, preferredPlayerFont, isLargeScale, isPortrait, isPreview, crowdDensity.crowdMode, crowdDensity.rowHeight, capacity.columns, capacity.rows, allGameEntries]);
 
-  const pages = queuePages(gameEntries, capacity.columns, capacity.rows);
+  const pages = useMemo(() => queuePages(gameEntries, capacity.columns, capacity.rows), [gameEntries, capacity]);
   const totalPages = Math.max(1, pages.length);
   const page = Math.min(currentPage, totalPages - 1);
   pageSnapshotRef.current = { pages, page };
-  const { games: visibleGames, offset } = pages[page] || { games: [], offset: 0 };
   useEffect(() => {
     if (totalPages <= 1) return;
     const timer = setInterval(() => navigatePage(1), ROTATE_INTERVAL);
@@ -927,6 +927,86 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   });
   const joinQrTarget = smartQr.url;
   const joinQrLabel = smartQr.label || (publicMode === 'join' ? 'Scan To Join' : 'Scan To View');
+
+  // Every page of queues is drawn ahead of time as its own sheet; turning the page only brings another sheet
+  // to the front. Building and painting the next page at the turn held up the announcements on a Fire TV.
+  const sheets = useMemo(() => pages.map(({ games: sheetGames, offset }) => sheetGames.map(([label, entries]) => {
+            const waiting = entries.filter(e => e.status === 'waiting');
+            const listed = entries.filter(e => !e.feeder);
+            const estWaitMin = groupWaitMinutes(waiting);
+            const column = columnByLabel.get(label);
+            const heading = column?.title || label;
+            const tableNums = column?.tableNumbers || [];
+            const freerollBadge = resolveWaitlistFreerollBadge(
+              label,
+              activeFreerolls,
+              now ? now.toISOString() : new Date().toISOString()
+            );
+            const firstRow = Math.min(offset, Math.max(0, (Math.ceil(entries.length / capacity.rows) - 1) * capacity.rows));
+            const visible = entries.slice(firstRow, firstRow + capacity.rows);
+            return <article key={label} aria-label={heading} className={styles.card}>
+              <div className={styles.cardHeader}><h2 style={{ fontSize: `max(22px, min(var(--game-heading-size), calc((100cqw - 16px) / ${Math.max(1, heading.length * .62)})))` }}>{heading}</h2></div>
+              <div className={styles.tableLine}>
+                <span className={styles.tableTab}>{tableNums.length ? tr(tableNums.length === 1 ? 'Table' : 'Tables') + ' ' + tableNums.join(' · ') : tr('Interest List')}</span>
+                {freerollBadge && (
+                  <span
+                    data-testid="waitlist-freeroll-multiplier-badge"
+                    className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#1054AE] border border-[#BDD0E2]/50 text-[#FFFFFF] text-[11px] font-extrabold whitespace-nowrap"
+                  >
+                    {freerollBadge}
+                  </span>
+                )}
+              </div>
+              <div className={styles.stats}>
+                <div className={styles.stat}>
+                  <strong>{waiting.length}</strong>{' '}
+                  <span><Users aria-hidden="true" />{tr('Waiting')}</span>
+                </div>
+                <div className={styles.stat}>
+                  <strong>{estWaitMin > 0 ? waitDuration.format(estWaitMin) : tr('N/A')}</strong>{' '}
+                  <span><Clock aria-hidden="true" />{tr('Est. Wait')}</span>
+                </div>
+              </div>
+              <div className={styles.columnLabels}><span>#</span><span>{tr('Player')}</span></div>
+              <ol className={styles.players}>
+                {visible.map((entry, rowIndex) => {
+                  if (entry.feeder === 'gap') return <li key={entry.id} aria-hidden="true" />;
+                  if (entry.feeder === 'head') return <li key={entry.id} className={styles.feederHead} data-feeder-list={entry.route}>
+                    <strong>{tr('Feeder List')}</strong><span>{entry.route}</span>
+                  </li>;
+                  if (entry.feeder === 'row') return <li key={entry.id} className={styles.feederRow}>
+                    <span className={styles.number}>{entry.position}</span>
+                    <div className={styles.player}><span>{titleCase(displayPlayerName(entry.player_name, showNames))}</span></div>
+                    <small className={styles.feederSeat}>T{entry.table_number} · {tr('Seat')} {entry.seat_number}</small>
+                  </li>;
+                  const isCalled = entry.status === 'called';
+                  const isWeb = Boolean(entry.hold_expires_at) || entry.signup_method === 'web';
+                  const webMinutesLeft = isWeb && !entry.checked_in_at && entry.hold_expires_at && nowMs > 0
+                    ? Math.max(0, Math.ceil((new Date(entry.hold_expires_at).getTime() - nowMs) / 60000))
+                    : null;
+                  const callDeadline = Date.parse(entry.call_expires_at);
+                  const calledMinutesLeft = isCalled && Number.isFinite(callDeadline) && nowMs > 0
+                    ? Math.max(0, Math.ceil((callDeadline - nowMs) / 60000))
+                    : null;
+                  const rowNumber = entry.place_in_line ?? (firstRow + rowIndex + 1 - (listed.length - waiting.length));
+                  // A called player or the first visible name on another page is not next.
+                  const isNext = !isCalled && webMinutesLeft !== 0 && entry === waiting[0] && Number(rowNumber) === 1;
+                  const source = { call_in: 'Call-in', phone: 'Phone', web: 'Web' }[entrySource(entry)] || 'Remote';
+                  const hold = isWeb && (entry.checked_in_at ? tr('Checked In') : webMinutesLeft === 0 ? 'Hold Expired'
+                    : source + (webMinutesLeft !== null ? ' · ' + webMinutesLeft + 'm' : ''));
+                  return <li key={entry.id} className={isCalled ? styles.calledRow : undefined} data-next-up={isNext ? '1' : undefined}>
+                    <span className={styles.number}>{isCalled ? '•' : rowNumber}</span>
+                    <div className={hold ? `${styles.player} ${styles.playerWithHold}` : styles.player}>
+                      <span>{titleCase(displayPlayerName(entry.player_name, showNames))}</span>
+                      {hold && <small>{hold}</small>}
+                    </div>
+                    {isNext && <span className={styles.nextLabel}><ChevronsRight aria-hidden="true" />{tr('NEXT UP')}</span>}
+                    {isCalled && <small className={styles.called}>{tr('Called')}{calledMinutesLeft !== null ? ' · ' + calledMinutesLeft + 'm' : ''}</small>}
+                  </li>;
+                })}
+              </ol>
+            </article>;
+          })), [pages, capacity.rows, columnByLabel, activeFreerolls, now, nowMs, showNames, tr]);
 
   if (loading) {
     return (
@@ -1020,7 +1100,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
           {router.query.device_id && !isPreview && <span>· Reconnecting Automatically</span>}
           {venueId && <button onClick={e => { e.stopPropagation(); fetchData(); }}><RefreshCw size={15} /> Retry</button>}
         </div>}
-        <section className={styles.grid} aria-label="Game Queues" ref={boardRef} style={{ '--columns': Math.max(1, visibleGames.length) }}>
+        <section className={styles.grid} aria-label="Game Queues" ref={boardRef}>
           {showEmptyFallback && fallbackUrl ? (
             <div
               data-tv-smart-fallback={fallbackScreen}
@@ -1036,83 +1116,9 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
           ) : gameEntries.length === 0 && <div className={styles.empty}><Users size={36} />
             <p>{fetchError && !boardLoaded ? 'Waiting For Live Connection' : tr('No Games Currently Running')}</p>
           </div>}
-          {!fallbackUrl && visibleGames.map(([label, entries]) => {
-            const waiting = entries.filter(e => e.status === 'waiting');
-            const listed = entries.filter(e => !e.feeder);
-            const estWaitMin = groupWaitMinutes(waiting);
-            const column = columnByLabel.get(label);
-            const heading = column?.title || label;
-            const tableNums = column?.tableNumbers || [];
-            const freerollBadge = resolveWaitlistFreerollBadge(
-              label,
-              activeFreerolls,
-              now ? now.toISOString() : new Date().toISOString()
-            );
-            const firstRow = Math.min(offset, Math.max(0, (Math.ceil(entries.length / capacity.rows) - 1) * capacity.rows));
-            const visible = entries.slice(firstRow, firstRow + capacity.rows);
-            return <article key={label} aria-label={heading} className={styles.card}>
-              <div className={styles.cardHeader}><h2 style={{ fontSize: `max(22px, min(var(--game-heading-size), calc((100cqw - 16px) / ${Math.max(1, heading.length * .62)})))` }}>{heading}</h2></div>
-              <div className={styles.tableLine}>
-                <span className={styles.tableTab}>{tableNums.length ? tr(tableNums.length === 1 ? 'Table' : 'Tables') + ' ' + tableNums.join(' · ') : tr('Interest List')}</span>
-                {freerollBadge && (
-                  <span
-                    data-testid="waitlist-freeroll-multiplier-badge"
-                    className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#1054AE] border border-[#BDD0E2]/50 text-[#FFFFFF] text-[11px] font-extrabold whitespace-nowrap"
-                  >
-                    {freerollBadge}
-                  </span>
-                )}
-              </div>
-              <div className={styles.stats}>
-                <div className={styles.stat}>
-                  <strong>{waiting.length}</strong>{' '}
-                  <span><Users aria-hidden="true" />{tr('Waiting')}</span>
-                </div>
-                <div className={styles.stat}>
-                  <strong>{estWaitMin > 0 ? waitDuration.format(estWaitMin) : tr('N/A')}</strong>{' '}
-                  <span><Clock aria-hidden="true" />{tr('Est. Wait')}</span>
-                </div>
-              </div>
-              <div className={styles.columnLabels}><span>#</span><span>{tr('Player')}</span></div>
-              <ol className={styles.players}>
-                {visible.map((entry, rowIndex) => {
-                  if (entry.feeder === 'gap') return <li key={entry.id} aria-hidden="true" />;
-                  if (entry.feeder === 'head') return <li key={entry.id} className={styles.feederHead} data-feeder-list={entry.route}>
-                    <strong>{tr('Feeder List')}</strong><span>{entry.route}</span>
-                  </li>;
-                  if (entry.feeder === 'row') return <li key={entry.id} className={styles.feederRow}>
-                    <span className={styles.number}>{entry.position}</span>
-                    <div className={styles.player}><span>{titleCase(displayPlayerName(entry.player_name, showNames))}</span></div>
-                    <small className={styles.feederSeat}>T{entry.table_number} · {tr('Seat')} {entry.seat_number}</small>
-                  </li>;
-                  const isCalled = entry.status === 'called';
-                  const isWeb = Boolean(entry.hold_expires_at) || entry.signup_method === 'web';
-                  const webMinutesLeft = isWeb && !entry.checked_in_at && entry.hold_expires_at && nowMs > 0
-                    ? Math.max(0, Math.ceil((new Date(entry.hold_expires_at).getTime() - nowMs) / 60000))
-                    : null;
-                  const callDeadline = Date.parse(entry.call_expires_at);
-                  const calledMinutesLeft = isCalled && Number.isFinite(callDeadline) && nowMs > 0
-                    ? Math.max(0, Math.ceil((callDeadline - nowMs) / 60000))
-                    : null;
-                  const rowNumber = entry.place_in_line ?? (firstRow + rowIndex + 1 - (listed.length - waiting.length));
-                  // A called player or the first visible name on another page is not next.
-                  const isNext = !isCalled && webMinutesLeft !== 0 && entry === waiting[0] && Number(rowNumber) === 1;
-                  const source = { call_in: 'Call-in', phone: 'Phone', web: 'Web' }[entrySource(entry)] || 'Remote';
-                  const hold = isWeb && (entry.checked_in_at ? tr('Checked In') : webMinutesLeft === 0 ? 'Hold Expired'
-                    : source + (webMinutesLeft !== null ? ' · ' + webMinutesLeft + 'm' : ''));
-                  return <li key={entry.id} className={isCalled ? styles.calledRow : undefined} data-next-up={isNext ? '1' : undefined}>
-                    <span className={styles.number}>{isCalled ? '•' : rowNumber}</span>
-                    <div className={hold ? `${styles.player} ${styles.playerWithHold}` : styles.player}>
-                      <span>{titleCase(displayPlayerName(entry.player_name, showNames))}</span>
-                      {hold && <small>{hold}</small>}
-                    </div>
-                    {isNext && <span className={styles.nextLabel}><ChevronsRight aria-hidden="true" />{tr('NEXT UP')}</span>}
-                    {isCalled && <small className={styles.called}>{tr('Called')}{calledMinutesLeft !== null ? ' · ' + calledMinutesLeft + 'm' : ''}</small>}
-                  </li>;
-                })}
-              </ol>
-            </article>;
-          })}
+          {!fallbackUrl && pages.map((sheet, index) => <div key={sheet.games[0][0] + ':' + sheet.offset} className={styles.page}
+            data-queue-page={index === page ? 'shown' : 'waiting'} aria-hidden={index !== page || undefined} inert={index !== page ? '' : undefined}
+            style={{ '--columns': sheet.games.length }}>{sheets[index]}</div>)}
         </section>
         {venueId && <ActiveFreerollTicker venueId={venueId} variant="waitlist" />}
         <footer aria-label="Player Display Footer" className={styles.footer}>

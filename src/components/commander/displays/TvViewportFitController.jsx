@@ -66,7 +66,7 @@ import { playUrgentFloorCall } from '../../../lib/commander/soundEngine';
 
 const DIAGNOSTICS_INIT_DELAY_MS = 1500;
 
-import { sampleFrames, tvGpuName, tvMotionIsPaged } from '../../../lib/commander/tvFrameRate';
+import { sampleFrames, tvGpuName, tvMotionIsLite } from '../../../lib/commander/tvFrameRate';
 import { shouldPreserveTvDocument } from '../../../lib/commander/tvFullscreenPolicy';
 
 const PROMPT_AUTO_HIDE_MS = 12000;
@@ -1141,7 +1141,7 @@ export default function TvViewportFitController({ query = {}, pathname = '', isP
 
         publishTelemetry({
           ...(fpsVal !== null ? { fps: fpsVal, frame_gap_ms: sample.gap } : {}),
-          motion: tvMotionIsPaged() ? 'lite' : 'full',
+          motion: tvMotionIsLite() ? 'lite' : 'full',
           gpu: tvGpuName(),
           ...(heapMb !== null ? { heap_mb: heapMb } : {}),
           ws_reconnects: wsReconnects,
