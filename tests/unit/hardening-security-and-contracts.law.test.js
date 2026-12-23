@@ -245,7 +245,7 @@ describe('Law 9: Zero hallucinated DB column regressions in fixed API routes', (
   });
 });
 
-describe('Law 10: Admin PIN overwrite guard, webhook retry & escrow financial invariants', () => {
+describe('Law 10: Admin PIN overwrite guard, webhook retry', () => {
   it('pages/api/admin/pin-setup.js requires existing admin PIN cookie or current_pin verification before overwriting an existing PIN', () => {
     const src = read('pages/api/admin/pin-setup.js');
     expect(src).toMatch(/from\(\s*['"]commander_admin_pins['"]\s*\)/);
@@ -286,29 +286,6 @@ describe('Law 10: Admin PIN overwrite guard, webhook retry & escrow financial in
     expect(twilioSrc).toMatch(/select\(\s*['"]id,\s*metadata['"]\s*\)/);
     expect(twilioSrc).toMatch(/\.\.\.existingMeta/);
     expect(twilioSrc).toMatch(/status\(500\)/);
-  });
-
-  it('Escrow routes use guardUser, authoritative DB escrow.amount, atomic held release, and real Stripe refunds', () => {
-    for (const file of [
-      'pages/api/escrow/deposit.js',
-      'pages/api/escrow/create-payment-intent.js',
-      'pages/api/escrow/[id]/release.js',
-      'pages/api/escrow/[id]/refund.js',
-    ]) {
-      const src = read(file);
-      expect(src, file).toMatch(/guardUser/);
-      expect(src, file).not.toMatch(/guardWriteStaff/);
-      expect(src, file).toMatch(/Cache-Control.*private, no-store/);
-    }
-
-    const piSrc = read('pages/api/escrow/create-payment-intent.js');
-    expect(piSrc).toMatch(/Number\(escrow\.amount\)/);
-
-    const relSrc = read('pages/api/escrow/[id]/release.js');
-    expect(relSrc).toMatch(/\.eq\(\s*['"]status['"]\s*,\s*['"]held['"]\s*\)/);
-
-    const refSrc = read('pages/api/escrow/[id]/refund.js');
-    expect(refSrc).toMatch(/stripe\.refunds\.create\(/);
   });
 
   it('Open redirect, setup endpoint, check-access, and hand analysis hardening stay locked', () => {

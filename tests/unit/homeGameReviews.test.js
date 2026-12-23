@@ -18,13 +18,14 @@ vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }
 vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { read: {}, write: {}, auth: {} } }));
 vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: vi.fn() }));
 
-const { default: reviews } = await import(routePath('pages/api/home-games/events/[id]/reviews.js'));
-const { default: PlayerRating } = await import(routePath('vendor/commander-shared/src/components/commander/home-games/PlayerRating.jsx'));
+const { default: reviews, CATEGORY_COLUMNS } = await import(routePath('pages/api/home-games/events/[id]/reviews.js'));
+const { default: PlayerRating, REVIEW_CATEGORIES } = await import(routePath('vendor/commander-shared/src/components/commander/home-games/PlayerRating.jsx'));
 const GAME = '22222222-2222-4222-8222-222222222222';
 const headers = { authorization: 'Bearer tok' };
 
 beforeEach(() => {
   resetCmdh({
+    commander_home_games: [{ id: GAME, host_id: 'host', status: 'completed' }],
     commander_home_rsvps: [{ id: 'r', game_id: GAME, user_id: 'p1', response: 'yes', is_confirmed: true }],
     commander_home_game_reviews: [],
   }, { tok: { id: 'p1', email: 'p1@example.invalid' } });
@@ -46,6 +47,33 @@ describe('POST and GET reviews', () => {
     const tables = live.tables || live;
     const columns = Object.keys(tables.commander_home_game_reviews);
     for (const key of Object.keys(harness.db.writes[0].payload)) expect(columns, key).toContain(key);
+  });
+  it('stores every star the form can send, and nothing for one left out', async () => {
+    expect(CATEGORY_COLUMNS).toEqual(REVIEW_CATEGORIES.map((c) => c.key));
+    await post({ rating: 4, game_quality: 5, location_rating: 2 });
+    expect(stored()).toMatchObject({ rating: 4, game_quality: 5, location_rating: 2 });
+    expect(stored()).not.toHaveProperty('host_rating');
+  });
+  it.each([0, 6, 2.5, '5', true])('refuses a category rating of %j', async (stars) => {
+    expect((await post({ rating: 4, host_rating: stars })).statusCode).toBe(400);
+    expect(harness.db.tables.commander_home_game_reviews).toHaveLength(0);
+  });
+  it('waits for the game to finish, and never lets a host review their own', async () => {
+    const [game] = harness.db.tables.commander_home_games;
+    game.status = 'scheduled';
+    expect((await post({ rating: 5 })).body.error.code).toBe('GAME_NOT_FINISHED');
+    Object.assign(game, { status: 'completed', host_id: 'p1' });
+    expect((await post({ rating: 5 })).body.error.code).toBe('HOST_CANNOT_REVIEW');
+    harness.db.tables.commander_home_games.length = 0;
+    expect((await post({ rating: 5 })).statusCode).toBe(404);
+    expect(harness.db.tables.commander_home_game_reviews).toHaveLength(0);
+  });
+  it('goes by the host\'s check-ins when there are any', async () => {
+    const rsvps = harness.db.tables.commander_home_rsvps;
+    rsvps.push({ id: 'r2', game_id: GAME, user_id: 'p2', response: 'yes', checked_in_at: '2026-12-20T02:00:00Z' });
+    expect((await post({ rating: 5 })).body.error.code).toBe('NOT_ATTENDED');
+    rsvps[0].checked_in_at = '2026-12-20T02:05:00Z';
+    expect((await post({ rating: 5 })).statusCode).toBe(201);
   });
   it('still accepts the old name', async () => {
     await post({ rating: 4, comment: 'Old Client' });
@@ -88,5 +116,15 @@ describe('the review form', () => {
     expect(onSubmit).toHaveBeenCalledWith({ rating: 5, review_text: 'Great Game' });
     finish(true);
     await waitFor(() => expect(screen.getByText('Thanks For Your Review')).toBeTruthy());
+  });
+  it('sends the category stars that were set; pressing one twice takes it back', async () => {
+    const onSubmit = vi.fn(() => true);
+    render(createElement(PlayerRating, { event: { title: 'Friday' }, onSubmit }));
+    fireEvent.click(screen.getByLabelText('Overall 4 Stars'));
+    fireEvent.click(screen.getByLabelText('Host 5 Stars'));
+    fireEvent.click(screen.getByLabelText('Location 1 Star'));
+    fireEvent.click(screen.getByLabelText('Location 1 Star'));
+    fireEvent.click(screen.getByText('Submit Review'));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({ rating: 4, host_rating: 5, review_text: undefined }));
   });
 });
