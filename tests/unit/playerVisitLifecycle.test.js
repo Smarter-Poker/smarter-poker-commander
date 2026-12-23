@@ -95,6 +95,16 @@ describe('joining a waitlist', () => {
   });
 });
 
+it('a called player who arrives at the table starts a visit', async () => {
+  const W = 'ba0f3f0e-6c1a-4a53-9a51-0f6f8a1c2b01';
+  harness.db.tables.commander_player_sessions = [];
+  harness.db.tables.commander_waitlist = [{ id: W, venue_id: 12, game_id: GAME_2, player_id: BOB, player_name: 'Bob', status: 'called', game_type: 'nlh', stakes: '1/3', notes: '[SEAT_HOLD:T2:S5]', last_called_at: new Date().toISOString() }];
+  harness.db.tables.commander_games[1].status = 'breaking'; // seated without the atomic function
+  const res = await post(seatHold, { action: 'hold_arrived', table_number: 2, seat_number: 5, waitlist_id: W });
+  expect(res.body).toMatchObject({ success: true, arrived: true });
+  expect(harness.db.tables.commander_player_sessions).toMatchObject([{ player_id: BOB, status: 'active' }]);
+});
+
 describe('leaving a seat ends the visit', () => {
   it('a player unseated from the tablet, with no time clock', async () => {
     expect((await post(unseat, { table_number: 1, seat_number: 3 })).statusCode).toBe(200);

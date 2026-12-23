@@ -37,6 +37,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { closeDepartedPlayerSessions } from '../../../src/lib/commander/playerSessionClose';
+import { ensureActivePlayerSession } from '../../../src/lib/commander/resolveMemberUserId';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { enforceVenueFloorPermission } from '../../../src/lib/commander/floorPermissions';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -863,6 +864,10 @@ export default async function handler(req, res) {
             await recountRunningGamePlayers(supabase, targetGame.id);
           }
         }
+
+        await ensureActivePlayerSession(supabase, {
+          venueId, playerId: waitlistRow?.player_id, playerName: holdPlayerName, incrementGames: true,
+        });
 
         await logSeatHoldAudit(supabase, {
           venueId,
