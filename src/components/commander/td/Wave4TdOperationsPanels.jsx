@@ -57,6 +57,7 @@ import {
   computeLivePaceDriftAndOverflow,
   evaluateBubbleProtectionAndVipAlerts,
 } from '../../../lib/commander/tournamentAnalytics';
+import { cashGamesForBustOffer, liveCashGamesUrl } from '../../../lib/commander/bustCashGames';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
 
 const TENDER_OPTIONS = CASH_TX_PAYMENT_METHOD_OPTIONS;
@@ -1769,20 +1770,22 @@ export function TdPlayersBustCashBridgeDialog({
   onToast,
 }) {
   const [cashGames, setCashGames] = useState([]);
+  const [cashGamesFailed, setCashGamesFailed] = useState(false);
   const [joiningGameKey, setJoiningGameKey] = useState(null);
 
   useEffect(() => {
     const vid = venueId || tournament?.venue_id;
     if (!open || !vid) return undefined;
     const ctrl = new AbortController();
-    commanderFetch(`/api/commander/games?venue_id=${encodeURIComponent(vid)}`, { signal: ctrl.signal })
-      .then((r) => (r.ok ? readJson(r) : null))
-      .then((j) => {
-        if (ctrl.signal.aborted || !j?.success) return;
-        const d = apiData(j);
-        setCashGames(asArray(d.games || d));
+    commanderFetch(liveCashGamesUrl(vid), { signal: ctrl.signal })
+      .then(async (r) => {
+        const j = await readJson(r);
+        if (ctrl.signal.aborted) return;
+        const failed = apiFailed(r, j);
+        setCashGamesFailed(failed);
+        if (!failed) setCashGames(cashGamesForBustOffer(asArray(apiData(j).games)));
       })
-      .catch(() => {});
+      .catch(() => { if (!ctrl.signal.aborted) setCashGamesFailed(true); });
     return () => ctrl.abort();
   }, [open, venueId, tournament?.venue_id]);
 
@@ -1920,7 +1923,7 @@ export function TdPlayersBustCashBridgeDialog({
         </div>
         {asArray(offer.recommended_cash_games).length === 0 ? (
           <p className="text-xs text-[#A9BDD1] p-2.5 rounded-lg bg-[#0A1829] border border-[#1E3A5F]">
-            No Live Cash Games Currently Running
+            {cashGamesFailed ? 'Could Not Load Live Cash Games' : 'No Live Cash Games Currently Running'}
           </p>
         ) : asArray(offer.recommended_cash_games).map((g, idx) => {
           const key = `${g.game_type}-${g.stakes}`;

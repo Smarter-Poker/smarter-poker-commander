@@ -40,12 +40,6 @@ function normalizePointsFormula(raw, fallback = 'fixed_rank') {
     return VALID_POINTS_FORMULAS.has(normalized) ? normalized : null;
 }
 
-function isMissingFormulaColumnError(err) {
-    if (!err) return false;
-    const msg = String(err.message || '');
-    return (err.code === 'PGRST204' || err.code === '42703') && /points_formula/i.test(msg);
-}
-
 let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
@@ -188,10 +182,7 @@ async function listLeaderboards(req, res, staff) {
             allPoints.push(...chunkPoints);
         }
 
-        const needsDynamicMeta = boards.some((lb) => {
-            const f = requestedFormula || normalizePointsFormula(lb.points_formula, 'fixed_rank') || 'fixed_rank';
-            return f !== 'fixed_rank';
-        });
+        const needsDynamicMeta = Boolean(requestedFormula && requestedFormula !== 'fixed_rank');
 
         const tournamentMap = new Map();
         if (needsDynamicMeta || allPoints.length > 0) {
@@ -235,7 +226,9 @@ async function listLeaderboards(req, res, staff) {
         });
 
         const leaderboards = boards.map(lb => {
-            const formula = requestedFormula || normalizePointsFormula(lb.points_formula, 'fixed_rank') || 'fixed_rank';
+            // Seasons store no formula; the other two are ways to read a board
+            // (?points_formula=), not something a season is saved with.
+            const formula = requestedFormula || 'fixed_rank';
             const boardPoints = byBoard[lb.id] || [];
             return {
                 ...lb,
@@ -337,6 +330,14 @@ async function createLeaderboard(req, res, staff) {
                 error: { code: 'VALIDATION_ERROR', message: 'points_formula Must Be One Of: fixed_rank, wsop_gpi, cardplayer' }
             });
         }
+        // commander_tournament_leaderboards has nowhere to keep a formula. This
+        // used to drop it and answer that it was saved (2026-12-23).
+        if (resolvedFormula !== 'fixed_rank') {
+            return res.status(400).json({
+                success: false,
+                error: { code: 'FORMULA_NOT_SAVED', message: 'A Season Is Saved With Fixed Points. Choose Another Formula When You View The Leaderboard' }
+            });
+        }
 
         const structure = normalizePointStructure(point_structure);
         if (point_structure !== undefined && structure === null) {
@@ -366,19 +367,11 @@ async function createLeaderboard(req, res, staff) {
             is_active: active
         };
 
-        let insertResult = await getSupabase()
+        const insertResult = await getSupabase()
             .from('commander_tournament_leaderboards')
-            .insert(points_formula !== undefined ? { ...baseRow, points_formula: resolvedFormula } : baseRow)
+            .insert(baseRow)
             .select()
             .maybeSingle();
-
-        if (insertResult.error && points_formula !== undefined && isMissingFormulaColumnError(insertResult.error)) {
-            insertResult = await getSupabase()
-                .from('commander_tournament_leaderboards')
-                .insert(baseRow)
-                .select()
-                .maybeSingle();
-        }
 
         if (insertResult.error) throw insertResult.error;
 
@@ -386,7 +379,7 @@ async function createLeaderboard(req, res, staff) {
             success: true,
             data: {
                 leaderboard: insertResult.data
-                    ? { ...insertResult.data, points_formula: insertResult.data.points_formula || resolvedFormula }
+                    ? { ...insertResult.data, points_formula: 'fixed_rank' }
                     : insertResult.data
             }
         });
