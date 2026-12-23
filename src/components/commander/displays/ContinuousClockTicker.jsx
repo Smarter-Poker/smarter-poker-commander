@@ -10,11 +10,12 @@ export default function ContinuousClockTicker({ axis, count, manual = false, vie
   const current = useRef({ count, manual });
   current.current = { count, manual };
   const [repeat, setRepeat] = useState(1), [scrolling, setScrolling] = useState(false);
-  // A TV too slow to glide changes page instead (tvFrameRate.js).
+  // On a TV too slow to glide, the payout list changes page instead (tvFrameRate.js). A strip along the
+  // bottom always scrolls: names standing still read as fixed positions (owner ruling 2026-12-22).
   const [paged, setPaged] = useState(false);
   useLayoutEffect(() => {
     const media = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const motion = createClockTickerMotion(track.current, axis, axis === 'x' ? 24 : 12);
+    const motion = createClockTickerMotion(track.current, axis, axis === 'x' ? 80 : 12);
     const measure = () => {
       // Computed layout pixels retain subpixels without the TV stage's scale.
       // Rounded offsetWidth can leave a visible seam after repeated short lists.
@@ -24,7 +25,7 @@ export default function ContinuousClockTicker({ axis, count, manual = false, vie
       const distance = axis === 'x' ? size : size - visible;
       const enabled = Boolean(size && visible && distance > .5 && current.current.count
         && !current.current.manual && !media.matches);
-      const byPage = tvMotionIsPaged();
+      const byPage = axis === 'y' && tvMotionIsPaged();
       setPaged(enabled && byPage);
       const copies = enabled && !byPage && axis === 'x' ? Math.max(1, Math.ceil(visible / size)) : 1;
       setRepeat(previous => previous === copies ? previous : copies);
