@@ -46,6 +46,7 @@ import {
   validateAdjustingEntry,
   summarizeDayCloseAdjustments,
 } from '../../src/lib/commander/accountingPeriodLock';
+import { broadcastDealerRotationSync } from '../../src/lib/commander/dealerRotationSync';
 
 async function runWithConcurrency(items, concurrency, worker) {
   const list = Array.isArray(items) ? items : [];
@@ -616,6 +617,26 @@ async function forceCloseRoom(req, res, staff) {
     if (gamesErr) throw gamesErr;
     counts.games_closed = (closedGames || []).length;
 
+    // 1b. End open dealer downs and return those dealers to the string. Left
+    // open, a down keeps accruing minutes overnight and the dealer starts the
+    // next day shown as dealing at a table with no game. Before the tables are
+    // released: releasing a table ends its down too, and this is the count.
+    const { data: endedDowns, error: downsErr } = await supabase
+      .from('commander_dealer_rotations')
+      .update({ ended_at: nowIso })
+      .eq('venue_id', venueId)
+      .is('ended_at', null)
+      .select('id');
+    if (downsErr) throw downsErr;
+    counts.dealer_downs_ended = (endedDowns || []).length;
+
+    const { error: dealersErr } = await supabase
+      .from('commander_dealers')
+      .update({ current_status: 'available', break_started_at: null })
+      .eq('venue_id', venueId)
+      .in('current_status', ['dealing', 'on_break']);
+    if (dealersErr) throw dealersErr;
+
     // 2. Release all open/reserved tables to valid status='available' (never invalid 'closed')
     const { data: releasedTables, error: tablesErr } = await supabase
       .from('commander_tables')
@@ -870,25 +891,6 @@ async function forceCloseRoom(req, res, staff) {
     if (callsErr) throw callsErr;
     counts.floor_calls_resolved = (resolvedCalls || []).length;
 
-    // 4c. End open dealer downs and return those dealers to the string. Left
-    // open, a down keeps accruing minutes overnight and the dealer starts the
-    // next day shown as dealing at a table with no game.
-    const { data: endedDowns, error: downsErr } = await supabase
-      .from('commander_dealer_rotations')
-      .update({ ended_at: nowIso })
-      .eq('venue_id', venueId)
-      .is('ended_at', null)
-      .select('id');
-    if (downsErr) throw downsErr;
-    counts.dealer_downs_ended = (endedDowns || []).length;
-
-    const { error: dealersErr } = await supabase
-      .from('commander_dealers')
-      .update({ current_status: 'available', break_started_at: null })
-      .eq('venue_id', venueId)
-      .in('current_status', ['dealing', 'on_break']);
-    if (dealersErr) throw dealersErr;
-
     // 5. Optional: clock out remaining open time-clock entries
     if (clock_out_staff) {
       counts.staff_clocked_out = await performClockOutAll(supabase, venueId, now);
@@ -904,6 +906,8 @@ async function forceCloseRoom(req, res, staff) {
         updated_by: staffId,
       }, { onConflict: 'venue_id' });
     if (roomCloseErr) throw roomCloseErr;
+
+    await broadcastDealerRotationSync({ venueId, reason: 'room_closed' });
 
     await logAudit({
       venueId,

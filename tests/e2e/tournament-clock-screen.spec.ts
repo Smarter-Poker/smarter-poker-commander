@@ -122,6 +122,40 @@ for (const contrast of ['standard', 'high']) test(`the light clock for slow TVs 
   expect(await faces(true)).toEqual(full);
 });
 
+test('a Fire TV that measures itself slow still scrolls both lists without page jumps', async ({ page, context, baseURL }) => {
+  test.setTimeout(90000);
+  await asFireStick(page);
+  await page.addInitScript(() => {
+    // The state an earlier version saved on the TV, plus a TV that really is slow.
+    sessionStorage.setItem('commander_tv_paged_motion', '1');
+    window.requestAnimationFrame = (cb) => window.setTimeout(() => cb(performance.now()), 300) as unknown as number;
+  });
+  await page.setViewportSize({ width: 960, height: 540 });
+  await screens(context, baseURL);
+  await page.route('**/tournaments/' + a + '/floor-view?*', route => route.fulfill({ json: { success: true, data: {
+    tournament: { ...events[0], payout_structure: Array.from({ length: 30 }, (_, i) => ({ place: i + 1, amount: 1000 - i * 20 })) },
+    clock: { current_level: 0, current_blinds: blinds[0], next_blinds: blinds[1], clock_state: { status: 'running', remaining_seconds: 700 } },
+    stats: { total_entries: 128, players_remaining: 64, total_chips: 1920000, prize_pool: 10000,
+      player_stacks: Array.from({ length: 12 }, (_, i) => ({ name: 'Stack ' + (i + 1), chips: 100000 - i * 1000 })) }, alerts: {}, tables: [] } } }));
+  await page.goto('/commander/tournaments/' + a + '/clock-display?venue_id=990001');
+  await expect(page.locator('html')).toHaveAttribute('data-tv-lite', '1', { timeout: 45000 });
+  await expect(page.locator('[data-tv-stage-canvas="scaled"]')).toHaveCSS('will-change', 'auto');
+  for (const axis of ['x', 'y']) {
+    const steps = await page.locator(`[data-clock-ticker="${axis}"] > div`).evaluate(async (track, along) => {
+      const [motion] = track.getAnimations();
+      // Away from the payouts' pause at each end.
+      if (along === 'y') motion.currentTime = 6000;
+      const at = () => { const m = new DOMMatrix(getComputedStyle(track).transform); return along === 'x' ? m.e : m.f; };
+      const seen = [at()];
+      for (let i = 0; i < 12; i += 1) { await new Promise((r) => setTimeout(r, 150)); seen.push(at()); }
+      return seen.slice(1).map((v, i) => seen[i] - v);
+    }, axis);
+    // Every look finds it a little further on: never still, never a jump of a whole page.
+    expect(Math.min(...steps)).toBeGreaterThan(0);
+    expect(Math.max(...steps)).toBeLessThan(60);
+  }
+});
+
 test('the chip leader strip scrolls on a TV that measured itself slow; it never stands in fixed positions', async ({ page, context, baseURL }) => {
   await screens(context, baseURL);
   await asFireStick(page);

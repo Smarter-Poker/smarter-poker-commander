@@ -3,8 +3,8 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-23",
-  "tableCount": 170,
-  "rpcCount": 147,
+  "tableCount": 171,
+  "rpcCount": 150,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -3316,6 +3316,13 @@
       "tier": "string | null",
       "updated_at": "string | null",
       "user_id": "string | null"
+    },
+    "commander_waitlist_merge_undo": {
+      "created_at": "string",
+      "request_id": "string",
+      "snapshot": "Json",
+      "undone_at": "string | null",
+      "venue_id": "number"
     }
   },
   "rpcs": {
@@ -4644,6 +4651,40 @@
         "p_tournament_id"
       ],
       "sourceMigration": "20261218160712_commander_seeding_adopts_live_entry.sql"
+    },
+    "commander_waitlist_undo_merge": {
+      "params": [
+        "p_key",
+        "p_merge_request",
+        "p_signer",
+        "p_venue"
+      ],
+      "sourceMigration": "20261223053130_commander_waitlist_name_lock_and_merge_undo.sql"
+    },
+    "commander_waitlist_rename_game": {
+      "params": [
+        "p_key",
+        "p_new_label",
+        "p_new_stakes",
+        "p_new_type",
+        "p_signer",
+        "p_stakes",
+        "p_type",
+        "p_venue"
+      ],
+      "sourceMigration": "20261223054312_commander_waitlist_rename_and_split.sql"
+    },
+    "commander_waitlist_split_table": {
+      "params": [
+        "p_key",
+        "p_new_label",
+        "p_new_stakes",
+        "p_new_type",
+        "p_signer",
+        "p_table",
+        "p_venue"
+      ],
+      "sourceMigration": "20261223054312_commander_waitlist_rename_and_split.sql"
     }
   }
 }

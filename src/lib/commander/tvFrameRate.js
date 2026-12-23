@@ -1,44 +1,27 @@
 /**
  * Does this TV keep up with continuous motion?
  *
- * A Fire TV Stick that cannot draw a moving ticker falls to about one frame a
- * second, and then the countdown stutters too. Room TVs measure themselves while
- * something is scrolling; one that stays slow has its tickers change page instead
- * of glide, which leaves nothing to draw between page changes.
+ * Tickers on a room TV always glide. A TV that measures itself slow while something scrolls
+ * drops shadows and layered gradients (styles: data-tv-lite); it never trades the glide for
+ * page jumps. The reading belongs to this page view only: a TV slow in a browser window is
+ * measured again when it goes full screen, and a reload starts clean.
  */
 export const SLOW_FPS = 18;
 const WINDOW_MS = 2000;
 const FIRST_CHECK_MS = 8000;
 const RECHECK_MS = 6000;
-const STORAGE_KEY = 'commander_tv_paged_motion';
 
-let slow = null;
-let watching = false;
-const listeners = new Set();
+let slow = false;
+let timer = null;
+let run = 0;
+const watchers = new Set();
 
-function readSaved() {
-  try { return window.sessionStorage.getItem(STORAGE_KEY) === '1'; } catch { return false; }
-}
+export function tvMotionIsLite() { return slow; }
 
-export function tvMotionIsPaged() {
-  if (typeof window === 'undefined') return false;
-  if (slow === null) {
-    slow = readSaved();
-    if (slow) markLite();
-  }
-  return slow;
-}
-
-/** A TV that cannot keep up also drops shadows and layered gradients (styles: data-tv-lite). */
-function markLite() {
-  try { document.documentElement.dataset.tvLite = '1'; } catch { /* no document */ }
-}
-
-function declareSlow() {
-  slow = true;
-  markLite();
-  try { window.sessionStorage.setItem(STORAGE_KEY, '1'); } catch { /* storage unavailable */ }
-  listeners.forEach((cb) => { try { cb(true); } catch { /* isolate */ } });
+function setLite(next) {
+  slow = next;
+  if (next) document.documentElement.dataset.tvLite = '1';
+  else delete document.documentElement.dataset.tvLite;
 }
 
 function measureWindow(done) {
@@ -97,40 +80,48 @@ export function tvGpuName() {
   return gpuName;
 }
 
-/**
- * Subscribe a moving ticker. Two slow windows in a row are required, so a busy
- * moment (page load, a new level) never changes the motion.
- */
-export function watchTvMotion(callback) {
-  if (typeof window === 'undefined' || typeof requestAnimationFrame !== 'function') return () => {};
-  listeners.add(callback);
-  if (!watching && !tvMotionIsPaged() && document.documentElement?.dataset?.tvLowPower === '1') {
-    watching = true;
-    let slowWindows = 0;
-    const check = () => {
-      if (!listeners.size) { watching = false; return; }
-      measureWindow((fps) => {
-        if (fps === null) { setTimeout(check, RECHECK_MS); return; }
-        slowWindows = fps < SLOW_FPS ? slowWindows + 1 : 0;
-        if (slowWindows >= 2) { watching = false; declareSlow(); return; }
-        // Keep watching a borderline TV closely and a healthy one rarely.
-        setTimeout(check, slowWindows ? RECHECK_MS : 60000);
-      });
-    };
-    setTimeout(check, FIRST_CHECK_MS);
+function startMeasuring() {
+  clearTimeout(timer);
+  run += 1;
+  const mine = run;
+  let slowWindows = 0;
+  const next = (ms) => { timer = setTimeout(check, ms); };
+  function check() {
+    measureWindow((fps) => {
+      if (mine !== run || !watchers.size) return;
+      if (fps === null) { next(RECHECK_MS); return; }
+      slowWindows = fps < SLOW_FPS ? slowWindows + 1 : 0;
+      if (slowWindows >= 2) { setLite(true); return; }
+      // Keep watching a borderline TV closely and a healthy one rarely.
+      next(slowWindows ? RECHECK_MS : 60000);
+    });
   }
-  return () => { listeners.delete(callback); };
+  next(FIRST_CHECK_MS);
+}
+
+// Going full screen changes what the TV has to draw, so the earlier reading no longer counts.
+function onFullscreenChange() {
+  setLite(false);
+  startMeasuring();
 }
 
 /**
- * Page starts for a list that cannot glide. `items` are { start, end } along the
- * axis in order; each page starts on a whole item and shows as many as fit.
+ * Measure this room TV while a ticker is on screen. Two slow windows in a row are required,
+ * so a busy moment (page load, a new level) never changes how the board is drawn.
  */
-export function tickerPageStarts(items, visible) {
-  const starts = [];
-  for (const item of items) {
-    const page = starts[starts.length - 1];
-    if (page === undefined || item.end - page > visible + 0.5) starts.push(item.start);
+export function watchTvMotion() {
+  if (typeof window === 'undefined' || typeof requestAnimationFrame !== 'function') return () => {};
+  if (document.documentElement?.dataset?.tvLowPower !== '1') return () => {};
+  const watcher = {};
+  watchers.add(watcher);
+  if (watchers.size === 1) {
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    if (!slow) startMeasuring();
   }
-  return starts;
+  return () => {
+    if (!watchers.delete(watcher) || watchers.size) return;
+    document.removeEventListener('fullscreenchange', onFullscreenChange);
+    clearTimeout(timer);
+    run += 1;
+  };
 }

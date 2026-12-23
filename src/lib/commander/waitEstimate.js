@@ -11,6 +11,7 @@
  * is the minutes per position. With too little history the old fifteen stands.
  */
 import { loadVenueSettings } from './venueSettings';
+import { loadMergedNames, namesMergedIntoType } from './waitlistMergedNames';
 import {
   DEFAULT_MINUTES_PER_POSITION,
   minutesPerPosition,
@@ -42,14 +43,29 @@ export async function venueMinutesPerPosition(supabase, venueId, { gameType } = 
   if (hit && nowMs - hit.at < CACHE_TTL_MS) return hit.value;
 
   const since = new Date(nowMs - 30 * 86400000).toISOString();
-  const read = async (narrow) => {
-    let q = supabase.from('commander_waitlist').select('seated_at')
+  const seatings = async (type, stakes) => {
+    let q = supabase.from('commander_waitlist').select('seated_at, stakes')
       .eq('venue_id', venueId).eq('status', 'seated').gte('seated_at', since)
       .order('seated_at', { ascending: false }).limit(300);
-    if (narrow && gameType) q = q.ilike('game_type', gameType);
+    if (type) q = q.ilike('game_type', type);
     const { data, error } = await q;
     if (error) return null;
-    return minutesPerPosition((data || []).map((r) => r.seated_at));
+    return (data || []).filter((r) => stakes === undefined || normalizeWaitStakes(r.stakes) === normalizeWaitStakes(stakes));
+  };
+  const read = async (narrow) => {
+    const rows = await seatings(narrow ? gameType : null);
+    if (rows === null) return null;
+    // A list merged into this game in the window was the same game under another
+    // name. Its seatings count toward this game's pace: a merged list used to
+    // start again from the room-wide figure because its history was filed under
+    // the name that went away (2026-12-22).
+    if (narrow) {
+      for (const merged of namesMergedIntoType(await loadMergedNames(supabase, venueId, since), gameType)) {
+        const more = await seatings(merged.game_type, merged.stakes);
+        if (more) rows.push(...more);
+      }
+    }
+    return minutesPerPosition(rows.map((r) => r.seated_at));
   };
 
   let value = null;

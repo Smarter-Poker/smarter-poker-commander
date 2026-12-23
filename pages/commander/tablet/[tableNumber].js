@@ -14,6 +14,7 @@
  * - Real-time via Supabase Realtime (sessions, rotations, games, entries, tournaments, announcements, promotions, high_hands) + 10s fallback polling
  * - Promotion & room announcement marquee ticker (heartbeat handled automatically by tablet-data.js)
  */
+import { classifyDown, formatDownClock } from '../../../src/lib/commander/dealerDownAlerts';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 const MysteryChestOverlay = dynamic(() => import('../../../src/components/commander/MysteryChestOverlay'), { ssr: false });
@@ -37,6 +38,8 @@ const SeatPortrait = dynamic(
     { ssr: false }
 );
 import TabletFeltIdentity from '../../../src/components/commander/tablets/TabletFeltIdentity';
+// Only a paired table with a feeder line needs it, so it stays out of the first load.
+const TabletFeederPanel = dynamic(() => import('../../../src/components/commander/tablets/TabletFeederPanel'), { ssr: false });
 import useTabletPlayerPress from '../../../src/hooks/useTabletPlayerPress';
 import { computeSeatPositions } from '../../../src/components/commander/tablets/landscapeSeats';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../../src/components/commander/shared/ClubArenaTable';
@@ -2092,6 +2095,8 @@ export default function TabletDisplay() {
                         tableNum={tableNum}
                         onNotify={setToastMsg}
                     />
+                    {/* Feeder line (paired tablet or staff only; the public view carries no feeder_status) */}
+                    {!isTournamentTable && data?.feeder_status && <TabletFeederPanel status={data.feeder_status} />}
                     {(!isOnline || justReconnected) && (
                         <div
                             role="status"
@@ -2362,7 +2367,7 @@ export default function TabletDisplay() {
                                     position: 'absolute', top: '50%', left: '50%',
                                     transform: 'translate(-50%, -50%)', zIndex: 1, pointerEvents: 'none', textAlign: 'center'
                                 }}>
-                                    <TabletFeltIdentity venueName={venueName} tournament={tableTournament} tournamentName={tournamentName} isTournament={isTournamentTable} gameName={gameType} stakes={stakes}>
+                                    <TabletFeltIdentity venueName={venueName} tournament={tableTournament} tournamentName={tournamentName} isTournament={isTournamentTable} gameName={gameType} stakes={stakes} gameTitle={table?.game_title}>
                                     {isTournamentTable ? (
                                         <>
                                             <div style={{ fontSize: sp(22, 11), color: 'rgba(255,255,255,0.8)', marginTop: 4, fontWeight: 700 }}>
@@ -2440,9 +2445,13 @@ export default function TabletDisplay() {
                                         const startMs = Date.parse(dealer.started_at);
                                         if (!Number.isFinite(startMs)) return null;
                                         const mins = Math.max(0, Math.floor((now - startMs) / 60000));
+                                        // Red once the push is 10+ minutes late or a double down, on the
+                                        // room's saved down length (same rule as Dealer Rotation).
+                                        const downState = classifyDown(mins, dealer.down_minutes).state;
+                                        const lateDown = downState === 'late' || downState === 'double';
                                         return (
-                                            <span style={{ fontSize: sp(10, 7), fontWeight: 700, color: mins >= 35 ? '#EF4444' : '#BDD0E2', marginTop: 1 }}>
-                                                {mins}m
+                                            <span style={{ fontSize: sp(10, 7), fontWeight: 700, color: lateDown ? '#EF4444' : '#BDD0E2', marginTop: 1 }}>
+                                                {formatDownClock(mins)}
                                             </span>
                                         );
                                     })()}

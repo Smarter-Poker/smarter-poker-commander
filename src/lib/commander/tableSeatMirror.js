@@ -181,7 +181,7 @@ async function emptyGameSeat(supabase, { venueId, tableNumber, seatNumber }) {
   for (const game of games || []) {
     const { data: held, error: heldErr } = await supabase
       .from('commander_seats')
-      .select('id, player_id, player_name, buyin_amount')
+      .select('id, game_id, player_id, player_name, buyin_amount, seated_at')
       .eq('game_id', game.id)
       .eq('seat_number', seatNumber)
       .in('status', ['occupied', 'away'])
@@ -243,8 +243,12 @@ async function recountGamePlayers(supabase, gameId) {
  * A player moved to another table seat: seat them in the game running there,
  * if its seat is empty. Used after releaseGameSeatForTableSeat on a move so
  * the floor follows the player instead of losing them.
+ *
+ * seatedAt: the time the player keeps on the new seat (movedSeatTime in
+ * feederOrderServer decides it from the room's feeder order). Without it the
+ * seat starts a new time, which is right for a player who has just sat down.
  */
-export async function occupyGameSeatForTableSeat(supabase, { venueId, tableNumber, seatNumber, player }) {
+export async function occupyGameSeatForTableSeat(supabase, { venueId, tableNumber, seatNumber, player, seatedAt }) {
   if (venueId == null || tableNumber == null || seatNumber == null || !player) return { occupied: 0, error: null };
   const { game, error } = await findRunningGameForTable(supabase, venueId, tableNumber);
   if (error) return { occupied: 0, error };
@@ -257,7 +261,7 @@ export async function occupyGameSeatForTableSeat(supabase, { venueId, tableNumbe
       player_id: player.player_id || null,
       player_name: player.player_name || null,
       buyin_amount: player.buyin_amount ?? null,
-      seated_at: new Date().toISOString(),
+      seated_at: seatedAt || new Date().toISOString(),
     })
     .eq('game_id', game.id)
     .eq('seat_number', seatNumber)

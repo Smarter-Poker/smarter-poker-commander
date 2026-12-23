@@ -16,11 +16,13 @@
 import { isToolOn } from '../../../src/lib/commander/tournamentToolSwitches';
 import { tabletRoomStyle } from '../../../src/lib/commander/tabletBackground';
 import { seatOccupantKey, timersForSeated } from '../../../src/lib/commander/seatAwayTimer';
+import { classifyDown, formatDownClock } from '../../../src/lib/commander/dealerDownAlerts';
 import { sameCashSitting } from '../../../src/lib/commander/tabletPlayerIdentity';
 import { saveCashChipCount } from '../../../src/lib/commander/saveCashChipCount';
 import { tabletTheme } from '../../../src/lib/commander/tabletTheme';
 import { tabletTournamentTitle } from '../../../src/lib/commander/tabletTournamentTitle';
 import TabletFeltIdentity from '../../../src/components/commander/tablets/TabletFeltIdentity';
+const TabletFeederPanel = dynamic(() => import('../../../src/components/commander/tablets/TabletFeederPanel'), { ssr: false });
 import CashChipCountEditor from '../../../src/components/commander/tablets/CashChipCountEditor';
 import MysteryKnockoutPicker, { isMysteryBounty } from '../../../src/components/commander/tablets/MysteryKnockoutPicker';
 import TabletClockDial, { useTabletClockFeedback } from '../../../src/components/commander/tablets/TabletClockDial';
@@ -508,6 +510,7 @@ export default function DealerTablet() {
   const [batchVerifyOpen, setBatchVerifyOpen] = useState(false);
   const [chipCountModalOpen, setChipCountModalOpen] = useState(false);
   const [outgoingMoveOrders, setOutgoingMoveOrders] = useState([]);
+  const [feederStatus, setFeederStatus] = useState(null);
   const [dismissedMoveIds, setDismissedMoveIds] = useState({});
   const [printingMoveId, setPrintingMoveId] = useState('');
   const [incomingHolds, setIncomingHolds] = useState([]);
@@ -1098,6 +1101,7 @@ export default function DealerTablet() {
         });
       }
       setOutgoingMoveOrders(asArray(d.outgoing_move_orders));
+      setFeederStatus(d.feeder_status && typeof d.feeder_status === 'object' ? d.feeder_status : null);
       setIncomingHolds(asArray(d.incoming_holds));
       setRunnerRequests(asArray(d.runner_requests));
       setHighHandTicker(d.high_hand_ticker || d.high_hand || null);
@@ -4124,6 +4128,9 @@ export default function DealerTablet() {
           </div>
         )}
 
+        {/* Feeder Line: Feeder Of T#, the shared order, who is next, and Move Now when a main seat opens */}
+        {!tournamentMode && feederStatus && <TabletFeederPanel status={feederStatus} />}
+
         {/* Outgoing Move Orders Banner */}
         {visibleMoveOrders.length > 0 && (
           <div
@@ -4882,9 +4889,11 @@ export default function DealerTablet() {
                   const startMs = Date.parse(currentDealer.started_at);
                   if (!Number.isFinite(startMs)) return null;
                   const mins = Math.max(0, Math.floor((timerNowMs - startMs) / 60000));
+                  // Red when the push is 10+ minutes late or a double down (room's down length).
+                  const lateDown = ['late', 'double'].includes(classifyDown(mins, currentDealer.down_minutes).state);
                   return (
-                    <span style={{ marginLeft: 4, fontWeight: 700, color: mins >= 35 ? '#EF4444' : '#BDD0E2' }}>
-                      · {mins}m
+                    <span style={{ marginLeft: 4, fontWeight: 700, color: lateDown ? '#EF4444' : '#BDD0E2' }}>
+                      · {formatDownClock(mins)}
                     </span>
                   );
                 })()}
@@ -4892,7 +4901,7 @@ export default function DealerTablet() {
             </div>
             {/* Dealer Position - center of table */}
             <div className="tt-dealer-center absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-center flex flex-col items-center gap-2">
-              <TabletFeltIdentity venueName={clubName} tournament={tournamentDetails || tournamentMode} tournamentName={tournamentMode?.name} isTournament={Boolean(tournamentMode)} gameName={table?.game_type} stakes={table?.stakes} />
+              <TabletFeltIdentity venueName={clubName} tournament={tournamentDetails || tournamentMode} tournamentName={tournamentMode?.name} isTournament={Boolean(tournamentMode)} gameName={table?.game_type} stakes={table?.stakes} gameTitle={table?.game_title} />
               {breakTimer && <p className="text-sm font-mono font-bold text-[#F2F7FF]">Break {Math.floor(breakSeconds / 60)}:{(breakSeconds % 60).toString().padStart(2, '0')}</p>}
               {/* Dealer Scan Button - unified Pointer Events (zero touch+mouse double-fire) */}
               <SatinButton variant="primary"

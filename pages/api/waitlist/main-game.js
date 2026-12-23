@@ -9,7 +9,8 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { guardWriteStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
-import { denyUnlessAnyPermission, denyUnlessRole, SUPERVISOR_ROLES, WAITLIST_FLOOR_KEYS } from '../../../src/lib/commander/roleGuard';
+import { denyUnlessAnyPermission, denyUnlessRole, WAITLIST_FLOOR_KEYS } from '../../../src/lib/commander/roleGuard';
+import { loadMergeRoles } from '../../../src/lib/commander/waitlistMergeRoles';
 import { requireDeskGameSigner } from '../../../src/lib/commander/deskGameSigner';
 import { floorTransaction, invalidRequestId, isFloorRequestId } from '../../../src/lib/commander/floorOperationServer';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -37,8 +38,9 @@ export default async function handler(req, res) {
     const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, requireServiceRoleKey('waitlist/main-game'));
     const signer = await requireDeskGameSigner({ supabase: db, res, staff, venueId, pin: body.staff_pin });
     if (!signer) return;
-    // The same authority as the Must Move page (POST /games/:id/must-move).
-    if (denyUnlessRole(res, signer, SUPERVISOR_ROLES, 'Changing Must-Move Links')) return;
+    // The roles the room allows to merge games (desk_customization.mergeRoles; supervisors by default,
+    // the same authority as the Must Move page).
+    if (denyUnlessRole(res, signer, await loadMergeRoles(db, venueId), 'Changing Must-Move Links')) return;
     return await floorTransaction(res, body.request_id, key => db.rpc('commander_waitlist_assign_main_game', {
       p_venue: Number(venueId), p_key: key, p_signer: signer.id,
       p_type: body.game_type.trim().toUpperCase(), p_stakes: body.stakes.trim(), p_main_table: main.value,

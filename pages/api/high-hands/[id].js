@@ -19,6 +19,7 @@ import { recomputePromotionTotals } from '../../../src/lib/commander/promotionTo
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { canDo, rolesFor } from '../../../src/lib/commander/promotionRoles';
 import { announceBigWin } from '../../../src/lib/commander/bigWinTakeover';
+import { refusePromoPayoutIfIdExpired } from '../../../src/lib/commander/promoPayoutIdStop';
 import { createSignedReceiptVerification } from '../../../src/lib/commander/receiptVerification';
 import {
   beginPromoIdempotency,
@@ -305,6 +306,17 @@ async function updateHighHand(req, res, id, staff) {
         return res.status(400).json({ success: false, error: 'Prize Amount Must Be Between 0 And 1,000,000' });
       }
       const finalPrize = Math.round((rawFinalPrize + Number.EPSILON) * 100) / 100;
+
+      // Expired-ID stop on the cash prize (promoPayoutIdStop.js), before dual custody and any write.
+      const idStop = await refusePromoPayoutIfIdExpired(getSupabase(), req, res, {
+        venueId: existing.venue_id, actorStaff: staff, route: 'high_hand_payout',
+        winners: [{ memberId: member_id || null, playerId: existing.player_id || null, amount: finalPrize }],
+        recordedKey: `promo-payout:high-hand:${existing.id}`,
+      });
+      if (!idStop.ok) {
+        await idem.fail();
+        return;
+      }
 
       // Dual-Custody Second-Staff PIN Check when payout meets/exceeds venue threshold
       const dualCustody = await enforcePromoDualCustody(getSupabase(), req, res, {

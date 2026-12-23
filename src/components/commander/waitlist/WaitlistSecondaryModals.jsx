@@ -5,7 +5,7 @@
  * comfortably below its First-Load JS performance budget while preserving
  * exact keyboard, customization, logo upload, and #SMARTERDESIGN contracts.
  */
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Loader2, PhoneCall, Armchair, SkipForward, Trash2, X, Settings,
   Upload, Trash, CheckCircle, ArrowUp, ArrowDown,
@@ -15,6 +15,13 @@ import { isEnterableStaffPin, STAFF_PIN_ENTRY_MAX } from '../../../lib/commander
 import { lighten } from '../../../lib/commander/colorUtils';
 import { titleCase } from '../../../lib/commander/formatters';
 import { SMARTERDESIGN_WAITLIST_COLORS as SD_STD, applySmarterDesignWaitlistColors, isSmarterDesignWaitlistColors } from '../../../lib/commander/waitlistBoardPreset';
+import { choiceKey, gameChoiceTitles, gameLabelFromParts, waitlistGameKey } from '../../../lib/commander/waitlistGameChoices';
+import { likelySameGame } from '../../../lib/commander/waitlistGameMatch';
+import { SatinButton } from '../shared/Satin';
+import InlineStyle from '../shared/InlineStyle';
+import { MERGE_ROLE_CHOICES, chosenMergeRoles, mergeRoleTitle } from '../../../lib/commander/waitlistMergeRoles';
+import FeederOrderSetting from './FeederOrderSetting';
+import GameNameFields from './GameNameFields';
 
 function makeBtn(c) {
   return {
@@ -81,6 +88,28 @@ function formInputStyle(c) {
     fontSize: '14px', outline: 'none', boxSizing: 'border-box',
   };
 }
+
+// Edit Game, Add Game and Desk Settings size their keys by padding (39 to 43px, and 30 to 32px close keys). On a
+// phone every key in these windows takes the 44px touch height the satin keys use (styles/commander-satin-primitives.css).
+const MERGE_ROLE_CSS = `
+  .wl-mrole { --wmr-on-text:#F2F7FF; --wmr-off-text:#F2F7FF; --wmr-on-line:#4C8FE6; --wmr-off-line:#2A4560; --wmr-head:#F2F7FF; --wmr-note:#BDD0E2;
+    --wmr-on-face:linear-gradient(180deg, #2A74D6 0%, #1054AE 14%, #1054AE 86%, #0A3A7C 100%);
+    --wmr-off-face:linear-gradient(180deg, #1B3653 0%, #0F2236 14%, #0F2236 86%, #06101C 100%); }
+  @media screen {
+    html[data-sd-theme="light"] .wl-mrole { --wmr-on-text:#ffffff; --wmr-off-text:var(--sd-text, #0b1c2e); --wmr-off-line:var(--sd-line, #8ea7c0);
+      --wmr-head:var(--sd-text, #0b1c2e); --wmr-note:var(--sd-silver, #334d68); --wmr-off-face:var(--sd-control); }
+  }
+`;
+
+const GAME_SHEET_CSS = `
+  @media (max-width: 639px) {
+    .wl-game-sheet button { min-height:44px; min-width:44px; }
+  }
+  .wl-gamename, .wl-gamename > div { display:grid; gap:12px; min-width:0; }
+  .wl-gamename > div { gap:6px; }
+  .wl-gamename label { font-size:13px; color:var(--sd-silver, #bdd0e2); }
+  .wl-game-sheet .wl-gamename :is(select, input) { width:100%; min-height:44px; padding:0 12px; font-size:16px; }
+`;
 
 export function WaitlistPlayerActionBar({
   entry,
@@ -214,44 +243,37 @@ export function WaitlistEditGameModal({
   onRemove,
   onMerge,
   onClose,
+  venueGameTypes,
 }) {
   return (
     <div onClick={onClose} style={overlayStyle}>
-      <div onClick={(e) => e.stopPropagation()} style={{ ...modalStyle(c), maxWidth: '400px' }}>
+      <div onClick={(e) => e.stopPropagation()} className="wl-game-sheet" style={{ ...modalStyle(c), maxWidth: '400px' }}>
+        <InlineStyle css={GAME_SHEET_CSS} />
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
           <h3 style={{ fontSize: '18px', fontWeight: 700, color: c.accentColor, margin: 0 }}>Edit Game</h3>
           <button type="button" onClick={onClose} aria-label="Close Edit Game Modal" style={modalCloseStyle(c)}><X size={16} /></button>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <GameNameFields gameType={editGame.gameType} stakes={editGame.stakes} venueGameTypes={venueGameTypes} disabled={busy} autoFocus matchCustom
+            onChange={next => setEditGame((prev) => ({ ...prev, ...next }))} />
+          {editGame.running && (
+            <p style={{ margin: 0, fontSize: '13px', lineHeight: 1.4, color: '#BDD0E2' }}>
+              This Game Is Running. The New Name Goes To Its Tables, Its Tablets And Everyone Waiting, Together.
+            </p>
+          )}
           <div>
-            <label style={{ fontSize: '13px', color: '#BDD0E2', marginBottom: '4px', display: 'block' }}>Game Type</label>
+            <label style={{ fontSize: '13px', color: '#BDD0E2', marginBottom: '4px', display: 'block' }}>Staff PIN</label>
             <input
-              value={editGame.gameType}
-              readOnly={editGame.running}
-              onChange={(e) => setEditGame((prev) => ({ ...prev, gameType: e.target.value }))}
-              placeholder="NLH, PLO, Etc."
-              style={{ ...formInputStyle(c), textTransform: 'uppercase' }}
-              autoFocus
-            />
-          </div>
-          <div>
-            <label style={{ fontSize: '13px', color: '#BDD0E2', marginBottom: '4px', display: 'block' }}>Stakes</label>
-            <input
-              value={editGame.stakes}
-              readOnly={editGame.running}
-              onChange={(e) => setEditGame((prev) => ({ ...prev, stakes: e.target.value }))}
-              placeholder="$1/$3, $2/$5, Etc."
+              type="password" inputMode="numeric" autoComplete="off" maxLength={STAFF_PIN_ENTRY_MAX}
+              aria-label="Staff PIN"
+              value={editGame.pin || ''}
+              onChange={(e) => setEditGame((prev) => ({ ...prev, pin: e.target.value }))}
               style={formInputStyle(c)}
             />
           </div>
-          {editGame.running && (
-            <p style={{ margin: 0, fontSize: '13px', lineHeight: 1.4, color: '#BDD0E2' }}>
-              This Game Is Running, So Its Name Is Locked. To Join It With Another List, Use Merge Game.
-            </p>
-          )}
           <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
             <button type="button" onClick={onClose} style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: '#132A42', color: '#F2F7FF', border: `1px solid ${c.borderColor}` }}>Cancel</button>
-            <button type="button" disabled={busy || editGame.running} onClick={onSave} style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: c.accentColor, color: '#040D18', fontWeight: 800 }}>Save</button>
+            <button type="button" disabled={busy || !editGame.gameType.trim() || !editGame.stakes.trim() || !isEnterableStaffPin(editGame.pin || '')} onClick={onSave} style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: c.accentColor, color: '#040D18', fontWeight: 800 }}>Save</button>
           </div>
           {onMerge && (editGame.canMerge || editGame.canSetMain) && (
             <div style={{ display: 'flex', gap: '8px', marginTop: '6px' }}>
@@ -282,6 +304,42 @@ export function WaitlistEditGameModal({
   );
 }
 
+/**
+ * The room's own games, as Add Game offers them: active catalog games that
+ * have a code and stakes, once each, under the name the room gave them.
+ */
+export function addGameCatalog(venueGameTypes) {
+  const seen = new Set();
+  const games = [];
+  for (const game of Array.isArray(venueGameTypes) ? venueGameTypes : []) {
+    const gameType = String(game?.short_code || '').trim().toUpperCase();
+    const stakes = String(game?.stakes || '').trim();
+    if (!gameType || !stakes || game.is_active === false) continue;
+    const key = waitlistGameKey(gameType, stakes);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    games.push({ key, gameType, stakes, label: gameLabelFromParts(gameType, stakes) });
+  }
+  const titles = gameChoiceTitles(games.map(game => game.label), Array.isArray(venueGameTypes) ? venueGameTypes : []);
+  return games.map(game => ({ ...game, title: (titles.get(game.label) || game.label).replace('::', ' ').trim() }));
+}
+
+const boardLine = column => {
+  if (!column) return 'Not On The Board';
+  const tables = Array.isArray(column.tables) ? column.tables : [];
+  return tables.length ? 'Running At ' + tables.map(number => 'T' + number).join(' · ') : 'Interest List On The Board';
+};
+
+/**
+ * Add Game / Interest List.
+ *
+ * 2026-12-22: a list typed by hand ("PL 2/5/10") beside the running game it
+ * was meant for ("PLO2510 2/5") is how one game became two columns. The game
+ * and its stakes are two drop-downs (GameNameFields) that send the room's own
+ * code whenever its game list has the game. A custom entry that is probably a
+ * game already on the board (`boardColumns`) or in the list is named before it
+ * is added.
+ */
 export function WaitlistAddGameModal({
   busy,
   newGameType,
@@ -293,9 +351,30 @@ export function WaitlistAddGameModal({
   custom: c,
   onSubmit,
   onClose,
+  venueGameTypes,
+  boardColumns,
 }) {
   const [pin, setPin] = useState('');
   const operation = useRef(null);
+  const catalog = useMemo(() => addGameCatalog(venueGameTypes), [venueGameTypes]);
+  const typedKey = waitlistGameKey(newGameType, newGameStakes);
+  const picked = catalog.find(game => game.key === typedKey) || null;
+  const onBoard = useMemo(() => {
+    const columns = new Map();
+    for (const column of Array.isArray(boardColumns) ? boardColumns : []) {
+      if (column?.label) columns.set(choiceKey(column.label), column);
+    }
+    return columns;
+  }, [boardColumns]);
+  const same = useMemo(() => likelySameGame(newGameType, newGameStakes, boardColumns, venueGameTypes),
+    [newGameType, newGameStakes, boardColumns, venueGameTypes]);
+  // The room's spelling is the one to keep: a catalog pick is never swapped for a hand-typed list.
+  const canUse = Boolean(same) && !picked;
+
+  const adoptSame = () => {
+    setNewGameType(same.gameType);
+    setNewGameStakes(same.stakes);
+  };
   const submit = () => {
     const signature = JSON.stringify([newGameType.trim().toUpperCase(), newGameStakes.trim(), newGameTable.trim()]);
     if (operation.current?.signature !== signature) operation.current = { signature, id: crypto.randomUUID() };
@@ -303,33 +382,21 @@ export function WaitlistAddGameModal({
   };
   return (
     <div onClick={busy ? undefined : onClose} style={overlayStyle}>
-      <div onClick={(e) => e.stopPropagation()} style={{ ...modalStyle(c), maxWidth: '400px' }}>
+      <div onClick={(e) => e.stopPropagation()} className="wl-game-sheet wl-addgame" style={{ ...modalStyle(c), maxWidth: '400px', maxHeight: 'calc(100dvh - 32px)', overflowY: 'auto' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
           <h3 style={{ fontSize: '18px', fontWeight: 700, color: c.accentColor, margin: 0 }}>Add Game / Interest List</h3>
           <button type="button" disabled={busy} onClick={onClose} aria-label="Close Add Game Modal" style={modalCloseStyle(c)}><X size={16} /></button>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          <div>
-            <label style={{ fontSize: '13px', color: '#BDD0E2', marginBottom: '4px', display: 'block' }}>Game Type</label>
-            <input
-              disabled={busy}
-              value={newGameType}
-              onChange={(e) => setNewGameType(e.target.value)}
-              placeholder="NLH, PLO, Etc."
-              style={{ ...formInputStyle(c), textTransform: 'uppercase' }}
-              autoFocus
-            />
-          </div>
-          <div>
-            <label style={{ fontSize: '13px', color: '#BDD0E2', marginBottom: '4px', display: 'block' }}>Stakes</label>
-            <input
-              disabled={busy}
-              value={newGameStakes}
-              onChange={(e) => setNewGameStakes(e.target.value)}
-              placeholder="$1/$3, $2/$5, Etc."
-              style={formInputStyle(c)}
-            />
-          </div>
+          <GameNameFields gameType={newGameType} stakes={newGameStakes} venueGameTypes={venueGameTypes} disabled={busy} autoFocus
+            onChange={next => { setNewGameType(next.gameType); setNewGameStakes(next.stakes); }} />
+          {newGameType.trim() && newGameStakes.trim() && <p className="wl-addgame-state">{boardLine(onBoard.get(typedKey))}</p>}
+          {same && (
+            <div role="status" className="wl-addgame-same">
+              <p>{same.message}. {picked ? 'Opening This Leaves Two Lists For One Game Until They Are Merged.' : 'Adding This Makes A Second List For The Same Game.'}</p>
+              {canUse && <SatinButton variant="primary" disabled={busy} className="wl-addgame-use" onClick={adoptSame}>Use {same.title}</SatinButton>}
+            </div>
+          )}
           <div>
             <label style={{ fontSize: '13px', color: '#BDD0E2', marginBottom: '4px', display: 'block' }}>Table Number (Optional)</label>
             <input
@@ -353,6 +420,12 @@ export function WaitlistAddGameModal({
           </div>
         </div>
       </div>
+      <InlineStyle css={GAME_SHEET_CSS + `
+        .wl-addgame-state { margin:0; font-size:13px; font-weight:650; color:var(--sd-silver, #bdd0e2); }
+        .wl-addgame-same { display:grid; gap:10px; padding:12px 14px; border:1px solid var(--sd-blue, #1054ae); border-radius:10px; background-color:var(--sd-surface-inset, #040d18); box-shadow:var(--sd-field-depth); }
+        .wl-addgame-same p { margin:0; font-size:13.5px; font-weight:700; line-height:1.4; color:var(--sd-text, #f2f7ff); }
+        .wl-addgame-use.wl-addgame-use { width:100%; height:auto; min-height:44px; white-space:normal; }
+      `} />
     </div>
   );
 }
@@ -419,7 +492,25 @@ export function WaitlistDeskSettingsModal({
   const tabs = [
     { id: 'colors', label: 'Colors' },
     { id: 'branding', label: 'Logo & Branding' },
+    { id: 'permissions', label: 'Merge Games' },
   ];
+
+  // Who may sign Merge Game, Set Main Game and Undo Merge with their PIN. Saved with the
+  // rest of this dialog (desk_customization.mergeRoles); the server reads the same list.
+  const mergeRolesOn = chosenMergeRoles(draft);
+  const toggleMergeRole = (role) => update('mergeRoles', MERGE_ROLE_CHOICES
+    .filter(choice => (choice === role ? !mergeRolesOn.includes(choice) : mergeRolesOn.includes(choice))));
+  // The faces are variables (MERGE_ROLE_CSS): the approved dark values, and in the light theme a light key for a
+  // role that is off. Written as fixed dark colours, the light theme darkened the words and left the key dark.
+  const roleKey = (on, locked) => ({
+    display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', width: '100%',
+    padding: '12px 14px', borderRadius: '8px', fontSize: '14px', fontWeight: 700, color: on ? 'var(--wmr-on-text)' : 'var(--wmr-off-text)',
+    cursor: locked ? 'default' : 'pointer', textAlign: 'left',
+    backgroundImage: on ? 'var(--wmr-on-face)' : 'var(--wmr-off-face)',
+    border: on ? '1px solid var(--wmr-on-line)' : '1px solid var(--wmr-off-line)',
+    boxShadow: 'var(--sd-key-depth, inset 0 1px 0 rgba(255,255,255,0.14), 0 2px 6px rgba(0,0,0,0.5))',
+    opacity: locked ? 0.85 : 1,
+  });
 
   const colorFields = [
     { key: 'headerColor', label: 'Column Header' },
@@ -432,7 +523,8 @@ export function WaitlistDeskSettingsModal({
 
   return (
     <div style={overlayStyle} onClick={handleCancel}>
-      <div style={{ background: '#0A1829', border: '1px solid #2A4560', borderRadius: '12px', width: '100%', maxWidth: '520px', maxHeight: '85vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }} onClick={(e) => e.stopPropagation()}>
+      <div className="wl-game-sheet" style={{ background: '#0A1829', border: '1px solid #2A4560', borderRadius: '12px', width: '100%', maxWidth: '520px', maxHeight: '85vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }} onClick={(e) => e.stopPropagation()}>
+        <InlineStyle css={GAME_SHEET_CSS} />
         {/* Header */}
         <div style={{ padding: '16px 20px', borderBottom: '1px solid #2A4560', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -552,6 +644,33 @@ export function WaitlistDeskSettingsModal({
             </div>
           )}
 
+          {activeTab === 'permissions' && (
+            <div data-testid="merge-roles-settings" className="wl-mrole" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <InlineStyle css={MERGE_ROLE_CSS} />
+              <div>
+                <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--wmr-head)' }}>Who May Merge Games</div>
+                <div style={{ fontSize: '12px', color: 'var(--wmr-note)', marginTop: '4px' }}>
+                  These Roles May Sign Merge Game, Set Main Game And Undo Merge With Their PIN
+                </div>
+              </div>
+              <button type="button" disabled aria-pressed="true" style={roleKey(true, true)}>
+                <span>Owner And Manager</span>
+                <span style={{ fontSize: '12px', fontWeight: 600 }}>Always</span>
+              </button>
+              {MERGE_ROLE_CHOICES.map((role) => {
+                const on = mergeRolesOn.includes(role);
+                return (
+                  <button key={role} type="button" aria-pressed={on} data-testid={`merge-role-${role}`}
+                    onClick={() => toggleMergeRole(role)} style={roleKey(on, false)}>
+                    <span>{mergeRoleTitle(role)}</span>
+                    <span style={{ fontSize: '12px', fontWeight: 600 }}>{on ? 'Allowed' : 'Not Allowed'}</span>
+                  </button>
+                );
+              })}
+              <FeederOrderSetting value={draft.feederOrder} onChange={(value) => update('feederOrder', value)} />
+            </div>
+          )}
+
         </div>
 
         {/* Footer */}
@@ -637,6 +756,7 @@ function WaitlistDeskForms(props) {
           onRemove={props.onRemoveGame}
           onMerge={props.onMergeGame}
           onClose={props.onCloseEditGame}
+          venueGameTypes={props.venueGameTypes}
         />
       )}
       {props.showAddGame && (
@@ -651,6 +771,8 @@ function WaitlistDeskForms(props) {
           custom={props.custom}
           onSubmit={(pin, requestId) => submit(() => props.onAddGame(pin, requestId))}
           onClose={props.onCloseAddGame}
+          venueGameTypes={props.venueGameTypes}
+          boardColumns={props.boardColumns}
         />
       )}
       {props.showSettings && (

@@ -3,11 +3,19 @@ import { floorOperationKey, finishFloorOperation } from '../../../lib/commander/
  * Live Dealer Push-String Board (#SMARTERDESIGN)
  *
  * Displays:
- * - Configurable Push Interval selector (20 Min / 30 Min / 40 Min)
- * - Hydration-safe live MM:SS countdown timer until next push
- * - Crisp #1054AE "Push Due Now" banner + playSeatCall() chime at 00:00
- * - Visual horizontal flow strip: [On Deck] -> [Table 1] -> [Table 2] -> ... -> [To Break]
- * - 1-Tap "Advance Entire String" action with confirmation, playSuccess(), broadcastChange('dealers'), and refresh callback
+ * - One push clock: a hydration-safe MM:SS countdown to the next push that
+ *   turns to "Push Due Now", then counts up as "Late Push" in red
+ * - Down Length keys (20 / 30 / 40 Min). The choice is SAVED FOR THE ROOM on
+ *   the server (2026-12-22), so the wall TVs and table tablets count the same
+ *   down. It used to live in this browser's localStorage only.
+ * - 1-Tap "Push String" (Advance Entire String) with confirmation,
+ *   playSuccess(), broadcastChange('dealers') and the refresh callback
+ * - variant="strip" (Dealers page): the horizontal flow strip
+ *   [Next In] -> [Table 1] -> [Table 2] -> ... -> [To Break]
+ * - variant="board" (Dealer Rotation): no strip, the page's table list is the
+ *   string; the room state goes up through onRoomState
+ * - Break Tables keys: the dealer pushed out of a marked table goes on a timed
+ *   break (src/lib/commander/dealerBreakTable.js)
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
@@ -17,17 +25,27 @@ import {
   Bell,
   Clock,
   Coffee,
+  MonitorSmartphone,
   Play,
   UserCheck,
 } from 'lucide-react';
+import InlineStyle from '../shared/InlineStyle';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, asNumber, apiFailed, apiError, readJson } from '../../../lib/commander/apiShape';
 import { playSeatCall, playSuccess } from '../../../lib/commander/soundEngine';
 import { useCommanderSync, broadcastChange } from '../../../lib/commander/useCommanderSync';
+import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
+import {
+  DEALER_DOWN_OPTIONS,
+  LATE_PUSH_GRACE_MINUTES,
+  normalizeDownMinutes,
+} from '../../../lib/commander/dealerDownAlerts';
 import useLastGoodData from '../../../lib/commander/useLastGoodData';
 import FloorDataStatus from '../shared/FloorDataStatus';
+import { isOnTimedBreak } from '../../../lib/commander/dealerString';
 
-const INTERVAL_OPTIONS = [20, 30, 40];
+const INTERVAL_OPTIONS = DEALER_DOWN_OPTIONS;
+const DEFAULT_BREAK_TABLE_MINUTES = 30;
 export const PUSH_STRING_ENDPOINT = '/api/commander/dealers/push-string';
 
 /**
@@ -96,7 +114,10 @@ export default function PushStringPanel({
   focusTableId = null,
   advanceRef = null,
   onAdvanceStateChange = null,
+  variant = 'strip',
+  onRoomState = null,
 }) {
+  const isBoard = variant === 'board';
   const [stringSlots, setStringSlots] = useState([]);
   const [onDeck, setOnDeck] = useState([]);
   const [onBreak, setOnBreak] = useState([]);
@@ -109,22 +130,14 @@ export default function PushStringPanel({
   const lastGood = useLastGoodData();
   const [actionError, setActionError] = useState(null);
   const [statusNote, setStatusNote] = useState(null);
+  const [breakTableMinutes, setBreakTableMinutes] = useState(DEFAULT_BREAK_TABLE_MINUTES);
+  const [markingTableId, setMarkingTableId] = useState(null);
 
   const dueAlertCycleRef = useRef(null);
-
-  // Restore saved venue push interval preference after mount (hydration-safe)
-  useEffect(() => {
-    if (!venueId || typeof window === 'undefined') return;
-    try {
-      const saved = window.localStorage.getItem(`cmd_push_interval_${venueId}`);
-      const parsed = parseInt(saved, 10);
-      if (INTERVAL_OPTIONS.includes(parsed)) {
-        setIntervalMinutes(parsed);
-      }
-    } catch {
-      // ignore storage errors
-    }
-  }, [venueId]);
+  const [savingInterval, setSavingInterval] = useState(false);
+  // A down length the operator just picked wins over a read that was already
+  // in flight when they picked it.
+  const intervalPickRef = useRef(0);
 
   // Hydration-safe 1-second clock tick for MM:SS countdown
   useEffect(() => {
@@ -148,8 +161,9 @@ export default function PushStringPanel({
     if (!venueId) return;
     const sigOpt = signal instanceof AbortSignal ? { signal } : {};
     try {
+      const pickAtStart = intervalPickRef.current;
       const res = await commanderFetch(
-        `/api/commander/dealers/push-string?venue_id=${encodeURIComponent(venueId)}&push_interval_minutes=${intervalMinutes}`,
+        `/api/commander/dealers/push-string?venue_id=${encodeURIComponent(venueId)}`,
         sigOpt
       );
       const json = await readJson(res);
@@ -164,6 +178,11 @@ export default function PushStringPanel({
       setOnDeck(asArray(payload.on_deck));
       setOnBreak(asArray(payload.on_break));
       setLastPushAt(payload.last_push_at || null);
+      // The room's saved down length is the truth for every screen.
+      if (payload.down_minutes != null && pickAtStart === intervalPickRef.current) {
+        setIntervalMinutes(normalizeDownMinutes(payload.down_minutes));
+      }
+      setBreakTableMinutes(asNumber(payload.break_table_minutes, DEFAULT_BREAK_TABLE_MINUTES) || DEFAULT_BREAK_TABLE_MINUTES);
       markGood();
     } catch (err) {
       if (err?.name === 'AbortError') return;
@@ -173,7 +192,7 @@ export default function PushStringPanel({
     } finally {
       setLoading(false);
     }
-  }, [venueId, intervalMinutes, markGood, markStale]);
+  }, [venueId, markGood, markStale]);
 
   useEffect(() => {
     if (!venueId) return;
@@ -188,29 +207,63 @@ export default function PushStringPanel({
 
   useCommanderSync(venueId, () => fetchString(), { entities: ['dealers', 'tables'] });
 
-  const handleSelectInterval = (mins) => {
+  // Saves the down length for the whole room. The server tells every tablet
+  // and TV; this screen shows the choice at once and puts the old one back if
+  // the save is refused.
+  const handleSelectInterval = async (mins) => {
+    if (!venueId || savingInterval || mins === intervalMinutes || !INTERVAL_OPTIONS.includes(mins)) return;
+    const previous = intervalMinutes;
+    intervalPickRef.current += 1;
     setIntervalMinutes(mins);
     dueAlertCycleRef.current = null;
-    if (venueId && typeof window !== 'undefined') {
-      try {
-        window.localStorage.setItem(`cmd_push_interval_${venueId}`, String(mins));
-      } catch {
-        // ignore storage errors
+    setSavingInterval(true);
+    setActionError(null);
+    try {
+      const res = await commanderFetch(PUSH_STRING_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'set_down_minutes', venue_id: venueId, down_minutes: mins }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        intervalPickRef.current += 1;
+        setIntervalMinutes(previous);
+        setActionError(apiError(res, json, 'Could Not Save The Down Length'));
+        return;
       }
+      broadcastChange('dealers');
+      setStatusNote(`Down Length Saved: ${mins} Minutes For The Whole Room`);
+      await fetchString();
+    } catch (err) {
+      console.warn('[PushStringPanel] down length save error:', err);
+      intervalPickRef.current += 1;
+      setIntervalMinutes(previous);
+      setActionError('Could Not Save The Down Length. Check Your Connection And Try Again.');
+    } finally {
+      setSavingInterval(false);
     }
   };
 
+  // The push clock follows the dealer who has been down longest, as the wall TV
+  // does. Timing it from the newest assignment restarted the clock every time
+  // one open table was filled.
+  const pushClockStart = useMemo(() => {
+    const starts = stringSlots.filter((s) => s.dealer_id && s.started_at)
+      .map((s) => new Date(s.started_at).getTime()).filter(Number.isFinite);
+    return starts.length ? new Date(Math.min(...starts)).toISOString() : lastPushAt;
+  }, [stringSlots, lastPushAt]);
+
   // Compute next push countdown
   const remainingMs = useMemo(() => {
-    if (!lastPushAt || nowMs === null) return null;
-    const startTs = new Date(lastPushAt).getTime();
+    if (!pushClockStart || nowMs === null) return null;
+    const startTs = new Date(pushClockStart).getTime();
     if (!Number.isFinite(startTs)) return null;
     const targetTs = startTs + intervalMinutes * 60 * 1000;
     return Math.max(0, targetTs - nowMs);
-  }, [lastPushAt, nowMs, intervalMinutes]);
+  }, [pushClockStart, nowMs, intervalMinutes]);
 
   const isPushDue = Boolean(
-    lastPushAt
+    pushClockStart
     && nowMs !== null
     && remainingMs !== null
     && remainingMs <= 0
@@ -219,19 +272,52 @@ export default function PushStringPanel({
 
   // Chime once per push cycle when countdown hits 00:00
   useEffect(() => {
-    if (!isPushDue || !lastPushAt) return;
-    const cycleKey = `${lastPushAt}:${intervalMinutes}`;
+    if (!isPushDue || !pushClockStart) return;
+    const cycleKey = `${pushClockStart}:${intervalMinutes}`;
     if (dueAlertCycleRef.current === cycleKey) return;
     dueAlertCycleRef.current = cycleKey;
     playSeatCall();
-  }, [isPushDue, lastPushAt, intervalMinutes]);
+  }, [isPushDue, pushClockStart, intervalMinutes]);
+
+  // Mark or unmark a table as a break table, then read the string again.
+  const toggleBreakTable = useCallback(async (slot) => {
+    if (!slot?.table_id || markingTableId) return;
+    setMarkingTableId(String(slot.table_id));
+    setActionError(null);
+    try {
+      const res = await commanderFetch('/api/commander/tables/dealer-break-table', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, table_id: slot.table_id, break_table: !slot.is_break_table }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setActionError(apiError(res, json, 'Dealer Break Table'));
+        return;
+      }
+      setStatusNote(apiData(json)?.message || 'Dealer Break Table Updated');
+      broadcastChange('tables');
+      await fetchString();
+    } catch (err) {
+      console.warn('[PushStringPanel] break table error:', err);
+      setActionError('Could Not Update Dealer Break Table. Check Your Connection And Try Again.');
+    } finally {
+      setMarkingTableId(null);
+    }
+  }, [venueId, markingTableId, fetchString]);
 
   const lastSlot = stringSlots.length > 0 ? stringSlots[stringSlots.length - 1] : null;
   const outgoingToBreakName = lastSlot?.dealer_name || null;
+  // Everyone the next push sends to break: the dealer on each break table, then the end of the string.
+  const toBreakNames = useMemo(() => {
+    const names = stringSlots.slice(0, -1).filter((slot) => slot.is_break_table && slot.dealer_name).map((slot) => slot.dealer_name);
+    if (outgoingToBreakName) names.push(outgoingToBreakName);
+    return [...new Set(names)];
+  }, [stringSlots, outgoingToBreakName]);
 
   const incomingOnDeck = useMemo(() => {
     if (onDeck.length > 0) return onDeck[0];
-    const fallbackBreak = onBreak.find((d) => !lastSlot?.dealer_id || String(d.id) !== String(lastSlot.dealer_id));
+    const fallbackBreak = onBreak.find((d) => !isOnTimedBreak(d) && (!lastSlot?.dealer_id || String(d.id) !== String(lastSlot.dealer_id)));
     return fallbackBreak || null;
   }, [onDeck, onBreak, lastSlot]);
 
@@ -304,13 +390,21 @@ export default function PushStringPanel({
       summaryParts.push(`${incomingOnDeck.name} Enters Table ${stringSlots[0].table_number}`);
     }
     stringSlots.slice(0, -1).forEach((slot, i) => {
+      // A break table cuts the string: its dealer rests and a rested dealer opens the next table.
+      if (slot.is_break_table) {
+        if (slot.dealer_name) summaryParts.push(`${slot.dealer_name} Goes To Break For ${breakTableMinutes} Minutes`);
+        summaryParts.push(`A Rested Dealer Opens Table ${stringSlots[i + 1].table_number}`);
+        return;
+      }
       if (slot.dealer_name) summaryParts.push(`${slot.dealer_name} Goes To Table ${stringSlots[i + 1].table_number}`);
     });
     const request = buildAdvanceRequest({
       venueId, intervalMinutes, stringSlots, incomingDealerId: incomingOnDeck?.id || null,
     });
     if (outgoingToBreakName) {
-      summaryParts.push(`${outgoingToBreakName} Goes To Break`);
+      summaryParts.push(lastSlot?.is_break_table
+        ? `${outgoingToBreakName} Goes To Break For ${breakTableMinutes} Minutes`
+        : `${outgoingToBreakName} Goes To Break`);
     }
     const detailText = summaryParts.length > 0 ? ` (${summaryParts.join(', ')})` : '';
     const promptText = `Advance Entire Push String Across ${stringSlots.length} Active ${stringSlots.length === 1 ? 'Table' : 'Tables'}${detailText}?`;
@@ -350,89 +444,131 @@ export default function PushStringPanel({
     el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
   }, [hasFocusedSlot, focusKey]);
 
-  const countdownLabel = formatCountdown(remainingMs);
   const isSoon = remainingMs !== null && remainingMs > 0 && remainingMs <= 5 * 60 * 1000;
+  // Past the push point the clock counts UP, so the floor reads how late it is.
+  const overdueMs = isPushDue && pushClockStart && nowMs !== null
+    ? Math.max(0, nowMs - (new Date(pushClockStart).getTime() + intervalMinutes * 60 * 1000))
+    : 0;
+  const isLate = overdueMs >= LATE_PUSH_GRACE_MINUTES * 60 * 1000;
+  const countdownLabel = isPushDue ? `+${formatCountdown(overdueMs)}` : formatCountdown(remainingMs);
+  const clockState = isLate ? 'late' : isPushDue ? 'due' : isSoon ? 'soon' : 'ok';
+  const clockTitle = stringSlots.length === 0
+    ? 'Next Push'
+    : isLate ? 'Late Push' : isPushDue ? 'Push Due Now' : 'Next Push';
+  const pushProgress = remainingMs === null
+    ? 0
+    : Math.min(1, Math.max(0, 1 - remainingMs / (intervalMinutes * 60 * 1000)));
+
+  // The page (board variant) draws the tables itself and needs the room's
+  // saved down length to time every row.
+  const breakTableKey = stringSlots.filter((s) => s.is_break_table).map((s) => s.table_id).join(',');
+  useEffect(() => {
+    if (typeof onRoomState === 'function') onRoomState({ downMinutes: intervalMinutes, lastPushAt, breakTableIds: breakTableKey ? breakTableKey.split(',') : [], breakTableMinutes });
+  }, [intervalMinutes, lastPushAt, breakTableKey, breakTableMinutes, onRoomState]);
 
   return (
-    <section
+    <SatinPanel
+      as="section"
+      depth="raised"
       aria-label="Live Dealer Push String"
-      className={`rounded-2xl border bg-[#0A1829] p-4 shadow-sm transition-colors ${
-        isPushDue ? 'border-[#1054AE]' : 'border-[#2A4560]'
-      }`}
+      className="cmd-push-panel"
+      data-clock={clockState}
     >
-      {/* Top Header Row: Title, Interval Selector, Countdown, Advance CTA */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <ArrowRightLeft className="w-4 h-4 text-[#F2F7FF] shrink-0" />
-            <h2 className="text-sm font-bold tracking-wide text-[#F2F7FF] uppercase">
-              Push String
-            </h2>
-            <span className="inline-flex items-center rounded-md border border-[#2A4560] bg-[#132A42] px-2 py-0.5 text-xs font-semibold text-[#F2F7FF]">
-              {loading ? 'Loading...' : errorMsg ? 'Unavailable' : `${stringSlots.length} ${stringSlots.length === 1 ? 'Table' : 'Tables'}`}
-            </span>
+      <InlineStyle css={PUSH_PANEL_CSS} />
+
+      {/* One Clock, One Key */}
+      <div className="cmd-push-hero">
+        <div
+          aria-label="Next Push Countdown"
+          className="cmd-push-clock"
+          data-state={clockState}
+          data-dark-surface=""
+        >
+          <div className="cmd-push-clock__label">
+            {isPushDue ? <Bell className="w-4 h-4 shrink-0" /> : <Clock className="w-4 h-4 shrink-0" />}
+            <span>{clockTitle}</span>
+          </div>
+          <div className="cmd-push-clock__time">{countdownLabel}</div>
+          <div className="cmd-push-clock__track" aria-hidden="true">
+            <span style={{ width: `${Math.round((isPushDue ? 1 : pushProgress) * 100)}%` }} />
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Configurable Push Interval Selector */}
-          <div
-            role="group"
-            aria-label="Push Interval Selector"
-            className="inline-flex items-center rounded-lg border border-[#2A4560] bg-[#040D18] p-1"
-          >
-            {INTERVAL_OPTIONS.map((mins) => {
-              const active = intervalMinutes === mins;
-              return (
-                <button
-                  key={mins}
-                  type="button"
-                  onClick={() => handleSelectInterval(mins)}
-                  className={`min-h-[44px] min-w-[44px] rounded-md px-2.5 text-xs font-bold transition-colors ${
-                    active
-                      ? 'bg-[#1054AE] text-[#F2F7FF]'
-                      : 'text-[#9FB3C8] hover:bg-[#132A42] hover:text-[#F2F7FF]'
-                  }`}
-                >
-                  {mins}m
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Live MM:SS Countdown Display */}
-          <div
-            aria-label="Next Push Countdown"
-            className={`inline-flex min-h-[44px] items-center gap-2 rounded-lg border px-3 py-1.5 ${
-              isPushDue
-                ? 'border-[#1054AE] bg-[#132A42] text-[#F2F7FF]'
-                : isSoon
-                  ? 'border-[#1054AE] bg-[#040D18] text-[#F2F7FF]'
-                  : 'border-[#2A4560] bg-[#040D18] text-[#F2F7FF]'
-            }`}
-          >
-            <Clock className="w-4 h-4 shrink-0" />
-            <span className="font-mono text-sm font-extrabold tracking-wider">
-              {countdownLabel}
-            </span>
-          </div>
-
-          {/* 1-Tap Push String Button */}
-          <button
-            type="button"
+        <div className="cmd-push-hero__side">
+          <SatinButton
+            variant="primary"
+            size="lg"
             data-focus="push"
             onClick={handleAdvanceClick}
             disabled={!canAdvance}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#1054AE] px-4 py-2 text-xs font-bold text-[#F2F7FF] hover:bg-[#0C55C0] disabled:cursor-not-allowed disabled:opacity-45"
+            className="inline-flex min-h-[44px] items-center justify-center gap-2 cmd-push-go"
           >
-            <Play className="w-4 h-4 shrink-0" />
+            <Play className="w-5 h-5 shrink-0" />
             <span>{advancing ? 'Pushing...' : 'Push String'}</span>
-          </button>
+          </SatinButton>
+          <div className="cmd-push-hero__count">
+            <ArrowRightLeft className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              {loading ? 'Loading...' : errorMsg ? 'Unavailable' : `${stringSlots.length} ${stringSlots.length === 1 ? 'Table' : 'Tables'} In The String`}
+            </span>
+          </div>
         </div>
       </div>
 
-      {/* Push Due Now Banner */}
-      {isPushDue && (
+      {/* Down Length: Saved For The Room, Synced To TVs And Tablets */}
+      <div className="cmd-push-settings">
+        <div className="cmd-push-settings__down">
+          <span className="cmd-push-settings__label" id="cmd-push-down-label">Down Length</span>
+          <div role="group" aria-label="Push Interval Selector" className="cmd-push-settings__keys">
+            {INTERVAL_OPTIONS.map((mins) => (
+              <SatinChip
+                key={mins}
+                selected={intervalMinutes === mins}
+                disabled={savingInterval}
+                onClick={() => handleSelectInterval(mins)}
+                aria-label={`${mins} Minute Down`}
+                className="min-h-[44px] min-w-[52px] justify-center text-sm font-bold"
+              >
+                {mins}m
+              </SatinChip>
+            ))}
+          </div>
+        </div>
+        {isBoard && stringSlots.length > 0 && (
+          <div className="cmd-push-settings__down" data-testid="break-tables">
+            <span className="cmd-push-settings__label">Break Tables</span>
+            <div role="group" aria-label="Break Tables" className="cmd-push-settings__keys">
+              {stringSlots.map((slot) => (
+                <SatinChip
+                  key={slot.table_id}
+                  selected={Boolean(slot.is_break_table)}
+                  data-testid={`break-table-toggle-${slot.table_number}`}
+                  disabled={markingTableId !== null}
+                  onClick={() => toggleBreakTable(slot)}
+                  aria-label={`Table ${slot.table_number} Dealer Break Table`}
+                  title={`The Dealer Pushed Out Goes On Break For ${breakTableMinutes} Minutes`}
+                  className="min-h-[44px] min-w-[52px] justify-center text-sm font-bold"
+                >
+                  T{slot.table_number}
+                </SatinChip>
+              ))}
+            </div>
+          </div>
+        )}
+        {isBoard && toBreakNames.length > 0 && (
+          <div className="cmd-push-settings__sync" data-testid="push-string-to-break">
+            <Coffee className="w-4 h-4 shrink-0" />
+            <span>Next Push Sends To Break: {toBreakNames.join(', ')}</span>
+          </div>
+        )}
+        <div className="cmd-push-settings__sync" role="note">
+          <MonitorSmartphone className="w-4 h-4 shrink-0" />
+          <span>Auto Sync On · TVs And Table Tablets Update With Every Change</span>
+        </div>
+      </div>
+
+      {/* Push Due Now Banner (Dealers Page Strip) */}
+      {isPushDue && !isBoard && (
         <div
           role="status"
           className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#1054AE] bg-[#132A42] px-3.5 py-2.5"
@@ -492,7 +628,9 @@ export default function PushStringPanel({
 
       <FloorDataStatus lastGood={lastGood} onRetry={() => fetchString()} />
 
-      {/* Visual Horizontal Flow Strip */}
+      {/* Visual Horizontal Flow Strip (Dealers Page). On Dealer Rotation the
+          page's table list is the string, so the board variant has no strip. */}
+      {!isBoard && (
       <div className="mt-4">
         {errorMsg && !lastGood.stale ? null : loading && stringSlots.length === 0 ? (
           <div className="rounded-xl border border-[#2A4560] bg-[#040D18] px-4 py-4 text-xs text-[#9FB3C8]">
@@ -553,6 +691,19 @@ export default function PushStringPanel({
                     <div className="mt-1 truncate text-sm font-bold text-[#F2F7FF]">
                       {slot.dealer_name || 'Open'}
                     </div>
+                    <SatinChip
+                      selected={Boolean(slot.is_break_table)}
+                      data-testid={`break-table-toggle-${slot.table_number}`}
+                      disabled={markingTableId !== null}
+                      onClick={() => toggleBreakTable(slot)}
+                      title={slot.is_break_table
+                        ? `The Dealer Pushed Out Of This Table Goes On Break For ${breakTableMinutes} Minutes. Tap To Turn Off.`
+                        : `Make This A Dealer Break Table: The Dealer Pushed Out Goes On Break For ${breakTableMinutes} Minutes.`}
+                      className="mt-2 min-h-11 w-full px-2 text-[11px] font-bold inline-flex items-center justify-center gap-1.5"
+                    >
+                      <Coffee className="w-3.5 h-3.5 shrink-0" />
+                      {slot.is_break_table ? `Dealer Break · ${breakTableMinutes}m` : 'Dealer Break Table'}
+                    </SatinChip>
                   </div>
                 </div>
               );
@@ -564,16 +715,59 @@ export default function PushStringPanel({
               <div className="min-w-[136px] shrink-0 rounded-xl border border-[#2A4560] bg-[#040D18] px-3 py-2">
                 <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#9FB3C8] uppercase">
                   <Coffee className="w-3.5 h-3.5 shrink-0" />
-                  <span>To Break</span>
+                  <span>{lastSlot?.is_break_table ? `To Break · ${breakTableMinutes}m` : 'To Break'}</span>
                 </div>
-                <div className="mt-1 truncate text-sm font-bold text-[#F2F7FF]">
-                  {outgoingToBreakName || 'None'}
+                <div className="mt-1 text-sm font-bold text-[#F2F7FF]" data-testid="push-string-to-break">
+                  {toBreakNames.length > 0
+                    ? toBreakNames.map((name) => <div key={name} className="truncate">{name}</div>)
+                    : 'None'}
                 </div>
               </div>
             </div>
           </div>
         )}
       </div>
-    </section>
+      )}
+    </SatinPanel>
   );
 }
+
+const PUSH_PANEL_CSS = `
+  .cmd-push-panel { padding: 16px; }
+  .cmd-push-hero { display: flex; align-items: stretch; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+  .cmd-push-clock { flex: 1 1 220px; min-height: 44px; min-width: 0; padding: 12px 16px 14px; border-radius: 14px;
+    background: linear-gradient(180deg, #06111f 0%, #0a1b30 100%);
+    border: 1px solid rgba(16, 84, 174, 0.55);
+    box-shadow: inset 0 3px 8px rgba(0, 0, 0, 0.62), inset 0 -1px 0 rgba(170, 215, 255, 0.10), 0 1px 0 rgba(170, 215, 255, 0.10); }
+  .cmd-push-clock__label { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 800; letter-spacing: 0.14em;
+    text-transform: uppercase; color: #BDD0E2; }
+  .cmd-push-clock__time { margin-top: 2px; font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-variant-numeric: tabular-nums;
+    font-size: clamp(2.4rem, 9vw, 3.4rem); line-height: 1.05; font-weight: 800; letter-spacing: 0.03em;
+    background: linear-gradient(180deg, #ffffff 0%, #dcecff 46%, #8fb4dc 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
+    filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.55)); }
+  .cmd-push-clock__track { margin-top: 10px; height: 8px; border-radius: 999px; overflow: hidden;
+    background: #030a13; box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.7), 0 1px 0 rgba(170, 215, 255, 0.10); }
+  .cmd-push-clock__track > span { display: block; height: 100%; border-radius: 999px; transition: width 0.9s linear;
+    background: linear-gradient(180deg, #2f73d9 0%, #1054AE 58%, #0c3f8a 100%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 0 10px rgba(16, 84, 174, 0.55); }
+  .cmd-push-clock[data-state="soon"], .cmd-push-clock[data-state="due"] { border-color: rgba(16, 84, 174, 0.95);
+    box-shadow: inset 0 3px 8px rgba(0, 0, 0, 0.62), inset 0 -1px 0 rgba(170, 215, 255, 0.10), 0 0 0 1px rgba(16, 84, 174, 0.68), 0 0 18px rgba(16, 84, 174, 0.28); }
+  .cmd-push-clock[data-state="due"] .cmd-push-clock__label { color: #F2F7FF; }
+  .cmd-push-clock[data-state="late"] { border-color: rgba(239, 68, 68, 0.7);
+    box-shadow: inset 0 3px 8px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(239, 68, 68, 0.3), 0 0 20px rgba(239, 68, 68, 0.3); }
+  .cmd-push-clock[data-state="late"] .cmd-push-clock__label { color: #ff9a9a; }
+  .cmd-push-clock[data-state="late"] .cmd-push-clock__time { background: linear-gradient(180deg, #ffe1e1 0%, #ff8f8f 50%, #e23b3b 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .cmd-push-clock[data-state="late"] .cmd-push-clock__track > span { background: linear-gradient(180deg, #ff9a9a 0%, #e23b3b 60%, #a81f1f 100%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 0 10px rgba(239, 68, 68, 0.6); }
+  .cmd-push-hero__side { flex: 1 1 200px; display: flex; flex-direction: column; justify-content: center; gap: 8px; min-width: 0; }
+  .cmd-push-go { width: 100%; min-height: 64px; font-size: 1.125rem; font-weight: 800; letter-spacing: 0.02em; }
+  .cmd-push-hero__count { display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px; font-weight: 700; color: var(--sd-silver, #BDD0E2); }
+  .cmd-push-settings { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--sd-border, #2A4560);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; }
+  .cmd-push-settings__down { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .cmd-push-settings__label { font-size: 12px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: var(--sd-silver, #BDD0E2); }
+  .cmd-push-settings__keys { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .cmd-push-settings__sync { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--sd-silver, #BDD0E2); min-width: 0; }
+  @media (prefers-reduced-motion: reduce) { .cmd-push-clock__track > span { transition: none; } }
+`;

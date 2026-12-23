@@ -14,6 +14,7 @@ import { businessDateKey, venueTimeZone } from '../../../src/lib/commander/busin
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { normalizePromotionFields } from '../../../src/lib/commander/promotionFields';
 import { recordPromoPayout } from '../../../src/lib/commander/cageTags';
+import { refusePromoPayoutIfIdExpired } from '../../../src/lib/commander/promoPayoutIdStop';
 import { recomputePromotionTotals } from '../../../src/lib/commander/promotionTotals';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { annotateRunningNow, onlyRunningWindowed } from '../../../src/lib/commander/promotionSchedule';
@@ -585,6 +586,28 @@ async function handleJackpotMutation(req, res, staff) {
           }
         }
 
+        const loserShare = Math.round((totalPayout * loserPct) / 100);
+        const winnerShare = Math.round((totalPayout * winnerPct) / 100);
+        const tableShareTotal = Math.max(0, totalPayout - loserShare - winnerShare);
+        const perSeatShare = Math.floor(tableShareTotal / tableSeats);
+
+        // Expired-ID stop on each named share paid in cash (promoPayoutIdStop.js),
+        // before dual custody and any write. The payout's cage key carries the
+        // time it is paid, so no row for it exists yet: a repeat of this request
+        // is answered by idem before this point.
+        const idStop = await refusePromoPayoutIfIdExpired(getSupabase(), req, res, {
+          venueId: existing.venue_id, actorStaff: staff, route: 'bad_beat_jackpot_payout',
+          winners: [
+            { memberId: body.loser_member_id || body.member_id || null, playerId: body.loser_id || body.player_id || null, amount: loserShare },
+            { memberId: body.winner_member_id || null, playerId: body.winner_id || null, amount: winnerShare },
+          ],
+          recordedKey: null,
+        });
+        if (!idStop.ok) {
+          await idem.fail();
+          return;
+        }
+
         // Dual-Custody Second-Staff PIN Check when payout meets/exceeds venue threshold
         const dualCustody = await enforcePromoDualCustody(getSupabase(), req, res, {
           venueId: existing.venue_id,
@@ -614,11 +637,6 @@ async function handleJackpotMutation(req, res, staff) {
             return;
           }
         }
-
-        const loserShare = Math.round((totalPayout * loserPct) / 100);
-        const winnerShare = Math.round((totalPayout * winnerPct) / 100);
-        const tableShareTotal = Math.max(0, totalPayout - loserShare - winnerShare);
-        const perSeatShare = Math.floor(tableShareTotal / tableSeats);
 
         const { data: updated, error } = await getSupabase()
           .from('commander_progressive_jackpots')

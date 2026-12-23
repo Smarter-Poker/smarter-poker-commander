@@ -1,7 +1,8 @@
 /**
  * Time Clock API - Staff Clock-In / Clock-Out, Breaks & Manager Corrections
  * GET:   List time clock entries (today + overnight open shifts, or week/pay_period/custom range) + overtime rollup
- * POST:  Clock-In, Clock-Out, Start Break, or End Break via 4-Digit PIN or QR Code
+ * POST:  Clock-In (badge scan, then the same person's 4-Digit PIN), Clock-Out, Start Break,
+ *        or End Break (PIN or badge alone)
  * PATCH: Manager Force Clock-Out or Timecard Edit (audit logged)
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
@@ -109,6 +110,16 @@ export const BREAKS_UNAVAILABLE_MESSAGE = 'Breaks Cannot Be Recorded Yet - Clock
 function breaksUnavailable(res) {
   return res.status(501).json({ success: false, error: BREAKS_UNAVAILABLE_MESSAGE, code: 'BREAKS_UNAVAILABLE' });
 }
+
+/**
+ * Clocking in takes two things from the same person: their badge, then their
+ * PIN (owner rule 2026-12-22). A PIN alone used to open a shift, so anyone who
+ * knew a PIN could put its owner on the clock from anywhere. Clocking out and
+ * breaks still take a PIN or a badge alone.
+ */
+export const CLOCK_IN_BADGE_REQUIRED_MESSAGE = 'Scan Your Badge First, Then Enter Your PIN To Clock In';
+export const CLOCK_IN_PIN_REQUIRED_MESSAGE = 'Enter Your 4-Digit PIN To Clock In';
+export const CLOCK_IN_PIN_MISMATCH_MESSAGE = 'That PIN Does Not Match This Badge';
 
 async function safeUpdateEntry(sb, id, venueId, primaryPayload, fallbackPayload) {
   const first = await sb
@@ -433,53 +444,84 @@ async function handleGet(req, res, authStaff) {
   }
 }
 
+/**
+ * Check a PIN and answer whose it is. Sends the refusal itself and returns
+ * null when the PIN is malformed, rate limited, out of guesses or unknown.
+ * `expectedStaffId` is the badge holder: a real PIN that belongs to someone
+ * else is refused in the same words and spends a guess, so a badge cannot be
+ * used to find out whose PIN is whose.
+ */
+async function verifyPunchPin(req, res, venue_id, pin_code, authStaff, expectedStaffId = null) {
+  const sb = getSupabase();
+  const cleanPin = String(pin_code).trim();
+  if (!isEnterableStaffPin(cleanPin)) {
+    res.status(400).json({ success: false, error: STAFF_PIN_ENTRY_MESSAGE });
+    return null;
+  }
+
+  const rl = await checkPinRateLimit(req, venue_id);
+  if (!rl.ok) {
+    res.setHeader('Retry-After', rl.retry);
+    res.status(429).json({ success: false, error: `Too Many PIN Attempts. Try Again In ${rl.retry}s.` });
+    return null;
+  }
+
+  // 2026-12-08 (wave 2): the per-address limiter above failed open and only
+  // slowed a guesser to 8 PINs a minute, so a signed-in session could walk
+  // all 10,000 PINs here and learn every staff member's. Wrong PINs now
+  // draw on the session's guess budget (src/lib/commander/pinGuessBudget.js).
+  const gate = await openPinGate(sb, { staff: authStaff, venueId: venue_id, tag: 'time-clock' });
+  if (gate.refusal) {
+    if (gate.refusal.retryAfter) res.setHeader('Retry-After', gate.refusal.retryAfter);
+    res.status(gate.refusal.status).json({ success: false, error: gate.refusal.message, code: gate.refusal.code });
+    return null;
+  }
+
+  const { data: matchedStaffId, error: rpcError } = await sb
+    .rpc('fn_verify_staff_pin', { p_venue_id: String(venue_id), p_pin: cleanPin });
+
+  if (rpcError) {
+    console.error('[time-clock] PIN check failed:', rpcError.message || rpcError);
+    res.status(503).json({ success: false, error: 'PIN Check Is Temporarily Unavailable. Try Again Shortly.' });
+    return null;
+  }
+  const wrongPerson = Boolean(expectedStaffId && matchedStaffId && String(matchedStaffId) !== String(expectedStaffId));
+  if (!matchedStaffId || wrongPerson) {
+    const down = await gate.fail();
+    if (down) {
+      res.setHeader('Retry-After', down.retryAfter);
+      res.status(down.status).json({ success: false, error: down.message, code: down.code });
+      return null;
+    }
+    res.status(401).json(expectedStaffId
+      ? { success: false, code: 'PIN_BADGE_MISMATCH', error: CLOCK_IN_PIN_MISMATCH_MESSAGE }
+      : { success: false, error: 'Invalid 4-Digit PIN' });
+    return null;
+  }
+  return matchedStaffId;
+}
+
+/**
+ * Who is punching. A badge names the person; a PIN sent with it must be that
+ * person's own. Returns the staff row with `verified.badge` / `verified.pin`
+ * saying which of the two were proven, or null after sending a refusal.
+ */
 async function resolveStaffForPunch(req, res, venue_id, qr_code, pin_code, authStaff) {
   const sb = getSupabase();
 
-  // 1. 4-Digit PIN punch (Table Captain wall-tablet primary flow)
+  // Badge and PIN together: the badge says who, the PIN proves it is them.
+  if (qr_code && pin_code) {
+    const badgeStaff = await resolveStaffByBadge(res, venue_id, qr_code);
+    if (!badgeStaff) return null;
+    const matched = await verifyPunchPin(req, res, venue_id, pin_code, authStaff, badgeStaff.id);
+    if (!matched) return null;
+    return { ...badgeStaff, verified: { badge: true, pin: true } };
+  }
+
+  // 1. 4-Digit PIN punch (clock out and breaks; never opens a shift alone)
   if (pin_code) {
-    const cleanPin = String(pin_code).trim();
-    if (!isEnterableStaffPin(cleanPin)) {
-      res.status(400).json({ success: false, error: STAFF_PIN_ENTRY_MESSAGE });
-      return null;
-    }
-
-    const rl = await checkPinRateLimit(req, venue_id);
-    if (!rl.ok) {
-      res.setHeader('Retry-After', rl.retry);
-      res.status(429).json({ success: false, error: `Too Many PIN Attempts. Try Again In ${rl.retry}s.` });
-      return null;
-    }
-
-    // 2026-12-08 (wave 2): the per-address limiter above failed open and only
-    // slowed a guesser to 8 PINs a minute, so a signed-in session could walk
-    // all 10,000 PINs here and learn every staff member's. Wrong PINs now
-    // draw on the session's guess budget (src/lib/commander/pinGuessBudget.js).
-    const gate = await openPinGate(sb, { staff: authStaff, venueId: venue_id, tag: 'time-clock' });
-    if (gate.refusal) {
-      if (gate.refusal.retryAfter) res.setHeader('Retry-After', gate.refusal.retryAfter);
-      res.status(gate.refusal.status).json({ success: false, error: gate.refusal.message, code: gate.refusal.code });
-      return null;
-    }
-
-    const { data: matchedStaffId, error: rpcError } = await sb
-      .rpc('fn_verify_staff_pin', { p_venue_id: String(venue_id), p_pin: cleanPin });
-
-    if (rpcError) {
-      console.error('[time-clock] PIN check failed:', rpcError.message || rpcError);
-      res.status(503).json({ success: false, error: 'PIN Check Is Temporarily Unavailable. Try Again Shortly.' });
-      return null;
-    }
-    if (!matchedStaffId) {
-      const down = await gate.fail();
-      if (down) {
-        res.setHeader('Retry-After', down.retryAfter);
-        res.status(down.status).json({ success: false, error: down.message, code: down.code });
-        return null;
-      }
-      res.status(401).json({ success: false, error: 'Invalid 4-Digit PIN' });
-      return null;
-    }
+    const matchedStaffId = await verifyPunchPin(req, res, venue_id, pin_code, authStaff);
+    if (!matchedStaffId) return null;
 
     const { data: staffRow, error: staffRowErr } = await sb
       .from('commander_staff')
@@ -499,10 +541,19 @@ async function resolveStaffForPunch(req, res, venue_id, qr_code, pin_code, authS
       res.status(404).json({ success: false, error: 'No Active Staff Member Found For This PIN' });
       return null;
     }
-    return staffRow;
+    return { ...staffRow, verified: { badge: false, pin: true } };
   }
 
-  // 2. QR Code punch (case-insensitive, URL-safe, cross-club fail-closed)
+  // 2. Badge punch
+  const badgeOnly = await resolveStaffByBadge(res, venue_id, qr_code);
+  return badgeOnly ? { ...badgeOnly, verified: { badge: true, pin: false } } : null;
+}
+
+/** The staff member a badge or club card belongs to; sends the refusal and returns null otherwise. */
+async function resolveStaffByBadge(res, venue_id, qr_code) {
+  const sb = getSupabase();
+
+  // QR Code punch (case-insensitive, URL-safe, cross-club fail-closed)
   const cleanQr = parseScanPayload(qr_code);
   if (!cleanQr) {
     res.status(400).json({ success: false, error: 'QR Code Is Required' });
@@ -794,7 +845,23 @@ async function handlePost(req, res, authStaff) {
       });
     }
 
-    // ── Clock In ──
+    // ── Clock In ── badge first, then that person's PIN. Neither alone opens a shift.
+    if (!staff.verified?.badge) {
+      return res.status(409).json({
+        success: false,
+        code: 'BADGE_REQUIRED',
+        error: CLOCK_IN_BADGE_REQUIRED_MESSAGE,
+      });
+    }
+    if (!staff.verified?.pin) {
+      return res.status(409).json({
+        success: false,
+        code: 'PIN_REQUIRED',
+        error: CLOCK_IN_PIN_REQUIRED_MESSAGE,
+        data: { staff_name: staffName, staff_role: staff.role },
+      });
+    }
+
     const { data: entry, error } = await insertClockIn(sb, { venueId: venue_id, staffId, clockInIso: nowIso });
 
     if (error) throw error;

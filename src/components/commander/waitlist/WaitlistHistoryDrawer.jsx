@@ -6,9 +6,13 @@
  * name back on its list with one tap. The row itself is restored (PATCH
  * status 'waiting'), so the player keeps their original join time and place
  * in line instead of being re-added at the back.
+ *
+ * Above the names: the signed game changes of the last seven days (lists
+ * merged, a merge undone, a main game named or cleared, a seated player moved
+ * by hand), read from GET /api/commander/waitlist/audit-trail (game_events).
  */
 import { useState, useEffect, useCallback } from 'react';
-import { History, X, RefreshCw, Loader2, RotateCcw } from 'lucide-react';
+import { History, X, RefreshCw, Loader2, RotateCcw, Combine, Crown, Undo2, ArrowRightLeft } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { CLUB_CHANGED } from '../../../lib/commander/clubConfirmation';
 import { titleCase } from '../../../lib/commander/formatters';
@@ -22,16 +26,49 @@ function minutesAgo(iso) {
   return m < 60 ? `Joined ${m}m Ago` : `Joined ${Math.floor(m / 60)}h ${m % 60}m Ago`;
 }
 
+const EVENT_ICON = {
+  waitlist_games_merged: Combine,
+  waitlist_merge_undone: Undo2,
+  waitlist_main_game_set: Crown,
+  waitlist_manual_seat_move: ArrowRightLeft,
+};
+
+export function timeAgo(iso, now = Date.now()) {
+  const t = iso ? new Date(iso).getTime() : NaN;
+  if (!Number.isFinite(t)) return '';
+  const m = Math.max(0, Math.round((now - t) / 60000));
+  if (m < 60) return `${m}m Ago`;
+  if (m < 1440) return `${Math.floor(m / 60)}h ${m % 60}m Ago`;
+  return `${Math.floor(m / 1440)}d Ago`;
+}
+
 export default function WaitlistHistoryDrawer({ isOpen, onClose, venueId, onRestored, isCurrentClub }) {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [busyId, setBusyId] = useState(null);
+  const [events, setEvents] = useState([]);
+  const [eventsError, setEventsError] = useState(false);
+
+  const loadEvents = useCallback(async () => {
+    if (!venueId) return;
+    try {
+      const res = await commanderFetch(`/api/commander/waitlist/audit-trail?venue_id=${encodeURIComponent(venueId)}`);
+      const json = await res.json().catch(() => ({}));
+      const list = json?.data?.game_events;
+      if (!res.ok || !json?.success || !Array.isArray(list)) { setEventsError(true); return; }
+      setEvents(list);
+      setEventsError(false);
+    } catch {
+      setEventsError(true);
+    }
+  }, [venueId]);
 
   const load = useCallback(async () => {
     if (!venueId) return;
     setLoading(true);
     setError(null);
+    loadEvents();
     try {
       const res = await commanderFetch(`/api/commander/waitlist?venue_id=${encodeURIComponent(venueId)}&history=1`);
       const json = await res.json().catch(() => ({}));
@@ -49,7 +86,7 @@ export default function WaitlistHistoryDrawer({ isOpen, onClose, venueId, onRest
     } finally {
       setLoading(false);
     }
-  }, [venueId]);
+  }, [venueId, loadEvents]);
 
   useEffect(() => {
     if (isOpen) load();
@@ -95,7 +132,7 @@ export default function WaitlistHistoryDrawer({ isOpen, onClose, venueId, onRest
             <History className="w-5 h-5 text-[#F2F7FF]" />
             <div>
               <h2 className="text-sm font-bold text-white">Waitlist History</h2>
-              <p className="text-xs text-[#BDD0E2]">Removed And No-Show Names From The Last 24 Hours</p>
+              <p className="text-xs text-[#BDD0E2]">Game Changes, And Names Removed In The Last 24 Hours</p>
             </div>
           </div>
           <div className="flex items-center gap-1.5">
@@ -122,6 +159,44 @@ export default function WaitlistHistoryDrawer({ isOpen, onClose, venueId, onRest
           {error && (
             <p className="text-xs text-[#F87171] border border-[#F87171]/40 rounded-lg p-2">{error}</p>
           )}
+          <section aria-label="Game Changes" data-testid="waitlist-history-game-changes" className="space-y-2 pb-2">
+            <div>
+              <h3 className="text-xs font-bold tracking-wide text-white uppercase">Game Changes</h3>
+              <p className="text-xs text-[#BDD0E2]">Merges, Main Games And Seat Moves From The Last 7 Days</p>
+            </div>
+            {eventsError && (
+              <p className="text-xs text-[#F87171] border border-[#F87171]/40 rounded-lg p-2">Game Changes Could Not Be Loaded</p>
+            )}
+            {!eventsError && events.length === 0 && (
+              <p className="text-sm text-[#BDD0E2]">No Game Changes In The Last 7 Days</p>
+            )}
+            {events.map((event) => {
+              const Icon = EVENT_ICON[event.action] || History;
+              return (
+                <div
+                  key={event.id || `${event.action}-${event.created_at}`}
+                  data-testid="waitlist-history-game-change"
+                  className="flex items-start gap-3 rounded-lg border border-[#445E77] p-3"
+                  style={{
+                    background: 'linear-gradient(180deg, #16314D 0%, #0F2236 14%, #0F2236 86%, #081524 100%)',
+                    boxShadow: 'var(--sd-key-depth, inset 0 1px 0 rgba(255,255,255,0.10), 0 2px 6px rgba(0,0,0,0.45))',
+                  }}
+                >
+                  <Icon className="w-4 h-4 mt-0.5 shrink-0 text-[#8FB8F0]" />
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-white break-words">{event.title}</p>
+                    {(event.details || []).length > 0 && (
+                      <p className="text-xs text-[#BDD0E2] break-words">{event.details.join(' · ')}</p>
+                    )}
+                    <p className="text-xs text-[#93A9C0]">Signed By {titleCase(event.signed_by || 'Floor Staff')} · {timeAgo(event.created_at)}</p>
+                  </div>
+                </div>
+              );
+            })}
+          </section>
+          <div>
+            <h3 className="text-xs font-bold tracking-wide text-white uppercase">Removed And No-Show Names</h3>
+          </div>
           {loading && rows.length === 0 && (
             <div className="flex items-center gap-2 text-[#BDD0E2] text-sm">
               <Loader2 className="w-4 h-4 animate-spin" /> Loading History

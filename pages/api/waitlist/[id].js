@@ -21,7 +21,11 @@ import { HOLD_EXPIRED_NOTE, expireRemoteHolds, isRemoteHoldOverdue, loadRemoteHo
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { venueCoordinates } from '../../../src/lib/commander/waitlistArrival';
 import { publicAlias } from '../../../src/lib/commander/publicAlias';
+import { readRoomGameCatalog, roomGameTitle } from '../../../src/lib/commander/roomGameNames';
 import { resolveAnonKey, SUPABASE_URL_FALLBACK } from '../../../src/lib/supabaseKeys';
+import { readCashWaitlistContext } from '../../../src/lib/commander/cashWaitlistAdmission';
+import { GAME_IN_PLAY_MESSAGE, isNameLockRefusal, planEntryGameChange } from '../../../src/lib/commander/waitlistNameLock';
+import { floorErrorMessage } from '../../../src/lib/commander/floorErrorMessage';
 
 let _supabase = null;
 function getSupabase() {
@@ -217,6 +221,8 @@ export default async function handler(req, res) {
             player_name: holdsEntryLink ? data.player_name : publicAlias(data.player_name),
             game_type: data.game_type,
             stakes: data.stakes,
+            // The room's own name for the game ("PLO 2/5/10"), as the desk shows it.
+            game_title: roomGameTitle(await readRoomGameCatalog(getSupabase(), data.venue_id), data.game_type, data.stakes),
             status: data.status,
             created_at: data.created_at,
             checked_in_at: data.checked_in_at,
@@ -378,7 +384,7 @@ export default async function handler(req, res) {
       try {
         const { data: target, error: targetErr } = await getSupabase()
           .from('commander_waitlist')
-          .select('id, venue_id, status, notes, checked_in_at, call_expires_at, last_called_at, call_count, hold_expires_at')
+          .select('id, venue_id, status, notes, checked_in_at, call_expires_at, last_called_at, call_count, hold_expires_at, game_id, game_type, stakes')
           .eq('id', id)
           .maybeSingle();
 
@@ -457,6 +463,18 @@ export default async function handler(req, res) {
           });
         }
 
+        // A list is one game. An entry waiting for a game in play keeps that game's
+        // name (renaming only the waiting entries split four lists from their
+        // tables on 2026-12-22); any other entry goes with the game in play under
+        // its new name, or with none. The database refuses the same writes.
+        if (updates.game_type !== undefined || updates.stakes !== undefined) {
+          const plan = planEntryGameChange(await readCashWaitlistContext(getSupabase(), target.venue_id), target, updates);
+          if (plan.refused) {
+            return res.status(409).json({ success: false, error: { code: plan.refused, message: GAME_IN_PLAY_MESSAGE } });
+          }
+          if (plan.changed && !plan.unguarded) updates.game_id = plan.game_id;
+        }
+
         // Restoring a name whose arrival hold expired (QA wave 2 A24): the
         // desk is vouching for the player, so the restore counts as checked
         // in; otherwise the old join time would expire them again at once.
@@ -474,6 +492,9 @@ export default async function handler(req, res) {
 
         if (error?.code === 'PWL04') return res.status(409).json({ success: false, error: { code: 'WAITLIST_GAME_CLOSED', message: 'This Waitlist Is Closed.' } });
         if (error?.message === 'WAITLIST_DEADLINE_ELAPSED') return waitlistChanged(res);
+        if (isNameLockRefusal(error)) {
+          return res.status(409).json({ success: false, error: { code: error.details, message: floorErrorMessage(error.message) } });
+        }
         if (error) {
           console.warn('Waitlist update db error:', error);
           return res.status(500).json({
