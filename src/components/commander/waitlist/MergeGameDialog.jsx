@@ -132,9 +132,19 @@ export default function MergeGameDialog({ mode = 'merge', game, columns, current
         </div>
       </form>
       <InlineStyle css={`
+        /* The window's own colours. Dark is the approved look; the light theme takes the shared tokens
+           (styles/commander-light-mode.css) so no dark-only colour is left on a light sheet. */
+        .wl-merge { --wlm-text:#f2f7ff; --wlm-strong:#d7e6f3; --wlm-well:#040d18; --wlm-well-line:#2f4962;
+          --wlm-error:#3a1620; --wlm-error-line:#a26370; --wlm-error-text:#ffd9dd; }
+        @media screen {
+          html[data-sd-theme="light"] .wl-merge { --wlm-text:var(--sd-text, #0b1c2e); --wlm-strong:var(--sd-text, #0b1c2e);
+            --wlm-well:var(--sd-surface-inset, #ffffff); --wlm-well-line:var(--sd-border, #b4c7da);
+            --wlm-error:#fff1f2; --wlm-error-line:#dc2626; --wlm-error-text:#7f1d1d; }
+          html[data-sd-theme="light"] .wl-merge .wl-merge-table.wl-merge-table[aria-pressed="true"] { color:#ffffff; }
+        }
         .wl-merge-form { display:grid; gap:16px; }
         .wl-merge-head { display:flex; align-items:center; gap:12px; }
-        .wl-merge-head h2 { margin:0; font:italic 800 22px/1.1 Arial, sans-serif; letter-spacing:.01em; color:#f2f7ff; }
+        .wl-merge-head h2 { margin:0; font:italic 800 22px/1.1 Arial, sans-serif; letter-spacing:.01em; color:var(--wlm-text); }
         .wl-merge-sub { margin:4px 0 0; font-size:13px; font-weight:700; color:var(--sd-silver, #bdd0e2); }
         .wl-merge-seal { flex:none; display:grid; place-items:center; width:44px; height:44px; border-radius:50%; color:#f2f7ff;
           border:1px solid #6e93b8; background-color:#0e2236; background-image:var(--sd-cobalt); box-shadow:var(--sd-key-depth), 0 0 18px #1672e655; }
@@ -142,13 +152,16 @@ export default function MergeGameDialog({ mode = 'merge', game, columns, current
         .wl-merge-group legend, .wl-merge-label { padding:0; font-size:12px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; color:var(--sd-silver, #bdd0e2); }
         .wl-merge-list { display:grid; gap:8px; max-height:min(38dvh, 280px); overflow-y:auto; padding:2px; }
         .wl-merge-choice.wl-merge-choice { display:grid; gap:2px; justify-items:start; justify-content:start; text-align:left; width:100%; height:auto; min-height:60px; padding:10px 14px; }
-        .wl-merge-choice.wl-merge-choice[aria-pressed="true"], .wl-merge-table.wl-merge-table[aria-pressed="true"] { border-color:#8fc0ff; background-image:var(--sd-cobalt); box-shadow:var(--sd-key-depth), 0 0 16px #1672e666; }
-        .wl-merge-choice strong { font-size:17px; font-weight:800; color:#f2f7ff; overflow-wrap:anywhere; }
+        /* The chosen key is cobalt with white words in both themes; the extra class outranks the light theme's
+           frost face for card keys, which left the choice unmarked. */
+        .wl-merge .wl-merge-choice.wl-merge-choice[aria-pressed="true"], .wl-merge .wl-merge-table.wl-merge-table[aria-pressed="true"] { border-color:#8fc0ff; background-color:#1054ae; background-image:var(--sd-cobalt); box-shadow:var(--sd-key-depth), 0 0 16px #1672e666; }
+        .wl-merge-choice strong { font-size:17px; font-weight:800; color:var(--wlm-text); overflow-wrap:anywhere; }
         .wl-merge-choice span { font-size:13px; font-weight:650; color:var(--sd-silver, #bdd0e2); }
+        .wl-merge-choice[aria-pressed="true"] strong { color:#f2f7ff; }
         .wl-merge-choice[aria-pressed="true"] span { color:#e6f1ff; }
-        .wl-merge-result { display:grid; gap:2px; padding:12px 14px; border:1px solid #2f4962; border-radius:10px; background:#040d18; box-shadow:var(--sd-field-depth); }
-        .wl-merge-result strong { font-size:20px; font-weight:800; color:#f2f7ff; overflow-wrap:anywhere; }
-        .wl-merge-result span:not(.wl-merge-label) { font-size:14px; font-weight:700; color:#d7e6f3; }
+        .wl-merge-result { display:grid; gap:2px; padding:12px 14px; border:1px solid var(--wlm-well-line); border-radius:10px; background:var(--wlm-well); box-shadow:var(--sd-field-depth); }
+        .wl-merge-result strong { font-size:20px; font-weight:800; color:var(--wlm-text); overflow-wrap:anywhere; }
+        .wl-merge-result span:not(.wl-merge-label) { font-size:14px; font-weight:700; color:var(--wlm-strong); }
         .wl-merge-result p, .wl-merge-note { margin:4px 0 0; font-size:12.5px; line-height:1.4; color:var(--sd-silver, #bdd0e2); }
         .wl-merge-note svg { display:inline; vertical-align:-2px; margin-right:4px; }
         .wl-merge-tables { display:grid; grid-template-columns:repeat(auto-fill, minmax(84px, 1fr)); gap:8px; }
@@ -156,7 +169,7 @@ export default function MergeGameDialog({ mode = 'merge', game, columns, current
         .wl-merge-table b { font-size:18px; font-weight:800; }
         .wl-merge-table small { font-size:11px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; opacity:.85; }
         .wl-merge-pin { display:grid; gap:6px; font-size:13px; font-weight:700; color:var(--sd-silver, #bdd0e2); }
-        .wl-merge-error { margin:0; padding:8px 12px; border:1px solid #a26370; border-radius:8px; background:#3a1620; color:#ffd9dd; font-size:13px; font-weight:700; }
+        .wl-merge-error { margin:0; padding:8px 12px; border:1px solid var(--wlm-error-line); border-radius:8px; background:var(--wlm-error); color:var(--wlm-error-text); font-size:13px; font-weight:700; }
         .wl-merge-actions { display:grid; grid-template-columns:1fr 1.4fr; gap:10px; }
       `} />
     </SatinDialog>
