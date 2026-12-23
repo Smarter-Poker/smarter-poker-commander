@@ -96,15 +96,15 @@ describe('a listed player with nothing in the window', () => {
 });
 
 describe('more sessions than one database page', () => {
-  // 1,150 half-hour sessions; the last ones belong to the player who needs them.
-  const many = Array.from({ length: 1150 }, (_, i) => ({
-    id: `s-${String(i).padStart(5, '0')}`, player_id: i < 1140 ? 'bulk' : 'late', minutes: 30,
+  // 1,150 half-hour sessions; ten of them belong to the player who needs them all.
+  const many = (lateFrom) => Array.from({ length: 1150 }, (_, i) => ({
+    id: `s-${String(i).padStart(5, '0')}`, player_id: i >= lateFrom && i < lateFrom + 10 ? 'late' : 'bulk', minutes: 30,
   }));
 
   it('counts all of them from the database function', async () => {
     seed({});
     let requests = 0;
-    const rows = many.map((m) => ({
+    const rows = many(1140).map((m) => ({
       session_id: m.id, player_id: m.player_id, player_name: m.player_id, check_in_at: '2026-12-14T15:00:00Z', check_out_at: '2026-12-14T15:30:00Z',
       effective_start: '2026-12-14T15:00:00Z', effective_end: '2026-12-14T15:30:00Z', clamped_minutes: m.minutes, paused_minutes: 0, stakes: '1/3',
     }));
@@ -125,7 +125,18 @@ describe('more sessions than one database page', () => {
   });
 
   it('counts all of them from the table when the function is missing', async () => {
-    seed({ commander_player_sessions: many.map((m) => session(m.id, m.player_id, '2026-12-14T15:00:00Z', '2026-12-14T15:30:00Z')).reverse() });
+    seed({ commander_player_sessions: many(700).map((m) => session(m.id, m.player_id, '2026-12-14T15:00:00Z', '2026-12-14T15:30:00Z')).reverse() });
+    // Postgres promises no order between two requests that ask for none.
+    const from = harness.db.client.from;
+    harness.db.client.from = (name) => {
+      const b = from(name);
+      if (name !== 'commander_player_sessions') return b;
+      let ordered = false;
+      const { order, then } = b;
+      b.order = (...args) => { ordered = true; return order(...args); };
+      b.then = (ok, bad) => { if (!ordered) harness.db.tables[name].reverse(); return then(ok, bad); };
+      return b;
+    };
     await sync(event());
     expect(row('late').hours_logged).toBe(5);
     expect(row('bulk').hours_logged).toBe(570);
