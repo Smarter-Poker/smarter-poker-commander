@@ -6,11 +6,10 @@
  *     - Mixed-Game Rotation Switcher
  *     - Offline-First IndexedDB Mutation Queue Status & Replay
  *     - TD Keyboard Hotkeys (Space/B/M/H/A/F) + SpeechSynthesis Pro Voice Announcements
- *     - Pre-Flight Hardware Readiness Scorecard
+ *     - Paired Tablets & Room TVs (the room readiness check)
  *  2. Wave5TablesLogisticsPanel (td/[tournamentId]/tables.js):
  *     - Multi-Room Zone-Aware Table Break Planner
- *     - Seating Conflict-Of-Interest Guard
- *     - Auto-Targeted Seat Move Alerts & Find My Seat Lookup
+ *     - Find My Seat Lookup
  *  3. Wave5DealNegotiationPanel (td/[tournamentId]/payouts.js):
  *     - Final-Table Deal / Chop Negotiation Table (Exact ICM vs Chip-Chop vs Hybrid + Left-To-Play + Savers)
  *     - Pre-Final-Table Action-Swap Form 5754 Registry
@@ -50,7 +49,6 @@ import {
   Search,
   Share2,
   ShieldAlert,
-  ShieldCheck,
   Shuffle,
   TrendingUp,
   UserCheck,
@@ -59,6 +57,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
+import { buildHardwareSummary } from '../../../lib/commander/tdClockPanels';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiFailed, asArray, asObject, readJson } from '../../../lib/commander/apiShape';
 import {
@@ -71,7 +70,6 @@ import {
   WAVE5_MIXED_GAME_ROTATIONS,
   computeMixedGameRotationState,
   forecastGuaranteeOverlayAndFeeders,
-  buildSeatMoveNotifications,
   findPlayerSeatAssignment,
   buildPreFinalTableActionSwaps,
   buildOfficialResultsExports,
@@ -80,8 +78,6 @@ import {
   reconcileOfflineMutationQueue,
   reconcileCageShiftHandoff,
   predictCashFloorSurgeFromTournament,
-  auditAndResolveSeatingConflicts,
-  evaluateTournamentHardwareReadiness,
   buildFinalTableDealComparison,
   buildWinnerPressAndSocialPack,
   computeOwnerEventPnlScorecard,
@@ -134,6 +130,7 @@ export function Wave5ClockCommandBar({
   tournament = {},
   floor = {},
   wave5Telemetry = null,
+  readiness = null,
   isOnline = true,
   onToggleClock,
   onOpenBust,
@@ -319,16 +316,7 @@ export function Wave5ClockCommandBar({
     [offlineQueue]
   );
 
-  const hardwareReadiness = useMemo(() => {
-    const serverHw = asObject(wave5Telemetry?.hardware_readiness);
-    if (Number(serverHw.total_devices) > 0) {
-      return serverHw;
-    }
-    const tablets = asArray(floor?.tablets);
-    const wallTvs = asArray(floor?.wall_tvs);
-    const printers = asArray(floor?.printers);
-    return evaluateTournamentHardwareReadiness({ tablets, wallTvs, printers });
-  }, [wave5Telemetry?.hardware_readiness, floor?.tablets, floor?.wall_tvs, floor?.printers]);
+  const hardware = useMemo(() => buildHardwareSummary(readiness), [readiness]);
 
   const handleAddDispatchTicket = async () => {
     if (!tournamentId || dispatchSaving) return;
@@ -600,11 +588,11 @@ export function Wave5ClockCommandBar({
             className="px-2 py-0.5 rounded text-[11px] font-bold"
             style={{
               background: '#0D192E',
-              border: `1px solid ${hardwareReadiness.total_devices === 0 ? '#1E3A5F' : (hardwareReadiness.overall_ready ? '#1054AE' : '#EF4444')}`,
+              border: `1px solid ${!hardware || hardware.total_devices === 0 ? '#1E3A5F' : (hardware.all_online ? '#1054AE' : '#EF4444')}`,
               color: '#F2F7FF',
             }}
           >
-            {hardwareReadiness.total_devices > 0 ? `Hardware ${hardwareReadiness.readiness_score_pct}%` : 'No Hardware Telemetry'}
+            {hardware ? hardware.label : 'Devices Not Read'}
           </span>
           <span
             className="px-2 py-0.5 rounded text-[11px] font-bold"
@@ -939,32 +927,16 @@ export function Wave5ClockCommandBar({
           </div>
 
           <div className="p-2.5 rounded-lg bg-[#0A1829] border border-[#1E3A5F] space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5">
-                <Monitor className="w-3.5 h-3.5" /> Pre-Flight Hardware Readiness Scorecard
-              </span>
-              {hardwareReadiness.total_devices > 0 && (
-                <span
-                  className="px-2 py-0.5 rounded text-[11px] font-bold"
-                  style={{
-                    background: '#0D192E',
-                    border: `1px solid ${hardwareReadiness.overall_ready ? '#1054AE' : '#EF4444'}`,
-                    color: '#F2F7FF',
-                  }}
-                >
-                  {hardwareReadiness.overall_ready ? 'All Systems Ready' : 'Attention Required'} ({hardwareReadiness.readiness_score_pct}%)
-                </span>
-              )}
-            </div>
-            {hardwareReadiness.total_devices === 0 ? (
-              <p className="text-[11px] text-[#A9BDD1]">
-                No Hardware Telemetry Reported Yet
-              </p>
-            ) : (
-              <p className="text-[11px] text-[#A9BDD1]">
-                {hardwareReadiness.total_devices} Monitored Devices · {asArray(hardwareReadiness.offline_tablets).length} Offline Tablets · {asArray(hardwareReadiness.low_battery_tablets).length} Low Battery · {asArray(hardwareReadiness.offline_tvs).length} Offline TVs · {asArray(hardwareReadiness.printer_alerts).length} Printer Alerts
-              </p>
-            )}
+            <span className="text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5">
+              <Monitor className="w-3.5 h-3.5" /> Paired Tablets And Room TVs
+            </span>
+            <p className="text-[11px] text-[#A9BDD1]">
+              {!hardware
+                ? 'The Room Readiness Check Has Not Been Read Yet.'
+                : hardware.total_devices === 0
+                  ? hardware.label
+                  : `${hardware.label} · ${hardware.offline_tablets} Offline Tablets · ${hardware.offline_tvs} Offline TVs`}
+            </p>
           </div>
         </div>
       )}
@@ -984,11 +956,6 @@ export function Wave5TablesLogisticsPanel({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [seatQuery, setSeatQuery] = useState('');
-  const [conflictInputA, setConflictInputA] = useState('');
-  const [conflictInputB, setConflictInputB] = useState('');
-  const [conflictPairs, setConflictPairs] = useState(
-    () => asArray(tournament?.settings?.wave5_seating_conflicts)
-  );
   const [overflowCutoff, setOverflowCutoff] = useState(
     Number(tournament?.settings?.wave5_overflow_cutoff) || 10
   );
@@ -998,9 +965,6 @@ export function Wave5TablesLogisticsPanel({
 
   useEffect(() => {
     const tSettings = asObject(tournament?.settings || wave5TablesData?.tournament?.settings);
-    if (Array.isArray(tSettings.wave5_seating_conflicts)) {
-      setConflictPairs(tSettings.wave5_seating_conflicts);
-    }
     if (Number(tSettings.wave5_overflow_cutoff) >= 2) {
       setOverflowCutoff(Number(tSettings.wave5_overflow_cutoff));
     }
@@ -1065,47 +1029,15 @@ export function Wave5TablesLogisticsPanel({
     return planZoneAwareTableBreakOrder(zones, mappedTables);
   }, [tables, overflowCutoff, tournament?.settings?.table_max]);
 
-  const conflictAudit = useMemo(
-    () => auditAndResolveSeatingConflicts(seatAssignments, conflictPairs, { totalOpenTables: Math.max(1, asArray(tables).length) }),
-    [seatAssignments, conflictPairs, tables]
-  );
-
   const seatMatches = useMemo(
     () => findPlayerSeatAssignment(seatAssignments, seatQuery),
     [seatAssignments, seatQuery]
   );
 
-  const seatMovePreview = useMemo(
-    () => buildSeatMoveNotifications(seatAssignments, conflictAudit.updated_seats, {
-      eventLabel: tournament?.name || 'Tournament',
-    }),
-    [seatAssignments, conflictAudit.updated_seats, tournament?.name]
+  const handleSaveZoneSettings = () => persistTablesSettings(
+    { wave5_overflow_cutoff: overflowCutoff },
+    'Overflow Table Number Saved.'
   );
-
-  const handleAddConflictPair = async () => {
-    if (!conflictInputA.trim() || !conflictInputB.trim()) return;
-    const nextPairs = [...conflictPairs, [conflictInputA.trim(), conflictInputB.trim()]];
-    setConflictPairs(nextPairs);
-    setConflictInputA('');
-    setConflictInputB('');
-    await persistTablesSettings(
-      {
-        wave5_seating_conflicts: nextPairs,
-        wave5_overflow_cutoff: overflowCutoff,
-      },
-      'Saved Mutual Separation Pair To Conflict Guard.'
-    );
-  };
-
-  const handleSaveZoneSettings = async () => {
-    await persistTablesSettings(
-      {
-        wave5_seating_conflicts: conflictPairs,
-        wave5_overflow_cutoff: overflowCutoff,
-      },
-      'Saved Zone Break Settings.'
-    );
-  };
 
   return (
     <section
@@ -1200,59 +1132,11 @@ export function Wave5TablesLogisticsPanel({
                 </span>
               </div>
             ))}
+            <SatinButton className="text-xs w-full" size="sm" variant="secondary" disabled={savingLogistics || !tournamentId} onClick={handleSaveZoneSettings}>
+              {savingLogistics ? 'Saving...' : 'Save Overflow Table'}
+            </SatinButton>
           </div>
 
-          {/* Seating Conflict-of-Interest Guard & Auto-Targeted Move Preview */}
-          <div className="p-3 rounded-lg bg-[#0A1829] border border-[#1E3A5F] space-y-2 md:col-span-2">
-            <div className="flex items-center justify-between flex-wrap gap-2">
-              <span className="text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5">
-                <ShieldCheck className="w-3.5 h-3.5" /> Seating Conflict-Of-Interest Guard &amp; Seat Move Alerts
-              </span>
-              <span
-                className="px-2 py-0.5 rounded text-[11px] font-bold"
-                style={{
-                  background: '#0D192E',
-                  border: `1px solid ${conflictAudit.conflicts_detected > 0 ? '#EF4444' : '#1054AE'}`,
-                  color: '#F2F7FF',
-                }}
-              >
-                {conflictAudit.conflicts_detected} Conflicts · {seatMovePreview.moved_count} Auto-Move Alerts · Digest {conflictAudit.audit_digest.slice(0, 6)}
-              </span>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <input
-                type="text"
-                value={conflictInputA}
-                onChange={(e) => setConflictInputA(e.target.value)}
-                placeholder="Player A ID"
-                aria-label="Conflict Player A ID"
-                className="flex-1 min-w-[120px] px-2.5 py-1.5 rounded bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
-              />
-              <input
-                type="text"
-                value={conflictInputB}
-                onChange={(e) => setConflictInputB(e.target.value)}
-                placeholder="Player B ID"
-                aria-label="Conflict Player B ID"
-                className="flex-1 min-w-[120px] px-2.5 py-1.5 rounded bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
-              />
-              <SatinButton className="text-xs" size="sm" variant="primary" disabled={savingLogistics} onClick={handleAddConflictPair}>
-                {savingLogistics ? 'Saving...' : 'Add Separation Pair'}
-              </SatinButton>
-              <SatinButton className="text-xs" size="sm" variant="secondary" disabled={savingLogistics || !tournamentId} onClick={handleSaveZoneSettings}>
-                Save Zone Settings
-              </SatinButton>
-            </div>
-            {seatMovePreview.notifications.length > 0 && (
-              <div className="space-y-1">
-                {seatMovePreview.notifications.slice(0, 4).map((n) => (
-                  <div key={n.player_id} className="text-xs text-[#F2F7FF] p-1.5 rounded bg-[#0D192E] border border-[#1E3A5F]">
-                    {n.message}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
         </div>
       )}
     </section>
@@ -1282,23 +1166,33 @@ export function Wave5DealNegotiationPanel({
   const [swapPayoutDollars, setSwapPayoutDollars] = useState(0);
   const [swapRecipient, setSwapRecipient] = useState('');
   const [swapPct, setSwapPct] = useState('10');
-  const [swaps, setSwaps] = useState([]);
+  const [swapEntryId, setSwapEntryId] = useState('');
+  // Shares saved from this screen, by entry, until the page reads them back
+  const [savedSwaps, setSavedSwaps] = useState({});
 
   useEffect(() => {
     if (wave5DealData?.wave5_deal_comparison) {
       setServerComparison(wave5DealData.wave5_deal_comparison);
     }
-    const existingSwaps = asArray(
-      wave5DealData?.action_swaps?.form_5754_recipients
-      || tournament?.settings?.wave5_action_swaps?.[0]?.swaps
-    );
-    if (existingSwaps.length > 0) {
-      setSwaps(existingSwaps.map((s) => ({
-        recipient_name: s.recipient_name || 'Partner',
-        share_pct: Number(s.share_pct) || 0,
-      })));
-    }
-  }, [wave5DealData, tournament?.settings?.wave5_action_swaps]);
+  }, [wave5DealData]);
+
+  // Everyone who can still be, or already was, paid from this event.
+  const swapPlayers = useMemo(
+    () => asArray(entries)
+      .filter((e) => e?.id && e.status !== 'cancelled' && (e.status !== 'eliminated' || Number(e.payout_amount) > 0))
+      .sort((a, b) => String(a.player_name || '').localeCompare(String(b.player_name || ''))),
+    [entries]
+  );
+  const swapPlayer = swapPlayers.find((e) => String(e.id) === swapEntryId) || null;
+  const swaps = useMemo(() => {
+    if (!swapEntryId) return [];
+    if (savedSwaps[swapEntryId]) return savedSwaps[swapEntryId];
+    // Before 2026-12-23 the entry id was filed in player_id.
+    const record = asArray(wave5DealData?.action_swaps)
+      .find((r) => String(r?.entry_id || r?.player_id || '') === swapEntryId);
+    return asArray(record?.form_5754_recipients)
+      .map((r) => ({ recipient_name: r.recipient_name || 'Partner', share_pct: Number(r.share_pct) || 0 }));
+  }, [swapEntryId, savedSwaps, wave5DealData?.action_swaps]);
 
   const activePlayers = useMemo(() => {
     return asArray(entries)
@@ -1386,23 +1280,25 @@ export function Wave5DealNegotiationPanel({
   };
 
   const handleAddSwap = async () => {
-    if (!swapRecipient.trim() || savingSwap) return;
-    const nextSwaps = [...swaps, { recipient_name: swapRecipient.trim(), share_pct: Number(swapPct) || 0 }];
-    if (!tournamentId) {
-      setSwaps(nextSwaps);
-      setSwapRecipient('');
+    if (savingSwap) return;
+    if (!swapPlayer) {
+      onToast?.({ type: 'error', text: 'Choose The Player Whose Winnings Are Shared.' });
       return;
     }
+    if (!swapRecipient.trim()) {
+      onToast?.({ type: 'error', text: 'Enter The Name Of The Person Receiving The Share.' });
+      return;
+    }
+    const nextSwaps = [...swaps, { recipient_name: swapRecipient.trim(), share_pct: Number(swapPct) || 0 }];
+    if (!tournamentId) return;
     setSavingSwap(true);
     try {
-      const primaryPlayer = activePlayers[0];
       const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/payout`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'action_swaps',
-          player_id: primaryPlayer?.player_id || null,
-          player_name: primaryPlayer?.player_name || 'Final Table Player',
+          entry_id: swapPlayer.id,
           swaps: nextSwaps,
           total_payout_dollars: Number(swapPayoutDollars) || 0,
         }),
@@ -1412,9 +1308,9 @@ export function Wave5DealNegotiationPanel({
         onToast?.({ type: 'error', text: extractErr(json, 'Could Not Save Action-Swap Share.') });
         return;
       }
-      setSwaps(nextSwaps);
+      setSavedSwaps((prev) => ({ ...prev, [String(swapPlayer.id)]: nextSwaps }));
       setSwapRecipient('');
-      onToast?.({ type: 'success', text: 'Saved Form 5754 Action-Swap Share.' });
+      onToast?.({ type: 'success', text: `Saved The Share Of ${swapPlayer.player_name || 'This Player'}.` });
     } catch {
       onToast?.({ type: 'error', text: 'Could Not Save Action-Swap Share.' });
     } finally {
@@ -1560,6 +1456,19 @@ export function Wave5DealNegotiationPanel({
                   : 'Exceeds 100% Allocation'}
               </span>
             </div>
+            <select
+              value={swapEntryId}
+              onChange={(e) => setSwapEntryId(e.target.value)}
+              aria-label="Player Whose Winnings Are Shared"
+              className="w-full px-2.5 py-1.5 rounded bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
+            >
+              <option value="">Choose The Player</option>
+              {swapPlayers.map((e) => (
+                <option key={e.id} value={String(e.id)}>
+                  {e.player_name || 'Player'}{e.table_number && e.seat_number ? ` (Table ${e.table_number}, Seat ${e.seat_number})` : ''}
+                </option>
+              ))}
+            </select>
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
               <input
                 type="number"
@@ -1588,7 +1497,7 @@ export function Wave5DealNegotiationPanel({
                 aria-label="Action Swap Share Percentage"
                 className="px-2.5 py-1.5 rounded bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
               />
-              <SatinButton className="text-xs" size="sm" variant="primary" disabled={savingSwap} onClick={handleAddSwap}>
+              <SatinButton className="text-xs" size="sm" variant="primary" disabled={savingSwap || !swapPlayer} onClick={handleAddSwap}>
                 <Plus className="w-3.5 h-3.5" /> {savingSwap ? 'Saving...' : 'Add Form 5754 Share'}
               </SatinButton>
             </div>
@@ -1617,67 +1526,55 @@ export function Wave5ReportsOwnerPnlPanel({
   reportData = {},
   radarEntries = [],
   onToast,
+  onSaved,
 }) {
   const [expanded, setExpanded] = useState(false);
   const [savingReport, setSavingReport] = useState(false);
 
   const safeRadarEntries = asArray(radarEntries);
-  const summary = asObject(reportData?.summary || reportData);
-  const savedHandoff = asObject(reportData?.wave5_cage_shift_handoff || reportData?.tournament?.settings?.wave5_cage_shift_handoff);
-  const savedPnl = asObject(reportData?.wave5_owner_pnl || reportData?.tournament?.settings?.wave5_owner_pnl);
+  // The drawer reconciliation: takings, fees and overlay come from the ledger,
+  // the rest is what the room typed and saved (wave5_saved_inputs).
+  const report = asObject(reportData);
+  const ledger = asObject(report.derivation);
+  const saved = report.wave5_saved_inputs;
+  const canSave = Boolean(saved && typeof saved === 'object');
 
-  const totalEntries = Number(summary.total_entries ?? safeRadarEntries.length ?? 0);
-  const activePlayers = Number(summary.players_remaining ?? Math.max(0, safeRadarEntries.filter((e) => e?.status === 'active').length));
+  const totalEntries = Number(asObject(report.counts).entries ?? safeRadarEntries.length) || 0;
+  const activePlayers = safeRadarEntries.filter((e) => ['registered', 'seated', 'active', 'bagged'].includes(e?.status)).length;
+  const buyinsCash = Number(asObject(report.actual_in).total) || 0;
+  const payoutsCash = Number(asObject(report.actual_out).total) || 0;
+  const adminFeePerEntry = Number(ledger.buyin_fee) || 0;
+  const overlayAbsorbed = Number(ledger.overlay) || 0;
+  const guaranteedPool = Number(ledger.guaranteed_pool) || 0;
+  const buyinPrizeContrib = Math.max(0, (Number(ledger.buyin_amount) || 0) - (Number(ledger.bounty_per_entry) || 0));
+  const payingPlaces = Number(asObject(report.counts).paid_places) || 0;
+  const totalTableHours = Number(asObject(report.wave5_owner_pnl).total_table_hours) || 0;
 
   // Cage Shift-Handoff Dual-Custody inputs
-  const [openingCash, setOpeningCash] = useState(() => Number(savedHandoff.opening_cash || 0));
-  const [buyinsCash, setBuyinsCash] = useState(() => Number(savedHandoff.buyins_cash ?? summary.total_buyins_collected ?? 0));
-  const [payoutsCash, setPayoutsCash] = useState(() => Number(savedHandoff.payouts_cash ?? summary.total_payouts_paid ?? 0));
-  const [physicalCountedCash, setPhysicalCountedCash] = useState(
-    () => Number(savedHandoff.physical_counted_cash ?? (Number(savedHandoff.opening_cash || 0) + Number(summary.total_buyins_collected || 0) - Number(summary.total_payouts_paid || 0)))
-  );
-  const [outgoingCashier, setOutgoingCashier] = useState(() => String(savedHandoff.outgoing_cashier || ''));
-  const [incomingCashier, setIncomingCashier] = useState(() => String(savedHandoff.incoming_cashier || ''));
+  const [openingCash, setOpeningCash] = useState(0);
+  const [physicalCountedCash, setPhysicalCountedCash] = useState(0);
+  const [outgoingCashier, setOutgoingCashier] = useState('');
+  const [incomingCashier, setIncomingCashier] = useState('');
 
   // Owner P&L inputs
-  const [adminFeePerEntry, setAdminFeePerEntry] = useState(() => Number(savedPnl.admin_fee_per_entry ?? summary.buyin_fee ?? 0));
-  const [overlayAbsorbed, setOverlayAbsorbed] = useState(() => Number(savedPnl.overlay_absorbed ?? summary.overlay_amount ?? 0));
-  const [dealerDownCost, setDealerDownCost] = useState(() => Number(savedPnl.dealer_down_cost ?? 0));
-  const [floorCageLaborCost, setFloorCageLaborCost] = useState(() => Number(savedPnl.floor_cage_labor_cost ?? 0));
-  const [cashCrossoverRake, setCashCrossoverRake] = useState(() => Number(savedPnl.cash_crossover_rake ?? 0));
-  const [totalTableHours, setTotalTableHours] = useState(() => Number(savedPnl.total_table_hours ?? 0));
+  const [laborCost, setLaborCost] = useState(0);
+  const [cashCrossoverRake, setCashCrossoverRake] = useState(0);
 
-  // Guarantee & Cash Surge inputs
-  const [guaranteedPool, setGuaranteedPool] = useState(() => Number(summary.guaranteed_pool ?? reportData?.tournament?.guaranteed_pool ?? 0));
-  const [buyinPrizeContrib, setBuyinPrizeContrib] = useState(() => Number(summary.buyin_amount ?? reportData?.tournament?.buyin_amount ?? 0));
-
-  // Sync state when reportData loads asynchronously
   useEffect(() => {
-    if (!reportData || typeof reportData !== 'object') return;
-    const sum = asObject(reportData.summary || reportData);
-    const ho = asObject(reportData.wave5_cage_shift_handoff || reportData.tournament?.settings?.wave5_cage_shift_handoff);
-    const pnl = asObject(reportData.wave5_owner_pnl || reportData.tournament?.settings?.wave5_owner_pnl);
-    const nextOpening = Number(ho.opening_cash || 0);
-    const nextBuyins = Number(ho.buyins_cash ?? sum.total_buyins_collected ?? 0);
-    const nextPayouts = Number(ho.payouts_cash ?? sum.total_payouts_paid ?? 0);
-    setOpeningCash(nextOpening);
-    setBuyinsCash(nextBuyins);
-    setPayoutsCash(nextPayouts);
-    setPhysicalCountedCash(Number(ho.physical_counted_cash ?? (nextOpening + nextBuyins - nextPayouts)));
-    setOutgoingCashier(String(ho.outgoing_cashier || ''));
-    setIncomingCashier(String(ho.incoming_cashier || ''));
-    setAdminFeePerEntry(Number(pnl.admin_fee_per_entry ?? sum.buyin_fee ?? reportData.tournament?.buyin_fee ?? 0));
-    setOverlayAbsorbed(Number(pnl.overlay_absorbed ?? sum.overlay_amount ?? 0));
-    setDealerDownCost(Number(pnl.dealer_down_cost ?? 0));
-    setFloorCageLaborCost(Number(pnl.floor_cage_labor_cost ?? 0));
-    setCashCrossoverRake(Number(pnl.cash_crossover_rake ?? 0));
-    setTotalTableHours(Number(pnl.total_table_hours ?? 0));
-    setGuaranteedPool(Number(sum.guaranteed_pool ?? reportData.tournament?.guaranteed_pool ?? 0));
-    setBuyinPrizeContrib(Number(sum.buyin_amount ?? reportData.tournament?.buyin_amount ?? 0));
-  }, [reportData]);
+    if (!saved || typeof saved !== 'object') return;
+    const shift = asObject(saved.cage_shift);
+    const pnl = asObject(saved.owner_pnl);
+    const opening = Number(shift.opening_cash) || 0;
+    setOpeningCash(opening);
+    setPhysicalCountedCash(Number(shift.physical_counted_cash ?? (opening + buyinsCash - payoutsCash)) || 0);
+    setOutgoingCashier(String(shift.outgoing_cashier || ''));
+    setIncomingCashier(String(shift.incoming_cashier || ''));
+    setLaborCost((Number(pnl.dealer_down_cost) || 0) + (Number(pnl.floor_cage_labor_cost) || 0));
+    setCashCrossoverRake(Number(pnl.estimated_cash_crossover_rake) || 0);
+  }, [saved, buyinsCash, payoutsCash]);
 
   const handleSaveShiftHandoffAndPnl = async () => {
-    if (!tournamentId || savingReport) return;
+    if (!tournamentId || savingReport || !canSave) return;
     setSavingReport(true);
     try {
       const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/clock`, {
@@ -1686,21 +1583,19 @@ export function Wave5ReportsOwnerPnlPanel({
         body: JSON.stringify({
           action: 'wave5_settings_patch',
           patch: {
-            wave5_cage_shift_handoff: {
+            // The keys and fields reconciliation.js reads; unknown ones are refused.
+            wave5_cage_shift: {
+              ...asObject(saved.cage_shift),
               opening_cash: openingCash,
-              buyins_cash: buyinsCash,
-              payouts_cash: payoutsCash,
               physical_counted_cash: physicalCountedCash,
               outgoing_cashier: outgoingCashier.trim(),
               incoming_cashier: incomingCashier.trim(),
             },
             wave5_owner_pnl: {
-              admin_fee_per_entry: adminFeePerEntry,
-              overlay_absorbed: overlayAbsorbed,
-              dealer_down_cost: dealerDownCost,
-              floor_cage_labor_cost: floorCageLaborCost,
-              cash_crossover_rake: cashCrossoverRake,
-              total_table_hours: totalTableHours,
+              ...asObject(saved.owner_pnl),
+              dealer_down_cost: laborCost,
+              floor_cage_labor_cost: 0,
+              estimated_cash_crossover_rake: cashCrossoverRake,
             },
           },
         }),
@@ -1710,7 +1605,8 @@ export function Wave5ReportsOwnerPnlPanel({
         onToast?.({ type: 'error', text: extractErr(json, 'Could Not Save Shift Handoff & P&L.') });
         return;
       }
-      onToast?.({ type: 'success', text: 'Saved Shift Handoff & Owner P&L To Tournament Ledger.' });
+      onToast?.({ type: 'success', text: 'Shift Handoff And Owner P&L Saved.' });
+      onSaved?.();
     } catch {
       onToast?.({ type: 'error', text: 'Could Not Save Shift Handoff & P&L.' });
     } finally {
@@ -1735,12 +1631,11 @@ export function Wave5ReportsOwnerPnlPanel({
       totalEntries,
       adminFeePerEntry,
       overlayAbsorbed,
-      dealerDownCost,
-      floorCageLaborCost,
+      dealerDownCost: laborCost,
       estimatedCashCrossoverRake: cashCrossoverRake,
       totalTableHours,
     }),
-    [totalEntries, adminFeePerEntry, overlayAbsorbed, dealerDownCost, floorCageLaborCost, cashCrossoverRake, totalTableHours]
+    [totalEntries, adminFeePerEntry, overlayAbsorbed, laborCost, cashCrossoverRake, totalTableHours]
   );
 
   const overlayForecast = useMemo(
@@ -1759,9 +1654,9 @@ export function Wave5ReportsOwnerPnlPanel({
       activePlayers,
       totalEntries,
       minutesToLateRegClose: 30,
-      playersToBubble: Math.max(0, activePlayers - Number(summary.paying_places || 0)),
+      playersToBubble: Math.max(0, activePlayers - payingPlaces),
     }),
-    [activePlayers, totalEntries, summary.paying_places]
+    [activePlayers, totalEntries, payingPlaces]
   );
 
   return (
@@ -1853,28 +1748,20 @@ export function Wave5ReportsOwnerPnlPanel({
             <span className="text-xs font-bold text-[#F2F7FF]">Owner Event Yield &amp; Guarantee Forecaster</span>
             <div className="grid grid-cols-2 gap-2">
               <label className="text-[11px] text-[#A9BDD1]">
-                Admin Fee / Entry ($)
-                <input type="number" value={adminFeePerEntry} onChange={(e) => setAdminFeePerEntry(Number(e.target.value) || 0)} className="mt-1 w-full px-2 py-1 rounded bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]" />
-              </label>
-              <label className="text-[11px] text-[#A9BDD1]">
                 Dealer + Floor Labor ($)
-                <input type="number" value={dealerDownCost + floorCageLaborCost} onChange={(e) => { setDealerDownCost(Number(e.target.value) || 0); setFloorCageLaborCost(0); }} className="mt-1 w-full px-2 py-1 rounded bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]" />
+                <input type="number" min="0" value={laborCost} onChange={(e) => setLaborCost(Math.max(0, Number(e.target.value) || 0))} className="mt-1 w-full px-2 py-1 rounded bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]" />
               </label>
               <label className="text-[11px] text-[#A9BDD1]">
                 Cash Crossover Rake ($)
                 <input type="number" value={cashCrossoverRake} onChange={(e) => setCashCrossoverRake(Number(e.target.value) || 0)} className="mt-1 w-full px-2 py-1 rounded bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]" />
               </label>
-              <label className="text-[11px] text-[#A9BDD1]">
-                Guaranteed Pool ($)
-                <input type="number" value={guaranteedPool} onChange={(e) => setGuaranteedPool(Number(e.target.value) || 0)} className="mt-1 w-full px-2 py-1 rounded bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]" />
-              </label>
             </div>
             <p className="text-[11px] text-[#A9BDD1]">
-              GTD Coverage: {overlayForecast.coverage_pct}% (Projected {overlayForecast.projected_coverage_pct}%) · Feeder Seats Needed: {overlayForecast.recommended_turbo_satellite_seats} · Dealers Freed: {cashSurge.dealers_freed_from_breaks}
+              Admin Fee: {formatMoney(adminFeePerEntry)} Per Entry · Guarantee: {formatMoney(guaranteedPool)} · GTD Coverage: {overlayForecast.coverage_pct}% (Projected {overlayForecast.projected_coverage_pct}%) · Feeder Seats Needed: {overlayForecast.recommended_turbo_satellite_seats} · Dealers Freed: {cashSurge.dealers_freed_from_breaks}
             </p>
           </div>
           <div className="md:col-span-2 flex justify-end">
-            <SatinButton className="text-xs" size="sm" variant="primary" disabled={!tournamentId || savingReport} onClick={handleSaveShiftHandoffAndPnl}>
+            <SatinButton className="text-xs" size="sm" variant="primary" disabled={!tournamentId || savingReport || !canSave} onClick={handleSaveShiftHandoffAndPnl}>
               {savingReport ? 'Saving...' : 'Save Shift Handoff & P&L'}
             </SatinButton>
           </div>

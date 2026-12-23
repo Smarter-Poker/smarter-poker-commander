@@ -727,6 +727,7 @@ export default async function handler(req, res) {
                       venueId: venueIdVal,
                       tableNumber: fromTableNum,
                       seatNumber: parseInt(seat_number, 10),
+                      moving: true,
                   });
                   noteWrite(movedOut, 'dealer/session-action:commander_seats.update', { venueId: venueIdVal });
                   // The room's feeder order decides whether the player keeps the time they first sat

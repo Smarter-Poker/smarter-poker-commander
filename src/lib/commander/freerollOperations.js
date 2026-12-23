@@ -150,24 +150,8 @@ export function computeRolloverHours(hoursLogged, threshold, config = {}) {
   return cap > 0 ? Math.min(cap, rolled) : rolled;
 }
 
-/**
- * Deterministic check whether a session start timestamp falls inside an off-peak weekday window
- * (e.g. Mon-Thu 10:00-16:00 or Late Night 01:00-06:00).
- */
-export function isWithinOffPeakWindow(isoTimestamp, scheduleText = '') {
-  if (!isoTimestamp) return false;
-  const d = new Date(isoTimestamp);
-  if (Number.isNaN(d.getTime())) return false;
-  const day = d.getUTCDay(); // 0=Sun..6=Sat
-  const hour = d.getUTCHours();
-  const text = String(scheduleText || '').toLowerCase();
-
-  // Default Mon-Thu 10AM-4PM window when schedule mentions weekday/mon-thu or is unspecified
-  const isWeekdayMonThu = day >= 1 && day <= 4;
-  if (text.includes('late') && hour >= 1 && hour < 6) return true;
-  if (isWeekdayMonThu && hour >= 10 && hour < 16) return true;
-  return false;
-}
+// Off-peak hours are read in one place, on the venue's clock.
+export { isWithinOffPeakWindow } from './freerollOffPeak';
 
 /**
  * Flags suspicious hour-padding / anti-stalling patterns across a player's cash sessions.

@@ -546,7 +546,8 @@ export async function loadLeagueBoard(supabase, leagueOrId, { sync = true, force
     finalization,
     disputes,
   };
-  if (useCache && !includeIntegrity && league?.id) {
+  // A board built without the exclusion check is never stored.
+  if (useCache && !includeIntegrity && league?.id && !exclusionCheckFailed) {
     const fullSnap = { ...boardResult, standings: allRanked };
     setCachedLeagueBoard(league.id, fullSnap);
     writeDbBoardSnapshot(supabase, league.id, league.venue_id ?? null, fullSnap).catch(() => {});

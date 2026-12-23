@@ -3,7 +3,7 @@
  * POST /api/commander/waitlist/sms-reply
  *
  * Inbound Twilio SMS webhook allowing waitlisted players to reply:
- *  - Y / YES / HERE / CHECKIN -> promote active `web` waitlist entry to `checked_in`
+ *  - Y / YES / HERE / CHECKIN -> stamp `checked_in_at` on the active waitlist entry
  *  - 15 / EXTEND / LATE       -> apply 1x +15m extension (rejects if already extended)
  *  - N / NO / DROP / CANCEL / LEAVE -> cancel active waitlist entry (`status: 'removed'`)
  *  - STATUS / POS             -> reply with current queue position
@@ -24,9 +24,10 @@ import {
   parseSmsReplyCommand,
   buildTwimlResponse,
 } from '../../../src/lib/commander/smsReplyParser';
+import { checkInUpdate, EXTENSION_MINUTES, extensionUpdate, extensionUsed } from '../../../src/lib/commander/waitlistArrival';
+import { deadlineElapsed, matchWaitlistVersion } from '../../../src/lib/commander/waitlistDeadline';
 
-const EXTENDED_MARKER = '[Extended +15m]';
-const EXTENSION_MINUTES = 15;
+const deadlineReply = (gameLabel) => `Your ${gameLabel} Waitlist Hold Has Expired Or Changed. Please See The Desk.`;
 
 let _supabase = null;
 function getSupabase() {
@@ -182,10 +183,11 @@ export default async function handler(req, res) {
     const { data: candidates, error: findErr } = await supabase
       .from('commander_waitlist')
       .select(
-        'id, venue_id, player_id, player_name, player_phone, game_type, stakes, status, signup_method, position, checked_in_at, estimated_wait_minutes, notes, created_at'
+        'id, venue_id, player_id, player_name, player_phone, game_type, stakes, status, signup_method, position, checked_in_at, estimated_wait_minutes, notes, created_at, hold_expires_at, call_expires_at, last_called_at, call_count, arrival_extension_used'
       )
       .in('status', ['waiting', 'called'])
-      .ilike('player_phone', `%${digits.slice(-7)}%`)
+      // Any punctuation may sit between the digits: "(512) 555-0100".
+      .ilike('player_phone', `%${digits.slice(-7).split('').join('%')}%`)
       .order('created_at', { ascending: false })
       .limit(20);
 
@@ -213,32 +215,30 @@ export default async function handler(req, res) {
 
     // The room's own name for the game ("PLO 2/5/10"), as the desk and the board show it.
     const gameLabel = roomGameTitle(await readRoomGameCatalog(supabase, entry.venue_id), entry.game_type, entry.stakes);
-    const existingNotes = typeof entry.notes === 'string' ? entry.notes.trim() : '';
     const nowIso = new Date().toISOString();
 
+    if ((parsed.command === 'checkin' || parsed.command === 'extend') && deadlineElapsed(entry)) {
+      return sendReply(res, useTwiml, 200, deadlineReply(gameLabel), { command: parsed.command, entry_id: entry.id, expired: true });
+    }
+
+    // Writes to the exact call or hold this text answers: a row the desk (or a
+    // second text) changed in between is left alone.
+    const writeArrival = (changes) => matchWaitlistVersion(supabase
+      .from('commander_waitlist')
+      .update(changes)
+      .eq('id', entry.id)
+      .eq('venue_id', entry.venue_id), entry)
+      .select('id')
+      .maybeSingle();
+    const lostRace = ({ data, error }) => error?.message === 'WAITLIST_DEADLINE_ELAPSED' || (!error && !data);
+
     if (parsed.command === 'checkin') {
-      const currentMethod = String(entry.signup_method || 'web').toLowerCase();
-      const nextSignupMethod = ['web', 'online', 'app', 'remote', ''].includes(currentMethod)
-        ? 'checked_in'
-        : entry.signup_method;
-      const nextNotes = existingNotes.includes('[Checked In:')
-        ? existingNotes
-        : existingNotes
-          ? `${existingNotes} [Checked In: SMS]`
-          : '[Checked In: SMS]';
-
-      const { error: updErr } = await supabase
-        .from('commander_waitlist')
-        .update({
-          signup_method: nextSignupMethod,
-          checked_in_at: entry.checked_in_at || nowIso,
-          notes: nextNotes,
-        })
-        .eq('id', entry.id)
-        .eq('venue_id', entry.venue_id);
-
-      if (updErr) {
-        console.error('[waitlist/sms-reply] Check-in update error:', updErr.message || updErr);
+      const written = await writeArrival(checkInUpdate(entry, 'SMS', nowIso));
+      if (lostRace(written)) {
+        return sendReply(res, useTwiml, 200, deadlineReply(gameLabel), { command: 'checkin', entry_id: entry.id, expired: true });
+      }
+      if (written.error) {
+        console.error('[waitlist/sms-reply] Check-in update error:', written.error.message || written.error);
         return res.status(500).json({
           success: false,
           error: { code: 'DATABASE_ERROR', message: 'Failed To Check In Waitlist Entry' },
@@ -250,12 +250,12 @@ export default async function handler(req, res) {
         useTwiml,
         200,
         `Checked In For ${gameLabel}! The Brush Desk Has Marked You Here.`,
-        { command: 'checkin', entry_id: entry.id, signup_method: nextSignupMethod }
+        { command: 'checkin', entry_id: entry.id, signup_method: entry.signup_method }
       );
     }
 
     if (parsed.command === 'extend') {
-      if (existingNotes.includes(EXTENDED_MARKER)) {
+      if (extensionUsed(entry)) {
         return sendReply(
           res,
           useTwiml,
@@ -265,25 +265,24 @@ export default async function handler(req, res) {
         );
       }
 
-      const nextNotes = existingNotes
-        ? `${existingNotes} [On My Way +15m] ${EXTENDED_MARKER}`
-        : `[On My Way +15m] ${EXTENDED_MARKER}`;
-      const nextWait = Math.max(
-        EXTENSION_MINUTES,
-        (Number(entry.estimated_wait_minutes) || 0) + EXTENSION_MINUTES
-      );
-
-      const { error: extErr } = await supabase
-        .from('commander_waitlist')
-        .update({
-          notes: nextNotes,
-          estimated_wait_minutes: nextWait,
-        })
-        .eq('id', entry.id)
-        .eq('venue_id', entry.venue_id);
-
-      if (extErr) {
-        console.error('[waitlist/sms-reply] Extend update error:', extErr.message || extErr);
+      // 2026-12-23: this answered "Extended" after changing only the notes and
+      // the wait estimate, so the hold still ran out at the old time.
+      const extension = extensionUpdate(entry);
+      if (!extension) {
+        return sendReply(
+          res,
+          useTwiml,
+          200,
+          `Your ${gameLabel} Waitlist Spot Has No Hold Running, So There Is Nothing To Extend.`,
+          { command: 'extend', entry_id: entry.id, extended_minutes: 0 }
+        );
+      }
+      const written = await writeArrival(extension);
+      if (lostRace(written)) {
+        return sendReply(res, useTwiml, 200, deadlineReply(gameLabel), { command: 'extend', entry_id: entry.id, expired: true });
+      }
+      if (written.error) {
+        console.error('[waitlist/sms-reply] Extend update error:', written.error.message || written.error);
         return res.status(500).json({
           success: false,
           error: { code: 'DATABASE_ERROR', message: 'Failed To Extend Waitlist Hold' },

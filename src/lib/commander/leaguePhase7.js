@@ -17,6 +17,8 @@ import { isReportable, reportingThreshold } from './w2gRules';
 import { nameKey } from './playerIdentity';
 
 export const SNAPSHOT_TTL_MS = 5 * 60 * 1000; // 5 minutes
+// Shape of the stored `snapshot` document: { etag, board }.
+const SNAPSHOT_VERSION = 1;
 
 /**
  * Normalize the return value of getExcludedPlayerIdsForVenue() (which returns
@@ -55,43 +57,49 @@ export async function readDbBoardSnapshot(supabase, leagueId) {
   try {
     const { data, error } = await supabase
       .from('commander_league_board_snapshots')
-      .select('league_id, etag, board_json, computed_at, expires_at')
+      .select('league_id, board_version, snapshot, computed_at')
       .eq('league_id', leagueId)
       .maybeSingle();
-    if (error || !data) return null;
-    if (data.expires_at && new Date(data.expires_at).getTime() <= Date.now()) {
+    if (error) {
+      console.warn('[leaguePhase7] snapshot read skipped:', error.message);
       return null;
     }
+    if (!data || data.board_version !== SNAPSHOT_VERSION || !data.snapshot?.board) return null;
+    const age = Date.now() - new Date(data.computed_at).getTime();
+    if (!(age < SNAPSHOT_TTL_MS)) return null;
     return {
-      etag: data.etag,
-      board: data.board_json,
+      etag: data.snapshot.etag,
+      board: data.snapshot.board,
       computed_at: data.computed_at,
     };
-  } catch {
+  } catch (err) {
+    console.warn('[leaguePhase7] snapshot read skipped:', err?.message || err);
     return null;
   }
 }
 
 export async function writeDbBoardSnapshot(supabase, leagueId, venueId, boardJson) {
   if (!supabase || !leagueId || !boardJson) return null;
+  // venue_id is NOT NULL: a league with no home venue has no stored snapshot.
+  const snapshotVenue = Number(venueId);
+  if (!Number.isInteger(snapshotVenue) || snapshotVenue <= 0) return null;
   const etag = computeBoardEtag({
     league_id: leagueId,
     summary: boardJson.summary,
     standings: (boardJson.standings || []).slice(0, 100).map((s) => [s.rank, s.player_key, s.points, s.events_played, s.qualified, s.clinched]),
   });
   const nowIso = new Date().toISOString();
-  const expiresIso = new Date(Date.now() + SNAPSHOT_TTL_MS).toISOString();
   try {
     const { error } = await supabase
       .from('commander_league_board_snapshots')
       .upsert(
         {
           league_id: leagueId,
-          venue_id: Number.isFinite(Number(venueId)) ? Number(venueId) : null,
-          etag,
-          board_json: boardJson,
+          venue_id: snapshotVenue,
+          board_version: SNAPSHOT_VERSION,
+          snapshot: { etag, board: boardJson },
           computed_at: nowIso,
-          expires_at: expiresIso,
+          updated_at: nowIso,
         },
         { onConflict: 'league_id' }
       );
@@ -100,7 +108,8 @@ export async function writeDbBoardSnapshot(supabase, leagueId, venueId, boardJso
       return null;
     }
     return etag;
-  } catch {
+  } catch (err) {
+    console.warn('[leaguePhase7] snapshot write skipped:', err?.message || err);
     return null;
   }
 }

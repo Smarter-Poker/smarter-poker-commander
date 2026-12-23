@@ -5,6 +5,8 @@
  * `(game_type, stakes)` and flagging `ready_to_launch: count >= threshold`.
  */
 
+import { isInRoom } from './waitlistArrival';
+
 export const DEFAULT_INTEREST_THRESHOLD = 5;
 
 export function normalizeGameType(gameType) {
@@ -79,8 +81,7 @@ export function evaluateInterestTriggers(
 
     const grp = groupsMap.get(key);
     grp.count += 1;
-    const method = String(row.signup_method || '').toLowerCase();
-    if (row.checked_in_at || method === 'walk_in' || method === 'checked_in' || method === 'kiosk') {
+    if (isInRoom(row)) {
       grp.checked_in_count += 1;
     }
     if (row.id) grp.entry_ids.push(row.id);

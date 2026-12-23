@@ -16,10 +16,12 @@ import { logAction } from '../../../../../../src/lib/commander/audit';
 import { reportApiError } from '../../../../../../src/lib/apiErrorHandler';
 import { claimOpenSeat } from '../../../../../../src/lib/commander/tournamentSeating';
 import { isUniqueViolation, conflictError } from '../../../../../../src/lib/commander/dbErrors';
-import { reverseKnockoutBounty } from '../../../../../../src/lib/commander/tournamentBounty';
+import { adjustKnockoutCount, hasBounties, reverseKnockoutBounty } from '../../../../../../src/lib/commander/tournamentBounty';
 import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
 import { isLiveEntryIdentityConflict } from '../../../../../../src/lib/commander/liveEntryIdentity';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
+import { seatMovePatch } from '../../../../../../src/lib/commander/seatMovePatch';
+import { notifySeatTables } from '../../../../../../src/lib/commander/seatTableSync';
 import { denyNonDirector } from '../../../../../../src/lib/commander/tournamentRoles';
 
 let _supabase = null;
@@ -274,22 +276,41 @@ export default async function handler(req, res) {
           || await claimOpenSeat(getSupabase(), tournamentId, entryId, 'active');
         if (seat) {
           seatAssignment = seat;
-          const { data: reseated, error: reseatedErr } = await getSupabase()
-            .from('commander_tournament_entries')
-            .select()
-            .eq('id', entryId)
-            .maybeSingle();
-          if (reseatedErr) {
-            console.error('[restore.js] Reseated entry lookup error:', reseatedErr.message || reseatedErr);
-          } else if (reseated) {
-            restored.table_number = reseated.table_number;
-            restored.seat_number = reseated.seat_number;
+          restored.table_number = seat.table_number;
+          restored.seat_number = seat.seat_number;
+          // Back in the chair they busted from, they are where the dealer last
+          // saw them. In any other chair they are an arrival.
+          const from = entry.metadata?.seat_at_bust;
+          if (Number(from?.table) !== seat.table_number || Number(from?.seat) !== seat.seat_number) {
+            const patch = seatMovePatch(
+              { status: 'active', table_number: from?.table ?? null, seat_number: from?.seat ?? null, metadata: restored.metadata },
+              { table: seat.table_number, seat: seat.seat_number },
+              { actor: staff.display_name || staff.name || 'Staff', newChair: true, metadata: { move_reason: 'elimination_undone' } }
+            );
+            const { data: arrived, error: arrivedErr } = await getSupabase()
+              .from('commander_tournament_entries')
+              .update({ status: patch.status, metadata: patch.metadata })
+              .eq('id', entryId)
+              .eq('tournament_id', tournamentId)
+              .eq('table_number', seat.table_number)
+              .eq('seat_number', seat.seat_number)
+              .select()
+              .maybeSingle();
+            if (arrivedErr) console.error('[restore.js] arrival not marked:', arrivedErr.message || arrivedErr);
+            if (arrived) Object.assign(restored, arrived);
           }
         }
       } catch (seatErr) {
         console.warn('[restore.js] Re-seat failed (entry restored without a seat):', seatErr.message);
       }
     }
+
+    notifySeatTables({
+      venueId: tournament.venue_id,
+      tournamentId,
+      tables: [restored.table_number],
+      reason: 'elimination_undone',
+    });
 
     // Claw back the bounty that the eliminator collected for this bust.
     //
@@ -344,6 +365,13 @@ export default async function handler(req, res) {
           eliminatorEntryId
         });
         bountyReversed = !!bountyReversal?.reversed;
+        // An event that pays no bounties still counts knockouts (eliminate.js), so
+        // an undone bust takes its count back. A mystery knockout is counted by the
+        // pick itself, and the database refuses to undo a picked one.
+        const isMystery = String(tournament.tournament_type || '').trim().toLowerCase() === 'mystery_bounty';
+        if (!bountyReversal && !isMystery && !hasBounties(tournament) && eliminatorEntryId) {
+          await adjustKnockoutCount(getSupabase(), { entryId: eliminatorEntryId, tournamentId, delta: -1 });
+        }
       } catch (bountyErr) {
         // The restore itself already stands; a failed claw-back is reported,
         // never allowed to undo the undo.

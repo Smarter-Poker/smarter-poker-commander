@@ -253,6 +253,7 @@ export function buildReportCSV(tab, reportData, tournamentId) {
             ['Buy-Ins', reportData.expected_in?.buyins?.amount ?? 0, reportData.actual_in?.by_type?.buyin?.amount ?? 0, ''],
             ['Rebuys', reportData.expected_in?.rebuys?.amount ?? 0, reportData.actual_in?.by_type?.rebuy?.amount ?? 0, ''],
             ['Add-Ons', reportData.expected_in?.addons?.amount ?? 0, reportData.actual_in?.by_type?.addon?.amount ?? 0, ''],
+            ['Dealer Bonus', reportData.expected_in?.dealer_bonus ?? 0, reportData.actual_in?.by_type?.dealer_bonus?.amount ?? 0, ''],
             ['Total Cash In', v.cash_in?.expected ?? 0, v.cash_in?.actual ?? 0, v.cash_in?.variance ?? 0],
             ['Total Cash Out', v.cash_out?.expected ?? 0, v.cash_out?.actual ?? 0, v.cash_out?.variance ?? 0],
             ['Bounty Winnings (Paid At Table)', reportData.expected_out?.bounty_winnings ?? 0, 'Paid At Table', '--'],
@@ -321,6 +322,8 @@ export default function TDReports() {
     const [activityFilter, setActivityFilter] = useState('all');
     const [activityLimit, setActivityLimit] = useState(100);
     const [radarEntries, setRadarEntries] = useState([]);
+    const [scorecardData, setScorecardData] = useState(null);
+    const [scorecardVersion, setScorecardVersion] = useState(0);
     const latestRequest = useRef(0);
     const activeReport = useRef({ tournamentId, tab });
     activeReport.current = { tournamentId, tab };
@@ -388,6 +391,23 @@ export default function TDReports() {
         })();
         return () => controller.abort();
     }, [router.isReady, tournamentId, tab]);
+
+    // The owner scorecards sit under every tab but their figures live only in the
+    // drawer reconciliation, so they are read on their own.
+    useEffect(() => {
+        if (!router.isReady || !tournamentId) return;
+        const controller = new AbortController();
+        (async () => {
+            try {
+                const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/reconciliation`, { signal: controller.signal });
+                const json = await readJson(res);
+                if (!controller.signal.aborted) setScorecardData(apiFailed(res, json) ? null : normaliseReport(apiData(json)));
+            } catch {
+                if (!controller.signal.aborted) setScorecardData(null);
+            }
+        })();
+        return () => controller.abort();
+    }, [router.isReady, tournamentId, scorecardVersion]);
 
     const floorCageRadar = useMemo(() => {
         const source = reportData?.entries?.length > 0 ? reportData.entries : radarEntries;
@@ -716,16 +736,17 @@ td.num, th.num { text-align: right; }
                     <Wave5TdOperationsPanels
                         mode="reports"
                         tournamentId={tournamentId}
-                        reportData={reportData}
+                        reportData={scorecardData}
                         radarEntries={radarEntries}
                         onToast={setToast}
+                        onSaved={() => setScorecardVersion((v) => v + 1)}
                     />
 
                     {/* Wave 6: Best-Stack-Forward Forfeiture Audit & Player Satisfaction Pulse Vs. Owner Net P&L */}
                     <Wave6TdOperationsPanels
                         mode="reports"
                         tournamentId={tournamentId}
-                        reportData={reportData}
+                        reportData={scorecardData}
                         radarEntries={radarEntries}
                         onToast={setToast}
                     />
@@ -1288,6 +1309,9 @@ function ReconciliationSection({ data, onOpenCageWindow, onOpenTaxCompliance }) 
                         expected={expIn.addons?.amount}
                         actual={actIn.by_type?.addon?.amount}
                     />
+                    {(Number(expIn.dealer_bonus) > 0 || Number(actIn.by_type?.dealer_bonus?.amount) > 0) && (
+                        <VarianceRow label="Dealer Bonus" expected={expIn.dealer_bonus} actual={actIn.by_type?.dealer_bonus?.amount} />
+                    )}
                     <VarianceRow label="Total In" expected={expIn.total} actual={actIn.total} />
                 </div>
                 {methods.length > 0 && (

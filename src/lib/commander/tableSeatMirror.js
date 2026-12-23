@@ -12,6 +12,8 @@
  * These helpers are the one place that release lives.
  */
 
+import { closeDepartedPlayerSessions } from './playerSessionClose';
+
 const EMPTY_TABLE_SEAT = { status: 'empty', player_name: null, member_id: null, seated_at: null };
 
 /** Release every table seat of a venue (the room is closed for the day). */
@@ -135,8 +137,24 @@ export async function fetchSeatOnlyPlayers(supabase, { venueId, tableNumber, ses
  * The other direction: a table seat was emptied (dealer tablet, floor drawer),
  * so empty the seat of the game running on that table and recount the game.
  * Without this the floor still showed the player and the seat stayed taken.
+ *
+ * It also ends the player's visit (playerSessionClose.js), so call it after
+ * the table seat is empty. memberId names a player who sat with no game seat.
+ * A caller that is about to seat the same player elsewhere passes moving.
  */
-export async function releaseGameSeatForTableSeat(supabase, { venueId, tableNumber, seatNumber }) {
+export async function releaseGameSeatForTableSeat(supabase, { memberId = null, moving = false, ...seat }) {
+  const released = await emptyGameSeat(supabase, seat);
+  if (!moving) {
+    await closeDepartedPlayerSessions(supabase, {
+      venueId: seat.venueId,
+      playerIds: (released.previous || []).map((p) => p.player_id),
+      memberIds: [memberId],
+    });
+  }
+  return released;
+}
+
+async function emptyGameSeat(supabase, { venueId, tableNumber, seatNumber }) {
   if (venueId == null || tableNumber == null || seatNumber == null) return { released: 0, error: null };
 
   const { data: tables, error: tableErr } = await supabase

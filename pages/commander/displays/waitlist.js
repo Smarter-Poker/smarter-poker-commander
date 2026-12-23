@@ -143,7 +143,7 @@ export function resolveWaitlistFreerollBadge(gameHeading, freerolls, nowIso = ne
       fr.settings?.off_peak_bonus?.enabled ? Number(fr.settings?.off_peak_bonus?.multiplier) || 0 : 0
     );
     const offPeakSchedule = fr.settings?.off_peak_schedule || fr.off_peak_schedule || '';
-    if (offPeakMult > bestMult && isWithinOffPeakWindow(nowIso, offPeakSchedule)) {
+    if (offPeakMult > bestMult && isWithinOffPeakWindow(nowIso, offPeakSchedule, fr.venue_time_zone)) {
       bestMult = offPeakMult;
       bestUnit = unitText;
     }

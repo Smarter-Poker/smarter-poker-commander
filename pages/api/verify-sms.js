@@ -29,13 +29,13 @@
  * transport accepted.
  */
 import crypto from 'crypto';
-import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
-import { trustedClientAddress } from '../../../src/lib/trustedClientAddress';
-import { createClient } from '../../../src/lib/supabaseServerClient';
-import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { checkSmsDestination, globalSendAllowed } from '../../../src/lib/commander/smsSendGuard';
-import { normalizePhone, signPhoneProof } from '../../../src/lib/commander/phoneProof';
-import { isTwilioConfigured, sendSMS } from '../../../src/lib/commander/twilio';
+import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
+import { trustedClientAddress } from '../../src/lib/trustedClientAddress';
+import { createClient } from '../../src/lib/supabaseServerClient';
+import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { checkSmsDestination, globalSendAllowed } from '../../src/lib/commander/smsSendGuard';
+import { normalizePhone, signPhoneProof } from '../../src/lib/commander/phoneProof';
+import { isTwilioConfigured, sendSMS } from '../../src/lib/commander/twilio';
 
 const SMS_CODE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 export const OTP_RESEND_SECONDS = 60;

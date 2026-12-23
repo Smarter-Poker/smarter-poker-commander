@@ -3226,7 +3226,7 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                 setToast({
                     type: 'success',
                     text: isTournScan
-                        ? `${payload.player_name} Seated & Verified At S${seatedAt}`
+                        ? `${payload.player_name} Verified At S${seatedAt}`
                         : `${payload.player_name} Seated At S${seatedAt}`,
                 });
                 broadcastChange('tables');

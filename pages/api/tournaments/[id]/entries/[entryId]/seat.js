@@ -16,7 +16,8 @@ import { LIVE_SEAT_STATUSES, rejectChangedDestination } from '../../../../../../
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
 
 import { seatHasChanged, matchEntrySnapshot, rejectChangedEntry } from '../../../../../../src/lib/commander/tournamentTicket';
-import { broadcastTableSync } from '../../../../../../src/lib/commander/tableTabletAuth';
+import { seatMovePatch } from '../../../../../../src/lib/commander/seatMovePatch';
+import { notifySeatTables } from '../../../../../../src/lib/commander/seatTableSync';
 
 let _supabase = null;
 function getSupabase() {
@@ -152,40 +153,20 @@ export default async function handler(req, res) {
       const fromTable = entry.table_number;
       const fromSeat = entry.seat_number;
 
-      // A player who is given a seat is sitting in it, so the status must say
-      // so. 'registered' (never seated), 'bagged' (returning from an overnight
-      // break) and 'alternate' (called off the list into a named chair) all
-      // advance to 'seated'.
-      //
-      // 'alternate' was missing, and it was the dangerous one. The partial
-      // index that enforces one-player-per-seat covers only
-      // ('registered','seated','active'), so an entry left as 'alternate'
-      // while holding a table and seat is INVISIBLE to it - the database will
-      // happily seat a second human in the same chair - and invisible to every
-      // JS occupancy probe too. The seat renders empty on the floor map while
-      // somebody is sitting in it, the player stays in the alternate queue and
-      // keeps getting "You Are Nth In Line", and promoteNextAlternate can seat
-      // them a second time elsewhere, silently blocking the first chair for
-      // the rest of the event. promote.js already writes 'seated' here.
-      const newStatus = ['registered', 'bagged', 'alternate'].includes(entry.status)
-        ? 'seated'
-        : entry.status;
-
+      // The chair, the status and the dealer check all come from one place, so a
+      // player sent to another table waits for that table's dealer.
       const moveId = randomUUID();
       const seatUpdatePayload = {
-        table_number: tableNum,
-        seat_number: seatNum,
-        status: newStatus,
+        ...seatMovePatch(entry, { table: tableNum, seat: seatNum }, {
+          actor: _g.display_name || _g.name || 'Staff',
+          metadata: {
+            correction_audit: { action: 'seat_correction', id: moveId, staff_id: _g.id, staff_name: _g.display_name || _g.name || null },
+            move_reason: 'seat_change'
+          }
+        }),
         ...(!(Number(entry.current_chips) > 0) && Number(tournament.starting_chips) > 0
           ? { current_chips: Number(tournament.starting_chips) }
           : {}),
-        metadata: {
-          ...(entry.metadata || {}),
-          last_moved_at: new Date().toISOString(),
-          correction_audit: { action: 'seat_correction', id: moveId, staff_id: _g.id, staff_name: _g.display_name || _g.name || null },
-          last_moved_from: { table: fromTable, seat: fromSeat },
-          move_reason: 'seat_change'
-        }
       };
       const write = getSupabase()
         .from('commander_tournament_entries')
@@ -208,20 +189,12 @@ export default async function handler(req, res) {
 
       if (!updated) return rejectChangedEntry(res);
 
-      broadcastTableSync({
+      notifySeatTables({
         venueId: tournament.venue_id,
         tournamentId,
-        tableNumber: tableNum,
+        tables: [tableNum, fromTable],
         reason: 'entry_seated',
       });
-      if (fromTable != null && Number(fromTable) !== tableNum) {
-        broadcastTableSync({
-          venueId: tournament.venue_id,
-          tournamentId,
-          tableNumber: fromTable,
-          reason: 'entry_seated',
-        });
-      }
 
       return res.status(200).json({
         success: true,

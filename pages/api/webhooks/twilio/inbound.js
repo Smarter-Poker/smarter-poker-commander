@@ -16,6 +16,7 @@ import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRole
 import { checkPlayerSelfExclusion } from '../../../../src/lib/commander/selfExclusionGuard';
 import { waitlistCapacity, WAITLIST_FULL_MESSAGE } from '../../../../src/lib/commander/venueSettings';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
+import { nextWaitlistPosition, normalizeStakes } from '../../../../src/lib/commander/waitlistPosition';
 
 let _supabase = null;
 function getSupabase() {
@@ -49,10 +50,6 @@ function normalizePhoneLast10(phone) {
   const digits = String(phone || '').replace(/\D/g, '');
   if (digits.length < 7) return '';
   return digits.slice(-10);
-}
-
-function normalizeStakes(stakes) {
-  return String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
 }
 
 function formatGameLabel(gameType, stakes) {
@@ -485,12 +482,25 @@ export default async function handler(req, res) {
         return sendTwiml(res, WAITLIST_FULL_MESSAGE);
       }
 
+      const joinedGame = {
+        gameType: String(matchedGame.game_type || 'nlh').toLowerCase(),
+        stakes: String(matchedGame.stakes || '').trim(),
+      };
+      const { position, error: positionErr } = await nextWaitlistPosition(supabase, {
+        venueId: matchedGame.venue_id, ...joinedGame,
+      });
+      if (positionErr) {
+        console.warn('[twilio-inbound] Waitlist position lookup failed:', positionErr.message);
+        return sendTwiml(res, 'We Could Not Add You To The Waitlist Right Now. Please See The Front Desk.');
+      }
+
       const { error: insertErr } = await supabase
         .from('commander_waitlist')
         .insert({
           venue_id: matchedGame.venue_id,
-          game_type: String(matchedGame.game_type || 'nlh').toLowerCase(),
-          stakes: String(matchedGame.stakes || '').trim(),
+          game_type: joinedGame.gameType,
+          stakes: joinedGame.stakes,
+          position,
           player_name: resolvedPlayerName || `SMS Player ${last10.slice(-4)}`,
           player_phone: fromPhone,
           status: 'waiting',
@@ -499,8 +509,8 @@ export default async function handler(req, res) {
         });
 
       if (insertErr) {
-        console.warn('[twilio-inbound] Waitlist join insert error:', insertErr.message);
-        return res.status(500).json({ error: 'Webhook Handler Failed' });
+        console.error('[twilio-inbound] Waitlist join insert error:', insertErr.message);
+        return sendTwiml(res, 'We Could Not Add You To The Waitlist Right Now. Please See The Front Desk.');
       }
 
       return sendTwiml(

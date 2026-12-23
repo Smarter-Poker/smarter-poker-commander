@@ -1,5 +1,6 @@
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardWriteStaff } from '../../../../src/lib/commander/auth';
+import { closeDepartedPlayerSessions } from '../../../../src/lib/commander/playerSessionClose';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { floorTransaction } from '../../../../src/lib/commander/floorOperationServer';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
@@ -52,6 +53,20 @@ export default async function handler(req, res) {
     }
     const plan = { game_id: gameId, dry_run: body.dry_run === true };
     if (!plan.dry_run) plan.expected = body.expected;
+    // Who is at the table, read before it empties: a player the break sends to
+    // the list instead of a seat has left the game, so their visit ends.
+    let seated = [];
+    if (!plan.dry_run) {
+      // A list that cannot be read never stops the break; Close Day ends those visits.
+      try {
+        const { data, error } = await getSupabase().from('commander_seats').select('player_id')
+          .eq('game_id', gameId).in('status', ['occupied', 'away']).limit(30);
+        if (error) throw error;
+        seated = data || [];
+      } catch (err) {
+        console.warn('[games/break] seat read warning:', err?.message || err);
+      }
+    }
     if (body.order === 'feeder') plan.order = 'feeder';
     let committed = false;
     const result = await floorTransaction(res, body.request_id, async p_key => {
@@ -64,7 +79,10 @@ export default async function handler(req, res) {
       }
       return answer;
     });
-    if (committed) await broadcastDealerRotationSync({ venueId: staff.venue_id, reason: 'table_broken' });
+    if (committed) {
+      await broadcastDealerRotationSync({ venueId: staff.venue_id, reason: 'table_broken' });
+      await closeDepartedPlayerSessions(getSupabase(), { venueId: staff.venue_id, playerIds: seated.map((s) => s.player_id) });
+    }
     return result;
   } catch (err) {
     try { reportApiError(err, req); } catch (_e) { console.warn('[games/break] report failed'); }

@@ -270,6 +270,7 @@ export default async function handler(req, res) {
         venueId: session.venue_id,
         tableNumber: session.table_number,
         seatNumber: session.seat_number,
+        memberId: session.member_id,
       });
       if (gameSeat.error) {
         console.error('[dealer/sessions/end] game seat clear warning:', gameSeat.error.message || gameSeat.error);

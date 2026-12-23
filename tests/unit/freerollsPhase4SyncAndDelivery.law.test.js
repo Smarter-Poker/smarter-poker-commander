@@ -141,11 +141,20 @@ function createInMemorySupabase(initialTables = {}, rpcHandlers = {}) {
 
   return {
     tables,
-    async rpc(fnName, params) {
-      if (Object.prototype.hasOwnProperty.call(rpcHandlers, fnName)) {
-        return rpcHandlers[fnName](params, tables);
-      }
-      return { data: null, error: { code: 'PGRST202', message: `Function ${fnName} not found` } };
+    // A function call is a query builder too: rows can be ordered, cut and paged.
+    rpc(fnName, params) {
+      const known = Object.prototype.hasOwnProperty.call(rpcHandlers, fnName);
+      const result = known
+        ? rpcHandlers[fnName](params, tables)
+        : { data: null, error: { code: 'PGRST202', message: `Function ${fnName} not found` } };
+      let rows = Array.isArray(result.data) ? [...result.data] : result.data;
+      const call = {
+        gt(col, val) { rows = rows.filter((r) => String(r[col]) > String(val)); return call; },
+        order(col) { if (Array.isArray(rows)) rows.sort((a, b) => (String(a[col]) < String(b[col]) ? -1 : 1)); return call; },
+        limit(n) { if (Array.isArray(rows)) rows = rows.slice(0, n); return call; },
+        then(ok, bad) { return Promise.resolve({ ...result, data: rows }).then(ok, bad); },
+      };
+      return call;
     },
     from(tableName) {
       if (!tables[tableName]) tables[tableName] = [];
@@ -386,47 +395,52 @@ describe('Phase 4 Sync Math, Ghost-Clock Integrity & Recurring Cadence Helpers',
   });
 
   it('computes exact off-peak interval intersection instead of point-in-time check_in_at', () => {
-    // Monday 2026-12-14 09:00-12:00 UTC against Mon-Thu 10:00 AM - 4:00 PM -> 120m overlap
+    // Monday 2026-12-14 09:00-12:00 in New York against Mon-Thu 10:00 AM - 4:00 PM -> 120m overlap
     expect(
       computeOffPeakOverlapMinutes(
-        '2026-12-14T09:00:00Z',
-        '2026-12-14T12:00:00Z',
-        'Mon-Thu 10:00 AM - 4:00 PM'
+        '2026-12-14T14:00:00Z',
+        '2026-12-14T17:00:00Z',
+        'Mon-Thu 10:00 AM - 4:00 PM',
+        'America/New_York'
       )
     ).toBe(120);
 
-    // Monday 15:55-22:00 UTC -> only 5m inside off-peak
+    // Monday 15:55-22:00 -> only 5m inside off-peak
     expect(
       computeOffPeakOverlapMinutes(
-        '2026-12-14T15:55:00Z',
-        '2026-12-14T22:00:00Z',
-        'Mon-Thu 10AM-4PM'
+        '2026-12-14T20:55:00Z',
+        '2026-12-15T03:00:00Z',
+        'Mon-Thu 10AM-4PM',
+        'America/New_York'
       )
     ).toBe(5);
 
     // Custom 24h HH:MM-HH:MM schedule on Friday (2026-12-18)
     expect(
       computeOffPeakOverlapMinutes(
-        '2026-12-18T08:00:00Z',
-        '2026-12-18T12:00:00Z',
-        'Mon-Fri 08:30-11:15'
+        '2026-12-18T13:00:00Z',
+        '2026-12-18T17:00:00Z',
+        'Mon-Fri 08:30-11:15',
+        'America/New_York'
       )
     ).toBe(165);
 
     // Late night & overnight wraparound custom schedule
     expect(
       computeOffPeakOverlapMinutes(
-        '2026-12-14T00:30:00Z',
-        '2026-12-14T03:00:00Z',
-        'Late Night 1AM-6AM'
+        '2026-12-14T05:30:00Z',
+        '2026-12-14T08:00:00Z',
+        'Late Night 1AM-6AM',
+        'America/New_York'
       )
     ).toBe(120);
 
     expect(
       computeOffPeakOverlapMinutes(
-        '2026-12-14T23:00:00Z',
-        '2026-12-15T01:30:00Z',
-        'Daily 22:00-02:00'
+        '2026-12-15T04:00:00Z',
+        '2026-12-15T06:30:00Z',
+        'Daily 22:00-02:00',
+        'America/New_York'
       )
     ).toBe(150);
   });
@@ -637,7 +651,7 @@ describe('Phase 4 Database Sync Engine, Sync API Route & Recurring Auto-Rollover
     expect(alice.session_breakdown[0]).toMatchObject({
       is_open_session: true,
       clamped_minutes: 510,
-      off_peak_minutes: 360, // 10:00..16:00 = 360m
+      off_peak_minutes: 150, // on the room's clock (Chicago): 4:00 AM..12:30 PM, off-peak from 10:00
     });
 
     const bob = quals.find((q) => q.player_id === 'p-2');

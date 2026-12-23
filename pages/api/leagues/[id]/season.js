@@ -387,7 +387,7 @@ async function handleView(req, res, league, staff) {
   if (view === 'roster_requests') {
     const { data: dbReqs, error: rrErr } = await sb
       .from('commander_league_roster_requests')
-      .select('id, team_name, captain_user_id, captain_name, request_type, target_player_name, replacing_player_name, notes, status, review_note, reviewed_by_staff, reviewed_at, created_at')
+      .select('id, team_name, captain_user_id, captain_name, request_type, target_player_name, replacing_player_name, notes, status, review_note, reviewed_by_staff_id, reviewed_at, created_at')
       .eq('league_id', league.id)
       .order('created_at', { ascending: false })
       .limit(200);
@@ -624,7 +624,14 @@ async function handleAction(req, res, league, staff) {
   if (STANDINGS_CHANGING_ACTIONS.includes(action) && await standingsArePublished(league)) {
     return sendError(res, 409, 'STANDINGS_FINALIZED', 'The Final Standings Are Published For Review. Reopen Them First To Change Points Or Players');
   }
-  return fn(req, res, league, staff, body, action);
+  try {
+    return await fn(req, res, league, staff, body, action);
+  } finally {
+    // The public board reads a stored copy. Every action can change what it
+    // shows (rules, visibility, status, players), so none has to remember to.
+    invalidateLeagueBoardCache(league.id);
+    await invalidateDbBoardSnapshot(getSupabase(), league.id);
+  }
 }
 
 /**
@@ -1999,7 +2006,7 @@ async function actGenerateSchedule(req, res, league, staff, body) {
   if (insErr) throw insErr;
 
   const createdList = created || [];
-  const firstLabel = formatDateKey(plannedStarts[0], tz);
+  const firstLabel = formatDateKey(businessDateKey(plannedStarts[0], tz));
   await writeLeagueAudit(
     sb,
     league,
@@ -2237,7 +2244,10 @@ async function actLaunchTocFinale(req, res, league, staff, body) {
     .insert({
       venue_id: venueId,
       name,
-      tournament_type: cfg.game_variant || 'NLH',
+      // The format (what the CHECK allows). The game goes in variant, as the
+      // season schedule generator writes it.
+      tournament_type: 'freezeout',
+      variant: cfg.game_variant,
       buyin_amount: buyinAmount,
       buyin_fee: 0,
       starting_chips: cfg.championship_base_stack || 20000,
@@ -2248,6 +2258,7 @@ async function actLaunchTocFinale(req, res, league, staff, body) {
         league_ids: [league.id],
         is_toc_finale: true,
         source_league_id: league.id,
+        game_variant: cfg.game_variant,
       },
     })
     .select('id, name, scheduled_start')
@@ -2272,25 +2283,48 @@ async function actLaunchTocFinale(req, res, league, staff, body) {
   const { error: eErr } = await sb.from('commander_tournament_entries').insert(entryRows);
   if (eErr) throw eErr;
 
-  let printJobsQueued = 0;
-  try {
-    const voucherLines = qualifiers.slice(0, 60).map((q) => ({
+  // Vouchers are 'custom' jobs: the job_type CHECK has no voucher type, and the
+  // Print Station prints a custom job by its receipt_kind.
+  const { timeZone } = await fetchVenueBusinessContext(sb, venueId);
+  const startsLabel = new Date(tournament.scheduled_start || scheduledStart)
+    .toLocaleString('en-US', { timeZone: timeZone || 'America/Chicago', dateStyle: 'medium', timeStyle: 'short' });
+  const voucherJobs = qualifiers.map((q) => {
+    const playerName = q.player_name || 'Qualifier';
+    const chips = Number(q.championship_chips) || Number(cfg.championship_base_stack) || 20000;
+    return {
       venue_id: venueId,
-      job_type: 'toc_seat_voucher',
+      tournament_id: tournament.id,
+      job_type: 'custom',
       status: 'queued',
+      source: 'toc_seat_voucher',
+      title: `TOC Seat Voucher: ${playerName}`,
+      receipt_count: 1,
+      created_by: staffUuid(staff),
       payload: {
-        tournament_id: tournament.id,
-        tournament_name: tournament.name,
-        league_name: league.name,
-        player_name: q.player_name || 'Qualifier',
-        rank: q.rank,
-        points: q.points,
-        starting_chips: Number(q.championship_chips) || Number(cfg.championship_base_stack) || 20000,
+        receipts: [{
+          receipt_kind: 'cashier_receipt',
+          voucher_kind: 'toc_seat_voucher',
+          venueName: staff?.venue_name || 'Club Commander',
+          title: 'TOC Finale Seat Voucher',
+          subtitle: league.name,
+          lines: [
+            { label: 'Player', value: playerName },
+            { label: 'Event', value: tournament.name },
+            { label: 'Starts', value: startsLabel },
+            { label: 'League Rank', value: String(q.rank ?? '') },
+            { label: 'League Points', value: String(q.points ?? '') },
+          ],
+          total: `${chips.toLocaleString('en-US')} Chips`,
+          footer: ['Present This Voucher At Registration', 'Smarter.Poker Club Commander'],
+        }],
       },
-    }));
-    const { error: pErr } = await sb.from('commander_print_jobs').insert(voucherLines);
-    if (!pErr) printJobsQueued = voucherLines.length;
-  } catch { /* non-fatal if print jobs table unavailable in mocks */ }
+    };
+  });
+  // The finale and its entries are saved by now, so a printing fault is
+  // reported in the answer instead of failing the launch.
+  const { error: printErr } = await sb.from('commander_print_jobs').insert(voucherJobs);
+  if (printErr) console.error('[leagues/season] TOC vouchers were not queued:', printErr.message || printErr);
+  const printJobsQueued = printErr ? 0 : voucherJobs.length;
 
   await writeLeagueAudit(
     sb,
@@ -2308,6 +2342,7 @@ async function actLaunchTocFinale(req, res, league, staff, body) {
       tournament_name: tournament.name,
       registered_count: qualifiers.length,
       print_jobs_queued: printJobsQueued,
+      print_error: printErr ? 'Seat Vouchers Were Not Sent To The Print Station' : null,
     },
   });
 }
@@ -2489,8 +2524,8 @@ async function actMergeDuplicateAlias(req, res, league, staff, body) {
 async function actReviewRosterRequest(req, res, league, staff, body) {
   if (!requireRole(res, staff, LEAGUE_SUPERVISOR_ROLES, 'Reviewing Roster Requests')) return;
   const requestId = String(body.request_id || '').trim();
-  const decision = body.decision === 'approved' ? 'approved' : (body.decision === 'rejected' ? 'rejected' : '');
-  if (!requestId || !decision) {
+  const { decision } = body;
+  if (!requestId || !['approved', 'rejected'].includes(decision)) {
     return sendError(res, 400, 'VALIDATION_ERROR', 'Request Id And Decision (approved Or rejected) Required');
   }
   const sb = getSupabase();
@@ -2513,7 +2548,7 @@ async function actReviewRosterRequest(req, res, league, staff, body) {
         .update({
           status: decision,
           review_note: reviewNote,
-          reviewed_by_staff: reviewer,
+          reviewed_by_staff_id: staffUuid(staff),
           reviewed_at: reviewedAt,
         })
         .eq('id', requestId)
@@ -2521,7 +2556,7 @@ async function actReviewRosterRequest(req, res, league, staff, body) {
         .select('*')
         .maybeSingle();
       if (updErr) throw updErr;
-      updatedReq = updRow || { ...dbRow, status: decision, review_note: reviewNote, reviewed_by_staff: reviewer, reviewed_at: reviewedAt };
+      updatedReq = updRow || { ...dbRow, status: decision, review_note: reviewNote, reviewed_by_staff_id: staffUuid(staff), reviewed_at: reviewedAt };
     }
   }
 
@@ -2974,62 +3009,72 @@ async function actPayDuesComp(req, res, league, staff, body) {
   }
 
   const curBalance = Number(member.comp_balance) || 0;
-  if (curBalance < amount) {
-    return sendError(res, 409, 'INSUFFICIENT_COMP_BALANCE', `Insufficient Comp Balance ($${curBalance.toFixed(2)} Available, $${amount.toFixed(2)} Required)`);
-  }
-
-  const nextBalance = Math.round((curBalance - amount) * 100) / 100;
-  const prevRedeemed = Number(member.comp_lifetime_redeemed) || 0;
-  const nextRedeemed = Math.round((prevRedeemed + amount) * 100) / 100;
-  const receiptRef = `COMP-DUES-${league.id.slice(0, 6).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
   const fullName = [member.first_name, member.last_name].filter(Boolean).join(' ').trim() || 'Member';
   const nowIso = new Date().toISOString();
+  const duesKey = `league_dues:${league.id}:${member.id}`;
+  let receiptRef = `COMP-DUES-${league.id.slice(0, 6).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
+  let balanceAfter = Math.round((curBalance - amount) * 100) / 100;
 
-  // Optimistic concurrency guard: only deduct if comp_balance still matches
-  const { data: updatedMember, error: balErr } = await sb
-    .from('commander_members')
-    .update({
-      comp_balance: nextBalance,
-      comp_lifetime_redeemed: nextRedeemed,
-    })
-    .eq('id', member.id)
-    .eq('venue_id', venueId)
-    .eq('comp_balance', curBalance)
-    .select('id, comp_balance')
-    .maybeSingle();
-  if (balErr) throw balErr;
-  if (!updatedMember) {
-    return sendError(res, 409, 'COMP_BALANCE_CONFLICT', 'Comp Balance Changed Concurrently. Retry Checkout');
-  }
+  // Dues already on the comp ledger while the roster is unpaid (checked
+  // above) mean an earlier attempt stopped part way. Finish it on that entry;
+  // the comps are not taken twice.
+  const { data: taken, error: takenErr } = await sb.from('commander_member_comp_log')
+    .select('id, notes').eq('idempotency_key', duesKey).maybeSingle();
+  if (takenErr) throw takenErr;
+  if (taken) {
+    const { data: voided, error: voidedErr } = await sb.from('commander_member_comp_log')
+      .select('id').eq('venue_id', venueId).eq('type', 'void').like('notes', `VOID-REF:${taken.id} |%`).limit(1);
+    if (voidedErr) throw voidedErr;
+    if (voided?.length) return sendError(res, 409, 'DUES_VOIDED', 'This Dues Payment Was Voided. Collect The Dues At The Cage');
+    receiptRef = taken.notes || receiptRef;
+    balanceAfter = curBalance;
+  } else {
+    if (curBalance < amount) {
+      return sendError(res, 409, 'INSUFFICIENT_COMP_BALANCE', `Insufficient Comp Balance ($${curBalance.toFixed(2)} Available, $${amount.toFixed(2)} Required)`);
+    }
+    const prevRedeemed = Number(member.comp_lifetime_redeemed) || 0;
+    const nextRedeemed = Math.round((prevRedeemed + amount) * 100) / 100;
 
-  const refundBalanceOnFailure = async () => {
-    const { error: rbErr } = await sb
+    // Optimistic concurrency guard: only deduct if comp_balance still matches
+    const { data: updatedMember, error: balErr } = await sb
       .from('commander_members')
-      .update({
-        comp_balance: curBalance,
-        comp_lifetime_redeemed: prevRedeemed,
-      })
+      .update({ comp_balance: balanceAfter, comp_lifetime_redeemed: nextRedeemed })
       .eq('id', member.id)
       .eq('venue_id', venueId)
-      .eq('comp_balance', nextBalance);
-    if (rbErr) console.error('[leagues/season] CRITICAL comp refund rollback failed:', rbErr.message || rbErr);
-  };
+      .eq('comp_balance', curBalance)
+      .select('id, comp_balance')
+      .maybeSingle();
+    if (balErr) throw balErr;
+    if (!updatedMember) {
+      return sendError(res, 409, 'COMP_BALANCE_CONFLICT', 'Comp Balance Changed Concurrently. Retry Checkout');
+    }
 
-  const { error: logErr } = await sb.from('commander_member_comp_log').insert({
-    member_id: member.id,
-    venue_id: venueId,
-    type: 'redeem',
-    amount: -amount,
-    balance_after: nextBalance,
-    comp_category: 'league_dues',
-    reason: `League Season Dues: ${league.name}`,
-    processed_by: staffUuid(staff),
-    idempotency_key: `league_dues:${league.id}:${member.id}`,
-    notes: receiptRef,
-  });
-  if (logErr) {
-    await refundBalanceOnFailure();
-    throw logErr;
+    const refundBalanceOnFailure = async () => {
+      const { error: rbErr } = await sb
+        .from('commander_members')
+        .update({ comp_balance: curBalance, comp_lifetime_redeemed: prevRedeemed })
+        .eq('id', member.id)
+        .eq('venue_id', venueId)
+        .eq('comp_balance', balanceAfter);
+      if (rbErr) console.error('[leagues/season] CRITICAL comp refund rollback failed:', rbErr.message || rbErr);
+    };
+
+    const { error: logErr } = await sb.from('commander_member_comp_log').insert({
+      member_id: member.id,
+      venue_id: venueId,
+      type: 'redeem',
+      amount: -amount,
+      balance_after: balanceAfter,
+      comp_category: 'league_dues',
+      reason: `League Season Dues: ${league.name}`,
+      processed_by: staffUuid(staff),
+      idempotency_key: duesKey,
+      notes: receiptRef,
+    });
+    if (logErr) {
+      await refundBalanceOnFailure();
+      throw logErr;
+    }
   }
 
   const { error: memErr } = await sb.from('commander_league_memberships').upsert(
@@ -3049,10 +3094,9 @@ async function actPayDuesComp(req, res, league, staff, body) {
     },
     { onConflict: 'league_id,player_key' }
   );
-  if (memErr) {
-    await refundBalanceOnFailure();
-    throw memErr;
-  }
+  // The deduction and its ledger entry stand together. Refunding only the
+  // balance left an entry that blocked every retry; the retry finishes above.
+  if (memErr) throw memErr;
 
   await writeLeagueAudit(
     sb,
@@ -3060,7 +3104,7 @@ async function actPayDuesComp(req, res, league, staff, body) {
     staff,
     'dues_paid_comp',
     `Collected $${amount.toFixed(2)} season dues via comp balance for ${fullName}`,
-    { member_id: member.id, amount, balance_before: curBalance, balance_after: nextBalance, receipt_ref: receiptRef }
+    { member_id: member.id, amount, balance_before: curBalance, balance_after: balanceAfter, receipt_ref: receiptRef }
   );
 
   invalidateLeagueBoardCache(league.id);
@@ -3074,8 +3118,8 @@ async function actPayDuesComp(req, res, league, staff, body) {
       player_name: fullName,
       amount,
       balance_before: curBalance,
-      balance_after: nextBalance,
-      remaining_comp_balance: nextBalance,
+      balance_after: balanceAfter,
+      remaining_comp_balance: balanceAfter,
       receipt_ref: receiptRef,
     },
   });

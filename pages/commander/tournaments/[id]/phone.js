@@ -25,6 +25,7 @@ import {
   publicClockQuery,
   publicClockView,
 } from '../../../../src/lib/commander/clockPublicView';
+import { registerBreakAlert } from '../../../../src/lib/commander/breakAlertClient';
 import { formatClockChips, formatClockMoney } from '../../../../src/lib/commander/clockLayout';
 import styles from '../../../../styles/ClockPhone.module.css';
 
@@ -39,6 +40,8 @@ const PHONE_ES_OVERRIDES = Object.freeze({
   'resume alert': 'Alerta De Reanudacion',
   'alert me before resume': 'Avisarme Antes De Reanudar',
   'alerts on': 'Alertas Activas',
+  'this phone could not be registered for alerts': 'No Se Pudo Registrar Este Telefono Para Las Alertas',
+  'keep this page open to get the alert': 'Mantenga Esta Pagina Abierta Para Recibir La Alerta',
   'resumes in': 'Reanuda En',
   'awaiting td resume': 'Esperando Al Director',
   'dismiss': 'Cerrar',
@@ -80,6 +83,7 @@ export default function TournamentClockPhone() {
   const [locale, setLocale] = useState('en');
   const [alertsOn, setAlertsOn] = useState(false);
   const [resumeBanner, setResumeBanner] = useState(null);
+  const [registerFailed, setRegisterFailed] = useState(false);
   const [colorUpDetails, setColorUpDetails] = useState(null);
   const eventRef = useRef(null);
   const tilesRef = useRef(null);
@@ -165,6 +169,7 @@ export default function TournamentClockPhone() {
         else window.localStorage.removeItem(`commander_phone_alert_${id}`);
       } catch { /* storage blocked */ }
     }
+    setRegisterFailed(false);
     if (next) {
       if (typeof Notification !== 'undefined' && typeof Notification.requestPermission === 'function' && Notification.permission === 'default') {
         try { await Notification.requestPermission(); } catch { /* ignore */ }
@@ -174,16 +179,7 @@ export default function TournamentClockPhone() {
           const registration = await navigator.serviceWorker.ready;
           const existingSub = await registration?.pushManager?.getSubscription?.();
           const subJson = existingSub?.toJSON ? existingSub.toJSON() : existingSub || null;
-          const hasValidPushSub = Boolean(subJson?.endpoint && subJson?.keys?.p256dh && subJson?.keys?.auth);
-          await fetch(`/api/commander/tournaments/${encodeURIComponent(id)}/break-alert`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(
-              hasValidPushSub
-                ? { subscription: subJson, locale }
-                : { channel: 'browser', locale }
-            ),
-          }).catch(() => {});
+          setRegisterFailed(!(await registerBreakAlert({ tournamentId: id, subscription: subJson, locale })));
         } catch { /* gracefully keep local notification + chime fallback */ }
       }
       playPhoneGentleChime();
@@ -340,6 +336,13 @@ export default function TournamentClockPhone() {
               )}
             </header>
 
+            {alertsOn && (
+              // The alert is raised by this page, so it needs the page open
+              // whether or not the server took the registration.
+              <p role="status" className={styles.flag} style={{ margin: 0 }} data-testid="phone-alert-note">
+                {registerFailed ? `${tr('This Phone Could Not Be Registered For Alerts')}. ` : ''}{tr('Keep This Page Open To Get The Alert')}
+              </p>
+            )}
             {resumeBanner && (
               <section
                 role="alert"

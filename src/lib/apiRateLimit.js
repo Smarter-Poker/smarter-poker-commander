@@ -26,7 +26,7 @@
  *     value is whatever the client typed, so a new value per request minted a
  *     new counter per request. The address is now x-real-ip (set by Vercel's
  *     edge), else the RIGHTMOST X-Forwarded-For value, else the socket: the
- *     same rule pages/api/commander/verify-sms.js already used.
+ *     same rule pages/api/verify-sms.js already used.
  *  Pinned by tests/unit/rateLimitOneCounterPerCap.law.test.js.
  *
  * 2026-12-21 (RATELIMIT-VERIFIED-ACCOUNT-1):

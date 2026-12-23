@@ -17,6 +17,7 @@ import { businessDateKey, businessDayRange, isDateKey } from '../../src/lib/comm
 import { sweepSessionBonuses } from '../../src/lib/commander/loyaltyAwards';
 import { fetchVenueBusinessContext } from '../../src/lib/commander/venueTimeZone';
 import { parseBreakMeta, encodeNotesWithBreak, computeNetHoursWorked } from './time-clock';
+import { closeAllPlayerSessions } from '../../src/lib/commander/playerSessionClose';
 import { releaseAllTableSeatsForVenue } from '../../src/lib/commander/tableSeatMirror';
 import { noteWrite } from '../../src/lib/commander/writeGuard';
 import { captureRoomSnapshot, findRestorableSnapshot, restoreRoomSnapshot, summarizeSnapshot, SNAPSHOT_ACTION } from '../../src/lib/commander/roomSnapshot';
@@ -875,6 +876,10 @@ async function forceCloseRoom(req, res, staff) {
     const { error: tableSeatsErr } = await releaseAllTableSeatsForVenue(supabase, venueId);
     if (tableSeatsErr) throw tableSeatsErr;
 
+    // Everyone has left, so every open visit ends with the day.
+    const visits = await closeAllPlayerSessions(supabase, { venueId, nowIso });
+    counts.player_visits_closed = visits.closed;
+
     // 4b-3. Resolve floor calls nobody closed. Left open, last night's call
     // greets the morning shift as a day-old priority alert on every screen.
     const { data: resolvedCalls, error: callsErr } = await supabase
@@ -1548,6 +1553,7 @@ async function closeDay(req, res, staff) {
           updated_by: verifiedCloserId,
         }, { onConflict: 'venue_id' });
       if (roomCloseErr) throw roomCloseErr;
+      await closeAllPlayerSessions(supabase, { venueId });
       resultingRoomOpen = false;
     }
 

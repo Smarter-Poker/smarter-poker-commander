@@ -58,6 +58,7 @@ vi.mock('../../src/components/commander/tablets/TabletWave3Overlays', () => ({
     tabletOfflineQueue: {
         getPendingTabletActions: () => [], getPendingVerifyEntryIds: () => new Set(),
         flushTabletOfflineQueue: async () => ({ succeeded: 0 }), clearTabletOfflineQueue: vi.fn(),
+        createTabletIdempotencyKey: () => 'key-1', isTabletNetworkError: () => false,
     },
     tabletTelemetry: { collectTabletTelemetry: async () => null },
 }));
@@ -99,6 +100,7 @@ const pageImports = {
     '../../../src/lib/commander/tabletCredentialClient': await import('../../src/lib/commander/tabletCredentialClient'),
     '../../../src/components/commander/shared/Satin': await import('../../src/components/commander/shared/Satin'),
     '../../../src/lib/commander/staffPinRules': await import('../../src/lib/commander/staffPinRules'),
+    '../../../src/lib/commander/seatAwayTimer': await import('../../src/lib/commander/seatAwayTimer'),
     '../../../src/lib/commander/tabletDeviceHooks': await import('../../src/lib/commander/tabletDeviceHooks'),
     '../../../src/components/commander/tablets/TabletWave3Overlays': await import('../../src/components/commander/tablets/TabletWave3Overlays'),
     '../../../src/lib/commander/offlineQueue': await import('../../src/lib/commander/offlineQueue'),
@@ -305,5 +307,53 @@ describe('Full-card player action PIN handoff', () => {
             player_seat: '3', player_session: 'session-1', player_occupancy: 'occupancy-1', player_entry: 'entry-1', player_member: 'member-1',
         });
         expect(tabletPlayerActionTarget({ number: 3, player: null }, 'staff')).toBeNull();
+    });
+});
+
+describe('an away timer belongs to the player it was started for', () => {
+    const KEY = 'commander_seat_timers_42_t4';
+    const store = (occupant) => window.localStorage.setItem(KEY, JSON.stringify({
+        1: { kind: 'tmw', label: 'Away / TMW (15m)', shortLabel: 'AWAY', expiresAt: testState.now - 1000, playerName: 'River Player', ...(occupant ? { occupant } : {}) },
+    }));
+
+    it('still calls time on the same sitting, and not on the next player in the seat', async () => {
+        store('session:session-1');
+        await loadSeat();
+        expect(await screen.findByText('PICK UP 0:00')).toBeTruthy();
+        cleanup();
+        Object.assign(testState.data.players[0], { session_id: 'session-2', player_name: 'Turn Player' });
+        render(React.createElement(TabletDisplay));
+        await screen.findByRole('button', { name: 'Seat 1 - Turn Player' });
+        expect(screen.queryByText('PICK UP 0:00')).toBeNull();
+    });
+
+    it('drops a timer that does not say whose it is', async () => {
+        store(null);
+        await loadSeat();
+        expect(screen.queryByText('PICK UP 0:00')).toBeNull();
+    });
+});
+
+describe('verifying a player who was moved to another table', () => {
+    it('says so and reloads the table instead of asking to pair the tablet again', async () => {
+        testState.data.table.tournament_id = 'tournament-1';
+        testState.data.tournament = { name: 'Nightly Bounty' };
+        Object.assign(testState.data.players[0], {
+            is_tournament_player: true, tournament_id: 'tournament-1', entry_id: 'entry-1', session_id: 'tournament-entry-1',
+            verified: false, pending_verification: true, session_status: 'active', has_time_clock: false,
+        });
+        const base = fetch.getMockImplementation();
+        fetch.mockImplementation(async (url, init) => (String(url).includes('/verify')
+            ? reply({ success: false, code: 'WRONG_TABLE', error: { code: 'TABLE_MISMATCH', message: 'Device Credential Is Locked To Another Table' } }, 403)
+            : base(url, init)));
+        render(React.createElement(TabletDisplay));
+        const seat = await screen.findByRole('group', { name: /Seat 1 - River Player/ });
+        const verify = within(seat).getByRole('button', { name: /Verify/ });
+        const reads = () => fetch.mock.calls.filter(([url]) => String(url).includes('/dealer/tablet-data?')).length;
+        const before = reads();
+        fireEvent.click(verify);
+        await screen.findByText('Device Credential Is Locked To Another Table');
+        expect(screen.queryByTestId('tablet-pin-modal')).toBeNull();
+        expect(reads()).toBeGreaterThan(before);
     });
 });

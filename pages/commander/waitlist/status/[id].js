@@ -768,7 +768,10 @@ function PersonalStatus({ router, id }) {
                 </SatinButton>}
               </div>}
 
-              {selfKey && !entry?.checked_in_at && (
+              {selfKey && !entry?.checked_in_at && entry?.gps_checkin_available === false && (
+                <p className="text-sm font-semibold text-center text-[#F2F7FF]">{t(lang, 'checkInAtFrontDesk', 'Check In With The Front Desk When You Arrive')}</p>
+              )}
+              {selfKey && !entry?.checked_in_at && entry?.gps_checkin_available !== false && (
                 <SatinButton variant="primary"
                   type="button"
                   onClick={handleImHere}
