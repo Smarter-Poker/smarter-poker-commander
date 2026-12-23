@@ -65,7 +65,7 @@ table it fed. Without `order` the break is unchanged, preview hash included. Pla
 ## Migrations (install in this order)
 
 1. `supabase/migrations/20261223054312_commander_waitlist_rename_and_split.sql`
-2. `supabase/migrations/20261223051732_commander_feeder_order_and_feeder_break.sql`
+2. `supabase/migrations/20261223102345_commander_feeder_order_and_feeder_break.sql`
 
 The second replaces five installed functions with production's own bodies (read 2026-12-22, identical to this
 repository's latest definitions) plus the changes above. Neither is installed by this change.
@@ -84,7 +84,8 @@ that is a known game, so neither form can start a second spelling. A new name on
 game list first (`customGameName.js`); that list is owner and manager work, so the signing PIN must be one.
 
 `POST /games/:id/break` refuses a feeder break review when the database planned an ordinary break
-(`FEEDER_BREAK_UNAVAILABLE`), so this release is safe before `20261223051732` is installed.
+(`FEEDER_BREAK_UNAVAILABLE`), so the release was safe before `20261223102345` was installed (2026-12-23 04:23 CT, after the schema freeze; every
+function body in production matches the file by md5).
 
 First load budget: the feeder panel had put 2.6 kB on the tablet and nine new lazy files had grown the webpack runtime
 every page downloads. The panel is now lazy on both tablet pages, the desk's game tools are one lazy file

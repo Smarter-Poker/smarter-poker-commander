@@ -12,7 +12,7 @@ Screens of the new dialogs (static harness with the repo's CSS, not the live des
 
 1. `supabase/migrations/20261223054312_commander_waitlist_rename_and_split.sql`
    New: `commander_waitlist_rename_game`, `commander_waitlist_split_table`, helper `commander_waitlist_game_spelling`.
-2. `supabase/migrations/20261223051732_commander_feeder_order_and_feeder_break.sql`
+2. `supabase/migrations/20261223102345_commander_feeder_order_and_feeder_break.sql`
    New: `commander_seat_time_after_move`. Replaces five installed functions: `commander_floor_move`,
    `commander_floor_table_change_seat`, `commander_tablet_move_untimed_seat`, `commander_seat_waitlist_atomic`,
    `commander_floor_break`. Their bodies are production's `pg_get_functiondef` (read 2026-12-22; I verified all five

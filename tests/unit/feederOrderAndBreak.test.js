@@ -178,8 +178,8 @@ describe('the moves the API writes itself (timed session move, scan-in at a new 
   });
 });
 
-describe('the database rule (20261223051732)', () => {
-  const sql = read('supabase/migrations/20261223051732_commander_feeder_order_and_feeder_break.sql');
+describe('the database rule (20261223102345)', () => {
+  const sql = read('supabase/migrations/20261223102345_commander_feeder_order_and_feeder_break.sql');
   const body = name => {
     const start = sql.indexOf(`CREATE OR REPLACE FUNCTION public.${name}(`);
     return sql.slice(start, sql.indexOf('$function$;', start));
@@ -220,7 +220,7 @@ describe('the database rule (20261223051732)', () => {
     expect(sql).not.toMatch(/SECURITY DEFINER/i);
     expect(sql).toMatch(/revoke all on function public\.commander_floor_move\(integer,uuid,jsonb\),[\s\S]*from public,anon,authenticated;/);
     const ci = read('scripts/ci/test-floor-operations.sh');
-    const install = ci.indexOf('feeder_migration="supabase/migrations/20261223051732_commander_feeder_order_and_feeder_break.sql"');
+    const install = ci.indexOf('feeder_migration="supabase/migrations/20261223102345_commander_feeder_order_and_feeder_break.sql"');
     expect(install).toBeGreaterThan(ci.indexOf('-f supabase/migrations/20261214202500_commander_atomic_untimed_tablet_move.sql'));
     const after = ci.slice(install, ci.indexOf('createdb tabletchips'));
     for (const proof of ['feeder-order-proof', 'tablet-untimed-move-proof', 'tablet-cash-chip-moves-proof', 'floor-wave3-atomic-proof', 'floor-break-proof']) {
@@ -371,7 +371,7 @@ describe('the feeder dialogs and files', () => {
     expect(read('src/components/commander/waitlist/BreakFeederDialog.jsx')).toContain('id="waitlist-break-feeder"');
     for (const file of ['src/components/commander/waitlist/BreakFeederDialog.jsx', 'src/components/commander/waitlist/FeederOrderSetting.jsx',
       'src/lib/commander/feederBreak.js', 'src/lib/commander/feederOrder.js', 'src/lib/commander/feederOrderServer.js',
-      'supabase/migrations/20261223051732_commander_feeder_order_and_feeder_break.sql', 'tests/fixtures/feeder-order-proof.sql']) {
+      'supabase/migrations/20261223102345_commander_feeder_order_and_feeder_break.sql', 'tests/fixtures/feeder-order-proof.sql']) {
       expect(read(file), file).not.toMatch(/[\u2012-\u2015]|\p{Extended_Pictographic}/u);
       expect(read(file), file).not.toMatch(/yellow|gold|amber|#(?:ff[c-f][0-9a-f][0-7][0-9a-f]|fbbf24|f59e0b|facc15|eab308)\b/i);
     }
