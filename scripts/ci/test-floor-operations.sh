@@ -350,7 +350,7 @@ psql -Xq -v ON_ERROR_STOP=1 \
 # broken into its main game longest seated first. The migration replaces the four latest floor
 # functions (move, table change, tablet seat move, break), so it installs after them and every
 # proof of those functions runs again on the replaced bodies.
-feeder_migration="supabase/migrations/20261223051732_commander_feeder_order_and_feeder_break.sql"
+feeder_migration="supabase/migrations/20261223102345_commander_feeder_order_and_feeder_break.sql"
 psql -Xq -v ON_ERROR_STOP=1 -f "$feeder_migration" -f "$feeder_migration" \
   -f tests/fixtures/feeder-order-proof.sql \
   -f tests/fixtures/tablet-untimed-move-proof.sql \

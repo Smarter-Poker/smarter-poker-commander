@@ -14,7 +14,7 @@
  *
  * A player who moves to a different game always starts a new time. The same
  * rule is installed in the database as commander_seat_time_after_move
- * (20261223051732); seatTimeAfterMove is its mirror for the two moves the API
+ * (20261223102345); seatTimeAfterMove is its mirror for the two moves the API
  * still writes itself (a timed session moved from a tablet).
  */
 import { waitlistGameKey } from './waitlistGameChoices';
