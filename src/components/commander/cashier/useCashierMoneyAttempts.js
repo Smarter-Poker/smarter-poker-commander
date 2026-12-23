@@ -1,7 +1,8 @@
 /** One retry key per money operation, and automatic on-reload recovery for lost answers across Buy-In, Cage Ops, Add Time, and Membership. */
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { createMoneyAttempts } from '../../../lib/commander/moneyAttempt';
-import { generateCashierUuid } from './cashierPageBasics';
+import { ATTEMPT_UNKNOWN_TEXT, createMoneyAttempts } from '../../../lib/commander/moneyAttempt';
+import { generateCashierUuid, loadCashierUtils } from './cashierPageBasics';
+import { resendMoneyAttempt } from './cashierMoneyRequest';
 
 const PREPAID_PREFIX = 'commander.prepaid.';
 const MEMBERSHIP_PREFIX = 'commander.membership.';
@@ -50,48 +51,76 @@ export function useCashierMoneyAttempts({
   setCageOpMode,
   setShowAddTime,
   setShowMembership,
+  setSelectedPlayer,
+  receiptOptions,
+  onPrintFailed,
   fetchData,
 }) {
   // A money operation whose answer was lost: { key, label, slotKey? }, kept across a reload.
   const [unconfirmed, setUnconfirmed] = useState(null);
+  const unconfirmedRef = useRef(null);
+  // The same operation with its frozen request, while this page is still open.
+  const [networkRetryAttempt, setNetworkRetryAttempt] = useState(null);
+  const [retryingNetworkAttempt, setRetryingNetworkAttempt] = useState(false);
+  const retryingRef = useRef(false);
   // A press whose answer was lost keeps its key, so pressing again never records it twice.
   const moneyAttemptsRef = useRef(null);
   if (!moneyAttemptsRef.current) moneyAttemptsRef.current = createMoneyAttempts(() => `cashier_${generateCashierUuid()}`);
 
   const unconfirmedSlot = venueId ? `commander.cashier.unconfirmed.${venueId}` : null;
 
+  const showUnconfirmed = useCallback((attempt) => {
+    unconfirmedRef.current = attempt;
+    setUnconfirmed(attempt);
+  }, []);
+
   const rememberUnconfirmed = useCallback((attempt) => {
-    setUnconfirmed((prev) => {
-      if (!attempt && prev?.slotKey) {
-        try { sessionStorage.removeItem(prev.slotKey); } catch { /* ignore */ }
-      }
-      return attempt;
-    });
+    showUnconfirmed(attempt);
     try {
-      if (!unconfirmedSlot) return;
-      if (attempt && !attempt.slotKey) sessionStorage.setItem(unconfirmedSlot, JSON.stringify(attempt));
-      else if (!attempt) sessionStorage.removeItem(unconfirmedSlot);
+      if (unconfirmedSlot && !attempt.slotKey) sessionStorage.setItem(unconfirmedSlot, JSON.stringify({ key: attempt.key, label: attempt.label }));
     } catch { /* the notice still shows until a reload */ }
-  }, [unconfirmedSlot]);
+  }, [unconfirmedSlot, showUnconfirmed]);
+
+  /**
+   * One operation is settled or dismissed. Only the notice, the retry and the
+   * saved slot of THAT key are cleared: another sale is no answer to it.
+   */
+  const clearAttempt = useCallback((key) => {
+    setNetworkRetryAttempt((prev) => (prev?.key === key ? null : prev));
+    const shown = unconfirmedRef.current;
+    if (!key || shown?.key !== key) return;
+    try {
+      if (shown.slotKey) sessionStorage.removeItem(shown.slotKey);
+      else if (unconfirmedSlot) sessionStorage.removeItem(unconfirmedSlot);
+    } catch { /* ignore */ }
+    showUnconfirmed(findPendingSessionMoneyAttempt(venueId));
+  }, [unconfirmedSlot, venueId, showUnconfirmed]);
+
+  /** An attempt to retry, or (null, key) once the operation under that key is settled. */
+  const offerNetworkRetry = useCallback((attempt, settledKey) => {
+    if (attempt) setNetworkRetryAttempt(attempt);
+    else clearAttempt(settledKey);
+  }, [clearAttempt]);
+
+  /** The offer to retry is put away; the notice and the key stay until an answer settles them. */
+  const dismissNetworkRetry = useCallback(() => setNetworkRetryAttempt(null), []);
 
   useEffect(() => {
     if (!unconfirmedSlot) return;
     try {
       const saved = JSON.parse(sessionStorage.getItem(unconfirmedSlot));
       if (saved?.key && saved?.label) {
-        setUnconfirmed(saved);
+        showUnconfirmed(saved);
         return;
       }
     } catch { /* nothing saved in primary slot */ }
-    const discovered = findPendingSessionMoneyAttempt(venueId);
-    setUnconfirmed(discovered);
-  }, [unconfirmedSlot, venueId]);
+    showUnconfirmed(findPendingSessionMoneyAttempt(venueId));
+  }, [unconfirmedSlot, venueId, showUnconfirmed]);
 
-  // After a press: an unknown outcome is remembered, a known one clears the notice.
-  const trackAttempt = (known, label) => {
-    const key = moneyAttemptsRef.current.openKey();
-    if (!known && key) rememberUnconfirmed({ key, label });
-    else if (known) rememberUnconfirmed(null);
+  // After a press: an operation still owed an answer is remembered, a settled one clears its own notice.
+  const trackAttempt = (known, label, key) => {
+    if (!known) rememberUnconfirmed({ key, label });
+    else if (!moneyAttemptsRef.current.isOpen(key)) clearAttempt(key);
   };
 
   // The server has it: close the open money windows and release any sessionStorage slot so it cannot be entered twice.
@@ -100,7 +129,7 @@ export function useCashierMoneyAttempts({
     if (attempt?.slotKey) {
       try { sessionStorage.removeItem(attempt.slotKey); } catch { /* ignore */ }
     }
-    rememberUnconfirmed(null);
+    clearAttempt(attempt.key);
     setShowBuyIn(false);
     setCageOpMode(null);
     setShowAddTime?.(false);
@@ -109,5 +138,46 @@ export function useCashierMoneyAttempts({
     fetchData();
   };
 
-  return { unconfirmed, moneyAttemptsRef, rememberUnconfirmed, trackAttempt, attemptRecorded };
+  /** Retry Same Attempt: the frozen request and nothing else, whatever is on the screen now. */
+  const retryNetworkAttempt = async () => {
+    const attempt = networkRetryAttempt;
+    if (!attempt?.request || retryingRef.current) return;
+    retryingRef.current = true;
+    setRetryingNetworkAttempt(true);
+    try {
+      const result = await resendMoneyAttempt(attempt, { venueId });
+      if (result.outcome === 'unknown') {
+        setMessage({ type: 'error', text: ATTEMPT_UNKNOWN_TEXT });
+        return;
+      }
+      if (result.outcome === 'refused') {
+        moneyAttemptsRef.current.confirm(attempt.key);
+        if (attempt.slotKey) {
+          try { sessionStorage.removeItem(attempt.slotKey); } catch { /* ignore */ }
+        }
+        clearAttempt(attempt.key);
+        setMessage({ type: 'error', text: result.message });
+        return;
+      }
+      attemptRecorded(attempt);
+      const { json, transaction } = result;
+      if (json?.prepaid_settled) {
+        setSelectedPlayer?.((prev) => (prev?.id === json.prepaid_member_id ? { ...prev, time_balance_minutes: json.prepaid_balance } : prev));
+      } else if (json?.membership_settled) {
+        setSelectedPlayer?.((prev) => (prev?.id === json.membership_member_id ? { ...prev, ...json.membership } : prev));
+      }
+      if (!transaction?.id || transaction.voided_at) return;
+      const { autoPrintThermalReceipt } = await loadCashierUtils();
+      const printTx = { ...transaction, ...attempt.receipt, split_transactions: json.split_transactions };
+      onPrintFailed?.(await autoPrintThermalReceipt(printTx, receiptOptions) ? null : printTx);
+    } finally {
+      retryingRef.current = false;
+      setRetryingNetworkAttempt(false);
+    }
+  };
+
+  return {
+    unconfirmed, moneyAttemptsRef, clearAttempt, trackAttempt, attemptRecorded,
+    networkRetryAttempt, retryingNetworkAttempt, offerNetworkRetry, dismissNetworkRetry, retryNetworkAttempt,
+  };
 }

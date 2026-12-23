@@ -8,6 +8,8 @@ import { useEffect, useState } from 'react';
 import { CheckCircle2, QrCode, Utensils } from 'lucide-react';
 import { SatinButton, SatinDialog } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { ATTEMPT_UNKNOWN_TEXT } from '../../../lib/commander/moneyAttempt';
+import { sendCompRequest } from '../../../lib/commander/compRequest';
 import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../../lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../../lib/commander/scanFeedback';
 
@@ -90,25 +92,23 @@ export default function QuickCompSpendModal({ open, onClose, venueId, defaultTab
     setError('');
     try {
       const tableTag = tableNumber ? `Table ${tableNumber}${seatNumber ? ` Seat ${seatNumber}` : ''}` : 'Floor F&B';
-      const res = await commanderFetch('/api/commander/comps/kiosk-redeem', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const { ok, known, json } = await sendCompRequest({
+        venueId,
+        url: '/api/commander/comps/kiosk-redeem',
+        body: {
           venue_id: venueId,
           member_id: member.id,
           qr_code: scanCode || member.qr_code,
           amount: parsedAmt,
           redemption_type: 'food_beverage',
-          idempotency_key: `fb-comp-${member.id}-${Date.now()}`,
           table_number: tableNumber ? Number(tableNumber) : undefined,
           seat_number: seatNumber ? Number(seatNumber) : undefined,
           notes: `${itemLabel} (${tableTag})`,
-        }),
+        },
       });
-      const json = await res.json().catch(() => null);
-      if (!res.ok || !json?.success) {
+      if (!ok) {
         playScanTone('error');
-        const msg = typeof json?.error === 'string'
+        const msg = !known ? ATTEMPT_UNKNOWN_TEXT : typeof json?.error === 'string'
           ? json.error
           : (json?.error?.message || 'Comp Redemption Failed');
         setError(msg);

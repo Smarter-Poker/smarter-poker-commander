@@ -18,7 +18,7 @@ export const CASHIER_WINDOWS = {
     'cashierPageBasics.js', 'cashierChipActions.js', 'cashierMemberSales.js', 'cashierVoidAction.js',
     'useCashierPricing.js', 'useCashierLedger.js', 'useCashierDeepLinks.js', 'useCashierPlayerSearch.js',
     'usePlayerHistory.js', 'useCustomerDisplayMirror.js', 'useCashierShortcuts.js',
-    'useCashierMoneyAttempts.js', 'useMembershipQuote.js', 'useThermalPrinterLink.js', 'CashierRuntimeEffects.jsx',
+    'useCashierMoneyAttempts.js', 'cashierMoneyRequest.js', 'useMembershipQuote.js', 'useThermalPrinterLink.js', 'CashierRuntimeEffects.jsx',
     'CashierMessages.jsx', 'CashierCameraView.jsx', 'CashierVoidReasonDialog.jsx', 'CashierStationShell.jsx',
     'CashierSelectedPlayerCard.jsx', 'CageDrawerLoadingShell.jsx', 'CashierPlayerEntries.jsx', 'CashierUnconfirmed.jsx',
     'CashierToolsPanel.jsx', 'CashierPreorderPickupBanner.jsx', 'expiredIdStopClient.js', 'useCashierIdExpiredStop.jsx',
@@ -36,11 +36,11 @@ export const CASHIER_WINDOWS = {
   ),
   vault: own(
     'CageVaultMarkersDrawer.jsx', 'CageMainVaultTab.jsx', 'CageDropReconciliationTab.jsx',
-    'CagePlayerMarkersTab.jsx', 'cageVaultDisplay.js',
+    'CagePlayerMarkersTab.jsx', 'cageVaultDisplay.js', 'cashierPageBasics.js',
   ),
   compliance: own(
     'CageComplianceDrawer.jsx', 'CageTitle31Tab.jsx', 'CageDenominationCounterTab.jsx',
-    'CagePlayerChipVaultTab.jsx', 'cageComplianceRules.js',
+    'CagePlayerChipVaultTab.jsx', 'cageComplianceRules.js', 'cashierPageBasics.js',
   ),
 };
 
