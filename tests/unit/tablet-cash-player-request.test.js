@@ -26,12 +26,12 @@ function stateFor(selected = player()) {
     venueId: 'room', effectiveVenueId: 'room', tableNumber: '4', isPreview: false,
     showPlayerMenu: menu(selected), movingPlayer: null, crossTableMoveFor: null, addTimeModal: null,
     seatedPlayers: [{ ...player(), occupancy_id: 'replacement', session_id: 'replacement' }],
-    addTimePlayer: selected, addTimeMinutes: '30',
+    cashActionPlayer: selected, addTimeMinutes: '30',
     commanderFetch: fetch, createDealerFetch: () => fetch, parseApiResponse: async r => r, readJson: async r => r,
     floorOperationKey, finishFloorOperation, broadcastChange: vi.fn(), apiData: r => r.data,
     apiMessage: (r, fallback) => r.error || fallback, maybePromptStaffPinOnAuthError: vi.fn(),
     setPlayerActionLoading: vi.fn(), setCashActionBusy: vi.fn(), setToast: vi.fn(), fetchAll: vi.fn(), fetchTable: vi.fn(),
-    setShowPlayerMenu: vi.fn(), setAddTimePlayer: vi.fn(), setCashMoveSeatFor: vi.fn(), setAddTimeModal: vi.fn(),
+    setShowPlayerMenu: vi.fn(), setCashActionPlayer: vi.fn(), setCashMoveSeatFor: vi.fn(), setAddTimeModal: vi.fn(),
     setRemovingPlayer: vi.fn(), setAddingTime: vi.fn(), unseatSubmitRef: { current: false },
   };
   return { state, fetch };
@@ -57,7 +57,7 @@ describe.each(['fleet', 'dealer'])('%s cash actions retain the selected sitting'
     const selected = player(untimed);
     const { state, fetch } = stateFor(selected);
     const action = actionFor(kind, state);
-    for (const type of ['pause', 'resume', 'meal_break', 'missed_blinds', 'add_time', 'move']) {
+    for (const type of ['pause', 'resume', 'meal_break', 'missed_blinds', 'move']) {
       await send(kind, action, selected, type, { target_seat: 7 });
       const body = JSON.parse(fetch.mock.calls.at(-1)[1].body);
       expect(body[untimed ? 'expected_occupancy_id' : 'expected_session_id']).toBe(untimed ? 'occupancy-original' : 'session-original');
@@ -89,23 +89,12 @@ describe.each(['fleet', 'dealer'])('%s cash actions retain the selected sitting'
 });
 
 describe('fleet cash action entry paths', () => {
-  it('copies the selected seat into Add Time before the player menu closes', () => {
-    const { state } = stateFor(player(false));
-    const open = callback(fleet, 'openAddTimeModal', 'const submitAddTimeModal', state);
-    open({ tableNumber: 4, seatNumber: 3, playerName: 'Selected Player' });
-    expect(state.setAddTimeModal).toHaveBeenCalledWith({
-      tableNumber: 4, seatNumber: 3, playerName: 'Selected Player', seat: state.showPlayerMenu,
-    });
-    expect(fleet).toContain('setAddTimeModal={openAddTimeModal}');
-    open(null);
-    expect(state.setAddTimeModal).toHaveBeenLastCalledWith(null);
-  });
-  it.each(['movingPlayer', 'crossTableMoveFor', 'addTimeModal'])('retains the original player after the menu closes for %s', async field => {
+  it.each(['movingPlayer', 'crossTableMoveFor'])('retains the original player after the menu closes for %s', async field => {
     const selected = player();
     const { state, fetch } = stateFor(selected);
     state[field] = { seat: state.showPlayerMenu };
     state.showPlayerMenu = null;
-    await actionFor('fleet', state)(4, 3, field === 'addTimeModal' ? 'add_time' : 'move', { target_table: 8, target_seat: 7 });
+    await actionFor('fleet', state)(4, 3, 'move', { target_table: 8, target_seat: 7 });
     expect(JSON.parse(fetch.mock.calls[0][1].body).expected_occupancy_id).toBe('occupancy-original');
   });
   it('guards unseat with the menu player even if the roster contains a replacement', async () => {
@@ -119,7 +108,7 @@ describe('dealer selected-player removal', () => {
   it.each([true, false])('uses the selected player object when untimed=%s', async untimed => {
     const selected = player(untimed);
     const { state, fetch } = stateFor(selected);
-    await callback(dealer, 'removePlayer', 'const addTime =', state)(selected);
+    await callback(dealer, 'removePlayer', 'const updateCashChipCount =', state)(selected);
     const [url, options] = fetch.mock.calls[0];
     if (untimed) {
       expect(url).toBe('/api/commander/dealer/player-unseat');

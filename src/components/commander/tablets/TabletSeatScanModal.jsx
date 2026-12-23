@@ -20,7 +20,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Camera, X, RefreshCw, CheckCircle2, AlertTriangle, Loader2, QrCode, Lock, Nfc, Zap,
-  ArrowRightLeft, Flashlight, Clock, LogOut,
+  ArrowRightLeft, Flashlight, LogOut,
 } from 'lucide-react';
 import { SatinButton, SatinChip, SatinDialog } from '../shared/Satin';
 import { deviceCredentialFetch, getDeviceCredential } from '../../../lib/commander/deviceCredentialClient';
@@ -136,13 +136,15 @@ function playRapidSeatChime() {
   }
 }
 
+const NO_SEATS = [];
+
 export default function TabletSeatScanModal({
   open,
   tableNumber,
   venueId,
   initialSeat = null,
   initialCode = '',
-  openSeats = [],
+  openSeats: offeredSeats = NO_SEATS,
   mode = 'cash',
   scanIntent = 'auto',
   tournamentName = '',
@@ -151,6 +153,8 @@ export default function TabletSeatScanModal({
   onRequestPair,
   onClose,
 }) {
+  // No seat is picked at a tournament table: the entry already names it.
+  const openSeats = mode === 'tournament' ? NO_SEATS : offeredSeats;
   const [selectedSeat, setSelectedSeat] = useState(initialSeat || openSeats[0] || null);
   const [facingMode, setFacingMode] = useState(() => getPreferredTabletCameraFacing('user'));
   const [torchSupported, setTorchSupported] = useState(false);
@@ -884,20 +888,10 @@ export default function TabletSeatScanModal({
     setSubmitting(true);
     setErrorMsg('');
     try {
-      const endpoint = kind === 'unseat'
-        ? '/api/commander/dealer/player-unseat'
-        : '/api/commander/dealer/session-action';
-      const body = kind === 'unseat'
-        ? (transferPrompt.sessionId
-            ? { session_id: transferPrompt.sessionId }
-            : { table_number: parseInt(tableNumber, 10), seat_number: transferPrompt.fromSeat, venue_id: venueId })
-        : {
-            table_number: parseInt(tableNumber, 10),
-            seat_number: transferPrompt.fromSeat,
-            venue_id: venueId,
-            action: 'add_time',
-            minutes: 60,
-          };
+      const endpoint = '/api/commander/dealer/player-unseat';
+      const body = transferPrompt.sessionId
+        ? { session_id: transferPrompt.sessionId }
+        : { table_number: parseInt(tableNumber, 10), seat_number: transferPrompt.fromSeat, venue_id: venueId };
       const res = await getFetchImpl()(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -906,7 +900,7 @@ export default function TabletSeatScanModal({
       const json = await readJson(res);
       if (!res.ok || !json?.success) {
         playScanTone('error');
-        setErrorMsg(extractErr(json, kind === 'unseat' ? 'Could Not Unseat Player' : 'Could Not Add Time'));
+        setErrorMsg(extractErr(json, 'Could Not Unseat Player'));
         return;
       }
       playScanTone('success');
@@ -914,9 +908,7 @@ export default function TabletSeatScanModal({
         playerName: transferPrompt.playerName,
         photoUrl: transferPrompt.photoUrl,
         seatNumber: transferPrompt.fromSeat,
-        subtitle: kind === 'unseat'
-          ? `Cashed Out & Unseated From Table ${tableNumber} Seat ${transferPrompt.fromSeat}`
-          : `Added 60 Minutes At Table ${tableNumber} Seat ${transferPrompt.fromSeat}`,
+        subtitle: `Cashed Out & Unseated From Table ${tableNumber} Seat ${transferPrompt.fromSeat}`,
       });
       setTransferPrompt(null);
       broadcastChange('tables');
@@ -1146,6 +1138,8 @@ export default function TabletSeatScanModal({
   if (!open) return null;
 
   const isTournament = mode === 'tournament';
+  // A tournament seat is sold at the cage. Here the dealer only checks who sat down.
+  const verifyOnly = isTournament && scanIntent !== 'dealer';
   const hasStaffSession = Boolean(getStaffSession());
 
   return (
@@ -1158,7 +1152,7 @@ export default function TabletSeatScanModal({
         stopNfc();
         onClose?.();
       }}
-      label={scanIntent === 'dealer' ? `Dealer Scan-In - Table ${tableNumber}` : selectedSeat ? `Sit Player - Seat ${selectedSeat}` : 'Sit Player - Scan QR'}
+      label={scanIntent === 'dealer' ? `Dealer Scan-In - Table ${tableNumber}` : verifyOnly ? `Verify Player - Table ${tableNumber}` : selectedSeat ? `Sit Player - Seat ${selectedSeat}` : 'Sit Player - Scan QR'}
       sheetClassName="bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-md max-h-[90vh] overflow-y-auto p-5 shadow-2xl text-[#F2F7FF]"
     >
       <div className="flex items-center justify-between mb-3">
@@ -1168,7 +1162,7 @@ export default function TabletSeatScanModal({
             <h3 className="text-lg font-bold truncate">
               {scanIntent === 'dealer'
                 ? `Dealer Scan-In · Table ${tableNumber}`
-                : selectedSeat ? `Sit Player · Seat ${selectedSeat}` : `Sit Player · Table ${tableNumber}`}
+                : verifyOnly ? `Verify Player · Table ${tableNumber}` : selectedSeat ? `Sit Player · Seat ${selectedSeat}` : `Sit Player · Table ${tableNumber}`}
             </h3>
             {isTournament && tournamentName && (
               <p className="text-xs text-[#BDD0E2] truncate">{tournamentName}</p>
@@ -1198,7 +1192,7 @@ export default function TabletSeatScanModal({
       )}
 
       {/* Rapid-Seat Mode Toggle (Player mode only) */}
-      {scanIntent !== 'dealer' && (
+      {scanIntent !== 'dealer' && !isTournament && (
         <div className="mb-3 flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#040D18] border border-[#445E77]">
           <div className="flex items-center gap-2 min-w-0">
             <Zap className="w-4 h-4 text-[#F2F7FF] shrink-0" aria-hidden="true" />
@@ -1267,7 +1261,7 @@ export default function TabletSeatScanModal({
         <div className="py-8 text-center">
           <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF] mx-auto mb-2" />
           <p className="text-sm font-semibold text-[#BDD0E2]">
-            {isTournament ? 'Verifying Card & Registering Player...' : 'Verifying Card & Seating Player...'}
+            {isTournament ? 'Checking The Entry...' : 'Verifying Card & Seating Player...'}
           </p>
         </div>
       )}
@@ -1368,16 +1362,7 @@ export default function TabletSeatScanModal({
               </SatinButton>
             )}
             {transferPrompt.sameTable && hasStaffSession && (
-              <div className="grid grid-cols-2 gap-2">
-                <SatinButton
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => handleSeatedQuickAction('add_time')}
-                  style={{ minHeight: 44 }}
-                  className="inline-flex items-center justify-center gap-1.5 text-xs"
-                >
-                  <Clock className="w-3.5 h-3.5" /> Add 60m
-                </SatinButton>
+              <div className="grid gap-2">
                 <SatinButton
                   variant="danger"
                   size="sm"
@@ -1497,9 +1482,7 @@ export default function TabletSeatScanModal({
               {seatedBanner.isDealer
                 ? `Dealer Push-In: ${seatedBanner.playerName}`
                 : seatedBanner.mode === 'tournament'
-                  ? (seatedBanner.alreadyRegistered === false || seatedBanner.action === 'registered_and_seated')
-                    ? `${seatedBanner.playerName} Registered & Verified`
-                    : `${seatedBanner.playerName} Verified Active`
+                  ? `${seatedBanner.playerName} Verified`
                   : `${seatedBanner.playerName} Seated`}
             </p>
             <p className="text-xs text-[#BDD0E2]">
@@ -1555,7 +1538,7 @@ export default function TabletSeatScanModal({
               style={{ minHeight: 44 }}
               className="text-xs font-bold"
             >
-              {seatedBanner.isDealer ? 'Scan Another Badge' : 'Sit Another Player'}
+              {seatedBanner.isDealer ? 'Scan Another Badge' : isTournament ? 'Verify Another Player' : 'Sit Another Player'}
             </SatinButton>
             <SatinButton
               variant="secondary"
@@ -1784,7 +1767,7 @@ export default function TabletSeatScanModal({
                 style={{ minHeight: 44, minWidth: 44 }}
                 className="px-4 text-xs font-bold"
               >
-                Sit
+                {isTournament ? 'Verify' : 'Sit'}
               </SatinButton>
             </div>
           </div>

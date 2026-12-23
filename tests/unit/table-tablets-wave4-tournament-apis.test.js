@@ -110,7 +110,7 @@ function seedWave4Room(overrides = {}) {
         venue_type: 'texas',
         desk_customization: {
           tc_config: { device_credential_version: 1 },
-          tablet_ops: { allow_freeroll_tablet_walkup_reg: false },
+          tablet_ops: {},
         },
       },
       {
@@ -234,6 +234,7 @@ function seedWave4Room(overrides = {}) {
         table_number: 3,
         seat_number: 2,
         current_chips: 0,
+        payment_method: 'cash',
         status: 'seated',
         rebuy_count: 0,
         addon_taken: false,
@@ -263,6 +264,7 @@ function seedWave4Room(overrides = {}) {
         table_number: 3,
         seat_number: 5,
         current_chips: 25000,
+        payment_method: 'cash',
         status: 'registered',
         rebuy_count: 0,
         addon_taken: false,
@@ -279,6 +281,7 @@ function seedWave4Room(overrides = {}) {
         table_number: 3,
         seat_number: 7,
         current_chips: 32000,
+        payment_method: 'cash',
         status: 'active',
         rebuy_count: 0,
         addon_taken: false,
@@ -295,6 +298,7 @@ function seedWave4Room(overrides = {}) {
         table_number: 4,
         seat_number: 3,
         current_chips: 28000,
+        payment_method: 'cash',
         status: 'active',
         rebuy_count: 0,
         addon_taken: false,
@@ -311,6 +315,7 @@ function seedWave4Room(overrides = {}) {
         table_number: 3,
         seat_number: 9,
         current_chips: 25000,
+        payment_method: 'cash',
         status: 'seated',
         rebuy_count: 0,
         addon_taken: false,
@@ -327,6 +332,7 @@ function seedWave4Room(overrides = {}) {
         table_number: null,
         seat_number: null,
         current_chips: 0,
+        payment_method: 'cash',
         status: 'eliminated',
         rebuy_count: 0,
         addon_taken: false,
@@ -343,6 +349,7 @@ function seedWave4Room(overrides = {}) {
         table_number: null,
         seat_number: null,
         current_chips: 0,
+        payment_method: 'cash',
         status: 'registered',
         rebuy_count: 0,
         addon_taken: false,
@@ -672,6 +679,7 @@ describe('1. POST /api/tournaments/[id]/tables/[tableNumber]/verify-batch', () =
       seat_number: null,
       current_chips: 25000,
       status: 'seated',
+      payment_method: 'cash',
       metadata: {},
     });
 
@@ -1386,119 +1394,28 @@ describe('4. POST /api/tournaments/[id]/eliminate (Bounty Tracking + Move-vs-Bus
   });
 });
 
-describe('5. POST /api/dealer/player-scan-in (Per-Venue Free-Roll Walk-Up Opt-In)', () => {
-  it('ALWAYS refuses paired device walk-up registration on paid events even when freeroll opt-in is enabled', async () => {
+describe('5. POST /api/dealer/player-scan-in never registers anyone', () => {
+  it.each([['a paid event', 3], ['a free event', 7]])('refuses a player who never bought in to %s, and writes nothing', async (_name, table) => {
     const db = seedWave4Room();
-    db.tables.commander_venue_settings[0].desk_customization.tablet_ops.allow_freeroll_tablet_walkup_reg = true;
-
-    const tokT3 = mintTablet(VENUE_A, 3, 1);
-    const paidRes = await call(playerScanIn, {
+    const before = db.tables.commander_tournament_entries.length;
+    const res = await call(playerScanIn, {
       method: 'POST',
-      headers: { 'x-device-credential': tokT3 },
-      body: { qr_code: 'CMD-101-WENDY', table_number: 3 },
+      headers: { 'x-device-credential': mintTablet(VENUE_A, table, 1) },
+      body: { qr_code: 'CMD-101-WENDY', table_number: table },
     });
-    expect(paidRes.statusCode).toBe(403);
-    expect(paidRes.body.error.code).toBe('STAFF_REQUIRED_FOR_REGISTRATION');
-
-    // Fee-only ($0 buyin + $10 fee) is STILL a paid event -> refused 403!
-    const freeroll = db.tables.commander_tournaments.find((t) => t.id === FREEROLL_UUID);
-    freeroll.buyin_fee = 10;
-    const tokT7 = mintTablet(VENUE_A, 7, 1);
-    const feeOnlyRes = await call(playerScanIn, {
-      method: 'POST',
-      headers: { 'x-device-credential': tokT7 },
-      body: { qr_code: 'CMD-101-WENDY', table_number: 7 },
-    });
-    expect(feeOnlyRes.statusCode).toBe(403);
-    expect(feeOnlyRes.body.error.code).toBe('STAFF_REQUIRED_FOR_REGISTRATION');
-
-    // Bounty-only ($0 buyin + $0 fee + $25 bounty) is STILL a paid event -> refused 403!
-    freeroll.buyin_fee = 0;
-    freeroll.bounty_amount = 25;
-    const bountyOnlyRes = await call(playerScanIn, {
-      method: 'POST',
-      headers: { 'x-device-credential': tokT7 },
-      body: { qr_code: 'CMD-101-WENDY', table_number: 7 },
-    });
-    expect(bountyOnlyRes.statusCode).toBe(403);
-    expect(bountyOnlyRes.body.error.code).toBe('STAFF_REQUIRED_FOR_REGISTRATION');
+    expect(res.statusCode).toBe(409);
+    expect(res.body.error.code).toBe('NOT_IN_TOURNAMENT');
+    expect(db.tables.commander_tournament_entries).toHaveLength(before);
   });
 
-  it('refuses $0 freeroll device walk-up when venue opted out (403) or settings fail (503), and allows when explicitly opted in while preserving reentry/capacity/self-exclusion guards', async () => {
-    const db = seedWave4Room();
-    const tokT7 = mintTablet(VENUE_A, 7, 1);
-
-    // 1. Default opt-out -> 403 STAFF_REQUIRED_FOR_REGISTRATION
-    const optOut = await call(playerScanIn, {
+  it('refuses a self-excluded member', async () => {
+    seedWave4Room();
+    const res = await call(playerScanIn, {
       method: 'POST',
-      headers: { 'x-device-credential': tokT7 },
-      body: { qr_code: 'CMD-101-WENDY', table_number: 7 },
-    });
-    expect(optOut.statusCode).toBe(403);
-    expect(optOut.body.error.code).toBe('STAFF_REQUIRED_FOR_REGISTRATION');
-
-    // 2. Settings lookup DB error -> fail closed 503
-    db.failTables.commander_venue_settings = true;
-    const errRes = await call(playerScanIn, {
-      method: 'POST',
-      headers: { 'x-device-credential': tokT7 },
-      body: { qr_code: 'CMD-101-WENDY', table_number: 7 },
-    });
-    expect(errRes.statusCode).toBe(503);
-    delete db.failTables.commander_venue_settings;
-
-    // 3. Enable opt-in -> paired device registers Wendy into $0 freeroll cleanly
-    db.tables.commander_venue_settings[0].desk_customization.tablet_ops.allow_freeroll_tablet_walkup_reg = true;
-    const okRes = await call(playerScanIn, {
-      method: 'POST',
-      headers: { 'x-device-credential': tokT7 },
-      body: { qr_code: 'CMD-101-WENDY', table_number: 7, seat_number: 2 },
-    });
-    expect(okRes.statusCode).toBe(200);
-    expect(okRes.body.data).toMatchObject({
-      mode: 'tournament',
-      action: 'registered_and_seated',
-      tournament_id: FREEROLL_UUID,
-      table_number: 7,
-      seat_number: 2,
-      cage_settlement_pending: false,
-      verified: true,
-    });
-    const created = db.tables.commander_tournament_entries.find(
-      (e) => e.tournament_id === FREEROLL_UUID && e.player_name === 'Walkup Wendy'
-    );
-    expect(created.registration_method).toBe('walk_in');
-    expect(created.metadata.registered_via).toBe('tablet_freeroll_qr');
-    const walkupAudit = db.tables.commander_audit_logs.find(
-      (l) => l.action === 'tournament_player_walkup_registered' && l.target_id === String(created.id)
-    );
-    expect(walkupAudit.actor_type).toBe('api');
-    expect(walkupAudit.metadata.registration_method).toBe('tablet_freeroll_qr');
-
-    // 4. Previously eliminated player -> still blocked with 409 REENTRY_USE_REGISTER_FLOW
-    db.tables.commander_tournament_entries.push({
-      id: '22222222-2222-4222-8222-222222222299',
-      tournament_id: FREEROLL_UUID,
-      player_id: null,
-      player_name: 'Busted Ben',
-      status: 'eliminated',
-      metadata: { member_id: MEMBER_BUSTED },
-    });
-    const reentryBlocked = await call(playerScanIn, {
-      method: 'POST',
-      headers: { 'x-device-credential': tokT7 },
-      body: { qr_code: 'CMD-101-BEN', table_number: 7 },
-    });
-    expect(reentryBlocked.statusCode).toBe(409);
-    expect(reentryBlocked.body.error.code).toBe('REENTRY_USE_REGISTER_FLOW');
-
-    // 5. Self-excluded member -> still blocked 403
-    const exclBlocked = await call(playerScanIn, {
-      method: 'POST',
-      headers: { 'x-device-credential': tokT7 },
+      headers: { 'x-device-credential': mintTablet(VENUE_A, 7, 1) },
       body: { qr_code: 'CMD-101-ELI', table_number: 7 },
     });
-    expect(exclBlocked.statusCode).toBe(403);
+    expect(res.statusCode).toBe(403);
   });
 });
 

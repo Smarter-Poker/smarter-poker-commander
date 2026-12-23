@@ -292,6 +292,21 @@ export async function resolveTableTabletCaller(req, res, supabase, options = {})
 }
 
 /**
+ * Time is sold at the front desk, never from a table tablet (owner ruling
+ * 2026-12-22). Refuses a dealer, and any request a paired tablet sends, whoever
+ * is signed in on it. Returns true if refused.
+ */
+export function denyTableAddTime(req, res, caller) {
+  const fromTablet = Boolean(readHeaderCaseInsensitive(req, DEVICE_CREDENTIAL_HEADER));
+  if (!fromTablet && String(caller?.role || '').toLowerCase() !== 'dealer') return false;
+  res.status(403).json({
+    success: false,
+    error: { code: 'TIME_AT_FRONT_DESK', message: 'Time Is Added At The Front Desk' },
+  });
+  return true;
+}
+
+/**
  * Hydrate active per-table house rules from
  * `commander_venue_settings.desk_customization.tc_config.table_house_rules[String(tableNumber)]`.
  * Accepts optional preloaded `desk_customization` to avoid redundant DB round-trips.
