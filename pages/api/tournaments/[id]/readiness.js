@@ -98,15 +98,15 @@ async function handler(req, res) {
     const activeTables = Array.isArray(tablesRes.data)
       ? tablesRes.data.filter((tbl) => tbl && tbl.status !== 'maintenance')
       : [];
-    const activeTableIds = new Set(activeTables.map((tbl) => String(tbl.id)));
+    const activeTableNumbers = new Set(activeTables.map((tbl) => Number(tbl.table_number)));
 
     const tournamentTablets = displays.filter((d) => {
       const dtype = String(d?.device_type || '').trim().toLowerCase();
       if (!['tablet', 'table_tablet', 'dealer_tablet'].includes(dtype)) return false;
-      if (activeTableIds.size === 0) return true;
+      if (activeTableNumbers.size === 0) return true;
       return d.clock_tournament_id === tournamentId
         || d.reported_tournament_id === tournamentId
-        || (d.table_id && activeTableIds.has(String(d.table_id)));
+        || activeTableNumbers.has(Number(d.config?.table_number));
     });
 
     const readiness = evaluateRoomReadiness({
@@ -118,7 +118,7 @@ async function handler(req, res) {
 
     return res.status(200).json({
       success: true,
-      data: readiness,
+      data: { ...readiness, assigned_tables: activeTables.length },
     });
   } catch (err) {
     reportApiError(err, req);

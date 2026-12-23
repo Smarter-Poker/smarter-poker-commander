@@ -50,12 +50,13 @@ import {
   resolveSimultaneousBubbleBusts,
   evaluateFinalTableStructureAdjustment,
   estimateTournamentFinishTime,
-  summarizeMysteryBountyVault,
   normalizeShotClockConfig,
   PRESET_FLOOR_ANNOUNCEMENTS,
   computeLivePaceDriftAndOverflow,
   evaluateBubbleProtectionAndVipAlerts,
 } from '../../../../src/lib/commander/tournamentAnalytics';
+import { advanceMixedGame, buildMixedGameBanner, runPaSoundcheck, setMysteryVault } from '../../../../src/lib/commander/tdClockActions';
+import useRoomReadiness from '../../../../src/hooks/useRoomReadiness';
 import { SatinButton, SatinChip, SatinDialog } from '../../../../src/components/commander/shared/Satin';
 
 const PAUSE_ETA_PRESETS = [
@@ -425,7 +426,6 @@ export default function TDClock() {
   // Wave 2: Offline resilience, Schedule Push Notify, Mixed-Game Orbit Override, TDA 2024 & Seat Penalties
   const [isOnline, setIsOnline] = useState(true);
   const [pushBusyType, setPushBusyType] = useState(null);
-  const [mixedGameStepOffset, setMixedGameStepOffset] = useState(0);
   const [advancingMixedGame, setAdvancingMixedGame] = useState(false);
   const [tdaDrawerOpen, setTdaDrawerOpen] = useState(false);
   const [tdaSearch, setTdaSearch] = useState('');
@@ -442,12 +442,12 @@ export default function TDClock() {
     { id: 'b2', player_name: 'Seat B', table_number: '2', pre_hand_chips: '18000' },
   ]);
   const [breakRollCall, setBreakRollCall] = useState({});
-  const [mbManualOverride, setMbManualOverride] = useState(null);
   const [mbBusy, setMbBusy] = useState(false);
   const [presetBusyId, setPresetBusyId] = useState(null);
   const [soundcheckBusy, setSoundcheckBusy] = useState(false);
   const [customClipBusyId, setCustomClipBusyId] = useState(null);
   const [wave2OpsOpen, setWave2OpsOpen] = useState(false);
+  const readiness = useRoomReadiness(tournamentId, isOnline);
 
   const announcerVoiceChoices = useMemo(() => {
     const list = Array.isArray(ANNOUNCER_VOICES) ? [...ANNOUNCER_VOICES] : [];
@@ -602,6 +602,7 @@ export default function TDClock() {
           pauseEtaReady: Boolean(cData.clock?.pauseEtaReady),
           finalHands: cData.clock?.finalHands || null,
           customPaClips: asArray(cData.customPaClips),
+          mystery_vault: cData.wave3_telemetry?.mystery_vault || null,
           wave4_telemetry: cData.wave4_telemetry || null,
           wave5_telemetry: cData.wave5_telemetry || null,
           wave6_telemetry: cData.wave6_telemetry || null,
@@ -1440,27 +1441,15 @@ export default function TDClock() {
   };
 
   const handleAdvanceMixedGame = async () => {
-    if (advancingMixedGame) return;
+    if (advancingMixedGame || !mixedGame?.advance) return;
     setAdvancingMixedGame(true);
     try {
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/clock`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'advance_mixed_game' }),
-      });
-      const json = await readJson(res);
-      if (res.ok && json?.success) {
-        setMixedGameStepOffset(0);
+      const result = await advanceMixedGame(commanderFetch, tournamentId, mixedGame.advance);
+      setToast({ type: result.ok ? 'success' : 'error', text: result.text });
+      if (result.ok) {
         await fetchFloor();
         broadcastChange('tournaments');
-        setToast({ type: 'success', text: 'Mixed-Game Rotation Advanced.' });
-      } else {
-        setMixedGameStepOffset((v) => v + 1);
-        setToast({ type: 'success', text: 'Local Mixed-Game Orbit Advanced.' });
       }
-    } catch {
-      setMixedGameStepOffset((v) => v + 1);
-      setToast({ type: 'success', text: 'Local Mixed-Game Orbit Advanced.' });
     } finally {
       setAdvancingMixedGame(false);
     }
@@ -1576,62 +1565,22 @@ export default function TDClock() {
     if (soundcheckBusy) return;
     setSoundcheckBusy(true);
     try {
-      const vid = floor?.tournament?.venue_id;
-      const query = vid ? `?venue_id=${encodeURIComponent(vid)}` : '';
-      const res = await commanderFetch(`/api/commander/displays${query}`);
-      const json = res.ok ? await readJson(res) : null;
-      const allDisplays = asArray(apiData(json).displays).length > 0
-        ? asArray(apiData(json).displays)
-        : asArray(json?.data);
-      const checkNow = Date.now();
-      const onlineTvs = allDisplays.filter((d) => {
-        if (!d) return false;
-        if (d.is_online === true || d.status === 'online') return true;
-        const hb = d.last_heartbeat || d.last_seen_at;
-        return Boolean(hb && (checkNow - new Date(hb).getTime()) < 120000);
-      });
-      const armedTvs = onlineTvs.filter((d) => Boolean(
-        d.audio_unlocked || d.telemetry?.audio_unlocked || d.config?.audio_unlocked
-      ));
-      const primaryTv = onlineTvs.find((d) => Boolean(
-        d.is_primary_pa || d.config?.audio_profile?.primary_pa || d.config?.primary_pa
-      ));
-      const primaryArmed = primaryTv && Boolean(
-        primaryTv.audio_unlocked || primaryTv.telemetry?.audio_unlocked || primaryTv.config?.audio_unlocked
-      );
-      const activePaTv = primaryArmed
-        ? primaryTv
-        : (armedTvs[0] || primaryTv || onlineTvs[0] || null);
-      const failoverStatus = primaryTv && activePaTv && activePaTv.device_id !== primaryTv.device_id
-        ? `Failover To ${activePaTv.device_name || activePaTv.device_id}`
-        : (activePaTv ? `Active PA: ${activePaTv.device_name || activePaTv.device_id || 'Room TV'}` : 'Local Speaker Fallback');
-
-      if (vid) {
-        await commanderFetch('/api/commander/displays/takeover', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'test_audio',
-            venue_id: vid,
-            ...(activePaTv?.device_id ? { device_id: activePaTv.device_id } : {}),
-            voice_id: announcerVoiceRef.current,
-          }),
-        }).catch(() => {});
+      const result = await runPaSoundcheck(commanderFetch, tournamentId);
+      if (result.reached.length > 0) {
+        // Rings the TVs that are listening now; the saved test above rings the rest.
+        const vid = floor?.tournament?.venue_id;
+        import('../../../../src/lib/commander/tvRealtime')
+          .then((rt) => result.reached.forEach((tv) => rt.broadcastTvSignal?.(vid, 'test_audio', tv)))
+          .catch(() => {});
       }
-      if (!activePaTv) {
-        previewAnnouncerVoice(announcerVoiceRef.current);
-      }
-      setToast({
-        type: 'success',
-        text: `PA Soundcheck: ${onlineTvs.length} Online, ${armedTvs.length} Armed (${failoverStatus}).`,
-      });
+      setToast({ type: result.ok ? 'success' : 'error', text: result.text });
     } catch (err) {
       console.warn('PA soundcheck error:', err);
       setToast({ type: 'error', text: 'Room PA Soundcheck Failed. Check Display Network.' });
     } finally {
       setSoundcheckBusy(false);
     }
-  }, [soundcheckBusy, floor?.tournament?.venue_id]);
+  }, [soundcheckBusy, tournamentId, floor?.tournament?.venue_id]);
 
   const handleFireCustomPaClip = useCallback(async (clip) => {
     if (!clip?.url || customClipBusyId) return;
@@ -1773,6 +1722,9 @@ export default function TDClock() {
   const metaVariant = String(runtimeMeta.game_variant || tournament.settings?.game_variant || tournament.variant || 'nlh').toLowerCase();
   const baseMixedGame = runtimeMeta.mixed_game
     || getActiveMixedGame(metaVariant, Math.max(0, (clock.display_level || 1) - 1));
+  const mixedGame = buildMixedGameBanner(
+    baseMixedGame, tournament.settings?.wave5_mixed_game, clockMeta?.wave5_telemetry?.mixed_game_rotation
+  );
 
   // Wave 3 derived metrics: Projected Finish, Final Table Rollback / HU Halving, Mystery Bounty Vault, Break Roll-Call, TDA #17 Bubble Resolver
   const totalChipsInPlay = Number(stats.total_chips_in_play)
@@ -1852,50 +1804,20 @@ export default function TDClock() {
     }
   );
 
-  const mbTiersRaw = clockMeta?.mystery_bounty_summary?.tiers
-    || tournament.settings?.mystery_bounty?.tiers
-    || tournament.settings?.mystery_bounty_envelopes
-    || [];
-  const mbHistoryRaw = clockMeta?.mystery_bounty_summary?.draws
-    || tournament.settings?.mystery_bounty?.draws
-    || tournament.settings?.mystery_bounty_draws
-    || [];
-  const isMysteryBountyEvent = tournament.tournament_type === 'mystery_bounty' || mbTiersRaw.length > 0;
-  const mbVault = isMysteryBountyEvent
-    ? summarizeMysteryBountyVault(mbTiersRaw, mbHistoryRaw, {
-        activationMode: tournament.settings?.mystery_bounty_activation_gate || 'itm',
-        activationLevel: tournament.settings?.mystery_bounty_activation_level || 1,
-        currentLevel: Number(clock.display_level || (currentLevelIdx + 1)),
-        isItm: Boolean(stats.is_itm || (stats.paid_places > 0 && Number(stats.players_remaining) <= Number(stats.paid_places))),
-        currentDay: Number(tournament.current_day) || 1,
-      })
-    : null;
-  const mbActiveState = mbManualOverride !== null ? mbManualOverride : Boolean(mbVault?.isActivated);
+  // The server's own vault state (wave3_telemetry.mystery_vault): the same rule
+  // the draw and the knockout payout use.
+  const isMysteryBountyEvent = tournament.tournament_type === 'mystery_bounty';
+  const mbVault = isMysteryBountyEvent ? (clockMeta?.mystery_vault || null) : null;
+  const mbActiveState = Boolean(mbVault?.isActivated);
   const mbTokenQueue = asArray(floor?.entries).filter((e) => Number(e?.mystery_bounty_tokens ?? e?.metadata?.mystery_bounty_tokens ?? e?.bounties_won ?? 0) > 0);
 
   const handleToggleMysteryActivation = async () => {
     if (!tournamentId || mbBusy) return;
-    const nextUnlocked = !mbActiveState;
     setMbBusy(true);
     try {
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/mystery-bounty`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: nextUnlocked ? 'unlock_vault' : 'lock_vault', activated: nextUnlocked }),
-      });
-      await readJson(res).catch(() => null);
-      setMbManualOverride(nextUnlocked);
-      setToast({
-        type: 'success',
-        text: nextUnlocked ? 'Mystery Bounty Vault UNLOCKED: Pulls Active.' : 'Mystery Bounty Vault LOCKED.',
-      });
-      fetchFloor();
-    } catch {
-      setMbManualOverride(nextUnlocked);
-      setToast({
-        type: 'success',
-        text: nextUnlocked ? 'Mystery Bounty Vault Unlocked Locally.' : 'Mystery Bounty Vault Locked Locally.',
-      });
+      const result = await setMysteryVault(commanderFetch, tournamentId, !mbActiveState);
+      setToast({ type: result.ok ? 'success' : 'error', text: result.text });
+      await fetchFloor();
     } finally {
       setMbBusy(false);
     }
@@ -1905,12 +1827,14 @@ export default function TDClock() {
     if (!preset || presetBusyId) return;
     setPresetBusyId(preset.id);
     try {
-      await clockAction('broadcast_preset_announcement', {
+      // clockAction shows its own error; nothing is announced over the PA that the room did not get.
+      const sent = await clockAction('broadcast_preset_announcement', {
         preset_id: preset.id,
         label: preset.label,
         message: preset.message,
         type: preset.type,
       });
+      if (!sent) return;
       if (paEnabled) {
         announceCustom(preset.message, { force: true, voiceId: announcerVoice });
       }
@@ -1919,9 +1843,6 @@ export default function TDClock() {
       setPresetBusyId(null);
     }
   };
-  const activeMixedGame = baseMixedGame && mixedGameStepOffset > 0
-    ? getActiveMixedGame(metaVariant, (baseMixedGame.index || 0) + mixedGameStepOffset)
-    : baseMixedGame;
   const bagAndTagAlert = Boolean(runtimeMeta.bag_and_tag_alert);
   const colorUpPrepAlert = runtimeMeta.color_up_prep_alert || null;
   const overlayForecast = runtimeMeta.overlay_forecast || null;
@@ -2161,6 +2082,7 @@ export default function TDClock() {
               floor={floor}
               wave5Telemetry={clockMeta?.wave5_telemetry || null}
               isOnline={isOnline}
+              readiness={readiness}
               onToggleClock={() => clockAction(isRunning ? 'pause' : 'resume')}
               onOpenBust={() => router.push(`/commander/td/${tournamentId}/players`)}
               onOpenMoveSeat={() => router.push(`/commander/td/${tournamentId}/tables`)}
@@ -2178,6 +2100,8 @@ export default function TDClock() {
               wave6Telemetry={clockMeta?.wave6_telemetry || null}
               wave7Telemetry={clockMeta?.wave7_telemetry || null}
               wave8Telemetry={clockMeta?.wave8_telemetry || null}
+              mysteryVault={mbVault}
+              readiness={readiness}
               isOnline={isOnline}
               onToast={setToast}
               onRefresh={() => fetchFloor()}
@@ -2229,23 +2153,23 @@ export default function TDClock() {
             )}
 
             {/* Active Mixed-Game Rotation Switcher (H.O.R.S.E. / Mixed NLH-PLO) */}
-            {activeMixedGame && (
+            {mixedGame && (
               <div className="w-full max-w-lg mb-4 p-3.5 rounded-xl bg-[#0D192E] border border-[#1054AE]/50 flex items-center justify-between gap-3 flex-wrap">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <Shuffle className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="px-2 py-0.5 rounded bg-[#1054AE] text-[11px] font-bold text-white uppercase">
-                        Now: {activeMixedGame.current?.code}
+                        Now: {mixedGame.nowCode}
                       </span>
-                      <span className="text-sm font-bold text-white truncate">{activeMixedGame.current?.label}</span>
+                      <span className="text-sm font-bold text-white truncate">{mixedGame.nowLabel}</span>
                     </div>
                     <p className="text-xs text-[#9FB3C8] mt-0.5">
-                      Next In Rotation: {activeMixedGame.next?.label} ({activeMixedGame.next?.code})
+                      Next In Rotation: {mixedGame.nextLabel}
                     </p>
                   </div>
                 </div>
-                <SatinButton
+                {mixedGame.advance && <SatinButton
                   variant="primary"
                   type="button"
                   disabled={advancingMixedGame}
@@ -2254,7 +2178,7 @@ export default function TDClock() {
                 >
                   {advancingMixedGame ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <SkipForward className="w-3.5 h-3.5" />}
                   Advance Game
-                </SatinButton>
+                </SatinButton>}
               </div>
             )}
 
@@ -3328,7 +3252,7 @@ export default function TDClock() {
                   <SatinButton
                     size="sm"
                     variant={mbActiveState ? 'danger' : 'primary'}
-                    disabled={mbBusy}
+                    disabled={mbBusy || (mbVault.openByRule && mbActiveState)}
                     onClick={handleToggleMysteryActivation}
                   >
                     {mbActiveState ? 'Lock Vault' : 'Unlock Vault'}

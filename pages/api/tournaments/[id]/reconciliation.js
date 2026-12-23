@@ -932,6 +932,8 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
       wave5_chip_inventory: wave5ChipInventory,
       wave5_overlay_forecast: wave5OverlayForecast,
       wave5_owner_pnl: wave5OwnerPnl,
+      // What the room typed, so the form reopens with it (the two above are results).
+      wave5_saved_inputs: { cage_shift: shiftCfg, owner_pnl: pnlCfg },
       wave6_audit_binder: wave6AuditBinder,
       wave6_bsf_forfeitures: wave6BsfForfeitures,
       wave6_integrity_anomalies: wave6IntegrityAnomalies,
