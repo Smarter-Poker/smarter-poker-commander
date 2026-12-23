@@ -66,7 +66,7 @@ New shared modules, each the only owner of its rule:
 
 - **Broke:** every registration was filed as one row at full price under one method. A dealer bonus was never filed, a split payment was filed under one method, and discounts and vouchers were filed as money.
 - **Fix:** one settlement per registration. Each payment is a row (`tournament_register:<entry>`, then `:2`, `:3`), written in one insert. The replay, the refund, the reprint, the printed receipt and the money report read the same settlement. A plain buy-in is the same single row as before.
-- **Database:** `20261223100000_commander_prereg_records_buyin_legs.sql` lets a converted pre-registration file the same rows in its own transaction. Additive: without `legs` the function behaves as before. Apply it before this code is published.
+- **Database:** `20261223133345_commander_prereg_records_buyin_legs.sql` lets a converted pre-registration file the same rows in its own transaction. Additive: without `legs` the function behaves as before. Apply it before this code is published.
 - **Guard:** `tournament-buyin-settlement.test.js`, and `scripts/ci/test-prereg-buyin-legs.sh` on real PostgreSQL.
 
 ## J. Invented seat vouchers were accepted

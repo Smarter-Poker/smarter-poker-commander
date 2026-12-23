@@ -18,7 +18,7 @@ psql=("$pg/psql" -XAtq -v ON_ERROR_STOP=1 -U postgres "${connection[@]}")
 "${psql[@]}" -c 'CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS'
 "${psql[@]}" -f tests/fixtures/cash-rows-carry-member.sql
 "${psql[@]}" -f supabase/migrations/20261218024235_commander_cash_rows_carry_member.sql
-migration='supabase/migrations/20261223100000_commander_prereg_records_buyin_legs.sql'
+migration='supabase/migrations/20261223133345_commander_prereg_records_buyin_legs.sql'
 "${psql[@]}" -f "$migration"
 "${psql[@]}" -f "$migration"
 proof="$(sed -n '1s/^-- @live-proof: //p' "$migration")"
