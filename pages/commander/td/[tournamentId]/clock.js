@@ -55,7 +55,7 @@ import {
   computeLivePaceDriftAndOverflow,
   evaluateBubbleProtectionAndVipAlerts,
 } from '../../../../src/lib/commander/tournamentAnalytics';
-import { advanceMixedGame, buildMixedGameBanner, setMysteryVault } from '../../../../src/lib/commander/tdClockActions';
+import { advanceMixedGame, buildMixedGameBanner, runPaSoundcheck, setMysteryVault } from '../../../../src/lib/commander/tdClockActions';
 import useRoomReadiness from '../../../../src/hooks/useRoomReadiness';
 import { SatinButton, SatinChip, SatinDialog } from '../../../../src/components/commander/shared/Satin';
 
@@ -1565,62 +1565,22 @@ export default function TDClock() {
     if (soundcheckBusy) return;
     setSoundcheckBusy(true);
     try {
-      const vid = floor?.tournament?.venue_id;
-      const query = vid ? `?venue_id=${encodeURIComponent(vid)}` : '';
-      const res = await commanderFetch(`/api/commander/displays${query}`);
-      const json = res.ok ? await readJson(res) : null;
-      const allDisplays = asArray(apiData(json).displays).length > 0
-        ? asArray(apiData(json).displays)
-        : asArray(json?.data);
-      const checkNow = Date.now();
-      const onlineTvs = allDisplays.filter((d) => {
-        if (!d) return false;
-        if (d.is_online === true || d.status === 'online') return true;
-        const hb = d.last_heartbeat || d.last_seen_at;
-        return Boolean(hb && (checkNow - new Date(hb).getTime()) < 120000);
-      });
-      const armedTvs = onlineTvs.filter((d) => Boolean(
-        d.audio_unlocked || d.telemetry?.audio_unlocked || d.config?.audio_unlocked
-      ));
-      const primaryTv = onlineTvs.find((d) => Boolean(
-        d.is_primary_pa || d.config?.audio_profile?.primary_pa || d.config?.primary_pa
-      ));
-      const primaryArmed = primaryTv && Boolean(
-        primaryTv.audio_unlocked || primaryTv.telemetry?.audio_unlocked || primaryTv.config?.audio_unlocked
-      );
-      const activePaTv = primaryArmed
-        ? primaryTv
-        : (armedTvs[0] || primaryTv || onlineTvs[0] || null);
-      const failoverStatus = primaryTv && activePaTv && activePaTv.device_id !== primaryTv.device_id
-        ? `Failover To ${activePaTv.device_name || activePaTv.device_id}`
-        : (activePaTv ? `Active PA: ${activePaTv.device_name || activePaTv.device_id || 'Room TV'}` : 'Local Speaker Fallback');
-
-      if (vid) {
-        await commanderFetch('/api/commander/displays/takeover', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'test_audio',
-            venue_id: vid,
-            ...(activePaTv?.device_id ? { device_id: activePaTv.device_id } : {}),
-            voice_id: announcerVoiceRef.current,
-          }),
-        }).catch(() => {});
+      const result = await runPaSoundcheck(commanderFetch, tournamentId);
+      if (result.reached.length > 0) {
+        // Rings the TVs that are listening now; the saved test above rings the rest.
+        const vid = floor?.tournament?.venue_id;
+        import('../../../../src/lib/commander/tvRealtime')
+          .then((rt) => result.reached.forEach((tv) => rt.broadcastTvSignal?.(vid, 'test_audio', tv)))
+          .catch(() => {});
       }
-      if (!activePaTv) {
-        previewAnnouncerVoice(announcerVoiceRef.current);
-      }
-      setToast({
-        type: 'success',
-        text: `PA Soundcheck: ${onlineTvs.length} Online, ${armedTvs.length} Armed (${failoverStatus}).`,
-      });
+      setToast({ type: result.ok ? 'success' : 'error', text: result.text });
     } catch (err) {
       console.warn('PA soundcheck error:', err);
       setToast({ type: 'error', text: 'Room PA Soundcheck Failed. Check Display Network.' });
     } finally {
       setSoundcheckBusy(false);
     }
-  }, [soundcheckBusy, floor?.tournament?.venue_id]);
+  }, [soundcheckBusy, tournamentId, floor?.tournament?.venue_id]);
 
   const handleFireCustomPaClip = useCallback(async (clip) => {
     if (!clip?.url || customClipBusyId) return;
