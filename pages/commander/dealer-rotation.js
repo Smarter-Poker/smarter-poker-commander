@@ -36,6 +36,7 @@ import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip, SatinPanel } from '../../src/components/commander/shared/Satin';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
+import useDealerRotationSignal from '../../src/lib/commander/useDealerRotationSignal';
 import { useFocusParam } from '../../src/lib/commander/useFocusParam';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -341,6 +342,10 @@ export default function DealerRotation() {
   }, [venueId, fetchData, setNow]);
 
   useCommanderSync(venueId, () => fetchData(), { entities: ['dealers', 'tables', 'games'] });
+  useDealerRotationSignal(venueId, () => {
+    fetchData();
+    setPanelRefreshKey((k) => k + 1);
+  });
 
   // Shared write-recovery hook for interrupted push / swap / undo network writes
   const writeRecovery = useFloorWriteRecovery({
@@ -395,7 +400,9 @@ export default function DealerRotation() {
   useFocusParam();
 
   // The string runs in table order, the same order the server advances it in.
-  const orderedStringTables = activeTables;
+  // Only tables in play are in it: a reserved tournament table shows on the
+  // board but a string push does not touch it, so the preview must not either.
+  const orderedStringTables = useMemo(() => activeTables.filter((t) => t.status === 'in_use'), [activeTables]);
 
   // Current rotation lookup
   const getActiveRotation = useCallback((dealerId) => rotations.find(r => {
@@ -966,6 +973,21 @@ export default function DealerRotation() {
     downMinutes
   ), [tableRows, now, downMinutes]);
 
+  // A dealer still down at a table that has left play. Every such dealer stays
+  // on the board until released; hidden, they can never be put back in line.
+  const strandedDealers = useMemo(() => {
+    const shown = new Set(tableRows.map((row) => row.rotation?.id).filter(Boolean).map(String));
+    return rotations.filter((r) => r && r.id && !shown.has(String(r.id))).map((r) => {
+      const id = r.commander_dealers?.id || r.dealer_id;
+      const known = dealers.find((d) => String(d.id) === String(id));
+      return {
+        rotation: r,
+        dealer: known || { id, name: r.commander_dealers?.name || r.dealer_name || 'Dealer' },
+        tableNumber: r.commander_tables?.table_number ?? r.table_number ?? '?',
+      };
+    });
+  }, [tableRows, rotations, dealers]);
+
   const downAlertsKey = downAlerts.map((a) => `${a.kind}:${a.dealer_id}:${a.table_id}`).join('|');
   useEffect(() => {
     const live = new Set(downAlertsKey ? downAlertsKey.split('|') : []);
@@ -1047,7 +1069,7 @@ export default function DealerRotation() {
   };
 
   const lineupDealers = showAllLineup || dealerQuery.trim() ? matchingDealers : matchingDealers.slice(0, LINEUP_PREVIEW_COUNT);
-  const alertCount = downAlerts.length + (pushCertEvaluation.hasMismatches ? 1 : 0) + (unassignedTables.length > 0 ? 1 : 0);
+  const alertCount = downAlerts.length + (pushCertEvaluation.hasMismatches ? 1 : 0) + (unassignedTables.length > 0 ? 1 : 0) + strandedDealers.length;
 
   if (!staff || loading) {
     return (
@@ -1401,6 +1423,23 @@ export default function DealerRotation() {
                     )}
                   </div>
                 )}
+                {strandedDealers.map(({ rotation, dealer, tableNumber }) => (
+                  <div key={`stranded:${rotation.id}`} className="dr-alert" data-alert="stranded">
+                    <div className="dr-alert__icon"><Power style={{ width: 18, height: 18 }} /></div>
+                    <div className="dr-alert__text">
+                      <div className="dr-alert__title">{`${dealer.name || dealer.display_name} Still On Closed Table ${tableNumber}`}</div>
+                      <div className="dr-alert__detail">{`Down ${formatDownClock(minutesSince(rotation.started_at, now))}. Release To Put Them Back In Line.`}</div>
+                    </div>
+                    <SatinButton
+                      variant="primary"
+                      onClick={() => callAction('push', dealer.id)}
+                      disabled={Boolean(actionLoading) || filling}
+                      className="min-h-[44px] px-4 text-sm font-extrabold inline-flex items-center gap-1.5"
+                    >
+                      <RotateCcw className="w-4 h-4" /> Release Dealer
+                    </SatinButton>
+                  </div>
+                ))}
                 {/* Certification warning ONLY when an active mismatch exists */}
                 {pushCertEvaluation.hasMismatches && (
                   <div className="dr-alert" data-alert="certification" aria-label="Certification Warning">
@@ -1530,6 +1569,7 @@ export default function DealerRotation() {
                             <div className="dr-meta">
                               {gameLine && <span>{gameLine}</span>}
                               <span>Down {downsCount} Today</span>
+                              {table.status !== 'in_use' && <span>Not In Push String</span>}
                               {state === 'double' && <span className="dr-flag">{downCountLabel(down.downs)}</span>}
                               {state === 'late' && <span className="dr-flag">Late Push</span>}
                               {certMismatch && (

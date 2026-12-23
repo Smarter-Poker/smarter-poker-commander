@@ -64,10 +64,15 @@ export function classifyDown(minutes, downMinutes = DEFAULT_DEALER_DOWN_MINUTES)
   };
 }
 
-/** 42 -> "42m", 649 -> "10h 49m". A stale down reads as hours, not 649m. */
+/** 42 -> "42m", 649 -> "10h 49m", 22276 -> "15d 11h". */
 export function formatDownClock(minutes) {
   const mins = Math.max(0, Math.floor(Number(minutes) || 0));
   if (mins < 60) return `${mins}m`;
+  if (mins >= 1440) {
+    const d = Math.floor(mins / 1440);
+    const hrs = Math.floor((mins % 1440) / 60);
+    return hrs ? `${d}d ${hrs}h` : `${d}d`;
+  }
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   return m ? `${h}h ${m}m` : `${h}h`;
@@ -79,6 +84,7 @@ const DOWN_COUNT_WORDS = ['', '', 'Double', 'Triple'];
 export function downCountLabel(downs) {
   const n = Math.floor(Number(downs) || 0);
   if (n < 2) return '';
+  if (n > 9) return '10+ Downs In A Row';
   return DOWN_COUNT_WORDS[n] ? `${DOWN_COUNT_WORDS[n]} Down` : `${n} Downs In A Row`;
 }
 

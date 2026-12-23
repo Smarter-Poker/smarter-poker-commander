@@ -5,6 +5,7 @@ import { floorTransaction } from '../../../../src/lib/commander/floorOperationSe
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { broadcastDealerRotationSync } from '../../../../src/lib/commander/dealerRotationSync';
 
 let _supabase = null;
 function getSupabase() {
@@ -45,9 +46,14 @@ export default async function handler(req, res) {
     }
     const plan = { game_id: gameId, dry_run: body.dry_run === true };
     if (!plan.dry_run) plan.expected = body.expected;
-    return await floorTransaction(res, body.request_id, p_key => getSupabase().rpc('commander_floor_break', {
-      p_venue: staff.venue_id, p_key, p_plan: plan,
-    }));
+    let committed = false;
+    const result = await floorTransaction(res, body.request_id, async p_key => {
+      const answer = await getSupabase().rpc('commander_floor_break', { p_venue: staff.venue_id, p_key, p_plan: plan });
+      committed = !answer?.error && !plan.dry_run;
+      return answer;
+    });
+    if (committed) await broadcastDealerRotationSync({ venueId: staff.venue_id, reason: 'table_broken' });
+    return result;
   } catch (err) {
     try { reportApiError(err, req); } catch (_e) { console.warn('[games/break] report failed'); }
     console.warn('[games/break] error:', err?.message || err);

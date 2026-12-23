@@ -17,7 +17,23 @@ pushes more than 10 minutes late, and sync to the TVs and table tablets.
 - The pit wallboard did not subscribe at all. It does now.
 - The down length lived in each browser's localStorage, while the TVs and tablets used fixed minutes.
 
+## Audit pass (same day)
+
+| Defect | Why it happened | Fix | What keeps it out |
+| --- | --- | --- | --- |
+| A dealer stayed dealing after the table closed (two rooms, 15 days) | 20+ paths release a table and none owned the dealer | Database triggers on the table and dealer rows | PostgreSQL proof that must fail without the migration |
+| Nine more endpoints changed dealers without telling TVs or tablets | Each endpoint had to remember | All send and await one shared sync | A law that scans every API file for dealer writes |
+| The first version of the new board hid a dealer on a closed table | It listed active tables only | Floor alert with Release Dealer | Law and browser test |
+| Staff screens on a second device waited for a poll | No Commander table is in the Realtime publication | They listen to the same room signal, loaded after first paint | Hook test |
+| Dealers page, pit wallboard and dealer tablet used typed 25, 30 or 35 minutes | No shared rule existed | All use the saved Down Length | A law that refuses typed thresholds |
+| A fair push left the replaced dealer dealing with no table | Status was never reset | Back in line | Source plus sync law |
+| Late Push and Double Down had no Spanish, and this page was outside the Spanish check | Not in the covered list | Translated and added to the list | Spanish coverage law |
+
+The migration `20261223070500` installs through the protected applier, outside the
+23:45 to 04:15 Chicago schema freeze. The application does not depend on it.
+
 ## Guards
 
-`tests/unit/dealer-down-alerts.test.js`, `tests/unit/dealer-down-length-room-setting.test.js`, and the
-dealer rotation board test in `tests/e2e/cobalt-dashboard.spec.ts`. No migration.
+`tests/unit/dealer-down-alerts.test.js`, `tests/unit/dealer-down-length-room-setting.test.js`,
+`tests/unit/dealer-rotation-everywhere.law.test.js`, and the
+dealer rotation board test in `tests/e2e/cobalt-dashboard.spec.ts`.

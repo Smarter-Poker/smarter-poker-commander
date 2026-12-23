@@ -70,6 +70,10 @@ describe('dealer down rules', () => {
     expect(formatDownClock(60)).toBe('1h');
     expect(formatDownClock(649)).toBe('10h 49m');
     expect(formatDownClock(-4)).toBe('0m');
+    expect(formatDownClock(22276)).toBe('15d 11h');
+    expect(formatDownClock(1440)).toBe('1d');
+    expect(downCountLabel(9)).toBe('9 Downs In A Row');
+    expect(downCountLabel(742)).toBe('10+ Downs In A Row');
     expect(downCountLabel(1)).toBe('');
     expect(downCountLabel(2)).toBe('Double Down');
     expect(downCountLabel(3)).toBe('Triple Down');
@@ -211,6 +215,15 @@ describe('every dealer write signals the wall TVs', () => {
   it('the wall TV boards that show dealers listen for that signal', () => {
     for (const rel of ['dealers', 'tables', 'waitlist', 'combined', 'floor-wallboard']) {
       expect(read(`pages/commander/displays/${rel}.js`), rel).toMatch(/events: \[[^\]]*'dealer_rotation'/);
+    }
+  });
+});
+
+describe('the TV labels exist in Spanish', () => {
+  it('translates every state the dealer board can show', async () => {
+    const { tvTranslate } = await import('../../src/lib/commander/tvBilingual');
+    for (const en of ['PUSH DUE', 'LATE PUSH', 'DOUBLE DOWN', 'TRIPLE DOWN', '4 DOWNS IN A ROW', '10+ DOWNS IN A ROW']) {
+      expect(tvTranslate(en, 'es'), en).not.toBe(en);
     }
   });
 });

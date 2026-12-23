@@ -6,6 +6,7 @@ import { checkDeviceCredential, DEVICE_CREDENTIAL_HEADER } from '../../../src/li
 import { floorTransaction, invalidRequestId, isFloorRequestId } from '../../../src/lib/commander/floorOperationServer';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { broadcastDealerRotationSync } from '../../../src/lib/commander/dealerRotationSync';
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
@@ -27,9 +28,16 @@ export default async function handler(req, res) {
         return res.status(403).json({ success: false, error: 'Use The Tablet Paired To This Table' });
       }
     }
-    return await floorTransaction(res, request_id, key => db.rpc('commander_tablet_end_cash_game', {
-      p_venue: staff.venue_id, p_table: table_id, p_table_number: table_number, p_game: game_id, p_staff: staff.id, p_key: key,
-    }));
+    let committed = false;
+    const result = await floorTransaction(res, request_id, async key => {
+      const answer = await db.rpc('commander_tablet_end_cash_game', {
+        p_venue: staff.venue_id, p_table: table_id, p_table_number: table_number, p_game: game_id, p_staff: staff.id, p_key: key,
+      });
+      committed = !answer?.error;
+      return answer;
+    });
+    if (committed) await broadcastDealerRotationSync({ venueId: staff.venue_id, reason: 'game_ended' });
+    return result;
   } catch (err) {
     reportApiError(err, req);
     return res.status(500).json({ success: false, error: 'Could Not End Game. Refresh And Retry.' });

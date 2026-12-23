@@ -1862,6 +1862,14 @@ test('dealer rotation board raises floor alerts, fills open tables and saves the
   expect(await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('cmd_push_interval_')))).toEqual([]);
   // On a 20 minute down both seated dealers are now double downs.
   await expect(alerts).toContainText('Double Down - Table 2');
+
+  // A dealer left on a table that closed stays on the board until released.
+  tables[1].status = 'available';
+  await page.getByRole('button', { name: 'Refresh Rotations' }).click();
+  await expect(alerts).toContainText('Marcus Lee Still On Closed Table 2');
+  await alerts.getByRole('button', { name: 'Release Dealer' }).click();
+  await expect.poll(() => writes[4]).toMatchObject({ action: 'push', dealer_id: 'd2', expected_rotation: 'r2', request_id: expect.any(String) });
+  expect(writes[4].table_id).toBeUndefined();
 });
 
 test('Free Rolls roster searches by name and preserves registration and check-in after reopening', async ({ page, dashboard }) => {

@@ -12,6 +12,7 @@ import SEOHead from '../../src/components/seo/SEOHead';
 import { Plus, Table2, Loader2, Bell, ChevronDown } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
+import useDealerRotationSignal from '../../src/lib/commander/useDealerRotationSignal';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { createFloorRefresh } from '../../src/lib/commander/floorRefresh';
@@ -341,6 +342,7 @@ export default function CommanderTablesPage() {
   }, [venueId, readTables, fetchTables]);
 
   useCommanderSync(venueId, fetchTables, { entities: ['tables', 'games', 'dealers', 'floor_calls'] });
+  useDealerRotationSignal(venueId, fetchTables);
 
   const handlePrintOfflinePitSheet = useCallback(async () => {
     if (typeof pitSheetRef.current === 'function') {

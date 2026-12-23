@@ -26,6 +26,7 @@ import { dealerRestScore } from '../../../src/lib/commander/dealerString';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
 import { broadcastTvDealerRotation } from '../../../src/lib/commander/dealerRotationSync';
+import { loadRoomDownMinutes } from './push-string';
 
 const BREAK_GAP_MS = 10 * 60 * 1000;
 const OVERDUE_CONSECUTIVE_DOWNS = 4;
@@ -273,7 +274,8 @@ export default async function handler(req, res) {
 
     if (req.method === 'GET') {
       const shiftMinutes = Math.max(30, Math.min(720, Number(req.query?.shift_minutes) || 240));
-      const pushInterval = Math.max(15, Math.min(60, Number(req.query?.push_interval_minutes) || DEFAULT_PUSH_INTERVAL_MINUTES));
+      const pushInterval = Math.max(15, Math.min(60, Number(req.query?.push_interval_minutes)
+        || await loadRoomDownMinutes(supabase, venueId)));
       const includeTournaments = ['1', 'true'].includes(String(req.query?.include_tournaments || '').toLowerCase());
 
       const [dealersRes, tablesRes, rotationsRes] = await Promise.all([

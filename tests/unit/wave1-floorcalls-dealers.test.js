@@ -41,6 +41,7 @@ vi.mock('../../src/lib/commander/tableTabletAuth', async (importOriginal) => ({
 vi.mock('../../src/lib/commander/dealerRotationSync', async (importOriginal) => ({
   ...await importOriginal(),
   broadcastTvDealerRotation: tvSync,
+  broadcastDealerRotationSync: tvSync,
 }));
 
 // ── Shared mock infrastructure ───────────────────────────────────────────────
