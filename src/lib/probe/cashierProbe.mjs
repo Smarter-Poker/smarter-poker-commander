@@ -102,14 +102,19 @@ const TIME_MINUTES = 60;
 export const EXTENDED_MARKER = 'cashier_probe_extended';
 
 /**
- * Nothing new starts after these; the hub relay gives up at 55 s. By the
- * round-trip count (docs/changelog/2026-12-18-cashier-probe-drawers-payouts.md)
- * the drawer check starts about 11 s in and takes about 7 s, and the last
- * operation starts about 28 s in and takes about 3 s. What starts last has 17 s
- * to send and undo itself.
+ * Nothing new starts after these; the hub relay gives up at 55 s.
+ * Measured in production on 2026-12-22 (run at 00:42 UTC, 25.6 s in all): the
+ * drawer check started 11.7 s in and the drawer and cage operations took
+ * 13.9 s. The rebuy, add-on and adoption steps added that day are about 12 more
+ * handler calls at about 0.7 s, so the drawer check now starts about 20 s in
+ * and finishes about 34 s in. 26 s leaves a slow hour 6 s of room before the
+ * drawer check is skipped (a TIME_BUDGET failure, never a silent pass). The
+ * last cage operation now starts about 32 s in; nothing starts after 40 s, so
+ * whatever starts last keeps the 15 s it needs to send and undo itself before
+ * the relay's 55 s (pinned in tests/unit/cashierProbe.test.js).
  */
-export const LAST_OPERATION_START_MS = 38_000;
-export const LAST_DRAWER_START_MS = 22_000;
+export const LAST_OPERATION_START_MS = 40_000;
+export const LAST_DRAWER_START_MS = 26_000;
 /** Longer than any run can live (maxDuration 60 s): a younger row may be a run still going. */
 export const RUN_LIFETIME_MS = 90_000;
 const LIVE_ROW_LIMIT = 500;

@@ -114,3 +114,17 @@ add-on settings above, or the hourly probe fails `rebuy` with
 `PROBE_TOURNAMENT_NOT_CONFIGURED` from its first run after deploy.
 `scripts/sandbox/provision-cashier-sandbox.sql` / `extend-cashier-sandbox.sql`
 do not set them yet.
+
+## Production setup and time budget (same change)
+
+- The live sandbox event (`Cashier Probe Event (Never Starts)`, venue 3712)
+  was given the charge settings before this deployed: rebuys allowed, rebuy
+  10 for 10,000 chips, `max_rebuys = 1`, no rebuy window, add-on 5 for 5,000.
+  `scripts/sandbox/provision-cashier-sandbox.sql` and
+  `extend-cashier-sandbox.sql` set the same, so a rebuilt sandbox matches;
+  the extension reports `charges_ready`.
+- Time budget, from the production run of 2026-12-22 00:42 UTC (25.6 s): the
+  new steps move the drawer check from about 12 s to about 20 s in.
+  `LAST_DRAWER_START_MS` 22 s -> 26 s and `LAST_OPERATION_START_MS` 38 s ->
+  40 s, so a slow hour has room and whatever starts last still has the 15 s
+  pinned by the tests before the hub relay's 55 s.
