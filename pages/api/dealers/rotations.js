@@ -56,6 +56,29 @@ export default async function handler(req, res) {
   }
 }
 
+/**
+ * Put each rotation's roster row on it as `commander_dealers`. The rotation
+ * already carries the dealer's name, so a failed read costs only the details.
+ */
+async function attachDealerDetails(db, venueId, rotations) {
+  const ids = [...new Set(rotations.map((r) => r.dealer_id).filter(Boolean).map(String))];
+  if (ids.length === 0) return rotations;
+  const { data, error } = await db
+    .from('commander_dealers')
+    .select('id, name, employee_id, certified_games, current_status')
+    .eq('venue_id', venueId)
+    .in('id', ids);
+  if (error) {
+    console.warn('[Rotations] Dealer details read failed:', error.message || error);
+    return rotations;
+  }
+  const byId = new Map((Array.isArray(data) ? data : []).map((d) => [String(d.id), d]));
+  return rotations.map((r) => {
+    const dealer = r.dealer_id ? byId.get(String(r.dealer_id)) : null;
+    return dealer ? { ...r, commander_dealers: dealer } : r;
+  });
+}
+
 async function getRotations(req, res) {
   const { venue_id } = req.query;
 
@@ -80,65 +103,30 @@ async function getRotations(req, res) {
   const todayStart = businessDayStartISO(new Date(), timeZone, rolloverHour);
 
   try {
-    let rotations = [];
-    try {
-      let query = getSupabase()
-        .from('commander_dealer_rotations')
-        .select(`
-          id,
-          started_at,
-          ended_at,
-          dealer_name,
-          table_id,
-          table_number,
-          dealer_id,
-          commander_dealers:dealer_id (id, name, employee_id, certified_games, current_status),
-          commander_tables:table_id (id, table_number, game_type, stakes, status)
-        `)
-        .eq('venue_id', venue_id);
+    // dealer_id has no foreign key (60 old rows point at deleted dealers), so the
+    // database cannot embed the dealer: asking it to failed on every request, cost
+    // two extra reads and dropped the dealer's details. They are attached below.
+    const readRotations = async (columns) => {
+      let query = getSupabase().from('commander_dealer_rotations').select(columns).eq('venue_id', venue_id);
       query = includeEnded
         ? query.or(`ended_at.is.null,started_at.gte.${todayStart}`)
         : query.is('ended_at', null);
-      const result = await query.order('started_at', { ascending: false });
-
-      if (result.error) throw result.error;
-      rotations = Array.isArray(result.data) ? result.data : [];
+      const { data, error } = await query.order('started_at', { ascending: false });
+      if (error) throw error;
+      return Array.isArray(data) ? data : [];
+    };
+    const ROTATION_COLUMNS = 'id, started_at, ended_at, dealer_name, table_id, table_number, dealer_id';
+    let rotations;
+    try {
+      rotations = await readRotations(
+        `${ROTATION_COLUMNS}, commander_tables:table_id (id, table_number, game_type, stakes, status)`
+      );
     } catch (joinErr) {
-      console.warn('[Rotations] Full FK join failed, falling back:', joinErr?.message || joinErr);
-      try {
-        let query = getSupabase()
-          .from('commander_dealer_rotations')
-          .select(`
-            id,
-            started_at,
-            ended_at,
-            dealer_name,
-            table_id,
-            table_number,
-            dealer_id,
-            commander_dealers:dealer_id (id, name, employee_id)
-          `)
-          .eq('venue_id', venue_id);
-        query = includeEnded
-          ? query.or(`ended_at.is.null,started_at.gte.${todayStart}`)
-          : query.is('ended_at', null);
-        const result = await query.order('started_at', { ascending: false });
-        if (result.error) throw result.error;
-        rotations = Array.isArray(result.data) ? result.data : [];
-      } catch (fallbackErr) {
-        console.warn('[Rotations] Secondary join failed, using bare select:', fallbackErr?.message || fallbackErr);
-        let query = getSupabase()
-          .from('commander_dealer_rotations')
-          .select('id, started_at, ended_at, dealer_name, table_id, table_number, dealer_id')
-          .eq('venue_id', venue_id);
-        query = includeEnded
-          ? query.or(`ended_at.is.null,started_at.gte.${todayStart}`)
-          : query.is('ended_at', null);
-        const result = await query.order('started_at', { ascending: false });
-        if (result.error) throw result.error;
-        rotations = Array.isArray(result.data) ? result.data : [];
-      }
+      console.warn('[Rotations] Table join failed, using bare select:', joinErr?.message || joinErr);
+      rotations = await readRotations(ROTATION_COLUMNS);
     }
+
+    rotations = await attachDealerDetails(getSupabase(), venue_id, rotations);
 
     // Ensure every rotation carries commander_tables & table_id when matching venue table exists
     const needsTableEnrichment = rotations.some(r => !r.commander_tables || !r.table_id);
