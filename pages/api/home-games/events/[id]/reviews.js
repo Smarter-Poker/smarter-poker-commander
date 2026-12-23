@@ -10,6 +10,11 @@ import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
 import { respondToHomeGamesDbError } from '../../../../../src/lib/home-games/homeGamesDbError';
 
+// The optional stars, as commander_home_game_reviews stores them (Club Arena
+// 20261223000714) and as PlayerRating's REVIEW_CATEGORIES names them.
+export const CATEGORY_COLUMNS = Object.freeze(['game_quality', 'host_rating', 'location_rating']);
+const wholeStars = (value) => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 5;
+
 let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
@@ -62,7 +67,7 @@ async function handleGet(req, res, eventId) {
     const { data: reviews, error } = await getSupabase()
       .from('commander_home_game_reviews')
       .select(`
-        id, game_id, reviewer_id, rating, review_text, is_edited, created_at, updated_at,
+        id, game_id, reviewer_id, rating, game_quality, host_rating, location_rating, review_text, is_edited, created_at, updated_at,
         profiles:reviewer_id (id, display_name, avatar_url)
       `)
       .eq('game_id', eventId)
@@ -100,7 +105,6 @@ async function handleGet(req, res, eventId) {
 async function handleCreate(req, res, eventId, _user) {
   // The form sends `review_text`, the column's name. This route read only
   // `comment`, so every written review was answered 201 and its text dropped.
-  // The table stores a rating and a text, nothing else.
   const { rating } = req.body || {};
   const text = req.body?.review_text ?? req.body?.comment;
   const player_id = _user.id;
@@ -127,7 +131,48 @@ async function handleCreate(req, res, eventId, _user) {
     });
   }
 
+  // Left out or null means the player gave no stars there.
+  const categories = {};
+  for (const column of CATEGORY_COLUMNS) {
+    const stars = req.body?.[column];
+    if (stars === undefined || stars === null) continue;
+    if (!wholeStars(stars)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_RATING', message: 'Category Ratings Must Be 1-5' }
+      });
+    }
+    categories[column] = stars;
+  }
+
   try {
+    // Row security asks for a finished game that somebody else hosted. This
+    // route writes with the service role, which skips it, so it asks here.
+    const { data: game, error: gameErr } = await getSupabase()
+      .from('commander_home_games')
+      .select('id, host_id, status')
+      .eq('id', eventId)
+      .maybeSingle();
+    if (gameErr) throw gameErr;
+    if (!game) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Home Game Not Found' }
+      });
+    }
+    if (String(game.host_id) === String(player_id)) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'HOST_CANNOT_REVIEW', message: 'You Hosted This Game, So You Cannot Review It' }
+      });
+    }
+    if (game.status !== 'completed') {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'GAME_NOT_FINISHED', message: 'You Can Review This Game Once It Is Finished' }
+      });
+    }
+
     // Check if already reviewed
     const { data: existing, error: existingErr } = await getSupabase()
       .from('commander_home_game_reviews')
@@ -160,7 +205,7 @@ async function handleCreate(req, res, eventId, _user) {
     // nobody has been able to leave a home-game review in production.
     const { data: rsvp, error: rsvpErr } = await getSupabase()
       .from('commander_home_rsvps')
-      .select('response, is_confirmed')
+      .select('response, checked_in_at')
       .eq('game_id', eventId)
       .eq('user_id', player_id)
       .maybeSingle();
@@ -181,6 +226,24 @@ async function handleCreate(req, res, eventId, _user) {
       });
     }
 
+    // A host who checks players in has said who came: a player who was not
+    // checked in did not. A game with no check-ins at all goes by the replies.
+    if (!rsvp.checked_in_at) {
+      const { data: arrivals, error: arrivalsErr } = await getSupabase()
+        .from('commander_home_rsvps')
+        .select('id')
+        .eq('game_id', eventId)
+        .not('checked_in_at', 'is', null)
+        .limit(1);
+      if (arrivalsErr) throw arrivalsErr;
+      if (arrivals?.length) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'NOT_ATTENDED', message: 'Only Players Checked In At This Game Can Review It' }
+        });
+      }
+    }
+
     // Live schema (information_schema verified): the column is review_text;
     // there is no `comment` or `is_anonymous` column on
     // commander_home_game_reviews.
@@ -190,6 +253,7 @@ async function handleCreate(req, res, eventId, _user) {
         game_id: eventId,
         reviewer_id: player_id,
         rating: Number(rating),
+        ...categories,
         review_text: (text || '').trim() || null
       })
       .select()
