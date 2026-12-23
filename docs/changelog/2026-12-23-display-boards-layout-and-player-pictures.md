@@ -6,5 +6,6 @@
 - **Slide keys**: the old position keys were satin buttons squeezed to 5 to 10px. They are now dots with a full-height target.
 - **Leaderboard**: rows share the height available, so a room TV never cuts the last places off. Every row has the player's picture (linked profile photo, then club photo) or an illustrated avatar, never a letter.
 - **Photos and privacy**: league standings, POY and hours were already staff-guarded. Career leaders on the TV now read the new route `api/leagues/career` (staff or a paired TV of the room); the public career route is unchanged in output and carries no pictures.
+- **Dashboard first load**: CI measured `/commander/dashboard` 0.01 kB over its budget (shared chunk map growth; the page was already at its limit). The list of popup artwork names moved out of the dashboard into the on-demand tools dialog that uses it; the budget is not raised.
 
 Checks: `tests/unit/displayBoardsLayout.law.test.js`; rendered at 390, 606, 1024 and 1440px with an overlap check.
