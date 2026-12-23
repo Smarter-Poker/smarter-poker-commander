@@ -95,6 +95,3 @@ A wrong-table answer is shown and the table reloads.
 **Test.** `tests/unit/leagueFinaleAndCompDues.test.js`,
 `tests/unit/tableChangeIdentity.test.js`.
 
-## Held until the database change is approved
-
-The migration `commander_player_visit_can_close` (it removes a trigger that calls a function that does not exist) is not in this release. Until it is installed the database refuses to close a linked player's visit, exactly as it did before; the app logs it and carries on. Joining a waitlist no longer opens a visit.

@@ -533,7 +533,8 @@
         "active",
         "suspended",
         "expired",
-        "banned"
+        "banned",
+        "self_excluded"
       ],
       "earned_tier": [
         "Standard",
