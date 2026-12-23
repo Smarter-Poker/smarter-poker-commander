@@ -86,7 +86,7 @@ New shared modules, each the only owner of its rule:
 - **Fix:** a scan only verifies. With no seat the answer is "Send Them To The Tournament Director".
 - **Guard:** `tournament-ticket-qr.law.test.js`, `table-tablet-qr-and-tournament-verify.test.js`.
 
-## M. An unused door that wrote payouts
+## M. An unused door to the payout ledger
 
-- **Broke:** `resolve_h4h_busts` in `eliminate.js` had no caller, no director check, and took the payouts from the request.
+- **Broke:** `resolve_h4h_busts` in `eliminate.js` had no caller, no director check, and sent payouts from the request to the payout ledger. The ledger refused them, because it does not accept the status the action sent, so it never worked either.
 - **Fix:** removed. The Director screen keeps its on-screen calculation.

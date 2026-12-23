@@ -286,7 +286,7 @@ describe('a re-entry', () => {
 });
 
 describe('the removed hand-for-hand bust door', () => {
-  it('writes nothing: no caller, no role check, and it took payouts from the request', async () => {
+  it('no longer reaches the payout ledger from a request nobody sends', async () => {
     seed({ status: 'running' }, { commander_tournament_entries: [{ id: 'eeeeeeee-0000-4000-8000-000000000009', tournament_id: T, player_name: 'Bubble', status: 'active', table_number: 1, seat_number: 1 }] });
     const res = await call(eliminate, {
       method: 'POST', query: { id: T }, headers: await staffHeader(TD),
@@ -295,5 +295,6 @@ describe('the removed hand-for-hand bust door', () => {
     expect(res.statusCode).toBe(400);
     expect(entries()[0]).toMatchObject({ status: 'active' });
     expect(entries()[0].payout_amount).toBeUndefined();
+    expect(harness.db.rpcCalls.map((c) => c.fn)).not.toContain('fn_commander_record_tournament_payouts');
   });
 });
