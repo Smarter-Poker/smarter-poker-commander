@@ -18,6 +18,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { readRoomGameCatalog, roomGameTitle } from '../../../src/lib/commander/roomGameNames';
 import {
   normalizePhoneDigits,
   parseSmsReplyCommand,
@@ -210,7 +211,8 @@ export default async function handler(req, res) {
       );
     }
 
-    const gameLabel = `${entry.stakes || ''} ${String(entry.game_type || 'NLH').toUpperCase()}`.trim();
+    // The room's own name for the game ("PLO 2/5/10"), as the desk and the board show it.
+    const gameLabel = roomGameTitle(await readRoomGameCatalog(supabase, entry.venue_id), entry.game_type, entry.stakes);
     const existingNotes = typeof entry.notes === 'string' ? entry.notes.trim() : '';
     const nowIso = new Date().toISOString();
 

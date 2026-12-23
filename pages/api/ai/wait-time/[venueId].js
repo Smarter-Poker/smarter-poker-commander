@@ -11,6 +11,7 @@ import { businessDateKey, dayOfWeekOfKey, zonedParts } from '../../../../src/lib
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
+import { loadMergedNames, mergedNameResolver } from '../../../../src/lib/commander/waitlistMergedNames';
 
 let _supabase = null;
 function getSupabase() {
@@ -85,7 +86,10 @@ export default async function handler(req, res) {
 
       const waitlists = waitlistRes.data || [];
       const games = gamesRes.data || [];
-      const history = historyRes.data || [];
+      // History filed under a name that has since been merged into another list
+      // belongs to the list it was merged into.
+      const listedAs = mergedNameResolver(await loadMergedNames(getSupabase(), venueId, historySinceIso));
+      const history = (historyRes.data || []).map((entry) => ({ ...entry, ...listedAs(entry.game_type, entry.stakes) }));
 
       // Use collision-safe composite key 'game_type|||stakes' so game types with underscores (e.g. big_o) never split wrong
       const KEY_SEP = '|||';

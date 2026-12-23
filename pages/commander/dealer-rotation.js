@@ -1363,7 +1363,15 @@ export default function DealerRotation() {
                         <div style={{ minWidth: 0 }}>
                           <div style={{ fontSize: 14, fontWeight: 700, color: '#fff' }}>{d.name || d.display_name}</div>
                           {d.break_started_at && (
-                            <div style={{ fontSize: 12, color: '#9FB3C8' }}>{minutesSince(d.break_started_at, now)}m</div>
+                            <div style={{ fontSize: 12, color: '#9FB3C8' }}>
+                              {minutesSince(d.break_started_at, now)}m
+                              {/* A break-table break ends by itself; say when. */}
+                              {d.break_ends_at && now && (
+                                <span data-testid="break-table-back-in" style={{ color: '#F2F7FF', fontWeight: 700 }}>
+                                  {' '}· Back In {Math.max(0, Math.ceil((new Date(d.break_ends_at).getTime() - now) / 60000))}m
+                                </span>
+                              )}
+                            </div>
                           )}
                         </div>
                         <div style={{ display: 'flex', gap: 6 }}>

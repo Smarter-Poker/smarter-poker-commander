@@ -14,6 +14,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { releaseGameSeatForTableSeat, occupyGameSeatForTableSeat } from '../../../src/lib/commander/tableSeatMirror';
+import { movedSeatTime } from '../../../src/lib/commander/feederOrderServer';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { denyTableStaff } from '../../../src/lib/commander/tournamentRoles';
 import { refuseIfDayClosed } from '../../../src/lib/commander/closedDayGuard';
@@ -728,12 +729,21 @@ export default async function handler(req, res) {
                       seatNumber: parseInt(seat_number, 10),
                   });
                   noteWrite(movedOut, 'dealer/session-action:commander_seats.update', { venueId: venueIdVal });
+                  // The room's feeder order decides whether the player keeps the time they first sat
+                  // in this game (a seat change always does); this move used to restart it every time.
+                  const movedSeatedAt = await movedSeatTime(getSupabase(), {
+                      venueId: venueIdVal,
+                      fromTableNumber: fromTableNum,
+                      toTableNumber: targetTableNum,
+                      seatedAt: movedOut.previous?.[0]?.seated_at,
+                  });
                   if (movedOut.previous?.[0]) {
                       noteWrite(await occupyGameSeatForTableSeat(getSupabase(), {
                           venueId: venueIdVal,
                           tableNumber: targetTableNum,
                           seatNumber: targetSeatNum,
                           player: movedOut.previous[0],
+                          seatedAt: movedSeatedAt,
                       }), 'dealer/session-action:commander_seats.occupy', { venueId: venueIdVal });
                   }
 
@@ -747,7 +757,7 @@ export default async function handler(req, res) {
                           status: 'occupied',
                           player_name: session.player_name,
                           member_id: session.member_id,
-                          seated_at: new Date().toISOString()
+                          seated_at: movedSeatedAt
                       }, { onConflict: 'venue_id,table_number,seat_number' }), 'dealer/session-action:commander_table_seats.upsert');
 
                   broadcastTableSync({ venueId: venueIdVal, tableNumber: targetTableNum, reason: 'session_move' });

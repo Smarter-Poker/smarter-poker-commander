@@ -230,6 +230,22 @@
 }
 .nextLabel { color: var(--next-rim); display: flex; align-items: center; gap: .4em; flex: none; font-size: min(4.15cqw, max(18px, 19 * var(--u))); letter-spacing: .045em; white-space: nowrap; }
 .nextLabel svg { height: 1.1em; width: 1.1em; }
+/* Feeder list: the movable players on the feeder tables of this game, by time seated, under its waiting list.
+   The heading is the column-label band; the rows are waiting-list rows with their table and seat at the end. */
+.players .feederHead {
+  justify-content: space-between;
+  padding-left: var(--inset);
+  font-size: min(5.6cqw, calc(22 * var(--u)));
+  letter-spacing: .03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: #091b35;
+  background: linear-gradient(#fff, #ebf0f9 6%, #c1cde0 42%, #aabacf 72%, #c5d4e5 95%, #ecf6ff);
+  border-block: 1px solid #7d91aa;
+}
+.feederHead span { font-family: 'CommanderTvTabular', 'Inter', sans-serif; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
+.feederRow { background: linear-gradient(95deg, #0c2040, #0a1c3a 60%, #091730); }
+.feederSeat { flex: none; color: var(--accent); font-size: min(5cqw, max(18px, calc(21 * var(--u)))); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .empty { grid-column: 1 / -1; align-self: center; text-align: center; color: var(--ink); }
 .empty svg { display: inline; color: var(--accent); }
 

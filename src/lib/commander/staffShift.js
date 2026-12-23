@@ -3,9 +3,11 @@
  * write a clock-in through here, so a scan at the table and a punch at the
  * wall make the same row.
  *
- * The time clock already accepts a badge scan as a punch, and no club setting
- * asks for a PIN or a manual clock-in, so a dealer who scans in at a table is
- * clocked in by that scan (owner request 2026-12-22).
+ * A dealer who scans their badge in at a table is clocked in by that scan
+ * (owner request 2026-12-22): they are standing at the table with the badge.
+ * At the Time Clock itself a clock-in takes the badge and then the person's
+ * PIN, and a PIN alone never opens a shift (owner rule later the same day,
+ * pages/api/time-clock.js).
  */
 
 /**

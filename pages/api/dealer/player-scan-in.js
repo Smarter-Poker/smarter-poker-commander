@@ -29,6 +29,7 @@ import { resolveFloorCaller, DEVICE_CREDENTIAL_HEADER } from '../../../src/lib/c
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { occupyGameSeatForTableSeat, releaseGameSeatForTableSeat } from '../../../src/lib/commander/tableSeatMirror';
+import { movedSeatTime } from '../../../src/lib/commander/feederOrderServer';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { ensureActivePlayerSession } from '../../../src/lib/commander/resolveMemberUserId';
 import { LIVE_SEAT_STATUSES } from '../../../src/lib/commander/tournamentSeating';
@@ -1254,13 +1255,23 @@ export default async function handler(req, res) {
         }
 
         const movedPlayerName = movedSession.player_name || playerName;
-        const moveIso = new Date().toISOString();
+        let moveIso = new Date().toISOString();
         try {
-          noteWrite(await releaseGameSeatForTableSeat(supabase, {
+          const movedOut = await releaseGameSeatForTableSeat(supabase, {
             venueId: resolvedVenueId,
             tableNumber: fromTable,
             seatNumber: fromSeat,
-          }), 'dealer/player-scan-in:move:commander_seats.release', { venueId: resolvedVenueId });
+          });
+          noteWrite(movedOut, 'dealer/player-scan-in:move:commander_seats.release', { venueId: resolvedVenueId });
+          // The room's feeder order decides whether the player keeps the time they first sat in
+          // this game (a seat change always does); this move used to restart it every time.
+          moveIso = await movedSeatTime(supabase, {
+            venueId: resolvedVenueId,
+            fromTableNumber: fromTable,
+            toTableNumber: tableNum,
+            seatedAt: movedOut?.previous?.[0]?.seated_at,
+            now: moveIso,
+          });
           noteWrite(await supabase
             .from('commander_table_seats')
             .update({ status: 'empty', player_name: null, member_id: null, seated_at: null })
@@ -1289,6 +1300,7 @@ export default async function handler(req, res) {
               player_id: member.user_id || null,
               player_name: movedPlayerName,
             },
+            seatedAt: moveIso,
           }), 'dealer/player-scan-in:move:commander_seats.occupy', { venueId: resolvedVenueId });
         } catch (seatSyncErr) {
           console.warn('[dealer/player-scan-in] move seat mirror sync error:', seatSyncErr?.message || seatSyncErr);

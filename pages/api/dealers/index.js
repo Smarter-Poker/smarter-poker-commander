@@ -13,6 +13,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { idsOutsideDealerPool } from '../../../src/lib/commander/dealerPool';
 import { staffByRosterRow } from '../../../src/lib/commander/dealerRosterSync';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { settleBreakTableBreaks } from '../../../src/lib/commander/dealerBreakTable';
 
 let _supabase = null;
 function getSupabase() {
@@ -87,6 +88,8 @@ export default async function handler(req, res) {
       const selectColumns = staff.isTvDevice
         ? 'id, venue_id, name, employee_id, current_status, is_active, skill_level, certified_games, break_started_at'
         : '*';
+      // Dealers whose break-table break is over come back before the roster is read.
+      const timedBreaks = await settleBreakTableBreaks(getSupabase(), effectiveVenueId);
       const { data, error } = await getSupabase()
         .from('commander_dealers')
         .select(selectColumns)
@@ -97,7 +100,7 @@ export default async function handler(req, res) {
       // Every staff account has a roster row, so screens that count or suggest
       // dealers read `in_rotation_pool` instead of the bare list.
       const outsidePool = await idsOutsideDealerPool(getSupabase(), effectiveVenueId, rows);
-      const dealers = staff.isTvDevice
+      const listed = staff.isTvDevice
         ? rows.map((d) => ({
             id: d.id,
             venue_id: d.venue_id,
@@ -111,6 +114,11 @@ export default async function handler(req, res) {
             in_rotation_pool: !outsidePool.has(String(d.id)),
           }))
         : await withBadges(rows, effectiveVenueId, staff, outsidePool);
+      const dealers = (Array.isArray(listed) ? listed : []).map((d) => (
+        d.current_status === 'on_break' && timedBreaks.has(String(d.id))
+          ? { ...d, break_ends_at: timedBreaks.get(String(d.id)) }
+          : d
+      ));
       return res.json({ success: true, data: { dealers } });
     }
 
