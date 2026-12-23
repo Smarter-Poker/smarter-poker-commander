@@ -166,15 +166,15 @@ describe('the ticket code', () => {
 });
 
 describe('scanning a ticket at the table', () => {
-  it('seats a member who has no seat yet, on a paired tablet, at the seat that was tapped', async () => {
+  it('never gives a chair: a paid player with no seat is sent to the Tournament Director', async () => {
     const db = seed([entry(1, { player_name: 'Uma Unseated', metadata: { member_id: M(1) } })], { members: [member(1)] });
-    const res = await scan(ticketFor(1).toLowerCase(), 3, { seat: 6 });
-    expect(res.statusCode).toBe(200);
-    expect(res.body.data).toMatchObject({ mode: 'tournament', action: 'seated_and_verified', player_name: 'Uma Unseated', table_number: 3, seat_number: 6, current_chips: 25000 });
-    const row = db.tables.commander_tournament_entries[0];
-    expect(row).toMatchObject({ status: 'active', table_number: 3, seat_number: 6 });
-    expect(row.metadata).toMatchObject({ member_id: M(1), verified_method: 'ticket_scan' });
-    expect(db.tables.commander_audit_logs).toHaveLength(1);
+    const before = JSON.stringify(db.tables);
+    for (const options of [{ seat: 6 }, {}, { headers: await staffHeader(MANAGER) }]) {
+      const res = await scan(ticketFor(1).toLowerCase(), 3, options);
+      expect([res.statusCode, codeOf(res)]).toEqual([409, 'SEAT_NOT_ASSIGNED']);
+      expect(messageOf(res)).toBe('Uma Unseated Has No Seat Yet. Send Them To The Tournament Director.');
+    }
+    expect(JSON.stringify(db.tables)).toBe(before);
     expect(db.tables.commander_table_sessions).toHaveLength(0);
   });
 
@@ -203,10 +203,10 @@ describe('scanning a ticket at the table', () => {
     expect(res.body.data).toMatchObject({ action: 'verified_and_seated', table_number: 4, seat_number: 7 });
   });
 
-  it('seats the entry on the paper when the player has two', async () => {
+  it('verifies the entry on the paper when the player has two', async () => {
     const db = seed([
       entry(1, { player_name: 'Dee Double', status: 'eliminated', metadata: { member_id: M(1) } }),
-      entry(2, { player_name: 'Dee Double', metadata: { member_id: M(1) } }),
+      entry(2, { player_name: 'Dee Double', table_number: 3, seat_number: 5, status: 'seated', metadata: { member_id: M(1) } }),
     ], { members: [member(1)] });
     const old = await scan(ticketFor(1), 3);
     expect(old.statusCode).toBe(409);
@@ -233,10 +233,7 @@ describe('scanning a ticket at the table', () => {
     expect(db.tables.commander_table_sessions).toHaveLength(0);
   });
 
-  it('refuses a taken seat, an alternate, a bagged stack, a cancelled entry and a closed event', async () => {
-    seed([entry(1), entry(2, { player_name: 'Sitting Sue', table_number: 3, seat_number: 6, status: 'active' })]);
-    const taken = await scan(ticketFor(1), 3, { seat: 6 });
-    expect([taken.statusCode, codeOf(taken)]).toEqual([409, 'SEAT_OCCUPIED']);
+  it('refuses an alternate, a bagged stack, a cancelled entry and a closed event', async () => {
     for (const [status, code] of [
       ['alternate', 'ALTERNATE_REQUIRES_STAFF_PROMOTE'], ['bagged', 'BAGGED_REQUIRES_DAY_RESUME'],
       ['eliminated', 'ENTRY_ELIMINATED'], ['cancelled', 'ENTRY_NOT_LIVE'],
@@ -276,9 +273,9 @@ describe('scanning a ticket at the table', () => {
   });
 
   it('leaves the player card working as before', async () => {
-    seed([entry(1, { metadata: { member_id: M(1) } })], { members: [member(1)] });
+    seed([entry(1, { table_number: 3, seat_number: 3, status: 'seated', metadata: { member_id: M(1) } })], { members: [member(1)] });
     const res = await scan('CMD-101-M1', 3, { seat: 3 });
-    expect(res.body.data).toMatchObject({ action: 'seated_and_verified', seat_number: 3 });
+    expect(res.body.data).toMatchObject({ action: 'verified_and_seated', seat_number: 3 });
   });
 });
 
@@ -308,7 +305,9 @@ describe('every tournament receipt carries the ticket', () => {
     expect(reprint.body.data.seat_ticket).toBe(code);
 
     const row = db.tables.commander_tournament_entries.find((e) => e.id === id);
-    const seated = await scan(code, row.table_number || 3);
+    // The Tournament Director gives the seat; the same paper then checks the player in.
+    if (row.table_number == null) Object.assign(row, { table_number: 3, seat_number: 1, status: 'seated' });
+    const seated = await scan(code, row.table_number);
     expect(seated.statusCode).toBe(200);
   });
 

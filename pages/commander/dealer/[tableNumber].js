@@ -2230,13 +2230,10 @@ export default function DealerTablet() {
       const d = apiData(wr.data);
       const name = d.player_name || d.entry?.player_name || 'Player';
       const seatedAt = d.seat_number || d.entry?.seat_number || seatNum;
-      const scanToastText = d.action === 'seated_and_verified'
-          ? `${name} Seated & Verified At Seat ${seatedAt}`
-          : `${name} Verified Active At Seat ${seatedAt}`;
       closeScanner();
       setToast({
         type: 'success',
-        text: scanToastText,
+        text: `${name} Verified Active At Seat ${seatedAt}`,
       });
       await fetchTable();
       broadcastChange('tables');

@@ -670,22 +670,17 @@ describe('3. POST /api/dealer/player-scan-in (Tournament & Cash)', () => {
       current_chips: 25000,
     });
 
-    // Case B: Registered & unseated (Uma) -> seated & verified at first open seat (seat 1)
+    // Case B: paid but unseated (Uma) -> refused. The Tournament Director gives the seat, a dealer only verifies it.
+    const umaBefore = JSON.stringify(db.tables.commander_tournament_entries);
     const caseB = await call(playerScanIn, {
       method: 'POST',
       headers: { 'x-device-credential': tokT3 },
       body: { qr_code: 'CMD-101-UMA', table_number: 3 },
     });
-    expect(caseB.statusCode).toBe(200);
-    expect(caseB.body.data).toMatchObject({
-      mode: 'tournament',
-      action: 'seated_and_verified',
-      status: 'active',
-      verified: true,
-      table_number: 3,
-      seat_number: 1,
-      current_chips: 25000,
-    });
+    expect(caseB.statusCode).toBe(409);
+    expect(caseB.body.error.code).toBe('SEAT_NOT_ASSIGNED');
+    expect(caseB.body.error.message).toContain('Send Them To The Tournament Director');
+    expect(JSON.stringify(db.tables.commander_tournament_entries)).toBe(umaBefore);
 
     // Case C: Already seated at a DIFFERENT table (Carol at Table 4) -> 409 ALREADY_SEATED_OTHER_TABLE
     const caseC = await call(playerScanIn, {
