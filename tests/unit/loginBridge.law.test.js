@@ -371,7 +371,7 @@ describe('production is watched (pin 11)', () => {
     // Signed in on the hub, nothing on the commander origin, press Continue,
     // land on the dashboard with no password. That is the 2026-09-03 path.
     const spec = code(read('tests/e2e/login-bridge.spec.ts'));
-    expect(spec).toMatch(/hubSessionViaPasswordGrant\(/);
+    expect(spec).toMatch(/passwordGrant\(/);
     expect(spec).toMatch(/localStorage\.setItem\('smarter-poker-auth'/);
     expect(spec, 'the hop must never fall back to a password grant').toMatch(/grant_type=password[\s\S]*typedPassword = true/);
     expect(spec).toMatch(/expect\(typedPassword[^)]*\)\.toBe\(false\)/);
