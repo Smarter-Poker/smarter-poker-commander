@@ -323,6 +323,12 @@ async function handleGet(req, res, staff) {
       group.waitlist_count = waitlistCounts[group.key] || 0;
     }
 
+    // Feeders of one table share a single line: the player seated longest is named first.
+    const seatedTime = alert => { const at = Date.parse(alert.seat?.seated_at || ''); return Number.isFinite(at) ? at : Infinity; };
+    const firstForTarget = new Map();
+    moveAlerts.forEach((alert, index) => { if (!firstForTarget.has(alert.target_game_id)) firstForTarget.set(alert.target_game_id, index); });
+    moveAlerts.sort((a, b) => firstForTarget.get(a.target_game_id) - firstForTarget.get(b.target_game_id) || seatedTime(a) - seatedTime(b));
+
     if (alertsOnly) return res.status(200).json({ success: true, data: { move_alerts: moveAlerts } });
     const singles = Object.values(groups).filter(g => g.all.length === 1);
 
