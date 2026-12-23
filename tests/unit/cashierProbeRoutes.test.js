@@ -27,6 +27,11 @@ vi.mock('../../src/lib/commander/cageReconciliationCheck', async (orig) => ({
     return recon.report;
   }),
 }));
+const watch = { result: null, calls: 0 };
+vi.mock('../../src/lib/commander/cageExceptionWatchRead', async (orig) => ({
+  ...await orig(),
+  cageExceptionFlagsForLog: vi.fn(async () => { watch.calls += 1; return watch.result; }),
+}));
 const db = { inserts: [] };
 vi.mock('../../src/lib/supabaseServerClient', () => ({
   createClient: () => ({
@@ -53,6 +58,8 @@ beforeEach(() => {
   process.env.COMMANDER_STAFF_SESSION_SECRET = 'unit-staff-session-secret';
   probe.report = { ok: true, refused: false, steps: [{ name: 'register', ok: true, ms: 3, detail: '' }], failures: [], elapsed_ms: 3 };
   recon.report = { ok: true, venues_seen: 2, checked: 2, findings: [], errors: [], legs_unavailable: {} };
+  watch.calls = 0;
+  watch.result = { ok: true, flags: [], errors: [], venues_checked: 2, skipped_for_time: 0 };
 });
 
 for (const [route, jobName] of [
@@ -214,6 +221,39 @@ describe('/api/internal/cage-reconciliation: outcome', () => {
     expect(res.body.findings).toHaveLength(1);
     expect(db.inserts[0].row.error).toMatch(/venue 7 2026-12-17: raw_ledger disagree \(close_day 600, z_report 600, raw_ledger 595\)/);
     expect(db.inserts[0].row.error).toMatch(/docs\/runbooks\/cashier\.md/);
+  });
+
+  it('keeps yesterday\'s cage exception flags on the run record, and they never fail a clean run', async () => {
+    watch.result = {
+      ok: true, errors: [], venues_checked: 1, skipped_for_time: 0,
+      flags: [{ venue_id: 7, business_date: '2026-12-21', staff_id: 's-1', metric: 'quick_voids', metric_name: 'Quick Voids', today: 3, basis: 1, reason: 'Above 2x the 28-day basis', row_ids: ['r1'] }],
+    };
+    const res = mockRes();
+    await (await load())(ticketReq(), res);
+    expect(watch.calls).toBe(1);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.cage_exceptions.flags).toHaveLength(1);
+    expect(db.inserts[0].row.status).toBe('success');
+    expect(JSON.stringify(db.inserts[0].row)).toMatch(/quick_voids/);
+  });
+
+  it('an unreadable exception watch is reported on the record and still never fails the run', async () => {
+    watch.result = { ok: false, flags: [], errors: [{ error: 'Cage Exception Watch Could Not List Venues: down' }], venues_checked: 0, skipped_for_time: 0 };
+    const res = mockRes();
+    await (await load())(ticketReq(), res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.cage_exceptions.ok).toBe(false);
+  });
+
+  it('the flags ride along on a failing run too', async () => {
+    recon.report = {
+      ok: false, venues_seen: 1, checked: 1, errors: [], legs_unavailable: {},
+      findings: [{ venue_id: 7, business_date: '2026-12-17', figures: { close_day: 600, z_report: 600, raw_ledger: 595 }, disagreeing: ['raw_ledger'], reference: 'close_day', spread: 5 }],
+    };
+    const res = mockRes();
+    await (await load())(ticketReq(), res);
+    expect(res.statusCode).toBe(500);
+    expect(res.body.cage_exceptions).toBeDefined();
   });
 
   it('a check that cannot run is a 500, never a pass', async () => {
