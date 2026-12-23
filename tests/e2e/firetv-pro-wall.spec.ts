@@ -162,7 +162,8 @@ test.describe('Fire TV Pro Wall System', () => {
     await expect(page.locator('header.approved-global-header')).toHaveCount(0);
     const codeText = await page.locator('[data-tv-pair-code]').getAttribute('data-tv-pair-code');
     expect(codeText).toMatch(/^[2-9A-HJ-NP-Z]{6}$/);
-    await expect(page.getByRole('button', { name: 'New Code' })).toBeInViewport({ ratio: 1 });
+    // Fully on screen; Chrome reports a scaled button as 0.99999994 on some machines.
+    await expect(page.getByRole('button', { name: 'New Code' })).toBeInViewport({ ratio: 0.999 });
 
     // Once staff claims on poll 2, TV stores credential and navigates automatically to live-clock!
     await page.waitForURL(/\/commander\/displays\/live-clock/, { timeout: 15_000 });

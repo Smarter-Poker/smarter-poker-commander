@@ -107,6 +107,9 @@ function LiveTv({ dev, events, status, busy, editable, onChannel, onReconnect })
   const name = dev.device_name || 'TV';
   const offline = status.state === 'Offline';
   const unknown = status.state === 'Status Unknown';
+  // Silk in a window shows its toolbar and can draw the clock at a few frames a second. Only OK on
+  // that TV's own remote can fill the screen, so say so here instead of just "Live".
+  const windowed = !offline && !unknown && dev.config?.telemetry?.is_fire_tv === true && dev.config?.telemetry?.is_fullscreen === false;
   const eventName = dev.display_mode === 'clock'
     ? (dev.assigned_event?.name || events.find((e) => e.id === dev.clock_tournament_id)?.name) : '';
   const showing = eventName || channelName(dev.display_mode);
@@ -166,6 +169,7 @@ function LiveTv({ dev, events, status, busy, editable, onChannel, onReconnect })
             {working ? <Loader2 size={22} className="animate-spin" aria-hidden="true" /> : <Check size={22} aria-hidden="true" />}
             <span className="min-w-0 break-words">{showing}</span>
           </p>
+          {windowed && !choosing && <p className="text-base text-[#BDD0E2]">Not Full Screen. Press OK On This TV&apos;s Remote.</p>}
           {editable && (dev.assignment_locked
             ? <p className="flex items-center gap-2 text-base text-[#BDD0E2]"><Lock size={18} aria-hidden="true" /> Channel Locked</p>
             : (
