@@ -408,6 +408,28 @@ export function checkMigrationLaws(sql) {
     });
   }
 
+  // 6. A dropped function has no caller left. PostgreSQL does not record calls made inside a
+  // PL/pgSQL body, so DROP FUNCTION succeeds under a trigger that still calls it and the next
+  // write fails: 20260513134044 dropped calculate_session_comps and no Commander checkout could
+  // complete for seven months. The catalog of the shared database is the only place every caller
+  // is visible, so the migration asks it: name the function in a pg_proc.prosrc search that raises.
+  const defined = new Set([...masked.matchAll(new RegExp(String.raw`\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:FUNCTION|PROCEDURE)\s+(${RELATION})`, 'gi'))].map((m) => fqFunctionName(m[1])));
+  const asks = [...stripped.matchAll(/\bDO\s+(\$(?:[A-Za-z_]\w*)?\$)([\s\S]*?)\1/gi)]
+    .map((m) => m[2]).filter((body) => /\bprosrc\b/i.test(body) && /\bRAISE\s+EXCEPTION\b/i.test(body)).join('\n').replace(/\\[mMyY]/g, ' ').toLowerCase();
+  for (const m of masked.matchAll(/\bDROP\s+(?:FUNCTION|PROCEDURE|ROUTINE)\s+(?:IF\s+EXISTS\s+)?([^;]+)/gi)) {
+    for (const part of m[1].replace(/\([^)]*\)/g, '').split(',')) {
+      const rel = new RegExp(RELATION).exec(part);
+      if (!rel) continue;
+      const fn = fqFunctionName(rel[0]);
+      if (defined.has(fn) || new RegExp(String.raw`(?<![\w$])${fn.split('.')[1].replace(/\$/g, '\\$')}(?![\w$])`).test(asks)) continue;
+      findings.push({
+        rule: 'dropped-function-callers-unchecked',
+        line: lineOf(sql, m.index ?? 0),
+        detail: `DROP FUNCTION ${fn}: after the drop, a DO block must search pg_proc.prosrc for ${fn.split('.')[1]} and RAISE EXCEPTION if any body still calls it (see 20261223143000)`,
+      });
+    }
+  }
+
   return findings;
 }
 

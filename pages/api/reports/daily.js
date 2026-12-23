@@ -5,6 +5,7 @@
  * games by stakes, active/peak tables, player/table sessions, tournaments, waitlist, comps, hourly breakdown.
  */
 // Auth: STAFF (guardManager) - venue manager or owner daily floor report
+import { visitsWithoutSeatClock } from '../../../src/lib/commander/visitsWithoutSeatClock';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardManager } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
@@ -149,9 +150,11 @@ export default async function handler(req, res) {
     const deskSeatings = waitlistRows.filter((w) => w.seated_at && inDay(new Date(w.seated_at).toISOString()));
     const compTxns = Array.isArray(compsRes.data) ? compsRes.data : [];
 
+    const unclockedVisits = await visitsWithoutSeatClock(getSupabase(), venueId, playerSessions, tableSessions);
+
     // Combine unique player counts across player_sessions and table_sessions
     const playerKeys = new Set();
-    playerSessions.forEach((s) => {
+    unclockedVisits.forEach((s) => {
       if (s.player_id) playerKeys.add(`p:${s.player_id}`);
       else playerKeys.add(`ps:${s.id}`);
     });
@@ -170,26 +173,22 @@ export default async function handler(req, res) {
       else if (w.player_id) playerKeys.add(`u:${w.player_id}`);
     });
 
-    // Total play hours (prefer tableSessions if playerSessions is empty)
-    let totalHours = 0;
-    if (playerSessions.length > 0) {
-      totalHours = playerSessions.reduce((sum, s) => {
-        if (s.check_out_at && s.check_in_at) {
-          const hrs = (new Date(s.check_out_at).getTime() - new Date(s.check_in_at).getTime()) / 3600000;
-          return sum + Math.max(0, hrs);
-        }
-        if (s.total_time_minutes) return sum + (Number(s.total_time_minutes) / 60);
-        return sum;
-      }, 0);
-    } else {
-      totalHours = tableSessions.reduce((sum, s) => {
-        if (!s.started_at) return sum;
-        const sMs = new Date(s.started_at).getTime();
-        const eMs = s.ended_at ? Math.min(new Date(s.ended_at).getTime(), windowEndMs) : windowEndMs;
-        if (!Number.isFinite(sMs) || !Number.isFinite(eMs) || eMs <= sMs) return sum;
-        return sum + ((eMs - sMs) / 3600000);
-      }, 0);
-    }
+    // Total play hours: every seat clock, plus visits of players with no clock.
+    const visitHours = unclockedVisits.reduce((sum, s) => {
+      if (s.check_out_at && s.check_in_at) {
+        const hrs = (new Date(s.check_out_at).getTime() - new Date(s.check_in_at).getTime()) / 3600000;
+        return sum + Math.max(0, hrs);
+      }
+      if (s.total_time_minutes) return sum + (Number(s.total_time_minutes) / 60);
+      return sum;
+    }, 0);
+    const totalHours = tableSessions.reduce((sum, s) => {
+      if (!s.started_at) return sum;
+      const sMs = new Date(s.started_at).getTime();
+      const eMs = s.ended_at ? Math.min(new Date(s.ended_at).getTime(), windowEndMs) : windowEndMs;
+      if (!Number.isFinite(sMs) || !Number.isFinite(eMs) || eMs <= sMs) return sum;
+      return sum + ((eMs - sMs) / 3600000);
+    }, visitHours);
 
     // Group games by stakes (track game table_ids and session table_numbers separately to avoid 2x peak_tables inflation)
     const gamesByStakes = {};

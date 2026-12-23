@@ -4496,7 +4496,23 @@
         "p_venue"
       ],
       "sourceMigration": "20261223054312_commander_waitlist_rename_and_split.sql"
+    },
+    "commander_close_finished_visit": {
+      "params": [
+        "p_venue",
+        "p_player",
+        "p_reason",
+        "p_day_start"
+      ],
+      "sourceMigration": "20261223143000_commander_checkout_completes_and_visits_close.sql"
+    },
+    "commander_close_finished_visits": {
+      "params": [
+        "p_venue",
+        "p_opened_before"
+      ],
+      "sourceMigration": "20261223143000_commander_checkout_completes_and_visits_close.sql"
     }
   },
-  "rpcCount": 150
+  "rpcCount": 152
 }

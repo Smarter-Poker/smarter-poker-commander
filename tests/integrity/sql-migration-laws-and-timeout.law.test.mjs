@@ -148,3 +148,17 @@ test('SQL law gate refuses a banned dash inside a function body, comments includ
   }
   assert.deepEqual(checkMigrationLaws(body('-')), []);
 });
+
+test('SQL law gate requires a dropped function to have no caller left (2026-12-23, seven months of failed checkouts)', () => {
+  const wrap = (body) => `BEGIN;\nSET LOCAL lock_timeout = '3s';\nSET LOCAL statement_timeout = '8s';\n${body}\nCOMMIT;`;
+  const rules = (body) => checkMigrationLaws(wrap(body)).map((f) => f.rule);
+  const drop = 'DROP FUNCTION IF EXISTS public.calculate_session_comps(uuid);';
+  const ask = (name) => `DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_proc WHERE prosrc ~ '\\m${name}\\s*\\(') THEN RAISE EXCEPTION 'still called'; END IF; END $$;`;
+  // The drop as it was installed on 2026-05-13: only proved the function was gone.
+  assert.deepEqual(rules(`${drop}\nDO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'calculate_session_comps') THEN RAISE EXCEPTION 'still exists'; END IF; END $$;`), ['dropped-function-callers-unchecked']);
+  assert.deepEqual(rules(`${drop}\n${ask('some_other_function')}`), ['dropped-function-callers-unchecked']);
+  assert.deepEqual(rules(`${drop}\n${ask('calculate_session_comps')}`), []);
+  // Two in one statement are two questions; a drop that is recreated here is a replacement.
+  assert.equal(rules('DROP FUNCTION public.a_one(uuid, text), b_two(integer);').length, 2);
+  assert.deepEqual(rules(`DROP FUNCTION public.f_x(integer);\nCREATE FUNCTION public.f_x(p bigint) RETURNS bigint LANGUAGE sql SET search_path = public AS $$ SELECT p $$;`), []);
+});

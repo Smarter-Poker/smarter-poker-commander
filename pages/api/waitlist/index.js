@@ -21,7 +21,7 @@ import { deadlineElapsed } from '../../../src/lib/commander/waitlistDeadline';
 import { expireRemoteHolds, withHoldExpiry } from '../../../src/lib/commander/remoteHold';
 import { cashWaitlistProjection } from '../../../src/lib/commander/cashWaitlist';
 import { readCashWaitlistContext, cashGameAdmission } from '../../../src/lib/commander/cashWaitlistAdmission';
-import { resolveMemberUserId } from '../../../src/lib/commander/resolveMemberUserId';
+import { resolveMemberUserId, ensureActivePlayerSession } from '../../../src/lib/commander/resolveMemberUserId';
 
 let _supabase = null;
 function getSupabase() {
@@ -541,42 +541,13 @@ export default async function handler(req, res) {
 
       // Award XP for joining waitlist (5 XP) - non-blocking
       if (effectivePlayerId) {
-        try {
-          const XP_FOR_WAITLIST_JOIN = 5;
-          const { data: existingSession, error: sessErr } = await getSupabase()
-            .from('commander_player_sessions')
-            .select('id, metadata')
-            .eq('venue_id', venue_id)
-            .eq('player_id', effectivePlayerId)
-            .is('check_out_at', null)
-            .maybeSingle();
-
-          if (sessErr) {
-            console.warn('Waitlist XP session lookup warning:', sessErr?.message || sessErr);
-          } else if (existingSession) {
-            const currentMetadata = existingSession.metadata || {};
-            const { error: updSessErr } = await getSupabase()
-              .from('commander_player_sessions')
-              .update({
-                metadata: {
-                  ...currentMetadata,
-                  xp_earned: (currentMetadata.xp_earned || 0) + XP_FOR_WAITLIST_JOIN
-                }
-              })
-              .eq('id', existingSession.id);
-            if (updSessErr) console.warn('Waitlist XP session update warning:', updSessErr?.message || updSessErr);
-          } else {
-            const { error: insSessErr } = await getSupabase()
-              .from('commander_player_sessions')
-              .insert({
-                venue_id,
-                player_id: effectivePlayerId,
-                check_in_at: new Date().toISOString(),
-                metadata: { xp_earned: XP_FOR_WAITLIST_JOIN }
-              });
-            if (insSessErr) console.warn('Waitlist XP session insert warning:', insSessErr?.message || insSessErr);
-          }
-        } catch { /* XP tracking non-critical */ }
+        const XP_FOR_WAITLIST_JOIN = 5;
+        await ensureActivePlayerSession(getSupabase(), {
+          venueId: venue_id,
+          playerId: effectivePlayerId,
+          playerName: effectivePlayerName,
+          xpDelta: XP_FOR_WAITLIST_JOIN,
+        });
       }
 
       // Audit log if staff added them

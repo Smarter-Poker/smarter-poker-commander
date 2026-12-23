@@ -4,6 +4,7 @@
  * GET  /api/commander/analytics/daily - Get daily analytics for venue
  * POST /api/commander/analytics/daily - Calculate/refresh daily analytics rollup
  */
+import { visitsWithoutSeatClock } from '../../../src/lib/commander/visitsWithoutSeatClock';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardManager } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
@@ -337,11 +338,13 @@ async function calculateDailyAnalytics(req, res, staff) {
     let ploMinutes = 0;
     let otherMinutes = 0;
 
-    for (const s of playerSessions) {
+    // The seat clock is the record of play; a visit adds only a player with none.
+    const unclockedVisits = await visitsWithoutSeatClock(sb, venue_id, playerSessions, tableSessions);
+    totalBuyin = playerSessions.reduce((sum, s) => sum + (Number(s.total_buyin) || 0), 0);
+    for (const s of unclockedVisits) {
       if (s.player_id) uniquePlayerSet.add(`p:${s.player_id}`);
       const mins = Number(s.total_time_minutes) || 0;
       totalMinutes += mins;
-      totalBuyin += Number(s.total_buyin) || 0;
       if (s.check_in_at) {
         const parts = zonedParts(new Date(s.check_in_at), timeZone);
         if (parts && parts.hour >= 0 && parts.hour < 24) hourCounts[parts.hour] += 1;
@@ -360,7 +363,7 @@ async function calculateDailyAnalytics(req, res, staff) {
       // a room that bills walk-ins does not report zero players (QA 2026-12-07).
       if (ts.member_id) uniquePlayerSet.add(`m:${ts.member_id}`);
       else if (String(ts.player_name || '').trim()) uniquePlayerSet.add(`w:${String(ts.player_name).trim().toLowerCase()}`);
-      if (playerSessions.length === 0 && ts.started_at) {
+      if (ts.started_at) {
         const parts = zonedParts(new Date(ts.started_at), timeZone);
         if (parts && parts.hour >= 0 && parts.hour < 24) hourCounts[parts.hour] += 1;
       }
@@ -375,8 +378,8 @@ async function calculateDailyAnalytics(req, res, staff) {
       }
     }
 
-    const totalSessions = playerSessions.length > 0 ? playerSessions.length : tableSessions.length;
-    const effectiveMinutes = playerSessions.length > 0 ? totalMinutes : tableSessionMinutes;
+    const totalSessions = tableSessions.length + unclockedVisits.length;
+    const effectiveMinutes = tableSessionMinutes + totalMinutes;
     const tableHours = computeMergedTableHours(
       [...tableSessions, ...gamesAsTableIntervals(gamesRes.data, tablesRes.data, new Date(day.start).getTime(), dayEndMs)],
       dayEndMs

@@ -3,6 +3,7 @@
  * GET  /api/commander/close-day - Recent close records + optional PIN-safe live Z-Report & readiness summary
  * POST /api/commander/close-day - Atomic force-close, clock-out remaining staff, reopen day, or persist day close
  */
+import { closeFinishedVisits } from '../../src/lib/commander/resolveMemberUserId';
 import crypto from 'crypto';
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { hasRecordedRoomOpening, OPEN_DAY_REQUIRED } from '../../src/lib/commander/roomOpening';
@@ -874,6 +875,7 @@ async function forceCloseRoom(req, res, staff) {
     // records, so a seat left 'occupied' here is refused as taken tomorrow.
     const { error: tableSeatsErr } = await releaseAllTableSeatsForVenue(supabase, venueId);
     if (tableSeatsErr) throw tableSeatsErr;
+    counts.visits_closed = await closeFinishedVisits(supabase, venueId);
 
     // 4b-3. Resolve floor calls nobody closed. Left open, last night's call
     // greets the morning shift as a day-old priority alert on every screen.
@@ -1549,6 +1551,7 @@ async function closeDay(req, res, staff) {
         }, { onConflict: 'venue_id' });
       if (roomCloseErr) throw roomCloseErr;
       resultingRoomOpen = false;
+      await closeFinishedVisits(supabase, venueId);
     }
 
     await logAudit({
