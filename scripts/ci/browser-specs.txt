@@ -6,6 +6,7 @@ tests/e2e/cobalt-dashboard.spec.ts
 tests/e2e/venue-desk-renderer.spec.ts
 tests/e2e/room-opening-authority.spec.ts
 tests/e2e/waitlist-boards.spec.ts
+tests/e2e/waitlist-merge.spec.ts
 tests/e2e/tournament-director-operations.spec.ts
 tests/e2e/tournament-operations-review.spec.ts
 tests/e2e/tournament-setup.spec.ts
@@ -85,6 +86,5 @@ tests/e2e/cashier-every-window.spec.ts
 tests/e2e/pin-pads-fast-typing.spec.ts
 tests/e2e/cashier-practice.spec.ts
 tests/e2e/cashier-station-check.spec.ts
-tests/e2e/waitlist-merge.spec.ts
 tests/e2e/cage-down-screens.spec.ts
 tests/e2e/expired-id-stop.spec.ts

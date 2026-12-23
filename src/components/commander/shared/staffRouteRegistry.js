@@ -196,6 +196,7 @@ export const SATIN_DIALOG_IDS = {
   'staff-edit-member': 'pages/commander/staff.js',
   'staff-change-own-pin': 'pages/commander/staff.js',
   'staff-rotate-badge-qr': 'pages/commander/staff.js',
+  'staff-page-settings': 'pages/commander/staff.js',
   'incident-form': 'pages/commander/incidents.js',
   'incident-detail': 'pages/commander/incidents.js',
   'membership-create-plan': 'pages/commander/membership-plans.js',

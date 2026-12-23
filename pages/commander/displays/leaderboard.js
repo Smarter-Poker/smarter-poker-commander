@@ -8,12 +8,14 @@
  */
 import { Fragment, useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
-import { Trophy, Crown, Award, Loader2, DollarSign } from 'lucide-react';
+import { Trophy, Crown, Award, Loader2, DollarSign, ArrowUp, ArrowDown } from 'lucide-react';
 import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
 import CobaltDisplayPreviewTools from '../../../src/components/commander/displays/CobaltDisplayPreviewTools';
 import portrait from '../../../src/components/commander/displays/CobaltDisplayPortrait.module.css';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
-import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
+import { BoardTicker, BoardDots, PlayerPhoto, boardKitStyles as kit } from '../../../src/components/commander/displays/DisplayBoardKit';
+import { distinctPlayerAvatars } from '../../../src/lib/commander/playerAvatar';
+import lb from '../../../src/components/commander/displays/LeaderboardBoard.module.css';
 import useWakeLock from '../../../src/hooks/useWakeLock';
 import { busEmit } from '../../../src/engine/EventBus';
 import SEOHead from '../../../src/components/seo/SEOHead';
@@ -43,6 +45,8 @@ import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportF
 // Medal inks are the light end of the room palette so they hold 4.5:1 on the TV rows.
 const MEDAL = ['#F2F7FF', '#DCE8F5', '#BDD0E2'];
 const MEDAL_LABEL = ['1st', '2nd', '3rd'];
+// How long one board stays up before the next one takes its turn.
+const BOARD_MS = 12000;
 
 const PERIOD_OPTIONS = [
   { value: 'all', label: 'All Time' },
@@ -287,7 +291,7 @@ export default function LeaderboardDisplay() {
     try {
       if (displayMode === 'career') {
         const cRes = await commanderFetch(
-          `/api/commander/public/league-career?venue_id=${encodeURIComponent(venueId)}&limit=15`,
+          `/api/commander/leagues/career?venue_id=${encodeURIComponent(venueId)}&limit=15`,
           fetchOpts
         );
         const cJson = cRes.ok ? await cRes.json().catch(() => null) : null;
@@ -311,14 +315,13 @@ export default function LeaderboardDisplay() {
             return {
               rank: l.rank || i + 1,
               name: l.player_name || 'Player',
+              avatar: l.avatar_url,
               score: pts,
               scoreDisplay: `${pts.toLocaleString()} Pts`,
               titles,
               wins,
               finalTables: fts,
               detail: [
-                titles > 0 ? `${titles} ${titles === 1 ? 'Title' : 'Titles'}` : null,
-                `${wins} ${wins === 1 ? 'Win' : 'Wins'}`,
                 fts > 0 ? `${fts} Final ${fts === 1 ? 'Table' : 'Tables'}` : null,
                 best > 0 ? `Best Season ${best.toLocaleString()} Pts` : null,
               ].filter(Boolean).join(' · '),
@@ -382,6 +385,7 @@ export default function LeaderboardDisplay() {
             return {
               rank: s.rank || i + 1,
               name: s.player_name || 'Player',
+              avatar: s.avatar_url,
               score: pts,
               scoreDisplay: `${pts.toLocaleString()} Pts`,
               wins,
@@ -552,7 +556,7 @@ export default function LeaderboardDisplay() {
               entries: players.slice(0, 12).map((p, i) => ({
                 rank: p.rank || i + 1,
                 name: mName(p),
-                avatar: p.photo_url,
+                avatar: p.effective_photo_url || p.photo_url,
                 score: Number(p.total_hours || 0),
                 scoreDisplay: fmtHours(p.total_hours),
                 detail: `${p.session_count || 0} Sessions · ${p.visit_count || 0} Visits · ${ti(p.membership_tier).l}`,
@@ -582,7 +586,7 @@ export default function LeaderboardDisplay() {
             entries: byVisits.map((m, i) => ({
               rank: i + 1,
               name: mName(m),
-              avatar: m.photo_url,
+              avatar: m.effective_photo_url || m.photo_url,
               score: m.total_visits || 0,
               scoreDisplay: String(m.total_visits),
               detail: m.last_visit ? `Last Seen ${tAgo(m.last_visit)}` : 'Never Checked In',
@@ -608,7 +612,7 @@ export default function LeaderboardDisplay() {
             entries: todayIn.map((m, i) => ({
               rank: i + 1,
               name: mName(m),
-              avatar: m.photo_url,
+              avatar: m.effective_photo_url || m.photo_url,
               score: m.total_visits || 0,
               scoreDisplay: tAgo(m.last_visit),
               detail: `${m.total_visits || 0} Lifetime Visits · ${ti(m.membership_tier).l}`,
@@ -633,7 +637,7 @@ export default function LeaderboardDisplay() {
             entries: vips.map((m, i) => ({
               rank: i + 1,
               name: mName(m),
-              avatar: m.photo_url,
+              avatar: m.effective_photo_url || m.photo_url,
               score: m.total_visits || 0,
               scoreDisplay: String(m.total_visits || 0),
               detail: `${ti(m.membership_tier).l} · Member Since ${mSince(m.created_at)}`,
@@ -709,9 +713,10 @@ export default function LeaderboardDisplay() {
       setActiveIdx(0);
       return;
     }
-    const r = setInterval(() => setActiveIdx(p => (p + 1) % boards.length), 12000);
-    return () => clearInterval(r);
-  }, [boards.length]);
+    // A timeout per board, so choosing a board by hand gives it a full turn.
+    const r = setTimeout(() => setActiveIdx(p => (p + 1) % boards.length), BOARD_MS);
+    return () => clearTimeout(r);
+  }, [boards.length, activeIdx]);
 
   useCommanderSync(venueId, () => fetchData(), { entities: ['members', 'leaderboards', 'leagues'] });
   useCommanderSync(venueId, () => fetchData(), { entities: ['tournaments'] });
@@ -721,11 +726,23 @@ export default function LeaderboardDisplay() {
   });
 
   const goFS = () => {
+    // A staff preview is worked with the mouse; only a room TV goes fullscreen on a click.
+    if (isPreview) return;
     requestElementFullscreen(document.documentElement);
   };
 
   const board = boards[activeIdx] || boards[0];
   const hasPrizeLadder = Boolean(board && ((board.prizes && board.prizes.length > 0) || board.prizePoolTotal));
+  const drawnAvatars = distinctPlayerAvatars(asArray(board?.entries).map(e => e.name));
+  // The cut line and the award leader have their own pills; the subtitle does not repeat them.
+  const subtitleText = String(board?.subtitle || '')
+    .split(' \u00b7 ')
+    .filter(part => part && part !== board?.cutLineLabel && part !== board?.secondaryAwardLabel)
+    .join(' \u00b7 ');
+  const sourceTag = board?.source === 'custom' ? 'CUSTOM'
+    : board?.source === 'league' ? (board.pinned ? 'PINNED LEAGUE' : 'LEAGUE')
+      : board?.source === 'poy' ? 'POY STANDINGS'
+        : board?.source === 'career' ? 'CAREER LEADERS' : '';
   const activeLeagueId = board?.source === 'league' ? (board.leagueId || pinnedLeagueId || null) : (pinnedLeagueId || null);
 
   // Fire-and-forget sponsor impression beacon when a sponsored league board is shown on TV
@@ -775,6 +792,7 @@ export default function LeaderboardDisplay() {
         @keyframes barGrow { from { width: 0; } }
         .lb-row { animation: slideIn 0.35s ease-out forwards; opacity: 0; }
         .bar-fill { animation: barGrow 0.6s ease-out forwards; }
+        @media (prefers-reduced-motion: reduce) { .lb-row { animation: none; opacity: 1; } .bar-fill { animation: none; } }
       `} />
 
       <TvDisplayShell
@@ -789,79 +807,30 @@ export default function LeaderboardDisplay() {
       >
       <div
         onClick={goFS}
-        className={`bg-black text-white font-sans select-none flex flex-col ${portrait.preview}`}
+        className={`bg-black text-white font-sans select-none flex flex-col ${portrait.preview} ${lb.root}`}
         style={{ height: 'var(--commander-public-viewport, 100vh)' }}
       >
-        {/* HEADER */}
-        <div className={`cmd-device-band bg-[#0C55C0] px-4 sm:px-8 cmd-tv-desktop-px-8 py-4 flex flex-wrap items-center justify-between flex-shrink-0 gap-4 ${portrait.header} ${portrait.leaderboardHeader}`}>
-          <div className={`min-w-[min(100%,12rem)] flex-1 ${portrait.identity}`}>
-            <div className={`flex items-center gap-3 ${portrait.heading}`}>
-              {isPreview && (
-              <CobaltDisplayPreviewTools title="Leaderboard Display" manageHref="/commander/leaderboard-builder" manageLabel="Build Leaderboards">
-                <DisplayPreviewBackButton />
-              </CobaltDisplayPreviewTools>
-            )}
-              <Trophy className="w-8 h-8 text-[#F2F7FF] shrink-0" />
-              <h1 className={`text-3xl font-extrabold truncate ${portrait.title}`}>{board?.title ? tr(board.title) : tr('Leaderboard')}</h1>
-              {bilingual.badgeLabel && (
-                <span data-tv-bilingual-badge={bilingual.mode} className="text-lg bg-[#040D18]/60 border border-white/30 px-2.5 py-0.5 rounded-full font-bold">
-                  {bilingual.badgeLabel}
-                </span>
-              )}
-              {board?.source === 'custom' && <span className="text-lg bg-[#040D18]/60 border border-white/30 px-2.5 py-0.5 rounded-full font-bold">{tr('CUSTOM')}</span>}
-              {board?.source === 'league' && <span className="text-lg bg-[#1054AE]/30 text-[#F2F7FF] px-2.5 py-0.5 rounded-full font-bold">{board.pinned ? tr('PINNED LEAGUE') : tr('LEAGUE')}</span>}
-              {board?.liveProjected?.active && (
-                <span
-                  data-testid="tv-league-live-projected-pill"
-                  className="text-lg bg-[#0D192E] text-[#F2F7FF] border border-[#F2F7FF]/50 px-2.5 py-0.5 rounded-full font-extrabold uppercase"
-                >
-                  {tr('Live · As-It-Stands')}
-                </span>
-              )}
-              {board?.source === 'poy' && <span className="text-lg bg-[#040D18]/45 text-[#F2F7FF] border border-[#1054AE]/50 px-2.5 py-0.5 rounded-full font-bold">{tr('POY STANDINGS')}</span>}
-              {board?.source === 'career' && <span className="text-lg bg-[#040D18]/45 text-[#F2F7FF] border border-[#1054AE]/50 px-2.5 py-0.5 rounded-full font-bold">{tr('CAREER LEADERS')}</span>}
-            </div>
-            <p className={`text-lg text-[#DCE8F5] mt-0.5 truncate ${portrait.subtitle}`}>
-              {venueName ? `${venueName} · ` : ''}{board?.subtitle}
-            </p>
-            {(board?.cutLineLabel || board?.secondaryAwardLabel || (board?.source === 'league' && asArray(board?.bubbleWatch?.top_climbers).length > 0)) && (
-              <div className="flex flex-wrap items-center gap-2 mt-1.5" data-testid="tv-league-header-highlights">
-                {board.cutLineLabel && (
-                  <span className="px-2.5 py-0.5 rounded-full text-sm font-bold bg-[#040D18]/50 border border-white/25 text-[#F2F7FF]">
-                    {board.cutLineLabel}
-                  </span>
-                )}
-                {board.secondaryAwardLabel && (
-                  <span className="px-2.5 py-0.5 rounded-full text-sm font-bold bg-[#040D18]/50 border border-white/25 text-[#DCE8F5]">
-                    {board.secondaryAwardLabel}
-                  </span>
-                )}
-                {board?.source === 'league' && asArray(board?.bubbleWatch?.top_climbers).length > 0 && (
-                  <span
-                    data-testid="tv-league-bubble-watch-pill"
-                    className="px-2.5 py-0.5 rounded-full text-sm font-bold bg-[#0D192E] border border-[#1054AE]/60 text-[#F2F7FF]"
-                  >
-                    {tr('Bubble Watch')}: {asArray(board.bubbleWatch.top_climbers).slice(0, 2).map((c) => `${c.player_name} (+${c.rank_delta})`).join(' · ')}
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-
-          <div className={`flex flex-wrap items-center gap-4 min-w-0 ${portrait.actions}`}>
-            {isPreview && (
-              <div className={`flex items-center gap-1.5 bg-[#040D18]/35 p-1 rounded-full border border-white/15 ${portrait.selector}`} onClick={e => e.stopPropagation()}>
+        {/* STAFF BAR: only a staff preview shows it; a room TV never does. */}
+        <div className={kit.staffBar} data-display-staff-bar onClick={e => e.stopPropagation()}>
+          {isPreview && (
+            <CobaltDisplayPreviewTools title="Leaderboard Display" manageHref="/commander/leaderboard-builder" manageLabel="Build Leaderboards">
+              <DisplayPreviewBackButton />
+            </CobaltDisplayPreviewTools>
+          )}
+          <span className={kit.staffSpacer} />
+          {isPreview && (
+            <div className={kit.staffGroup}>
+              <span className={kit.staffLabel}>Show</span>
+              <div className={kit.staffChips}>
                 <SatinChip
                   selected={displayMode === 'standard'}
                   onClick={() => setDisplayMode('standard')}
-                  className="px-3 py-1 text-lg font-bold"
                 >
                   {tr('Room Boards')}
                 </SatinChip>
                 <SatinChip
                   selected={displayMode === 'poy'}
                   onClick={() => setDisplayMode('poy')}
-                  className="px-3 py-1 text-lg font-bold"
                 >
                   {tr('POY Standings')}
                 </SatinChip>
@@ -869,14 +838,77 @@ export default function LeaderboardDisplay() {
                   selected={displayMode === 'career'}
                   onClick={() => setDisplayMode('career')}
                   data-testid="tv-career-leaders-toggle"
-                  className="px-3 py-1 text-lg font-bold"
                 >
                   {tr('All-Time Career Leaders')}
                 </SatinChip>
               </div>
+            </div>
+          )}
+          {isPreview && displayMode === 'standard' && (
+            <div className={kit.staffGroup}>
+              <span className={kit.staffLabel}>Hours From</span>
+              <div className={kit.staffChips}>
+                {PERIOD_OPTIONS.map(opt => (
+                  <SatinChip
+                    key={opt.value}
+                    selected={period === opt.value}
+                    onClick={() => setPeriod(opt.value)}
+                  >
+                    {opt.label}
+                  </SatinChip>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* HEADER */}
+        <div className={`cmd-device-band bg-[#0C55C0] px-4 sm:px-8 cmd-tv-desktop-px-8 py-4 flex flex-wrap items-center justify-between flex-shrink-0 gap-4 ${portrait.header} ${portrait.leaderboardHeader} ${lb.band}`}>
+          <div className={lb.identity}>
+            <div className={lb.heading}>
+              <Trophy className="text-[#F2F7FF]" aria-hidden="true" />
+              <h1>{board?.title ? tr(board.title) : tr('Leaderboard')}</h1>
+              {bilingual.badgeLabel && (
+                <span data-tv-bilingual-badge={bilingual.mode} className={lb.tag}>
+                  {bilingual.badgeLabel}
+                </span>
+              )}
+              {sourceTag && <span className={lb.tag}>{tr(sourceTag)}</span>}
+              {board?.liveProjected?.active && (
+                <span data-testid="tv-league-live-projected-pill" className={lb.tag}>
+                  {tr('Live · As-It-Stands')}
+                </span>
+              )}
+            </div>
+            <p className={lb.subtitle}>
+              {venueName ? `${venueName} · ` : ''}{subtitleText}
+            </p>
+            {(board?.cutLineLabel || board?.secondaryAwardLabel || (board?.source === 'league' && asArray(board?.bubbleWatch?.top_climbers).length > 0)) && (
+              <div className={lb.highlights} data-testid="tv-league-header-highlights">
+                {board.cutLineLabel && <span>{board.cutLineLabel}</span>}
+                {board.secondaryAwardLabel && <span>{board.secondaryAwardLabel}</span>}
+                {board?.source === 'league' && asArray(board?.bubbleWatch?.top_climbers).length > 0 && (
+                  <span data-testid="tv-league-bubble-watch-pill">
+                    {tr('Bubble Watch')}: {asArray(board.bubbleWatch.top_climbers).slice(0, 2).map((c) => `${c.player_name} (+${c.rank_delta})`).join(' · ')}
+                  </span>
+                )}
+              </div>
             )}
+          </div>
+
+          <div className={lb.side}>
+            <p className={lb.time}>
+              {formatClientTime(now, { hour: 'numeric', minute: '2-digit' })}
+            </p>
+            <BoardDots
+              items={boards}
+              activeIndex={Math.min(activeIdx, Math.max(0, boards.length - 1))}
+              onSelect={setActiveIdx}
+              durationMs={BOARD_MS}
+              label="Leaderboards"
+            />
             {!isPreview && (board?.source === 'league' || displayMode === 'career') && (
-              <div className={`flex items-center ${portrait.selector}`} onClick={e => e.stopPropagation()}>
+              <div onClick={e => e.stopPropagation()}>
                 <SatinButton
                   size="sm"
                   variant="secondary"
@@ -887,38 +919,6 @@ export default function LeaderboardDisplay() {
                 </SatinButton>
               </div>
             )}
-            {isPreview && displayMode === 'standard' && (
-              <div className={`flex items-center gap-1.5 bg-black/25 p-1 rounded-full ${portrait.selector}`} onClick={e => e.stopPropagation()}>
-                {PERIOD_OPTIONS.map(opt => (
-                  <SatinChip
-                    key={opt.value}
-                    selected={period === opt.value}
-                    onClick={() => setPeriod(opt.value)}
-                    className="px-3 py-1 text-lg font-bold"
-                  >
-                    {opt.label}
-                  </SatinChip>
-                ))}
-              </div>
-            )}
-            <div className={`text-right ${portrait.leaderboardTime}`}>
-              <p className="text-xl sm:text-3xl cmd-tv-desktop-text-3xl font-mono font-bold tabular-nums whitespace-nowrap">
-                {formatClientTime(now, { hour: 'numeric', minute: '2-digit' })}
-              </p>
-              {boards.length > 1 && (
-                <div className={`flex gap-2 justify-end mt-1.5 ${portrait.boardNavigation}`}>
-                  {boards.map((b, i) => (
-                    <SatinButton variant="secondary"
-                      key={b.id || i}
-                      onClick={e => { e.stopPropagation(); setActiveIdx(i); }}
-                      aria-label={b.title}
-                      className={`h-2.5 rounded-full transition-all duration-300 cursor-pointer border-0 ${i === activeIdx ? 'w-7' : 'w-2.5 hover:bg-white/60'}`}
-                      title={b.title}
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
           </div>
         </div>
 
@@ -944,14 +944,15 @@ export default function LeaderboardDisplay() {
             </div>
           ) : (
             <>
-              {/* Rankings Column - 10ft Readable TV Typography */}
-              <div className={`flex-1 overflow-y-auto px-8 py-4 ${portrait.rankings}`}>
-                <div className={`flex items-center px-4 py-2 text-lg text-[#9FB3C8] uppercase tracking-widest font-bold border-b border-white/10 mb-2 ${portrait.columns}`}>
-                  <span className="w-20 text-center">{tr('Rank')}</span>
-                  <span className="flex-1 pl-3">{tr('Player')}</span>
-                  <span className="w-44 text-right">{tr(board.scoreHeader)}</span>
+              {/* Rankings column: every row shares the height that is there, so a TV never cuts one off */}
+              <div className={`${portrait.rankings} ${lb.rankings}`}>
+                <div className={lb.columns}>
+                  <span className={lb.colRank}>{tr('Rank')}</span>
+                  <span className={lb.colPlayer}>{tr('Player')}</span>
+                  <span className={lb.colScore}>{tr(board.scoreHeader)}</span>
                 </div>
 
+                <div className={lb.rows}>
                 {board.entries.map((entry, i) => {
                   const rank = entry.rank || i + 1;
                   const isTop3 = rank <= 3;
@@ -961,117 +962,103 @@ export default function LeaderboardDisplay() {
                   return (
                     <Fragment key={`${board.id}-${i}`}>
                     <div
-                      className={`lb-row cmd-tv-row flex items-center px-4 py-3 rounded-xl mb-1.5 ${portrait.row}`}
+                      className={`lb-row cmd-tv-row ${lb.row}`}
                       data-rank={rank}
+                      data-podium={isTop3 ? 'true' : undefined}
                       style={{
                         animationDelay: `${i * 45}ms`,
                       }}
                     >
                       {/* Rank */}
-                      <div className={`w-20 flex items-center justify-center flex-shrink-0 gap-1 ${portrait.rank}`}>
-                        {rank === 1 ? (
-                          <span className="inline-flex items-center gap-1 text-2xl font-black text-[#F2F7FF]">
-                            <Crown className="w-6 h-6" /> 1st
-                          </span>
-                        ) : isTop3 ? (
-                          <span className="text-2xl font-extrabold" style={{ color: mc }}>{MEDAL_LABEL[rank - 1]}</span>
-                        ) : (
-                          <span className="text-xl font-bold text-[#9FB3C8] font-mono">{rank}</span>
-                        )}
+                      <div className={lb.rank}>
+                        {rank === 1 && <Crown aria-hidden="true" />}
+                        <span>{isTop3 ? MEDAL_LABEL[rank - 1] : rank}</span>
                       </div>
 
-                      {/* Player */}
-                      <div className={`flex-1 flex items-center gap-4 min-w-0 pl-2 ${portrait.player}`}>
-                        <div
-                          className={`w-12 h-12 rounded-full flex-shrink-0 flex items-center justify-center overflow-hidden ${portrait.avatar}`}
-                          style={{ background: mc ? `${mc}24` : 'rgba(255,255,255,0.08)', border: mc ? `2px solid ${mc}70` : '2px solid rgba(255,255,255,0.1)' }}
-                        >
-                          {entry.avatar
-                            ? <img src={entry.avatar} alt={entry.name} className="w-full h-full object-cover" loading="lazy" />
-                            : <span className="text-lg font-extrabold" style={{ color: mc || '#BDD0E2' }}>{entry.name?.charAt(0)?.toUpperCase()}</span>}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-3 flex-wrap">
-                            <span className={`font-bold truncate ${isTop3 ? 'text-white text-3xl' : 'text-[#DCE8F5] text-2xl'} ${portrait.playerName}`}>
+                      {/* Player: picture, name, badges, detail */}
+                      <div className={lb.player}>
+                        <PlayerPhoto src={entry.avatar} name={entry.name} fallback={drawnAvatars[i]} ring={mc || undefined} />
+                        <div className={lb.text}>
+                          <div className={lb.nameLine}>
+                            <span className={lb.name}>
                               {entry.name}
                             </span>
+                            <span className={lb.badges}>
                             {entry.tierBadge && (
-                              <span className="text-lg font-bold px-2.5 py-0.5 rounded-full flex-shrink-0" style={{ background: `${t.c}22`, color: t.c, border: `1px solid ${t.c}44` }}>
+                              <span className={lb.badge} data-tone="quiet">
                                 {t.l}
                               </span>
                             )}
                             {entry.clinched && (
-                              <span className="text-lg font-extrabold px-2.5 py-0.5 rounded-full flex-shrink-0 bg-[#1054AE]/30 text-[#F2F7FF] border border-[#1054AE]/50">{tr('Clinched')}</span>
+                              <span className={lb.badge}>{tr('Clinched')}</span>
                             )}
                             {entry.division && (
-                              <span className="text-lg font-bold px-2.5 py-0.5 rounded-full flex-shrink-0 bg-[#1B3753] text-[#BDD0E2] border border-[#445E77]">{entry.division}</span>
+                              <span className={lb.badge} data-tone="quiet">{entry.division}</span>
                             )}
                             {asArray(entry.streakBadges).map((badge) => (
-                              <span key={badge} className="text-lg font-bold px-2.5 py-0.5 rounded-full flex-shrink-0 bg-[#0A1829] text-[#F2F7FF] border border-[#1054AE]/60">
+                              <span key={badge} className={lb.badge}>
                                 {badge}
                               </span>
                             ))}
-                            {entry.rankDelta !== 0 && board?.source === 'league' && (
-                              <span className="text-lg font-bold text-[#BDD0E2] flex-shrink-0">{entry.rankDelta > 0 ? `${tr('Up')} ${entry.rankDelta}` : `${tr('Down')} ${Math.abs(entry.rankDelta)}`}</span>
+                            {Number(entry.rankDelta) !== 0 && Number.isFinite(Number(entry.rankDelta)) && board?.source === 'league' && (
+                              <span className={lb.badge} data-tone="move" aria-label={entry.rankDelta > 0 ? `${tr('Up')} ${entry.rankDelta}` : `${tr('Down')} ${Math.abs(entry.rankDelta)}`}>
+                                {entry.rankDelta > 0 ? <ArrowUp aria-hidden="true" /> : <ArrowDown aria-hidden="true" />}
+                                {Math.abs(entry.rankDelta)}
+                              </span>
                             )}
                             {board?.source === 'poy' && entry.wins > 0 && (
-                              <span className="inline-flex items-center gap-1 text-lg font-extrabold px-2.5 py-0.5 rounded-full flex-shrink-0 bg-[#1054AE]/20 text-[#F2F7FF] border border-[#1054AE]/45">
-                                <Trophy className="w-3.5 h-3.5" />
+                              <span className={lb.badge}>
+                                <Trophy aria-hidden="true" />
                                 {entry.wins} {entry.wins === 1 ? 'Win' : 'Wins'}
                               </span>
                             )}
                             {board?.source === 'poy' && entry.finalTables > 0 && (
-                              <span className="inline-flex items-center gap-1 text-lg font-bold px-2.5 py-0.5 rounded-full flex-shrink-0 bg-[#0C55C0]/25 text-[#F2F7FF] border border-[#1054AE]/40">
-                                <Award className="w-3.5 h-3.5" />
+                              <span className={lb.badge} data-tone="quiet">
+                                <Award aria-hidden="true" />
                                 {entry.finalTables} Final {entry.finalTables === 1 ? 'Table' : 'Tables'}
                               </span>
                             )}
                             {board?.source === 'career' && entry.titles > 0 && (
-                              <span className="inline-flex items-center gap-1 text-lg font-extrabold px-2.5 py-0.5 rounded-full flex-shrink-0 bg-[#1054AE]/30 text-[#F2F7FF] border border-[#1054AE]/50">
-                                <Crown className="w-3.5 h-3.5" />
+                              <span className={lb.badge}>
+                                <Crown aria-hidden="true" />
                                 {entry.titles} {entry.titles === 1 ? tr('Title') : tr('Titles')}
                               </span>
                             )}
                             {board?.source === 'career' && entry.wins > 0 && (
-                              <span className="inline-flex items-center gap-1 text-lg font-bold px-2.5 py-0.5 rounded-full flex-shrink-0 bg-[#0C55C0]/25 text-[#F2F7FF] border border-[#1054AE]/40">
-                                <Trophy className="w-3.5 h-3.5" />
+                              <span className={lb.badge} data-tone="quiet">
+                                <Trophy aria-hidden="true" />
                                 {entry.wins} {entry.wins === 1 ? tr('Win') : tr('Wins')}
                               </span>
                             )}
+                            </span>
                           </div>
-                          {entry.detail && <p className={`text-lg text-[#9FB3C8] truncate mt-0.5 ${portrait.playerDetail}`}>{entry.detail}</p>}
-                          {entry.barPct > 0 && (
-                            <div className="h-1.5 bg-white/10 rounded-full mt-1.5 overflow-hidden" style={{ maxWidth: '280px' }}>
-                              <div
-                                className="bar-fill h-full rounded-full"
-                                style={{
-                                  width: `${entry.barPct}%`,
-                                  animationDelay: `${i * 45 + 150}ms`,
-                                  background: mc ? `linear-gradient(90deg, ${mc}, ${mc}88)` : 'linear-gradient(90deg, #1054AE, #1054AE)',
-                                }}
-                              />
-                            </div>
-                          )}
+                          {entry.detail && <p className={lb.detail}>{entry.detail}</p>}
                         </div>
                       </div>
 
                       {/* Score */}
-                      <div className={`w-44 text-right flex-shrink-0 pl-3 ${portrait.score}`}>
-                        <div className={`font-mono font-extrabold ${isTop3 ? 'text-3xl' : 'text-2xl text-[#DCE8F5]'}`} style={mc ? { color: mc } : {}}>
-                          {entry.scoreDisplay}
-                        </div>
+                      <div className={lb.score}>
+                        {entry.scoreDisplay}
                       </div>
+
+                      {/* Share of the leader's score, along the row's bottom edge */}
+                      {entry.barPct > 0 && (
+                        <span
+                          className={`bar-fill ${lb.meter}`}
+                          aria-hidden="true"
+                          style={{ width: `${entry.barPct}%`, animationDelay: `${i * 45 + 150}ms` }}
+                        />
+                      )}
                     </div>
                     {entry.cutAfter && (
-                      <div className="flex items-center gap-3 px-4 my-2" role="separator" aria-label={tr('Championship Cut Line')}>
-                        <div className="flex-1 border-t-2 border-dashed border-[#1054AE]" />
-                        <span className="text-lg font-extrabold uppercase tracking-widest text-[#F2F7FF]">{tr('Championship Cut Line')}</span>
-                        <div className="flex-1 border-t-2 border-dashed border-[#1054AE]" />
+                      <div className={lb.cut} role="separator" aria-label={tr('Championship Cut Line')}>
+                        <span>{tr('Championship Cut Line')}</span>
                       </div>
                     )}
                     </Fragment>
                   );
                 })}
+                </div>
               </div>
 
               {/* Right-Rail Prize Pool Payout Ladder */}
@@ -1095,7 +1082,7 @@ export default function LeaderboardDisplay() {
 
                   <div className={`space-y-2 overflow-y-auto flex-1 ${portrait.prizeList}`}>
                     {asArray(board.prizes).map((p, idx) => (
-                      <div key={idx} className={`bg-[#0A1829] border border-[#445E77]/60 rounded-xl px-4 py-3 flex items-center justify-between ${portrait.prize}`}>
+                      <div key={idx} className={`bg-[#0A1829] border border-[#445E77]/60 rounded-xl px-4 py-3 ${lb.prizeRow} ${portrait.prize}`}>
                         <span className="text-lg font-bold text-[#BDD0E2]">{p.label}</span>
                         <span className="text-xl font-black text-[#F2F7FF] font-mono inline-flex items-center gap-0.5">
                           {p.amount > 0 ? <><DollarSign className="w-4 h-4" />{p.amount.toLocaleString()}</> : (p.text || 'Prize')}
@@ -1110,12 +1097,10 @@ export default function LeaderboardDisplay() {
         </div>
 
         {/* TICKER */}
-        <div className="flex-shrink-0">
-          <DealerTicker accentColor="#1054AE" bgColor="#000" fontSize={22} borderColor="rgba(255,255,255,0.1)" speed={50} showBorder={true} />
-        </div>
+        <BoardTicker accentColor="#1054AE" bgColor="#000" fontSize={22} borderColor="rgba(255,255,255,0.1)" speed={50} showBorder={true} />
 
         {/* FOOTER */}
-        <div className={`border-t border-white/10 px-6 py-2 flex items-center justify-between flex-shrink-0 ${portrait.footer}`}>
+        <div className={`border-t border-white/10 px-6 py-2 flex-shrink-0 ${portrait.footer} ${lb.footer}`}>
           <p className="text-[#9FB3C8] text-lg">
             {boards.length > 1 ? `Board ${activeIdx + 1}/${boards.length} · ` : ''}
             {totalMembers > 0 ? `${totalMembers} Members · ` : ''}

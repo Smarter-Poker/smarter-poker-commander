@@ -29,6 +29,96 @@ function getSupabase() {
   return _supabase;
 }
 
+/**
+ * One venue's all-time career rows, ranked, with their player_key. Shared with
+ * the staff route (api/leagues/career), which is the only one that adds pictures.
+ */
+export async function readVenueCareer(sb, venueId, limit) {
+  // Support both venue_id column and legacy jsonb venues[] array (e.g. venue_id = null, venues = [1996])
+  const venueFilter = `venue_id.eq.${Number(venueId)},venues.cs.[${Number(venueId)}]`;
+  const { data: leagues, error: lErr } = await sb
+    .from('commander_leagues')
+    .select('id, name, season, status, venue_id, venues, scoring_system')
+    .or(venueFilter)
+    .neq('status', 'cancelled')
+    .limit(200);
+  if (lErr) throw lErr;
+
+  const leagueMap = new Map();
+  for (const l of leagues || []) {
+    const cfg = parseLeagueConfig(l.scoring_system);
+    if (cfg.practice || !cfg.public_standings) continue;
+    leagueMap.set(l.id, l);
+  }
+  const leagueIds = [...leagueMap.keys()];
+
+  // Fail-closed RG self-exclusion check: excluded patrons never appear on public career boards
+  let excludedSet;
+  try {
+    excludedSet = normalizeExcludedIdsSet(await getExcludedPlayerIdsForVenue(sb, venueId));
+  } catch {
+    return { unavailable: true };
+  }
+
+  let standingRows = [];
+  if (leagueIds.length > 0) {
+    for (let i = 0; i < leagueIds.length; i += 25) {
+      const chunk = leagueIds.slice(i, i + 25);
+      const { rows } = await readAllPages(
+        () => sb
+          .from('commander_league_standings')
+          .select('id, league_id, player_key, player_id, member_id, player_name, points, events_played, wins, cashes, final_tables, knockouts')
+          .in('league_id', chunk),
+        { maxRows: 25000 }
+      );
+      standingRows = standingRows.concat(rows || []);
+    }
+  }
+
+  const filteredStandingRows = standingRows.filter((r) => {
+    const pid = r.player_id || (String(r.player_key || '').startsWith('p:') ? String(r.player_key).slice(2) : null);
+    const mid = r.member_id || (String(r.player_key || '').startsWith('m:') ? String(r.player_key).slice(2) : null);
+    if (pid && excludedSet.has(String(pid))) return false;
+    if (mid && excludedSet.has(String(mid))) return false;
+    return true;
+  });
+
+  const hallOfFame = (await readHallOfFame(sb, [venueId])).filter((h) => {
+    const ck = String(h?.champion_key || '');
+    const rawId = ck.startsWith('p:') || ck.startsWith('m:') ? ck.slice(2) : ck;
+    return !rawId || !excludedSet.has(rawId);
+  });
+  const rows = buildAllTimeVenueLeaderboard({
+    standingRows: filteredStandingRows,
+    hallOfFame,
+    limit,
+    shortNameFn: shortName,
+  });
+  return { rows, seasonsCounted: leagueIds.length, totalChampions: hallOfFame.length };
+}
+
+/** The public shape of one career row: shortened name, no ids. */
+export function publicCareerRow(r) {
+  return {
+    rank: r.rank,
+    name: r.display_name,
+    player_name: r.display_name,
+    career_points: r.career_points,
+    lifetime_points: r.career_points,
+    best_season_points: r.best_season_points || 0,
+    seasons_played: r.seasons_played,
+    events_played: r.events_played,
+    wins: r.wins,
+    career_wins: r.wins,
+    cashes: r.cashes,
+    final_tables: r.final_tables,
+    career_final_tables: r.final_tables,
+    knockouts: r.knockouts,
+    championship_titles: r.championship_titles,
+    titles: r.championship_titles,
+  };
+}
+
 export default async function handler(req, res) {
   try {
     if (!applyRateLimit(req, res, LIMITS.read)) return;
@@ -43,88 +133,16 @@ export default async function handler(req, res) {
     const limit = Math.min(200, Math.max(5, Number(req.query.limit) || 50));
     const sb = getSupabase();
 
-    // Support both venue_id column and legacy jsonb venues[] array (e.g. venue_id = null, venues = [1996])
-    const venueFilter = `venue_id.eq.${Number(venueId)},venues.cs.[${Number(venueId)}]`;
-    const { data: leagues, error: lErr } = await sb
-      .from('commander_leagues')
-      .select('id, name, season, status, venue_id, venues, scoring_system')
-      .or(venueFilter)
-      .neq('status', 'cancelled')
-      .limit(200);
-    if (lErr) throw lErr;
-
-    const leagueMap = new Map();
-    for (const l of leagues || []) {
-      const cfg = parseLeagueConfig(l.scoring_system);
-      if (cfg.practice || !cfg.public_standings) continue;
-      leagueMap.set(l.id, l);
-    }
-    const leagueIds = [...leagueMap.keys()];
-
-    // Fail-closed RG self-exclusion check: excluded patrons never appear on public career boards
-    let excludedSet;
-    try {
-      excludedSet = normalizeExcludedIdsSet(await getExcludedPlayerIdsForVenue(sb, venueId));
-    } catch {
+    const result = await readVenueCareer(sb, venueId, limit);
+    if (result.unavailable) {
       return res.status(503).json({ success: false, error: { code: 'RG_CHECK_UNAVAILABLE', message: 'Career Leaderboard Temporarily Unavailable' } });
     }
-
-    let standingRows = [];
-    if (leagueIds.length > 0) {
-      for (let i = 0; i < leagueIds.length; i += 25) {
-        const chunk = leagueIds.slice(i, i + 25);
-        const { rows } = await readAllPages(
-          () => sb
-            .from('commander_league_standings')
-            .select('id, league_id, player_key, player_id, member_id, player_name, points, events_played, wins, cashes, final_tables, knockouts')
-            .in('league_id', chunk),
-          { maxRows: 25000 }
-        );
-        standingRows = standingRows.concat(rows || []);
-      }
-    }
-
-    const filteredStandingRows = standingRows.filter((r) => {
-      const pid = r.player_id || (String(r.player_key || '').startsWith('p:') ? String(r.player_key).slice(2) : null);
-      const mid = r.member_id || (String(r.player_key || '').startsWith('m:') ? String(r.player_key).slice(2) : null);
-      if (pid && excludedSet.has(String(pid))) return false;
-      if (mid && excludedSet.has(String(mid))) return false;
-      return true;
-    });
-
-    const hallOfFame = (await readHallOfFame(sb, [venueId])).filter((h) => {
-      const ck = String(h?.champion_key || '');
-      const rawId = ck.startsWith('p:') || ck.startsWith('m:') ? ck.slice(2) : ck;
-      return !rawId || !excludedSet.has(rawId);
-    });
-    const career = buildAllTimeVenueLeaderboard({
-      standingRows: filteredStandingRows,
-      hallOfFame,
-      limit,
-      shortNameFn: shortName,
-    }).map((r) => ({
-      rank: r.rank,
-      name: r.display_name,
-      player_name: r.display_name,
-      career_points: r.career_points,
-      lifetime_points: r.career_points,
-      best_season_points: r.best_season_points || 0,
-      seasons_played: r.seasons_played,
-      events_played: r.events_played,
-      wins: r.wins,
-      career_wins: r.wins,
-      cashes: r.cashes,
-      final_tables: r.final_tables,
-      career_final_tables: r.final_tables,
-      knockouts: r.knockouts,
-      championship_titles: r.championship_titles,
-      titles: r.championship_titles,
-    }));
+    const career = result.rows.map(publicCareerRow);
 
     const payload = {
       venue_id: venueId,
-      seasons_counted: leagueIds.length,
-      total_champions: hallOfFame.length,
+      seasons_counted: result.seasonsCounted,
+      total_champions: result.totalChampions,
       leaderboard: career,
       leaders: career,
     };
