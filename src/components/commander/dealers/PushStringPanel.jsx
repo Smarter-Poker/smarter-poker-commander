@@ -7,6 +7,8 @@ import { floorOperationKey, finishFloorOperation } from '../../../lib/commander/
  * - Hydration-safe live MM:SS countdown timer until next push
  * - Crisp #1054AE "Push Due Now" banner + playSeatCall() chime at 00:00
  * - Visual horizontal flow strip: [On Deck] -> [Table 1] -> [Table 2] -> ... -> [To Break]
+ * - Break Table mark on every table: the dealer pushed out of a break table
+ *   goes on a timed break (src/lib/commander/dealerBreakTable.js)
  * - 1-Tap "Advance Entire String" action with confirmation, playSuccess(), broadcastChange('dealers'), and refresh callback
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
@@ -26,8 +28,10 @@ import { playSeatCall, playSuccess } from '../../../lib/commander/soundEngine';
 import { useCommanderSync, broadcastChange } from '../../../lib/commander/useCommanderSync';
 import useLastGoodData from '../../../lib/commander/useLastGoodData';
 import FloorDataStatus from '../shared/FloorDataStatus';
+import { SatinChip } from '../shared/Satin';
 
 const INTERVAL_OPTIONS = [20, 30, 40];
+const DEFAULT_BREAK_TABLE_MINUTES = 30;
 export const PUSH_STRING_ENDPOINT = '/api/commander/dealers/push-string';
 
 /**
@@ -109,6 +113,8 @@ export default function PushStringPanel({
   const lastGood = useLastGoodData();
   const [actionError, setActionError] = useState(null);
   const [statusNote, setStatusNote] = useState(null);
+  const [breakTableMinutes, setBreakTableMinutes] = useState(DEFAULT_BREAK_TABLE_MINUTES);
+  const [markingTableId, setMarkingTableId] = useState(null);
 
   const dueAlertCycleRef = useRef(null);
 
@@ -164,6 +170,7 @@ export default function PushStringPanel({
       setOnDeck(asArray(payload.on_deck));
       setOnBreak(asArray(payload.on_break));
       setLastPushAt(payload.last_push_at || null);
+      setBreakTableMinutes(asNumber(payload.break_table_minutes, DEFAULT_BREAK_TABLE_MINUTES) || DEFAULT_BREAK_TABLE_MINUTES);
       markGood();
     } catch (err) {
       if (err?.name === 'AbortError') return;
@@ -226,8 +233,41 @@ export default function PushStringPanel({
     playSeatCall();
   }, [isPushDue, lastPushAt, intervalMinutes]);
 
+  // Mark or unmark a table as a break table, then read the string again.
+  const toggleBreakTable = useCallback(async (slot) => {
+    if (!slot?.table_id || markingTableId) return;
+    setMarkingTableId(String(slot.table_id));
+    setActionError(null);
+    try {
+      const res = await commanderFetch('/api/commander/tables/dealer-break-table', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, table_id: slot.table_id, break_table: !slot.is_break_table }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setActionError(apiError(res, json, 'Dealer Break Table'));
+        return;
+      }
+      setStatusNote(apiData(json)?.message || 'Dealer Break Table Updated');
+      broadcastChange('tables');
+      await fetchString();
+    } catch (err) {
+      console.warn('[PushStringPanel] break table error:', err);
+      setActionError('Could Not Update Dealer Break Table. Check Your Connection And Try Again.');
+    } finally {
+      setMarkingTableId(null);
+    }
+  }, [venueId, markingTableId, fetchString]);
+
   const lastSlot = stringSlots.length > 0 ? stringSlots[stringSlots.length - 1] : null;
   const outgoingToBreakName = lastSlot?.dealer_name || null;
+  // Everyone the next push sends to break: the dealer on each break table, then the end of the string.
+  const toBreakNames = useMemo(() => {
+    const names = stringSlots.slice(0, -1).filter((slot) => slot.is_break_table && slot.dealer_name).map((slot) => slot.dealer_name);
+    if (outgoingToBreakName) names.push(outgoingToBreakName);
+    return [...new Set(names)];
+  }, [stringSlots, outgoingToBreakName]);
 
   const incomingOnDeck = useMemo(() => {
     if (onDeck.length > 0) return onDeck[0];
@@ -304,13 +344,21 @@ export default function PushStringPanel({
       summaryParts.push(`${incomingOnDeck.name} Enters Table ${stringSlots[0].table_number}`);
     }
     stringSlots.slice(0, -1).forEach((slot, i) => {
+      // A break table cuts the string: its dealer rests and a rested dealer opens the next table.
+      if (slot.is_break_table) {
+        if (slot.dealer_name) summaryParts.push(`${slot.dealer_name} Goes To Break For ${breakTableMinutes} Minutes`);
+        summaryParts.push(`A Rested Dealer Opens Table ${stringSlots[i + 1].table_number}`);
+        return;
+      }
       if (slot.dealer_name) summaryParts.push(`${slot.dealer_name} Goes To Table ${stringSlots[i + 1].table_number}`);
     });
     const request = buildAdvanceRequest({
       venueId, intervalMinutes, stringSlots, incomingDealerId: incomingOnDeck?.id || null,
     });
     if (outgoingToBreakName) {
-      summaryParts.push(`${outgoingToBreakName} Goes To Break`);
+      summaryParts.push(lastSlot?.is_break_table
+        ? `${outgoingToBreakName} Goes To Break For ${breakTableMinutes} Minutes`
+        : `${outgoingToBreakName} Goes To Break`);
     }
     const detailText = summaryParts.length > 0 ? ` (${summaryParts.join(', ')})` : '';
     const promptText = `Advance Entire Push String Across ${stringSlots.length} Active ${stringSlots.length === 1 ? 'Table' : 'Tables'}${detailText}?`;
@@ -553,6 +601,19 @@ export default function PushStringPanel({
                     <div className="mt-1 truncate text-sm font-bold text-[#F2F7FF]">
                       {slot.dealer_name || 'Open'}
                     </div>
+                    <SatinChip
+                      selected={Boolean(slot.is_break_table)}
+                      data-testid={`break-table-toggle-${slot.table_number}`}
+                      disabled={markingTableId !== null}
+                      onClick={() => toggleBreakTable(slot)}
+                      title={slot.is_break_table
+                        ? `The Dealer Pushed Out Of This Table Goes On Break For ${breakTableMinutes} Minutes. Tap To Turn Off.`
+                        : `Make This A Dealer Break Table: The Dealer Pushed Out Goes On Break For ${breakTableMinutes} Minutes.`}
+                      className="mt-2 min-h-11 w-full px-2 text-[11px] font-bold inline-flex items-center justify-center gap-1.5"
+                    >
+                      <Coffee className="w-3.5 h-3.5 shrink-0" />
+                      {slot.is_break_table ? `Dealer Break · ${breakTableMinutes}m` : 'Dealer Break Table'}
+                    </SatinChip>
                   </div>
                 </div>
               );
@@ -564,10 +625,12 @@ export default function PushStringPanel({
               <div className="min-w-[136px] shrink-0 rounded-xl border border-[#2A4560] bg-[#040D18] px-3 py-2">
                 <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#9FB3C8] uppercase">
                   <Coffee className="w-3.5 h-3.5 shrink-0" />
-                  <span>To Break</span>
+                  <span>{lastSlot?.is_break_table ? `To Break · ${breakTableMinutes}m` : 'To Break'}</span>
                 </div>
-                <div className="mt-1 truncate text-sm font-bold text-[#F2F7FF]">
-                  {outgoingToBreakName || 'None'}
+                <div className="mt-1 text-sm font-bold text-[#F2F7FF]" data-testid="push-string-to-break">
+                  {toBreakNames.length > 0
+                    ? toBreakNames.map((name) => <div key={name} className="truncate">{name}</div>)
+                    : 'None'}
                 </div>
               </div>
             </div>

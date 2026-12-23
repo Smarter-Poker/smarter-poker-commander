@@ -514,7 +514,6 @@ export default function TableTabletsPage() {
     const [offlineQueueItems, setOfflineQueueItems] = useState([]);
     const [retryingOfflineQueue, setRetryingOfflineQueue] = useState(false);
     const [unclockedDealerPrompt, setUnclockedDealerPrompt] = useState(null);
-    const [clockingInDealer, setClockingInDealer] = useState(false);
     const [outgoingNextFlash, setOutgoingNextFlash] = useState(null);
     const [assetTags, setAssetTags] = useState({});
     const [dimSchedule, setDimSchedule] = useState(null);
@@ -4546,42 +4545,12 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                             boxShadow: '0 10px 28px rgba(0, 0, 0, 0.6)',
                         }}
                     >
-                        <span>{unclockedDealerPrompt.dealer_name} Is Not Clocked In Yet.</span>
-                        <SatinButton
-                            variant="primary"
-                            size="sm"
-                            disabled={clockingInDealer}
-                            data-testid="unclocked-dealer-clock-in-btn"
-                            onClick={async () => {
-                                if (clockingInDealer || !venueId) return;
-                                setClockingInDealer(true);
-                                try {
-                                    const res = await commanderFetch('/api/commander/time-clock', {
-                                        method: 'POST',
-                                        headers: { 'Content-Type': 'application/json' },
-                                        body: JSON.stringify({
-                                            venue_id: venueId,
-                                            staff_id: unclockedDealerPrompt.staff_id,
-                                            action: 'clock_in',
-                                        }),
-                                    });
-                                    const json = await parseApiResponse(res);
-                                    if (res.ok && json.success) {
-                                        setToast({ type: 'success', text: `${unclockedDealerPrompt.dealer_name} Clocked In` });
-                                        setUnclockedDealerPrompt(null);
-                                    } else {
-                                        setToast({ type: 'error', text: apiError(json, 'Could Not Clock In Dealer') });
-                                    }
-                                } catch {
-                                    setToast({ type: 'error', text: 'Network Error Clocking In Dealer' });
-                                } finally {
-                                    setClockingInDealer(false);
-                                }
-                            }}
-                            style={{ minHeight: 36 }}
-                        >
-                            {clockingInDealer ? 'Clocking In...' : 'Clock In Now'}
-                        </SatinButton>
+                        {/* A clock-in takes the badge and then the PIN at the Time Clock
+                            (owner rule 2026-12-22), so the table tablet says where to go
+                            and never opens a shift by itself. */}
+                        <span data-testid="unclocked-dealer-instruction">
+                            {unclockedDealerPrompt.dealer_name} Is Not Clocked In Yet. Clock In At The Time Clock: Scan Badge, Then Enter PIN.
+                        </span>
                         <SatinButton variant="ghost" size="sm" onClick={() => setUnclockedDealerPrompt(null)} style={{ minHeight: 36 }}>
                             Dismiss
                         </SatinButton>

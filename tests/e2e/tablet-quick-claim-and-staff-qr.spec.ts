@@ -284,7 +284,7 @@ test('Table Tablet 1-Tap Claim, Fleet Tools, Glare Dimmer, Hands-Free Dealer Pus
   await page.getByTestId('tablet-glare-dimmer-btn').click();
   await expect(page.getByTestId('tablet-glare-dimmer-mask')).toBeVisible();
 
-  // 6. Hands-free STAFF- badge scan while locked -> unclocked dealer prompt -> 1-tap Clock In Now
+  // 6. Hands-free STAFF- badge scan while locked -> unclocked dealer prompt names the Time Clock
   await page.evaluate(() => {
     window.dispatchEvent(new CustomEvent('commander-hardware-scan', {
       detail: { kind: 'staff_badge', code: 'STAFF-990088-DEALER7', raw: 'STAFF-990088-DEALER7' },
@@ -294,8 +294,11 @@ test('Table Tablet 1-Tap Claim, Fleet Tools, Glare Dimmer, Hands-Free Dealer Pus
   await expect(page.getByTestId('outgoing-dealer-next-banner')).toContainText('Outgoing: Pat Outgoing');
   await expect(page.getByTestId('outgoing-dealer-next-banner')).toContainText('Table 2');
   await expect(page.getByTestId('unclocked-dealer-banner')).toBeVisible({ timeout: 10000 });
-  await page.getByTestId('unclocked-dealer-clock-in-btn').click();
-  await expect.poll(() => clockInCalled).toBe(true);
+  // A clock-in takes the badge and then the PIN at the Time Clock; the table
+  // tablet says so and never opens a shift by itself.
+  await expect(page.getByTestId('unclocked-dealer-instruction')).toContainText('Scan Badge, Then Enter PIN');
+  await expect(page.getByTestId('unclocked-dealer-clock-in-btn')).toHaveCount(0);
+  expect(clockInCalled).toBe(false);
 
   // 7. Tap Unlock -> Dispatch Manager Badge hardware wedge scan -> Unlocks back to management view
   await page.getByRole('button', { name: /Unlock/i }).first().click();
