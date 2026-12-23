@@ -64,6 +64,7 @@ import {
     verifyCrossVenueSatelliteVoucher,
 } from '../../../../src/lib/commander/tournamentAnalytics';
 import { computeLiveLateRegMetrics } from '../../../../src/lib/commander/tournamentOperationsWave3';
+import { settlementReceiptFields } from '../../../../src/lib/commander/tournamentBuyInSettlement';
 const FloorDesk = dynamic(() => import('../../../../src/components/commander/td/FloorDesk'), { ssr: false });
 const TdLeagueContextStrip = dynamic(
     () => import('../../../../src/components/commander/leagues/TdLeagueContextStrip'),
@@ -755,6 +756,7 @@ export default function TDRegisterPlayer() {
         buyinMethod = '',
         registeredAt,
         seatTicket = '',
+        settlement = null,
     }) => {
         const cfg = tournament?.settings?.receipts || { player: true, dealer: true, cage: true };
         const copies = resolveConfiguredReceiptCopies('tournament', [
@@ -788,6 +790,8 @@ export default function TDRegisterPlayer() {
             buyin_fee: tournament?.buyin_fee || 0,
             dealer_addon: tournament?.dealer_addon || tournament?.staff_bonus || 0,
             buyin_method: String(buyinMethod || paymentMethod || '').toUpperCase(),
+            // A discount, a voucher, a split payment or a dealer bonus: what the server filed.
+            ...(settlement ? settlementReceiptFields(settlement) : {}),
             starting_chips: tournament?.starting_chips,
             table_number: tableNumber || '',
             seat_number: seatNumber || '',
@@ -1015,7 +1019,8 @@ export default function TDRegisterPlayer() {
                 qrCode: selectedPlayer.qr_code || selectedPlayer.member_number || '',
                 seatTicket: resData.seat_ticket || '',
                 startingChips: entry.current_chips ?? tournament?.starting_chips ?? null,
-                buyinAmount: (Number(tournament?.buyin_amount) || 0) + (Number(tournament?.buyin_fee) || 0),
+                buyinAmount: resData.buyin_settlement?.due ?? ((Number(tournament?.buyin_amount) || 0) + (Number(tournament?.buyin_fee) || 0)),
+                settlement: resData.buyin_settlement || null,
                 buyinMethod: paymentMethod,
                 registeredAt: entry.registered_at || new Date().toISOString(),
                 isAlternate,

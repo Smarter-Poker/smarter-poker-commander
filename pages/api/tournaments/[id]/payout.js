@@ -10,6 +10,7 @@ import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { parsePayoutStructure } from '../../../../src/lib/parseBlindStructure';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import { notifySeatTables } from '../../../../src/lib/commander/seatTableSync';
 import { applyTournamentToLeagues } from '../../../../src/lib/commander/leagueStandings';
 import { roundPayoutsToDenomination } from '../../../../src/lib/commander/payoutRounding';
 // W-2G is assessed on NET winnings (payout minus THAT ENTRY's own buy-in), not
@@ -1463,6 +1464,8 @@ async function handleClaimMilestoneSeat(req, res, tournamentId, staff) {
       .maybeSingle();
 
     if (updErr) throw updErr;
+    // They leave the table with their seat won; its tablet shows the open chair.
+    notifySeatTables({ venueId: tournament.venue_id, tournamentId, tables: [entry.table_number], reason: 'milestone_seat_claimed' });
 
     let autoRegistered = false;
     let targetEntryId = null;

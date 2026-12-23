@@ -54,12 +54,12 @@ describe('Club Commander Tournament Suite - Waves 6 to 8 Permanent Hardening Reg
     expect(bsfBlock).toMatch(/Array\.isArray\(/);
     expect(bsfBlock).toMatch(/entry_id|player_name|chips|bag/i);
 
-    // redraw_tables loads active entries and updates commander_tournament_entries
+    // redraw_tables loads active entries and moves them through the one seat executor
     const redrawIdx = src.indexOf("if (action === 'redraw_tables')");
     expect(redrawIdx).toBeGreaterThan(-1);
     const redrawBlock = src.slice(redrawIdx, redrawIdx + 6500);
     expect(redrawBlock).toContain('commander_tournament_entries');
-    expect(redrawBlock).toMatch(/\.update\(/);
+    expect(redrawBlock).toContain('executeSeatMoves(');
 
     // mystery_bounty_reveal marks the revealed envelope as claimed
     const mysteryIdx = src.indexOf("if (action === 'mystery_bounty_reveal')");

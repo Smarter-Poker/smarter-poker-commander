@@ -7,6 +7,7 @@
  * cryptographically shuffled balanced Day 2 seat redraw, and inserts entries
  * idempotently.
  */
+import { notifySeatTables } from '../../../../src/lib/commander/seatTableSync';
 import crypto from 'crypto';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardManager, guardStaff } from '../../../../src/lib/commander/auth';
@@ -703,6 +704,7 @@ export default async function handler(req, res) {
 
     const seating = await commitDay2Seating(supabase, targetTournament, sourceIds, survivors, insertRows, stackUpdates, staff);
     if (seating.error) return returnSeatingError(res, seating.error);
+    notifySeatTables({ venueId: targetTournament.venue_id, tournamentId, tables: [...tablesUsed, ...seating.claimed], reason: 'flights_merged' });
 
     const assignments = plannedAssignments.map((item, idx) => {
       const inserted = seating.entriesById.get(insertRows[idx].id);
@@ -948,6 +950,7 @@ async function handleOnlineFlightImport({
 
   const seating = await commitDay2Seating(supabase, targetTournament, [], [], insertRows, [], staff);
   if (seating.error) return returnSeatingError(res, seating.error);
+  notifySeatTables({ venueId: targetTournament.venue_id, tournamentId, tables: [...tablesUsed, ...seating.claimed], reason: 'flights_merged' });
 
   const assignments = planned.map((item, idx) => {
     const inserted = seating.entriesById.get(insertRows[idx].id);

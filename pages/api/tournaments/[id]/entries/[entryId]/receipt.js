@@ -6,7 +6,7 @@ import { denyNonDirector } from '../../../../../../src/lib/commander/tournamentR
 import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
 import { ticketNumber } from '../../../../../../src/lib/commander/tournamentTicket';
 import { issueTournamentTicket } from '../../../../../../src/lib/commander/tournamentTicketToken';
-import { originalBuyIn } from '../../../../../../src/lib/commander/directorDesk';
+import { originalBuyIn, originalBuyIns } from '../../../../../../src/lib/commander/directorDesk';
 import { reportApiError } from '../../../../../../src/lib/apiErrorHandler';
 
 const drawerFields = 'type,amount,notes,created_at,voided_at,payment_method,player_name';
@@ -14,9 +14,14 @@ const drawerFields = 'type,amount,notes,created_at,voided_at,payment_method,play
 async function purchase(db, event, entry) {
   const drawer = () => db.from('commander_cash_transactions').select(drawerFields)
     .eq('venue_id', event.venue_id).eq('tournament_id', event.id).eq('type', 'buy_in');
-  const { data: linked, error } = await drawer().like('notes', '% (ID: ' + entry.id + ')').limit(2);
+  const { data: linked, error } = await drawer().like('notes', '% (ID: ' + entry.id + ')').limit(20);
   if (error) throw error;
-  if (linked?.length) return linked.length === 1 ? originalBuyIn(linked[0], entry.id) : null;
+  // Several rows are one buy-in only when the registration says so and wrote
+  // that many. Anything else is a duplicate the cage has to look at.
+  if (linked?.length) {
+    const legs = (entry.metadata?.buyin_settlement?.legs || []).filter(leg => leg.kind === 'entry').length || 1;
+    return linked.length === legs ? originalBuyIns(linked, entry.id) : null;
+  }
 
   // Older tickets had the entry ID on the registration audit only. Require a
   // single matching audit and drawer row, including voids in the ambiguity check.

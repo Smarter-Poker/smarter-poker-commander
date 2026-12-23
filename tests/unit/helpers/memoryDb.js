@@ -125,6 +125,12 @@ function evalPostgrestAtom(row, atom) {
   return false;
 }
 
+function jsonContains(cell, want) {
+  if (Array.isArray(want)) return Array.isArray(cell) && want.every((w) => cell.some((c) => jsonContains(c, w)));
+  if (want && typeof want === 'object') return Boolean(cell) && typeof cell === 'object' && Object.entries(want).every(([k, v]) => jsonContains(cell[k], v));
+  return cell === want;
+}
+
 function evalPgImatch(cell, pattern) {
   if (cell === null || cell === undefined) return false;
   const normalizedPattern = String(pattern || '').replace(/\[\[:space:\]\]/g, '\\s').replace(/\[:space:\]/g, '\\s');
@@ -148,6 +154,8 @@ function evalPgImatch(cell, pattern) {
     if (kind === 'eq' && ['metadata', 'settings', 'totals'].includes(col) && cell && typeof cell === 'object' && typeof val === 'string') {
       try { return isDeepStrictEqual(cell, JSON.parse(val)); } catch { return false; }
     }
+    // jsonb @>: every key of an object, every element of a list, scalars equal.
+    if (kind === 'contains') return jsonContains(cell, val);
     if (kind === 'eq') return cell !== null && cell !== undefined && String(cell) === String(val);
     if (kind === 'neq') return String(cell) !== String(val);
     if (kind === 'ilike') return typeof cell === 'string' && cell.toLowerCase() === String(val).toLowerCase();
@@ -212,6 +220,15 @@ function evalPgImatch(cell, pattern) {
       }
       if (ctx.op === 'update') {
         const hit = rows.filter((r) => matches(r, ctx.filters));
+        // Opt-in: uq_commander_entries_live_seat, checked before anything changes.
+        if (db.liveSeatIndex && name === 'commander_tournament_entries') {
+          const live = (r) => ['registered', 'seated', 'active'].includes(r.status) && r.table_number != null && r.seat_number != null;
+          const after = rows.map((r) => (hit.includes(r) ? { ...r, ...ctx.payload } : r));
+          const keys = after.filter(live).map((r) => `${r.tournament_id}:${r.table_number}:${r.seat_number}`);
+          if (new Set(keys).size !== keys.length) {
+            return { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint "uq_commander_entries_live_seat"' } };
+          }
+        }
         hit.forEach((r) => Object.assign(r, ctx.payload));
         db.writes.push({ table: name, op: 'update', payload: ctx.payload, filters: ctx.filters, matched: hit.length });
         return { data: hit.map((r) => ({ ...r })), error: null };
@@ -256,6 +273,7 @@ function evalPgImatch(cell, pattern) {
       ilike(c, v) { ctx.filters.push(['ilike', c, v]); return b; },
       filter(c, op, v) { ctx.filters.push(['filter', c, op, v]); return b; },
       in(c, v) { ctx.filters.push(['in', c, v]); return b; },
+      contains(c, v) { ctx.filters.push(['contains', c, v]); return b; },
       not(c, op, v) { ctx.filters.push(['not', c, op, v]); return b; },
       is(c, v) { ctx.filters.push(['is', c, v]); return b; },
       or(v) { ctx.filters.push(['or', v]); return b; },

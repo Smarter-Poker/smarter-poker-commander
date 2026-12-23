@@ -23,6 +23,8 @@ import {
   sendPushNotification,
   isOneSignalConfigured
 } from '../../../../src/lib/commander/pushNotifications';
+import { executeSeatMoves } from '../../../../src/lib/commander/executeSeatMoves';
+import { notifySeatTables, tablesOfMoves } from '../../../../src/lib/commander/seatTableSync';
 import { checkAndExecuteAutoBreak } from '../../../../src/lib/commander/tournamentAutoBreak';
 // Shared payout math so the public Payouts tab always matches the TD screen.
 import {
@@ -280,6 +282,9 @@ const CUSTOM_PA_CLIP_URL_RE = /^(?:https:\/\/[^\s"'<>]+|\/audio\/[A-Za-z0-9/_.-]
 
 const VALID_PA_CHIME_PRESETS = Object.freeze(['none', 'classic_chime', 'wsop_bell', 'soft_gong']);
 const VALID_PA_EQ_PRESETS = Object.freeze(['standard', 'crowded_room', 'large_hall']);
+/** Statuses a paused event can go back to. Both are in commander_tournaments_status_check. */
+export const RESUMABLE_STATUSES = Object.freeze(['running', 'final_table']);
+
 const UNDOABLE_CLOCK_ACTIONS = new Set([
   'pause',
   'resume',
@@ -2770,6 +2775,12 @@ export async function handleClockAction(req, res, tournamentId, staff) {
     const RUNNING_STATES = ['running', 'final_table', 'hand_for_hand'];
     const ACTIVE_STATES = ['running', 'paused', 'final_table', 'hand_for_hand'];
     const isCurrentlyRunning = RUNNING_STATES.includes(tournament.status);
+    // What Resume and End Break may write. commander_tournaments_status_check has
+    // no 'hand_for_hand': that is a flag on the clock, not a status. An event
+    // paused with it stored as the status to return to could never be resumed.
+    const resumeStatus = (state) => (RESUMABLE_STATUSES.includes(state.pre_break_status)
+      ? state.pre_break_status
+      : (state.pre_break_status && state.final_table === true ? 'final_table' : 'running'));
 
     // Wave 3 TD floor/tablet actions that update settings (or blind_structure) directly
     if (
@@ -3747,28 +3758,35 @@ export async function handleClockAction(req, res, tournamentId, staff) {
       const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
       const dbAssignments = (redraw.assignments || []).filter((a) => a?.entry_id && uuidRe.test(String(a.entry_id)));
       let seatsUpdated = 0;
+      let redrawErrors = [];
+      let redrawUnseated = [];
       if (dbAssignments.length > 0) {
-        const entryIds = dbAssignments.map((a) => String(a.entry_id));
-        const { error: clearErr } = await getSupabase()
-          .from('commander_tournament_entries')
-          .update({ table_number: null, seat_number: null })
-          .eq('tournament_id', tournamentId)
-          .in('id', entryIds);
-        if (clearErr) {
-          console.warn('[clock.js] redraw_tables seat clear warning:', clearErr.message || clearErr);
+        const wanted = new Map(dbAssignments.map((a) => [String(a.entry_id), a]));
+        let current;
+        try {
+          ({ rows: current } = await readAllPages(
+            () => getSupabase()
+              .from('commander_tournament_entries')
+              .select('id, player_name, status, table_number, seat_number, metadata')
+              .eq('tournament_id', tournamentId)
+              .in('status', ['registered', 'seated', 'active']),
+            { maxRows: 50000 }
+          ));
+        } catch (readErr) {
+          console.error('[clock.js] redraw_tables entries read failed', readErr?.message || readErr);
+          return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Read The Players For The Redraw' } });
         }
-        for (const a of dbAssignments) {
-          const { error: seatUpdErr } = await getSupabase()
-            .from('commander_tournament_entries')
-            .update({ table_number: a.new_table, seat_number: a.new_seat })
-            .eq('id', a.entry_id)
-            .eq('tournament_id', tournamentId);
-          if (seatUpdErr) {
-            console.warn('[clock.js] redraw_tables entry seat update warning:', a.entry_id, seatUpdErr.message || seatUpdErr);
-          } else {
-            seatsUpdated += 1;
-          }
-        }
+        const outcome = await executeSeatMoves(getSupabase(), {
+          tournamentId,
+          plan: current.filter((e) => wanted.has(String(e.id)))
+            .map((entry) => ({ entry, table: Number(wanted.get(String(entry.id)).new_table), seat: Number(wanted.get(String(entry.id)).new_seat), metadata: { move_reason: 'table_redraw' } }))
+            .filter(({ entry, table, seat }) => entry.table_number !== table || entry.seat_number !== seat),
+          actor: staff?.display_name || staff?.name || 'Staff',
+          action: 'Table Redraw',
+        });
+        seatsUpdated = outcome.moved.length;
+        redrawErrors = outcome.errors;
+        redrawUnseated = outcome.unseated;
       }
 
       broadcastTableSync({
@@ -3779,10 +3797,13 @@ export async function handleClockAction(req, res, tournamentId, staff) {
       });
 
       return res.status(200).json({
-        success: true,
+        success: redrawErrors.length === 0,
+        ...(redrawErrors.length > 0 ? { error: { code: 'REDRAW_INCOMPLETE', message: `${seatsUpdated} Moved, ${redrawErrors.length} Could Not Be Moved. Check Those Players On The Table Map.` } } : {}),
         data: {
           last_redraw: redrawRecord,
           seats_updated: seatsUpdated,
+          errors: redrawErrors.length > 0 ? redrawErrors : undefined,
+          players_left_unseated: redrawUnseated.length > 0 ? redrawUnseated.map((p) => p.player_name || p.entry_id) : undefined,
         },
       });
     }
@@ -4875,9 +4896,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         }
         const resumeNowMs = Date.now();
         const resumeNowIso = new Date(resumeNowMs).toISOString();
-        const resumeTo = RUNNING_STATES.includes(clockState.pre_break_status)
-          ? clockState.pre_break_status
-          : 'running';
+        const resumeTo = resumeStatus(clockState);
         const closedPause = closeOpenPauseHistory(clockState, resumeNowMs);
         const wasFinalLevelAutoPaused = clockState.final_level_completed_pause === true;
         updates = { status: resumeTo };
@@ -5362,9 +5381,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         if (tournament.status === 'paused') {
           const endBreakNowMs = Date.now();
           const closedPause = closeOpenPauseHistory(clockState, endBreakNowMs);
-          const resumeTo = RUNNING_STATES.includes(clockState.pre_break_status)
-            ? clockState.pre_break_status
-            : 'running';
+          const resumeTo = resumeStatus(clockState);
           updates = { status: resumeTo };
           clockState = {
             ...clockState,
@@ -5433,9 +5450,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         } else if (isCurrentlyOnBreak && tournament.status === 'paused') {
           const resumeNowMs = Date.now();
           const closedPause = closeOpenPauseHistory(clockState, resumeNowMs);
-          const resumeTo = RUNNING_STATES.includes(clockState.pre_break_status)
-            ? clockState.pre_break_status
-            : 'running';
+          const resumeTo = resumeStatus(clockState);
           updates = { status: resumeTo };
           clockState = {
             ...clockState,
@@ -5720,6 +5735,14 @@ export async function handleClockAction(req, res, tournamentId, staff) {
       // checkAndExecuteAutoBreak internally checks if re-entry period is over.
       // If it is and a table can break, it executes the break and returns receipt data.
       autoBreakResult = await checkAndExecuteAutoBreak(tournamentId, updated);
+      if (autoBreakResult && autoBreakResult.executed !== false) {
+        notifySeatTables({
+          venueId: updated.venue_id ?? tournament.venue_id,
+          tournamentId,
+          tables: [autoBreakResult.break_table, ...tablesOfMoves(autoBreakResult.moves)],
+          reason: 'auto_table_break',
+        });
+      }
     }
 
     // Non-blocking social feed milestone auto-publish on final_table / end

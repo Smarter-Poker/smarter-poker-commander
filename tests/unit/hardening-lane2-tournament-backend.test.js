@@ -497,7 +497,7 @@ afterEach(() => {
 });
 
 describe('1. player-scan-in.js concurrency guards, 23505->409, already_registered, and auditActor FK safety', () => {
-  it('emits already_registered: true for Case A (seated) and Case B (unseated), and refuses Case D (never bought in)', async () => {
+  it('emits already_registered: true for Case A (seated), and refuses Case B (no seat yet) and Case D (never bought in)', async () => {
     seedLane2Room();
     const floorHeaders = await staffHeader(FLOOR_STAFF);
 
@@ -511,15 +511,14 @@ describe('1. player-scan-in.js concurrency guards, 23505->409, already_registere
     expect(caseA.body.data.action).toBe('verified_and_seated');
     expect(caseA.body.data.already_registered).toBe(true);
 
-    // Case B: Bob registered at cage, unseated -> already_registered: true
+    // Case B: Bob paid at the cage and has no seat -> the Tournament Director seats him
     const caseB = await call(playerScanIn, {
       method: 'POST',
       headers: floorHeaders,
       body: { qr_code: 'CMD-301-BOB', table_number: 3 },
     });
-    expect(caseB.statusCode).toBe(200);
-    expect(caseB.body.data.action).toBe('seated_and_verified');
-    expect(caseB.body.data.already_registered).toBe(true);
+    expect(caseB.statusCode).toBe(409);
+    expect(caseB.body.error.code).toBe('SEAT_NOT_ASSIGNED');
 
     // Case D: Walkup Wendy never bought in -> refused, and nothing is written.
     const caseD = await call(playerScanIn, {
@@ -531,7 +530,7 @@ describe('1. player-scan-in.js concurrency guards, 23505->409, already_registere
     expect(caseD.body.error.code).toBe('NOT_IN_TOURNAMENT');
   });
 
-  it('Case A & Case B return 409 ENTRY_STATE_CHANGED (no TypeError, no resurrection) when concurrently eliminated before UPDATE', async () => {
+  it('Case A returns 409 ENTRY_STATE_CHANGED (no TypeError, no resurrection) when concurrently eliminated before UPDATE', async () => {
     const db = seedLane2Room();
     const floorHeaders = await staffHeader(FLOOR_STAFF);
 
@@ -565,17 +564,6 @@ describe('1. player-scan-in.js concurrency guards, 23505->409, already_registere
     expect(raceA.statusCode).toBe(409);
     expect(raceA.body.error.code).toBe('ENTRY_STATE_CHANGED');
     expect(db.tables.commander_tournament_entries.find((e) => e.id === ENTRY_SEATED).status).toBe('eliminated');
-
-    // Case B concurrent elimination
-    wrapConcurrentElim(ENTRY_UNSEATED);
-    const raceB = await call(playerScanIn, {
-      method: 'POST',
-      headers: floorHeaders,
-      body: { qr_code: 'CMD-301-BOB', table_number: 3 },
-    });
-    expect(raceB.statusCode).toBe(409);
-    expect(raceB.body.error.code).toBe('ENTRY_STATE_CHANGED');
-    expect(db.tables.commander_tournament_entries.find((e) => e.id === ENTRY_UNSEATED).status).toBe('eliminated');
   });
 
   it('guards cash 1-tap move against concurrently ended sessions (409) and maps cash insert 23505 to 409 SEAT_OCCUPIED with time rollback', async () => {

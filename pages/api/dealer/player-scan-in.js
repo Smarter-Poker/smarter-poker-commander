@@ -7,7 +7,8 @@
  *
  * Dual table mode:
  *   - Tournament table: NEVER writes commander_table_sessions and never registers
- *     anyone. A paid entry is verified (verified_at) by its receipt or the player's card.
+ *     or seats anyone. A paid, seated entry is verified (verified_at) by its receipt or
+ *     the player's card. One with no seat is sent to the Tournament Director.
  *   - Cash table:
  *       * Texas clubs: checks membership, checks time_balance, atomically claims time
  *       * Charity/Home games: logs player session with 0 allocated minutes (no clock)
@@ -273,7 +274,7 @@ export async function seatOrVerifyTournamentMember(
         success: false,
         error: {
           code: 'ALTERNATE_REQUIRES_STAFF_PROMOTE',
-          message: 'Alternate Players Must Be Promoted By Floor Staff Before Taking A Seat',
+          message: 'Alternates Are Seated By The Tournament Director. Send Them There.',
         },
       });
     }
@@ -306,56 +307,6 @@ export async function seatOrVerifyTournamentMember(
     return res.status(409).json({ success: false, error: unpaidSeatError(playerName) });
   }
   const nowIso = new Date().toISOString();
-
-  const pickTableSeat = async (excludeEntryId = null) => {
-    let occQuery = supabase
-      .from('commander_tournament_entries')
-      .select('id, seat_number, player_name')
-      .eq('tournament_id', tournament.id)
-      .eq('table_number', tableNum)
-      .in('status', LIVE_SEAT_STATUSES);
-    if (excludeEntryId) occQuery = occQuery.neq('id', excludeEntryId);
-    const { data: occRows, error: occErr } = await occQuery;
-    if (occErr) throw occErr;
-
-    const occupiedMap = new Map();
-    for (const row of occRows || []) {
-      if (row?.seat_number != null) {
-        occupiedMap.set(Number(row.seat_number), row.player_name || 'Another Player');
-      }
-    }
-
-    if (requestedSeat != null) {
-      if (occupiedMap.has(requestedSeat)) {
-        return {
-          errorStatus: 409,
-          errorBody: {
-            success: false,
-            error: {
-              code: 'SEAT_OCCUPIED',
-              message: `Seat ${requestedSeat} At Table ${tableNum} Is Occupied By ${occupiedMap.get(requestedSeat)}`,
-            },
-          },
-        };
-      }
-      return { seatNumber: requestedSeat };
-    }
-
-    for (let s = 1; s <= maxSeats; s++) {
-      if (!occupiedMap.has(s)) return { seatNumber: s };
-    }
-
-    return {
-      errorStatus: 409,
-      errorBody: {
-        success: false,
-        error: {
-          code: 'TABLE_FULL',
-          message: `Table ${tableNum} Is Full - No Open Seats Available.`,
-        },
-      },
-    };
-  };
 
   const writeTournamentAudit = async (action, entryId, seatNumber, extraMetadata = {}) => {
     try {
@@ -412,7 +363,19 @@ export async function seatOrVerifyTournamentMember(
     });
   }
 
-  // Case A: Already on THIS table -> Verify & activate (assign seat if seat_number was null)
+  // Case B: paid, but no chair yet. Seats are the Tournament Director's to give
+  // (owner rule 2026-12-23): the player appears here once they have one.
+  if (existing && (existing.table_number == null || existing.seat_number == null)) {
+    return res.status(409).json({
+      success: false,
+      error: {
+        code: 'SEAT_NOT_ASSIGNED',
+        message: `${playerName} Has No Seat Yet. Send Them To The Tournament Director.`,
+      },
+    });
+  }
+
+  // Case A: Already on THIS table -> Verify & activate
   if (existing && Number(existing.table_number) === tableNum) {
     // The same ticket scanned again after the player sat down changes nothing.
     const meta = existing.metadata && typeof existing.metadata === 'object' ? existing.metadata : {};
@@ -439,12 +402,7 @@ export async function seatOrVerifyTournamentMember(
         },
       });
     }
-    let targetSeat = existing.seat_number != null ? Number(existing.seat_number) : null;
-    if (targetSeat == null) {
-      const picked = await pickTableSeat(existing.id);
-      if (picked.errorStatus) return res.status(picked.errorStatus).json(picked.errorBody);
-      targetSeat = picked.seatNumber;
-    }
+    const targetSeat = Number(existing.seat_number);
 
     const prevMeta = existing.metadata && typeof existing.metadata === 'object' ? { ...existing.metadata } : {};
     delete prevMeta.absent_marked_at;
@@ -479,6 +437,9 @@ export async function seatOrVerifyTournamentMember(
       })
       .eq('id', existing.id)
       .eq('tournament_id', tournament.id)
+      // Moved to another chair since the read: this scan says nothing about it.
+      .eq('table_number', tableNum)
+      .eq('seat_number', targetSeat)
       .in('status', LIVE_SEAT_STATUSES)
       .select(TOURNAMENT_ENTRY_COLUMNS)
       .maybeSingle();
@@ -494,8 +455,7 @@ export async function seatOrVerifyTournamentMember(
     }
     const seatMismatch = Boolean(
       requestedSeat != null &&
-      existing.seat_number != null &&
-      Number(requestedSeat) !== Number(existing.seat_number)
+      Number(requestedSeat) !== targetSeat
     );
 
     if (!updated) {
@@ -531,94 +491,6 @@ export async function seatOrVerifyTournamentMember(
         seat_number: targetSeat,
         current_chips: updated.current_chips,
         message: `${updated.player_name || playerName} Verified At Table ${tableNum}, Seat ${targetSeat}`,
-      },
-    });
-  }
-
-  // Case B: Registered, UNSEATED (table_number IS NULL, LIVE_SEAT_STATUSES only)
-  if (existing && existing.table_number == null) {
-    const picked = await pickTableSeat(existing.id);
-    if (picked.errorStatus) return res.status(picked.errorStatus).json(picked.errorBody);
-    const targetSeat = picked.seatNumber;
-
-    const prevMeta = existing.metadata && typeof existing.metadata === 'object' ? { ...existing.metadata } : {};
-    delete prevMeta.absent_marked_at;
-    delete prevMeta.absent_marked_by;
-    delete prevMeta.blinded_off;
-    if (prevMeta.incoming_move && typeof prevMeta.incoming_move === 'object' && !prevMeta.incoming_move.verified_at) {
-      prevMeta.incoming_move = {
-        ...prevMeta.incoming_move,
-        verified_at: nowIso,
-      };
-    }
-    const nextChips =
-      Number(existing.current_chips) > 0
-        ? Number(existing.current_chips)
-        : Number(tournament.starting_chips || 0);
-
-    const { data: updated, error: upErr } = await supabase
-      .from('commander_tournament_entries')
-      .update({
-        table_number: tableNum,
-        seat_number: targetSeat,
-        status: 'active',
-        current_chips: nextChips,
-        metadata: {
-          ...prevMeta,
-          ...(member.id ? { member_id: prevMeta.member_id || member.id } : {}),
-          verified_at: nowIso,
-          verified_by: caller.label,
-          verified_by_staff_id: caller.staffId || null,
-          verified_method: method,
-        },
-      })
-      .eq('id', existing.id)
-      .eq('tournament_id', tournament.id)
-      .in('status', LIVE_SEAT_STATUSES)
-      .select(TOURNAMENT_ENTRY_COLUMNS)
-      .maybeSingle();
-
-    if (upErr) {
-      if (isUniqueViolation(upErr)) {
-        return res.status(409).json({
-          success: false,
-          error: { code: 'SEAT_OCCUPIED', message: `Seat ${targetSeat} At Table ${tableNum} Is Already Occupied` },
-        });
-      }
-      throw upErr;
-    }
-    if (!updated) {
-      return res.status(409).json({
-        success: false,
-        error: {
-          code: 'ENTRY_STATE_CHANGED',
-          message: 'Player Status Changed Before Seating Completed - Refresh And Try Again',
-        },
-      });
-    }
-
-    await writeTournamentAudit('tournament_player_seated_and_verified', updated.id, targetSeat);
-    broadcastTableSync({
-      venueId: resolvedVenueId,
-      tournamentId: tournament.id,
-      tableNumber: tableNum,
-      reason: 'tournament_qr_seat',
-    });
-
-    return res.status(200).json({
-      success: true,
-      data: {
-        mode: 'tournament',
-        action: 'seated_and_verified',
-        already_registered: true,
-        tournament_id: tournament.id,
-        entry: updated,
-        ...extractEntryVerificationFields(updated),
-        player_name: updated.player_name || playerName,
-        table_number: tableNum,
-        seat_number: targetSeat,
-        current_chips: updated.current_chips,
-        message: `${updated.player_name || playerName} Seated And Verified At Table ${tableNum}, Seat ${targetSeat}`,
       },
     });
   }

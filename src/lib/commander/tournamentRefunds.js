@@ -24,11 +24,12 @@ const isEntryMoney = (r) => Boolean(r) && (r.type === 'buy_in' || r.type === 'ad
 
 /**
  * The entry a cage row was taken for, from the two links every writer leaves:
- * the registration charge key, or "(ID: <entry>)" closing the note. Null when
+ * the registration charge key (a buy-in paid in several ways has one numbered
+ * row for each), or "(ID: <entry>)" closing the note. Null when
  * the row names no entry.
  */
 export function entryIdOfCageRow(row) {
-  const key = String(row?.idempotency_key || '').match(/^tournament_register:([0-9a-z-]+)$/i);
+  const key = String(row?.idempotency_key || '').match(/^tournament_register:([0-9a-z-]+)(?::[0-9]+)?$/i);
   if (key) return key[1].toLowerCase();
   const note = String(row?.notes || '').match(/\(ID: ([0-9a-z-]+)\)\s*$/i);
   return note ? note[1].toLowerCase() : null;
