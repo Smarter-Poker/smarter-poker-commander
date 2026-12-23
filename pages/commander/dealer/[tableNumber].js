@@ -15,6 +15,7 @@
  */
 import { isToolOn } from '../../../src/lib/commander/tournamentToolSwitches';
 import { tabletRoomStyle } from '../../../src/lib/commander/tabletBackground';
+import { seatOccupantKey, timersForSeated } from '../../../src/lib/commander/seatAwayTimer';
 import { sameCashSitting } from '../../../src/lib/commander/tabletPlayerIdentity';
 import { saveCashChipCount } from '../../../src/lib/commander/saveCashChipCount';
 import { tabletTheme } from '../../../src/lib/commander/tabletTheme';
@@ -490,7 +491,7 @@ export default function DealerTablet() {
   const verifyingEntriesRef = useRef(new Set());
   const breakDealerIdRef = useRef(null);
   const dealerLongPressRef = useRef(null);
-  const [seatTimers, setSeatTimers] = useState({});
+  const [storedSeatTimers, setSeatTimers] = useState({});
   const [timerNowMs, setTimerNowMs] = useState(null);
   const [houseRules, setHouseRules] = useState({});
   const [houseRuleSaving, setHouseRuleSaving] = useState('');
@@ -3338,7 +3339,7 @@ export default function DealerTablet() {
     }
   };
 
-  const startSeatTimer = (seatNum, preset, playerName) => {
+  const startSeatTimer = (seatNum, preset, player) => {
     if (isPreview) return;
     const key = String(seatNum);
     const nowMs = Date.now();
@@ -3349,7 +3350,8 @@ export default function DealerTablet() {
       durationSec: preset.durationSec,
       startedAt: nowMs,
       expiresAt: nowMs + preset.durationSec * 1000,
-      playerName: playerName || `Seat ${seatNum}`,
+      playerName: player?.player_name || `Seat ${seatNum}`,
+      occupant: seatOccupantKey(player),
     };
     setSeatTimers((prev) => {
       const next = { ...prev, [key]: entry };
@@ -3959,6 +3961,7 @@ export default function DealerTablet() {
   };
   const copy = getTabletCopy(tabletLang);
   const hasStaffSess = Boolean(typeof window !== 'undefined' && getStaffSession());
+  const seatTimers = timersForSeated(storedSeatTimers, seatedPlayers);
   const expiredSeatTimers = Object.entries(seatTimers)
     .map(([seatKey, info]) => {
       const remSec = timerNowMs && info?.expiresAt
@@ -6360,7 +6363,7 @@ export default function DealerTablet() {
                           <button
                             key={preset.kind}
                             type="button"
-                            onClick={() => startSeatTimer(cashActionPlayer.seat_number, preset, cashActionPlayer.player_name)}
+                            onClick={() => startSeatTimer(cashActionPlayer.seat_number, preset, cashActionPlayer)}
                             aria-pressed={modalTimer?.kind === preset.kind}
                             className="cmd-device-key py-2.5 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1"
                           >
