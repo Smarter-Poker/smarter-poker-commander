@@ -45,6 +45,7 @@ import { floorAttentionRows, floorFeeds } from '../../src/lib/commander/floorAtt
 import useLastGoodData from '../../src/lib/commander/useLastGoodData';
 import FloorDataStatus from '../../src/components/commander/shared/FloorDataStatus';
 import { floorOperationKey, finishFloorOperation } from '../../src/lib/commander/floorOperationKey';
+import { alternatesWaitingNotice } from '../../src/lib/commander/alternatesNotice';
 import {
     useFloorWriteRecovery,
     FloorWriteRecoveryBanner,
@@ -956,6 +957,7 @@ export default function TableTabletsPage() {
                     }
 
                     // Fetch tournament entries - one floor-view call per unique tournament_id
+                    const tournamentsRead = new Set();
                     const uniqueTournaments = [...new Set(tournTbls.map(t => t.tournament_id).filter(Boolean))];
                     await Promise.all(uniqueTournaments.map(async (tid) => {
                         try {
@@ -978,6 +980,7 @@ export default function TableTabletsPage() {
                                         wave8_telemetry: fPayload?.wave8_telemetry || fPayload.tournament?.wave8_telemetry || null,
                                     }
                                     : (fPayload?.wave8_telemetry ? { wave8_telemetry: fPayload.wave8_telemetry } : fPayload.tournament);
+                                tournamentsRead.add(tid);
                                 fPayload.tables.forEach(ft => {
                                     if (!Array.isArray(ft?.players)) return;
                                     tournamentEntriesByTable[`${tid}:${ft.table_number}`] = {
@@ -1033,6 +1036,12 @@ export default function TableTabletsPage() {
                                     };
                                 })
                             };
+                        }
+
+                        // The floor view lists only tables with players, so a table
+                        // it answered for and left out has nobody seated yet.
+                        if (isTournamentTable(t) && tournamentsRead.has(t.tournament_id)) {
+                            return { ...t, seats: [] };
                         }
 
                         // A missing roster is not an empty table. Keep the floor tools
@@ -2801,7 +2810,7 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
             if (json.success) {
                 // 2026-08-20 fix: eliminate answers { success, data: {...} }. These
                 // four fields were read off the top level, so finish position and
-                // payout never rendered, and auto_break / promoted_alternate - the
+                // payout never rendered, and auto_break / alternates_waiting - the
                 // two things the floor MUST see - were discarded entirely.
                 const d = json.data || {};
                 const pos = d.finishPosition ? ` - Finished ${formatOrdinal(d.finishPosition)}` : '';
@@ -2809,9 +2818,7 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                 setToast({ type: 'success', text: `${playerName} Eliminated${pos}${payout}` });
                 setLastBustedEntry({ tournament_id: tournamentId, entry_id: entryId, player_name: playerName });
                 const noticeLines = [];
-                if (d.promoted_alternate) {
-                    noticeLines.push(`Alternate ${d.promoted_alternate.player_name} Was Seated At Table ${d.promoted_alternate.table_number}, Seat ${d.promoted_alternate.seat_number}.`);
-                }
+                if (d.alternates_waiting) noticeLines.push(alternatesWaitingNotice(d.alternates_waiting));
                 if (d.auto_break && d.auto_break.executed) {
                     const ab = d.auto_break;
                     const moved = Number(ab.players_moved || 0);

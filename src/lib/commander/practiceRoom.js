@@ -352,7 +352,7 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
     }
     Object.assign(e, { status: 'cancelled', table_number: null, seat_number: null });
     finish('cancel');
-    return ok({ message: 'Registration Cancelled', refund, buy_in_kept: keep, promoted_alternate: null });
+    return ok({ message: 'Registration Cancelled', refund, buy_in_kept: keep });
   }
 
   function payEntry(t, e, body, headers) {

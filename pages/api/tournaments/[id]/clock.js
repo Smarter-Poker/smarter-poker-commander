@@ -65,7 +65,6 @@ import {
   buildFloorDispatchTicket,
   summarizeFloorDispatchQueue,
   evaluatePlayerPenaltyState,
-  evaluateAlternateSeatHoldQueue,
   computeMixedGameRotationState,
   reconcileOfflineMutationQueue,
   predictCashFloorSurgeFromTournament,
@@ -1508,14 +1507,6 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         Array.isArray(settings.wave5_break_chips) ? settings.wave5_break_chips : [],
         { totalChipsInPlay: Number(tournament.total_chips_in_play) || 0 }
       ),
-      alternate_seat_holds: evaluateAlternateSeatHoldQueue(
-        Array.isArray(settings.wave5_alternate_holds) ? settings.wave5_alternate_holds : [],
-        {
-          holdSeconds: Number(settings.wave5_alternate_hold_seconds) || 180,
-          openSeats: Number(settings.wave5_open_seats) || 1,
-          nowMs: serverNowMs,
-        }
-      ),
       active_penalties: wave5ActivePenalties,
       tag_team_rosters: (Array.isArray(settings.wave5_tag_team) ? settings.wave5_tag_team : [])
         .filter((team) => team && typeof team === 'object')
@@ -1544,7 +1535,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
       || (allocatedTablesNow * tableMaxSeats);
     const wave6AlternatesWaiting = loadedEntries.length > 0
       ? loadedEntries.filter((e) => String(e?.status || '').toLowerCase() === 'alternate').length
-      : (Array.isArray(settings.wave5_alternate_holds) ? settings.wave5_alternate_holds.length : Number(settings.alternates_waiting) || 0);
+      : 0;
     const wave6AvgBustsPerHour = Number(settings.wave6_avg_busts_per_hour)
       || Math.max(1, (Number(recentBusts30m) || 0) * 2 || 12);
     const wave6RawIntegrity = detectTournamentIntegrityAnomalies({
@@ -1677,16 +1668,16 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
       buyin_amount: Number(tournament.buyin_amount) || 0,
       starting_chips: Number(tournament.starting_chips) || 0,
     });
-    const wave8RawAlternates = Array.isArray(wave8State.alternates) && wave8State.alternates.length > 0
-      ? wave8State.alternates
-      : loadedEntries
-          .filter((e) => String(e?.status || '').toLowerCase() === 'alternate')
-          .map((e) => ({
-            id: String(e.id),
-            player_name: e.player_name || 'Alternate',
-            status: 'waiting',
-            added_at: e.created_at || null,
-          }));
+    // The entries ARE the list. A copy kept in settings went stale the moment
+    // someone was seated or cancelled.
+    const wave8RawAlternates = loadedEntries
+      .filter((e) => String(e?.status || '').toLowerCase() === 'alternate')
+      .map((e) => ({
+        id: String(e.id),
+        player_name: e.player_name || 'Alternate',
+        status: 'waiting',
+        added_at: e.created_at || null,
+      }));
     const wave8RawAlternatesQueue = evaluateAlternatesQueue(wave8RawAlternates, {
       now_ms: serverNowMs,
       callout_window_seconds: Number(wave8State.callout_window_seconds) || 300,
@@ -3359,7 +3350,6 @@ export async function handleClockAction(req, res, tournamentId, staff) {
     if (action === 'wave5_settings_patch') {
       const WAVE5_ALLOWED_KEYS = new Set([
         'wave5_hardware',
-        'wave5_alternate_holds',
         'wave5_zones',
         'wave5_seating_conflicts',
         'wave5_cage_shift',
@@ -4183,64 +4173,6 @@ export async function handleClockAction(req, res, tournamentId, staff) {
           offline_clock_snapshot: reconcileRecord,
           outage_reconcile_log: nextLog,
           ...(reconciledClockState ? { clock: reconciledClockState, current_level: reconciledLevelIndex } : {}),
-        },
-      });
-    }
-
-    if (action === 'alternates_queue_action') {
-      const nowMs = Date.now();
-      const nowIso = new Date(nowMs).toISOString();
-      const subAction = String(req.body?.queue_action || req.body?.operation || 'add').toLowerCase();
-      const calloutWindowSeconds = Number(req.body?.callout_window_seconds) || 300;
-      const openSeats = Math.max(0, Number(req.body?.open_seats ?? settings.wave5_open_seats ?? 0) || 0);
-      let evaluatedQueue = null;
-      const patched = await applyTournamentSettingsPatch(getSupabase(), {
-        tournamentId,
-        venueId: tournament.venue_id,
-        computePatch: (fresh) => {
-          const prevW8 = (fresh.wave8_state && typeof fresh.wave8_state === 'object' && !Array.isArray(fresh.wave8_state))
-            ? fresh.wave8_state
-            : {};
-          let list = Array.isArray(prevW8.alternates) ? [...prevW8.alternates] : [];
-          const altId = req.body?.alternate_id ? String(req.body.alternate_id) : '';
-          if (subAction === 'add') {
-            const newAlt = {
-              id: String(req.body?.id || altId || `alt_${nowMs}_${Math.random().toString(36).slice(2, 6)}`).slice(0, 64),
-              player_name: String(req.body?.player_name || 'Alternate').trim().slice(0, 120),
-              phone: String(req.body?.phone || '').trim().slice(0, 32),
-              status: 'waiting',
-              added_at: nowIso,
-            };
-            list = [...list.filter((a) => a && String(a.id) !== newAlt.id), newAlt].slice(-250);
-          } else if (subAction === 'call' && altId) {
-            list = list.map((a) => (a && String(a.id) === altId ? { ...a, status: 'called', called_at: nowIso } : a));
-          } else if (subAction === 'seat' && altId) {
-            list = list.map((a) => (a && String(a.id) === altId ? { ...a, status: 'seated', seated_at: nowIso } : a));
-          } else if (subAction === 'expire' && altId) {
-            list = list.map((a) => (a && String(a.id) === altId ? { ...a, status: 'expired_no_show', expired_at: nowIso } : a));
-          }
-          evaluatedQueue = evaluateAlternatesQueue(list, {
-            now_ms: nowMs,
-            callout_window_seconds: calloutWindowSeconds,
-            open_seats: openSeats,
-          });
-          return {
-            wave8_state: {
-              ...prevW8,
-              callout_window_seconds: calloutWindowSeconds,
-              alternates: list,
-            },
-          };
-        },
-      });
-      if (patched.notFound) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-      if (patched.conflict) return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
-      if (patched.error) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Update Alternates Queue' } });
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          alternates_queue: evaluatedQueue,
         },
       });
     }

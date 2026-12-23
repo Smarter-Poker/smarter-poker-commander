@@ -7,7 +7,9 @@
 import { isEntryPaid } from './checkinCode';
 
 /** Money already taken on another entry: a flight carried to Day 2, a league seat, a drill. */
-const CARRIED_MARKERS = ['source_flight_id', 'combined_into_day2', 'league_rank', 'is_sandbox_drill'];
+const CARRIED_MARKERS = ['source_flight_id', 'merged_from_flights', 'combined_into_day2', 'league_rank', 'is_sandbox_drill'];
+/** Qualified in an online flight, bought in there (merge-flights.js import). */
+const ONLINE_FLIGHT = 'club_arena_online_flight';
 
 function isFreeEvent(tournament) {
   if (!tournament || tournament.buyin_amount === undefined) return false;
@@ -19,7 +21,8 @@ export function isTableSeatPaid(entry, tournament) {
   if (isFreeEvent(tournament)) return true;
   // An older tablet scan stamped the dealer as cashier on an entry nobody had paid for.
   if (meta.cage_settlement_pending === true && !entry.payment_method && !meta.cage_registered_at) return false;
-  return isEntryPaid(entry) || CARRIED_MARKERS.some((key) => Boolean(meta[key]));
+  if (meta.source === ONLINE_FLIGHT) return true;
+  return isEntryPaid(entry) || CARRIED_MARKERS.some((key) => (Array.isArray(meta[key]) ? meta[key].length > 0 : Boolean(meta[key])));
 }
 
 export const ENTRY_UNPAID = 'ENTRY_UNPAID';

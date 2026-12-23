@@ -16,8 +16,7 @@ import { checkAndExecuteAutoBreak } from '../../../../src/lib/commander/tourname
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { logAction } from '../../../../src/lib/commander/audit';
-import { promoteNextAlternate } from '../../../../src/lib/commander/tournamentSeating';
-import { notifyNextAlternates } from '../../../../src/lib/commander/alternateNotifications';
+import { alternatesWaiting } from '../../../../src/lib/commander/alternateQueue';
 import { isUniqueViolation, isStaleWrite, conflictError, conflictMessage } from '../../../../src/lib/commander/dbErrors';
 // Shared pure payout-math helpers (same math the payout screen uses, so the
 // winner's payout here always matches position 1 there).
@@ -708,6 +707,8 @@ export default async function handler(req, res) {
           metadata: {
             ...freshBaseMeta,
             chips_at_bust: bustChips,
+            ...(entry.table_number && entry.seat_number
+              ? { seat_at_bust: { table: Number(entry.table_number), seat: Number(entry.seat_number) } } : {}),
             ...(wonSeat ? { won_seat: true, seat_value: payoutAmount } : {}),
             ...(bubbleProtectionVoucher ? { bubble_protection_voucher: bubbleProtectionVoucher } : {}),
             ...(killerEntry ? {
@@ -1040,71 +1041,11 @@ export default async function handler(req, res) {
         console.error('[eliminate.js] fresh tournament lookup failed:', freshTournamentErr.message || freshTournamentErr);
       }
 
-      // --- ALTERNATE AUTO-SEAT (waitlist behavior) ---
-      // While registration is still open, a bust frees a seat: the
-      // longest-waiting alternate is seated into it automatically before any
-      // table-consolidation logic runs.
-      let promotedAlternate = null;
-      if (freshTournament && freshTournament.status === 'running' &&
-          isWithinConfiguredRegistrationWindow(freshTournament)) {
-        try {
-          promotedAlternate = await promoteNextAlternate(getSupabase(), freshTournament);
-          if (promotedAlternate) {
-            // Record WHICH bust freed this seat. Without it, an elimination
-            // undo cannot tell that the field already absorbed a replacement,
-            // and restoring the busted player silently grows the field by one -
-            // which then shifts every finish position the RPC hands out.
-            try {
-              noteWrite(await getSupabase()
-                .from('commander_tournament_entries')
-                .update({
-                  metadata: {
-                    ...(promotedAlternate.metadata || {}),
-                    promoted_for_entry: entry_id,
-                    promoted_at: new Date().toISOString()
-                  }
-                })
-                .eq('id', promotedAlternate.id)
-                .eq('tournament_id', tournamentId), 'tournaments/[id]/eliminate:commander_tournament_entries.update');
-            } catch (stampErr) {
-              // Non-fatal: the seat is already taken and the bust is recorded.
-              console.warn('[eliminate] could not stamp promoted alternate:', stampErr?.message || stampErr);
-            }
-
-            // The queue advanced. Tell the next few where they now stand.
-            // Fire and forget: the bust is already recorded and a push outage
-            // must not turn a successful elimination into a 500.
-            notifyNextAlternates(getSupabase(), freshTournament);
-
-            await logAction({ action: 'promote_alternate_auto', category: 'tournament' }, {
-              venueId: freshTournament.venue_id,
-              staffId: auditActor.staffId,
-              userId: auditActor.userId,
-              actorType: auditActor.actorType,
-              targetId: promotedAlternate.id,
-              targetType: 'commander_tournament_entries',
-              targetName: promotedAlternate.player_name || 'Player',
-              metadata: {
-                tournament_id: tournamentId,
-                table_number: promotedAlternate.table_number,
-                seat_number: promotedAlternate.seat_number
-              },
-              req
-            });
-
-            if (promotedAlternate.table_number != null) {
-              broadcastTableSync({
-                venueId: freshTournament.venue_id,
-                tournamentId,
-                tableNumber: promotedAlternate.table_number,
-                reason: 'alternate_promoted',
-              });
-            }
-          }
-        } catch (altErr) {
-          console.warn('[eliminate.js] Alternate auto-seat failed:', altErr.message);
-        }
-      }
+      // The chair is open. The Tournament Director seats the next alternate from
+      // the list (owner ruling 2026-12-23); a bust never does it for them.
+      const waiting = freshTournament && !['completed', 'cancelled'].includes(freshTournament.status)
+        ? await alternatesWaiting(getSupabase(), tournamentId)
+        : undefined;
 
       const autoBreakResult = freshTournament?.status !== 'completed'
         ? await checkAndExecuteAutoBreak(tournamentId, freshTournament || tournament)
@@ -1149,7 +1090,7 @@ export default async function handler(req, res) {
       }
 
       // --- MILESTONE AUTO-PAUSE & IN-THE-MONEY TRACKING (Item #6) ---
-      const playersRemainingNow = Math.max(0, (remainingCount - 1) + (promotedAlternate ? 1 : 0));
+      const playersRemainingNow = Math.max(0, remainingCount - 1);
       const placesPaid = resolvePlacesPaid(activeTourney);
       const reachedInTheMoney = Boolean(placesPaid > 0 && playersRemainingNow === placesPaid);
       let autoPaused = false;
@@ -1448,13 +1389,8 @@ export default async function handler(req, res) {
           // Present only when the last player could not be recorded as the
           // winner. The tournament is deliberately left open in that case.
           winner_warning: winnerWriteFailure || undefined,
-          // Present when a waiting alternate was auto-seated into the freed seat
-          promoted_alternate: promotedAlternate ? {
-            entry_id: promotedAlternate.id,
-            player_name: promotedAlternate.player_name,
-            table_number: promotedAlternate.table_number,
-            seat_number: promotedAlternate.seat_number
-          } : undefined,
+          // Who is still waiting for a chair, so the screen that took the bust can say so.
+          alternates_waiting: waiting,
           // Included when a table was automatically broken - frontend uses this to print receipts
           auto_break: autoBreakResult || undefined,
           bust_conversion_offer: bustConversionOffer,

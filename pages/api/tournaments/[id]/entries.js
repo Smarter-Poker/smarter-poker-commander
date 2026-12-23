@@ -12,7 +12,8 @@ import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { verifyStaffSession, getUser, guardCageSecondFactor } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
-import { claimOpenSeat, promoteNextAlternate } from '../../../../src/lib/commander/tournamentSeating';
+import { claimOpenSeat } from '../../../../src/lib/commander/tournamentSeating';
+import { alternatesWaiting, joinAlternatesIfFloorFull, readAlternates } from '../../../../src/lib/commander/alternateQueue';
 import { seatConflictResponse, isUniqueViolation, conflictError } from '../../../../src/lib/commander/dbErrors';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { businessDayStartISO } from '../../../../src/lib/commander/businessDate';
@@ -323,6 +324,13 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
         registerAsAlternate = true;
       }
     }
+    // Anyone already waiting is ahead of a new buy-in, even if a chair just opened.
+    if (!registerAsAlternate && (await readAlternates(getSupabase(), tournamentId)).length > 0) {
+      if (req.body?.as_alternate === false) {
+        return res.status(400).json({ success: false, error: { code: 'TOURNAMENT_FULL', message: 'Alternates Are Waiting For Seats' } });
+      }
+      registerAsAlternate = true;
+    }
 
     // 2026-07-25 audit fix: staff callers may register anyone; Bearer users only themselves
     const effectivePlayerId = player_id || userId;
@@ -517,6 +525,9 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
             entry.table_number = seatedEntry.table_number;
             entry.seat_number = seatedEntry.seat_number;
           }
+        } else if (await joinAlternatesIfFloorFull(getSupabase(), tournament, entry)) {
+          registerAsAlternate = true;
+          entry.status = 'alternate';
         }
       } catch (seatErr) {
         console.warn('[entries.js] Auto-seat failed (entry stays active):', seatErr.message);
@@ -786,48 +797,11 @@ export async function unregisterPlayer(req, res, tournamentId, auth = {}) {
       console.warn('[entries.js] Tournament comp reversal skipped:', compVoidErr?.message || compVoidErr);
     }
 
-    // A cancellation can free a spot in a previously full field. Promote the
-    // longest-waiting alternate: before the start there are no tables yet, so
-    // they simply become 'registered' and get a seat at the draw; during a
-    // running tournament they are seated at a random open seat immediately.
-    let promotedAlternate = null;
-    try {
-      if (['scheduled', 'registering', 'registration'].includes(tournament.status)) {
-        const { data: alternates, error: alternatesErr } = await getSupabase()
-          .from('commander_tournament_entries')
-          .select('id, player_name, registered_at, created_at')
-          .eq('tournament_id', tournamentId)
-          .eq('status', 'alternate')
-          .order('registered_at', { ascending: true, nullsFirst: false })
-          .order('created_at', { ascending: true })
-          .limit(1);
-        if (alternatesErr) throw alternatesErr;
-        const next = alternates && alternates[0];
-        if (next) {
-          const { data: flipped, error: flippedErr } = await getSupabase()
-            .from('commander_tournament_entries')
-            .update({ status: 'registered' })
-            .eq('id', next.id)
-            .eq('status', 'alternate')
-            .select()
-            .maybeSingle();
-          if (flippedErr) throw flippedErr;
-          if (flipped) promotedAlternate = flipped;
-        }
-      } else if (tournament.status === 'running') {
-        const { data: fullTournament, error: fullTournamentErr } = await getSupabase()
-          .from('commander_tournaments')
-          .select('*')
-          .eq('id', tournamentId)
-          .maybeSingle();
-        if (fullTournamentErr) throw fullTournamentErr;
-        if (fullTournament) {
-          promotedAlternate = await promoteNextAlternate(getSupabase(), fullTournament);
-        }
-      }
-    } catch (altErr) {
-      console.warn('[entries.js] Alternate promotion after cancel failed:', altErr.message);
-    }
+    // A cancellation opens a place. The Tournament Director fills it from the
+    // alternates list (owner ruling 2026-12-23); nobody moves up by themselves.
+    const waiting = entry.status !== 'alternate' && auth.staff
+      ? await alternatesWaiting(getSupabase(), tournamentId)
+      : undefined;
 
     const staffActor = auth.staff || linkedStaff;
     if (staffActor) {
@@ -852,19 +826,11 @@ export async function unregisterPlayer(req, res, tournamentId, auth = {}) {
       broadcastTableSync({ venueId: tournament.venue_id, tournamentId, tableNumber: vacatedTable, reason: 'cage_unregister' });
     }
 
-    const promoted = promotedAlternate ? {
-      id: promotedAlternate.id,
-      entry_id: promotedAlternate.id,
-      player_name: promotedAlternate.player_name,
-      table_number: promotedAlternate.table_number,
-      seat_number: promotedAlternate.seat_number
-    } : undefined;
     return res.status(200).json({
       success: true,
       message: 'Player Unregistered',
       refund,
-      promoted_alternate: promoted,
-      data: { message: 'Registration Cancelled', refund, buy_in_kept: keepBuyIn, promoted_alternate: promoted },
+      data: { message: 'Registration Cancelled', refund, buy_in_kept: keepBuyIn, alternates_waiting: waiting },
     });
   } catch (error) {
       try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }

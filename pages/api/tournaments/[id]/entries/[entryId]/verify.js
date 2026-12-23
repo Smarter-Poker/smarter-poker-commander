@@ -187,6 +187,21 @@ export default async function handler(req, res) {
       return res.status(409).json({ success: false, error: unpaidSeatError(entry.player_name) });
     }
 
+    // The dealer verified the chair on their screen. If the player has been moved
+    // since, that tap says nothing about the chair they hold now.
+    const moved = entry.table_number != null && entry.seat_number != null
+      && ((bodyTable != null && bodyTable !== Number(entry.table_number))
+        || (bodySeat != null && bodySeat !== Number(entry.seat_number)));
+    if (moved) {
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: 'SEAT_CHANGED',
+          message: `${entry.player_name || 'This Player'} Was Moved To Table ${entry.table_number}, Seat ${entry.seat_number}. They Are Verified There.`,
+        },
+      });
+    }
+
     const finalTable = entry.table_number != null ? Number(entry.table_number) : bodyTable;
     const finalSeat = entry.seat_number != null ? Number(entry.seat_number) : bodySeat;
 
@@ -358,9 +373,11 @@ export default async function handler(req, res) {
       .eq('tournament_id', tournamentId)
       .in('status', LIVE_SEAT_STATUSES);
 
-    if (caller.access === 'device') {
+    // Moved between the read and this write: the tap no longer applies.
+    if (caller.access === 'device' || entry.table_number != null) {
       verifyUpdate = verifyUpdate.eq('table_number', finalTable);
     }
+    if (entry.seat_number != null) verifyUpdate = verifyUpdate.eq('seat_number', finalSeat);
 
     const { data: updated, error: updateErr } = await verifyUpdate
       .select(ENTRY_SELECT)

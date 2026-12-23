@@ -1,5 +1,6 @@
 /** Pure rules of the Cancel A Registration dialog (no React, no requests). */
 import { LIVE_ENTRY_STATUSES } from './tournamentEntryStatus';
+import { alternatesWaitingNotice } from './alternatesNotice';
 
 const CANCELLABLE = new Set([...LIVE_ENTRY_STATUSES, 'alternate']);
 const STATUS_LABEL = { registered: 'Registered', seated: 'Seated', active: 'Playing', bagged: 'Bagged', alternate: 'Alternate' };
@@ -51,8 +52,8 @@ export function cancelRegistrationNotice(entry, data, { started = false } = {}) 
   const who = entry?.player_name || 'Player';
   if (data?.already_cancelled) return `${who} Was Already Cancelled`;
   const refunded = Number(data?.refund?.refunded_amount) || 0;
-  const promoted = data?.promoted_alternate?.player_name ? `. ${data.promoted_alternate.player_name} Moved Up From The Alternates` : '';
-  if (refunded > 0) return `${who} Cancelled. Return ${money(refunded)} To The Player${promoted}`;
-  if (data?.buy_in_kept || started) return `${who} Cancelled. The Buy-In Was Not Refunded${promoted}`;
-  return `${who} Cancelled. No Buy-In Was On Record${promoted}`;
+  const waiting = data?.alternates_waiting ? `. ${alternatesWaitingNotice(data.alternates_waiting).replace(/\.$/, '')}` : '';
+  if (refunded > 0) return `${who} Cancelled. Return ${money(refunded)} To The Player${waiting}`;
+  if (data?.buy_in_kept || started) return `${who} Cancelled. The Buy-In Was Not Refunded${waiting}`;
+  return `${who} Cancelled. No Buy-In Was On Record${waiting}`;
 }

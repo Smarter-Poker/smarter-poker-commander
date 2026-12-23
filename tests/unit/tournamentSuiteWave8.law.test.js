@@ -53,7 +53,6 @@ describe('Club Commander Tournament Suite - Wave 8 Law & Integration Contracts',
     expect(clockApi).toContain("action === 'enroll_satellite_winner'");
     expect(clockApi).toContain("action === 'update_last_longer'");
     expect(clockApi).toContain("action === 'reconcile_outage_clock'");
-    expect(clockApi).toContain("action === 'alternates_queue_action'");
     expect(clockApi).toContain("action === 'emit_webhook'");
     expect(clockApi).toContain("action === 'save_fx_currency'");
     expect(clockApi).toContain("action === 'replay_offline_queue'");
