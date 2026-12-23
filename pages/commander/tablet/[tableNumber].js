@@ -36,6 +36,8 @@ const SeatPortrait = dynamic(
     { ssr: false }
 );
 import TabletFeltIdentity from '../../../src/components/commander/tablets/TabletFeltIdentity';
+// Only a paired table with a feeder line needs it, so it stays out of the first load.
+const TabletFeederPanel = dynamic(() => import('../../../src/components/commander/tablets/TabletFeederPanel'), { ssr: false });
 import useTabletPlayerPress from '../../../src/hooks/useTabletPlayerPress';
 import { computeSeatPositions } from '../../../src/components/commander/tablets/landscapeSeats';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../../src/components/commander/shared/ClubArenaTable';
@@ -2083,6 +2085,8 @@ export default function TabletDisplay() {
                         tableNum={tableNum}
                         onNotify={setToastMsg}
                     />
+                    {/* Feeder line (paired tablet or staff only; the public view carries no feeder_status) */}
+                    {!isTournamentTable && data?.feeder_status && <TabletFeederPanel status={data.feeder_status} />}
                     {(!isOnline || justReconnected) && (
                         <div
                             role="status"
@@ -2353,7 +2357,7 @@ export default function TabletDisplay() {
                                     position: 'absolute', top: '50%', left: '50%',
                                     transform: 'translate(-50%, -50%)', zIndex: 1, pointerEvents: 'none', textAlign: 'center'
                                 }}>
-                                    <TabletFeltIdentity venueName={venueName} tournament={tableTournament} tournamentName={tournamentName} isTournament={isTournamentTable} gameName={gameType} stakes={stakes}>
+                                    <TabletFeltIdentity venueName={venueName} tournament={tableTournament} tournamentName={tournamentName} isTournament={isTournamentTable} gameName={gameType} stakes={stakes} gameTitle={table?.game_title}>
                                     {isTournamentTable ? (
                                         <>
                                             <div style={{ fontSize: sp(22, 11), color: 'rgba(255,255,255,0.8)', marginTop: 4, fontWeight: 700 }}>

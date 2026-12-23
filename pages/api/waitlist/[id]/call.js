@@ -12,6 +12,7 @@ import { logAction, AuditActions } from '../../../../src/lib/commander/audit';
 import { sendWebPushToPlayer } from '../../../../src/lib/commander/webPushSender';
 import { recordSeatSms } from '../../../../src/lib/commander/waitlistCallDelivery';
 import { loadVenueSettings } from '../../../../src/lib/commander/venueSettings';
+import { readRoomGameCatalog, roomGameTitle } from '../../../../src/lib/commander/roomGameNames';
 import { planSeatCallNotifications } from '../../../../src/lib/commander/seatCallNotify';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -242,8 +243,10 @@ export async function deliverClaimedSeatCall({ entry, updatedEntry, staff, req, 
   const notifications = [];
   let smsStatus = entry.player_phone ? 'unknown' : 'no_phone';
   const tablePhrase = resolvedTableNumber !== null ? ` At Table ${resolvedTableNumber}` : '';
+  // The room's own name for the game ("PLO 2/5/10"), as the desk and the board show it.
+  const gameTitle = roomGameTitle(await readRoomGameCatalog(getSupabase(), entry.venue_id), entry.game_type, entry.stakes);
   const notificationMessage = message ||
-    `${isRecall ? 'Reminder: ' : ''}Your Seat Is Ready${tablePhrase} At ${entry.poker_venues?.name || 'The Venue'} For ${entry.stakes} ${(entry.game_type || '').toUpperCase()}. Please Check In Within ${timeoutMinutes} Minutes.`;
+    `${isRecall ? 'Reminder: ' : ''}Your Seat Is Ready${tablePhrase} At ${entry.poker_venues?.name || 'The Venue'} For ${gameTitle}. Please Check In Within ${timeoutMinutes} Minutes.`;
   const smsMessage = message || `${isRecall ? 'Reminder: ' : ''}${plan.smsBody}${tablePhrase ? ` (${tablePhrase.trim()})` : ''}`;
 
   if (entry.player_id || entry.player_phone) {

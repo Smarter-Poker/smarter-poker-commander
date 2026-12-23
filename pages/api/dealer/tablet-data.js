@@ -43,6 +43,8 @@ import {
 import { createSeatSlipReference } from '../../../src/lib/commander/seatSlipReference';
 import { resolveEarnedTierBadges } from '../../../src/lib/commander/earnedTierBadges';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { readTabletFeederStatus } from '../../../src/lib/commander/tabletFeederRead';
+import { cachedRoomGameCatalog, roomGameTitle } from '../../../src/lib/commander/roomGameNames';
 import { filterActiveDirectivesForTable } from '../floor/directives';
 import { LIVE_SEAT_STATUSES } from '../../../src/lib/commander/tournamentSeating';
 import { isTableSeatPaid } from '../../../src/lib/commander/tournamentEntryPaid';
@@ -823,11 +825,13 @@ export default async function handler(req, res) {
               resolvedVenueId && !isTournamentTable && tableData?.id
                   ? getSupabase()
                       .from('commander_games')
-                      .select('id, is_must_move, parent_game_id')
+                      // This table's games, and every feeder game of the room: enough to tell, with no
+                      // further read, whether this table is a feeder or a table that feeders move to.
+                      .select('id, table_id, is_must_move, parent_game_id')
                       .eq('venue_id', resolvedVenueId)
-                      .eq('table_id', tableData.id)
+                      .or(`table_id.eq.${tableData.id},parent_game_id.not.is.null`)
                       .in('status', ['waiting', 'running'])
-                      .limit(5)
+                      .limit(80)
                   : Promise.resolve(noRows),
               resolvedVenueId && hasLinkedTournament
                   ? getSupabase()
@@ -1234,7 +1238,8 @@ export default async function handler(req, res) {
               const callTimeoutMin = Number(venueSettings?.call_timeout_minutes) > 0
                   ? Number(venueSettings.call_timeout_minutes)
                   : 5;
-              const tableGamesList = Array.isArray(tableGamesRes.data) ? tableGamesRes.data : [];
+              const tableGamesList = (Array.isArray(tableGamesRes.data) ? tableGamesRes.data : [])
+                  .filter((g) => g && String(g.table_id) === String(tableData?.id));
               const tableGameIds = new Set(tableGamesList.map((g) => String(g.id)));
               const seenHoldKeys = new Set();
 
@@ -1386,6 +1391,18 @@ export default async function handler(req, res) {
               }))
               : [];
 
+          // The feeder line, for staff and this table's own paired tablet only (never the public view).
+          const feederStatus = isTableScopedCaller && resolvedVenueId && !isTournamentTable && tableData?.id
+              ? await readTabletFeederStatus(getSupabase(), resolvedVenueId, tableNum, {
+                  roomGames: Array.isArray(tableGamesRes.data) ? tableGamesRes.data : [],
+                  tableId: tableData.id,
+              })
+              : null;
+
+          const gameTitle = tableData?.game_type && !isTournamentTable && resolvedVenueId
+              ? roomGameTitle(await cachedRoomGameCatalog(getSupabase(), resolvedVenueId), tableData.game_type, tableData.stakes)
+              : '';
+
           const baseTable = tableData || {
               table_number: tableNum,
               max_seats: 9,
@@ -1404,6 +1421,8 @@ export default async function handler(req, res) {
                       ...baseTable,
                       ...(tournamentRes.data?.tournament_type === 'mystery_bounty' ? { tournament_type: 'mystery_bounty' } : {}),
                       house_rules: hydratedHouseRules,
+                      // The room's own name for a cash game ("PLO 2/5/10"), as the desk and the board show it.
+                      ...(gameTitle ? { game_title: gameTitle } : {}),
                   },
                   players: allPlayers.map((p) => shapePlayerForView(p, view)),
                   dealer: dealer,
@@ -1423,6 +1442,8 @@ export default async function handler(req, res) {
                   high_hand_ticker: highHandTicker,
                   waitlist_count: waitlistCount,
                   outgoing_move_orders: outgoingMoveOrders,
+                  // { feeder, main } when this table is in a must-move chain (src/lib/commander/feederDisplay.js).
+                  ...(feederStatus ? { feeder_status: feederStatus } : {}),
                   runner_requests: runnerRequests,
                   incoming_holds: incomingHolds,
                   next_tournament: nextTournament,

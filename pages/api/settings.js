@@ -9,6 +9,7 @@ import { isTabletTheme, tabletTheme } from '../../src/lib/commander/tabletTheme'
 import crypto from 'node:crypto';
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff, guardManager } from '../../src/lib/commander/auth';
+import { mergeRolesError } from '../../src/lib/commander/waitlistMergeRoles';
 import { guardStaffOrTvRead, invalidateDeviceRevocationCache } from '../../src/lib/commander/deviceCredential';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
@@ -57,6 +58,7 @@ import {
   validateVenuePosPrintSettings,
 } from '../../src/lib/commander/posSettingsSchema';
 import { sanitizePaSchedule } from '../../src/lib/commander/paScheduler';
+import { isFeederOrder } from '../../src/lib/commander/feederOrder';
 
 export { ALLOWED_VENUE_PROFILE_FIELDS };
 // The canonical venue type is read-only here. It controls the cashier's club
@@ -215,6 +217,8 @@ const EXTENDED_CONFIG_KEYS = [
   'pa_eq_preset',
   'pa_schedule',
   'shot_clock_couple_pause',
+  // Text a feeder player when a main seat opens for them (desk move alert); OFF unless saved on.
+  'feeder_move_text_enabled',
   // High-value manual card-time addition threshold requiring Manager PIN
   'manual_time_manager_threshold_minutes',
 ];
@@ -893,6 +897,9 @@ function validateSettingsPayload(updates) {
     }
   }
 
+  if (updates.feeder_move_text_enabled !== undefined && typeof updates.feeder_move_text_enabled !== 'boolean') {
+    return 'Feeder Move Texts Must Be On Or Off';
+  }
   if (updates.shot_clock_couple_pause !== undefined && typeof updates.shot_clock_couple_pause !== 'boolean') {
     return 'Shot Clock Couple Pause Must Be True Or False';
   }
@@ -951,6 +958,15 @@ function validateSettingsPayload(updates) {
     if (updates.desk_customization && updates.desk_customization.desk_stations !== undefined) {
       const stationsErr = validateDeskStations(updates.desk_customization.desk_stations);
       if (stationsErr) return stationsErr;
+    }
+    // Who may merge waitlist games: only role names the role guard knows.
+    if (updates.desk_customization && updates.desk_customization.mergeRoles !== undefined) {
+      const mergeRolesErr = mergeRolesError(updates.desk_customization.mergeRoles);
+      if (mergeRolesErr) return mergeRolesErr;
+    }
+    // Feeder list order: the database reads this value on every seat move (commander_seat_time_after_move).
+    if (updates.desk_customization && !isFeederOrder(updates.desk_customization.feederOrder)) {
+      return 'Feeder Order Must Be Original Or Reseat';
     }
   }
 
@@ -1078,6 +1094,7 @@ function hydrateExtendedSettings(row) {
       : 'standard',
     pa_schedule: sanitizePaSchedule(ext.pa_schedule ?? custom.pa_schedule),
     shot_clock_couple_pause: Boolean(ext.shot_clock_couple_pause ?? custom.shot_clock_couple_pause ?? false),
+    feeder_move_text_enabled: ext.feeder_move_text_enabled === true,
     staff_theme_prefs: (custom.staff_theme_prefs && typeof custom.staff_theme_prefs === 'object' && !Array.isArray(custom.staff_theme_prefs))
       ? custom.staff_theme_prefs
       : {},
@@ -1787,6 +1804,10 @@ export default async function handler(req, res) {
             }
             if (extKey === 'pa_schedule') {
               nextTcConfig[extKey] = sanitizePaSchedule(updates[extKey]);
+              continue;
+            }
+            if (extKey === 'feeder_move_text_enabled') {
+              nextTcConfig[extKey] = updates[extKey] === true;
               continue;
             }
             if (extKey === 'shot_clock_couple_pause') {

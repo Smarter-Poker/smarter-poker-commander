@@ -32,6 +32,7 @@ const PageHelp = dynamic(() => import('../../../src/components/commander/shared/
 import { cashWaitlistProjection } from '../../../src/lib/commander/cashWaitlist';
 import { cleanDisplayNotes } from '../../../src/lib/commander/waitlistDisplayNotes';
 import { parseGameLabel, deskGameAvailability, gameLabelFromParts, choiceKey, waitlistGameKey, gameChoiceTitles } from '../../../src/lib/commander/waitlistGameChoices';
+import { liveGames, gameTables, openSeatsByTable, moveSeatIntent } from '../../../src/lib/commander/waitlistTableView';
 import { usePublicWaitlistDetails } from '../../../src/hooks/usePublicWaitlistAccess';
 import { apiData, readJson } from '../../../src/lib/commander/apiShape';
 import { isSamePlayer } from '../../../src/lib/commander/playerIdentity';
@@ -52,7 +53,15 @@ const TableChangeBoardPanel = dynamic(() => import('../../../src/components/comm
 const DeskPowerPanel = dynamic(() => import('../../../src/components/commander/waitlist/DeskPowerPanel'), { ssr: false });
 const WaitlistPriorityDialog = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistPriorityDialog'), { ssr: false });
 const CloseGameDialog = dynamic(() => import('../../../src/components/commander/waitlist/CloseGameDialog'), { ssr: false });
-const MergeGameDialog = dynamic(() => import('../../../src/components/commander/waitlist/MergeGameDialog'), { ssr: false });
+// One lazy file for every game tool: see deskGameTools.js.
+const gameTools = () => import('../../../src/components/commander/waitlist/deskGameTools');
+const MergeGameDialog = dynamic(() => gameTools().then(tools => tools.MergeGameDialog), { ssr: false });
+const MergePrompt = dynamic(() => gameTools().then(tools => tools.MergePrompt), { ssr: false });
+const UndoMergeBar = dynamic(() => gameTools().then(tools => tools.UndoMergeBar), { ssr: false });
+const FeederMoveAlerts = dynamic(() => gameTools().then(tools => tools.FeederMoveAlerts), { ssr: false });
+const SplitTableDialog = dynamic(() => gameTools().then(tools => tools.SplitTableDialog), { ssr: false });
+const BreakFeederDialog = dynamic(() => gameTools().then(tools => tools.BreakFeederDialog), { ssr: false });
+const RunningGameSheet = dynamic(() => gameTools().then(tools => tools.RunningGameSheet), { ssr: false });
 const WaitlistSecondaryModals = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistSecondaryModals'), { ssr: false });
 const TableDemandAdvisorPanel = dynamic(() => import('../../../src/components/commander/floor/TableDemandAdvisorPanel'), { ssr: false });
 const WaitlistFairnessDrawer = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistFairnessDrawer'), { ssr: false });
@@ -238,6 +247,12 @@ export default function WaitlistDesk() {
   const gameTypesLoaded = useRef(false);
   const [editGame, setEditGame] = useState(null);
   const [mergeGame, setMergeGame] = useState(null);
+  const [tableView, setTableView] = useState(null);
+  const [splitLists, setSplitLists] = useState([]);
+  const [splitGame, setSplitGame] = useState(null);
+  const [feederTextOn, setFeederTextOn] = useState(false);
+  const [breakFeeder, setBreakFeeder] = useState(null);
+  const [lastMerge, setLastMerge] = useState(null);
   const [showAddGame, setShowAddGame] = useState(false);
   const [newGameType, setNewGameType] = useState('');
   const [newGameStakes, setNewGameStakes] = useState('');
@@ -263,7 +278,7 @@ export default function WaitlistDesk() {
   const searchInputRef = useRef(null);
   const initialCustomRef = useRef(null);
   const waitlistsRef = useRef({ desktop: [], mobile: [] });
-  const modalOpen = Boolean(priorityMove || seatModal || showAddWalkIn || showAddGame || closeGame || mergeGame || editGame || showTableChanges || showSettings || showHistory || showFairnessAudit || showRuleTagsDrawer);
+  const modalOpen = Boolean(priorityMove || seatModal || showAddWalkIn || showAddGame || closeGame || mergeGame || tableView || splitGame || breakFeeder || editGame || showTableChanges || showSettings || showHistory || showFairnessAudit || showRuleTagsDrawer);
   const handleCallRef = useRef(null);
 
   useEffect(() => {
@@ -312,6 +327,7 @@ export default function WaitlistDesk() {
           const json = (await readJson(setRes)) || {};
           if (controller.signal.aborted) return;
           const settingsPayload = apiData(json);
+          setFeederTextOn(settingsPayload?.feeder_move_text_enabled === true);
           if (json.success && settingsPayload.desk_customization) {
             const { normalizeSdColors, DESK_COLOR_KEYS } = await import('../../../src/lib/commander/sdPaletteRuntime');
             if (controller.signal.aborted) return;
@@ -1092,76 +1108,38 @@ export default function WaitlistDesk() {
   const handleRenameGame = async () => {
     if (!club.current()) return showBanner('none', CLUB_CHANGED);
     if (!editGame || renameGameRef.current) return;
-    const { oldLabel, gameType, stakes } = editGame;
-    const newGameType = (gameType || '').trim().toUpperCase();
-    const newStakes = (stakes || '').trim();
-    if (!newGameType || !newStakes) return;
+    const { renamePlan } = await gameTools();
+    const plan = renamePlan(editGame.oldLabel, editGame.gameType, editGame.stakes, allGames.map(([label]) => ({ label })));
+    if (plan.action === 'invalid') return;
+    if (plan.action === 'none') return setEditGame(null);
+    // The new name is already another column: that is joining two lists, which is Merge Game.
+    if (plan.action === 'merge') return openMergeGame(editGame.oldLabel, 'merge', plan.label);
 
-    const { gameType: oldGameType, stakes: oldStakes } = parseGameLabel(oldLabel);
-    const newLabel = gameLabelFromParts(newGameType, newStakes);
-
-    if (newGameType === oldGameType && normStakes(newStakes) === normStakes(oldStakes) && newStakes === oldStakes) {
-      setEditGame(null);
-      return;
-    }
-
-    // A game in play keeps its name. Renaming only its waiting players split them onto a second
-    // column away from their own table (Club JAQK, 2026-12-22); joining two lists is Merge Game.
-    if (getTableNums(oldLabel).length > 0) {
-      setToast({ type: 'error', text: 'This Game Is Running. Its Name Cannot Change While It Is In Play' });
-      return;
-    }
-
+    // One transaction renames the game everywhere: tables in play, their waiting players and the board.
+    // Renaming only the waiting players is what split a list from its own table (Club JAQK, 2026-12-22).
     renameGameRef.current = true;
     try {
-      const entriesToUpdate = waitlists.filter(w =>
-        (w.game_type || '').toUpperCase() === oldGameType &&
-        normStakes(w.stakes) === normStakes(oldStakes) &&
-        (w.status === 'waiting' || w.status === 'called')
-      );
-      const renameResults = await Promise.all(entriesToUpdate.map(entry =>
-        commanderFetch(`/api/commander/waitlist/${entry.id}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ game_type: newGameType, stakes: newStakes })
-        }).then(async r => {
-          const j = await r.json().catch(() => ({}));
-          return { ok: r.ok && j.success === true, error: extractApiError(j, `Failed (${r.status})`) };
-        }).catch(() => ({ ok: false, error: 'Update Unconfirmed' }))
-      ));
-
-      const failedRenames = renameResults.filter(r => !r.ok);
-      if (failedRenames.length > 0) {
-        setToast({
-          type: 'error',
-          text: `Failed To Rename ${failedRenames.length} Of ${entriesToUpdate.length} Entries: ${failedRenames[0].error}`
-        });
-        await fetchData();
+      const { floorOperationKey, finishFloorOperation } = await import('../../../src/lib/commander/floorOperationKey');
+      const response = await commanderFetch('/api/commander/waitlist/rename-game', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, ...plan.body, staff_pin: editGame.pin || '',
+          request_id: floorOperationKey(venueId, 'waitlist-rename', plan.body) }),
+      });
+      const json = await readJson(response);
+      if (!club.current()) return setToast({ type: 'error', text: CLUB_CHANGED });
+      if (!response.ok || !json?.success) {
+        setToast({ type: 'error', text: extractApiError(json, 'Could Not Rename The Game. Please Try Again.') });
+        setEditGame(current => current && { ...current, pin: '' });
         return;
       }
-
-      // Update custom.gameTypes so old empty column does NOT stay orphaned
-      if (Array.isArray(custom.gameTypes) && custom.gameTypes.length > 0) {
-        const oldKey = choiceKey(oldLabel);
-        const newKey = choiceKey(newLabel);
-        const gameTypes = [];
-        let includedNewLabel = false;
-        for (const label of custom.gameTypes) {
-          const key = choiceKey(label);
-          if (key === oldKey || key === newKey) {
-            if (!includedNewLabel) gameTypes.push(newLabel);
-            includedNewLabel = true;
-          } else {
-            gameTypes.push(label);
-          }
-        }
-        if (!await saveInterestGames(gameTypes)) { await fetchData(); return; }
-      }
-
+      finishFloorOperation(venueId, 'waitlist-rename');
+      const result = apiData(json);
+      if (Array.isArray(result.game_types)) setCustom(prev => ({ ...prev, gameTypes: result.game_types }));
       setEditGame(null);
+      ['waitlist', 'tables', 'games', 'settings'].forEach(broadcastChange);
       await fetchData();
-      broadcastChange('waitlist');
-      showBanner('sent', `Renamed ${oldLabel.replace('::', ' ')} To ${newLabel.replace('::', ' ')}`);
+      showBanner('sent', `Renamed ${editGame.oldLabel.replace('::', ' ')} To ${String(result.label || plan.label).replace('::', ' ')}`);
     } catch (err) {
       console.warn('Rename game error:', err);
       setToast({ type: 'error', text: 'Action Failed: Rename Game. Please Try Again.' });
@@ -1259,10 +1237,41 @@ export default function WaitlistDesk() {
   };
 
   // ── MERGE TWO COLUMNS THAT ARE ONE GAME / NAME THE MAIN TABLE (feeders follow) ──
-  const openMergeGame = (label, mode = 'merge') => {
+  const openMergeGame = (label, mode = 'merge', into = null) => {
+    setTableView(null);
     setEditGame(null);
     setCloseGame(null);
-    setMergeGame({ label, mode });
+    setMergeGame({ label, mode, into });
+  };
+  // Lists split from their own running game, for the card's "Same Game? Merge" key. The desk works without it.
+  const loadSplitLists = useCallback(async () => {
+    if (!venueId) return;
+    try {
+      const json = await readJson(await commanderFetch(`/api/commander/waitlist/split-lists?venue_id=${venueId}`));
+      setSplitLists(Array.isArray(apiData(json)?.splits) ? apiData(json).splits : []);
+    } catch { /* The prompt from the names alone still shows. */ }
+  }, [venueId]);
+  useEffect(() => { loadSplitLists(); }, [loadSplitLists]);
+  const submitUndoMerge = async pin => {
+    if (!club.current()) throw new Error(CLUB_CHANGED);
+    const intent = { merge_request_id: lastMerge.request_id };
+    const { floorOperationKey, finishFloorOperation } = await import('../../../src/lib/commander/floorOperationKey');
+    const response = await commanderFetch('/api/commander/waitlist/undo-merge', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ venue_id: venueId, ...intent, staff_pin: pin, request_id: floorOperationKey(venueId, 'waitlist-undo-merge', intent) }),
+    });
+    const json = await readJson(response);
+    if (!club.current()) throw new Error(CLUB_CHANGED);
+    if (!response.ok || !json?.success) throw new Error(extractApiError(json, 'Could Not Undo The Merge. Please Try Again.'));
+    finishFloorOperation(venueId, 'waitlist-undo-merge');
+    const result = apiData(json);
+    if (Array.isArray(result.game_types)) setCustom(prev => ({ ...prev, gameTypes: result.game_types }));
+    setLastMerge(null);
+    ['waitlist', 'tables', 'games', 'settings'].forEach(broadcastChange);
+    await fetchData();
+    loadSplitLists();
+    showBanner('sent', 'Merge Undone');
   };
   const submitMergeGame = async ({ into, mainTable, pin }) => {
     if (!club.current()) throw new Error(CLUB_CHANGED);
@@ -1285,18 +1294,95 @@ export default function WaitlistDesk() {
     const result = apiData(json);
     if (Array.isArray(result.game_types)) setCustom(prev => ({ ...prev, gameTypes: result.game_types }));
     setMergeGame(null);
+    if (merging) {
+      const shown = label => String(gameTitles.get(label) || label || '').replace('::', ' ').trim();
+      setLastMerge(result.request_id && result.undo_until ? { request_id: result.request_id, undo_until: result.undo_until,
+        kept: shown(result.label || into.label), merged: shown(result.merged_label || mergeGame.label) } : null);
+    }
     ['waitlist', 'tables', 'games', 'settings'].forEach(broadcastChange);
     await fetchData();
-    showBanner('sent', merging ? `Merged Into ${String(result.label || into.label).replace('::', ' ')}`
+    loadSplitLists();
+    showBanner('sent', merging ? `Merged Into ${String(gameTitles.get(result.label) || result.label || into.label).replace('::', ' ')}`
       : result.main_table != null ? `T${result.main_table} Is The Main Game` : 'Main Game Cleared');
   };
 
+  // ── SPLIT ONE TABLE OUT AS ITS OWN GAME (the reverse of a merge) ──
+  const submitSplitTable = async ({ table, gameType, stakes, pin }) => {
+    if (!club.current()) throw new Error(CLUB_CHANGED);
+    const { splitBody } = await gameTools();
+    const intent = splitBody({ table, gameType, stakes });
+    const { floorOperationKey, finishFloorOperation } = await import('../../../src/lib/commander/floorOperationKey');
+    const response = await commanderFetch('/api/commander/waitlist/split-table', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ venue_id: venueId, ...intent, staff_pin: pin, request_id: floorOperationKey(venueId, 'waitlist-split', intent) }),
+    });
+    const json = await readJson(response);
+    if (!club.current()) throw new Error(CLUB_CHANGED);
+    if (!response.ok || !json?.success) throw new Error(extractApiError(json, 'Could Not Split The Table. Please Try Again.'));
+    finishFloorOperation(venueId, 'waitlist-split');
+    const result = apiData(json);
+    if (Array.isArray(result.game_types)) setCustom(prev => ({ ...prev, gameTypes: result.game_types }));
+    setSplitGame(null);
+    ['waitlist', 'tables', 'games', 'settings'].forEach(broadcastChange);
+    await fetchData();
+    showBanner('sent', `T${result.table_number} Is Now ${String(result.label).replace('::', ' ')}`);
+  };
+
+  // ── BREAK A SHORT FEEDER INTO THE GAME IT FEEDS, LONGEST SEATED FIRST ──
+  const postFeederBreak = async body => {
+    const { feederBreakPath } = await gameTools();
+    const response = await commanderFetch(feederBreakPath(breakFeeder.feederGameId), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const json = await readJson(response);
+    if (!response.ok || !json?.success) throw new Error(extractApiError(json, 'Could Not Break The Table. Please Try Again.'));
+    return apiData(json);
+  };
+  const previewFeederBreak = async () => {
+    const { feederBreakPreviewBody } = await gameTools();
+    return postFeederBreak(feederBreakPreviewBody());
+  };
+  const submitFeederBreak = async ({ expected }) => {
+    if (!club.current()) throw new Error(CLUB_CHANGED);
+    const { feederBreakConfirmBody } = await gameTools();
+    const { floorOperationKey, finishFloorOperation } = await import('../../../src/lib/commander/floorOperationKey');
+    const result = await postFeederBreak(feederBreakConfirmBody(expected, floorOperationKey(venueId, 'waitlist-break-feeder', { game: breakFeeder.feederGameId, expected })));
+    finishFloorOperation(venueId, 'waitlist-break-feeder');
+    setBreakFeeder(null);
+    ['waitlist', 'tables', 'games'].forEach(broadcastChange);
+    await fetchData();
+    showBanner('sent', `Table Broken: ${result.moved} Moved, ${result.listed} On The Waitlist`);
+  };
+
+  // ── TABLE VIEW: MOVE ANY SEATED PLAYER TO AN OPEN SEAT AT ANOTHER TABLE OF THE GAME (supervisor signed) ──
+  const submitSeatMove = async ({ source, seat, target, targetSeat, pin }) => {
+    if (!club.current()) throw new Error(CLUB_CHANGED);
+    const intent = moveSeatIntent(source, seat, target, targetSeat);
+    const { floorOperationKey, finishFloorOperation } = await import('../../../src/lib/commander/floorOperationKey');
+    const response = await commanderFetch('/api/commander/waitlist/move-seat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ venue_id: venueId, ...intent, staff_pin: pin, request_id: floorOperationKey(venueId, 'waitlist-move-seat', intent) }),
+    });
+    const json = await readJson(response);
+    if (!club.current()) throw new Error(CLUB_CHANGED);
+    if (!response.ok || !json?.success) {
+      // A refused move means the room changed under the view: show it as it is now.
+      fetchData();
+      throw new Error(extractApiError(json, 'Could Not Move The Player. Please Try Again.'));
+    }
+    finishFloorOperation(venueId, 'waitlist-move-seat');
+    ['tables', 'games'].forEach(broadcastChange);
+    await fetchData();
+    showBanner('sent', `${titleCase(seat.player_name || 'Player')} Moved To T${target.table_number} Seat ${targetSeat}`);
+  };
+
   // ── MOVE MUST-MOVE PLAYER FROM DESK ──
-  const handleMoveMustMove = async (mmGame, targetGame, seat) => {
+  const handleMoveMustMove = async (mmGame, targetGame, seat, toSeat) => {
     if (!club.current()) return showBanner('none', CLUB_CHANGED);
     if (moveLoading || moveLoadingRef.current || !mmGame || !targetGame) return;
     const player = seat || mmGame.seats?.[0];
-    const targetSeat = targetGame.open_seats?.[0];
+    const targetSeat = (toSeat != null && targetGame.open_seats?.includes(toSeat)) ? toSeat : targetGame.open_seats?.[0];
     if (!player || !targetSeat) {
       showBanner('none', 'Refresh The Tables And Review The Player And Open Seat.');
       return;
@@ -1430,6 +1516,9 @@ export default function WaitlistDesk() {
     }
   }
 
+  const allLiveGames = liveGames(mustMoveData);
+  const openByTable = openSeatsByTable(allLiveGames);
+
   const getTableNums = (gameLabel) => {
     const { gameType, stakes: rawStakes } = parseGameLabel(gameLabel);
     const gameKey = waitlistGameKey(gameType, rawStakes);
@@ -1464,6 +1553,7 @@ export default function WaitlistDesk() {
   const gameTitles = gameChoiceTitles(allGames.map(([label]) => label), venueGameTypes);
   const deskColumn = label => ({ label, title: gameTitles.get(label), tables: getTableNums(label),
     waiting: (waitlistByGame[label] || []).filter(entry => entry.status === 'waiting').length });
+  const deskColumns = allGames.map(([label]) => deskColumn(label));
   const mobileGame = gameEntries.some(([label]) => label === selectedGame) ? selectedGame : gameEntries[0]?.[0];
   waitlistsRef.current = {
     desktop: gameEntries.flatMap(([, entries]) => entries),
@@ -1511,6 +1601,14 @@ export default function WaitlistDesk() {
         style={{ minHeight: '100vh', background: c.bgColor, color: c.textColor, fontFamily: "var(--font-inter), 'Segoe UI', sans-serif", display: 'flex', flexDirection: 'column' }}>
 
         <HostAlertsBar venueId={venueId} />
+        {Array.isArray(mustMoveData?.move_alerts) && mustMoveData.move_alerts.length > 0 && (
+          <FeederMoveAlerts alerts={mustMoveData.move_alerts} textEnabled={feederTextOn} busyKey={moveLoading}
+            onReview={alert => {
+              const chain = mmGroups.flatMap(group => group.chain || []);
+              handleMoveMustMove(chain.find(game => String(game.id) === String(alert.must_move_game_id)),
+                chain.find(game => String(game.id) === String(alert.target_game_id)), alert.seat, alert.suggested_seat);
+            }} />
+        )}
         {/* ═══ TOP BAR ═══ */}
         <PageHelp
           title="Waitlist Desk"
@@ -1602,6 +1700,8 @@ export default function WaitlistDesk() {
           />
         )}
 
+        {lastMerge && <UndoMergeBar merge={lastMerge} nowMs={nowMs} onUndo={submitUndoMerge} onDismiss={() => setLastMerge(null)} />}
+
         {/* ═══ BRAVO GRID (with overflowX: auto) ═══ */}
         {gameEntries.length === 0 ? (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '40px 16px' }}>
@@ -1644,6 +1744,8 @@ export default function WaitlistDesk() {
                       <div className="wl-game-identity">
                         <button type="button" className="wl-game-title" aria-label={`Edit ${cardTitle}`}
                           onClick={() => {
+                            // A game with a table opens its table view; a list with no table opens the edit form.
+                            if (gameTables(gameLabel, allLiveGames).length > 0) return setTableView(gameLabel);
                             const parsed = parseGameLabel(gameLabel);
                             setEditGame({ oldLabel: gameLabel, gameType: parsed.gameType, stakes: parsed.stakes,
                               canMerge: allGames.length > 1, canSetMain: tableNums.length > 1, running: tableNums.length > 0 });
@@ -1660,8 +1762,8 @@ export default function WaitlistDesk() {
                       {tableNums.length > 0 ? tableNums.map((tn, i) => (
                         <span key={tn}>
                           {i > 0 && ' · '}
-                          <span style={{ color: tableRoles.get(String(tn)) === 'Main' ? c.accentColor : c.textColor }}>
-                            {[`T${tn}`, tableRoles.get(String(tn))].filter(Boolean).join(' ')}
+                          <span style={{ color: tableRoles.get(String(tn)) === 'Main' ? accentText : c.textColor, fontWeight: tableRoles.get(String(tn)) === 'Main' ? 800 : undefined }}>
+                            {[`T${tn}`, tableRoles.get(String(tn)), openByTable.has(String(tn)) && (openByTable.get(String(tn)) > 0 ? `(${openByTable.get(String(tn))} Open)` : '(Full)')].filter(Boolean).join(' ')}
                           </span>
                         </span>
                       )) : null}
@@ -1670,6 +1772,11 @@ export default function WaitlistDesk() {
                         <button type="button" className="wl-main-key" onClick={() => openMergeGame(gameLabel, 'main')}>Set Main Game</button>
                       )}
                     </div>
+
+                    {tableNums.length === 0 && !filtering && (
+                      <MergePrompt label={gameLabel} columns={deskColumns} venueGameTypes={venueGameTypes} splits={splitLists}
+                        onMerge={(from, into) => openMergeGame(from, 'merge', into)} />
+                    )}
 
                     {/* Player Rows */}
                     <div style={{ background: c.bgColor }}>
@@ -1955,8 +2062,29 @@ export default function WaitlistDesk() {
         {closeGame && <CloseGameDialog game={closeGame} onSubmit={submitCloseGame}
           onMerge={allGames.length > 1 ? () => openMergeGame(closeGame.label) : undefined}
           onDismiss={() => { if (!removeGameRef.current) setCloseGame(null); }} />}
+        {tableView && gameTables(tableView, allLiveGames).length > 0 && <RunningGameSheet
+          game={deskColumn(tableView)} tables={gameTables(tableView, allLiveGames)} nowMs={nowMs}
+          waiting={deskColumn(tableView).waiting} nextWaiting={(waitlistByGame[tableView] || [])[0] || null}
+          canMerge={allGames.length > 1}
+          onMove={submitSeatMove}
+          onSeatNext={entry => { setTableView(null); openSeatPicker(entry); }}
+          onMerge={() => openMergeGame(tableView)} onMain={() => openMergeGame(tableView, 'main')}
+          onRemove={() => { const label = tableView; setTableView(null); handleRemoveGame(label); }}
+          onRename={() => { const label = tableView; const parsed = parseGameLabel(label); setTableView(null);
+            setEditGame({ oldLabel: label, gameType: parsed.gameType, stakes: parsed.stakes, running: true, pin: '' }); }}
+          onSplit={() => { const label = tableView; setTableView(null); setSplitGame(label); }}
+          onBreakFeeder={table => { const group = mmGroups.find(g => (g.chain || []).some(game => String(game.id) === String(table.id)));
+            if (group) { setTableView(null); setBreakFeeder({ group, feederGameId: table.id }); } }}
+          onDismiss={() => setTableView(null)} />}
+        {splitGame && <SplitTableDialog
+          game={{ label: splitGame, title: gameTitles.get(splitGame), tables: getTableNums(splitGame),
+            mainTable: getTableNums(splitGame).find(tn => tableRoles.get(String(tn)) === 'Main') ?? null }}
+          venueGameTypes={venueGameTypes} takenLabels={allGames.map(([label]) => label)}
+          onDismiss={() => setSplitGame(null)} onSubmit={submitSplitTable} />}
+        {breakFeeder && <BreakFeederDialog group={breakFeeder.group} feederGameId={breakFeeder.feederGameId}
+          onDismiss={() => setBreakFeeder(null)} onPreview={previewFeederBreak} onSubmit={submitFeederBreak} />}
         {mergeGame && <MergeGameDialog key={mergeGame.mode + mergeGame.label} mode={mergeGame.mode}
-          game={deskColumn(mergeGame.label)} columns={allGames.map(([label]) => deskColumn(label))}
+          game={deskColumn(mergeGame.label)} columns={deskColumns} initialInto={mergeGame.into}
           currentMain={getTableNums(mergeGame.label).find(tn => tableRoles.get(String(tn)) === 'Main') ?? null}
           onSubmit={submitMergeGame} onDismiss={() => setMergeGame(null)} />}
         {(editGame || showAddGame || showSettings) && (
@@ -1977,6 +2105,8 @@ export default function WaitlistDesk() {
             newGameTable={newGameTable}
             setNewGameTable={setNewGameTable}
             onAddGame={handleAddGame}
+            venueGameTypes={venueGameTypes}
+            boardColumns={allGames.map(([label]) => deskColumn(label))}
             onCloseAddGame={() => setShowAddGame(false)}
             showSettings={showSettings}
             onSaveSettings={async newCustom => {
@@ -2050,7 +2180,7 @@ export default function WaitlistDesk() {
         .wl-signup-result button,.wl-signup-submit { border:1px solid var(--sd-line, #6e93b8); color:var(--sd-text, #f1f7ff); background:var(--sd-surface-elevated, #173451); padding:9px 12px; border-radius:6px; cursor:pointer; }
         .wl-signup-submit { width:100%; display:flex; align-items:center; justify-content:center; gap:8px; margin-top:14px; font-weight:700; min-height:44px; background:#1054ae; color:white; }
         .wl-game-control { box-sizing:border-box; width:32px; height:36px; min-height:36px; padding:0; background:var(--sd-surface-elevated, #113859); }
-        .wl-main-key { margin-left:8px; min-height:28px; padding:3px 10px; border:1px solid #46627d; border-radius:6px; color:#f2f7ff; font:inherit; font-size:12px; font-weight:800; letter-spacing:.03em; cursor:pointer;
+        .wl-main-key { margin-left:8px; min-height:44px; padding:3px 10px; border:1px solid #46627d; border-radius:6px; color:#f2f7ff; font:inherit; font-size:12px; font-weight:800; letter-spacing:.03em; cursor:pointer;
           background-color:#0e2236; background-image:var(--sd-cobalt); box-shadow:var(--sd-key-depth); }
         .wl-row-actions { gap:4px; }
         .wl-row-actions button { min-height:36px; padding:5px 9px; }
@@ -2063,6 +2193,10 @@ export default function WaitlistDesk() {
           .wl-game-selector { display:flex; margin:8px 8px 0; }
           .wl-game-selector select { flex:1; }
           .wl-toolbar,.wl-tools { padding:8px; }
+          /* Every key on a phone takes the 44px touch height the satin keys use. */
+          .wl-toolbar button,.wl-tools button,.wl-toolbar select,.wl-game-selector select,.wl-row-actions button,.wl-close { min-height:44px; }
+          .wl-game-control { width:44px; height:44px; min-height:44px; }
+          .wl-card-heading { grid-template-columns:44px minmax(0,1fr) 44px; }
         }
       `} />
     </>
