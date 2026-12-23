@@ -2056,8 +2056,8 @@ export default async function handler(req, res) {
                 ? { about: vData?.about ?? null, tagline: vData?.tagline ?? null }
                 : {}),
             }).catch(() => {});
-            if (venuePatch.timezone) {
-              clearVenueTimeZoneCache();
+            if ('timezone' in venuePatch || 'state' in venuePatch) {
+              clearVenueTimeZoneCache(staff.venue_id);
             }
           }
         }

@@ -316,11 +316,15 @@ export async function hydrateTableHouseRules(
       if (!supabase) return fallback;
       const { data, error } = await supabase
         .from('commander_venue_settings')
-        .select('desk_customization')
+        .select('table_house_rules:desk_customization->tc_config->table_house_rules')
         .eq('venue_id', venueId)
         .maybeSingle();
       if (error) return fallback;
-      desk = data?.desk_customization || null;
+      const projectedRules =
+        data?.table_house_rules !== undefined
+          ? data.table_house_rules
+          : data?.desk_customization?.tc_config?.table_house_rules;
+      desk = projectedRules !== undefined ? { tc_config: { table_house_rules: projectedRules } } : null;
     }
 
     const tcConfig = desk && typeof desk === 'object' ? desk.tc_config : null;

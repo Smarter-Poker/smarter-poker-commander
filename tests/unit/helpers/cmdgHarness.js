@@ -62,10 +62,46 @@ export function resetCmdg(seed = {}) {
       }
       return baseSelect.call(b, cols, opts);
     };
+    const evalSelectColumn = (row, spec) => {
+      if (spec in row) return [spec, row[spec]];
+      const colonIdx = spec.indexOf(':');
+      const alias = colonIdx > 0 ? spec.slice(0, colonIdx).trim() : null;
+      const expr = colonIdx > 0 ? spec.slice(colonIdx + 1).trim() : spec;
+      if (!expr.includes('->')) {
+        return expr in row ? [alias || expr, row[expr]] : null;
+      }
+      const tokens = [];
+      const re = /(->>|->)?([^->]+)/g;
+      let m;
+      while ((m = re.exec(expr)) !== null) {
+        tokens.push({ op: m[1] || null, key: m[2].trim() });
+      }
+      if (!tokens.length || !(tokens[0].key in row)) return null;
+      let cur = row[tokens[0].key];
+      let lastOp = null;
+      for (let i = 1; i < tokens.length; i += 1) {
+        lastOp = tokens[i].op;
+        if (cur === null || cur === undefined || typeof cur !== 'object') {
+          cur = null;
+          break;
+        }
+        cur = cur[tokens[i].key];
+      }
+      const val =
+        cur === undefined || cur === null
+          ? null
+          : lastOp === '->>' && typeof cur !== 'string'
+            ? String(cur)
+            : cur;
+      return [alias || tokens[tokens.length - 1].key, val];
+    };
     const pick = (row) => {
       if (!columns || !row || typeof row !== 'object') return row;
       const out = {};
-      for (const c of columns) if (c in row) out[c] = row[c];
+      for (const c of columns) {
+        const pair = evalSelectColumn(row, c);
+        if (pair) out[pair[0]] = pair[1];
+      }
       return out;
     };
     const baseThen = b.then;
