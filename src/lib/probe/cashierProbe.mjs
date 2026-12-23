@@ -115,6 +115,34 @@ export const EXTENDED_MARKER = 'cashier_probe_extended';
  */
 export const LAST_OPERATION_START_MS = 40_000;
 export const LAST_DRAWER_START_MS = 26_000;
+// The paid rebuy and add-on (cashierProbeCharges.mjs) start only when the run is
+// at most this far in after the payout check: about 9 s on an ordinary hour,
+// 12.4 s on the slow 2026-12-23 02:42 UTC run, which then reached the 40 s
+// operation limit before membership. A slow hour skips them by name so the
+// cage operations keep their time; CHARGE_PROOF_MAX_AGE_MS makes sure a skip
+// never hides them for long.
+export const CHARGES_LAST_START_MS = 11_000;
+// A skipped charge check fails the run when this probe has not proved both
+// replays (rebuy_retry and addon_retry passing) in a run this recent.
+export const CHARGE_PROOF_MAX_AGE_MS = 3 * 60 * 60 * 1000;
+// This probe's own run record (pages/api/internal/cashier-probe.js CRON_JOB_NAME).
+export const CASHIER_PROBE_JOB = '/commander/internal/cashier-probe';
+
+/** When this probe last proved both charge replays, from its own run record; null if never or unreadable. */
+export async function lastChargeProofAt(db) {
+  const { data, error } = await db.from('cron_execution_log')
+    .select('started_at, result')
+    .eq('job_name', CASHIER_PROBE_JOB)
+    .order('started_at', { ascending: false })
+    .limit(12);
+  if (error) throw error;
+  const proved = (data || []).find((run) => {
+    const steps = Array.isArray(run?.result?.steps) ? run.result.steps : [];
+    const ok = (name) => steps.some((st) => st?.name === name && st.ok === true);
+    return ok('rebuy_retry') && ok('addon_retry');
+  });
+  return proved ? Date.parse(proved.started_at) : null;
+}
 /** Longer than any run can live (maxDuration 60 s): a younger row may be a run still going. */
 export const RUN_LIFETIME_MS = 90_000;
 const LIVE_ROW_LIMIT = 500;
@@ -562,7 +590,25 @@ export async function runCashierProbe(deps) {
   // each retried with its key, and taken back. Not on books already wrong.
   if (before && buyIn.ok) {
     await payouts.run(entryId, buyIn.value);
-    await charges.run(entryId, buyIn.value, expectedAmount);
+    const at = now() - startedAt;
+    if (at <= CHARGES_LAST_START_MS) {
+      await charges.run(entryId, buyIn.value, expectedAmount);
+    } else {
+      let lastProof = null;
+      let unreadable = null;
+      try { lastProof = await (deps.lastChargeProofAt || lastChargeProofAt)(db); } catch (err) { unreadable = err?.message || String(err); }
+      const why = `not started: the run was ${(at / 1000).toFixed(1)} s in, past ${CHARGES_LAST_START_MS / 1000} s, so the cage operations keep their time`;
+      if (!unreadable && lastProof && now() - lastProof <= CHARGE_PROOF_MAX_AGE_MS) {
+        for (const name of ['rebuy', 'addon']) skip(name, `${why}; last proved ${new Date(lastProof).toISOString()}`, 'TIME_BUDGET');
+      } else {
+        await step('rebuy', async () => ({
+          ok: false,
+          detail: `${why}, and ${unreadable ? `the last proof could not be read (${unreadable.slice(0, 120)})` : lastProof ? `the last proof (${new Date(lastProof).toISOString()}) is older than ${CHARGE_PROOF_MAX_AGE_MS / 3600000} h` : 'no run has proved them'}`,
+          code: 'TIME_BUDGET',
+        }));
+        skip('addon', why, 'TIME_BUDGET');
+      }
+    }
   } else {
     skip('payout', 'not started: the registration or the books before it are not as they should be', 'STOPPED');
     for (const name of ['rebuy', 'addon']) skip(name, 'not started: the registration or the books before it are not as they should be', 'STOPPED');

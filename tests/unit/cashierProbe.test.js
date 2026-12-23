@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs';
 import {
   runCashierProbe, evaluateCashierSandbox, parseProbeConfig, isProbeLedgerRow,
   LAST_DRAWER_START_MS, LAST_OPERATION_START_MS, PROBE_PLAN_NAME, PROBE_VOID_REASON,
+  CHARGES_LAST_START_MS, CHARGE_PROOF_MAX_AGE_MS, CASHIER_PROBE_JOB, lastChargeProofAt,
 } from '../../src/lib/probe/cashierProbe.mjs';
 import { memberTagFor } from '../../pages/api/cashier/title31';
 import { isReplayedTournamentCharge } from '../../src/lib/commander/tournamentChargeReplay';
@@ -692,6 +693,69 @@ describe('cashier probe: the cage operations', () => {
     expect(slow.report.failures.map((f) => f.name)).toEqual(['drawer_time_budget', 'time_budget']);
     expect(slow.db.tables.commander_cashier_drawers).toEqual([expect.objectContaining({ status: 'closed', variance_note: 'Cashier Probe Incomplete' })]);
     expect(money(slow.db)).toEqual(clean);
+  });
+
+  describe('the charge checks give way to the cage operations on a slow hour (2026-12-23 02:42 UTC)', () => {
+    const HOUR = 3600000;
+    const slowRun = async (lastProof) => {
+      const db = seed();
+      const invoke = invokers(db);
+      let clock = 0;
+      const real = invoke.voidPayout;
+      invoke.voidPayout = vi.fn(async (...args) => { clock = CHARGES_LAST_START_MS + 1; return real(...args); });
+      const report = await run(db, invoke, { now: () => clock, lastChargeProofAt: lastProof });
+      return { db, invoke, report };
+    };
+    const names = (report) => report.steps.map((x) => x.name);
+
+    it('proved within the window: both skipped by name with the last proof, every cage operation still runs', async () => {
+      const { db, invoke, report } = await slowRun(async () => CHARGES_LAST_START_MS + 1 - HOUR);
+      expect(report.failures).toEqual([]);
+      expect(invoke.rebuy).not.toHaveBeenCalled();
+      expect(invoke.addon).not.toHaveBeenCalled();
+      expect(report.skipped.filter((x) => x.code === 'TIME_BUDGET').map((x) => x.name)).toEqual(['rebuy', 'addon']);
+      expect(report.skipped.find((x) => x.name === 'rebuy').detail).toMatch(/last proved/);
+      for (const op of ['cash_buy_in', 'cash_out', 'chip_fill', 'table_credit', 'add_time', 'membership']) expect(names(report)).toContain(op);
+      expect(money(db)).toEqual(clean);
+    });
+
+    it('never proved, proved too long ago, or unreadable: the skip is a failure', async () => {
+      for (const lastProof of [async () => null, async () => CHARGES_LAST_START_MS + 1 - CHARGE_PROOF_MAX_AGE_MS - 1, async () => { throw new Error('log down'); }]) {
+        const { db, invoke, report } = await slowRun(lastProof);
+        expect(invoke.rebuy).not.toHaveBeenCalled();
+        expect(report.failures).toEqual([expect.objectContaining({ name: 'rebuy', code: 'TIME_BUDGET' })]);
+        expect(names(report)).toContain('membership');
+        expect(money(db)).toEqual(clean);
+      }
+    });
+
+    it('on time the charges run as before, and the proof is not even read', async () => {
+      const db = seed();
+      const proof = vi.fn(async () => null);
+      const report = await run(db, invokers(db), { now: () => 0, lastChargeProofAt: proof });
+      expect(proof).not.toHaveBeenCalled();
+      expect(names(report)).toEqual(expect.arrayContaining(['rebuy_retry', 'addon_retry']));
+    });
+
+    it('reads the proof from this probe\'s own run record: the newest run where both replays passed', async () => {
+      const rows = [
+        { started_at: '2026-12-23T02:42:00Z', result: { steps: [{ name: 'rebuy', ok: true, skipped: true }] } },
+        { started_at: '2026-12-23T01:42:00Z', result: { steps: [{ name: 'rebuy_retry', ok: true }, { name: 'addon_retry', ok: false }] } },
+        { started_at: '2026-12-23T00:42:00Z', result: { steps: [{ name: 'rebuy_retry', ok: true }, { name: 'addon_retry', ok: true }] } },
+      ];
+      const asked = {};
+      const q = { select: () => q, eq: (k, v) => { asked[k] = v; return q; }, order: () => q, limit: async () => ({ data: rows, error: null }) };
+      const db = { from: (t) => { asked.table = t; return q; } };
+      expect(await lastChargeProofAt(db)).toBe(Date.parse('2026-12-23T00:42:00Z'));
+      expect(asked).toMatchObject({ table: 'cron_execution_log', job_name: CASHIER_PROBE_JOB });
+      const { CRON_JOB_NAME } = await import('../../pages/api/internal/cashier-probe.js');
+      expect(CASHIER_PROBE_JOB).toBe(CRON_JOB_NAME);
+    });
+  });
+
+  it('the charge window leaves the measured slow-hour chain room to finish', () => {
+    // 02:42 slow run: about 6.8 s of charges and 21 s after them.
+    expect(CHARGES_LAST_START_MS + 6_800 + 21_000).toBeLessThanOrEqual(LAST_OPERATION_START_MS);
   });
 
   it('what starts last can still finish before the hub relay gives up at 55 s', () => {
