@@ -1760,7 +1760,7 @@ export default function WaitlistDesk() {
                       {tableNums.length > 0 ? tableNums.map((tn, i) => (
                         <span key={tn}>
                           {i > 0 && ' · '}
-                          <span style={{ color: tableRoles.get(String(tn)) === 'Main' ? c.accentColor : c.textColor }}>
+                          <span style={{ color: tableRoles.get(String(tn)) === 'Main' ? accentText : c.textColor, fontWeight: tableRoles.get(String(tn)) === 'Main' ? 800 : undefined }}>
                             {[`T${tn}`, tableRoles.get(String(tn)), openByTable.has(String(tn)) && (openByTable.get(String(tn)) > 0 ? `(${openByTable.get(String(tn))} Open)` : '(Full)')].filter(Boolean).join(' ')}
                           </span>
                         </span>
@@ -2191,6 +2191,10 @@ export default function WaitlistDesk() {
           .wl-game-selector { display:flex; margin:8px 8px 0; }
           .wl-game-selector select { flex:1; }
           .wl-toolbar,.wl-tools { padding:8px; }
+          /* Every key on a phone takes the 44px touch height the satin keys use. */
+          .wl-toolbar button,.wl-tools button,.wl-toolbar select,.wl-game-selector select,.wl-row-actions button,.wl-close { min-height:44px; }
+          .wl-game-control { width:44px; height:44px; min-height:44px; }
+          .wl-card-heading { grid-template-columns:44px minmax(0,1fr) 44px; }
         }
       `} />
     </>
