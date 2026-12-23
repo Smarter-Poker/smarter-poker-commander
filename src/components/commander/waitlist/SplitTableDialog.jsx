@@ -141,9 +141,16 @@ export default function SplitTableDialog({ game, venueGameTypes, takenLabels, on
         </div>
       </form>
       <InlineStyle css={`
+        /* The window's own colours: the approved values in dark, the shared tokens in the light theme. */
+        .wl-split { --wsp-text:#f2f7ff; --wsp-strong:#d7e6f3; --wsp-well:#040d18; --wsp-well-line:#2f4962; --wsp-error:#3a1620; --wsp-error-line:#a26370; --wsp-error-text:#ffd9dd; }
+        @media screen {
+          html[data-sd-theme="light"] .wl-split { --wsp-text:var(--sd-text, #0b1c2e); --wsp-strong:var(--sd-text, #0b1c2e);
+            --wsp-well:var(--sd-surface-inset, #ffffff); --wsp-well-line:var(--sd-border, #b4c7da); --wsp-error:#fff1f2; --wsp-error-line:#dc2626; --wsp-error-text:#7f1d1d; }
+          html[data-sd-theme="light"] .wl-split .wl-split-table.wl-split-table[aria-pressed="true"] { color:#ffffff; }
+        }
         .wl-split-form { display:grid; gap:16px; }
         .wl-split-head { display:flex; align-items:center; gap:12px; }
-        .wl-split-head h2 { margin:0; font:italic 800 22px/1.1 Arial, sans-serif; letter-spacing:.01em; color:#f2f7ff; }
+        .wl-split-head h2 { margin:0; font:italic 800 22px/1.1 Arial, sans-serif; letter-spacing:.01em; color:var(--wsp-text); }
         .wl-split-sub { margin:4px 0 0; font-size:13px; font-weight:700; color:var(--sd-silver, #bdd0e2); }
         .wl-split-seal { flex:none; display:grid; place-items:center; width:44px; height:44px; border-radius:50%; color:#f2f7ff;
           border:1px solid #6e93b8; background-color:#0e2236; background-image:var(--sd-cobalt); box-shadow:var(--sd-key-depth), 0 0 18px #1672e655; }
@@ -155,18 +162,20 @@ export default function SplitTableDialog({ game, venueGameTypes, takenLabels, on
         .wl-split-table small { font-size:11px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; opacity:.85; }
         .wl-split-list { display:grid; gap:8px; max-height:min(30dvh, 224px); overflow-y:auto; padding:2px; }
         .wl-split-choice.wl-split-choice { display:grid; gap:2px; justify-items:start; justify-content:start; text-align:left; width:100%; height:auto; min-height:56px; padding:10px 14px; }
-        .wl-split-choice.wl-split-choice[aria-pressed="true"], .wl-split-table.wl-split-table[aria-pressed="true"] { border-color:#8fc0ff; background-image:var(--sd-cobalt); box-shadow:var(--sd-key-depth), 0 0 16px #1672e666; }
-        .wl-split-choice strong { font-size:17px; font-weight:800; color:#f2f7ff; overflow-wrap:anywhere; }
+        /* One more class than the light theme's key faces, so the chosen key stays cobalt there too. */
+        .wl-split .wl-split-choice.wl-split-choice[aria-pressed="true"], .wl-split .wl-split-table.wl-split-table[aria-pressed="true"] { border-color:#8fc0ff; background-color:#1054ae; background-image:var(--sd-cobalt); box-shadow:var(--sd-key-depth), 0 0 16px #1672e666; }
+        .wl-split-choice strong { font-size:17px; font-weight:800; color:var(--wsp-text); overflow-wrap:anywhere; }
+        .wl-split-choice[aria-pressed="true"] strong { color:#f2f7ff; }
         .wl-split-choice span { font-size:13px; font-weight:650; color:var(--sd-silver, #bdd0e2); }
         .wl-split-choice[aria-pressed="true"] span { color:#e6f1ff; }
         .wl-split-name { display:grid; grid-template-columns:1.4fr 1fr; gap:10px; }
         .wl-split-name label, .wl-split-pin { display:grid; gap:6px; font-size:13px; font-weight:700; color:var(--sd-silver, #bdd0e2); }
-        .wl-split-result { display:grid; gap:2px; padding:12px 14px; border:1px solid #2f4962; border-radius:10px; background:#040d18; box-shadow:var(--sd-field-depth); }
-        .wl-split-result strong { font-size:20px; font-weight:800; color:#f2f7ff; overflow-wrap:anywhere; }
-        .wl-split-result span:not(.wl-split-label) { font-size:14px; font-weight:700; color:#d7e6f3; }
+        .wl-split-result { display:grid; gap:2px; padding:12px 14px; border:1px solid var(--wsp-well-line); border-radius:10px; background:var(--wsp-well); box-shadow:var(--sd-field-depth); }
+        .wl-split-result strong { font-size:20px; font-weight:800; color:var(--wsp-text); overflow-wrap:anywhere; }
+        .wl-split-result span:not(.wl-split-label) { font-size:14px; font-weight:700; color:var(--wsp-strong); }
         .wl-split-result p, .wl-split-note { margin:4px 0 0; font-size:12.5px; line-height:1.4; color:var(--sd-silver, #bdd0e2); }
         .wl-split-result svg { display:inline; vertical-align:-2px; margin-right:4px; }
-        .wl-split-error { margin:0; padding:8px 12px; border:1px solid #a26370; border-radius:8px; background:#3a1620; color:#ffd9dd; font-size:13px; font-weight:700; }
+        .wl-split-error { margin:0; padding:8px 12px; border:1px solid var(--wsp-error-line); border-radius:8px; background:var(--wsp-error); color:var(--wsp-error-text); font-size:13px; font-weight:700; }
         .wl-split-actions { display:grid; grid-template-columns:1fr 1.4fr; gap:10px; }
       `} />
     </SatinDialog>

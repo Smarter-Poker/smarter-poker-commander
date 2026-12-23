@@ -8,6 +8,7 @@ import { useState } from 'react';
 import { Undo2 } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
 import { SatinInput } from '../shared/SatinForms';
+import InlineStyle from '../shared/InlineStyle';
 import { isEnterableStaffPin, STAFF_PIN_ENTRY_MAX } from '../../../lib/commander/staffPinRules';
 
 export function undoTimeLeft(undoUntil, nowMs) {
@@ -48,7 +49,12 @@ export default function UndoMergeBar({ merge, nowMs, onUndo, onDismiss }) {
       </>}
       {!asking && <SatinButton variant="primary" onClick={() => setAsking(true)}><Undo2 size={15} /> Undo Merge</SatinButton>}
       <SatinButton disabled={busy} onClick={onDismiss}>Dismiss</SatinButton>
-      {error && <p role="alert" style={{ flexBasis: '100%', margin: 0, fontSize: 13, fontWeight: 700, color: '#ffd9dd' }}>{error}</p>}
+      {error && <p role="alert" className="wl-undo-error">{error}</p>}
+      {/* The refusal keeps its approved dark colour; on the light theme's frost bar it takes the light alert ink. */}
+      <InlineStyle css={`
+        .wl-undo-error { --wun-error-text:#ffd9dd; flex-basis:100%; margin:0; font-size:13px; font-weight:700; color:var(--wun-error-text); }
+        @media screen { html[data-sd-theme="light"] .wl-undo-error { --wun-error-text:#7f1d1d; } }
+      `} />
     </form>
   );
 }
