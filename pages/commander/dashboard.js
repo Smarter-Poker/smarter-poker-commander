@@ -20,7 +20,6 @@ import SEOHead from '../../src/components/seo/SEOHead';
 import { ArrowRight, ChevronRight, Info, Lock, ShieldAlert, Sparkles, Home, Layers, Users, Monitor, ChartNoAxesColumn, Settings, BadgeHelp } from 'lucide-react';
 import PokerToolArtwork from '../../src/components/commander/dashboard/PokerToolArtwork';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
-import PageHelp from '../../src/components/commander/shared/PageHelp';
 import { canAccessRoute, hasFeature } from '../../src/lib/commander/tierConfig';
 import { SUBSCRIPTION_UPDATED_EVENT } from '../../src/lib/commander/routeGate';
 import { canRoleAccessRoute } from '../../src/lib/commander/roleAccess';
@@ -32,6 +31,8 @@ import { PageHeaderSlotContext } from '@smarter-poker/commander-shared/component
 import { apiData, readJson } from '../../src/lib/commander/apiShape';
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 import { scopedVenueName, venueKey } from '../../src/lib/commander/venueDisplayName';
+// Rendered on the server as before; its script is not part of the first load.
+const PageHelp = dynamic(() => import('../../src/components/commander/shared/PageHelp'));
 const VenueDeskArtwork = dynamic(() => import('../../src/components/commander/dashboard/DashboardLive').then(module => module.VenueDeskArtwork), {
   ssr: false,
   loading: () => <picture className={styles.artwork}><img src={`${ASSET_PREFIX}/images/commander/cobalt-edge/waitlist-480.webp?v=venue-20261209`} alt="" width="960" height="400" /></picture>,

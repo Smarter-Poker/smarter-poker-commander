@@ -67,7 +67,7 @@ export default function FloorSuggestions({ venueId, games = [], onMoveGames }) {
         </div>
       ))}
       {alerts.map(alert => (
-        <div key={`${alert.must_move_game_id}-${alert.target_game_id}`}
+        <div key={`${alert.must_move_game_id}-${alert.target_game_id}-${alert.seat?.id ?? alert.from_seat}`}
           style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
           <span style={{ fontSize: 13, fontWeight: 700, color: '#F2F7FF' }}>{nextFeederLine(alert)}</span>
           <button type="button" style={BUTTON} onClick={() => go('/commander/must-move', { gameId: alert.target_game_id })}>Open Must-Move</button>

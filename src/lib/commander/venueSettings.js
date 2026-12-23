@@ -159,6 +159,8 @@ export function effectiveVenueSettings(row) {
     floor_alert_tablets: tc.floor_alert_tablets !== false,
     floor_alert_clocks: tc.floor_alert_clocks !== false,
     urgent_call_phone_alerts: tc.urgent_call_phone_alerts !== false,
+    // Text a feeder player when a main seat opens for them. OFF unless the room saved it on.
+    feeder_move_text_enabled: tc.feeder_move_text_enabled === true,
   };
 }
 

@@ -1119,7 +1119,7 @@ function PlayerTable() {
           <div className="flex items-center gap-3 min-w-0">
             <h1 className="text-xl lg:text-2xl font-bold text-white shrink-0">Table {tableNumber}</h1>
             <span className="text-sm text-white/85 truncate">
-              {venueName ? `${venueName} · ` : ''}{String(table?.game_type || 'NLH').toUpperCase()} {table?.stakes || ''} · {players.length}/{maxSeats}
+              {venueName ? `${venueName} · ` : ''}{table?.game_title || `${String(table?.game_type || 'NLH').toUpperCase()} ${table?.stakes || ''}`} · {players.length}/{maxSeats}
             </span>
             {!isTexas && (
               <span className="text-xs bg-white/20 px-2 py-0.5 rounded-full uppercase tracking-wider font-semibold">
@@ -1251,7 +1251,7 @@ function PlayerTable() {
             <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-center">
               <p className="text-base font-bold text-white/75 uppercase tracking-[0.25em]">Table {tableNumber}</p>
               <p className="text-xs text-[#F2F7FF]/70 font-semibold mt-1">
-                {String(table?.game_type || 'NLH').toUpperCase()} {table?.stakes || ''}
+                {table?.game_title || `${String(table?.game_type || 'NLH').toUpperCase()} ${table?.stakes || ''}`}
               </p>
             </div>
 

@@ -216,6 +216,7 @@ export default function DealerRotation() {
   // The room's down length and next dealer in line, as the push panel read
   // them from the server.
   const [downMinutes, setDownMinutes] = useState(PUSH_THRESHOLD);
+  const [breakTables, setBreakTables] = useState({ ids: [], minutes: 30 });
   const alertedRef = useRef(new Set());
   const [tablePick, setTablePick] = useState(null);       // tableId choosing a dealer
   const [moreTarget, setMoreTarget] = useState(null);     // dealerId showing More actions
@@ -223,6 +224,7 @@ export default function DealerRotation() {
   const [filling, setFilling] = useState(false);
   const handleRoomState = useCallback((room) => {
     if (room && room.downMinutes != null) setDownMinutes(normalizeDownMinutes(room.downMinutes));
+    if (room?.breakTableIds) setBreakTables({ ids: room.breakTableIds.map(String), minutes: room.breakTableMinutes });
   }, []);
 
   useEffect(() => {
@@ -1570,6 +1572,9 @@ export default function DealerRotation() {
                               {gameLine && <span>{gameLine}</span>}
                               <span>Down {downsCount} Today</span>
                               {table.status !== 'in_use' && <span>Not In Push String</span>}
+                              {breakTables.ids.includes(String(table.id)) && (
+                                <span className="dr-flag cert"><Coffee style={{ width: 11, height: 11 }} /> Dealer Break · {breakTables.minutes}m</span>
+                              )}
                               {state === 'double' && <span className="dr-flag">{downCountLabel(down.downs)}</span>}
                               {state === 'late' && <span className="dr-flag">Late Push</span>}
                               {certMismatch && (
@@ -1792,7 +1797,15 @@ export default function DealerRotation() {
                         <div className="dr-line__who">
                           <div className="dr-line__name">{d.name || d.display_name}</div>
                           {d.break_started_at && (
-                            <div className="dr-line__sub">On Break {formatDownClock(minutesSince(d.break_started_at, now))}</div>
+                            <div className="dr-line__sub">
+                              On Break {formatDownClock(minutesSince(d.break_started_at, now))}
+                              {/* A break-table break ends by itself; say when. */}
+                              {d.break_ends_at && now && (
+                                <b data-testid="break-table-back-in">
+                                  {' '}· Back In {Math.max(0, Math.ceil((new Date(d.break_ends_at).getTime() - now) / 60000))}m
+                                </b>
+                              )}
+                            </div>
                           )}
                         </div>
                         <div className="dr-line__keys">

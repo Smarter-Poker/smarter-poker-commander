@@ -45,3 +45,11 @@ over. Main was already within 0.01 kB of the limit, so the extra lazy chunk here
 was enough. The limit is unchanged. The Hard Stop countdown, which only charity
 rooms use, now loads with the dashboard's live panel, and the dealer listener
 loads after first paint. `dashboard-first-load.law.test.js` pins it.
+
+## Dealer break tables (integrates #845)
+
+The board carries #845's break tables: one Break Tables row beside Down Length
+turns a table's mark on or off, marked rows show Dealer Break with the minutes,
+the panel names who the next push sends to break, and On Break shows Back In.
+Marking a table now reaches the TVs too, and each part of a string cut at a
+break table is announced to the tablets and TVs before the reply goes out.

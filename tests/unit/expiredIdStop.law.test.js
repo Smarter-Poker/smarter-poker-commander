@@ -30,7 +30,8 @@ const WRITES = [
   /\bhandleSplitTenderPost\(/,
 ];
 // gateCashierRowOnExpiredId is the cashier POST's use of checkExpiredIdStop, in the rule's module.
-const CALLS_RULE = /\b(checkExpiredIdStop|refuseTournamentChargeIfIdExpired|gateCashierRowOnExpiredId)\(/;
+// refusePromoPayoutIfIdExpired (promoPayoutIdStop.js) is the prize payout routes' use of the rule.
+const CALLS_RULE = /\b(checkExpiredIdStop|refuseTournamentChargeIfIdExpired|gateCashierRowOnExpiredId|refusePromoPayoutIfIdExpired)\(/;
 
 /** Routes that must call the rule (the set this change enforces). */
 const REQUIRED = [
@@ -41,6 +42,10 @@ const REQUIRED = [
   'pages/api/tournaments/[id]/entries/[entryId]/addon.js',
   'pages/api/time-billing/sessions/[id]/payment.js',
   'pages/api/leagues/[id]/season.js',
+  'pages/api/high-hands/[id].js',
+  'pages/api/promotions/[id]/awards.js',
+  'pages/api/promotions/[id]/awards/[awardId].js',
+  'pages/api/promotions/index.js',
 ];
 
 /** Writers that do not call the rule, each with its reason. May only shrink. */
@@ -48,13 +53,6 @@ const EXEMPT = {
   // Enrollment creates the member and captures the ID in the same request:
   // there is no earlier ID on file to have expired.
   'pages/api/members/enroll.js': 'enrollment captures the ID it is judged by',
-  // Promotion prize payouts (high hands, promotion awards) are written by
-  // fn_commander_promo_payout_atomic or cageTags.recordPromoPayout. Not yet
-  // covered: reported 2026-12-22 for an owner decision on prize payouts.
-  'pages/api/high-hands/[id].js': 'promo payout, pending owner decision',
-  'pages/api/promotions/[id]/awards.js': 'promo payout, pending owner decision',
-  'pages/api/promotions/[id]/awards/[awardId].js': 'promo payout, pending owner decision',
-  'pages/api/promotions/index.js': 'promo payout, pending owner decision',
 };
 
 describe('every Title 31 cash writer calls the expired-ID rule', () => {

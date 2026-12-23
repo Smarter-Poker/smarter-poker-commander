@@ -897,7 +897,9 @@ export function floorAttentionRows(feed, data, handoff, now, switches = {}) {
     const href = feed.route + '?gameId=' + encodeURIComponent(move.must_move_game_id) + '&focus=' + encodeURIComponent('move-' + move.must_move_game_id);
     return {
       href,
-      label: 'Table ' + move.from_table + ' To Table ' + move.to_table,
+      // The seat the player leaves and the seat they are due, when the read names them (one alert per open seat).
+      label: 'Table ' + move.from_table + (move.from_seat != null ? ' Seat ' + move.from_seat : '')
+        + ' To Table ' + move.to_table + (move.suggested_seat != null ? ' Seat ' + move.suggested_seat : ''),
       detail: 'Seat Available For ' + (move.player_name || 'Next Player'),
       rank: 3,
       inlineAction: {

@@ -8,13 +8,16 @@
  *  - Active Must-Move feeder -> main chains (`commander_games`)
  *  - Live Table Rule Tags per table (`commander_tables.features` + `commander_games.settings`)
  *  - Current verified High Hand leader (`commander_high_hands`)
+ *  - `section=waitlist` (paired TV) and `section=board-extras` (staff screen): the room's
+ *    game names (`game_catalog`) and feeder lists (`feeder_lists`) for the waiting-list board
  *
  * Auth: STAFF (`guardStaff` + `denyCrossVenue`)
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { resolveFloorCaller, DEVICE_CREDENTIAL_HEADER } from '../../../src/lib/commander/deviceCredential';
-import { readTvWaitlistSettings, readTvWaitlistBoard } from '../../../src/lib/commander/tvWaitlistRead';
+import { readTvWaitlistSettings, readTvWaitlistBoard, readTvBoardExtras } from '../../../src/lib/commander/tvWaitlistRead';
+import { readRoomGameCatalog } from '../../../src/lib/commander/roomGameNames';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -233,6 +236,15 @@ export default async function handler(req, res) {
         readTvWaitlistBoard(supabase, venueId)
       );
       return res.status(200).json({ success: true, data: board });
+    }
+    // The room's game names and feeder lists for a signed-in staff screen; a paired TV reads both with its lists.
+    if (rawSection === 'game-names') {
+      const names = await coalesceRoomBoardRead(flightKey, async () => ({ game_catalog: await readRoomGameCatalog(supabase, venueId) }));
+      return res.status(200).json({ success: true, data: names });
+    }
+    if (rawSection === 'board-extras') {
+      const extras = await coalesceRoomBoardRead(flightKey, () => readTvBoardExtras(supabase, venueId));
+      return res.status(200).json({ success: true, data: extras });
     }
     if (rawSection === 'floor') {
       const floorData = await coalesceRoomBoardRead(flightKey, async () => {

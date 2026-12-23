@@ -6,8 +6,10 @@ import { promiseLike } from './helpers/memoryDb';
 import { feederList, feederLists, mergeChoices, mergePreview, readMainTable } from '../../src/lib/commander/waitlistMerge';
 import { planMustMoveChain } from '../../src/lib/commander/mustMoveChain';
 
-const mocks = vi.hoisted(() => ({ rpc: vi.fn(), guard: vi.fn(), signer: vi.fn() }));
-vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => ({ rpc: mocks.rpc }) }));
+const mocks = vi.hoisted(() => ({ rpc: vi.fn(), guard: vi.fn(), signer: vi.fn(), settings: vi.fn() }));
+// The room's own choice of who may merge (desk_customization.mergeRoles) is read from its settings row.
+const settingsTable = () => ({ select: () => ({ eq: () => ({ maybeSingle: () => mocks.settings() }) }) });
+vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => ({ rpc: mocks.rpc, from: settingsTable }) }));
 vi.mock('../../src/lib/apiRateLimit', () => ({ LIMITS: { write: {} }, applyRateLimit: () => true }));
 vi.mock('../../src/lib/commander/auth', () => ({ guardWriteStaff: mocks.guard }));
 vi.mock('../../src/lib/commander/deskGameSigner', () => ({ requireDeskGameSigner: mocks.signer }));
@@ -26,6 +28,7 @@ describe('merging two desk columns that are one game', () => {
     vi.resetAllMocks();
     mocks.guard.mockResolvedValue({ id: 'terminal', venue_id: 1996, role: 'owner' });
     mocks.signer.mockResolvedValue({ id: 'verified-signer', role: 'floor' });
+    mocks.settings.mockResolvedValue({ data: null, error: null });
     mocks.rpc.mockImplementation(() => promiseLike({ data: { label: 'PLO2510 2/5', moved_waiting: 3 } }));
   });
 
@@ -151,14 +154,16 @@ describe('the desk offers the merge where the dead end was', () => {
     expect(desk).toMatch(/const\s+MergeGameDialog\s*=\s*dynamic\(/);
     expect(desk).toContain('/api/commander/waitlist/${merging ? \'merge-game\' : \'main-game\'}');
   });
-  it('a game in play cannot be renamed away from its own table, which is how the two lists were made', () => {
+  it('a rename is one transaction for the whole game, never a per-player edit, which is how the two lists were made', () => {
     const desk = read('pages/commander/waitlist/desk.js');
-    const rename = desk.slice(desk.indexOf('const handleRenameGame'), desk.indexOf('const handleAddGame'));
-    expect(rename.indexOf('getTableNums(oldLabel).length > 0')).toBeGreaterThan(-1);
-    expect(rename.indexOf('getTableNums(oldLabel).length > 0')).toBeLessThan(rename.indexOf("commanderFetch(`/api/commander/waitlist/${entry.id}`"));
+    const rename = desk.slice(desk.indexOf('const handleRenameGame'), desk.indexOf('ADD GAME'));
+    expect(rename).toContain("'/api/commander/waitlist/rename-game'");
+    expect(rename).not.toContain('/api/commander/waitlist/${entry.id}');
+    expect(rename).not.toContain("method: 'PATCH'");
+    expect(rename).toContain("if (plan.action === 'merge') return openMergeGame(editGame.oldLabel, 'merge', plan.label);");
     const edit = read('src/components/commander/waitlist/WaitlistSecondaryModals.jsx');
-    expect(edit).toContain('readOnly={editGame.running}');
-    expect(edit).toContain('disabled={busy || editGame.running}');
+    expect(edit).toContain("disabled={busy || !editGame.gameType.trim() || !editGame.stakes.trim() || !isEnterableStaffPin(editGame.pin || '')}");
+    expect(edit).not.toContain('readOnly={editGame.running}');
   });
   it('shows a game by the name the room gave it, in the dialog as on the card', () => {
     expect(mergePreview({ label: 'PLO2510 2/5', title: 'PLO 2/5/10', tables: [4], waiting: 0 }, { label: 'PL 2/5/10', tables: [], waiting: 3 }))

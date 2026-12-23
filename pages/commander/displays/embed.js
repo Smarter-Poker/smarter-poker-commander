@@ -423,7 +423,7 @@ export default function PublicEmbedDisplayPage() {
                       >
                         <div className="min-w-0">
                           <p className={`${isCompact ? 'text-sm' : 'text-base'} font-extrabold text-[#F2F7FF] truncate`}>
-                            {g.stakes ? `${g.stakes} ${g.game_type}` : g.game_type}
+                            {g.title || (g.stakes ? `${g.stakes} ${g.game_type}` : g.game_type)}
                           </p>
                           <p className="text-xs text-[#9FB3C8]">
                             {g.tables_running > 0

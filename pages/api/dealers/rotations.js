@@ -18,6 +18,7 @@ import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZ
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
 import { broadcastTvDealerRotation } from '../../../src/lib/commander/dealerRotationSync';
+import { BREAK_TABLE_BREAK_MINUTES, isBreakTable, sendRelievedDealerToBreak } from '../../../src/lib/commander/dealerBreakTable';
 
 let _supabase = null;
 function getSupabase() {
@@ -248,6 +249,36 @@ async function createRotation(req, res) {
     for (const field of ['expected_rotation', 'expected_status', 'expected_target_rotation']) {
       if (Object.hasOwn(body, field)) change[field] = body[field];
     }
+    // Seating a dealer at a break table relieves whoever is there: remember
+    // who that is, so they can be sent on their timed break once the move is
+    // written (src/lib/commander/dealerBreakTable.js). A failed read relieves nobody.
+    let relievedAtBreakTable = null;
+    if (table_id && ['assign', 'push'].includes(change.action)) {
+      try {
+        const { data: target, error: targetErr } = await getSupabase()
+          .from('commander_tables')
+          .select('id, table_number, features')
+          .eq('id', table_id)
+          .eq('venue_id', effectiveVenueId)
+          .maybeSingle();
+        if (targetErr) throw targetErr;
+        if (target && isBreakTable(target)) {
+          const { data: seated, error: seatedErr } = await getSupabase()
+            .from('commander_dealer_rotations')
+            .select('id, dealer_id, dealer_name, table_id, table_number')
+            .eq('venue_id', effectiveVenueId)
+            .is('ended_at', null)
+            .or(`table_id.eq.${target.id},table_number.eq.${Number(target.table_number)}`)
+            .order('started_at', { ascending: false })
+            .limit(1);
+          if (seatedErr) throw seatedErr;
+          const current = Array.isArray(seated) ? seated[0] : null;
+          if (current?.dealer_id && String(current.dealer_id) !== String(dealer_id)) relievedAtBreakTable = current;
+        }
+      } catch (readErr) {
+        console.warn('[dealers/rotations] break table read warning:', readErr?.message || readErr);
+      }
+    }
     let committed = false;
     let syncedTableNumber = null;
     const result = await floorTransaction(
@@ -266,7 +297,23 @@ async function createRotation(req, res) {
         }
         return rpcRes;
       },
-      table_id && ['assign', 'push'].includes(change.action) ? 201 : 200
+      table_id && ['assign', 'push'].includes(change.action) ? 201 : 200,
+      async (data) => {
+        if (!relievedAtBreakTable) return;
+        const rest = await sendRelievedDealerToBreak(getSupabase(), {
+          venueId: effectiveVenueId,
+          dealerId: relievedAtBreakTable.dealer_id,
+          rotationId: relievedAtBreakTable.id,
+        });
+        if (rest.onBreak && data && typeof data === 'object') {
+          data.sent_to_break = {
+            id: relievedAtBreakTable.dealer_id,
+            name: relievedAtBreakTable.dealer_name || 'Dealer',
+            break_minutes: BREAK_TABLE_BREAK_MINUTES,
+            break_ends_at: rest.break_ends_at,
+          };
+        }
+      }
     );
     if (committed) {
       broadcastTableSync({

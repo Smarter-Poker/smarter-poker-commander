@@ -128,3 +128,26 @@ describe('staff screens hear a push made on another device', () => {
     expect(hook.match(/^import /gm)).toHaveLength(1);
   });
 });
+
+describe('dealer break tables on the one board (integrates #845)', () => {
+  const board = () => read('pages/commander/dealer-rotation.js');
+  const panel = () => read('src/components/commander/dealers/PushStringPanel.jsx');
+
+  it('marking a break table reaches the TVs as well as the tablets', () => {
+    expect(read('pages/api/tables/dealer-break-table.js')).toMatch(/await broadcastDealerRotationSync\(\{/);
+  });
+
+  it('every finished or half-finished string push is announced, and awaited', () => {
+    const src = read('pages/api/dealers/push-string.js');
+    expect(src.match(/ommitted\) await announce\(\)/g)).toHaveLength(3);
+    expect(src).not.toMatch(/ommitted\) announce\(\)/);
+    expect(src).toContain("await broadcastTvDealerRotation({ venueId, reason: 'dealer_push_string' })");
+  });
+
+  it('the board can set break tables, badges them, and says when a timed break ends', () => {
+    expect(panel()).toMatch(/isBoard && stringSlots\.length > 0[\s\S]{0,700}break-table-toggle-/);
+    expect(panel()).toMatch(/isBoard && toBreakNames\.length > 0[\s\S]{0,120}push-string-to-break/);
+    expect(board()).toContain('breakTables.ids.includes(String(table.id))');
+    expect(board()).toContain('data-testid="break-table-back-in"');
+  });
+});

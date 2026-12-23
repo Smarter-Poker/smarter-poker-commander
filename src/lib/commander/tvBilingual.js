@@ -56,6 +56,7 @@ export const TV_ES_DICTIONARY = Object.freeze({
   'no qualifying high hand': 'Sin Mano Alta Calificada',
   'no high hand posted yet': 'Sin Mano Alta Registrada',
   'dealer rotation': 'Rotacion De Repartidores',
+  'feeder list': 'Lista De Alimentacion',
   'dealers on duty': 'Repartidores En Turno',
   'at tables': 'En Mesas',
   'on break': 'En Descanso',

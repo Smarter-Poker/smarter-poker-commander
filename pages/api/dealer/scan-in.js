@@ -38,6 +38,7 @@ import {
 } from '../../../src/lib/commander/tableTabletAuth';
 import { broadcastTvDealerRotation } from '../../../src/lib/commander/dealerRotationSync';
 import { computePushStringMismatch, computeOutgoingDealerNextAssignment } from '../../../src/lib/commander/dealerString';
+import { BREAK_TABLE_BREAK_MINUTES, breakTableAssignment, isBreakTable, sendRelievedDealerToBreak } from '../../../src/lib/commander/dealerBreakTable';
 import { isGuestDealerPassToken, verifyGuestDealerPass } from '../../../src/lib/commander/guestDealerPass';
 import {
   isFloorRequestId,
@@ -116,7 +117,7 @@ async function scanDealerIn(req, res, scan) {
           if (!isDryRun) {
               const { data: foundTable, error: tableErr } = await getSupabase()
                   .from('commander_tables')
-                  .select('id, venue_id')
+                  .select('id, venue_id, features')
                   .eq('venue_id', resolvedVenueId)
                   .eq('table_number', tableNum)
                   .maybeSingle();
@@ -307,6 +308,7 @@ async function scanDealerIn(req, res, scan) {
           const nowIso = new Date(nowMs).toISOString();
           let previousDealerEnded = null;
           let outgoingDealerId = null;
+          let outgoingRotationId = null;
           const { data: prevRot, error: prevRotErr } = await getSupabase()
               .from('commander_dealer_rotations')
               .select('id, dealer_id, dealer_name, started_at')
@@ -411,6 +413,7 @@ async function scanDealerIn(req, res, scan) {
                   if (isDifferentDealer && !previousDealerEnded) {
                       previousDealerEnded = row.dealer_name || null;
                       outgoingDealerId = row.dealer_id || null;
+                      outgoingRotationId = row.id;
                   }
               }
           }
@@ -532,7 +535,19 @@ async function scanDealerIn(req, res, scan) {
                   .eq('table_id', tableRow.id)
                   .in('status', ['waiting', 'running']), 'dealer/scan-in:commander_games.update');
           }
-          if (outgoingDealerId && String(outgoingDealerId) !== String(dealerId)) {
+          // A break table sends the dealer who was just relieved on a timed
+          // break (src/lib/commander/dealerBreakTable.js). Anywhere else, or if the
+          // break could not be recorded, they go back to available as before.
+          let relievedBreak = { onBreak: false, break_ends_at: null };
+          if (outgoingDealerId && String(outgoingDealerId) !== String(dealerId) && isBreakTable(tableRow)) {
+              relievedBreak = await sendRelievedDealerToBreak(getSupabase(), {
+                  venueId,
+                  dealerId: outgoingDealerId,
+                  rotationId: outgoingRotationId,
+              });
+              if (relievedBreak.onBreak) outgoingNextAssignment = breakTableAssignment(relievedBreak.break_ends_at);
+          }
+          if (outgoingDealerId && String(outgoingDealerId) !== String(dealerId) && !relievedBreak.onBreak) {
               const { data: stillOpenOut, error: stillOpenOutErr } = await getSupabase()
                   .from('commander_dealer_rotations')
                   .select('id')
@@ -552,7 +567,8 @@ async function scanDealerIn(req, res, scan) {
           }
           noteWrite(await getSupabase()
               .from('commander_dealers')
-              .update({ current_status: 'dealing' })
+              // Signing into a table ends a break, timed or not.
+              .update({ current_status: 'dealing', break_started_at: null })
               .eq('id', dealerId)
               .eq('venue_id', venueId), 'dealer/scan-in:commander_dealers.incoming');
 
@@ -571,7 +587,7 @@ async function scanDealerIn(req, res, scan) {
 
           // Put the dealer on the clock and remember their club card. If the
           // clock-in could not be written, `clocked_in: false` still makes the
-          // tablet offer its 1-tap Clock In.
+          // tablet say so and point the dealer to the Time Clock.
           const { clockedIn, autoClockedIn, linkedMember } = await finishDealerScan(getSupabase(), {
               venueId,
               staff: staffBadge,
@@ -614,7 +630,7 @@ async function scanDealerIn(req, res, scan) {
               ...(guestPass ? { guest_series_pass: { series_name: guestPass.seriesName, expires_at: guestPass.expiresAt } } : {}),
               ...(pushStringWarning ? { push_string_warning: pushStringWarning } : {}),
               message: previousDealerEnded
-                  ? `${dealerName} Replaced ${previousDealerEnded} At Table ${tableNum}`
+                  ? `${dealerName} Replaced ${previousDealerEnded} At Table ${tableNum}${relievedBreak.onBreak ? `. ${previousDealerEnded} Is On Break For ${BREAK_TABLE_BREAK_MINUTES} Minutes` : ''}`
                   : `${dealerName} Is Now Dealing At Table ${tableNum}`
           };
 
