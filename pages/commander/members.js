@@ -84,7 +84,7 @@ import {
   isWorldHubProfileScan,
 } from '../../src/lib/commander/hardwareWedge';
 import {
-  consumePendingAamvaMember,
+  consumePendingIdScan,
   consumePendingWorldHubProfile,
   playScanTone,
 } from '../../src/lib/commander/scanFeedback';
@@ -919,14 +919,20 @@ export default function MembersPage() {
   }, [venueId, fetchMembers, router]);
 
   // Consume ephemeral AAMVA walk-in handoff when navigated via ?add_from_id=1 from another page
+  const addFromIdHandledRef = useRef(false);
   useEffect(() => {
-    if (!staff || !router.isReady || String(router.query?.add_from_id || '') !== '1') return;
-    const fields = consumePendingAamvaMember(staff);
-    if (fields && canCreateMember) {
+    if (!staff || !router.isReady) return;
+    if (String(router.query?.add_from_id || '') !== '1') { addFromIdHandledRef.current = false; return; }
+    if (addFromIdHandledRef.current) return; // the scan is handed over once; a re-run is not a timeout
+    addFromIdHandledRef.current = true;
+    const waitingScan = consumePendingIdScan(staff);
+    if (!waitingScan || !canCreateMember) {
+      setToast({ type: 'error', text: waitingScan ? 'Member Enrollment Is Not Available For Your Role' : 'That Scan Timed Out. Scan The ID Again.' });
+    } else {
       setSelectedMember(null);
       setShowScanModal(false);
       setOpenAddWithScanner(false);
-      setPendingScannedId({ fields, meta: {}, source: 'scanner' });
+      setPendingScannedId(waitingScan);
       setShowAddModal(true);
     }
     router.replace('/commander/members', undefined, { shallow: true }).catch(() => {});
