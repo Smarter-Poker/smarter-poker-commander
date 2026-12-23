@@ -36,10 +36,9 @@
 /pages/api/staff-session/
 /pages/api/internal/
 
-# Money: cashier, cage, escrow, billing, subscriptions, payouts, the Arena ledger.
+# Money: cashier, cage, billing, subscriptions, payouts, the Arena ledger.
 /pages/api/cashier/
 /pages/api/cashier.js
-/pages/api/escrow/
 /pages/api/billing/
 /pages/api/arena-ledger.js
 /pages/api/create-subscription.js

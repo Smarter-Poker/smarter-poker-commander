@@ -6,7 +6,14 @@
 import { useRef, useState } from 'react';
 import { Star, Send, User } from 'lucide-react';
 
-function StarRating({ value, onChange, size = 24, readonly = false }) {
+// The three optional stars, named as commander_home_game_reviews stores them.
+export const REVIEW_CATEGORIES = Object.freeze([
+  Object.freeze({ key: 'game_quality', label: 'Game Quality' }),
+  Object.freeze({ key: 'host_rating', label: 'Host' }),
+  Object.freeze({ key: 'location_rating', label: 'Location' }),
+]);
+
+function StarRating({ value, onChange, size = 24, readonly = false, label = 'Overall' }) {
   const [hovered, setHovered] = useState(0);
 
   return (
@@ -15,7 +22,8 @@ function StarRating({ value, onChange, size = 24, readonly = false }) {
         <button
           key={star}
           type="button"
-          aria-label={`${star} ${star === 1 ? 'Star' : 'Stars'}`}
+          aria-label={`${label} ${star} ${star === 1 ? 'Star' : 'Stars'}`}
+          aria-pressed={value === star}
           disabled={readonly}
           onClick={() => !readonly && onChange?.(star)}
           onMouseEnter={() => !readonly && setHovered(star)}
@@ -41,9 +49,8 @@ function StarRating({ value, onChange, size = 24, readonly = false }) {
  * and what the player wrote, with an error. Before 2026-12-22 any settled
  * call read as saved, so a refused review still said thank you.
  *
- * Only an overall rating and a written review are asked for, because those
- * are the only two values commander_home_game_reviews stores. The Game
- * Quality, Host and Location stars were collected and thrown away.
+ * The category stars are optional. Until 2026-12-22 no column held them and
+ * they were thrown away; ask for nothing here that the table cannot store.
  */
 export default function PlayerRating({
   event,
@@ -52,6 +59,7 @@ export default function PlayerRating({
   existingReview = null
 }) {
   const [rating, setRating] = useState(existingReview?.rating || 0);
+  const [categories, setCategories] = useState(() => Object.fromEntries(REVIEW_CATEGORIES.map(({ key }) => [key, existingReview?.[key] || 0])));
   const [reviewText, setReviewText] = useState(existingReview?.review_text || '');
   const [submitted, setSubmitted] = useState(!!existingReview);
   const [saving, setSaving] = useState(false);
@@ -64,7 +72,7 @@ export default function PlayerRating({
     setSaving(true);
     setError('');
     try {
-      const saved = await onSubmit?.({ rating, review_text: reviewText.trim() || undefined });
+      const saved = await onSubmit?.({ rating, ...Object.fromEntries(Object.entries(categories).filter(([, stars]) => stars > 0)), review_text: reviewText.trim() || undefined });
       if (saved === false) throw new Error();
       setSubmitted(true);
     } catch (failure) {
@@ -108,6 +116,24 @@ export default function PlayerRating({
           readonly={!!existingReview}
         />
       </div>
+
+      {(!existingReview || REVIEW_CATEGORIES.some(({ key }) => categories[key] > 0)) && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          {REVIEW_CATEGORIES.map(({ key, label }) => (
+            <div key={key} role="group" aria-label={label}>
+              <p className="text-xs font-medium text-[#9FB3C8] mb-1.5">{label} (Optional)</p>
+              <StarRating
+                label={label}
+                value={categories[key]}
+                // Pressing the same star again takes an optional rating back.
+                onChange={existingReview ? undefined : (star) => setCategories((old) => ({ ...old, [key]: old[key] === star ? 0 : star }))}
+                size={24}
+                readonly={!!existingReview}
+              />
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Review Text */}
       <div>

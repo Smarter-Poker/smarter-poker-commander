@@ -3,8 +3,7 @@
   "version": 1,
   "hub_prefix": "/api/commander/home-games",
   "hub_prefixes": [
-    "/api/commander/home-games",
-    "/api/commander/escrow"
+    "/api/commander/home-games"
   ],
   "commander_prefix": "/api/home-games",
   "hub_source_roots": [
@@ -518,6 +517,9 @@
       "query": {},
       "body": {
         "rating": 5,
+        "game_quality": 5,
+        "host_rating": 4,
+        "location_rating": 3,
         "review_text": "Great Game"
       },
       "response": [
@@ -571,49 +573,6 @@
       "response": [],
       "response_absent": [
         "error"
-      ]
-    },
-    {
-      "id": "escrow-group-list",
-      "method": "GET",
-      "hub_path": "/api/commander/escrow",
-      "handler": "pages/api/escrow/index.js",
-      "callers": [
-        "pages/hub/commander/home-games/[id]/manage.js"
-      ],
-      "payload_sources": [
-        "src/components/home-games/manage/FinancesTab.jsx"
-      ],
-      "query": {
-        "group_id": "$GROUP"
-      },
-      "body": {},
-      "response": [
-        "success",
-        "data.transactions[].id",
-        "data.transactions[].status",
-        "data.transactions[].amount",
-        "data.transactions[].player_name",
-        "data.transactions[].can_refund"
-      ]
-    },
-    {
-      "id": "escrow-refund",
-      "method": "POST",
-      "hub_path": "/api/commander/escrow/:id/refund",
-      "handler": "pages/api/escrow/[id]/refund.js",
-      "callers": [
-        "src/components/home-games/manage/FinancesTab.jsx"
-      ],
-      "headers": [
-        "X-Idempotency-Key"
-      ],
-      "query": {},
-      "body": {
-        "reason": "Host Refund"
-      },
-      "response": [
-        "success"
       ]
     }
   ],
