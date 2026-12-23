@@ -7,6 +7,7 @@ import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { ATTEMPT_UNKNOWN_TEXT, ATTEMPT_RECORDED_TEXT } from '../../../lib/commander/moneyAttempt';
 import { cashTxPaymentMethodLabel } from '../../../lib/commander/paymentMethods';
 import { formatCurrency, loadResilientWrite, buildStaffOverrideHeaders, loadCashierUtils, extractErrorMessage, CAGE_OPERATION_LABELS } from './cashierPageBasics';
+import { freezeMoneyRequest } from './cashierMoneyRequest';
 import { isIdExpiredStop, idExpiredOverrideFields } from './expiredIdStopClient';
 
 export async function openDrawerNoSale(staff, { setMessage, actionLoading, setActionLoading }) {
@@ -60,46 +61,42 @@ export async function recordBuyIn(staff, {
     'buy_in', venueId, realMemberId(selectedPlayer), selectedPlayer?.player_name || 'Walk-Up', amt,
     validSplit ? JSON.stringify(validSplit) : payMethod,
   ]);
+  const playerName = selectedPlayer?.player_name || 'Walk-Up';
+  // Frozen now: a retry resends this, not what the form shows by then.
+  const request = freezeMoneyRequest({
+    url: '/api/commander/cashier',
+    headers: { ...buildStaffOverrideHeaders(staff), 'X-Idempotency-Key': attemptKey },
+    body: {
+      venue_id: venueId,
+      player_name: playerName,
+      // The member card this buy-in is for, by id (the route verifies it
+      // belongs to this room and ties the ledger row to it).
+      ...(realMemberId(selectedPlayer) ? { member_id: realMemberId(selectedPlayer) } : {}),
+      ...(activeSession?.table_number ? { table_number: activeSession.table_number } : {}),
+      ...(activeSession?.session_id ? { session_id: activeSession.session_id } : {}),
+      type: 'buy_in',
+      amount: amt,
+      payment_method: validSplit ? validSplit[0].method : payMethod,
+      ...(validSplit ? { split_tender: validSplit } : {}),
+      ...idExpiredOverrideFields(idExpiredOverride),
+      override_staff_session: staff?.sig ? staff : undefined,
+    },
+  });
+  const retry = { key: attemptKey, label: buyInLabel, request, receipt: { type: 'buy_in', amount: amt } };
   try {
-    const playerName = selectedPlayer?.player_name || 'Walk-Up';
     const { resilientWrite } = await loadResilientWrite();
     const wr = await resilientWrite(
-      '/api/commander/cashier',
-      {
-        method: 'POST',
-        headers: {
-          ...buildStaffOverrideHeaders(staff),
-          'X-Idempotency-Key': attemptKey,
-        },
-        body: {
-          venue_id: venueId,
-          player_name: playerName,
-          // The member card this buy-in is for, by id (the route verifies it
-          // belongs to this room and ties the ledger row to it).
-          ...(realMemberId(selectedPlayer) ? { member_id: realMemberId(selectedPlayer) } : {}),
-          ...(activeSession?.table_number ? { table_number: activeSession.table_number } : {}),
-          ...(activeSession?.session_id ? { session_id: activeSession.session_id } : {}),
-          type: 'buy_in',
-          amount: amt,
-          payment_method: validSplit ? validSplit[0].method : payMethod,
-          ...(validSplit ? { split_tender: validSplit } : {}),
-          ...idExpiredOverrideFields(idExpiredOverride),
-          override_staff_session: staff?.sig ? staff : undefined,
-        },
-      },
+      request.url,
+      { method: request.method, headers: request.headers, body: request.body },
       {
         actionType: 'cashier_tx',
         label: `Buy-In ${formatCurrency(amt)} (${playerName})`,
       }
     );
     // A queued buy-in travels with its key: it is settled here.
-    const buyInKnown = moneyAttemptsRef.current.settle(wr.status, wr.queuedOffline || (wr.ok && wr.data?.success));
-    trackAttempt(buyInKnown, buyInLabel);
-    if (!buyInKnown) {
-      onNetworkRetryAvailable?.({ key: attemptKey, label: buyInLabel, action: 'buyin', staff });
-    } else {
-      onNetworkRetryAvailable?.(null);
-    }
+    const buyInKnown = moneyAttemptsRef.current.settle(wr.status, wr.queuedOffline || (wr.ok && wr.data?.success), attemptKey);
+    trackAttempt(buyInKnown, buyInLabel, attemptKey);
+    if (!buyInKnown) onNetworkRetryAvailable?.(retry);
     if (wr.queuedOffline) {
       setShowBuyIn(false);
       setMessage({ type: 'warning', text: `Offline - Buy-In (${formatCurrency(amt)}, ${playerName}) Queued For Auto-Sync` });
@@ -117,6 +114,7 @@ export async function recordBuyIn(staff, {
         type: 'buy_in',
         amount: amt,
         player_name: saved?.player_name || playerName,
+        ...(validSplit ? { split_transactions: json.split_transactions || validSplit } : {}),
       };
       const printed = await autoPrintThermalReceipt(printTx, receiptOptions);
       if (!printed) {
@@ -161,8 +159,9 @@ export async function recordBuyIn(staff, {
   } catch (err) {
     console.warn('Buy-in error:', err);
     if (!recorded) {
-      trackAttempt(false, buyInLabel);
-      onNetworkRetryAvailable?.({ key: attemptKey, label: buyInLabel, action: 'buyin', staff });
+      moneyAttemptsRef.current.unanswered(attemptKey);
+      trackAttempt(false, buyInLabel, attemptKey);
+      onNetworkRetryAvailable?.(retry);
     }
     setMessage(recorded ? { type: 'warning', text: ATTEMPT_RECORDED_TEXT } : { type: 'error', text: ATTEMPT_UNKNOWN_TEXT });
   } finally {
@@ -188,37 +187,32 @@ export async function recordCageOperation(payload, staff, {
   const attemptKey = moneyAttemptsRef.current.key([
     payload.type, venueId, payload.member_id || null, payload.player_name, payload.table_number || null, amt, payload.payment_method || 'cash',
   ]);
+  // One key per operation until its outcome is known, and one frozen request: a retry is one row.
+  const request = freezeMoneyRequest({
+    url: '/api/commander/cashier',
+    headers: { ...buildStaffOverrideHeaders(staff), 'X-Idempotency-Key': attemptKey },
+    body: {
+      venue_id: venueId,
+      player_name: payload.player_name,
+      // Set by the dialog only for a player operation with a member card selected.
+      ...(payload.member_id ? { member_id: payload.member_id } : {}),
+      ...(payload.session_id ? { session_id: payload.session_id } : {}),
+      table_number: payload.table_number || null,
+      type: payload.type,
+      amount: amt,
+      payment_method: payload.payment_method || 'cash',
+      notes: payload.notes || null,
+      ...idExpiredOverrideFields(idExpiredOverride),
+      override_staff_session: staff?.sig ? staff : undefined,
+    },
+  });
+  const retry = { key: attemptKey, label: operationLabel, request, receipt: { type: payload.type, amount: amt } };
   try {
-    const res = await commanderFetch('/api/commander/cashier', {
-      method: 'POST',
-      // One key per operation until its outcome is known: a retry is one row.
-      headers: {
-        ...buildStaffOverrideHeaders(staff),
-        'X-Idempotency-Key': attemptKey,
-      },
-      body: JSON.stringify({
-        venue_id: venueId,
-        player_name: payload.player_name,
-        // Set by the dialog only for a player operation with a member card selected.
-        ...(payload.member_id ? { member_id: payload.member_id } : {}),
-        ...(payload.session_id ? { session_id: payload.session_id } : {}),
-        table_number: payload.table_number || null,
-        type: payload.type,
-        amount: amt,
-        payment_method: payload.payment_method || 'cash',
-        notes: payload.notes || null,
-        ...idExpiredOverrideFields(idExpiredOverride),
-        override_staff_session: staff?.sig ? staff : undefined,
-      }),
-    });
+    const res = await commanderFetch(request.url, { method: request.method, headers: request.headers, body: request.body });
     const json = await readJson(res);
-    const outcomeKnown = moneyAttemptsRef.current.settle(res.status, res.ok && json?.success);
-    trackAttempt(outcomeKnown, operationLabel);
-    if (!outcomeKnown) {
-      onNetworkRetryAvailable?.({ key: attemptKey, label: operationLabel, action: { type: 'cage_op', payload }, staff });
-    } else {
-      onNetworkRetryAvailable?.(null);
-    }
+    const outcomeKnown = moneyAttemptsRef.current.settle(res.status, res.ok && json?.success, attemptKey);
+    trackAttempt(outcomeKnown, operationLabel, attemptKey);
+    if (!outcomeKnown) onNetworkRetryAvailable?.(retry);
     if (res.ok && json?.success) {
       recorded = true;
       const saved = apiData(json);
@@ -264,8 +258,9 @@ export async function recordCageOperation(payload, staff, {
   } catch (err) {
     console.warn('Cage operation error:', err);
     if (!recorded) {
-      trackAttempt(false, operationLabel);
-      onNetworkRetryAvailable?.({ key: attemptKey, label: operationLabel, action: { type: 'cage_op', payload }, staff });
+      moneyAttemptsRef.current.unanswered(attemptKey);
+      trackAttempt(false, operationLabel, attemptKey);
+      onNetworkRetryAvailable?.(retry);
     }
     setMessage(recorded ? { type: 'warning', text: ATTEMPT_RECORDED_TEXT } : { type: 'error', text: ATTEMPT_UNKNOWN_TEXT });
   } finally {
