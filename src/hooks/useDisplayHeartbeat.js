@@ -180,6 +180,22 @@ export function nextRotationScreen(playlist, currentScreen) {
   return next === current ? null : next;
 }
 
+let rotationSlot = { key: '', startedAt: 0 };
+
+/**
+ * How long the display on screen still has in a rotation. Its time runs from when that display
+ * came up, not from the last page load: the live clock is two pages, and a clock whose event cannot
+ * load moves between them every 15 seconds, which used to restart the wait and hold the TV there.
+ */
+export function rotationTimeLeft(key, totalMs, nowMs = Date.now()) {
+  if (rotationSlot.key !== key || nowMs < rotationSlot.startedAt) rotationSlot = { key, startedAt: nowMs };
+  return Math.max(1000, totalMs - (nowMs - rotationSlot.startedAt));
+}
+
+export function clearRotationSlot() {
+  rotationSlot = { key: '', startedAt: 0 };
+}
+
 const MAX_CLAIMED_STAGGER_KEYS = 64;
 const claimedStaggerKeys = new Set();
 
@@ -861,7 +877,11 @@ export default function useDisplayHeartbeat({
   // Otherwise, applies initial stagger once and prefetches the next board's read-only JSON
   // endpoints 5 seconds prior to rotation so rotation renders with 0ms data delay on cycle 1.
   useEffect(() => {
-    if (disabled || isPreview || !deviceId || rotationMode !== 'rotation') return undefined;
+    if (disabled || isPreview || !deviceId) return undefined;
+    if (rotationMode !== 'rotation') {
+      if (rotationMode) clearRotationSlot();
+      return undefined;
+    }
     const screensList = playlist ? playlist.split(',') : [];
     if (screensList.length < 2) return undefined;
     const streamOverlayExtra = rotationStreamOverlayKey ? JSON.parse(rotationStreamOverlayKey) : null;
@@ -918,7 +938,7 @@ export default function useDisplayHeartbeat({
       rotationTournament,
       streamOverlayExtra
     );
-    const totalMs = intervalSec * 1000;
+    const totalMs = rotationTimeLeft([deviceId, playlist, intervalSec, currentScreen].join('|'), intervalSec * 1000);
     const prefetchDelayMs = Math.max(0, totalMs - 5000);
     const prefetchController = new AbortController();
 

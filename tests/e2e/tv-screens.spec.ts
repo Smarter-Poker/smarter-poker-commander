@@ -197,3 +197,24 @@ for (const kind of ['out of fullscreen','failing in fullscreen'] as const) test(
     expect(await page.evaluate(()=>sessionStorage.getItem('commander_tv_reloaded_for_version'))).toBe('build-b');
   } finally {await context.close();}
 });
+
+// The clock whose event cannot load moves between its two pages, and used to hold the TV there for good.
+for(const clock of ['a live','an unavailable'] as const) test(`a TV rotates exactly the picked displays, in order, and carries on past ${clock} tournament clock`, async ({page,context,baseURL})=>{
+  await installTvRoom(context,baseURL);
+  const event='a0000000-0000-4000-8000-000000000001';
+  await context.route('**/api/commander/displays/room-tv/config**',route=>route.fulfill({json:{success:true,data:{display:{device_id:'room-tv',venue_id:TV_VENUE_ID,device_type:'tv',display_mode:'rotation',rotation_screens:['high_hand','live_clock','promotions'],rotation_interval:30,clock_tournament_id:null,config:{}}}}}));
+  await context.route('**/api/commander/displays/live-clock**',route=>route.fulfill({json:{success:true,data:{venue_id:TV_VENUE_ID,venue_name:'Riverside Card Room',active_tournament:{id:event,name:'Night Flight',status:'running',venue_id:TV_VENUE_ID},upcoming_tournaments:[],server_now_ms:Date.now()}}}));
+  const level={small_blind:75,big_blind:150,ante:150,duration:20};
+  if(clock==='a live')await context.route(`**/api/commander/tournaments/${event}/floor-view**`,route=>route.fulfill({json:{success:true,data:{server_now_ms:Date.now(),tournament:{id:event,venue_id:TV_VENUE_ID,name:'Night Flight',status:'running',blind_structure:[level],settings:{}},clock:{current_level:0,current_blinds:level,next_blinds:null,clock_state:{status:'running',remaining_seconds:900}},alerts:{},stats:{}}}}));
+  const seen:string[]=[];
+  page.on('framenavigated',frame=>{
+    if(frame!==page.mainFrame())return;
+    const url=new URL(frame.url());
+    const name=url.pathname.includes('clock')?'clock':url.searchParams.get('screen')==='high_hand'?'high_hand':url.pathname.split('/').pop()!;
+    if(seen.at(-1)!==name)seen.push(name);
+  });
+  await page.clock.install();
+  await page.goto(screenUrl('/commander/displays/promotions')+'&screen=high_hand&device_id=room-tv',{timeout:90_000});
+  for(let i=0;i<60&&seen.length<7;i++){await page.clock.runFor(5_000);await page.waitForTimeout(60);}
+  expect(seen.slice(0,7)).toEqual(['high_hand','clock','promotions','high_hand','clock','promotions','high_hand']);
+});

@@ -4,7 +4,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import {
-  Tv, Plus, Settings, Users, Clock, Spade, Megaphone, Trophy, LayoutGrid, Gift, Volume2, Repeat, Check, Loader2, ArrowLeft, Lock,
+  Tv, Plus, Settings, Users, Clock, Spade, Megaphone, Trophy, LayoutGrid, Gift, Volume2, Repeat, Check, Loader2, ArrowLeft, Lock, ListChecks,
 } from 'lucide-react';
 import { SatinPanel, SatinButton } from '../shared/Satin';
 import { modeLabel } from './TvDeviceControls';
@@ -30,25 +30,99 @@ export function channelName(mode) {
 
 const cleanCode = (value) => String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
 
-/** Tiles: one tap picks the channel. Two or more running events add a tile each. */
-function ChannelPicker({ selected, selectedEvent = null, events = [], disabled, onPick }) {
-  const pinned = events.length > 1 ? events : [];
-  const tile = 'flex min-h-[92px] w-full flex-col items-center justify-center gap-2 p-2 text-center text-base font-bold';
+/** Every board Rotate All shows, in this order. */
+export const ROTATE_ALL_SCREENS = TV_CHANNELS.filter((c) => c.mode !== 'rotation').map((c) => c.mode);
+
+/** A TV's saved playlist as the picker names it: the clock is one channel, nothing repeats. */
+export function rotationPlaylist(screens) {
+  const list = Array.isArray(screens) ? screens.map((s) => (s === 'clock' ? 'live_clock' : String(s || ''))) : [];
+  return [...new Set(list.filter(Boolean))];
+}
+
+const rotatesAll = (list) => ROTATE_ALL_SCREENS.every((mode) => list.includes(mode));
+
+const TILE = 'flex min-h-[92px] w-full flex-col items-center justify-center gap-2 p-2 text-center text-base font-bold';
+const TILES = 'grid grid-cols-2 gap-3 min-[560px]:grid-cols-3';
+
+function BackKey({ onClick }) {
   return (
-    <div className="grid grid-cols-2 gap-3 min-[560px]:grid-cols-3" role="group" aria-label="Channels">
-      {TV_CHANNELS.map(({ mode, label, Icon }) => (
-        <SatinButton key={mode} variant="card" className={tile} disabled={disabled} pressed={selected === mode} onClick={() => onPick(mode, null)}>
-          <Icon size={30} aria-hidden="true" />
-          <span>{label}</span>
+    <SatinButton size="md" className="inline-flex min-h-[48px] items-center gap-2 px-4 text-base font-bold" onClick={onClick}>
+      <ArrowLeft size={20} aria-hidden="true" /> Back
+    </SatinButton>
+  );
+}
+
+/** Rotate Some: tap the displays in the order they should show. */
+function RotateSome({ playlist, disabled, onStart }) {
+  const [picked, setPicked] = useState(() => (rotatesAll(playlist) ? [] : playlist));
+  // A screen added in Settings (Dealer Rotation, say) stays listed, so it is never dropped unseen.
+  const choices = [
+    ...TV_CHANNELS.filter((c) => c.mode !== 'rotation'),
+    ...playlist.filter((mode) => !ROTATE_ALL_SCREENS.includes(mode)).map((mode) => ({ mode, label: modeLabel(mode), Icon: Tv })),
+  ];
+  const toggle = (mode) => setPicked((now) => (now.includes(mode) ? now.filter((m) => m !== mode) : [...now, mode]));
+  return (
+    <div className="space-y-3">
+      <p className="text-lg font-bold text-white">Tap The Displays To Rotate, In Order.</p>
+      <div className={TILES} role="group" aria-label="Displays To Rotate">
+        {choices.map(({ mode, label, Icon }) => {
+          const place = picked.indexOf(mode) + 1;
+          return (
+            <SatinButton key={mode} variant="card" className={TILE} disabled={disabled} pressed={place > 0} onClick={() => toggle(mode)}>
+              <span className="flex items-center gap-3" aria-hidden="true">
+                <Icon size={30} />
+                <span className={`inline-flex h-8 w-8 items-center justify-center rounded-full border-2 text-base ${place ? 'border-white bg-[#1054AE] text-white' : 'border-[#445E77]'}`}>{place || ''}</span>
+              </span>
+              <span>{label}</span>
+            </SatinButton>
+          );
+        })}
+      </div>
+      <SatinButton variant="primary" size="lg" className="min-h-[56px] w-full text-lg font-bold" disabled={disabled || picked.length < 2} onClick={() => onStart(picked)}>
+        {picked.length < 2 ? 'Pick At Least 2' : 'Start Rotating'}
+      </SatinButton>
+    </div>
+  );
+}
+
+/** Tiles: one tap picks the channel. Two or more running events add a tile each. */
+function ChannelPicker({ selected, selectedEvent = null, playlist = [], events = [], disabled, onPick, onBack }) {
+  const [some, setSome] = useState(false);
+  const pinned = events.length > 1 ? events : [];
+  const eventTile = selected === 'clock' && pinned.some((e) => String(e.id) === String(selectedEvent));
+  const current = selected === 'clock' && !eventTile ? 'live_clock' : selected;
+  const all = rotatesAll(playlist);
+  if (some) {
+    return (
+      <div className="space-y-3">
+        <BackKey onClick={() => setSome(false)} />
+        <RotateSome playlist={playlist} disabled={disabled} onStart={(screens) => onPick('rotation', null, screens)} />
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-3">
+      {onBack && <BackKey onClick={onBack} />}
+      <div className={TILES} role="group" aria-label="Channels">
+        {TV_CHANNELS.map(({ mode, label, Icon }) => (
+          <SatinButton key={mode} variant="card" className={TILE} disabled={disabled} pressed={current === mode && (mode !== 'rotation' || all)}
+            onClick={() => onPick(mode, null, mode === 'rotation' ? ROTATE_ALL_SCREENS : undefined)}>
+            <Icon size={30} aria-hidden="true" />
+            <span>{label}</span>
+          </SatinButton>
+        ))}
+        <SatinButton variant="card" className={TILE} disabled={disabled} pressed={current === 'rotation' && !all} onClick={() => setSome(true)}>
+          <ListChecks size={30} aria-hidden="true" />
+          <span>Rotate Some</span>
         </SatinButton>
-      ))}
-      {pinned.map((event) => (
-        <SatinButton key={event.id} variant="card" className={tile} disabled={disabled}
-          pressed={selected === 'clock' && String(selectedEvent) === String(event.id)} onClick={() => onPick('clock', event.id)}>
-          <Clock size={30} aria-hidden="true" />
-          <span className="break-words">{event.name}</span>
-        </SatinButton>
-      ))}
+        {pinned.map((event) => (
+          <SatinButton key={event.id} variant="card" className={TILE} disabled={disabled}
+            pressed={eventTile && String(selectedEvent) === String(event.id)} onClick={() => onPick('clock', event.id)}>
+            <Clock size={30} aria-hidden="true" />
+            <span className="break-words">{event.name}</span>
+          </SatinButton>
+        ))}
+      </div>
     </div>
   );
 }
@@ -76,11 +150,11 @@ function AddTv({ initialCode, events, onAdd, onClose }) {
   const [code, setCode] = useState(cleanCode(initialCode));
   const [busy, setBusy] = useState(false);
   const ready = code.length === 6;
-  const pick = async (mode, eventId) => {
+  const pick = async (mode, eventId, screens) => {
     if (!ready || busy) return;
     setBusy(true);
     try {
-      if (await onAdd({ code, mode, eventId, name: [channelName(mode), 'TV'].join(' ') })) onClose();
+      if (await onAdd({ code, mode, eventId, screens, name: mode === 'rotation' ? 'Rotating TV' : [channelName(mode), 'TV'].join(' ') })) onClose();
     } finally {
       setBusy(false);
     }
@@ -112,12 +186,20 @@ function LiveTv({ dev, events, status, busy, editable, onChannel, onReconnect })
   const windowed = !offline && !unknown && dev.config?.telemetry?.is_fire_tv === true && dev.config?.telemetry?.is_fullscreen === false;
   const eventName = dev.display_mode === 'clock'
     ? (dev.assigned_event?.name || events.find((e) => e.id === dev.clock_tournament_id)?.name) : '';
-  const showing = eventName || channelName(dev.display_mode);
+  const playlist = rotationPlaylist(dev.rotation_screens);
+  const rotating = dev.display_mode === 'rotation';
+  const showing = rotating
+    ? (rotatesAll(playlist) ? 'Rotating All' : 'Rotating Some')
+    : eventName || channelName(dev.display_mode);
+  // The whole frame opens the channels. The button stays as the keyboard and screen-reader way in.
+  const canOpen = editable && !offline && !unknown && !dev.assignment_locked && !choosing;
+  const frame = useRef(null);
+  useEffect(() => { if (choosing) frame.current?.scrollIntoView({ block: 'nearest' }); }, [choosing]);
 
-  const pick = async (mode, eventId) => {
+  const pick = async (mode, eventId, screens) => {
     setWorking(true);
     try {
-      await onChannel(dev, mode, eventId);
+      await onChannel(dev, mode, eventId, screens);
       setChoosing(false);
     } finally {
       setWorking(false);
@@ -135,8 +217,9 @@ function LiveTv({ dev, events, status, busy, editable, onChannel, onReconnect })
   };
 
   return (
-    <SatinPanel as="li" data-testid={`live-tv-${dev.device_id}`} className={`min-w-0 space-y-4 p-4 ${choosing ? 'min-[740px]:col-span-2' : ''}`}>
-      <div className="flex items-center gap-3">
+    <SatinPanel as="li" data-testid={`live-tv-${dev.device_id}`} onClick={canOpen ? () => setChoosing(true) : undefined}
+      className={`min-w-0 space-y-4 p-4 ${choosing ? 'min-[740px]:col-span-2' : ''} ${canOpen ? 'cursor-pointer hover:brightness-125' : ''}`}>
+      <div ref={frame} className="flex items-center gap-3">
         <span className={`inline-flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border-2 ${offline ? 'border-[#EF4444] text-[#FFAAAA]' : 'border-[#1054AE] text-white'}`}>
           <Tv size={30} aria-hidden="true" />
         </span>
@@ -157,23 +240,22 @@ function LiveTv({ dev, events, status, busy, editable, onChannel, onReconnect })
           </SatinButton>
         </form>
       ) : choosing ? (
-        <div className="space-y-3">
-          <SatinButton size="md" className="inline-flex min-h-[48px] items-center gap-2 px-4 text-base font-bold" onClick={() => setChoosing(false)}>
-            <ArrowLeft size={20} aria-hidden="true" /> Back
-          </SatinButton>
-          <ChannelPicker selected={dev.display_mode} selectedEvent={dev.clock_tournament_id} events={events} disabled={busy || working} onPick={pick} />
-        </div>
+        <ChannelPicker selected={dev.display_mode} selectedEvent={dev.clock_tournament_id} playlist={playlist} events={events}
+          disabled={busy || working} onPick={pick} onBack={() => setChoosing(false)} />
       ) : (
         <>
           <p className="flex items-center gap-2 text-lg font-bold text-white">
             {working ? <Loader2 size={22} className="animate-spin" aria-hidden="true" /> : <Check size={22} aria-hidden="true" />}
             <span className="min-w-0 break-words">{showing}</span>
           </p>
+          {rotating && !rotatesAll(playlist) && playlist.length > 0 && (
+            <p className="text-base text-[#BDD0E2]">{playlist.map((mode) => <span key={mode} className="after:content-['_·_'] last:after:content-none">{channelName(mode)}</span>)}</p>
+          )}
           {windowed && !choosing && <p className="text-base text-[#BDD0E2]">Not Full Screen. Press OK On This TV&apos;s Remote.</p>}
           {editable && (dev.assignment_locked
             ? <p className="flex items-center gap-2 text-base text-[#BDD0E2]"><Lock size={18} aria-hidden="true" /> Channel Locked</p>
             : (
-              <SatinButton variant="primary" size="lg" className="min-h-[56px] w-full text-lg font-bold" disabled={busy || unknown}
+              <SatinButton variant="primary" size="lg" className="min-h-[56px] w-full text-lg font-bold" disabled={unknown}
                 aria-label={`Change Channel On ${name}`} onClick={() => setChoosing(true)}>
                 Change Channel
               </SatinButton>
