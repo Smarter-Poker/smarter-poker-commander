@@ -20,7 +20,7 @@ import { saveCashChipCount } from '../../../src/lib/commander/saveCashChipCount'
 import { tabletTheme } from '../../../src/lib/commander/tabletTheme';
 import { tabletTournamentTitle } from '../../../src/lib/commander/tabletTournamentTitle';
 import TabletFeltIdentity from '../../../src/components/commander/tablets/TabletFeltIdentity';
-import TabletFeederPanel from '../../../src/components/commander/tablets/TabletFeederPanel';
+const TabletFeederPanel = dynamic(() => import('../../../src/components/commander/tablets/TabletFeederPanel'), { ssr: false });
 import CashChipCountEditor from '../../../src/components/commander/tablets/CashChipCountEditor';
 import MysteryKnockoutPicker, { isMysteryBounty } from '../../../src/components/commander/tablets/MysteryKnockoutPicker';
 import TabletClockDial, { useTabletClockFeedback } from '../../../src/components/commander/tablets/TabletClockDial';

@@ -53,13 +53,15 @@ const TableChangeBoardPanel = dynamic(() => import('../../../src/components/comm
 const DeskPowerPanel = dynamic(() => import('../../../src/components/commander/waitlist/DeskPowerPanel'), { ssr: false });
 const WaitlistPriorityDialog = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistPriorityDialog'), { ssr: false });
 const CloseGameDialog = dynamic(() => import('../../../src/components/commander/waitlist/CloseGameDialog'), { ssr: false });
-const MergeGameDialog = dynamic(() => import('../../../src/components/commander/waitlist/MergeGameDialog'), { ssr: false });
-const MergePrompt = dynamic(() => import('../../../src/components/commander/waitlist/MergePrompt'), { ssr: false });
-const UndoMergeBar = dynamic(() => import('../../../src/components/commander/waitlist/UndoMergeBar'), { ssr: false });
-const FeederMoveAlerts = dynamic(() => import('../../../src/components/commander/waitlist/FeederMoveAlerts'), { ssr: false });
-const SplitTableDialog = dynamic(() => import('../../../src/components/commander/waitlist/SplitTableDialog'), { ssr: false });
-const BreakFeederDialog = dynamic(() => import('../../../src/components/commander/waitlist/BreakFeederDialog'), { ssr: false });
-const RunningGameSheet = dynamic(() => import('../../../src/components/commander/waitlist/RunningGameSheet'), { ssr: false });
+// One lazy file for every game tool: see deskGameTools.js.
+const gameTools = () => import('../../../src/components/commander/waitlist/deskGameTools');
+const MergeGameDialog = dynamic(() => gameTools().then(tools => tools.MergeGameDialog), { ssr: false });
+const MergePrompt = dynamic(() => gameTools().then(tools => tools.MergePrompt), { ssr: false });
+const UndoMergeBar = dynamic(() => gameTools().then(tools => tools.UndoMergeBar), { ssr: false });
+const FeederMoveAlerts = dynamic(() => gameTools().then(tools => tools.FeederMoveAlerts), { ssr: false });
+const SplitTableDialog = dynamic(() => gameTools().then(tools => tools.SplitTableDialog), { ssr: false });
+const BreakFeederDialog = dynamic(() => gameTools().then(tools => tools.BreakFeederDialog), { ssr: false });
+const RunningGameSheet = dynamic(() => gameTools().then(tools => tools.RunningGameSheet), { ssr: false });
 const WaitlistSecondaryModals = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistSecondaryModals'), { ssr: false });
 const TableDemandAdvisorPanel = dynamic(() => import('../../../src/components/commander/floor/TableDemandAdvisorPanel'), { ssr: false });
 const WaitlistFairnessDrawer = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistFairnessDrawer'), { ssr: false });
@@ -1106,7 +1108,7 @@ export default function WaitlistDesk() {
   const handleRenameGame = async () => {
     if (!club.current()) return showBanner('none', CLUB_CHANGED);
     if (!editGame || renameGameRef.current) return;
-    const { renamePlan } = await import('../../../src/lib/commander/waitlistRename');
+    const { renamePlan } = await gameTools();
     const plan = renamePlan(editGame.oldLabel, editGame.gameType, editGame.stakes, allGames.map(([label]) => ({ label })));
     if (plan.action === 'invalid') return;
     if (plan.action === 'none') return setEditGame(null);
@@ -1307,7 +1309,7 @@ export default function WaitlistDesk() {
   // ── SPLIT ONE TABLE OUT AS ITS OWN GAME (the reverse of a merge) ──
   const submitSplitTable = async ({ table, gameType, stakes, pin }) => {
     if (!club.current()) throw new Error(CLUB_CHANGED);
-    const { splitBody } = await import('../../../src/lib/commander/waitlistRename');
+    const { splitBody } = await gameTools();
     const intent = splitBody({ table, gameType, stakes });
     const { floorOperationKey, finishFloorOperation } = await import('../../../src/lib/commander/floorOperationKey');
     const response = await commanderFetch('/api/commander/waitlist/split-table', {
@@ -1329,7 +1331,7 @@ export default function WaitlistDesk() {
 
   // ── BREAK A SHORT FEEDER INTO THE GAME IT FEEDS, LONGEST SEATED FIRST ──
   const postFeederBreak = async body => {
-    const { feederBreakPath } = await import('../../../src/lib/commander/feederBreak');
+    const { feederBreakPath } = await gameTools();
     const response = await commanderFetch(feederBreakPath(breakFeeder.feederGameId), {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const json = await readJson(response);
@@ -1337,12 +1339,12 @@ export default function WaitlistDesk() {
     return apiData(json);
   };
   const previewFeederBreak = async () => {
-    const { feederBreakPreviewBody } = await import('../../../src/lib/commander/feederBreak');
+    const { feederBreakPreviewBody } = await gameTools();
     return postFeederBreak(feederBreakPreviewBody());
   };
   const submitFeederBreak = async ({ expected }) => {
     if (!club.current()) throw new Error(CLUB_CHANGED);
-    const { feederBreakConfirmBody } = await import('../../../src/lib/commander/feederBreak');
+    const { feederBreakConfirmBody } = await gameTools();
     const { floorOperationKey, finishFloorOperation } = await import('../../../src/lib/commander/floorOperationKey');
     const result = await postFeederBreak(feederBreakConfirmBody(expected, floorOperationKey(venueId, 'waitlist-break-feeder', { game: breakFeeder.feederGameId, expected })));
     finishFloorOperation(venueId, 'waitlist-break-feeder');

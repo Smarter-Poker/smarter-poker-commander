@@ -36,7 +36,8 @@ const SeatPortrait = dynamic(
     { ssr: false }
 );
 import TabletFeltIdentity from '../../../src/components/commander/tablets/TabletFeltIdentity';
-import TabletFeederPanel from '../../../src/components/commander/tablets/TabletFeederPanel';
+// Only a paired table with a feeder line needs it, so it stays out of the first load.
+const TabletFeederPanel = dynamic(() => import('../../../src/components/commander/tablets/TabletFeederPanel'), { ssr: false });
 import useTabletPlayerPress from '../../../src/hooks/useTabletPlayerPress';
 import { computeSeatPositions } from '../../../src/components/commander/tablets/landscapeSeats';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../../src/components/commander/shared/ClubArenaTable';

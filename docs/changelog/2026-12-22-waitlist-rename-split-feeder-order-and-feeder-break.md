@@ -85,3 +85,7 @@ game list first (`customGameName.js`); that list is owner and manager work, so t
 
 `POST /games/:id/break` refuses a feeder break review when the database planned an ordinary break
 (`FEEDER_BREAK_UNAVAILABLE`), so this release is safe before `20261223051732` is installed.
+
+First load budget: the feeder panel had put 2.6 kB on the tablet and nine new lazy files had grown the webpack runtime
+every page downloads. The panel is now lazy on both tablet pages, the desk's game tools are one lazy file
+(`deskGameTools.js`) and the dashboard's help panel is lazy with server rendering kept. No budget was raised.
