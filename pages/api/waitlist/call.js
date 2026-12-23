@@ -7,6 +7,7 @@ import { callWindowMinutes, nextCallTimestamp, deadlineElapsed, matchWaitlistVer
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { recordSeatSms } from '../../../src/lib/commander/waitlistCallDelivery';
+import { readRoomGameCatalog, roomGameTitle } from '../../../src/lib/commander/roomGameNames';
 import { notifySeatReady } from '../../../src/lib/commander/pushNotifications';
 import { loadVenueSettings } from '../../../src/lib/commander/venueSettings';
 import { planSeatCallNotifications } from '../../../src/lib/commander/seatCallNotify';
@@ -135,7 +136,8 @@ export default async function handler(req, res) {
         }
       } catch (e) { console.warn('[App] Handled exception:', e); }
 
-      const gameLabel = `${entry.stakes || ''} ${(entry.game_type || 'Cash Game').toUpperCase()}`.trim();
+      // The room's own name for the game ("PLO 2/5/10"), as the desk and the board show it.
+      const gameLabel = roomGameTitle(await readRoomGameCatalog(getSupabase(), entry.venue_id), entry.game_type, entry.stakes);
       const tableInfo = table_number ? ` at Table ${table_number}` : '';
 
       timeoutMinutes = callWindowMinutes(data, timeoutMinutes);

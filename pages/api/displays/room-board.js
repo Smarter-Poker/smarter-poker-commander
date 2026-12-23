@@ -8,13 +8,16 @@
  *  - Active Must-Move feeder -> main chains (`commander_games`)
  *  - Live Table Rule Tags per table (`commander_tables.features` + `commander_games.settings`)
  *  - Current verified High Hand leader (`commander_high_hands`)
+ *  - `section=waitlist` (paired TV) and `section=board-extras` (staff screen): the room's
+ *    game names (`game_catalog`) and feeder lists (`feeder_lists`) for the waiting-list board
  *
  * Auth: STAFF (`guardStaff` + `denyCrossVenue`)
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { resolveFloorCaller, DEVICE_CREDENTIAL_HEADER } from '../../../src/lib/commander/deviceCredential';
-import { readTvWaitlistSettings, readTvWaitlistBoard } from '../../../src/lib/commander/tvWaitlistRead';
+import { readTvWaitlistSettings, readTvWaitlistBoard, readTvBoardExtras } from '../../../src/lib/commander/tvWaitlistRead';
+import { readRoomGameCatalog } from '../../../src/lib/commander/roomGameNames';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -183,6 +186,13 @@ export default async function handler(req, res) {
     }
     if (req.query.section === 'waitlist') {
       return res.status(200).json({ success: true, data: await readTvWaitlistBoard(supabase, venueId) });
+    }
+    // The room's game names and feeder lists for a signed-in staff screen; a paired TV reads both with its lists.
+    if (req.query.section === 'game-names') {
+      return res.status(200).json({ success: true, data: { game_catalog: await readRoomGameCatalog(supabase, venueId) } });
+    }
+    if (req.query.section === 'board-extras') {
+      return res.status(200).json({ success: true, data: await readTvBoardExtras(supabase, venueId) });
     }
     if (req.query.section === 'floor') {
       const [tables, games, rotations] = await Promise.all([

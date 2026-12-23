@@ -16,6 +16,7 @@ import { isSameVenue } from '../../../../src/lib/commander/venueScope';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { estimateWaitMinutes, venueMinutesPerPosition } from '../../../../src/lib/commander/waitEstimate';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { readRoomGameCatalog, roomGameKey, roomGameTitles } from '../../../../src/lib/commander/roomGameNames';
 
 /** Stable, non-reversible list key for a waitlist entry. */
 export function publicEntryKey(entryId) {
@@ -54,8 +55,37 @@ function publicAlias(name) {
   return `${parts[0]} ${lastInitial.toUpperCase()}.`;
 }
 
-function normalizeStakes(stakes) {
-  return String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
+/**
+ * The public waiting lists of a room: one per game, keyed the way the desk
+ * keys its columns ("BIG_O $1/$3" and "BIG O 1/3" are one list, and a merged
+ * game is one list), each with `title`, the room's own name for the game.
+ * game_type and stakes stay as stored for callers that send them back.
+ */
+export function groupPublicWaitlist(entries, catalog = []) {
+  const groups = new Map();
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const key = roomGameKey(entry);
+    if (!groups.has(key)) {
+      groups.set(key, { game_type: entry.game_type, stakes: entry.stakes, title: '', players: [], count: 0, estimated_wait: 0 });
+    }
+    const group = groups.get(key);
+    group.players.push({
+      // Never the real entry id: /waitlist/[id]/self-action and /waitlist/checkin
+      // act on whoever knows it, so a public feed must not hand it out.
+      // A one-way key keeps list rendering stable.
+      id: publicEntryKey(entry.id),
+      position: group.players.length + 1,
+      alias: publicAlias(entry.player_name),
+      status: entry.status,
+      signup_method: entry.signup_method,
+      call_count: entry.call_count,
+      created_at: entry.created_at
+    });
+    group.count++;
+  }
+  const titles = roomGameTitles([...groups.values()], catalog);
+  for (const [key, group] of groups) group.title = titles.get(key) || '';
+  return [...groups.values()];
 }
 
 export default async function handler(req, res) {
@@ -134,34 +164,8 @@ export default async function handler(req, res) {
           };
         }
 
-        // Group by normalized game type and stakes so "$1/$3" and "1/3" merge cleanly
-        const waitlistMap = {};
-        (entries || []).forEach(entry => {
-          const key = `${String(entry.game_type || '').trim().toLowerCase()}|${normalizeStakes(entry.stakes)}`;
-          if (!waitlistMap[key]) {
-            waitlistMap[key] = {
-              game_type: entry.game_type,
-              stakes: entry.stakes,
-              players: [],
-              count: 0,
-              estimated_wait: 0
-            };
-          }
-          const group = waitlistMap[key];
-          group.players.push({
-            // Never the real entry id: /waitlist/[id]/self-action and /waitlist/checkin
-            // act on whoever knows it, so a public feed must not hand it out.
-            // A one-way key keeps list rendering stable.
-            id: publicEntryKey(entry.id),
-            position: group.players.length + 1,
-            alias: publicAlias(entry.player_name),
-            status: entry.status,
-            signup_method: entry.signup_method,
-            call_count: entry.call_count,
-            created_at: entry.created_at
-          });
-          group.count++;
-        });
+        const gameCatalog = await readRoomGameCatalog(getSupabase(), venueId);
+        const waitlistGroups = groupPublicWaitlist(entries, gameCatalog);
 
         // Deduplicate venueMinutesPerPosition across stakes sharing the same gameType
         const paceByGameType = new Map();
@@ -178,7 +182,7 @@ export default async function handler(req, res) {
         // Calculate estimated wait for each waitlist
         // Estimate from this room's own seating pace for each game (see
         // src/lib/commander/waitEstimate.js), not a fixed fifteen minutes.
-        const waitlists = await Promise.all(Object.values(waitlistMap || {}).map(async (wl) => ({
+        const waitlists = await Promise.all(waitlistGroups.map(async (wl) => ({
           ...wl,
           estimated_wait: estimateWaitMinutes(
             wl.count,
@@ -189,6 +193,9 @@ export default async function handler(req, res) {
         const data = { waitlists };
         if (req.query.mobile_access === '1') {
           Object.assign(data, await mobileWaitlistAccess(getSupabase(), listedVenue, holdMinutes, waitlists));
+          // The join picker names each game the way the room does.
+          const mobileTitles = roomGameTitles(data.mobile_games, gameCatalog);
+          data.mobile_games = (data.mobile_games || []).map(game => ({ ...game, title: mobileTitles.get(roomGameKey(game)) || '' }));
         }
         return {
           status: 200,

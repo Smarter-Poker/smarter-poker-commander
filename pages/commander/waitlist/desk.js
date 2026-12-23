@@ -56,6 +56,7 @@ const CloseGameDialog = dynamic(() => import('../../../src/components/commander/
 const MergeGameDialog = dynamic(() => import('../../../src/components/commander/waitlist/MergeGameDialog'), { ssr: false });
 const MergePrompt = dynamic(() => import('../../../src/components/commander/waitlist/MergePrompt'), { ssr: false });
 const UndoMergeBar = dynamic(() => import('../../../src/components/commander/waitlist/UndoMergeBar'), { ssr: false });
+const FeederMoveAlerts = dynamic(() => import('../../../src/components/commander/waitlist/FeederMoveAlerts'), { ssr: false });
 const SplitTableDialog = dynamic(() => import('../../../src/components/commander/waitlist/SplitTableDialog'), { ssr: false });
 const BreakFeederDialog = dynamic(() => import('../../../src/components/commander/waitlist/BreakFeederDialog'), { ssr: false });
 const RunningGameSheet = dynamic(() => import('../../../src/components/commander/waitlist/RunningGameSheet'), { ssr: false });
@@ -247,6 +248,7 @@ export default function WaitlistDesk() {
   const [tableView, setTableView] = useState(null);
   const [splitLists, setSplitLists] = useState([]);
   const [splitGame, setSplitGame] = useState(null);
+  const [feederTextOn, setFeederTextOn] = useState(false);
   const [breakFeeder, setBreakFeeder] = useState(null);
   const [lastMerge, setLastMerge] = useState(null);
   const [showAddGame, setShowAddGame] = useState(false);
@@ -323,6 +325,7 @@ export default function WaitlistDesk() {
           const json = (await readJson(setRes)) || {};
           if (controller.signal.aborted) return;
           const settingsPayload = apiData(json);
+          setFeederTextOn(settingsPayload?.feeder_move_text_enabled === true);
           if (json.success && settingsPayload.desk_customization) {
             const { normalizeSdColors, DESK_COLOR_KEYS } = await import('../../../src/lib/commander/sdPaletteRuntime');
             if (controller.signal.aborted) return;
@@ -1373,11 +1376,11 @@ export default function WaitlistDesk() {
   };
 
   // ── MOVE MUST-MOVE PLAYER FROM DESK ──
-  const handleMoveMustMove = async (mmGame, targetGame, seat) => {
+  const handleMoveMustMove = async (mmGame, targetGame, seat, toSeat) => {
     if (!club.current()) return showBanner('none', CLUB_CHANGED);
     if (moveLoading || moveLoadingRef.current || !mmGame || !targetGame) return;
     const player = seat || mmGame.seats?.[0];
-    const targetSeat = targetGame.open_seats?.[0];
+    const targetSeat = (toSeat != null && targetGame.open_seats?.includes(toSeat)) ? toSeat : targetGame.open_seats?.[0];
     if (!player || !targetSeat) {
       showBanner('none', 'Refresh The Tables And Review The Player And Open Seat.');
       return;
@@ -1596,6 +1599,14 @@ export default function WaitlistDesk() {
         style={{ minHeight: '100vh', background: c.bgColor, color: c.textColor, fontFamily: "var(--font-inter), 'Segoe UI', sans-serif", display: 'flex', flexDirection: 'column' }}>
 
         <HostAlertsBar venueId={venueId} />
+        {Array.isArray(mustMoveData?.move_alerts) && mustMoveData.move_alerts.length > 0 && (
+          <FeederMoveAlerts alerts={mustMoveData.move_alerts} textEnabled={feederTextOn} busyKey={moveLoading}
+            onReview={alert => {
+              const chain = mmGroups.flatMap(group => group.chain || []);
+              handleMoveMustMove(chain.find(game => String(game.id) === String(alert.must_move_game_id)),
+                chain.find(game => String(game.id) === String(alert.target_game_id)), alert.seat, alert.suggested_seat);
+            }} />
+        )}
         {/* ═══ TOP BAR ═══ */}
         <PageHelp
           title="Waitlist Desk"

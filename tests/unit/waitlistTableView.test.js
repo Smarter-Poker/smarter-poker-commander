@@ -106,7 +106,7 @@ describe('the desk opens the table for a running game', () => {
     expect(desk).toContain("'/api/commander/waitlist/move-seat'");
   });
   it('the status feed carries everyone at the table and the dealer in the box', () => {
-    const api = read('pages/api/games/must-move-status.js');
+    const api = read('src/lib/commander/mustMoveStatusRead.js');
     expect(api).toContain('all_seats:');
     expect(api).toContain("from('commander_dealer_rotations')");
     expect(api).toContain('movable: movableSeats.includes(seat)');

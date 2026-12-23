@@ -104,5 +104,6 @@ export function diffChainPlans(before, after) {
 /** The feeder player who moves next when a main game is short, per move alert. */
 export function nextFeederLine(alert) {
   if (!alert) return '';
-  return `Next To Move: ${alert.player_name || 'Player'}, Table ${alert.from_table} Seat ${alert.from_seat} To Table ${alert.to_table}`;
+  const seat = alert.suggested_seat != null ? ` Seat ${alert.suggested_seat}` : '';
+  return `Next To Move: ${alert.player_name || 'Player'}, Table ${alert.from_table} Seat ${alert.from_seat} To Table ${alert.to_table}${seat}`;
 }

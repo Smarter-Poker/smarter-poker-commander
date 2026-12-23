@@ -20,6 +20,7 @@ import { estimateWaitMinutes, venueMinutesPerPosition } from '../../../src/lib/c
 import { HOLD_EXPIRED_NOTE, expireRemoteHolds, isRemoteHoldOverdue, loadRemoteHoldMinutes, remoteHoldExpiresAt } from '../../../src/lib/commander/remoteHold';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { publicAlias } from '../../../src/lib/commander/publicAlias';
+import { readRoomGameCatalog, roomGameTitle } from '../../../src/lib/commander/roomGameNames';
 import { resolveAnonKey, SUPABASE_URL_FALLBACK } from '../../../src/lib/supabaseKeys';
 import { readCashWaitlistContext } from '../../../src/lib/commander/cashWaitlistAdmission';
 import { GAME_IN_PLAY_MESSAGE, isNameLockRefusal, planEntryGameChange } from '../../../src/lib/commander/waitlistNameLock';
@@ -213,6 +214,8 @@ export default async function handler(req, res) {
             player_name: holdsEntryLink ? data.player_name : publicAlias(data.player_name),
             game_type: data.game_type,
             stakes: data.stakes,
+            // The room's own name for the game ("PLO 2/5/10"), as the desk shows it.
+            game_title: roomGameTitle(await readRoomGameCatalog(getSupabase(), data.venue_id), data.game_type, data.stakes),
             status: data.status,
             created_at: data.created_at,
             checked_in_at: data.checked_in_at,
