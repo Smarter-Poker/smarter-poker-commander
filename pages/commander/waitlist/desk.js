@@ -32,6 +32,7 @@ const PageHelp = dynamic(() => import('../../../src/components/commander/shared/
 import { cashWaitlistProjection } from '../../../src/lib/commander/cashWaitlist';
 import { cleanDisplayNotes } from '../../../src/lib/commander/waitlistDisplayNotes';
 import { parseGameLabel, deskGameAvailability, gameLabelFromParts, choiceKey, waitlistGameKey, gameChoiceTitles } from '../../../src/lib/commander/waitlistGameChoices';
+import { liveGames, gameTables, openSeatsByTable, moveSeatIntent } from '../../../src/lib/commander/waitlistTableView';
 import { usePublicWaitlistDetails } from '../../../src/hooks/usePublicWaitlistAccess';
 import { apiData, readJson } from '../../../src/lib/commander/apiShape';
 import { isSamePlayer } from '../../../src/lib/commander/playerIdentity';
@@ -53,6 +54,7 @@ const DeskPowerPanel = dynamic(() => import('../../../src/components/commander/w
 const WaitlistPriorityDialog = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistPriorityDialog'), { ssr: false });
 const CloseGameDialog = dynamic(() => import('../../../src/components/commander/waitlist/CloseGameDialog'), { ssr: false });
 const MergeGameDialog = dynamic(() => import('../../../src/components/commander/waitlist/MergeGameDialog'), { ssr: false });
+const RunningGameSheet = dynamic(() => import('../../../src/components/commander/waitlist/RunningGameSheet'), { ssr: false });
 const WaitlistSecondaryModals = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistSecondaryModals'), { ssr: false });
 const TableDemandAdvisorPanel = dynamic(() => import('../../../src/components/commander/floor/TableDemandAdvisorPanel'), { ssr: false });
 const WaitlistFairnessDrawer = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistFairnessDrawer'), { ssr: false });
@@ -238,6 +240,7 @@ export default function WaitlistDesk() {
   const gameTypesLoaded = useRef(false);
   const [editGame, setEditGame] = useState(null);
   const [mergeGame, setMergeGame] = useState(null);
+  const [tableView, setTableView] = useState(null);
   const [showAddGame, setShowAddGame] = useState(false);
   const [newGameType, setNewGameType] = useState('');
   const [newGameStakes, setNewGameStakes] = useState('');
@@ -263,7 +266,7 @@ export default function WaitlistDesk() {
   const searchInputRef = useRef(null);
   const initialCustomRef = useRef(null);
   const waitlistsRef = useRef({ desktop: [], mobile: [] });
-  const modalOpen = Boolean(priorityMove || seatModal || showAddWalkIn || showAddGame || closeGame || mergeGame || editGame || showTableChanges || showSettings || showHistory || showFairnessAudit || showRuleTagsDrawer);
+  const modalOpen = Boolean(priorityMove || seatModal || showAddWalkIn || showAddGame || closeGame || mergeGame || tableView || editGame || showTableChanges || showSettings || showHistory || showFairnessAudit || showRuleTagsDrawer);
   const handleCallRef = useRef(null);
 
   useEffect(() => {
@@ -1260,6 +1263,7 @@ export default function WaitlistDesk() {
 
   // ── MERGE TWO COLUMNS THAT ARE ONE GAME / NAME THE MAIN TABLE (feeders follow) ──
   const openMergeGame = (label, mode = 'merge') => {
+    setTableView(null);
     setEditGame(null);
     setCloseGame(null);
     setMergeGame({ label, mode });
@@ -1289,6 +1293,29 @@ export default function WaitlistDesk() {
     await fetchData();
     showBanner('sent', merging ? `Merged Into ${String(result.label || into.label).replace('::', ' ')}`
       : result.main_table != null ? `T${result.main_table} Is The Main Game` : 'Main Game Cleared');
+  };
+
+  // ── TABLE VIEW: MOVE ANY SEATED PLAYER TO AN OPEN SEAT AT ANOTHER TABLE OF THE GAME (supervisor signed) ──
+  const submitSeatMove = async ({ source, seat, target, targetSeat, pin }) => {
+    if (!club.current()) throw new Error(CLUB_CHANGED);
+    const intent = moveSeatIntent(source, seat, target, targetSeat);
+    const { floorOperationKey, finishFloorOperation } = await import('../../../src/lib/commander/floorOperationKey');
+    const response = await commanderFetch('/api/commander/waitlist/move-seat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ venue_id: venueId, ...intent, staff_pin: pin, request_id: floorOperationKey(venueId, 'waitlist-move-seat', intent) }),
+    });
+    const json = await readJson(response);
+    if (!club.current()) throw new Error(CLUB_CHANGED);
+    if (!response.ok || !json?.success) {
+      // A refused move means the room changed under the view: show it as it is now.
+      fetchData();
+      throw new Error(extractApiError(json, 'Could Not Move The Player. Please Try Again.'));
+    }
+    finishFloorOperation(venueId, 'waitlist-move-seat');
+    ['tables', 'games'].forEach(broadcastChange);
+    await fetchData();
+    showBanner('sent', `${titleCase(seat.player_name || 'Player')} Moved To T${target.table_number} Seat ${targetSeat}`);
   };
 
   // ── MOVE MUST-MOVE PLAYER FROM DESK ──
@@ -1429,6 +1456,9 @@ export default function WaitlistDesk() {
       if (feeder.table_number != null) tableRoles.set(String(feeder.table_number), 'Feeder');
     }
   }
+
+  const allLiveGames = liveGames(mustMoveData);
+  const openByTable = openSeatsByTable(allLiveGames);
 
   const getTableNums = (gameLabel) => {
     const { gameType, stakes: rawStakes } = parseGameLabel(gameLabel);
@@ -1644,6 +1674,8 @@ export default function WaitlistDesk() {
                       <div className="wl-game-identity">
                         <button type="button" className="wl-game-title" aria-label={`Edit ${cardTitle}`}
                           onClick={() => {
+                            // A game with a table opens its table view; a list with no table opens the edit form.
+                            if (gameTables(gameLabel, allLiveGames).length > 0) return setTableView(gameLabel);
                             const parsed = parseGameLabel(gameLabel);
                             setEditGame({ oldLabel: gameLabel, gameType: parsed.gameType, stakes: parsed.stakes,
                               canMerge: allGames.length > 1, canSetMain: tableNums.length > 1, running: tableNums.length > 0 });
@@ -1661,7 +1693,7 @@ export default function WaitlistDesk() {
                         <span key={tn}>
                           {i > 0 && ' · '}
                           <span style={{ color: tableRoles.get(String(tn)) === 'Main' ? c.accentColor : c.textColor }}>
-                            {[`T${tn}`, tableRoles.get(String(tn))].filter(Boolean).join(' ')}
+                            {[`T${tn}`, tableRoles.get(String(tn)), openByTable.has(String(tn)) && (openByTable.get(String(tn)) > 0 ? `(${openByTable.get(String(tn))} Open)` : '(Full)')].filter(Boolean).join(' ')}
                           </span>
                         </span>
                       )) : null}
@@ -1955,6 +1987,15 @@ export default function WaitlistDesk() {
         {closeGame && <CloseGameDialog game={closeGame} onSubmit={submitCloseGame}
           onMerge={allGames.length > 1 ? () => openMergeGame(closeGame.label) : undefined}
           onDismiss={() => { if (!removeGameRef.current) setCloseGame(null); }} />}
+        {tableView && gameTables(tableView, allLiveGames).length > 0 && <RunningGameSheet
+          game={deskColumn(tableView)} tables={gameTables(tableView, allLiveGames)} nowMs={nowMs}
+          waiting={deskColumn(tableView).waiting} nextWaiting={(waitlistByGame[tableView] || [])[0] || null}
+          canMerge={allGames.length > 1}
+          onMove={submitSeatMove}
+          onSeatNext={entry => { setTableView(null); openSeatPicker(entry); }}
+          onMerge={() => openMergeGame(tableView)} onMain={() => openMergeGame(tableView, 'main')}
+          onRemove={() => { const label = tableView; setTableView(null); handleRemoveGame(label); }}
+          onDismiss={() => setTableView(null)} />}
         {mergeGame && <MergeGameDialog key={mergeGame.mode + mergeGame.label} mode={mergeGame.mode}
           game={deskColumn(mergeGame.label)} columns={allGames.map(([label]) => deskColumn(label))}
           currentMain={getTableNums(mergeGame.label).find(tn => tableRoles.get(String(tn)) === 'Main') ?? null}

@@ -141,17 +141,27 @@ async function handleGet(req, res, staff) {
     // Also inspect commander_table_seats so open-seat detection reflects physical table occupancy too
     const tableSeatsByNum = {};
     const sessionsByNum = {};
+    const dealerByNum = {};
     const tableNumbers = Object.values(tablesMap).map(table => table.table_number);
     if (tableNumbers.length) {
-      const [physical, sessions] = await Promise.all([
+      const [physical, sessions, dealing] = await Promise.all([
         getSupabase().from('commander_table_seats')
           .select('table_number, seat_number, member_id, player_name, seated_at, status')
           .eq('venue_id', venue_id).in('table_number', tableNumbers).neq('status', 'empty'),
         getSupabase().from('commander_table_sessions')
           .select('id, table_number, seat_number, member_id, player_name')
           .eq('venue_id', venue_id).in('table_number', tableNumbers).in('status', ['active', 'paused', 'meal_break']),
+        // Who is in the box at each table, for the desk's table view. The view still opens without it.
+        alertsOnly ? { data: [] } : getSupabase().from('commander_dealer_rotations')
+          .select('table_number, dealer_name, started_at')
+          .eq('venue_id', venue_id).in('table_number', tableNumbers).is('ended_at', null),
       ]);
       if (physical.error || sessions.error) throw physical.error || sessions.error;
+      if (dealing.error) console.warn('[must-move-status] dealer lookup failed:', dealing.error.message || dealing.error);
+      for (const row of dealing.data || []) {
+        const held = dealerByNum[row.table_number];
+        if (!held || Date.parse(row.started_at) > Date.parse(held.since)) dealerByNum[row.table_number] = { name: row.dealer_name || null, since: row.started_at || null };
+      }
       for (const session of sessions.data || []) {
         if (session.seat_number != null) (sessionsByNum[session.table_number] ||= []).push(session);
       }
@@ -224,6 +234,11 @@ async function handleGet(req, res, staff) {
         max_seats: maxSeats,
         player_count: new Set([...gameSeats, ...physSeats].filter(s => s.status === 'occupied' || s.status === 'away').concat(sessions).map(s => Number(s.seat_number))).size,
         seats: movableSeats,
+        // Everyone at the table, in seat order, for the desk's table view; `movable` is the same test `seats` passed.
+        all_seats: alertsOnly ? undefined : gameSeats.slice().sort((a, b) => Number(a.seat_number) - Number(b.seat_number))
+          .map(seat => ({ id: seat.id, seat_number: seat.seat_number, player_id: seat.player_id, player_name: seat.player_name,
+            status: seat.status, seated_at: seat.seated_at, movable: movableSeats.includes(seat) })),
+        dealer: tableNum !== null ? (dealerByNum[tableNum] || null) : null,
         open_seats: openSeats
       };
     });
