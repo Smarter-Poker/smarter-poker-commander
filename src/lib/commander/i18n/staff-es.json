@@ -18761,5 +18761,14 @@
   "If Another List On The Board Is This Same Game, Merge Them Into One List Instead": "Si otra lista del tablero es esta misma partida, únelas en una sola lista",
   "This Game Needs Two Tables Before One Can Be The Main Game": "Esta partida necesita dos mesas antes de que una pueda ser la principal",
   "This Game Is Running. Its Name Cannot Change While It Is In Play": "Esta partida está en curso. Su nombre no puede cambiar mientras se juega",
-  "This Game Is Running, So Its Name Is Locked. To Join It With Another List, Use Merge Game": "Esta partida está en curso, así que su nombre está bloqueado. Para unirla con otra lista, usa Unir partida"
+  "This Game Is Running, So Its Name Is Locked. To Join It With Another List, Use Merge Game": "Esta partida está en curso, así que su nombre está bloqueado. Para unirla con otra lista, usa Unir partida",
+  "Nothing Was Paid": "No Se Pagó Nada",
+  "The Winner's ID On File Has Expired. A Cash Prize Counts Toward Title 31, So It Is Not Paid Until The ID Is Updated On The Members Page, Or A Manager Or Owner Overrides This One Payout.": "La Identificación Registrada Del Ganador Ha Vencido. Un Premio En Efectivo Cuenta Para El Título 31, Así Que No Se Paga Hasta Que Se Actualice La Identificación En La Página De Miembros, O Un Gerente O Dueño Autorice Este Pago.",
+  "Or Write The Reason, Then Scan A Manager Badge QR": "O Escriba El Motivo Y Luego Escanee El QR De La Credencial De Un Gerente",
+  "At Least {{1}} Characters. Recorded For This Payout Only.": "Al Menos {{1}} Caracteres. Se Registra Solo Para Este Pago.",
+  "Manager Or Owner PIN": "PIN De Gerente O Dueño",
+  "Override And Pay": "Autorizar Y Pagar",
+  "Close ID Expired Dialog": "Cerrar Aviso De Identificación Vencida",
+  "The ID Is Still Expired": "La Identificación Sigue Vencida",
+  "Override Failed": "La Autorización Falló"
 }
