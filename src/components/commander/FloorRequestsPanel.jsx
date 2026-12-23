@@ -92,6 +92,7 @@ export default function FloorRequestsPanel({ onNotify } = {}) {
         await fetchRequests();
       } else {
         onNotify?.({ type: 'error', text: json?.error?.message || 'Could Not Update Floor Request' });
+        if (res.status === 409) await fetchRequests();
       }
     } catch {
       onNotify?.({ type: 'error', text: 'Connection Error Updating Floor Request' });
