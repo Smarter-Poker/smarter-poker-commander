@@ -4,12 +4,14 @@ import { readJson, apiData } from '../../../lib/commander/apiShape';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { busEmit } from '../../../engine/EventBus';
 import { generateCashierUuid, buildStaffOverrideHeaders, extractErrorMessage, formatCurrency, loadCashierUtils, MEMBERSHIP_QUOTE_FAILED } from './cashierPageBasics';
+import { isIdExpiredStop, idExpiredOverrideFields } from './expiredIdStopClient';
 
 // Add Time to Player (atomic time_balance_delta — no client-side RMW race; C-P0-4 rate guard)
 export async function sellTime(staff, {
   venueId, receiptOptions, timePricingUnavailable, setMessage, actionLoading, setActionLoading, selectedPlayer,
   setSelectedPlayer, setShowAddTime, setSelectedTime, timePayMethod, emitCustomerDisplay, fetchData,
   getSelectedTimeOption, playSuccessSound, showSuccessPopup, onPrintFailed = null, onNetworkRetryAvailable = null,
+  idExpiredOverride = null, onIdExpiredStop = null,
 }) {
   if (actionLoading) return;
   if (timePricingUnavailable) {
@@ -53,11 +55,19 @@ export async function sellTime(staff, {
         venue_id: venueId, player_name: selectedPlayer.player_name, type: 'time_purchase',
         amount: price, payment_method: timePayMethod,
         prepaid_card: { member_id: selectedPlayer.id, minutes: mins, operation_id: operation },
+        ...idExpiredOverrideFields(idExpiredOverride),
         override_staff_session: staff?.sig ? staff : undefined,
       }),
     });
     const json = await readJson(res);
     if (!res.ok || !json?.prepaid_settled) {
+      if (isIdExpiredStop(json) && onIdExpiredStop) {
+        // Refused before any write: this purchase key is released.
+        sessionStorage.removeItem(purchaseSlot);
+        setMessage({ type: 'error', text: extractErrorMessage(json, 'ID Expired'), about: operation });
+        onIdExpiredStop({ memberId: selectedPlayer.id, memberName: selectedPlayer.player_name || '' });
+        return;
+      }
       if (res.status >= 500) {
         onNetworkRetryAvailable?.({ key: `prepaid_${operation}`, label: `Table Time (${timeLabelPkg})`, action: 'addtime', staff });
       }
@@ -141,6 +151,7 @@ export async function sellMembership(staff, {
   setActionLoading, selectedPlayer, setSelectedPlayer, setShowMembership, selectedTier, memberPayMethod,
   emitCustomerDisplay, fetchData, membershipPromo, membershipQuote, membershipQuoteError, playSuccessSound,
   showSuccessPopup, onPrintFailed = null, onNetworkRetryAvailable = null,
+  idExpiredOverride = null, onIdExpiredStop = null,
 }) {
   if (actionLoading) return;
   if (membershipPricingUnavailable) {
@@ -201,11 +212,19 @@ export async function sellMembership(staff, {
         amount: priceAtConfirmation, payment_method: memberPayMethod,
         // quoteUsable is always true past the guard above; the form is kept for membershipLifecycle.test.js.
         ...(quoteUsable ? { apply_credit: true, ...(membershipPromo ? { promo_code: membershipPromo } : {}) } : {}),
+        ...idExpiredOverrideFields(idExpiredOverride),
         override_staff_session: staff?.sig ? staff : undefined,
       }),
     });
     const json = await readJson(res);
     if (!res.ok || !json?.membership_settled) {
+      if (isIdExpiredStop(json) && onIdExpiredStop) {
+        // Refused before the settlement function ran: this receipt key is released.
+        sessionStorage.removeItem(slot);
+        setMessage({ type: 'error', text: extractErrorMessage(json, 'ID Expired'), about: operation });
+        onIdExpiredStop({ memberId, memberName: selectedPlayer.player_name || '' });
+        return;
+      }
       // Only an explicit database refusal proves this operation made no write.
       if (json?.code === 'MEMBERSHIP_NOT_POSTED') sessionStorage.removeItem(slot);
       else if (res.status >= 500) {

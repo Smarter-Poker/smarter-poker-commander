@@ -21,7 +21,7 @@ export const CASHIER_WINDOWS = {
     'useCashierMoneyAttempts.js', 'useMembershipQuote.js', 'useThermalPrinterLink.js', 'CashierRuntimeEffects.jsx',
     'CashierMessages.jsx', 'CashierCameraView.jsx', 'CashierVoidReasonDialog.jsx', 'CashierStationShell.jsx',
     'CashierSelectedPlayerCard.jsx', 'CageDrawerLoadingShell.jsx', 'CashierPlayerEntries.jsx', 'CashierUnconfirmed.jsx',
-    'CashierToolsPanel.jsx', 'CashierPreorderPickupBanner.jsx',
+    'CashierToolsPanel.jsx', 'CashierPreorderPickupBanner.jsx', 'expiredIdStopClient.js', 'useCashierIdExpiredStop.jsx',
   )],
   secondary: own(
     'CashierSecondaryModals.jsx', 'CashierDialogParts.jsx', 'CashierTransactionLogPanel.jsx',
@@ -32,6 +32,7 @@ export const CASHIER_WINDOWS = {
     'CashierTitle31Notices.jsx', 'CashierWalkUpFields.jsx', 'CashierVoucherBanner.jsx', 'CashierCashSeatPicker.jsx',
     'CashierRegistrationSelectedBanner.jsx', 'useRegistrationCatalogAndSearch.js',
     'cashierRegistrationRules.js', 'cashierScanSignal.js', 'useTitle31Watch.js', 'useSatelliteVoucher.js',
+    'expiredIdStopClient.js',
   ),
   vault: own(
     'CageVaultMarkersDrawer.jsx', 'CageMainVaultTab.jsx', 'CageDropReconciliationTab.jsx',

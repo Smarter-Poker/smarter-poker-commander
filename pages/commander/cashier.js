@@ -48,10 +48,12 @@ const CashierRuntimeEffects = dynamic(() => import('../../src/components/command
 const CashierTransactionLogPanel = dynamic(() => import('../../src/components/commander/cashier/CashierTransactionLogPanel'), { ssr: false });
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { usePinPadKeys } from '../../src/lib/commander/usePinPadKeys';
+import useCashierIdExpiredStop from '../../src/components/commander/cashier/useCashierIdExpiredStop';
 import { apiData, readJson } from '../../src/lib/commander/apiShape';
 import { looksLikeTicket, ticketSummary } from '../../src/lib/commander/ticketScan';
 import { dismissCashierMessage, normalizeScanMode, pushCashierMessage, unpromptedScanFlow } from '../../src/lib/commander/cashierFlow';
 import { expectedDrawerCashFromSummary } from '../../src/lib/commander/expectedDrawerCash';
+import { pairedStationName } from '../../src/lib/commander/cashier/stationName';
 
 const loadVoidAction = () => import('../../src/components/commander/cashier/cashierVoidAction');
 const loadCashierDeviceActions = () => import('../../src/components/commander/cashier/cashierDeviceActions');
@@ -81,14 +83,6 @@ const CashierOperationalAlerts = dynamic(() => import('../../src/components/comm
 const PrinterHealthBanner = dynamic(() => import('../../src/components/commander/print/PrinterHealthBanner'), { ssr: false });
 
 const QUICK_AMOUNTS = [50, 100, 200, 300, 500, 1000];
-const readPairedStationName = () => {
-  if (typeof window === 'undefined') return 'Station 01';
-  try {
-    return String(window.localStorage.getItem('commander_station_name') || '').trim() || 'Station 01';
-  } catch {
-    return 'Station 01';
-  }
-};
 
 export default function Cashier() {
   const club = useConfirmationClub();
@@ -246,9 +240,10 @@ export default function Cashier() {
   const [pendingAction, setPendingAction] = useState(null);
 
   const lockPin = useCallback(() => { setVerifiedStaff(null); setPinCacheExpiry(0); }, []);
+  const idStop = useCashierIdExpiredStop({ requestPinFor: (a) => requestPinFor(a), setPinError, setSelectedPlayer, pinStep });
   const isPinCached = () => Boolean(verifiedStaff && Date.now() < pinCacheExpiry);
   const pinCachedNow = isPinCached();
-  const syncStationName = useCallback(() => setStationName(readPairedStationName()), []);
+  const syncStationName = useCallback(() => setStationName(pairedStationName()), []);
 
   const mirrorEmitRef = useRef(null);
   const emitCustomerDisplay = useCallback((snapshot) => {
@@ -509,7 +504,7 @@ export default function Cashier() {
   const isManagerOrOwner = (staff) => hasRole(staff, MANAGER_ROLES);
 
   const requiresManagerDualCustody = (action) => {
-    if (action?.type === 'set_opening_bank') return true;
+    if (action?.type === 'set_opening_bank' || action?.type === 'id_override') return true;
     const threshold = Number.isFinite(Number(dualCustodyThreshold)) ? Number(dualCustodyThreshold) : 500;
     const payoutThreshold = Number.isFinite(Number(payoutDualCustodyThreshold)) ? Number(payoutDualCustodyThreshold) : 5000;
     if (action?.type === 'void') {
@@ -654,13 +649,14 @@ export default function Cashier() {
   });
 
   // === Execute Actions ===
-  const executeAction = async (action, staff) => {
+  const executeAction = async (action, staff, idOverride = null) => {
     if (!club.current()) return setMessage({ type: 'error', text: CLUB_CHANGED });
+    if (action?.type === 'id_override') return idStop.runOverride(action, staff, executeAction);
     if (['addtime', 'membership'].includes(action) && !showClubFeatures) return;
-    if (action === 'buyin') await doBuyIn(staff);
-    else if (action === 'addtime') await doAddTime(staff);
-    else if (action === 'membership') await doUpdateMembership(staff);
-    else if (action?.type === 'cage_op') await doCageOperation(action.payload, staff);
+    if (action === 'buyin') await doBuyIn(staff, idOverride);
+    else if (action === 'addtime') await doAddTime(staff, idOverride);
+    else if (action === 'membership') await doUpdateMembership(staff, idOverride);
+    else if (action?.type === 'cage_op') await doCageOperation(action.payload, staff, idOverride);
     else if (action?.type === 'void') {
       await executeVoid(action.txId, action.voidType, action.details, action.actionLabel, staff, action.reason);
     } else if (action?.type === 'open_drawer_no_sale') {
@@ -685,16 +681,16 @@ export default function Cashier() {
     venueId, setMessage, setShowBuyIn, setCageOpMode, setShowAddTime, setShowMembership, fetchData,
   });
 
-  const doBuyIn = async (staff) => (await loadChipActions()).recordBuyIn(staff, {
-    venueId, showClubFeatures, receiptOptions, setMessage, actionLoading, setActionLoading, selectedPlayer,
+  const doBuyIn = async (staff, idOverride = null) => (await loadChipActions()).recordBuyIn(staff, {
+    ...idStop.opts('buyin', idOverride), venueId, showClubFeatures, receiptOptions, setMessage, actionLoading, setActionLoading, selectedPlayer,
     setShowBuyIn, buyInAmount, setBuyInAmount, payMethod, splitTender, setSplitTender,
     activeSession: activePlayerSession, emitCustomerDisplay, fetchData, moneyAttemptsRef,
     trackAttempt, playSuccessSound, showSuccessPopup, onPrintFailed: setFailedPrintTx,
     onNetworkRetryAvailable: setNetworkRetryAttempt,
   });
 
-  const doCageOperation = async (payload, staff) => (await loadChipActions()).recordCageOperation(payload, staff, {
-    venueId, receiptOptions, setMessage, actionLoading, setActionLoading, setCageOpMode, emitCustomerDisplay,
+  const doCageOperation = async (payload, staff, idOverride = null) => (await loadChipActions()).recordCageOperation(payload, staff, {
+    ...idStop.opts({ type: 'cage_op', payload }, idOverride), venueId, receiptOptions, setMessage, actionLoading, setActionLoading, setCageOpMode, emitCustomerDisplay,
     fetchData, moneyAttemptsRef, trackAttempt, playSuccessSound, showSuccessPopup,
     onPrintFailed: setFailedPrintTx, onNetworkRetryAvailable: setNetworkRetryAttempt,
   });
@@ -706,8 +702,8 @@ export default function Cashier() {
       || null;
   };
 
-  const doAddTime = async (staff) => (await loadMemberSales()).sellTime(staff, {
-    venueId, receiptOptions, timePricingUnavailable, setMessage, actionLoading, setActionLoading,
+  const doAddTime = async (staff, idOverride = null) => (await loadMemberSales()).sellTime(staff, {
+    ...idStop.opts('addtime', idOverride), venueId, receiptOptions, timePricingUnavailable, setMessage, actionLoading, setActionLoading,
     selectedPlayer, setSelectedPlayer, setShowAddTime, setSelectedTime, timePayMethod, emitCustomerDisplay,
     fetchData, getSelectedTimeOption, playSuccessSound, showSuccessPopup,
     onPrintFailed: setFailedPrintTx, onNetworkRetryAvailable: setNetworkRetryAttempt,
@@ -720,8 +716,8 @@ export default function Cashier() {
   const setMembershipPromoInput = (val) => quoteControllersRef.current.setMembershipPromoInput?.(val);
   const setMembershipPromo = (val) => quoteControllersRef.current.setMembershipPromo?.(val);
 
-  const doUpdateMembership = async (staff) => (await loadMemberSales()).sellMembership(staff, {
-    club, venueId, receiptOptions, membershipPricingUnavailable, MEMBERSHIP_TIERS, setMessage, actionLoading,
+  const doUpdateMembership = async (staff, idOverride = null) => (await loadMemberSales()).sellMembership(staff, {
+    ...idStop.opts('membership', idOverride), club, venueId, receiptOptions, membershipPricingUnavailable, MEMBERSHIP_TIERS, setMessage, actionLoading,
     setActionLoading, selectedPlayer, setSelectedPlayer, setShowMembership, selectedTier, memberPayMethod,
     emitCustomerDisplay, fetchData, membershipPromo, membershipQuote, membershipQuoteError, playSuccessSound,
     showSuccessPopup, onPrintFailed: setFailedPrintTx, onNetworkRetryAvailable: setNetworkRetryAttempt,
@@ -1107,9 +1103,10 @@ export default function Cashier() {
             onMirrorDisplay={emitCustomerDisplay} onNotify={setMessage}
             openedByUnpromptedScan={scanOpenedDialog && seatOrTournMode === 'register_tournament'}
             onNoOpenTournaments={() => { setSeatOrTournMode(null); setMessage({ type: 'success', text: 'No Open Tournaments - Player Pulled Up' }); }}
-            onClose={() => { setPendingVoucherToken(''); setSeatOrTournMode(null); }}
+            onClose={() => { setPendingVoucherToken(''); setSeatOrTournMode(null); }} {...idStop.seatProps}
           />
         )}
+        {idStop.dialog}
 
         {showTournamentCashOut && (
           <CashierTournamentCashOutModal key={venueId} venueId={venueId} selectedPlayer={selectedPlayer}
@@ -1123,7 +1120,7 @@ export default function Cashier() {
         )}
 
         {showDrawers && (
-          <CashierDrawersModal key={`drawers-${venueId}`} venueId={venueId} onClose={() => { setShowDrawers(false); setStationName(readPairedStationName()); }} onNotify={setMessage} onChanged={fetchData} />
+          <CashierDrawersModal key={`drawers-${venueId}`} venueId={venueId} onClose={() => { setShowDrawers(false); setStationName(pairedStationName()); }} onNotify={setMessage} onChanged={fetchData} />
         )}
 
         {voidDraft && (

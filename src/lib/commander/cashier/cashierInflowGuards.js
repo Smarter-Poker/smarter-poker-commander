@@ -481,6 +481,25 @@ export async function enforceCashierMemberInflowGuard(supabase, res, params) {
 }
 
 /**
+ * The cashier POST's member inflow guard. At the window a refusal answers the
+ * request ({ answered: true }). A row recorded after the fact (afterTheFact: a
+ * cage-down slip row, money that already changed hands while the cage was
+ * offline) cannot be undone by a refusal, and refusing it would push staff to
+ * enter it untagged and out of the member's Title 31 total, so it is written
+ * with its member and flagged ({ answered: false, flag: <code> }). A check that
+ * cannot run (5xx) still answers, so the row is retried, never written blind.
+ */
+export async function guardCashierMemberInflow(supabase, res, params, { afterTheFact = false } = {}) {
+  if (!afterTheFact) return { answered: await enforceCashierMemberInflowGuard(supabase, res, params), flag: null };
+  const verdict = await checkCashierMemberInflowEligibility(supabase, params);
+  if (!verdict.ok && verdict.status >= 500) {
+    res.status(verdict.status).json(verdict.body);
+    return { answered: true, flag: null };
+  }
+  return { answered: false, flag: verdict.ok ? null : (verdict.body?.code || 'RG_REFUSED') };
+}
+
+/**
  * Item 11: Atomically verify & deduct `commander_members.comp_balance`.
  */
 export async function verifyAndDeductMemberCompBalance(supabase, { venueId, memberId, amount }) {
