@@ -50,7 +50,11 @@ CREATE TABLE public.commander_tournaments (
   tournament_type text, buyin_amount numeric, buyin_fee numeric, starting_chips integer, scheduled_start timestamptz,
   status text, settings jsonb, parent_tournament_id uuid, rebuy_amount numeric, addon_amount numeric, bounty_amount numeric,
   guaranteed_pool numeric, actual_prizepool numeric, payout_structure jsonb, paying_places integer, final_payouts jsonb,
-  leaderboard_id uuid, actual_start timestamptz, ended_at timestamptz
+  leaderboard_id uuid, actual_start timestamptz, ended_at timestamptz,
+  -- What the rebuy and add-on routes read (cashierProbeCharges.mjs, 2026-12-22).
+  allows_rebuys boolean DEFAULT false, rebuy_chips integer, max_rebuys integer, rebuy_end_level integer,
+  current_level integer DEFAULT 0, blind_structure jsonb, allows_addon boolean DEFAULT false, addon_chips integer,
+  addon_at_break integer
 );
 CREATE TABLE public.profiles (id uuid PRIMARY KEY, display_name text);
 -- The columns and the payout_status CHECK the payout and pay routes use, as in production.
@@ -59,7 +63,9 @@ CREATE TABLE public.commander_tournament_entries (
   status text, metadata jsonb, player_id uuid REFERENCES public.profiles, player_name text, finish_position integer,
   rebuy_count integer DEFAULT 0, addon_taken boolean DEFAULT false, total_invested numeric, bounty_winnings numeric NOT NULL DEFAULT 0,
   payout_amount numeric, payout_position integer, payout_status text CHECK (payout_status IN ('paid','unpaid','voided')),
-  paid_at timestamptz, paid_by uuid
+  paid_at timestamptz, paid_by uuid,
+  -- What commander_txn_tournament_rebuy / _addon and commander_adopt_live_entry write.
+  current_chips integer, table_number integer, seat_number integer
 );
 CREATE TABLE public.commander_member_comp_log (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), venue_id integer, type text, amount numeric, created_at timestamptz DEFAULT now()

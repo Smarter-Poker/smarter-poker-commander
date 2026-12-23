@@ -4,9 +4,11 @@
  * The login-bridge probe (loginBridgeProbe.mjs) proves staff can get IN. This
  * proves the cage can do its job once they are in: look a member up the way
  * the cashier scan does, register them into a tournament and take the buy-in,
- * pay that entry a tournament prize and void the payment
- * (cashierProbePayout.mjs), then undo the registration the way staff undo a
- * wrong one. Once per business day it works a cash drawer of its own from open
+ * prove seeding would adopt that entry rather than add a second one
+ * (cashierProbeAdoption.mjs), pay that entry a tournament prize and void the
+ * payment (cashierProbePayout.mjs), take a paid rebuy and add-on each sent
+ * twice with one key and void them (cashierProbeCharges.mjs), then undo the
+ * registration the way staff undo a wrong one. Once per business day it works a cash drawer of its own from open
  * to count (cashierProbeDrawer.mjs). Then it does one of each cage operation
  * (cash game buy-in, sent twice with one key and looked up by that key; chip
  * cash-out; table chip fill; table credit; Add Time on the card; membership
@@ -32,13 +34,17 @@
  *   title31        -> pages/api/cashier/title31.js          (GET)
  *   recordPayout   -> pages/api/tournaments/[id]/payout.js  (PUT)
  *   payPayout, voidPayout -> .../entries/[entryId]/pay.js   (POST)
+ *   rebuy          -> .../entries/[entryId]/rebuy.js        (POST)
+ *   addon          -> .../entries/[entryId]/addon.js        (POST)
  *   drawer, listDrawers   -> pages/api/cashier/drawers.js   (POST, GET)
  *   fillTicket, listTickets -> pages/api/cashier/fills.js   (POST, GET)
  * Each returns { status, body } exactly as the route answered. This module
  * decides what to call, in what order, and what counts as a pass; it reads the
  * database (service client `db`) only to check config, refuse a non-sandbox
- * venue and confirm what the routes wrote. Its one direct write takes its own
- * cancelled chip runner ticket back out of the sandbox's settings.
+ * venue and confirm what the routes wrote. Its direct writes: its own cancelled
+ * chip runner ticket taken back out of the sandbox's settings, the seeding
+ * adoption call (commander_adopt_live_entry) on its own entry, and that
+ * entry's metadata put back after it.
  *
  * Fail closed: the sandbox guard runs before any write is invoked, and every
  * guard failure is a refusal that writes nothing.
@@ -64,6 +70,8 @@ import {
   PROBE_VOID_REASON, answeredOk, describe, errorCode, instant, refusedStep, single, toCents, verdict,
 } from './cashierProbeShared.mjs';
 import { ticketCheck } from './cashierProbeTicket.mjs';
+import { CHARGE_KEY_PATTERN, chargeCheck } from './cashierProbeCharges.mjs';
+import { adoptionCheck } from './cashierProbeAdoption.mjs';
 import { extendedChecks } from './cashierProbeExtended.mjs';
 
 export const RUNBOOK_PATH = 'docs/runbooks/cashier.md';
@@ -204,6 +212,8 @@ export function isProbeLedgerRow(row, config, memberTag) {
   const prefix = `cashier:${config.venueId}:`;
   if (key.startsWith(`${prefix}cashier-probe:`)) return true;
   const tagged = String(row.notes || '').includes(memberTag);
+  // A rebuy or add-on keeps the key it was sent with (cashierProbeCharges.mjs).
+  if (CHARGE_KEY_PATTERN.test(key)) return tagged && String(row.tournament_id) === config.tournamentId;
   if (key.startsWith('tournament_register:') || payoutEntryOf(row)) return tagged && String(row.tournament_id) === config.tournamentId;
   const sale = key.startsWith(prefix) ? key.slice(prefix.length).match(/^(prepaid|membership)_(.+)$/) : null;
   return Boolean(sale) && UUID.test(sale[2]) && tagged
@@ -380,6 +390,8 @@ export async function runCashierProbe(deps) {
   let before = null;
   const booksNow = async (expect) => booksDrift(before, await readBooks(), expect);
   const payouts = payoutCheck({ db, invoke, staff, config, tournament, memberTag, step, booksNow });
+  const charges = chargeCheck({ db, invoke, staff, config, memberTag, step, skip, booksNow, newId });
+  const adoption = adoptionCheck({ db, config, step });
   const tickets = ticketCheck({ db, invoke, staff, config, step, amount: OPERATION_AMOUNT, tableNumber: PROBE_TABLE_NUMBER });
   const extended = extendedChecks({ db, invoke, staff, config, step, amount: OPERATION_AMOUNT });
   const drawers = drawerCheck({
@@ -538,14 +550,23 @@ export async function runCashierProbe(deps) {
       : { detail: `buy-in ${expectedAmount} tagged to the member`, value: data.id };
   });
 
-  // 7. Pay that entry a prize, and take it back. Not on books already wrong.
-  if (before && buyIn.ok) await payouts.run(entryId, buyIn.value);
-  else skip('payout', 'not started: the registration or the books before it are not as they should be', 'STOPPED');
+  // 7. Seeding adopts that entry instead of adding a second one. Moves no money.
+  await adoption.run(entryId);
 
-  // 8. Undo, always attempted once an entry exists.
+  // 8. Pay that entry a prize, and take it back; then a paid rebuy and add-on,
+  // each retried with its key, and taken back. Not on books already wrong.
+  if (before && buyIn.ok) {
+    await payouts.run(entryId, buyIn.value);
+    await charges.run(entryId, buyIn.value, expectedAmount);
+  } else {
+    skip('payout', 'not started: the registration or the books before it are not as they should be', 'STOPPED');
+    for (const name of ['rebuy', 'addon']) skip(name, 'not started: the registration or the books before it are not as they should be', 'STOPPED');
+  }
+
+  // 9. Undo, always attempted once an entry exists.
   await undo('undo', entryId);
 
-  // 9. Prove the undo: entry cancelled, buy-in voided, nothing live left.
+  // 10. Prove the undo: entry cancelled, buy-in voided, nothing live left.
   await step('confirm_undo', async () => {
     const [{ data: entry, error: eErr }, { data: cash, error: cErr }] = await Promise.all([
       db.from('commander_tournament_entries').select('id, status').eq('id', entryId).maybeSingle(),
@@ -559,7 +580,7 @@ export async function runCashierProbe(deps) {
     return problems.length ? { ok: false, detail: problems.join('; '), code: 'UNDO_INCOMPLETE' } : { detail: 'entry cancelled, buy-in voided' };
   });
 
-  // 10. The drawer of the day, then one of each cage operation.
+  // 11. The drawer of the day, then one of each cage operation.
   await cageOperations();
   return finish();
 

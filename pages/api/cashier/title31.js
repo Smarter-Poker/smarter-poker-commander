@@ -52,7 +52,26 @@ function roundMoney(value) {
 }
 
 const MAX_PLAYER_NAME_LENGTH = 120;
-const MEMBER_HISTORY_LIMIT = 500;
+
+/**
+ * The ledger columns this check reads for a business day (exported 2026-12-22
+ * for the nightly Title 31 comparison, cageReconciliationCheck.js, so both
+ * read the same row shape).
+ */
+export const TITLE31_ROW_COLUMNS = 'id, session_id, player_name, type, amount, payment_method, notes, voided_at, created_at, prepaid_receipt_id, prepaid_void_receipt_id';
+
+/**
+ * Who a ledger row belongs to for ONE member's Title 31 total: the member when
+ * the row is in that member's settlement history (`settledIds`), else the
+ * member resolveLinkedMembers found (`linked`), else null. Pure. Exported
+ * 2026-12-22 so the nightly comparison decides ownership with this exact rule.
+ */
+export function title31OwnerOf(memberId, settledIds, linked) {
+  return (row) => (settledIds.has(row.id) ? memberId : linked.get(row.id) ?? null);
+}
+
+/** How many settlement receipts one member lookup reads. */
+export const MEMBER_HISTORY_LIMIT = 500;
 
 /** The receipt fields commander_member_cashier_history returns. */
 export const MEMBER_HISTORY_COLUMNS = 'id, type, amount, notes, created_at, voided_at, payment_method';
@@ -166,7 +185,7 @@ function cageRow(p, extra = {}) {
 }
 
 /** One person's Title 31 row from the rows given, or null when none count. */
-function aggregateAsOnePlayer(rows, memberId, playerName, matchedBy) {
+export function aggregateAsOnePlayer(rows, memberId, playerName, matchedBy) {
   if (!rows.length) return null;
   const day = evaluateTitle31DailyCash(rows.map((row) => ({ ...row, player_id: memberId, player_name: playerName })));
   const p = day.players[0];
@@ -243,7 +262,7 @@ export default async function handler(req, res) {
 
     const txRows = await readSnapshotRows(() => getSupabase()
       .from('commander_cash_transactions')
-      .select('id, session_id, player_name, type, amount, payment_method, notes, voided_at, created_at, prepaid_receipt_id, prepaid_void_receipt_id')
+      .select(TITLE31_ROW_COLUMNS)
       .eq('venue_id', venue_id)
       .is('voided_at', null)
       .gte('created_at', bounds.start)
@@ -299,7 +318,7 @@ export default async function handler(req, res) {
     if (linkedErr) throw linkedErr;
     const settledForMember = new Set((linkedReceipts || []).map((row) => row.id));
     const linked = await resolveLinkedMembers(getSupabase(), venue_id, txRows);
-    const ownerOf = (row) => (settledForMember.has(row.id) ? memberId : linked.get(row.id) ?? null);
+    const ownerOf = title31OwnerOf(memberId, settledForMember, linked);
 
     const memberRows = txRows.filter((row) => ownerOf(row) === memberId);
     const member = aggregateAsOnePlayer(memberRows, memberId, memberName, 'member');
