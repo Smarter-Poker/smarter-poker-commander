@@ -131,8 +131,8 @@ describe('Law 5: Zero raw template interpolation inside .or() in checkin/self.js
 });
 
 describe('Law 6: Cryptographic OTP in verify-sms.js & zero unverified JWT sub parsing in apiRateLimit.js', () => {
-  it('pages/api/commander/verify-sms.js mints no weak code, uses timingSafeEqual, expiry, and no fail-open bypass', () => {
-    const src = stripComments(read('pages/api/commander/verify-sms.js'));
+  it('pages/api/verify-sms.js mints no weak code, uses timingSafeEqual, expiry, and no fail-open bypass', () => {
+    const src = stripComments(read('pages/api/verify-sms.js'));
     expect(src).not.toMatch(/\bMath\.random\s*\(/);
     // 2026-12-19: the route mints the 6-digit code itself with a CSPRNG and
     // texts it through the vendored sendSMS (World Hub Twilio relay).

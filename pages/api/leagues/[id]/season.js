@@ -387,7 +387,7 @@ async function handleView(req, res, league, staff) {
   if (view === 'roster_requests') {
     const { data: dbReqs, error: rrErr } = await sb
       .from('commander_league_roster_requests')
-      .select('id, team_name, captain_user_id, captain_name, request_type, target_player_name, replacing_player_name, notes, status, review_note, reviewed_by_staff, reviewed_at, created_at')
+      .select('id, team_name, captain_user_id, captain_name, request_type, target_player_name, replacing_player_name, notes, status, review_note, reviewed_by_staff_id, reviewed_at, created_at')
       .eq('league_id', league.id)
       .order('created_at', { ascending: false })
       .limit(200);
@@ -624,7 +624,14 @@ async function handleAction(req, res, league, staff) {
   if (STANDINGS_CHANGING_ACTIONS.includes(action) && await standingsArePublished(league)) {
     return sendError(res, 409, 'STANDINGS_FINALIZED', 'The Final Standings Are Published For Review. Reopen Them First To Change Points Or Players');
   }
-  return fn(req, res, league, staff, body, action);
+  try {
+    return await fn(req, res, league, staff, body, action);
+  } finally {
+    // The public board reads a stored copy. Every action can change what it
+    // shows (rules, visibility, status, players), so none has to remember to.
+    invalidateLeagueBoardCache(league.id);
+    await invalidateDbBoardSnapshot(getSupabase(), league.id);
+  }
 }
 
 /**
@@ -2237,9 +2244,10 @@ async function actLaunchTocFinale(req, res, league, staff, body) {
     .insert({
       venue_id: venueId,
       name,
-      // The game (NLH, PLO) is the variant; the type is the format.
+      // The format (what the CHECK allows). The game goes in variant, as the
+      // season schedule generator writes it.
       tournament_type: 'freezeout',
-      variant: cfg.game_variant || 'NLH',
+      variant: cfg.game_variant,
       buyin_amount: buyinAmount,
       buyin_fee: 0,
       starting_chips: cfg.championship_base_stack || 20000,
@@ -2250,6 +2258,7 @@ async function actLaunchTocFinale(req, res, league, staff, body) {
         league_ids: [league.id],
         is_toc_finale: true,
         source_league_id: league.id,
+        game_variant: cfg.game_variant,
       },
     })
     .select('id, name, scheduled_start')
@@ -2274,37 +2283,48 @@ async function actLaunchTocFinale(req, res, league, staff, body) {
   const { error: eErr } = await sb.from('commander_tournament_entries').insert(entryRows);
   if (eErr) throw eErr;
 
-  let printJobsQueued = 0;
-  try {
-    const voucherLines = qualifiers.slice(0, 60).map((q) => ({
+  // Vouchers are 'custom' jobs: the job_type CHECK has no voucher type, and the
+  // Print Station prints a custom job by its receipt_kind.
+  const { timeZone } = await fetchVenueBusinessContext(sb, venueId);
+  const startsLabel = new Date(tournament.scheduled_start || scheduledStart)
+    .toLocaleString('en-US', { timeZone: timeZone || 'America/Chicago', dateStyle: 'medium', timeStyle: 'short' });
+  const voucherJobs = qualifiers.map((q) => {
+    const playerName = q.player_name || 'Qualifier';
+    const chips = Number(q.championship_chips) || Number(cfg.championship_base_stack) || 20000;
+    return {
       venue_id: venueId,
+      tournament_id: tournament.id,
       job_type: 'custom',
       status: 'queued',
-      source: 'league_finale',
-      title: 'Finale Seat Voucher',
+      source: 'toc_seat_voucher',
+      title: `TOC Seat Voucher: ${playerName}`,
       receipt_count: 1,
       created_by: staffUuid(staff),
       payload: {
         receipts: [{
           receipt_kind: 'cashier_receipt',
+          voucher_kind: 'toc_seat_voucher',
           venueName: staff?.venue_name || 'Club Commander',
-          title: 'Finale Seat Voucher',
-          subtitle: tournament.name,
+          title: 'TOC Finale Seat Voucher',
+          subtitle: league.name,
           lines: [
-            { label: 'Player', value: q.player_name || 'Qualifier' },
-            { label: 'League', value: league.name },
-            { label: 'Rank', value: String(q.rank ?? '') },
-            { label: 'Points', value: String(q.points ?? '') },
+            { label: 'Player', value: playerName },
+            { label: 'Event', value: tournament.name },
+            { label: 'Starts', value: startsLabel },
+            { label: 'League Rank', value: String(q.rank ?? '') },
+            { label: 'League Points', value: String(q.points ?? '') },
           ],
-          total: `Starting Chips ${(Number(q.championship_chips) || Number(cfg.championship_base_stack) || 20000).toLocaleString('en-US')}`,
-          footer: ['Smarter.Poker Club Commander'],
+          total: `${chips.toLocaleString('en-US')} Chips`,
+          footer: ['Present This Voucher At Registration', 'Smarter.Poker Club Commander'],
         }],
       },
-    }));
-    const { error: pErr } = await sb.from('commander_print_jobs').insert(voucherLines);
-    if (pErr) console.warn('[leagues/season] finale voucher print warning:', pErr.message || pErr);
-    else printJobsQueued = voucherLines.length;
-  } catch { /* non-fatal if print jobs table unavailable in mocks */ }
+    };
+  });
+  // The finale and its entries are saved by now, so a printing fault is
+  // reported in the answer instead of failing the launch.
+  const { error: printErr } = await sb.from('commander_print_jobs').insert(voucherJobs);
+  if (printErr) console.error('[leagues/season] TOC vouchers were not queued:', printErr.message || printErr);
+  const printJobsQueued = printErr ? 0 : voucherJobs.length;
 
   await writeLeagueAudit(
     sb,
@@ -2322,6 +2342,7 @@ async function actLaunchTocFinale(req, res, league, staff, body) {
       tournament_name: tournament.name,
       registered_count: qualifiers.length,
       print_jobs_queued: printJobsQueued,
+      print_error: printErr ? 'Seat Vouchers Were Not Sent To The Print Station' : null,
     },
   });
 }
@@ -2503,8 +2524,8 @@ async function actMergeDuplicateAlias(req, res, league, staff, body) {
 async function actReviewRosterRequest(req, res, league, staff, body) {
   if (!requireRole(res, staff, LEAGUE_SUPERVISOR_ROLES, 'Reviewing Roster Requests')) return;
   const requestId = String(body.request_id || '').trim();
-  const decision = body.decision === 'approved' ? 'approved' : (body.decision === 'rejected' ? 'rejected' : '');
-  if (!requestId || !decision) {
+  const { decision } = body;
+  if (!requestId || !['approved', 'rejected'].includes(decision)) {
     return sendError(res, 400, 'VALIDATION_ERROR', 'Request Id And Decision (approved Or rejected) Required');
   }
   const sb = getSupabase();
@@ -2527,7 +2548,7 @@ async function actReviewRosterRequest(req, res, league, staff, body) {
         .update({
           status: decision,
           review_note: reviewNote,
-          reviewed_by_staff: reviewer,
+          reviewed_by_staff_id: staffUuid(staff),
           reviewed_at: reviewedAt,
         })
         .eq('id', requestId)
@@ -2535,7 +2556,7 @@ async function actReviewRosterRequest(req, res, league, staff, body) {
         .select('*')
         .maybeSingle();
       if (updErr) throw updErr;
-      updatedReq = updRow || { ...dbRow, status: decision, review_note: reviewNote, reviewed_by_staff: reviewer, reviewed_at: reviewedAt };
+      updatedReq = updRow || { ...dbRow, status: decision, review_note: reviewNote, reviewed_by_staff_id: staffUuid(staff), reviewed_at: reviewedAt };
     }
   }
 

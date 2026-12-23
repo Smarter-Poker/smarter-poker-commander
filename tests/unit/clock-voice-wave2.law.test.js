@@ -206,7 +206,8 @@ describe('Clock & Studio Voice Wave 2 Master Suite Laws', () => {
 
     const phone = read('pages/commander/tournaments/[id]/phone.js');
     expect(phone).toContain('phone-lang-toggle');
-    expect(phone).toContain('/break-alert');
+    expect(phone).toContain('registerBreakAlert');
+    expect(read('src/lib/commander/breakAlertClient.js')).toContain('/break-alert');
 
     const streamOverlay = read('pages/commander/displays/stream-overlay.js');
     expect(streamOverlay).toContain('commander-obs-events');

@@ -2730,7 +2730,8 @@ async function handleGenerateWinnerRecap(req, res, supabase, freeroll, guard) {
           content_type: 'text',
           post_type: 'announcement',
           is_approved: false,
-          visibility: 'draft',
+          // Unapproved and for page admins only: the visibility CHECK has no 'draft'.
+          visibility: 'admins',
           metadata: {
             source: 'freeroll_winner_recap',
             freeroll_id: freeroll.id,

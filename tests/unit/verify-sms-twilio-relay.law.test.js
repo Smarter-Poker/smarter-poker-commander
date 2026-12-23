@@ -27,7 +27,7 @@ vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMIT
 useRelayEnv();
 process.env.COMMANDER_SMS_HMAC_SECRET = 'sms-relay-law-secret';
 
-const { default: handler } = await import('../../pages/api/commander/verify-sms.js');
+const { default: handler } = await import('../../pages/api/verify-sms.js');
 
 beforeEach(() => {
   relay.reset();
@@ -95,9 +95,9 @@ describe('LAW: verification codes are texted through Twilio via the World Hub re
   });
 
   it('the route source mints its own code, uses the vendored sendSMS and names no other provider', () => {
-    const src = readFileSync(new URL('../../pages/api/commander/verify-sms.js', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../pages/api/verify-sms.js', import.meta.url), 'utf8');
     expect(src).toMatch(/crypto\.randomInt\(100000, 1000000\)/);
-    expect(src).toMatch(/from '\.\.\/\.\.\/\.\.\/src\/lib\/commander\/twilio'/);
+    expect(src).toMatch(/from '\.\.\/\.\.\/src\/lib\/commander\/twilio'/);
     expect(src).toMatch(/sendSMS\(formattedPhone/);
     expect(src).not.toMatch(/api\.[a-z]+\.dev|_API_KEY/);
   });

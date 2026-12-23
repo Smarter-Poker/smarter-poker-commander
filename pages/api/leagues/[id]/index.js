@@ -14,6 +14,8 @@ import { PUBLIC_LEAGUE_COLUMNS, isPublicLeague, publicLeague } from '../active';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { sanitizeScoringSystemInput, parseLeagueConfig, rulesWithSeasonState, resolvePlayerAlias } from '../../../../src/lib/commander/leagueConfig';
 import { approveLockedChange, writeLeagueAudit, VALID_LEAGUE_STATUSES } from '../../../../src/lib/commander/leagueOps';
+import { invalidateLeagueBoardCache } from '../../../../src/lib/commander/leaguePhase6';
+import { invalidateDbBoardSnapshot } from '../../../../src/lib/commander/leaguePhase7';
 import { syncLeagueWithFinishedEvents, upcomingLeagueEvents } from '../../../../src/lib/commander/leagueStandings';
 
 let _supabase = null;
@@ -263,6 +265,9 @@ async function updateLeague(req, res, staff) {
     if (updErr) throw updErr;
 
     if (updated) {
+      // The public board serves a stored copy; it must not outlive this edit.
+      invalidateLeagueBoardCache(id);
+      await invalidateDbBoardSnapshot(getSupabase(), id);
       const changed = Object.keys(updates);
       const before = Object.fromEntries(changed.map(k => [k, existing[k] ?? null]));
       await writeLeagueAudit(getSupabase(), updated, staff, updates.scoring_system !== undefined ? 'rules_edited' : 'league_edited',
