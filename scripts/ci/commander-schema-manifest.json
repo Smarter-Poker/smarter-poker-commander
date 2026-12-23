@@ -2,8 +2,9 @@
   "schemaVersion": 2,
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
-  "generatedAt": "2026-12-06",
-  "tableCount": 155,
+  "generatedAt": "2026-12-23",
+  "tableCount": 170,
+  "rpcCount": 147,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -231,11 +232,11 @@
     },
     "commander_clock_presets": {
       "created_at": "string | null",
-      "display_options": "NonNullable<Json>",
+      "display_options": "Json",
       "id": "string",
       "is_default": "boolean | null",
       "name": "string",
-      "theme": "NonNullable<Json>",
+      "theme": "Json",
       "updated_at": "string | null",
       "venue_id": "number | null"
     },
@@ -365,9 +366,9 @@
       "closed_by_name": "string | null",
       "created_at": "string",
       "id": "string",
-      "report_snapshot": "NonNullable<Json>",
+      "report_snapshot": "Json",
       "shift_notes": "string | null",
-      "totals": "NonNullable<Json>",
+      "totals": "Json",
       "venue_id": "number"
     },
     "commander_dealer_bookings": {
@@ -425,7 +426,8 @@
       "name": "string",
       "skill_level": "number | null",
       "user_id": "string | null",
-      "venue_id": "number | null"
+      "venue_id": "number | null",
+      "is_sandbox": "boolean"
     },
     "commander_display_takeovers": {
       "created_at": "string",
@@ -462,7 +464,7 @@
       "deposit_required": "number | null",
       "description": "string | null",
       "id": "string",
-      "images": "NonNullable<Json>",
+      "images": "Json",
       "name": "string",
       "service_area": "string[]",
       "vendor_id": "string | null",
@@ -821,7 +823,7 @@
       "game_type": "string",
       "group_id": "string",
       "guest_limit": "number | null",
-      "host_id": "string",
+      "host_id": "string | null",
       "id": "string",
       "location_notes": "string | null",
       "max_players": "number | null",
@@ -879,7 +881,7 @@
       "member_count": "number | null",
       "messenger_conversation_id": "string | null",
       "name": "string",
-      "owner_id": "string",
+      "owner_id": "string | null",
       "profile_photo_url": "string | null",
       "promoted_to_club_id": "string | null",
       "promotion_approved_at": "string | null",
@@ -946,7 +948,7 @@
       "comments_count": "number | null",
       "content": "string",
       "created_at": "string",
-      "data": "NonNullable<Json>",
+      "data": "Json",
       "group_id": "string",
       "hidden_at": "string | null",
       "hidden_by": "string | null",
@@ -1111,11 +1113,11 @@
     },
     "commander_league_board_snapshots": {
       "league_id": "string",
-      "venue_id": "number | null",
-      "etag": "string",
-      "board_json": "Json",
+      "venue_id": "number",
       "computed_at": "string",
-      "expires_at": "string"
+      "board_version": "number",
+      "snapshot": "Json",
+      "updated_at": "string"
     },
     "commander_league_event_overrides": {
       "id": "string",
@@ -1176,12 +1178,13 @@
       "dispute_updates_enabled": "boolean",
       "quiet_hours_start": "string",
       "quiet_hours_end": "string",
-      "updated_at": "string"
+      "updated_at": "string",
+      "id": "string"
     },
     "commander_league_roster_requests": {
       "id": "string",
       "league_id": "string",
-      "venue_id": "number | null",
+      "venue_id": "number",
       "team_name": "string",
       "captain_user_id": "string",
       "captain_name": "string",
@@ -1191,17 +1194,18 @@
       "notes": "string | null",
       "status": "string",
       "review_note": "string | null",
-      "reviewed_by_staff": "string | null",
       "reviewed_at": "string | null",
-      "created_at": "string"
+      "created_at": "string",
+      "reviewed_by_staff_id": "string | null"
     },
     "commander_league_sponsor_events": {
       "id": "string",
       "league_id": "string",
-      "venue_id": "number | null",
+      "venue_id": "number",
       "event_type": "string",
       "surface": "string",
-      "created_at": "string"
+      "created_at": "string",
+      "event_date": "string"
     },
     "commander_league_standings": {
       "best_finish": "number | null",
@@ -1266,7 +1270,7 @@
       "reason": "string | null",
       "type": "string",
       "venue_id": "number",
-      "applied_comp_multiplier": "numeric"
+      "applied_comp_multiplier": "number | null"
     },
     "commander_member_events": {
       "created_at": "string",
@@ -1313,7 +1317,12 @@
       "id": "string",
       "last_name": "string | null",
       "phone": "string",
-      "venue_id": "number"
+      "venue_id": "number",
+      "waiver_accepted": "boolean",
+      "waiver_signature_data": "string | null",
+      "waiver_signed_at": "string | null",
+      "waiver_signer_name": "string | null",
+      "waiver_version": "string | null"
     },
     "commander_members": {
       "address": "Json | null",
@@ -1369,38 +1378,38 @@
       "waiver_version": "string | null",
       "id_exception_approved_at": "string | null",
       "referred_by_member_id": "string | null",
-      "earned_tier": "text",
-      "earned_tier_label": "text",
-      "earned_tier_color": "text",
-      "earned_points": "integer",
-      "earned_spendable_points": "integer",
-      "earned_cadence_bucket": "text",
-      "earned_rules_revision": "text",
-      "earned_computed_at": "timestamp with time zone",
-      "household_primary_member_id": "uuid"
+      "earned_tier": "string | null",
+      "earned_tier_label": "string | null",
+      "earned_tier_color": "string | null",
+      "earned_points": "number",
+      "earned_spendable_points": "number",
+      "earned_cadence_bucket": "string | null",
+      "earned_rules_revision": "string | null",
+      "earned_computed_at": "string | null",
+      "household_primary_member_id": "string | null"
     },
     "commander_membership_gift_passes": {
-      "id": "uuid",
-      "venue_id": "bigint",
-      "plan_id": "uuid",
-      "plan_name": "text",
-      "plan_tier": "text",
-      "gift_code": "text",
-      "amount_paid": "numeric",
-      "payment_method": "text",
-      "purchaser_member_id": "uuid",
-      "purchaser_name": "text",
-      "recipient_name": "text",
-      "status": "text",
-      "operation_id": "uuid",
-      "transaction_id": "uuid",
-      "redeemed_by_member_id": "uuid",
-      "redeemed_at": "timestamp with time zone",
-      "voided_at": "timestamp with time zone",
-      "expires_at": "timestamp with time zone",
-      "issued_by_staff_id": "uuid",
-      "issued_by_name": "text",
-      "created_at": "timestamp with time zone"
+      "id": "string",
+      "venue_id": "number",
+      "plan_id": "string",
+      "plan_name": "string",
+      "plan_tier": "string",
+      "gift_code": "string",
+      "amount_paid": "number",
+      "payment_method": "string",
+      "purchaser_member_id": "string | null",
+      "purchaser_name": "string",
+      "recipient_name": "string",
+      "status": "string",
+      "operation_id": "string",
+      "transaction_id": "string | null",
+      "redeemed_by_member_id": "string | null",
+      "redeemed_at": "string | null",
+      "voided_at": "string | null",
+      "expires_at": "string | null",
+      "issued_by_staff_id": "string | null",
+      "issued_by_name": "string",
+      "created_at": "string"
     },
     "commander_membership_holds": {
       "created_at": "string",
@@ -1448,7 +1457,8 @@
       "tournament_discount_pct": "number | null",
       "updated_at": "string | null",
       "venue_id": "number",
-      "duo_discount_pct": "integer"
+      "duo_discount_pct": "number",
+      "commander_membership_plan_term": "{ (computed)"
     },
     "commander_membership_promo_codes": {
       "code": "string",
@@ -1678,7 +1688,7 @@
       "error": "string | null",
       "id": "string",
       "job_type": "string",
-      "payload": "NonNullable<Json>",
+      "payload": "Json",
       "printed_at": "string | null",
       "printed_by": "string | null",
       "receipt_count": "number",
@@ -1802,20 +1812,20 @@
       "operation_id": "string",
       "venue_id": "number",
       "voided_at": "string | null",
-      "fair_market_value_usd": "numeric",
-      "void_reason": "text"
+      "fair_market_value_usd": "number",
+      "void_reason": "string | null"
     },
     "commander_reward_season_archives": {
-      "id": "uuid",
-      "venue_id": "bigint",
-      "member_id": "uuid",
-      "cadence_bucket": "text",
-      "final_points": "integer",
-      "final_tier": "text",
-      "final_tier_label": "text",
-      "carryover_points": "integer",
-      "soft_landing_tier": "text",
-      "archived_at": "timestamp with time zone"
+      "id": "string",
+      "venue_id": "number",
+      "member_id": "string",
+      "cadence_bucket": "string",
+      "final_points": "number",
+      "final_tier": "string",
+      "final_tier_label": "string",
+      "carryover_points": "number",
+      "soft_landing_tier": "string | null",
+      "archived_at": "string"
     },
     "commander_reward_seat_intervals": {
       "ended_at": "string | null",
@@ -1837,7 +1847,7 @@
       "stock": "number | null",
       "updated_at": "string",
       "venue_id": "number",
-      "fair_market_value_usd": "numeric"
+      "fair_market_value_usd": "number | null"
     },
     "commander_reward_tier_events": {
       "acknowledged_at": "string | null",
@@ -1860,7 +1870,7 @@
       "is_default": "boolean | null",
       "last_applied_at": "string | null",
       "name": "string",
-      "tables": "NonNullable<Json>",
+      "tables": "Json",
       "updated_at": "string | null",
       "venue_id": "number | null"
     },
@@ -2113,7 +2123,8 @@
       "seated_at": "string | null",
       "status": "string | null",
       "table_number": "number",
-      "venue_id": "number"
+      "venue_id": "number",
+      "vacancy_key": "string | null"
     },
     "commander_table_sessions": {
       "amount_paid": "number",
@@ -2142,7 +2153,7 @@
       "total_paused_minutes": "number | null",
       "updated_at": "string",
       "venue_id": "number | null",
-      "applied_seat_discount_pct": "numeric"
+      "applied_seat_discount_pct": "number | null"
     },
     "commander_tables": {
       "assigned_at": "string | null",
@@ -2166,7 +2177,8 @@
       "table_number": "number",
       "table_purpose": "string | null",
       "tournament_id": "string | null",
-      "venue_id": "number | null"
+      "venue_id": "number | null",
+      "is_sandbox": "boolean"
     },
     "commander_tax_events": {
       "acknowledged_at": "string | null",
@@ -2250,8 +2262,8 @@
       "table_number": "number | null",
       "total_invested": "number | null",
       "tournament_id": "string | null",
-      "applied_tournament_discount_pct": "numeric",
-      "applied_tournament_discount_amount": "numeric"
+      "applied_tournament_discount_pct": "number | null",
+      "applied_tournament_discount_amount": "number | null"
     },
     "commander_tournament_leaderboards": {
       "created_at": "string | null",
@@ -2497,10 +2509,10 @@
       "store_enabled": "boolean",
       "streak_bonus": "number",
       "streak_days": "number",
-      "soft_landing_mode": "text",
-      "carryover_pct": "integer",
-      "anniversary_bonus": "integer",
-      "points_inactivity_expiry_months": "integer"
+      "soft_landing_mode": "string",
+      "carryover_pct": "number",
+      "anniversary_bonus": "number",
+      "points_inactivity_expiry_months": "number"
     },
     "commander_venue_settings": {
       "auto_comp_rate": "number | null",
@@ -2559,7 +2571,8 @@
       "signup_method": "string | null",
       "stakes": "string | null",
       "status": "string | null",
-      "venue_id": "number | null"
+      "venue_id": "number | null",
+      "commander_cash_waitlist_row": "boolean | null (computed)"
     },
     "commander_waitlist_closed_games": {
       "closed_at": "string",
@@ -2688,9 +2701,9 @@
       "name": "string",
       "onboarding_step": "number | null",
       "phone": "string | null",
-      "pnm_basic_location_status": "string | null",
-      "pnm_sync_venue_integrity_state_from_row": "undefined | null",
-      "pnm_venue_missing_fields": "string[] | null",
+      "pnm_basic_location_status": "string | null (computed)",
+      "pnm_sync_venue_integrity_state_from_row": "undefined | null (computed)",
+      "pnm_venue_missing_fields": "string[] | null (computed)",
       "poker_atlas_url": "string | null",
       "poker_tables": "number | null",
       "pokeratlas_slug": "string | null",
@@ -2728,7 +2741,8 @@
       "venue_type": "string | null",
       "waitlist_settings": "Json | null",
       "website": "string | null",
-      "zip": "string | null"
+      "zip": "string | null",
+      "is_sandbox": "boolean"
     },
     "profiles": {
       "access_tier": "string | null",
@@ -2767,7 +2781,7 @@
       "favorite_hand_type": "string | null",
       "favorite_venue": "string | null",
       "first_name": "string | null",
-      "friend_preferences": "NonNullable<Json>",
+      "friend_preferences": "Json",
       "friends_count": "number | null",
       "full_name": "string | null",
       "hendon_biggest_cash": "number | null",
@@ -2779,7 +2793,7 @@
       "home_poker_club": "string | null",
       "horse_profile": "Json | null",
       "horse_status": "string | null",
-      "hub_preferences": "NonNullable<Json>",
+      "hub_preferences": "Json",
       "id": "string",
       "instagram": "string | null",
       "is_admin": "boolean | null",
@@ -2806,7 +2820,7 @@
       "login_streak": "number | null",
       "memory_elo": "number | null",
       "memory_games_preferences": "Json | null",
-      "messenger_preferences": "NonNullable<Json>",
+      "messenger_preferences": "Json",
       "mfa_required": "boolean",
       "news_preferences": "Json | null",
       "notification_token": "string | null",
@@ -2818,7 +2832,7 @@
       "player_tags": "string[] | null",
       "poker_near_me_preferences": "Json | null",
       "preferences": "Json | null",
-      "reels_preferences": "NonNullable<Json>",
+      "reels_preferences": "Json",
       "referral_code": "string | null",
       "referred_by": "string | null",
       "role": "string | null",
@@ -2831,7 +2845,7 @@
       "state": "string | null",
       "status": "string | null",
       "status_text": "string | null",
-      "store_preferences": "NonNullable<Json>",
+      "store_preferences": "Json",
       "streak_count": "number | null",
       "streak_days": "number | null",
       "stripe_customer_id": "string | null",
@@ -2841,7 +2855,7 @@
       "total_hands_played": "number | null",
       "training_view_mode": "string | null",
       "trivia_high_score": "number | null",
-      "trivia_preferences": "NonNullable<Json>",
+      "trivia_preferences": "Json",
       "trivia_preferences_revision": "number",
       "trivia_streak": "number | null",
       "twitter": "string | null",
@@ -3031,8 +3045,8 @@
       "featured_tournament": "boolean | null",
       "final_table_deal": "boolean | null",
       "first_button_seat": "number | null",
-      "fn_lobby_cash_key": "string | null",
-      "fn_poker_diamond_plain_cash_table": "boolean | null",
+      "fn_lobby_cash_key": "string | null (computed)",
+      "fn_poker_diamond_plain_cash_table": "boolean | null (computed)",
       "game_length_hours": "number | null",
       "game_mode": "string | null",
       "game_type": "string | null",
@@ -3127,6 +3141,181 @@
       "updated_at": "string | null",
       "voluntary_straddle": "boolean | null",
       "wait_for_big_blind": "boolean"
+    },
+    "club_arena_audit_logs": {
+      "action_type": "string",
+      "amount": "number | null",
+      "club_id": "string | null",
+      "created_at": "string | null",
+      "details": "Json | null",
+      "id": "string",
+      "table_id": "string",
+      "user_id": "string | null"
+    },
+    "club_arena_messages": {
+      "club_id": "string | null",
+      "created_at": "string | null",
+      "id": "string",
+      "message": "string",
+      "metadata": "Json | null",
+      "player_name": "string",
+      "table_id": "string",
+      "user_id": "string | null"
+    },
+    "commander_rate_limits": {
+      "block_reason": "string | null",
+      "blocked_until": "string | null",
+      "endpoint": "string",
+      "id": "string",
+      "identifier": "string",
+      "identifier_type": "string",
+      "is_blocked": "boolean | null",
+      "last_request_at": "string | null",
+      "max_requests": "number | null",
+      "request_count": "number | null",
+      "window_minutes": "number | null",
+      "window_start": "string | null"
+    },
+    "commander_tournament_chip_history": {
+      "chips": "number",
+      "entry_id": "string",
+      "id": "number",
+      "level_index": "number | null",
+      "recorded_at": "string",
+      "tournament_id": "string"
+    },
+    "diamond_transactions": {
+      "amount": "number",
+      "balance_after": "number | null",
+      "counterparty": "string | null",
+      "created_at": "string | null",
+      "description": "string | null",
+      "id": "string",
+      "issuance_class": "string | null",
+      "metadata": "Json | null",
+      "player_line": "string | null (computed)",
+      "reference_id": "string | null",
+      "source": "string | null",
+      "transaction_type": "string | null",
+      "type": "string",
+      "user_id": "string"
+    },
+    "newsletter_subscribers": {
+      "created_at": "string | null",
+      "email": "string",
+      "id": "string",
+      "is_active": "boolean | null",
+      "source": "string | null",
+      "subscribed_at": "string | null",
+      "unsubscribed_at": "string | null",
+      "user_id": "string | null"
+    },
+    "notification_preferences": {
+      "browser_push": "boolean",
+      "created_at": "string | null",
+      "daily_push_cap": "number",
+      "email_enabled": "boolean | null",
+      "id": "string",
+      "marketing_enabled": "boolean | null",
+      "mute_all": "boolean",
+      "preferences": "Json | null",
+      "push_enabled": "boolean | null",
+      "push_type_prefs": "Json",
+      "quiet_hours_end": "number | null",
+      "quiet_hours_start": "number | null",
+      "quiet_hours_tz": "string | null",
+      "sms_enabled": "boolean | null",
+      "social_alerts": "boolean | null",
+      "tournament_alerts": "boolean | null",
+      "training_alerts": "boolean | null",
+      "updated_at": "string | null",
+      "user_id": "string | null"
+    },
+    "premium_feature_access": {
+      "created_at": "string | null",
+      "diamonds_spent": "number",
+      "expires_at": "string",
+      "feature_key": "string",
+      "id": "string",
+      "user_id": "string"
+    },
+    "sms_delivery_receipts": {
+      "created_at": "string",
+      "error_code": "number | null",
+      "error_message": "string | null",
+      "sid": "string",
+      "status": "string",
+      "to_number": "string | null",
+      "updated_at": "string"
+    },
+    "social_conversation_participants": {
+      "context_entity_id": "string | null",
+      "context_entity_type": "string | null",
+      "conversation_id": "string | null",
+      "id": "string",
+      "is_muted": "boolean | null",
+      "is_pinned": "boolean | null",
+      "joined_at": "string | null",
+      "last_read_at": "string | null",
+      "read_receipts_enabled": "boolean | null",
+      "user_id": "string | null"
+    },
+    "social_conversations": {
+      "context_entity_id": "string | null",
+      "context_entity_type": "string | null",
+      "created_at": "string | null",
+      "group_name": "string | null",
+      "id": "string",
+      "is_group": "boolean | null",
+      "is_request": "boolean | null",
+      "last_message_at": "string | null",
+      "last_message_preview": "string | null",
+      "request_sender_id": "string | null",
+      "updated_at": "string | null"
+    },
+    "social_messages": {
+      "content": "string",
+      "conversation_id": "string | null",
+      "created_at": "string | null",
+      "id": "string",
+      "is_deleted": "boolean | null",
+      "is_edited": "boolean | null",
+      "media_metadata": "Json | null",
+      "message_type": "string | null",
+      "read_at": "string | null",
+      "request_id": "string | null",
+      "sender_id": "string | null",
+      "updated_at": "string | null"
+    },
+    "staff_second_factor_policy": {
+      "enforce": "boolean",
+      "note": "string",
+      "scope": "string",
+      "updated_at": "string"
+    },
+    "vip_feature_dismissals": {
+      "dismissed_at": "string | null",
+      "feature_key": "string",
+      "id": "string",
+      "user_id": "string"
+    },
+    "vip_subscriptions": {
+      "cancel_at_period_end": "boolean | null",
+      "cancel_reason": "string | null",
+      "cancel_reason_text": "string | null",
+      "canceled_at": "string | null",
+      "created_at": "string | null",
+      "current_period_end": "string | null",
+      "current_period_start": "string | null",
+      "id": "string",
+      "plan": "string",
+      "price_usd": "number | null",
+      "status": "string",
+      "stripe_customer_id": "string | null",
+      "stripe_subscription_id": "string | null",
+      "tier": "string | null",
+      "updated_at": "string | null",
+      "user_id": "string | null"
     }
   },
   "rpcs": {
@@ -4456,6 +4645,5 @@
       ],
       "sourceMigration": "20261218160712_commander_seeding_adopts_live_entry.sql"
     }
-  },
-  "rpcCount": 147
+  }
 }

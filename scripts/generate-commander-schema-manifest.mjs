@@ -13,6 +13,15 @@
  *   - `rpcs`: every PostgreSQL RPC referenced via `.rpc('<fn>')` parsed from the
  *     `Functions:` block of `public-schema.ts`, preserving existing verified RPC
  *     signatures from the prior manifest when regenerating from a tables-only dump.
+ *
+ * 2026-12-23: the parser only understood `Args:` blocks spread over several
+ * lines. For the one-line form (`Args: { p_key: string }`) it read the RETURN
+ * columns as parameters, so nobody could run this script and the manifest was
+ * edited by hand, which is how it came to list columns production never had.
+ * It now reads every form, keeps reviewed RPC entries and tables reached
+ * through a constant, and marks computed fields (functions PostgREST shows as
+ * columns: they can be read, never written) with `(computed)`. Do not edit the
+ * manifest by hand: a column that is not in the live dump is a write that fails.
  */
 import { readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
@@ -32,11 +41,15 @@ function walkSource(dir, out = []) {
   return out;
 }
 
+export const COMPUTED = ' (computed)';
+
 export function parsePublicTables(schemaTs) {
   const lines = schemaTs.split('\n');
   let inTables = false;
   let currentTable = null;
   let inRow = false;
+  let inInsert = false;
+  let insertable = null;
   const tables = {};
 
   for (const line of lines) {
@@ -62,10 +75,27 @@ export function parsePublicTables(schemaTs) {
       inRow = false;
       continue;
     }
+    if (currentTable && /^\s{8}Insert:\s*\{/.test(line)) {
+      inInsert = true;
+      insertable = new Set();
+      continue;
+    }
+    if (inInsert && /^\s{8}\}/.test(line)) {
+      inInsert = false;
+      for (const col of Object.keys(tables[currentTable])) {
+        if (!insertable.has(col)) tables[currentTable][col] += COMPUTED;
+      }
+      continue;
+    }
+    if (inInsert) {
+      const insertMatch = line.match(/^\s{10}([a-zA-Z0-9_]+)\??:/);
+      if (insertMatch) insertable.add(insertMatch[1]);
+      continue;
+    }
     if (inRow && currentTable) {
       const colMatch = line.match(/^\s{10}([a-zA-Z0-9_]+):\s*(.+)$/);
       if (colMatch) {
-        tables[currentTable][colMatch[1]] = colMatch[2].trim();
+        tables[currentTable][colMatch[1]] = colMatch[2].trim().replace(/^NonNullable<Json>/, 'Json');
       }
     }
   }
@@ -92,6 +122,14 @@ export function parsePublicFunctions(schemaTs) {
     if (inFunctions && /^\s{4}\}/.test(line)) break;
     if (!inFunctions) continue;
 
+    // `name: { Args: { p_key: string }; Returns: Json }` on one line
+    const wholeFn = line.match(/^\s{6}([a-zA-Z0-9_]+):\s*\{\s*Args:\s*(.+?);\s*Returns:.*\}\s*$/);
+    if (wholeFn) {
+      rpcs[wholeFn[1]] = new Set([...wholeFn[2].matchAll(/([a-zA-Z0-9_]+)\??:/g)].map((arg) => arg[1]));
+      currentFn = null;
+      continue;
+    }
+
     const fnMatch = line.match(/^\s{6}([a-zA-Z0-9_]+):\s*[\[{]/);
     if (fnMatch) {
       currentFn = fnMatch[1];
@@ -108,6 +146,16 @@ export function parsePublicFunctions(schemaTs) {
     }
 
     if (/^\s+Args:\s*Record<PropertyKey,\s*never>/.test(line) || /^\s+Args:\s*\{\s*\}/.test(line)) {
+      inArgs = false;
+      continue;
+    }
+
+    const inlineArgs = line.match(/^\s+Args:\s*\{(.*)\}\s*$/);
+    if (inlineArgs) {
+      for (const arg of inlineArgs[1].split(';')) {
+        const name = arg.match(/^\s*([a-zA-Z0-9_]+)\??:/);
+        if (name) rpcs[currentFn].add(name[1]);
+      }
       inArgs = false;
       continue;
     }
@@ -162,7 +210,7 @@ export function collectReferencedTables(rootDir = ROOT) {
     'commander_system_log',
   ]);
 
-  const files = [...walkSource(join(rootDir, 'pages')), ...walkSource(join(rootDir, 'src'))];
+  const files = ['pages', 'src', 'vendor/commander-shared/src'].flatMap((dir) => walkSource(join(rootDir, dir)));
   for (const f of files) {
     const src = readFileSync(f, 'utf8');
     for (const m of src.matchAll(/\.from\(\s*['"]([a-zA-Z0-9_]+)['"]\s*\)/g)) {
@@ -197,11 +245,19 @@ export function buildSchemaManifest({
   const allTables = parsePublicTables(schemaTs);
   const allFunctions = parsePublicFunctions(schemaTs);
 
+  // Names already listed keep their place so a regeneration shows only what
+  // really changed; new names follow in alphabetical order.
+  const inOrder = (names, existing) => {
+    const wanted = new Set(names);
+    const kept = Object.keys(existing || {}).filter((name) => wanted.has(name));
+    return [...kept, ...[...wanted].filter((name) => !kept.includes(name)).sort()];
+  };
+  const existingTables = existingManifest?.tables || {};
   const manifestTables = {};
-  for (const table of [...referencedTables].sort()) {
+  for (const table of inOrder([...referencedTables, ...Object.keys(existingTables)], existingTables)) {
     if (!allTables[table]) continue;
     const cols = {};
-    for (const col of Object.keys(allTables[table]).sort()) {
+    for (const col of inOrder(Object.keys(allTables[table]), existingTables[table])) {
       cols[col] = allTables[table][col];
     }
     manifestTables[table] = cols;
@@ -210,8 +266,16 @@ export function buildSchemaManifest({
   const manifestRpcs = {};
   const existingRpcs = existingManifest?.rpcs || {};
   const rpcNames = new Set([...referencedRpcs, ...Object.keys(existingRpcs)]);
-  for (const fnName of [...rpcNames].sort()) {
-    if (allFunctions[fnName]) {
+  for (const fnName of inOrder(rpcNames, existingRpcs)) {
+    const existing = existingRpcs[fnName];
+    if (allFunctions[fnName] && existing?.params) {
+      // The production build gate (check-production-rpcs.mjs) looks for this
+      // exact list, and the dump merges overloads into one, so a reviewed list
+      // stands while every name in it is still live.
+      const live = allFunctions[fnName].params;
+      const stands = existing.params.every((name) => live.includes(name)) && (existing.params.length > 0 || live.length === 0);
+      manifestRpcs[fnName] = stands ? existing : { ...existing, params: live };
+    } else if (allFunctions[fnName] && !existing) {
       manifestRpcs[fnName] = allFunctions[fnName];
     } else if (existingRpcs[fnName]) {
       // Preserve previously verified RPC metadata if regenerating from a dump
