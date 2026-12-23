@@ -57,10 +57,15 @@ export default async function handler(req, res) {
     // the list instead of a seat has left the game, so their visit ends.
     let seated = [];
     if (!plan.dry_run) {
-      const { data, error } = await getSupabase().from('commander_seats').select('player_id')
-        .eq('game_id', gameId).in('status', ['occupied', 'away']).limit(30);
-      if (error) console.warn('[games/break] seat read warning:', error.message || error);
-      seated = data || [];
+      // A list that cannot be read never stops the break; Close Day ends those visits.
+      try {
+        const { data, error } = await getSupabase().from('commander_seats').select('player_id')
+          .eq('game_id', gameId).in('status', ['occupied', 'away']).limit(30);
+        if (error) throw error;
+        seated = data || [];
+      } catch (err) {
+        console.warn('[games/break] seat read warning:', err?.message || err);
+      }
     }
     if (body.order === 'feeder') plan.order = 'feeder';
     let committed = false;

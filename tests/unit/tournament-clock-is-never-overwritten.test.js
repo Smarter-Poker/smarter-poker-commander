@@ -186,3 +186,19 @@ describe('an undone bust takes its knockout back', () => {
     expect(entry(1).bounties_collected).toBe(4);
   });
 });
+
+it('two saves in the same millisecond never share a version stamp', async () => {
+  const { applyTournamentSettingsPatch } = await import('../../src/lib/commander/tournamentSettingsPatch');
+  const at = '2026-12-23T12:00:00.000Z';
+  const stamps = [];
+  const chain = (row) => new Proxy({}, { get: (_t, key) => {
+    if (key === 'maybeSingle') return async () => ({ data: row, error: null });
+    if (key === 'update') return (payload) => { stamps.push(payload.updated_at); return chain({ id: 't', settings: payload.settings, updated_at: payload.updated_at }); };
+    return () => chain(row);
+  } });
+  vi.useFakeTimers({ now: new Date(at) });
+  try {
+    await applyTournamentSettingsPatch({ from: () => chain({ id: 't', settings: {}, updated_at: at }) }, { tournamentId: 't', venueId: 1, patch: { a: 1 } });
+  } finally { vi.useRealTimers(); }
+  expect(Date.parse(stamps[0])).toBeGreaterThan(Date.parse(at));
+});

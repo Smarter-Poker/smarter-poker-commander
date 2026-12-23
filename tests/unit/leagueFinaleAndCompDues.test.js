@@ -53,7 +53,7 @@ it('launches the finale and queues a voucher for every qualifier', async () => {
   expect(res.body).toMatchObject({ success: true, data: { registered_count: 2, print_jobs_queued: 2 } });
   expect(table('commander_tournaments')[0]).toMatchObject({ tournament_type: 'freezeout', variant: 'PLO', status: 'scheduled' });
   expect(table('commander_print_jobs')).toHaveLength(2);
-  expect(table('commander_print_jobs')[0].payload.receipts[0]).toMatchObject({ receipt_kind: 'cashier_receipt', total: 'Starting Chips 25,000' });
+  expect(table('commander_print_jobs')[0].payload.receipts[0]).toMatchObject({ receipt_kind: 'cashier_receipt', total: '25,000 Chips' });
 });
 
 describe('dues paid from comps', () => {

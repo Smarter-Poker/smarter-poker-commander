@@ -14,6 +14,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { SANDBOX_SOURCES } from '../../../src/lib/commander/tournamentWatch';
+import { fetchTournamentToolSwitches, isToolOn } from '../../../src/lib/commander/tournamentToolSwitches';
 import { dispatchLifecycleStage, lifecycleStageSent } from '../../../src/lib/commander/tournamentLifecycle';
 
 let _supabase = null;
@@ -133,6 +134,13 @@ export default async function handler(req, res) {
     let undelivered = 0;
     const plans = [];
 
+    // Messages go out by themselves only where a manager turned them on.
+    const optedIn = new Map();
+    const roomOptedIn = async (venueId) => {
+      if (!optedIn.has(venueId)) optedIn.set(venueId, isToolOn(await fetchTournamentToolSwitches(supabase, venueId), 'player_reminders'));
+      return optedIn.get(venueId);
+    };
+
     for (const tournament of tournaments) {
       const settings = (tournament.settings && typeof tournament.settings === 'object' && !Array.isArray(tournament.settings))
         ? tournament.settings
@@ -142,6 +150,7 @@ export default async function handler(req, res) {
 
       const dueStages = determineDueStages(tournament, nowMs);
       if (dueStages.length === 0) continue;
+      if (!(await roomOptedIn(tournament.venue_id))) continue;
 
       processed += 1;
       for (const stageId of dueStages) {

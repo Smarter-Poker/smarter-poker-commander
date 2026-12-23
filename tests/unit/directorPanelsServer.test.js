@@ -46,7 +46,7 @@ async function seed({ tournament = {}, entries = [], ...tables } = {}) {
   db = harness.reset({
     commander_staff: [MANAGER],
     poker_venues: [{ id: 7, name: 'Room', timezone: 'America/Chicago' }],
-    commander_venue_settings: [{ venue_id: 7, desk_customization: {}, updated_at: STAMP }],
+    commander_venue_settings: [{ venue_id: 7, desk_customization: { tournament_tools: { player_reminders: true } }, updated_at: STAMP }],
     commander_tournaments: [event(tournament)],
     commander_tournament_entries: entries,
     ...tables,
@@ -270,6 +270,13 @@ describe('7. lifecycle messages', () => {
     await runCron();
     expect(push.send).not.toHaveBeenCalled();
     expect(row().settings.wave7_lifecycle_cadence).toBeUndefined();
+  });
+
+  it('sends nothing by itself in a room that never turned reminders on', async () => {
+    await seed({ tournament: upcoming, entries: players() });
+    db.tables.commander_venue_settings[0].desk_customization = {};
+    expect((await runCron()).statusCode).toBe(200);
+    expect(push.send).not.toHaveBeenCalled();
   });
 
   it('never messages a practice room', async () => {

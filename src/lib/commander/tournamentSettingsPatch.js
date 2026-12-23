@@ -83,7 +83,9 @@ export async function applyTournamentSettingsPatch(supabase, { tournamentId, ven
     if (row.settings && typeof row.settings === 'object' && row.settings.clock_state !== undefined) {
       next.clock_state = row.settings.clock_state;
     }
-    const stamp = new Date().toISOString();
+    // Always later than the stamp just read. Two saves in the same millisecond
+    // would otherwise carry one stamp, and the second would erase the first.
+    const stamp = new Date(Math.max(Date.now(), (Date.parse(row.updated_at) || 0) + 1)).toISOString();
     let q = supabase
       .from('commander_tournaments')
       .update({ settings: next, updated_at: stamp })

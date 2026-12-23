@@ -69,3 +69,8 @@ is `tests/unit/directorPanelsServer.test.js` (real handlers), "UI" is
 14. **Room PA Soundcheck.** Posted an action the takeover route refuses and showed
     success. It now rings each online TV and names any that refused, are muted or
     are blocked. Tests: UI 14.
+
+## Found while putting the branches together
+
+- **Two saves in the same millisecond could erase each other.** `applyTournamentSettingsPatch` writes only if `updated_at` is unchanged, but stamped the row with the current time, which can equal the stamp it read. Two tables finishing a hand together lost one. The new stamp is always later than the one read. Guard: `tournament-clock-is-never-overwritten.test.js`.
+- **Automatic Player Reminders is a room switch, off by default** (Tournament Settings, Tournament Tools). The scheduled reminders never reached anyone before; repairing them must not start messaging players nobody chose to message. The Director's own Send button works either way. Guard: `tournamentToolSwitches.test.js`, `directorPanelsServer.test.js`.
