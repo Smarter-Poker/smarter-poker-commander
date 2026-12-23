@@ -19,6 +19,8 @@ const boundary = vi.hoisted(() => ({
   logAudit: vi.fn(async () => null),
 }));
 
+// The close also tells tablets and TVs their dealers are free; no HTTP in a unit test.
+vi.mock('../../src/lib/commander/dealerRotationSync', () => ({ broadcastDealerRotationSync: vi.fn(async () => undefined) }));
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => boundary.client }));
 vi.mock('../../src/lib/commander/auth', () => {
   const staffGuard = async (_req, res) => {

@@ -6,6 +6,7 @@ tests/e2e/cobalt-dashboard.spec.ts
 tests/e2e/venue-desk-renderer.spec.ts
 tests/e2e/room-opening-authority.spec.ts
 tests/e2e/waitlist-boards.spec.ts
+tests/e2e/waitlist-merge.spec.ts
 tests/e2e/tournament-director-operations.spec.ts
 tests/e2e/tournament-operations-review.spec.ts
 tests/e2e/tournament-setup.spec.ts
@@ -78,6 +79,7 @@ tests/e2e/freerolls-phase5-workflow.spec.ts
 tests/e2e/qr-wave6-ecosystem.spec.ts
 tests/e2e/tablet-dealer-camera-scan-in.spec.ts
 tests/e2e/tablet-quick-claim-and-staff-qr.spec.ts
+tests/e2e/clock-in-badge-then-pin-and-dealer-break-tables.spec.ts
 tests/e2e/tournament-suite-wave4-6.spec.ts
 tests/e2e/qr-wave7-ecosystem.spec.ts
 tests/e2e/floor-call-screen.spec.ts
@@ -88,3 +90,4 @@ tests/e2e/cashier-station-check.spec.ts
 tests/e2e/cage-down-screens.spec.ts
 tests/e2e/expired-id-stop.spec.ts
 tests/e2e/alternates-in-order.spec.ts
+tests/e2e/promo-id-expired.spec.ts

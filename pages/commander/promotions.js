@@ -116,6 +116,7 @@ const MilestoneRewardsPanel = dynamic(
 import {
   isPromoActive, formatHandRankLabel, extractError, sanitizeDuplicatedPromoSettings,
 } from '../../src/components/commander/promotions/tabs/promotionsShared';
+import usePromoIdExpiredStop, { idOverridePayload } from '../../src/components/commander/promotions/usePromoIdExpiredStop';
 
 export { isPromoActive, formatHandRankLabel, sanitizeDuplicatedPromoSettings };
 
@@ -236,6 +237,7 @@ export default function PromotionsPage() {
   const [dualCustodyChallenge, setDualCustodyChallenge] = useState(null);
   const [dualCustodyError, setDualCustodyError] = useState('');
   const [dualCustodyBusy, setDualCustodyBusy] = useState(false);
+  const idStop = usePromoIdExpiredStop();
   // A second tap before the busy state renders must not send a second drop.
   const dropInFlight = useRef(false);
 
@@ -814,7 +816,7 @@ export default function PromotionsPage() {
     }
   }
 
-  async function executeAwardAction(award, action, { idempotencyKey, approverPin } = {}) {
+  async function executeAwardAction(award, action, { idempotencyKey, approverPin, idOverride } = {}) {
     if (!selectedPromoForAwards) return;
     const key = idempotencyKey || makeIdempotencyKey();
     const awardWho = award.player_name || award.profiles?.display_name || 'Player';
@@ -824,6 +826,7 @@ export default function PromotionsPage() {
     try {
       const payload = { action };
       if (approverPin) payload.approver_pin = approverPin;
+      Object.assign(payload, idOverridePayload(idOverride));
       const res = await commanderFetch(`/api/commander/promotions/${selectedPromoForAwards.id}/awards/${award.id}`, {
         method: 'PUT',
         headers: {
@@ -833,13 +836,14 @@ export default function PromotionsPage() {
         body: JSON.stringify(payload),
       });
       const json = await readJson(res);
+      if (idStop.ask(json, { detail: `Pay $${Number(award.prize_value || 0).toLocaleString()} To ${awardWho}`, retry: (ov) => executeAwardAction(award, action, { idempotencyKey: key, approverPin, idOverride: ov }) })) return;
       if (isDualCustodyRequired(res, json)) {
         setDualCustodyChallenge({
           title: 'Approve Promotion Award Payout',
           detail: `Pay $${Number(award.prize_value || 0).toLocaleString()} To ${awardWho}`,
           amount: Number(award.prize_value || 0),
           threshold: extractDualCustodyThreshold(json),
-          onApprove: (pin) => executeAwardAction(award, action, { idempotencyKey: key, approverPin: pin }),
+          onApprove: (pin) => executeAwardAction(award, action, { idempotencyKey: key, approverPin: pin, idOverride }),
         });
         return;
       }
@@ -849,10 +853,15 @@ export default function PromotionsPage() {
           setDualCustodyError(msg);
           return;
         }
+        if (idOverride) {
+          idStop.fail(msg);
+          return;
+        }
         setToast({ type: 'error', text: msg });
         return;
       }
       setDualCustodyChallenge(null);
+      idStop.close();
       setDualCustodyError('');
       setToast({ type: 'success', text: json?.message || 'Award Updated' });
       await loadPromoAwards(selectedPromoForAwards.id);
@@ -1019,7 +1028,7 @@ export default function PromotionsPage() {
     }
   }
 
-  async function executeJackpotPayout({ idempotencyKey, approverPin } = {}) {
+  async function executeJackpotPayout({ idempotencyKey, approverPin, idOverride } = {}) {
     if (!payoutJackpot || jackpotBusy) return;
     const plan = jackpotPayoutPlan(payoutForm, payoutJackpot.current_amount);
     if (plan.error) {
@@ -1048,6 +1057,7 @@ export default function PromotionsPage() {
         photo_data_url: payoutForm.photo_data_url?.trim() || undefined,
       };
       if (approverPin) bodyPayload.approver_pin = approverPin;
+      Object.assign(bodyPayload, idOverridePayload(idOverride));
       const res = await commanderFetch('/api/commander/promotions', {
         method: 'POST',
         headers: {
@@ -1057,13 +1067,14 @@ export default function PromotionsPage() {
         body: JSON.stringify(bodyPayload),
       });
       const json = await readJson(res);
+      if (idStop.ask(json, { detail: `${payoutJackpot.name} - $${plan.total.toLocaleString()}`, retry: (ov) => executeJackpotPayout({ idempotencyKey: key, approverPin, idOverride: ov }) })) return;
       if (isDualCustodyRequired(res, json)) {
         setDualCustodyChallenge({
           title: 'Approve Bad Beat Jackpot Payout',
           detail: `${payoutJackpot.name} - $${plan.total.toLocaleString()}`,
           amount: plan.total,
           threshold: extractDualCustodyThreshold(json),
-          onApprove: (pin) => executeJackpotPayout({ idempotencyKey: key, approverPin: pin }),
+          onApprove: (pin) => executeJackpotPayout({ idempotencyKey: key, approverPin: pin, idOverride }),
         });
         return;
       }
@@ -1073,10 +1084,15 @@ export default function PromotionsPage() {
           setDualCustodyError(msg);
           return;
         }
+        if (idOverride) {
+          idStop.fail(msg);
+          return;
+        }
         setToast({ type: 'error', text: msg });
         return;
       }
       setDualCustodyChallenge(null);
+      idStop.close();
       setDualCustodyError('');
       jackpotResultToast(json, json?.message || 'Jackpot Paid Out And Reset!');
       busEmit.celebration('confetti');
@@ -1097,7 +1113,7 @@ export default function PromotionsPage() {
   }
 
   // ── Splash Pot Quick-Trigger (PR-P1-3) ──
-  async function executeSplashPot({ idempotencyKey, approverPin } = {}) {
+  async function executeSplashPot({ idempotencyKey, approverPin, idOverride } = {}) {
     if (!splashPromo) return;
     const amt = Number(splashForm.amount || splashPromo.prize_value || 0);
     if (!Number.isFinite(amt) || amt <= 0) {
@@ -1116,6 +1132,7 @@ export default function PromotionsPage() {
         mark_paid: true,
       };
       if (approverPin) payload.approver_pin = approverPin;
+      Object.assign(payload, idOverridePayload(idOverride));
       const res = await commanderFetch(`/api/commander/promotions/${splashPromo.id}/awards`, {
         method: 'POST',
         headers: {
@@ -1125,13 +1142,14 @@ export default function PromotionsPage() {
         body: JSON.stringify(payload),
       });
       const json = await readJson(res);
+      if (idStop.ask(json, { detail: `$${amt.toLocaleString()} Splash Pot${splashForm.table_number ? ` At Table ${splashForm.table_number}` : ''}`, retry: (ov) => executeSplashPot({ idempotencyKey: key, approverPin, idOverride: ov }) })) return;
       if (isDualCustodyRequired(res, json)) {
         setDualCustodyChallenge({
           title: 'Approve Splash Pot Payout',
           detail: `$${amt.toLocaleString()} Splash Pot${splashForm.table_number ? ` At Table ${splashForm.table_number}` : ''}`,
           amount: amt,
           threshold: extractDualCustodyThreshold(json),
-          onApprove: (pin) => executeSplashPot({ idempotencyKey: key, approverPin: pin }),
+          onApprove: (pin) => executeSplashPot({ idempotencyKey: key, approverPin: pin, idOverride }),
         });
         return;
       }
@@ -1141,10 +1159,15 @@ export default function PromotionsPage() {
           setDualCustodyError(msg);
           return;
         }
+        if (idOverride) {
+          idStop.fail(msg);
+          return;
+        }
         setToast({ type: 'error', text: msg });
         return;
       }
       setDualCustodyChallenge(null);
+      idStop.close();
       setDualCustodyError('');
       // Best-effort TV announcement flash
       try {
@@ -1205,7 +1228,7 @@ export default function PromotionsPage() {
     }
   }
 
-  async function executePayHighHand(highHand, { idempotencyKey, approverPin } = {}) {
+  async function executePayHighHand(highHand, { idempotencyKey, approverPin, idOverride } = {}) {
     const key = idempotencyKey || makeIdempotencyKey();
     setHighHandBusyId(highHand.id);
     if (approverPin) setDualCustodyBusy(true);
@@ -1213,6 +1236,7 @@ export default function PromotionsPage() {
     try {
       const payload = { action: 'pay', promotion_id: highHandPromo?.id || null };
       if (approverPin) payload.approver_pin = approverPin;
+      Object.assign(payload, idOverridePayload(idOverride));
       const res = await commanderFetch(`/api/commander/high-hands/${highHand.id}`, {
         method: 'PUT',
         headers: {
@@ -1222,13 +1246,14 @@ export default function PromotionsPage() {
         body: JSON.stringify(payload),
       });
       const json = await readJson(res);
+      if (idStop.ask(json, { detail: `Pay ${highHand.player_name || 'Player'} ($${Number(highHand.prize_amount || 0).toLocaleString()})`, retry: (ov) => executePayHighHand(highHand, { idempotencyKey: key, approverPin, idOverride: ov }) })) return;
       if (isDualCustodyRequired(res, json)) {
         setDualCustodyChallenge({
           title: 'Approve High Hand Payout',
           detail: `Pay ${highHand.player_name || 'Player'} ($${Number(highHand.prize_amount || 0).toLocaleString()})`,
           amount: Number(highHand.prize_amount || 0),
           threshold: extractDualCustodyThreshold(json),
-          onApprove: (pin) => executePayHighHand(highHand, { idempotencyKey: key, approverPin: pin }),
+          onApprove: (pin) => executePayHighHand(highHand, { idempotencyKey: key, approverPin: pin, idOverride }),
         });
         return;
       }
@@ -1238,10 +1263,15 @@ export default function PromotionsPage() {
           setDualCustodyError(msg);
           return;
         }
+        if (idOverride) {
+          idStop.fail(msg);
+          return;
+        }
         setToast({ type: 'error', text: msg });
         return;
       }
       setDualCustodyChallenge(null);
+      idStop.close();
       setDualCustodyError('');
       setToast({ type: 'success', text: 'High Hand Marked Paid!' });
       fetchHighHands();
@@ -1826,6 +1856,7 @@ export default function PromotionsPage() {
       )}
 
       {/* Dual-Custody Second Staff PIN Modal (Lazy-Loaded) */}
+      {idStop.modal}
       {dualCustodyChallenge && (
         <PromoDualCustodyModal
           open={Boolean(dualCustodyChallenge)}

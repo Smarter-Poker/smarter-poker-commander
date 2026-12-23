@@ -10,6 +10,9 @@ import { shortDisplayName } from './deviceCredential';
 import { annotateRunningNow, onlyRunningWindowed } from './promotionSchedule';
 import { venueTimeZone } from './businessDate';
 import { normalizeVenueThemeConfig } from '@smarter-poker/commander-shared/lib/commander/themeMode';
+import { readRoomGameCatalog } from './roomGameNames';
+import { readMustMoveStatus } from './mustMoveStatusRead';
+import { feederBoards } from './feederDisplay';
 
 const DESK_DISPLAY_KEYS = ['headerColor', 'accentColor', 'bgColor', 'cardBgColor', 'textColor', 'borderColor', 'logoUrl', 'tickerMessage', 'gameTypes', 'playerFontSize', 'waitlistTheme'];
 const TV_WAITLIST_SETTINGS_SELECT = [
@@ -74,24 +77,62 @@ export async function readTvWaitlistSettings(db, venueId) {
   };
 }
 
+/**
+ * The feeder lists a room TV prints under a game: every movable player on the
+ * feeder tables of a main table, by time seated, named per the room's
+ * show-names setting for displays. The must-move read runs only when the room
+ * has a feeder; a failed read prints no feeder list and never fails the board.
+ */
+export async function readTvFeederLists(db, venueId, { showNames = false, games = null } = {}) {
+  try {
+    let active = games;
+    if (!Array.isArray(active)) {
+      const read = await db.from('commander_games').select('id, status, is_must_move, parent_game_id').eq('venue_id', venueId).in('status', ['waiting', 'running']);
+      if (read.error) throw read.error;
+      active = read.data || [];
+    }
+    if (!active.some(game => game?.is_must_move && game.parent_game_id && ['waiting', 'running'].includes(game.status))) return [];
+    const status = await readMustMoveStatus(db, venueId);
+    return feederBoards(status.must_move_groups, { nameOf: name => (showNames ? name : shortDisplayName(name)) });
+  } catch (error) {
+    console.warn('[tvWaitlistRead] Feeder List Read Failed:', error?.message || error);
+    return [];
+  }
+}
+
+/** What the board needs beyond the lists: the room's game names and its feeder lists. For a signed-in staff screen. */
+export async function readTvBoardExtras(db, venueId) {
+  const settings = await db.from('commander_venue_settings').select('show_player_names_on_display').eq('venue_id', venueId).maybeSingle();
+  if (settings.error) throw settings.error;
+  const [game_catalog, feeder_lists] = await Promise.all([
+    readRoomGameCatalog(db, venueId),
+    readTvFeederLists(db, venueId, { showNames: settings.data?.show_player_names_on_display === true }),
+  ]);
+  return { game_catalog, feeder_lists };
+}
+
 export async function readTvWaitlistBoard(db, venueId) {
-  const [{ settings, holdMinutes, timeZone }, tables, games, list, promotions, announcements] = await Promise.all([
+  const [{ settings, holdMinutes, timeZone }, tables, games, list, promotions, announcements, gameCatalog] = await Promise.all([
     readTvWaitlistSettings(db, venueId),
     // Match the staff board's game-label fallback and maintenance-table filter,
     // while keeping seats, game settings and staff-only fields off the TV.
     db.from('commander_tables').select('id, table_number, game_type, stakes, status, mode, table_purpose, tournament_id, current_game_id, commander_games!commander_games_table_id_fkey(id, table_id, game_type, stakes, status)').eq('venue_id', venueId).order('table_number'),
-    db.from('commander_games').select('id, table_id, game_type, stakes, status').eq('venue_id', venueId),
+    db.from('commander_games').select('id, table_id, game_type, stakes, status, is_must_move, parent_game_id').eq('venue_id', venueId),
     activeDeskWaitlist(db, venueId),
     db.from('commander_promotions').select('*').eq('venue_id', venueId).eq('status', 'active').limit(100),
     db.from('commander_club_announcements').select('id, title, message, starts_at, expires_at, target_all').eq('venue_id', venueId).order('created_at', { ascending: false }).limit(100),
+    readRoomGameCatalog(db, venueId),
   ]);
   for (const result of [tables, games, list, promotions, announcements]) if (result.error) throw result.error;
   const now = Date.now();
   const active = (list.data || []).filter(row => !deadlineElapsed(row, now) && !isRemoteHoldOverdue(row, holdMinutes, now));
   const rows = withHoldExpiry(await withCalledTables(db, venueId, await withLiveWaits(db, venueId, active)), holdMinutes);
   const cash = cashWaitlistProjection({ tables: tables.data || [], games: games.data || [], waitlist: rows, gameTypes: settings.desk_customization?.gameTypes });
+  const feederLists = await readTvFeederLists(db, venueId, { showNames: settings.show_player_names_on_display === true, games: games.data || [] });
   return {
     settings,
+    game_catalog: gameCatalog,
+    feeder_lists: feederLists,
     excluded_game_keys: cash.excludedGameKeys,
     tables: cash.tables.map(table => ({
       ...pick(table, TABLE_DISPLAY_KEYS),

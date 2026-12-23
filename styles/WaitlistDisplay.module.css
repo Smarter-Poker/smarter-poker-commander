@@ -80,11 +80,27 @@
   display: grid;
   flex: 1 1 0%;
   min-height: 0;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  margin: var(--gap) var(--gutter);
+}
+/* One sheet per page, stacked. The solid face hides the sheets behind it, and each keeps its own layer, so
+   turning a page redraws nothing and cannot hold up the announcements. The 4px rim holds the cards' shadows. */
+.page {
+  grid-area: 1 / 1;
+  z-index: 0;
+  display: grid;
+  min-width: 0;
+  min-height: 0;
   grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
   grid-auto-rows: minmax(0, 1fr);
-  margin: var(--gap) var(--gutter);
   gap: var(--gap);
+  margin: -4px;
+  padding: 4px;
+  overflow: hidden;
+  background: var(--board-bg);
+  transform: translateZ(0);
 }
+.page[data-queue-page="shown"] { z-index: 1; }
 .card, .stat, .announcements, .joinActions {
   min-width: 0;
   overflow: hidden;
@@ -214,6 +230,22 @@
 }
 .nextLabel { color: var(--next-rim); display: flex; align-items: center; gap: .4em; flex: none; font-size: min(4.15cqw, max(18px, 19 * var(--u))); letter-spacing: .045em; white-space: nowrap; }
 .nextLabel svg { height: 1.1em; width: 1.1em; }
+/* Feeder list: the movable players on the feeder tables of this game, by time seated, under its waiting list.
+   The heading is the column-label band; the rows are waiting-list rows with their table and seat at the end. */
+.players .feederHead {
+  justify-content: space-between;
+  padding-left: var(--inset);
+  font-size: min(5.6cqw, calc(22 * var(--u)));
+  letter-spacing: .03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: #091b35;
+  background: linear-gradient(#fff, #ebf0f9 6%, #c1cde0 42%, #aabacf 72%, #c5d4e5 95%, #ecf6ff);
+  border-block: 1px solid #7d91aa;
+}
+.feederHead span { font-family: 'CommanderTvTabular', 'Inter', sans-serif; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
+.feederRow { background: linear-gradient(95deg, #0c2040, #0a1c3a 60%, #091730); }
+.feederSeat { flex: none; color: var(--accent); font-size: min(5cqw, max(18px, calc(21 * var(--u)))); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .empty { grid-column: 1 / -1; align-self: center; text-align: center; color: var(--ink); }
 .empty svg { display: inline; color: var(--accent); }
 

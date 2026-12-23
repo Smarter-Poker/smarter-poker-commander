@@ -11,45 +11,55 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); delete document.documentElement.dataset.tvLowPower; delete document.documentElement.dataset.tvLite; });
 
-it('a TV that stays near one frame a second changes page instead of gliding, and remembers it', async () => {
+it('a TV that stays near one frame a second draws lighter, and forgets it on reload', async () => {
   frameMs = 900;
   const lib = await import('../../src/lib/commander/tvFrameRate');
-  const onSlow = vi.fn();
-  lib.watchTvMotion(onSlow);
-  expect(lib.tvMotionIsPaged()).toBe(false);
+  const stop = lib.watchTvMotion();
+  expect(lib.tvMotionIsLite()).toBe(false);
   await vi.advanceTimersByTimeAsync(30000);
-  expect(onSlow).toHaveBeenCalledWith(true);
-  expect(lib.tvMotionIsPaged()).toBe(true);
+  expect(lib.tvMotionIsLite()).toBe(true);
   expect(document.documentElement.dataset.tvLite).toBe('1');
+  expect(sessionStorage.length + localStorage.length).toBe(0);
+  stop();
   vi.resetModules();
-  expect((await import('../../src/lib/commander/tvFrameRate')).tvMotionIsPaged()).toBe(true);
+  expect((await import('../../src/lib/commander/tvFrameRate')).tvMotionIsLite()).toBe(false);
 });
 
-it('a healthy TV, one busy moment, and a staff computer keep gliding', async () => {
+it('a TV judged slow in a window is measured again when it goes full screen', async () => {
+  frameMs = 900;
   const lib = await import('../../src/lib/commander/tvFrameRate');
-  const onSlow = vi.fn();
-  const stop = lib.watchTvMotion(onSlow);
+  const stop = lib.watchTvMotion();
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(lib.tvMotionIsLite()).toBe(true);
+  frameMs = 16;
+  document.dispatchEvent(new Event('fullscreenchange'));
+  expect(document.documentElement.dataset.tvLite).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(120000);
+  expect(lib.tvMotionIsLite()).toBe(false);
+  // Still slow in full screen: it is judged on that reading.
+  frameMs = 900;
+  document.dispatchEvent(new Event('fullscreenchange'));
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(lib.tvMotionIsLite()).toBe(true);
+  stop();
+});
+
+it('a healthy TV, one busy moment, and a staff computer keep the full board', async () => {
+  const lib = await import('../../src/lib/commander/tvFrameRate');
+  const stop = lib.watchTvMotion();
   frameMs = 900;
   await vi.advanceTimersByTimeAsync(11000);
   frameMs = 16;
   await vi.advanceTimersByTimeAsync(180000);
-  expect(onSlow).not.toHaveBeenCalled();
+  expect(lib.tvMotionIsLite()).toBe(false);
   stop();
   vi.resetModules();
   delete document.documentElement.dataset.tvLowPower;
   frameMs = 900;
   const desk = await import('../../src/lib/commander/tvFrameRate');
-  desk.watchTvMotion(onSlow);
+  desk.watchTvMotion();
   await vi.advanceTimersByTimeAsync(60000);
-  expect(onSlow).not.toHaveBeenCalled();
-});
-
-it('pages start on whole items and cover every one', async () => {
-  const { tickerPageStarts } = await import('../../src/lib/commander/tvFrameRate');
-  const items = Array.from({ length: 10 }, (_, i) => ({ start: i * 400, end: i * 400 + 400 }));
-  expect(tickerPageStarts(items, 1250)).toEqual([0, 1200, 2400, 3600]);
-  expect(tickerPageStarts([{ start: 0, end: 5000 }, { start: 5000, end: 5100 }], 1000)).toEqual([0, 5000]);
-  expect(tickerPageStarts([], 1000)).toEqual([]);
+  expect(desk.tvMotionIsLite()).toBe(false);
 });
 
 it('the reported reading is a settled window with its longest wait, not the first frame after an update', async () => {

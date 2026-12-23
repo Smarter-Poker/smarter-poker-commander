@@ -28,6 +28,8 @@ import {
   isConcurrentModificationResponse,
   concurrentModificationMessage,
 } from '../../../lib/commander/optimisticConcurrencyClient';
+import usePromoIdExpiredStop, { idOverridePayload } from './usePromoIdExpiredStop';
+import { isIdExpiredStop } from '../cashier/expiredIdStopClient';
 
 const PromoDualCustodyModal = dynamic(
   () => import('./PromoDualCustodyModal'),
@@ -89,6 +91,7 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
   const [busyId, setBusyId] = useState(null);
   const [message, setMessage] = useState(null);
   const [dualCustodyChallenge, setDualCustodyChallenge] = useState(null);
+  const idStop = usePromoIdExpiredStop();
   const [dualCustodyError, setDualCustodyError] = useState('');
   const [now] = useClientNow({ asNumber: true, intervalMs: 1000 });
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
@@ -135,6 +138,11 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
       body: body ? JSON.stringify(body) : undefined,
     });
     const json = await readJson(res);
+    if (isIdExpiredStop(json)) {
+      const err = new Error(errText(json, 'ID Expired'));
+      err.idExpired = json;
+      throw err;
+    }
     if (isDualCustodyRequired(res, json)) {
       const err = new Error(errText(json, 'Second Staff Approval Required'));
       err.dualCustody = true;
@@ -162,9 +170,9 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
     });
   }
 
-  async function executeItem(item, { idempotencyKey, approverPin } = {}) {
+  async function executeItem(item, { idempotencyKey, approverPin, idOverride } = {}) {
     const key = idempotencyKey || makeIdempotencyKey();
-    const withPin = (body) => (approverPin ? { ...body, approver_pin: approverPin } : body);
+    const withPin = (body) => ({ ...(approverPin ? { ...body, approver_pin: approverPin } : body), ...idOverridePayload(idOverride) });
     setBusyId(item.id);
     setDualCustodyError('');
     try {
@@ -208,14 +216,22 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
       }
       setDualCustodyChallenge(null);
       setDualCustodyError('');
+      idStop.close();
       broadcastChange('settings');
       onChanged?.();
       await load();
     } catch (err) {
-      if (err?.dualCustody) {
+      if (err?.idExpired) {
+        idStop.ask(err.idExpired, {
+          detail: item.detail || item.title || '',
+          retry: (ov) => executeItem(item, { idempotencyKey: key, approverPin, idOverride: ov }),
+        });
+      } else if (err?.dualCustody) {
+        idStop.close();
         setDualCustodyChallenge({
           item,
           idempotencyKey: key,
+          idOverride,
           threshold: err.threshold || 600,
         });
       } else if (err?.concurrentModification) {
@@ -224,6 +240,8 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
         await load();
       } else if (approverPin) {
         setDualCustodyError(err?.message || 'Second Staff PIN Or Badge QR Rejected');
+      } else if (idOverride) {
+        idStop.fail(err?.message || 'Override Failed');
       } else {
         setMessage({ ok: false, text: err?.message || 'Action Failed' });
         await load();
@@ -401,6 +419,7 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
           </div>
         </div>
       )}
+      {idStop.modal}
       {dualCustodyChallenge && (
         <PromoDualCustodyModal
           open={Boolean(dualCustodyChallenge)}
@@ -413,6 +432,7 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
           onSubmitPin={(pin) => executeItem(dualCustodyChallenge.item, {
             idempotencyKey: dualCustodyChallenge.idempotencyKey,
             approverPin: pin,
+            idOverride: dualCustodyChallenge.idOverride,
           })}
           onCancel={() => { setDualCustodyChallenge(null); setDualCustodyError(''); }}
         />

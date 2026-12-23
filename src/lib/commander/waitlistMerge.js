@@ -77,3 +77,22 @@ export function feederLists(chain) {
     .filter(list => list.rows.length > 0 || games.some(game => game.is_must_move
       && String(game.move_target_game_id ?? game.parent_game_id ?? '') === String(list.target.id)));
 }
+
+/**
+ * The moves that are ready now: one per open seat of a table that feeders move
+ * straight to, the longest seated player first across all of its feeders.
+ * Nobody is named for a seat another player is due. Staff still make each move.
+ */
+export function nextFeederMoves(chain) {
+  const games = Array.isArray(chain) ? chain : [];
+  const moves = [];
+  for (const target of games) {
+    if (!target?.id) continue;
+    const open = (Array.isArray(target.open_seats) ? target.open_seats : []).map(Number)
+      .filter(Number.isFinite).sort((a, b) => a - b);
+    if (!open.length) continue;
+    feederList(games, target.id).slice(0, open.length)
+      .forEach((row, index) => moves.push({ ...row, target, to_seat: open[index] }));
+  }
+  return moves;
+}

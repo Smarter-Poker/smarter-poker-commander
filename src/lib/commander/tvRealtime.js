@@ -243,6 +243,22 @@ export function broadcastTvSignal(venueId, event, payload = {}) {
 }
 
 /**
+ * Subscribe without React: one venue channel, shared with every other
+ * subscriber on the page, plus the same-browser relay. Returns unsubscribe.
+ */
+export function subscribeTvSignals(venueId, events, onSignal) {
+  const key = String(venueId ?? '').trim();
+  if (!key || typeof onSignal !== 'function') return () => {};
+  const debounced = createDebouncedTvTrigger((batch) => onSignal(batch));
+  const handle = (evt, payload) => { if (events.includes(evt)) debounced.trigger(evt, payload); };
+  const unsubSupabase = subscribeVenueChannel(key, handle);
+  const unsubLocal = listenBroadcast(LOCAL_BROADCAST_CHANNEL, (msg) => {
+    if (msg && String(msg.venue_id ?? '').trim() === key) handle(msg.event, msg);
+  });
+  return () => { debounced.cancel(); unsubLocal(); unsubSupabase(); };
+}
+
+/**
  * React hook for Wall TV screens to react to venue Realtime broadcast signals
  * within <1s, debounced at 500ms, with guaranteed timer and channel teardown.
  */

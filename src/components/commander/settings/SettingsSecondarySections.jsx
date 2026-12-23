@@ -580,6 +580,15 @@ export function SettingsFloorSection({
                   disabled={controlsDisabled || saving || toggleSaving}
                 />
                 <SettingToggle
+                  label="Text Feeder Players When A Main Seat Opens"
+                  description={settings.twilio_configured
+                    ? 'Adds A Text Player Key To The Feeder Move Alert. Staff Send Each Text And Make Each Move; Nothing Is Sent Or Moved Automatically'
+                    : 'Text Messaging Is Not Connected Yet; Enable Once Twilio Is Connected'}
+                  enabled={settings.feeder_move_text_enabled === true}
+                  onChange={() => handleToggle('feeder_move_text_enabled')}
+                  disabled={controlsDisabled || saving || toggleSaving}
+                />
+                <SettingToggle
                   label="SMS Fallback On Escalation"
                   description={settings.twilio_configured
                     ? 'Send An SMS Alert To Escalation Staff If A 3-Minute Urgent Call Push Does Not Reach Anyone'

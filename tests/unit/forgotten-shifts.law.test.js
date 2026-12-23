@@ -87,9 +87,14 @@ describe('forgotten shifts', () => {
     expect(state.rows[0].clock_out).toBeNull();
   });
 
-  it('a PIN punch clocks the person in instead of paying ten days', async () => {
+  it('a badge and PIN punch clocks the person in instead of paying ten days', async () => {
     state.rows = [shift(250)];
-    const res = await punch();
+    // 2026-12-22: a PIN alone no longer opens a shift, forgotten shift or not.
+    const pinOnly = await punch();
+    expect(pinOnly.statusCode).toBe(409);
+    expect(pinOnly.body.code).toBe('BADGE_REQUIRED');
+    expect(state.rows).toHaveLength(1);
+    const res = await call('POST', { body: { venue_id: VENUE, qr_code: 'STAFF-77-LISACHEN', pin_code: '4821', action: 'auto' } });
     expect(res.statusCode).toBe(201);
     expect(res.body.data).toMatchObject({ action: 'clock_in', forgotten_shift: true });
     expect(state.rows[0].hours_worked).toBeUndefined();

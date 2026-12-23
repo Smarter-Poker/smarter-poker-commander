@@ -28,7 +28,9 @@ import {
   isTournamentTableRow,
   extractEntryVerificationFields,
 } from '../../../src/lib/commander/tableTabletAuth';
+import { broadcastTvDealerRotation } from '../../../src/lib/commander/dealerRotationSync';
 import { computePushStringMismatch } from '../../../src/lib/commander/dealerString';
+import { breakTableAssignment, isBreakTable, sendRelievedDealerToBreak } from '../../../src/lib/commander/dealerBreakTable';
 import {
   isFloorRequestId,
   floorStepKey,
@@ -199,7 +201,7 @@ async function scanDealerToTable(req, res, scan) {
               }
               const { data: fetchedTable, error: tableRowErr } = await sb
                   .from('commander_tables')
-                  .select('id, table_number, game_type, stakes, mode, table_purpose, tournament_id')
+                  .select('id, table_number, game_type, stakes, mode, table_purpose, tournament_id, features')
                   .eq('venue_id', venue_id)
                   .eq('table_number', parsedTableNum)
                   .maybeSingle();
@@ -227,7 +229,7 @@ async function scanDealerToTable(req, res, scan) {
           if (!tableRow && game?.table_id) {
               const { data: gameTable, error: gameTableErr } = await sb
                   .from('commander_tables')
-                  .select('id, table_number, game_type, stakes, mode, table_purpose, tournament_id')
+                  .select('id, table_number, game_type, stakes, mode, table_purpose, tournament_id, features')
                   .eq('id', game.table_id)
                   .eq('venue_id', venue_id)
                   .maybeSingle();
@@ -324,6 +326,7 @@ async function scanDealerToTable(req, res, scan) {
           let downNumber = 1;
           const closedOutgoingRows = [];
           const closedIncomingRows = [];
+          let outgoingNextAssignment = null;
 
           const compensateClosedRotations = async () => {
               for (const rot of [...closedOutgoingRows, ...closedIncomingRows]) {
@@ -519,6 +522,17 @@ async function scanDealerToTable(req, res, scan) {
                       .filter((id) => id && String(id) !== String(resolvedDealerId))
               )];
               for (const outId of outgoingDealerIds) {
+                  // A break table sends the relieved dealer on a timed break
+                  // (src/lib/commander/dealerBreakTable.js); otherwise, or if that
+                  // could not be recorded, they go back to available.
+                  if (isBreakTable(tableRow)) {
+                      const relieved = closedOutgoingRows.find((r) => r.dealer_id && String(r.dealer_id) === String(outId));
+                      const rest = await sendRelievedDealerToBreak(sb, { venueId: venue_id, dealerId: outId, rotationId: relieved?.id });
+                      if (rest.onBreak) {
+                          if (!outgoingNextAssignment) outgoingNextAssignment = breakTableAssignment(rest.break_ends_at);
+                          continue;
+                      }
+                  }
                   try {
                       const { data: stillActive, error: stillErr } = await sb
                           .from('commander_dealer_rotations')
@@ -544,7 +558,8 @@ async function scanDealerToTable(req, res, scan) {
               try {
                   const { error: dealingErr } = await sb
                       .from('commander_dealers')
-                      .update({ current_status: 'dealing' })
+                      // Signing into a table ends a break, timed or not.
+                      .update({ current_status: 'dealing', break_started_at: null })
                       .eq('id', resolvedDealerId)
                       .eq('venue_id', venue_id);
                   if (dealingErr) {
@@ -688,6 +703,9 @@ async function scanDealerToTable(req, res, scan) {
               reason: 'dealer_push_in',
               event_type: 'dealer_push_in',
           });
+          // Wall TVs: the same change, on the channel they listen to. Awaited (2 s cap):
+          // a serverless function can stop as soon as its handler returns.
+          await broadcastTvDealerRotation({ venueId: venue_id, reason: 'dealer_push_in' });
 
           const dealerPhotoUrl = await dealerPortraitUrl(sb, {
               venueId: venue_id,
@@ -722,6 +740,7 @@ async function scanDealerToTable(req, res, scan) {
               outgoing_down_minutes: outgoingDurationMinutes,
               ...(scanSource ? { scan_source: scanSource } : {}),
               ...(pushStringWarning ? { push_string_warning: pushStringWarning } : {}),
+              ...(outgoingNextAssignment ? { outgoing_next_assignment: outgoingNextAssignment } : {}),
               handoff_summary: {
                   outgoing_dealer_name: outgoingDealerName,
                   down_number: downNumber,

@@ -3,6 +3,8 @@ ALTER ROLE service_role BYPASSRLS;
 GRANT USAGE ON SCHEMA public TO service_role;
 GRANT ALL ON public.commander_tables,public.commander_games,public.commander_seats,public.commander_table_seats,
   public.commander_table_sessions,public.commander_activity_log TO service_role;
+-- The seat time rule reads the room's feeder order (20261223102345); production's service role reads this table already.
+GRANT SELECT ON public.commander_venue_settings TO service_role;
 ALTER TABLE public.commander_table_seats ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.commander_table_sessions ENABLE ROW LEVEL SECURITY;
 SET LOCAL ROLE service_role;

@@ -150,7 +150,6 @@ export default function WaitlistMustMoveColumns({
                     fontWeight: 800,
                     letterSpacing: '0.3px',
                     textTransform: 'uppercase',
-                    minHeight: 32,
                   }}
                 >
                   {moving ? <Loader2 size={12} className="animate-spin" /> : <ArrowRight size={12} />}

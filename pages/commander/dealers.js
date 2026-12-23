@@ -17,6 +17,10 @@ import {
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
+import {
+  DEFAULT_DEALER_DOWN_MINUTES, classifyDown, downCountLabel, formatDownClock, normalizeDownMinutes,
+} from '../../src/lib/commander/dealerDownAlerts';
+import useDealerRotationSignal from '../../src/lib/commander/useDealerRotationSignal';
 import { busEmit } from '../../src/engine/EventBus';
 import useDebounce from '../../src/hooks/useDebounce';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -42,9 +46,6 @@ const DealerRotationSchedulePanel = dynamic(
   () => import('../../src/components/commander/dealers/DealerRotationSchedulePanel'),
   { ssr: false }
 );
-
-const PUSH_THRESHOLD = 30;
-const PUSH_WARNING = 25;
 
 const GAME_CERTIFICATIONS = [
   { value: 'nlh', label: "No Limit Hold'em" },
@@ -140,8 +141,10 @@ function DealerCard({
   const minsInDown = dealer.current_table && dealer.rotation_started
     ? minutesSince(dealer.rotation_started, nowMs)
     : 0;
-  const isOverdue = Boolean(dealer.current_table && minsInDown >= PUSH_THRESHOLD);
-  const isWarning = Boolean(dealer.current_table && minsInDown >= PUSH_WARNING && minsInDown < PUSH_THRESHOLD);
+  // The room's saved down length, the same rule as Dealer Rotation.
+  const down = classifyDown(minsInDown, dealer.down_minutes);
+  const isOverdue = Boolean(dealer.current_table && ['due', 'late', 'double'].includes(down.state));
+  const isWarning = Boolean(dealer.current_table && down.state === 'soon');
   const isOnBreak = !dealer.current_table && dealer.current_status === 'on_break';
   const isOffDuty = !dealer.current_table && dealer.current_status === 'off_duty';
   const isArchived = dealer.is_active === false;
@@ -158,7 +161,7 @@ function DealerCard({
               <h3 className="font-semibold text-white truncate">{dealer.name}</h3>
               {isOverdue && (
                 <span className="px-2 py-0.5 rounded text-xs font-bold bg-[#EF4444]/20 text-[#EF4444] border border-[#EF4444]/40">
-                  Push Due
+                  {down.state === 'double' ? downCountLabel(down.downs) : down.state === 'late' ? 'Late Push' : 'Push Due'}
                 </span>
               )}
               {isWarning && (
@@ -222,14 +225,14 @@ function DealerCard({
             </p>
           </div>
           <span className={`text-sm font-bold ${isOverdue ? 'text-[#EF4444]' : isWarning ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
-            {minsInDown}m
+            {formatDownClock(minsInDown)}
           </span>
         </div>
       )}
 
       {isOnBreak && dealer.break_started_at && (
         <div className="bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-lg p-2.5 mb-3 text-xs text-[#F2F7FF] font-medium">
-          On Break For {minutesSince(dealer.break_started_at, nowMs)}m
+          On Break For {formatDownClock(minutesSince(dealer.break_started_at, nowMs))}
         </div>
       )}
 
@@ -593,6 +596,7 @@ export default function DealersPage() {
   const [dealers, setDealers] = useState([]);
   const [tables, setTables] = useState([]);
   const [rotations, setRotations] = useState([]);
+  const [downMinutes, setDownMinutes] = useState(DEFAULT_DEALER_DOWN_MINUTES);
   const [searchQuery, setSearchQuery] = useState('');
   const debouncedSearchQuery = useDebounce(searchQuery, 250);
   const [showArchived, setShowArchived] = useState(false);
@@ -738,6 +742,7 @@ export default function DealersPage() {
         const rPayload = apiData(rotationsJson);
         const rList = asArray(rPayload.rotations).length > 0 ? asArray(rPayload.rotations) : asArray(rotationsJson?.data);
         setRotations(rList);
+        setDownMinutes(normalizeDownMinutes(rPayload.down_minutes));
       }
 
       // Check for active dealer/dualrate staff missing from commander_dealers
@@ -772,6 +777,7 @@ export default function DealersPage() {
   }, [venueId, fetchAll, setNow]);
 
   useCommanderSync(venueId, () => fetchAll(), { entities: ['dealers', 'tables'] });
+  useDealerRotationSignal(venueId, () => fetchAll());
 
   /* ─── Write Handlers (All Parse Error JSON Before Checking !res.ok) ─── */
 
@@ -999,14 +1005,14 @@ export default function DealersPage() {
           ? `${String(activeGame.game_type).toUpperCase()}${activeGame.stakes ? ` ${activeGame.stakes}` : ''}`
           : '';
         return rot
-          ? { ...d, current_table: tableNum, rotation_started: rot.started_at, current_game_label: gameLabel }
+          ? { ...d, current_table: tableNum, rotation_started: rot.started_at, current_game_label: gameLabel, down_minutes: downMinutes }
           : d;
       })
       .filter(d =>
         (d.name || '').toLowerCase().includes(debouncedSearchQuery.toLowerCase()) ||
         (d.employee_id || '').toLowerCase().includes(debouncedSearchQuery.toLowerCase())
       );
-  }, [dealers, showArchived, activeRotationByDealer, tables, debouncedSearchQuery]);
+  }, [dealers, showArchived, activeRotationByDealer, tables, debouncedSearchQuery, downMinutes]);
 
   // Keep full active dealer roster with live current_table available to badge QR scans regardless of search filter
   enrichedDealersRef.current = useMemo(() => {
@@ -1631,7 +1637,7 @@ export default function DealersPage() {
                 <div>
                   <p className="font-medium text-[#F2F7FF]">Rotation Best Practices</p>
                   <ul className="text-sm text-[#BDD0E2] mt-1 space-y-1">
-                    <li>Rotate Dealers Every 30 Minutes To Keep Games Fresh</li>
+                    <li>{`Rotate Dealers Every ${downMinutes} Minutes To Keep Games Fresh`}</li>
                     <li>Match Dealer Certifications To Game Types</li>
                     <li>Track Down-Time To Ensure Fair Distribution</li>
                   </ul>

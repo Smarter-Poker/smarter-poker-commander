@@ -1783,6 +1783,95 @@ test('dealer push interval buttons and countdown are 44px touch targets at 390px
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
 });
 
+// 2026-12-22: Dealer Rotation is one board. Floor alerts for double downs and
+// pushes 10+ minutes late, one tap to fill the open tables, and a down length
+// that is saved for the room (the wall TVs and table tablets read the same one).
+test('dealer rotation board raises floor alerts, fills open tables and saves the room down length', async ({ page, dashboard }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await dashboard.open();
+  const at = (hhmm: string) => `2026-12-09T${hhmm}:00Z`; // the fixture clock is 18:00Z
+  const tables = [1, 2, 3, 4].map(n => ({ id: `t${n}`, table_number: n, status: 'in_use', game_type: 'NLH', stakes: '1/3' }));
+  const dealer = (id: string, name: string, extra = {}) => ({
+    id, name, is_active: true, in_rotation_pool: true, current_status: 'available', certified_games: ['NLH'], ...extra,
+  });
+  const dealers = [dealer('d1', 'Maria Santos'), dealer('d2', 'Marcus Lee'), dealer('a1', 'Tom Becker'), dealer('a2', 'Nina Alvarez'),
+    dealer('b1', 'James Rodriguez', { current_status: 'on_break', break_started_at: at('17:50') })];
+  const rotations = [
+    { id: 'r1', dealer_id: 'd1', dealer_name: 'Maria Santos', table_id: 't1', table_number: 1, started_at: at('16:55'), ended_at: null }, // 65m
+    { id: 'r2', dealer_id: 'd2', dealer_name: 'Marcus Lee', table_id: 't2', table_number: 2, started_at: at('17:18'), ended_at: null },   // 42m
+  ];
+  let down = 30;
+  const writes: Record<string, any>[] = [];
+  const answer = (route: Route, data: unknown, result: unknown = {}) => {
+    const writing = route.request().method() !== 'GET';
+    if (writing) writes.push(route.request().postDataJSON());
+    return route.fulfill({ json: { success: true, data: writing ? result : data } });
+  };
+  await page.route('**/api/commander/tables?**', route => answer(route, { tables }));
+  await page.route('**/api/commander/dealers?**', route => answer(route, { dealers }));
+  await page.route('**/api/commander/dealers/rotations*', route => answer(route, { rotations }, { message: 'Dealer Assigned' }));
+  await page.route('**/api/commander/games/venue/**', route => answer(route, { games: [] }));
+  await page.route('**/api/commander/dealers/undo-push?**', route => answer(route, { eligible: false }));
+  await page.route('**/api/commander/dealers/push-string*', route => {
+    if (route.request().method() !== 'GET') down = route.request().postDataJSON().down_minutes ?? down;
+    return answer(route, {
+      string_slots: tables.map(t => {
+        const r = rotations.find(x => x.table_id === t.id);
+        return { table_id: t.id, table_number: t.table_number, dealer_id: r?.dealer_id ?? null, dealer_name: r?.dealer_name ?? null, started_at: r?.started_at ?? null, rotation_id: r?.id ?? null };
+      }),
+      on_deck: dealers.filter(d => d.id.startsWith('a')), on_break: dealers.filter(d => d.id.startsWith('b')),
+      down_minutes: down, push_interval_minutes: down, last_push_at: at('17:18'),
+    }, { down_minutes: down });
+  });
+
+  await page.goto('/commander/dealer-rotation');
+  const alerts = page.getByRole('alert', { name: 'Floor Alerts' });
+  await expect(alerts).toContainText('Double Down - Table 1');
+  await expect(alerts).toContainText('Maria Santos · 1h 5m On Table, No Push');
+  await expect(alerts).toContainText('Late Push - Table 2');
+  await expect(alerts).toContainText('Marcus Lee · 12 Min Late');
+  await expect(alerts).toContainText('2 Active Tables Without A Dealer');
+  // The push clock counts up once the push is late.
+  await expect(page.getByLabel('Next Push Countdown')).toContainText('Late Push');
+  // It times the longest down (16:55), not the newest assignment (17:18).
+  await expect(page.getByLabel('Next Push Countdown')).toContainText('+35:00');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+
+  // One tap fills every open table with the next dealers in line, after a confirmation.
+  await alerts.getByRole('button', { name: 'Fill 2 Open Tables' }).click();
+  await expect(page.getByRole('dialog')).toContainText('Table 3 Tom Becker, Table 4 Nina Alvarez');
+  expect(writes).toHaveLength(0);
+  await page.getByRole('dialog').getByRole('button', { name: 'Fill Tables' }).click();
+  await expect.poll(() => writes.length).toBe(2);
+  expect(writes[0]).toMatchObject({ venue_id: 990001, dealer_id: 'a1', table_id: 't3', expected_rotation: null, request_id: expect.any(String) });
+  expect(writes[1]).toMatchObject({ venue_id: 990001, dealer_id: 'a2', table_id: 't4', expected_rotation: null, request_id: expect.any(String) });
+  expect(writes[0].request_id).not.toBe(writes[1].request_id);
+  await expect(page.getByText('2 Tables Filled')).toBeVisible();
+
+  // A late dealer is relieved by the next dealer in line in one tap.
+  await alerts.getByRole('button', { name: /^Relieve With / }).first().click();
+  await expect.poll(() => writes.length).toBe(3);
+  expect(writes[2]).toMatchObject({ action: 'push', table_id: 't1', dealer_id: expect.any(String), request_id: expect.any(String) });
+
+  // The down length is saved for the room, not kept in this browser.
+  const keys = page.getByRole('group', { name: 'Push Interval Selector' }).getByRole('button');
+  await expect(keys.nth(1)).toHaveAttribute('aria-pressed', 'true');
+  await keys.nth(0).click();
+  await expect.poll(() => writes[3]).toMatchObject({ action: 'set_down_minutes', venue_id: 990001, down_minutes: 20 });
+  await expect(keys.nth(0)).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('cmd_push_interval_')))).toEqual([]);
+  // On a 20 minute down both seated dealers are now double downs.
+  await expect(alerts).toContainText('Double Down - Table 2');
+
+  // A dealer left on a table that closed stays on the board until released.
+  tables[1].status = 'available';
+  await page.getByRole('button', { name: 'Refresh Rotations' }).click();
+  await expect(alerts).toContainText('Marcus Lee Still On Closed Table 2');
+  await alerts.getByRole('button', { name: 'Release Dealer' }).click();
+  await expect.poll(() => writes[4]).toMatchObject({ action: 'push', dealer_id: 'd2', expected_rotation: 'r2', request_id: expect.any(String) });
+  expect(writes[4].table_id).toBeUndefined();
+});
+
 test('Free Rolls roster searches by name and preserves registration and check-in after reopening', async ({ page, dashboard }) => {
   const event = { id: 'free-roll', name: 'Friday Free Roll', status: 'qualifying', qualification_type: 'cash_hours', qualification_threshold: 20 };
   const attendance = { registered_at: null as string | null, checked_in_at: null as string | null };
