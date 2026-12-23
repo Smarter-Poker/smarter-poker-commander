@@ -19,6 +19,7 @@ import { deadlineElapsed, matchWaitlistVersion, waitlistChanged } from '../../..
 import { estimateWaitMinutes, venueMinutesPerPosition } from '../../../src/lib/commander/waitEstimate';
 import { HOLD_EXPIRED_NOTE, expireRemoteHolds, isRemoteHoldOverdue, loadRemoteHoldMinutes, remoteHoldExpiresAt } from '../../../src/lib/commander/remoteHold';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { venueCoordinates } from '../../../src/lib/commander/waitlistArrival';
 import { publicAlias } from '../../../src/lib/commander/publicAlias';
 import { resolveAnonKey, SUPABASE_URL_FALLBACK } from '../../../src/lib/supabaseKeys';
 
@@ -183,12 +184,18 @@ export default async function handler(req, res) {
         const linkKey = typeof rawLinkKey === 'string' ? rawLinkKey.trim() : '';
         const holdsEntryLink = Boolean(linkKey) && verifyWaitlistSelfToken(data.id, linkKey);
 
-        const [venueTimeZone, calls] = await Promise.all([
+        const canCheckInHere = holdsEntryLink && !data.checked_in_at && ['waiting', 'called'].includes(data.status);
+        const [venueTimeZone, calls, place] = await Promise.all([
           fetchVenueTimeZone(getSupabase(), data.venue_id),
           (isVenueStaff || isOwnEntry || holdsEntryLink) && data.status === 'called'
             ? withCalledTables(getSupabase(), data.venue_id, [data]) : [],
+          canCheckInHere
+            ? getSupabase().from('poker_venues').select('id, lat, latitude, lng, longitude').eq('id', data.venue_id).maybeSingle() : null,
         ]);
-        const nextStep = { venue_time_zone: venueTimeZone, called_table_number: calls[0]?.called_table_number ?? null };
+        const nextStep = { venue_time_zone: venueTimeZone, called_table_number: calls[0]?.called_table_number ?? null,
+          // "I'm Here" proves itself by GPS, which needs the room's coordinates.
+          // Without them the page sends the player to the desk instead.
+          ...(canCheckInHere && !place?.error ? { gps_checkin_available: Boolean(venueCoordinates(place?.data)) } : {}) };
         if (isVenueStaff || isOwnEntry) {
           return res.status(200).json({
             success: true,

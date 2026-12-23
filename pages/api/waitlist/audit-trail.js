@@ -11,6 +11,7 @@
  *
  * Auth: STAFF (`guardStaff` + venue scoping)
  */
+import { isInRoom } from '../../../src/lib/commander/waitlistArrival';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
@@ -54,8 +55,7 @@ export function computeWaitlistFairnessTelemetry({ waitlistRows = [], auditLogs 
 
     if (String(r.status || '').toLowerCase() === 'seated') {
       seatedTotal += 1;
-      const method = String(r.signup_method || '').toLowerCase();
-      if (r.checked_in_at || method === 'checked_in' || method === 'walk_in' || method === 'kiosk') {
+      if (isInRoom(r)) {
         seatedCheckedInPriority += 1;
       }
 
