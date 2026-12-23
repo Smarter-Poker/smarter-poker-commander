@@ -117,7 +117,7 @@ export default async function handler(req, res) {
       const { data: page, error } = await supabase
         .from('commander_tournaments')
         .select('id, venue_id, name, status, scheduled_start, resume_time, ended_at, is_multi_day, settings, poker_venues(id, source)')
-        .in('status', ['scheduled', 'registration', 'registering', 'running', 'paused', 'final_table', 'completed'])
+        .in('status', ['scheduled', 'registration', 'running', 'paused', 'final_table', 'completed'])
         .or(windowOrFilter)
         .range(from, from + pageSize - 1);
       if (error) throw error;
