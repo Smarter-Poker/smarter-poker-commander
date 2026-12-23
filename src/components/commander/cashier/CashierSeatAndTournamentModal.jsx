@@ -51,6 +51,7 @@ import {
   WALK_UP_NAME_MIN_CHARS, memberSearchRefusal, newRegistrationKey, registrationEntrant, registrationAttemptSignature, entrantFor, makeIdemKey,
 } from './cashierRegistrationRules';
 import { extractErrorMessage } from './cashierUtils';
+import { isIdExpiredStop, idExpiredOverrideFields } from './expiredIdStopClient';
 import { scanSignal } from './cashierScanSignal';
 import { useTitle31Watch } from './useTitle31Watch';
 import { useSatelliteVoucher } from './useSatelliteVoucher';
@@ -86,6 +87,10 @@ export default function CashierSeatAndTournamentModal({
   // scan default), never for the tile, a deep link or a voucher.
   openedByUnpromptedScan = false,
   onNoOpenTournaments,
+  // Expired-ID stop (2026-12-22): the page shows its dialog and hides this one
+  // (kept mounted, so the attempt and its key survive) until it is settled.
+  onIdExpiredStop = null,
+  suspended = false,
 }) {
   const router = useRouter();
   const [submitting, setSubmitting] = useState(false);
@@ -479,7 +484,7 @@ export default function CashierSeatAndTournamentModal({
     }
   };
 
-  const handleQuickRegisterTournament = async (tournament, { reentryOf = null } = {}) => {
+  const handleQuickRegisterTournament = async (tournament, { reentryOf = null, idOverride = null } = {}) => {
     // A member (card, QR or name search) or a walk-up (name typed here, no card).
     const entrantName = selectedPlayer ? playerDisplayName : (walkUp?.name || '');
     if (selectedPlayer ? (!qrPayload && !selectedPlayer.id && !playerDisplayName) : !walkUp) {
@@ -531,8 +536,10 @@ export default function CashierSeatAndTournamentModal({
       };
       const res = await commanderFetch(`/api/commander/tournaments/${encodeURIComponent(tournament.id)}/register`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        // A manager override for an expired ID travels as the manager's PIN session.
+        headers: { 'Content-Type': 'application/json', ...(idOverride?.staff?.sig ? { 'x-staff-override': JSON.stringify(idOverride.staff) } : {}) },
         body: JSON.stringify({
+          ...idExpiredOverrideFields(idOverride),
           ...(!isWalkUp && qrPayload ? { qr_code: qrPayload } : {}),
           ...(linkedUserId ? { player_id: linkedUserId } : {}),
           ...(memberId ? { member_id: memberId } : {}),
@@ -562,6 +569,13 @@ export default function CashierSeatAndTournamentModal({
         if (refusal.refreshEntries) setEntryLookupVersion((v) => v + 1);
         playScanTone('error');
         setErrorMsg(refusal.message);
+        if (isIdExpiredStop(json) && onIdExpiredStop) {
+          onIdExpiredStop({
+            memberId: memberId || null,
+            memberName: entrantName,
+            retry: (override) => handleQuickRegisterTournament(tournament, { reentryOf, idOverride: override }),
+          });
+        }
         return;
       }
       const d = apiData(json);
@@ -682,7 +696,7 @@ export default function CashierSeatAndTournamentModal({
     }
   };
 
-  const handleEntryRebuyOrAddon = async (tournament, entry, kind) => {
+  const handleEntryRebuyOrAddon = async (tournament, entry, kind, idOverride = null) => {
     const entryId = entry?.entry_id || entry?.id;
     if (!entryId || submitting) return;
     setSubmitting(true);
@@ -694,13 +708,20 @@ export default function CashierSeatAndTournamentModal({
         : `/api/commander/tournaments/${encodeURIComponent(tournament.id)}/entries/${encodeURIComponent(entryId)}/rebuy`;
       const res = await commanderFetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ idempotency_key: makeIdemKey(kind, entryId) }),
+        headers: { 'Content-Type': 'application/json', ...(idOverride?.staff?.sig ? { 'x-staff-override': JSON.stringify(idOverride.staff) } : {}) },
+        body: JSON.stringify({ idempotency_key: makeIdemKey(kind, entryId), ...idExpiredOverrideFields(idOverride) }),
       });
       const json = await readJson(res);
       if (!res.ok || !json?.success) {
         playScanTone('error');
         setErrorMsg(extractErrorMessage(json, kind === 'addon' ? 'Add-On Failed' : 'Rebuy Failed'));
+        if (isIdExpiredStop(json) && onIdExpiredStop) {
+          onIdExpiredStop({
+            memberId: selectedPlayer?.id && !String(selectedPlayer.id).startsWith('wl-') ? selectedPlayer.id : null,
+            memberName: playerDisplayName,
+            retry: (override) => handleEntryRebuyOrAddon(tournament, entry, kind, override),
+          });
+        }
         return;
       }
       const label = kind === 'addon' ? 'Add-On Recorded' : 'Rebuy Recorded';
@@ -762,7 +783,7 @@ export default function CashierSeatAndTournamentModal({
   return (
     <SatinDialog
       id="cashier-seat-and-tournament"
-      open={true}
+      open={!suspended}
       onDismiss={onClose}
       label={mode === 'seat_cash' ? 'Seat In Cash Game' : 'Tournament Registration'}
       sheetClassName={`${dlg.sheet} ${dlg.sheetWide}`}

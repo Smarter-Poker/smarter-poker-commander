@@ -5,7 +5,7 @@
  */
 import { useState } from 'react';
 import dynamic from 'next/dynamic';
-import { ArrowDownLeft, Armchair, Banknote, Coins, GraduationCap, Layers, ListOrdered, MonitorCheck, Nfc, Printer, ShieldAlert, TicketX, Trophy, Vault } from 'lucide-react';
+import { ArrowDownLeft, Armchair, Banknote, ClipboardList, Coins, GraduationCap, Layers, ListOrdered, MonitorCheck, Nfc, Printer, ShieldAlert, TicketX, Trophy, Vault } from 'lucide-react';
 import { SatinButton, SatinPanel } from '../shared/Satin';
 import styles from './CobaltCashier.module.css';
 
@@ -54,6 +54,8 @@ export default function CashierToolsPanel({
         { label: 'Open Drawer (No Sale)', Icon: Vault, onClick: onOpenDrawer, disabled: actionLoading, 'data-testid': 'cashier-open-drawer-no-sale-btn' },
         // A full page load, both ways: nothing half finished crosses between the rooms.
         ...(window.__cashierPractice ? [] : [{ label: 'Practice Cashier', Icon: GraduationCap, onClick: () => window.location.assign('/commander/cashier/practice'), disabled: actionLoading }]),
+        // Paper rows written while the cage was offline (manager entry). Not in the practice room.
+        ...(window.__cashierPractice ? [] : [{ label: 'Cage Down Slips', Icon: ClipboardList, onClick: () => window.location.assign('/commander/cashier/cage-down'), disabled: actionLoading }]),
         { label: open.log ? 'Hide Transaction Log' : 'Transaction Log', Icon: ListOrdered, onClick: on.log, pressed: open.log },
       ]} />
       <ToolGroup title="Cards And Printing" tools={[
