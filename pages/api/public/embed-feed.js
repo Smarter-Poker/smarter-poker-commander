@@ -15,6 +15,7 @@ import { EMBED_FEED_LIMIT, EMBED_FEED_ROOM_LIMIT } from '../../../src/lib/reques
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { lookupOutcome, sendLookupFailure } from '../../../src/lib/commander/publicLookup';
 import { mergeLiveTablesWithGames } from '../../../src/lib/commander/liveFloorSource';
+import { readRoomGameCatalog, roomGameKey, roomGameTitles } from '../../../src/lib/commander/roomGameNames';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { comparableHandScore, stripPaidTag } from '../../../src/lib/commander/handScore';
 import { businessDateKey, venueTimeZone } from '../../../src/lib/commander/businessDate';
@@ -59,10 +60,6 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
-}
-
-function normalizeStakesKey(stakes) {
-  return String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
 }
 
 function normalizeGameType(gameType) {
@@ -161,7 +158,10 @@ export function sanitizePublicEmbedPayload({
   highHands = [],
   highHandIntervalMinutes = undefined,
   updatedAt = null,
+  gameCatalog = [],
 } = {}) {
+  // One list per game, keyed the way the desk keys its columns, and named the way the desk names them.
+  const gameKey = (gameType, stakes) => roomGameKey({ game_type: gameType, stakes });
   const safeVenue = venue && typeof venue === 'object'
     ? {
         id: venue.id ?? null,
@@ -183,7 +183,7 @@ export function sanitizePublicEmbedPayload({
   for (const w of waitingRows) {
     const gameType = normalizeGameType(w.game_type);
     const stakes = String(w.stakes || '').trim();
-    const key = `${gameType}::${normalizeStakesKey(stakes)}`;
+    const key = gameKey(gameType, stakes);
     const existing = waitlistByKey.get(key) || {
       game_type: gameType,
       stakes,
@@ -220,7 +220,7 @@ export function sanitizePublicEmbedPayload({
     const maxPlayers = Math.max(2, safeNonNegativeInt(g.max_players, 9));
     const currentPlayers = Math.min(maxPlayers, safeNonNegativeInt(g.current_players, 0));
     const openSeats = Math.max(0, maxPlayers - currentPlayers);
-    const key = `${gameType}::${normalizeStakesKey(stakes)}`;
+    const key = gameKey(gameType, stakes);
     const wl = waitlistByKey.get(key);
     const resolvedTableNumber = g.table_number != null
       ? safeNullableNumber(g.table_number)
@@ -252,7 +252,7 @@ export function sanitizePublicEmbedPayload({
   // Group cash games by (game_type, stakes) including interest-only waitlists.
   const groupedMap = new Map();
   for (const g of sanitizedGames) {
-    const key = `${g.game_type}::${normalizeStakesKey(g.stakes)}`;
+    const key = gameKey(g.game_type, g.stakes);
     const group = groupedMap.get(key) || {
       game_type: g.game_type,
       stakes: g.stakes,
@@ -312,6 +312,9 @@ export function sanitizePublicEmbedPayload({
   const waitlistSummary = Array.from(waitlistByKey.values()).sort(
     (a, b) => b.waiting_count - a.waiting_count
   );
+  // `title` is the room's name for the game ("PLO 2/5/10"); game_type and stakes stay as stored for older embeds.
+  const titles = roomGameTitles([...sanitizedGames, ...cashGames, ...waitlistSummary], gameCatalog);
+  for (const row of [...sanitizedGames, ...cashGames, ...waitlistSummary]) row.title = titles.get(gameKey(row.game_type, row.stakes)) || '';
 
   const rawTournaments = Array.isArray(tournaments) ? tournaments : [];
   const sanitizedTournaments = rawTournaments
@@ -536,6 +539,8 @@ export default async function handler(req, res) {
         .gte('created_at', lookbackIso)
         .order('created_at', { ascending: false })
         .limit(20),
+      // The room's own game names (short_code, name, stakes only); a failed read answers [].
+      readRoomGameCatalog(supabase, venueId),
     ]));
 
     const [
@@ -550,6 +555,7 @@ export default async function handler(req, res) {
       sessionsRes,
       jackpotsRes,
       highHandsRes,
+      gameCatalog,
     ] = batchResults;
 
     const { data: venue, error: venueError } = venueRes;
@@ -629,6 +635,7 @@ export default async function handler(req, res) {
       tableHouseRules: rawTableHouseRules,
       jackpots: jackpots || [],
       highHands: highHands || [],
+      gameCatalog,
     });
 
     res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');

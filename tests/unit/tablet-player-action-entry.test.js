@@ -87,6 +87,7 @@ const pageImports = {
     '../../../src/lib/commander/cashClockUrgent': await import('../../src/lib/commander/cashClockUrgent'),
     '../../../src/components/commander/tablets/SeatPortrait': await import('../../src/components/commander/tablets/SeatPortrait'),
     '../../../src/components/commander/tablets/TabletFeltIdentity': await import('../../src/components/commander/tablets/TabletFeltIdentity'),
+    '../../../src/components/commander/tablets/TabletFeederPanel': await import('../../src/components/commander/tablets/TabletFeederPanel'),
     '../../../src/hooks/useTabletPlayerPress': await import('../../src/hooks/useTabletPlayerPress'),
     '../../../src/components/commander/tablets/landscapeSeats': await import('../../src/components/commander/tablets/landscapeSeats'),
     '../../../src/components/commander/shared/ClubArenaTable': await import('../../src/components/commander/shared/ClubArenaTable'),

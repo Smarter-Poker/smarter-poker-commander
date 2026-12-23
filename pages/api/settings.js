@@ -215,6 +215,8 @@ const EXTENDED_CONFIG_KEYS = [
   'pa_eq_preset',
   'pa_schedule',
   'shot_clock_couple_pause',
+  // Text a feeder player when a main seat opens for them (desk move alert); OFF unless saved on.
+  'feeder_move_text_enabled',
   // High-value manual card-time addition threshold requiring Manager PIN
   'manual_time_manager_threshold_minutes',
 ];
@@ -894,6 +896,9 @@ function validateSettingsPayload(updates) {
     }
   }
 
+  if (updates.feeder_move_text_enabled !== undefined && typeof updates.feeder_move_text_enabled !== 'boolean') {
+    return 'Feeder Move Texts Must Be On Or Off';
+  }
   if (updates.shot_clock_couple_pause !== undefined && typeof updates.shot_clock_couple_pause !== 'boolean') {
     return 'Shot Clock Couple Pause Must Be True Or False';
   }
@@ -1079,6 +1084,7 @@ function hydrateExtendedSettings(row) {
       : 'standard',
     pa_schedule: sanitizePaSchedule(ext.pa_schedule ?? custom.pa_schedule),
     shot_clock_couple_pause: Boolean(ext.shot_clock_couple_pause ?? custom.shot_clock_couple_pause ?? false),
+    feeder_move_text_enabled: ext.feeder_move_text_enabled === true,
     staff_theme_prefs: (custom.staff_theme_prefs && typeof custom.staff_theme_prefs === 'object' && !Array.isArray(custom.staff_theme_prefs))
       ? custom.staff_theme_prefs
       : {},
@@ -1791,6 +1797,10 @@ export default async function handler(req, res) {
             }
             if (extKey === 'pa_schedule') {
               nextTcConfig[extKey] = sanitizePaSchedule(updates[extKey]);
+              continue;
+            }
+            if (extKey === 'feeder_move_text_enabled') {
+              nextTcConfig[extKey] = updates[extKey] === true;
               continue;
             }
             if (extKey === 'shot_clock_couple_pause') {
