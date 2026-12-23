@@ -326,7 +326,6 @@ async function installTabletSoakRoom(
         tablet_ops: {
           default_tablet_language: 'en',
           idle_tablet_dim_minutes: 15,
-          allow_freeroll_tablet_walkup_reg: false,
           auto_print_seat_ticket: false,
           unverified_alert_minutes: 10,
         },

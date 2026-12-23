@@ -10,7 +10,7 @@
 import { classifyHardwareScan } from './hardwareWedge';
 import { parseCardPayload } from './nfcReader';
 
-export const TOURNAMENT_SCAN_HINT = 'Scan The Player Card Or The QR Code On The Tournament Receipt';
+export const TOURNAMENT_SCAN_HINT = 'Scan The QR Code On The Tournament Receipt Or The Player Card';
 export const CASH_SCAN_HINT = 'Scan The Player Card';
 
 const TICKET_RE = /^TKT-V1\./i;

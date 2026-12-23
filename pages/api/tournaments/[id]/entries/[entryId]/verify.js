@@ -13,6 +13,7 @@
 import { createClient } from '../../../../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../../src/lib/apiErrorHandler';
+import { isTableSeatPaid, unpaidSeatError } from '../../../../../../src/lib/commander/tournamentEntryPaid';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
 import { denyTableStaff } from '../../../../../../src/lib/commander/tournamentRoles';
 import { LIVE_SEAT_STATUSES } from '../../../../../../src/lib/commander/tournamentSeating';
@@ -38,7 +39,7 @@ function getSupabase() {
 
 const VERIFIABLE_STATUSES = new Set(LIVE_SEAT_STATUSES);
 const ENTRY_SELECT =
-  'id, tournament_id, player_id, player_name, table_number, seat_number, current_chips, status, metadata, rebuy_count, addon_taken';
+  'id, tournament_id, player_id, player_name, table_number, seat_number, current_chips, status, metadata, rebuy_count, addon_taken, payment_method, cashier_staff_id';
 
 function readIdempotencyKey(req, body) {
   const fromBody =
@@ -100,7 +101,7 @@ export default async function handler(req, res) {
     const [{ data: tournament, error: tErr }, { data: entry, error: eErr }] = await Promise.all([
       supabase
         .from('commander_tournaments')
-        .select('id, venue_id, name, status, starting_chips')
+        .select('id, venue_id, name, status, starting_chips, buyin_amount, buyin_fee, bounty_amount')
         .eq('id', tournamentId)
         .maybeSingle(),
       supabase
@@ -180,6 +181,10 @@ export default async function handler(req, res) {
           message: `Cannot Verify An Entry With Status ${entry.status}`,
         },
       });
+    }
+
+    if (!isTableSeatPaid(entry, tournament)) {
+      return res.status(409).json({ success: false, error: unpaidSeatError(entry.player_name) });
     }
 
     const finalTable = entry.table_number != null ? Number(entry.table_number) : bodyTable;

@@ -408,7 +408,7 @@ export default function TabletQrSeatModal({
   };
 
   const modalTitle = isTournament
-    ? 'Scan Player QR - Register, Seat & Verify'
+    ? 'Verify Player'
     : 'Scan Player QR - Seat & Start Cash Session';
 
   return (
@@ -545,7 +545,7 @@ export default function TabletQrSeatModal({
         <div style={{ padding: '20px 0', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
           <Loader2 size={28} color="#F2F7FF" className="animate-spin" />
           <span style={{ fontSize: 13, fontWeight: 700, color: '#BDD0E2' }}>
-            {isTournament ? 'Registering, Seating & Verifying Player...' : 'Seating Player & Starting Cash Session...'}
+            {isTournament ? 'Checking The Entry...' : 'Seating Player & Starting Cash Session...'}
           </span>
         </div>
       )}
@@ -661,7 +661,7 @@ export default function TabletQrSeatModal({
                 disabled={!manualCode.trim() || submitting}
                 style={{ minHeight: 42, padding: '0 16px' }}
               >
-                {isTournament ? 'Register & Seat' : 'Seat Player'}
+                {isTournament ? 'Verify' : 'Seat Player'}
               </SatinButton>
             </div>
           </form>

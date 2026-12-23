@@ -10,7 +10,7 @@ export default function ContinuousClockTicker({ axis, count, manual = false, vie
   const [repeat, setRepeat] = useState(1), [scrolling, setScrolling] = useState(false);
   useLayoutEffect(() => {
     const media = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const motion = createClockTickerMotion(track.current, axis, axis === 'x' ? 24 : 12);
+    const motion = createClockTickerMotion(track.current, axis, axis === 'x' ? 80 : 12);
     const measure = () => {
       // Computed layout pixels retain subpixels without the TV stage's scale.
       // Rounded offsetWidth can leave a visible seam after repeated short lists.

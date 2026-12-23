@@ -156,6 +156,27 @@ test('a Fire TV that measures itself slow still scrolls both lists without page 
   }
 });
 
+test('the chip leader strip scrolls on a TV that measured itself slow; it never stands in fixed positions', async ({ page, context, baseURL }) => {
+  await screens(context, baseURL);
+  await asFireStick(page);
+  await page.addInitScript(() => sessionStorage.setItem('commander_tv_paged_motion', '1'));
+  await page.route('**/tournaments/' + a + '/floor-view?*', route => route.fulfill({ json: { success: true, data: {
+    tournament: events[0],
+    clock: { current_level: 0, current_blinds: blinds[0], next_blinds: blinds[1], clock_state: { status: 'paused', remaining_seconds: 900 } },
+    stats: { total_entries: 14, players_remaining: 14, total_chips: 211400, prize_pool: 980,
+      player_stacks: ['Naomi Walsh', 'Nathan Webb', 'Lucas Rivera'].map((name, i) => ({ name, chips: 85200 - i * 1000 })) }, alerts: {}, tables: [],
+  } } }));
+  await page.setViewportSize({ width: 960, height: 540 });
+  await page.goto('/commander/tournaments/' + a + '/clock-display?venue_id=990001');
+  const strip = page.getByLabel('Chip Leader List', { exact: true });
+  await expect(strip).toHaveAttribute('data-scrolling', 'true');
+  await expect(strip).not.toHaveAttribute('data-paged', 'true');
+  const left = () => strip.evaluate((el) => el.firstElementChild!.getBoundingClientRect().left);
+  const before = await left();
+  await page.waitForTimeout(1500);
+  expect(before - await left()).toBeGreaterThan(20);
+});
+
 test('premium clock keeps translated labels after the material and bilingual integration', async ({ page, context, baseURL }) => {
   await screens(context, baseURL);
   await page.setViewportSize({ width: 960, height: 540 });
@@ -519,7 +540,7 @@ for (const width of [960, 1920]) {
   });
 }
 
-test('reference clock shows the approved sample with ten readable payout places', async ({page,context,baseURL}) => {
+test('reference clock shows the approved sample with large payouts', async ({page,context,baseURL}) => {
   await page.setViewportSize({width:1920,height:1080});
   await page.clock.setFixedTime(new Date('2026-12-13T07:40:00Z'));
   const {state} = await screens(context,baseURL);
@@ -567,16 +588,19 @@ test('reference clock shows the approved sample with ten readable payout places'
     .toHaveCSS('background-image',/rgb\(1, 67, 185\).*rgb\(0, 36, 105\)/);
   await expect(page.getByRole('region',{name:'Top 10 Chip Leaders'}).getByRole('heading'))
     .toHaveCSS('background-image',/rgb\(1, 67, 185\).*rgb\(0, 36, 105\)/);
+  // Seven large rows; the last three scroll into view (owner ruling 2026-12-22: the payouts were too small to read).
   const payouts=page.getByLabel('Payout List',{exact:true});
-  await expect(payouts).toHaveAttribute('data-scrolling','false');
-  const tenth=payouts.getByText('10th',{exact:true}).first();
-  await expect(tenth).toBeVisible();
-  const tenthFits=await tenth.evaluate(el=> {
-    const row=el.parentElement!.getBoundingClientRect();
-    const viewport=el.closest('[data-clock-ticker]')!.getBoundingClientRect();
-    return row.top>=viewport.top-1 && row.bottom<=viewport.bottom+1;
+  await expect(payouts).toHaveAttribute('data-scrolling','true');
+  const rows=await payouts.evaluate(el=>{
+    const view=el.getBoundingClientRect();
+    return [...el.querySelectorAll('[class*="payoutRow"]')].map(row=>{
+      const box=row.getBoundingClientRect();
+      return {height:box.height,size:parseFloat(getComputedStyle(row).fontSize),wide:row.scrollWidth-row.clientWidth,shown:box.top>=view.top-1&&box.bottom<=view.bottom+1};
+    });
   });
-  expect(tenthFits,'Ten payout rows fit before any additional payout scrolls into view').toBe(true);
+  expect(rows).toHaveLength(10);
+  expect(rows.filter(row=>row.shown).length).toBeGreaterThanOrEqual(6);
+  for(const row of rows){ expect(row.size).toBeGreaterThanOrEqual(1920*.025); expect(row.wide).toBeLessThanOrEqual(0); }
   await page.keyboard.press('Enter');
   await page.screenshot({path:(process.env.CLOCK_MATERIAL_SHOTS || 'test-results')+'/clock-reference-sample.png'});
 });

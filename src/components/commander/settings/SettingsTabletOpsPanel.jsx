@@ -18,7 +18,6 @@ import s from './SettingsPage.module.css';
 
 export const DEFAULT_TABLET_OPS_SETTINGS = Object.freeze({
   table_theme: DEFAULT_TABLET_THEME,
-  allow_freeroll_tablet_walkup_reg: false,
   unverified_alert_minutes: 10,
   auto_print_seat_ticket: false,
   idle_tablet_dim_minutes: 15,
@@ -37,7 +36,6 @@ export function normalizeTabletOpsConfig(raw) {
   const lang = String(src.default_tablet_language || '').trim().toLowerCase();
   return {
     table_theme: tabletTheme(src.table_theme),
-    allow_freeroll_tablet_walkup_reg: src.allow_freeroll_tablet_walkup_reg === true,
     unverified_alert_minutes: clamp(
       src.unverified_alert_minutes,
       3,
@@ -171,7 +169,7 @@ export default function SettingsTabletOpsPanel({
         <div>
           <h2 id="tablet-ops-heading" className="font-semibold text-white">Table Tablet Operations</h2>
           <p className="text-xs text-[#BDD0E2]">
-            Choose The Table Design And Control Walk-Up Registration, Verification, Printing, Dimming, And Language
+            Choose The Table Design And Control Verification, Printing, Dimming, And Language
           </p>
         </div>
         {canManageSettings && (
@@ -233,31 +231,6 @@ export default function SettingsTabletOpsPanel({
             disabled={disabled}
           />
         </div>
-        {/* 1. Free-Roll Walk-Up QR Registration */}
-        <div className={s.row}>
-          <div className={s.rowText}>
-            <p className={s.rowLabel}>
-              Allow Free-Roll Walk-Up QR Registration On Paired Tablets ($0 Events Only)
-            </p>
-            <p className={s.rowHint}>
-              Let Dealers Scan Unregistered Members Directly Into $0 Free-Roll Tournaments From A Paired Table Tablet
-            </p>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={Boolean(ops.allow_freeroll_tablet_walkup_reg)}
-            aria-label="Allow Free-Roll Walk-Up QR Registration On Paired Tablets ($0 Events Only)"
-            disabled={disabled}
-            onClick={() => updateField('allow_freeroll_tablet_walkup_reg', !ops.allow_freeroll_tablet_walkup_reg)}
-            className={s.switch}
-          >
-            <span className={s.switchTrack} aria-hidden="true">
-              <span className={s.switchThumb} />
-            </span>
-          </button>
-        </div>
-
         {/* 2. Unverified Tournament Seat Alert (Minutes) */}
         <div className={s.row}>
           <div className={s.rowText}>

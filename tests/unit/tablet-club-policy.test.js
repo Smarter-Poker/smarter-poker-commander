@@ -239,9 +239,13 @@ describe('tablet tournament title data', () => {
 });
 
 describe('cash time writes follow the venue and member policy', () => {
+  // Time is sold by the desk and the floor, never by a dealer.
+  const FLOOR = staffRow('tablet-policy-floor', 42, 'floor');
+  let floorHeaders;
+  beforeEach(async () => { db.tables.commander_staff.push(FLOOR); floorHeaders = await staffHeader(FLOOR); });
   const routes = [
-    ['session action', () => call(action, { method: 'POST', headers, body: { table_number: 1, seat_number: 1, action: 'add_time', minutes: 30 } })],
-    ['direct add-time', () => call(addTime, { method: 'POST', headers, query: { id: 'session-1' }, body: { minutes: 30 } })],
+    ['session action', () => call(action, { method: 'POST', headers: floorHeaders, body: { table_number: 1, seat_number: 1, action: 'add_time', minutes: 30 } })],
+    ['direct add-time', () => call(addTime, { method: 'POST', headers: floorHeaders, query: { id: 'session-1' }, body: { minutes: 30 } })],
   ];
   it.each(routes)('%s refuses non-club time before a money or session RPC', async (_name, send) => {
     db.tables.poker_venues[0].venue_type = 'casino';
