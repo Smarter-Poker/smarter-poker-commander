@@ -45,6 +45,7 @@ import {
 import { SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
 import { buildAccountingGlJournalCsv } from '../../../../src/lib/commander/tournamentOperationsWave3';
 import { computePostEventStructureAutoTune } from '../../../../src/lib/commander/tournamentAnalytics';
+import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
 
 const Wave4TdOperationsPanels = dynamic(
     () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
@@ -318,7 +319,7 @@ export default function TDResults() {
             .sort((a, b) => a.finish_position - b.finish_position)
             .map(e => ({
                 position: e.finish_position,
-                player_name: e.profiles?.display_name || e.player_name || 'Player',
+                player_name: entryPlayerName(e),
                 amount: Number(e.payout_amount) || dealTable?.[e.finish_position] || 0,
                 entry_id: e.id,
                 player_id: e.player_id || null,
@@ -385,7 +386,7 @@ export default function TDResults() {
         return liveEntries
             .map(e => ({
                 entry_id: e.id,
-                player_name: e.profiles?.display_name || e.player_name || 'Player',
+                player_name: entryPlayerName(e),
                 knockouts: Number(e.bounties_collected) || 0,
                 winnings: Number(e.bounty_winnings ?? e.metadata?.bounty_winnings) || 0
             }))

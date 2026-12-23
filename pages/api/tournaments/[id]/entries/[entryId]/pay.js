@@ -83,6 +83,7 @@ import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../../../src/lib/co
 import { readCashierStaffAttribution } from '../../../../../../src/lib/commander/cashierReceiptDetails.server';
 import { resolveApprovingStaff, refuseWithoutDualCustody } from '../../../../../../src/lib/commander/dualCustody';
 import { resolveMemberCashTag, placeMemberTag, stripMemberTags } from '../../../../../../src/lib/commander/cashMemberTag';
+import { entryPlayerName } from '../../../../../../src/lib/commander/tournamentTicket';
 
 let _supabase = null;
 /**
@@ -171,7 +172,7 @@ function payKeyPrefix(entryId) {
 
 /** The name the cage knows this player by, and the ledger stores. */
 function entryName(entry) {
-  return entry?.profiles?.display_name || entry?.player_name || 'Unknown Player';
+  return entryPlayerName(entry, undefined, 'Unknown Player');
 }
 
 // Auth: STAFF - requires valid staff session

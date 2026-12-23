@@ -34,6 +34,7 @@ import {
 import {
   evaluateTdaPenaltyAndRuling,
 } from '../../../../src/lib/commander/tournamentOperationsWave8';
+import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
 
 let _supabase = null;
 function getSupabase() {
@@ -490,7 +491,7 @@ export default async function handler(req, res) {
             const wave4 = extractWave4SeatFlags(e);
             return {
               entry_id: e.id,
-              player_name: e.metadata?.ticket_name || avatarMap[e.player_id]?.display_name || e.player_name,
+              player_name: entryPlayerName(e, avatarMap[e.player_id]?.display_name),
               seat_number: e.seat_number,
               current_chips: e.current_chips,
               rebuy_count: e.rebuy_count || 0,
@@ -583,7 +584,7 @@ export default async function handler(req, res) {
         if (!e.table_number || !e.seat_number) continue;
         const key = `${e.table_number}:${e.seat_number}`;
         if (!seatOccupants.has(key)) seatOccupants.set(key, []);
-        seatOccupants.get(key).push(avatarMap[e.player_id]?.display_name || e.player_name);
+        seatOccupants.get(key).push(entryPlayerName(e, avatarMap[e.player_id]?.display_name));
       }
       const seatConflicts = [];
       for (const [key, names] of seatOccupants) {
@@ -713,7 +714,7 @@ export default async function handler(req, res) {
         const wave4 = extractWave4SeatFlags(e);
         return {
             entry_id: e.id,
-            player_name: e.metadata?.ticket_name || avatarMap[e.player_id]?.display_name || e.player_name,
+            player_name: entryPlayerName(e, avatarMap[e.player_id]?.display_name),
             ...(e.metadata?.member_id ? { member_id: e.metadata.member_id } : {}),
             user_id: e.player_id,
             status: e.status,
@@ -911,7 +912,7 @@ export default async function handler(req, res) {
             ...(want('stacks') && !isDeviceCaller ? {
               player_stacks: remainingEntries
                 .filter(e => e.current_chips > 0)
-                .map(e => ({ name: avatarMap[e.player_id]?.display_name || e.player_name, chips: e.current_chips }))
+                .map(e => ({ name: entryPlayerName(e, avatarMap[e.player_id]?.display_name), chips: e.current_chips }))
             } : {})
       };
 
@@ -936,7 +937,7 @@ export default async function handler(req, res) {
       // are staff-only (omitted for paired single-table devices).
       if (!isDeviceCaller && want('alternates')) data.alternates = alternateQueue.map((e, i) => ({
             entry_id: e.id,
-            player_name: e.metadata?.ticket_name || avatarMap[e.player_id]?.display_name || e.player_name,
+            player_name: entryPlayerName(e, avatarMap[e.player_id]?.display_name),
             queue_position: i + 1
       }));
 
@@ -955,7 +956,7 @@ export default async function handler(req, res) {
             .slice(0, 20)
             .map(e => ({
               entry_id: e.id,
-              player_name: e.metadata?.ticket_name || avatarMap[e.player_id]?.display_name || e.player_name,
+              player_name: entryPlayerName(e, avatarMap[e.player_id]?.display_name),
               finish_position: e.finish_position,
               eliminated_at: e.eliminated_at,
               payout_amount: e.payout_amount

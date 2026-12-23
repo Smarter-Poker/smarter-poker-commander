@@ -61,6 +61,7 @@ import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../..
 import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../../../src/lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../../../src/lib/commander/scanFeedback';
 import { getVenueId } from '../../../../src/lib/commander/clientAuth';
+import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
 
 const NAV_ITEMS = [
     { key: 'control', label: 'Control', path: '' },
@@ -421,7 +422,7 @@ export default function TDPayouts() {
             player_id: e.player_id || null,
             member_id: e.member_id || e.metadata?.member_id || null,
             tournament_name: tournamentInfo?.name || 'Tournament',
-            player_name: e.profiles?.display_name || e.player_name || 'Player',
+            player_name: entryPlayerName(e),
             position: Number(e.payout_position) || Number(e.finish_position) || null,
             amount: Number(e.payout_amount) || 0,
             invested: entryTotalInvested(tournamentInfo, e),
@@ -1667,7 +1668,7 @@ function InlineDealCalculatorPanel({ tournamentName, entries, calcData, override
             .filter(e => !e.finish_position && ['active', 'seated', 'bagged'].includes(e.status))
             .map((e, idx) => ({
                 id: String(e.id || `live-${idx}`),
-                name: e.profiles?.display_name || e.player_name || `Player ${idx + 1}`,
+                name: entryPlayerName(e, undefined, `Player ${idx + 1}`),
                 chips: Math.max(0, Number(e.current_chips) || 0)
             }))
             .sort((a, b) => b.chips - a.chips);

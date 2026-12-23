@@ -307,7 +307,7 @@ export default function CommanderStaffPage() {
       setToast({ type: 'error', text: 'No QR Code Available For This Staff Member' });
       return;
     }
-    const rawName = staff.profiles?.display_name || staff.display_name || 'Staff';
+    const rawName = staff.display_name || staff.profiles?.display_name || 'Staff';
     const rawRoleLabel = ROLES.find((r) => r.value === staff.role)?.label || staff.role || 'Employee';
     const rawVenue = venue?.name || 'Club Commander';
 
@@ -598,7 +598,7 @@ export default function CommanderStaffPage() {
       if (roleFilter !== 'all' && s.role !== roleFilter) return false;
       if (!debouncedSearchQuery) return true;
       const q = debouncedSearchQuery.toLowerCase();
-      const name = (s.profiles?.display_name || s.display_name || 'Staff Member').toLowerCase();
+      const name = (s.display_name || s.profiles?.display_name || 'Staff Member').toLowerCase();
       const roleMatch = (ROLES.find((r) => r.value === s.role)?.label || '').toLowerCase().includes(q);
       const emailMatch = (s.email || '').toLowerCase().includes(q);
       return name.includes(q) || roleMatch || emailMatch;
@@ -1055,7 +1055,7 @@ export default function CommanderStaffPage() {
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
                               <h3 className="font-semibold text-white text-sm sm:text-base truncate">
-                                {staff.profiles?.display_name || staff.display_name || 'Staff Member'}
+                                {staff.display_name || staff.profiles?.display_name || 'Staff Member'}
                               </h3>
                               {isSelf && (
                                 <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-[#0C55C0]/25 text-[#F2F7FF] border border-[#1054AE]/30">
@@ -1352,7 +1352,7 @@ function ResetPinModal({ staff, onClose, onSubmit }) {
     }
   }
 
-  const staffName = staff.profiles?.display_name || staff.display_name || 'Staff Member';
+  const staffName = staff.display_name || staff.profiles?.display_name || 'Staff Member';
 
   return (
     <SatinDialog
@@ -1909,7 +1909,7 @@ function RotateBadgeQrModal({ staff, onClose, onConfirm }) {
     }
   }
 
-  const staffName = staff.profiles?.display_name || staff.display_name || 'Staff Member';
+  const staffName = staff.display_name || staff.profiles?.display_name || 'Staff Member';
 
   return (
     <SatinDialog

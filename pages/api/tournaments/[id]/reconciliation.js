@@ -76,6 +76,7 @@ import {
   computeTournamentStaffTokePool,
   formatTournamentCurrencyAndFx,
 } from '../../../../src/lib/commander/tournamentOperationsWave8';
+import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
 
 let _supabase = null;
 function getSupabase() {
@@ -196,7 +197,7 @@ export function closeoutStandings(entries) {
     .filter(entry => Number(entry.finish_position) > 0 || Number(entry.payout_amount) > 0)
     .map(entry => ({
       entry_id: entry.id,
-      player_name: entry.profiles?.display_name || entry.player_name || 'Player',
+      player_name: entryPlayerName(entry),
       finish_position: Number(entry.finish_position) || null,
       payout_amount: money(entry.payout_amount),
       paid: isPaidOut(entry)
@@ -260,7 +261,7 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
   const live = allEntries.filter(e => !CANCELLED_STATUSES.includes(e.status));
   const cancelled = allEntries.filter(e => CANCELLED_STATUSES.includes(e.status));
   const entryById = new Map(allEntries.map(e => [String(e.id), e]));
-  const nameOf = (e) => e?.profiles?.display_name || e?.player_name || 'Player';
+  const nameOf = (e) => entryPlayerName(e);
 
   const totalEntries = live.length;
   const totalRebuys = live.reduce((s, e) => s + (Number(e.rebuy_count) || 0), 0);
