@@ -17,6 +17,7 @@ import {
   normalizeFreerollSettings,
   evaluateQualification,
 } from '../../../src/lib/commander/freerollTemplates';
+import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import { sanitizeSafeLogoUrl } from '../../../src/lib/commander/freerollSecurity';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -156,6 +157,7 @@ export default async function handler(req, res) {
           .from('commander_freeroll_qualifications')
           .select(qualSelect)
           .in('freeroll_id', freerollIds)
+          .order('id')
           .range(from, from + pageSize - 1);
         if (qErr) throw qErr;
         const rows = page || [];
@@ -167,6 +169,12 @@ export default async function handler(req, res) {
         if (rows.length < pageSize) break;
       }
     }
+
+    // Off-peak hours are the room's own clock; screens need it to show the badge.
+    const venueIds = [...new Set(list.map((fr) => fr.venue_id))];
+    const timeZoneByVenue = new Map(await Promise.all(
+      venueIds.map(async (id) => [id, await fetchVenueTimeZone(supabase, id)])
+    ));
 
     const nowMs = Date.now();
     const recentWindowMs = 15 * 60 * 1000;
@@ -513,6 +521,7 @@ export default async function handler(req, res) {
         stack_config: publicStackConfig,
         bonus_chips: publicBonusChips,
         off_peak_bonus: publicOffPeakBonus,
+        venue_time_zone: timeZoneByVenue.get(fr.venue_id),
         settings: {
           points_threshold: settings.points_threshold,
           off_peak_multiplier: settings.off_peak_multiplier,

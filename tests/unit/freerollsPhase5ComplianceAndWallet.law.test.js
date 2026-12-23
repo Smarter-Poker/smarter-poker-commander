@@ -461,7 +461,7 @@ describe('Phase 5 Worker 2 API Route Handlers (mocked Supabase & Auth)', () => {
           return {
             select: () => ({
               in: () => ({
-                range: async () => ({ data: [], error: null }),
+                order: () => ({ range: async () => ({ data: [], error: null }) }),
               }),
             }),
           };

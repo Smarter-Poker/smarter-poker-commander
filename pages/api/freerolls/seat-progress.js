@@ -20,7 +20,9 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { normalizeFreerollSettings } from '../../../src/lib/commander/freerollTemplates';
-import { computeProgressivePool, isWithinOffPeakWindow } from '../../../src/lib/commander/freerollOperations';
+import { computeProgressivePool } from '../../../src/lib/commander/freerollOperations';
+import { computeOffPeakOverlapMinutes } from '../../../src/lib/commander/freerollOffPeak';
+import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 
 let _supabase = null;
 function getSupabase() {
@@ -117,6 +119,7 @@ export function computeTableSeatFreerollProgress({
   qualifications = [],
   memberUserIdByMemberId = {},
   nowMs = Date.now(),
+  timeZone,
 } = {}) {
   if (!freeroll || !freeroll.id) return [];
   const tableNum = parseInt(tableNumber, 10);
@@ -262,11 +265,13 @@ export function computeTableSeatFreerollProgress({
         if (effEndMs > effStartMs) {
           const spanMins = (effEndMs - effStartMs) / 60000;
           const netMins = Math.max(0, spanMins - pausedMinutes);
-          const mult =
-            offPeakMult > 1 && isWithinOffPeakWindow(new Date(effStartMs).toISOString(), offPeakSchedule)
-              ? offPeakMult
-              : 1;
-          liveOpenHours = (netMins / 60) * mult;
+          // Only the minutes inside the off-peak hours earn the bonus.
+          const offPeakMins = offPeakMult > 1
+            ? Math.min(netMins, computeOffPeakOverlapMinutes(
+              new Date(effStartMs).toISOString(), new Date(effEndMs).toISOString(), offPeakSchedule, timeZone
+            ))
+            : 0;
+          liveOpenHours = (netMins + offPeakMins * (offPeakMult - 1)) / 60;
         }
       }
     }
@@ -461,6 +466,7 @@ export default async function handler(req, res) {
       qualifications,
       memberUserIdByMemberId,
       nowMs,
+      timeZone: await fetchVenueTimeZone(supabase, resolvedVenueId),
     });
 
     return res.status(200).json({
