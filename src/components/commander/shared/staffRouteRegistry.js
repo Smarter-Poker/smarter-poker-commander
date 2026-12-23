@@ -269,7 +269,7 @@ export const SATIN_DIALOG_IDS = {
  * shrink: migrate a file to SatinDialog, then lower or delete its entry.
  */
 export const LEGACY_POPUPS = [
-  { id: 'page-dealer-table-number', file: 'pages/commander/dealer/[tableNumber].js', count: 13 },
+  { id: 'page-dealer-table-number', file: 'pages/commander/dealer/[tableNumber].js', count: 11 },
   { id: 'page-dealers', file: 'pages/commander/dealers.js', count: 2 },
   { id: 'page-displays-announcements', file: 'pages/commander/displays/announcements.js', count: 1 },
   { id: 'page-floor-calls', file: 'pages/commander/floor-calls.js', count: 2 },

@@ -5,6 +5,8 @@
  *  A. table list: the + had no handler, so the tap only opened the table.
  *  B. no camera: an empty black box, with the reason in a toast behind it.
  *  C. the scan window closed before the request, so a refusal was lost.
+ * Tournament seats are sold at the cage (owner ruling 2026-12-22), so the + is for cash
+ * tables; see tablet-tournament-and-time.law.test.js.
  */
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,7 +16,7 @@ import ts from 'typescript';
 import TabletSeatScanModal from '../../src/components/commander/tablets/TabletSeatScanModal';
 import { HARDWARE_SCAN_EVENT, classifyHardwareScan } from '../../src/lib/commander/hardwareWedge';
 import {
-  autoSubmitSeatCode, hardwareSeatScan, seatScanCode, TOURNAMENT_SCAN_HINT,
+  autoSubmitSeatCode, hardwareSeatScan, seatScanCode, CASH_SCAN_HINT, TOURNAMENT_SCAN_HINT,
 } from '../../src/lib/commander/seatScanInput';
 
 const TICKET = 'TKT-V1.eyJlIjoiQWJDIn0.CMD-ab_9Z';
@@ -106,7 +108,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const listPlus = (table, seat) => screen.findByRole('button', { name: `Table ${table} Seat ${seat} Open - Scan A Player In` }, { timeout: 5000 });
-async function openFromList(table = 5, seat = 6) {
+async function openFromList(table = 7, seat = 6) {
   render(React.createElement(Page));
   fireEvent.click((await listPlus(table, seat)).querySelector('.tt-open-plus'));
   return screen.findByTestId('seat-scan-window');
@@ -114,7 +116,7 @@ async function openFromList(table = 5, seat = 6) {
 // B and C go through the open table, so each fails on its own cause, not on A.
 async function openFromTable() {
   render(React.createElement(Page));
-  fireEvent.click((await screen.findAllByText('Open Seat', {}, { timeout: 5000 }))[0].closest('.tt-landscape'));
+  fireEvent.click((await listPlus(7, 6)).closest('.tt-landscape'));
   fireEvent.click(await screen.findByRole('button', { name: 'Seat 6 Open Seat' }));
   const field = await screen.findByPlaceholderText('Member Number Or QR Code...');
   return field.closest('[data-testid="seat-scan-window"]') || document.body;
@@ -123,9 +125,9 @@ const codeField = (scope) => within(scope).getByRole('textbox');
 
 describe('A. the + in the table list', () => {
   it('opens the scan for that exact table and seat, with the table behind it', async () => {
-    const win = await openFromList(5, 6);
-    expect(win.getAttribute('aria-label')).toBe('Scan A Player Into Table 5 Seat 6');
-    expect(win.textContent).toContain(TOURNAMENT_SCAN_HINT);
+    const win = await openFromList(7, 6);
+    expect(win.getAttribute('aria-label')).toBe('Scan A Player Into Table 7 Seat 6');
+    expect(win.textContent).toContain(CASH_SCAN_HINT);
     expect(screen.getByRole('region', { name: 'Open Table' })).toBeTruthy();
   });
 
@@ -137,7 +139,7 @@ describe('A. the + in the table list', () => {
 
   it('leaves the rest of the card opening only the table', async () => {
     render(React.createElement(Page));
-    const seat = await listPlus(5, 6);
+    const seat = await listPlus(7, 6);
     fireEvent.click(seat.closest('.tt-landscape'));
     expect(await screen.findByRole('region', { name: 'Open Table' })).toBeTruthy();
     expect(screen.queryByTestId('seat-scan-window')).toBeNull();
@@ -173,7 +175,7 @@ describe('C. a scan is answered inside the window', () => {
     fireEvent.keyDown(field, { key: 'Enter' });
     window.dispatchEvent(new CustomEvent(HARDWARE_SCAN_EVENT, { detail: classifyHardwareScan('CMD-42-abc12345'), cancelable: true }));
     expect(await within(win).findByTestId('seat-scan-busy')).toBeTruthy();
-    expect(state.scanCalls).toEqual([{ qr_code: TICKET, table_number: 5, seat_number: 6, venue_id: '42' }]);
+    expect(state.scanCalls).toEqual([{ qr_code: TICKET, table_number: 7, seat_number: 6, venue_id: '42' }]);
     finish(reply({ success: true, data: { player_name: 'Ava Stone', seat_number: 6, mode: 'tournament' } }));
     await waitFor(() => expect(screen.queryByTestId('seat-scan-window')).toBeNull());
   });
@@ -189,7 +191,7 @@ describe('C. a scan is answered inside the window', () => {
     expect(document.activeElement).toBe(codeField(win));
     state.scan = () => reply({ success: true, data: { player_name: 'Ava Stone', seat_number: 6 } });
     fireEvent.change(codeField(win), { target: { value: '00042' } });
-    fireEvent.click(within(win).getByRole('button', { name: 'Seat & Verify' }));
+    fireEvent.click(within(win).getByRole('button', { name: 'Seat' }));
     await waitFor(() => expect(screen.queryByTestId('seat-scan-window')).toBeNull());
     expect(state.scanCalls).toHaveLength(2);
   });
@@ -215,7 +217,7 @@ describe('the locked table tablet window', () => {
     fireEvent.change(field, { target: { value: TICKET } });
     fireEvent.keyDown(field, { key: 'Enter' });
     expect(await screen.findByText('This Receipt Was Already Used')).toBeTruthy();
-    expect(JSON.parse(fetchFn.mock.calls[0][1].body)).toMatchObject({ qr_code: TICKET, table_number: 5, seat_number: 6 });
+    expect(JSON.parse(fetchFn.mock.calls[0][1].body)).toMatchObject({ qr_code: TICKET, table_number: 5 });
     expect(document.activeElement).toBe(screen.getByRole('textbox'));
   });
 });
@@ -234,15 +236,6 @@ describe('codes', () => {
 describe('source law: the dealer and locked tablets', () => {
   const dealer = readFileSync('pages/commander/dealer/[tableNumber].js', 'utf8');
   const tablet = readFileSync('pages/commander/tablet/[tableNumber].js', 'utf8');
-
-  it('the dealer tablet + leads with the scan and keeps alternates and moves one tap away', () => {
-    expect(dealer).toContain('onClick={() => openScanner(pos.seat, { tournamentScan: Boolean(tournamentMode) })}');
-    expect(dealer).not.toContain('tournamentMode ? setEmptySeatAction(pos.seat)');
-    expect(dealer).toContain('Seat An Alternate Or Move A Player Here');
-    expect(dealer).toContain('closeScanner(); setEmptySeatAction(seat);');
-    expect(dealer).toContain('Seat Alternate Here');
-    expect(dealer).toContain('Move A Player Here');
-  });
 
   it('a + the tablet cannot act on says why', () => {
     expect(tablet).toContain('Preview Mode. Open This Table On Its Own Tablet To Seat A Player.');

@@ -359,7 +359,7 @@ test('Table Tablet handles ALREADY_SEATED with 1-Tap Table-to-Table Move preserv
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   await dialog.locator('input[placeholder*="CMD-1996"]').fill('CMD-1996-DEVON1');
-  await dialog.getByRole('button', { name: 'Sit', exact: true }).click();
+  // A whole card code submits itself, so there is no button left to press.
 
   const transferBox = dialog.getByTestId('tablet-transfer-prompt');
   await expect(transferBox).toBeVisible();
@@ -498,7 +498,7 @@ test('Table Tablet flags Wrong Tournament Table (409) and queues offline QR scan
               venue_name: 'Fixture Poker Club',
               venue_type: 'texas',
               access: 'staff',
-              table: { id: 'tbl-4', table_number: 4, max_seats: 9, mode: 'tournament', status: 'in_use' },
+              table: { id: 'tbl-4', table_number: 4, max_seats: 9, mode: 'tournament', tournament_id: 'nightly-freezeout', status: 'in_use' },
               players: [],
               dealer: null,
               announcements: [],
@@ -552,7 +552,7 @@ test('Table Tablet flags Wrong Tournament Table (409) and queues offline QR scan
   await page.setViewportSize({ width: 1024, height: 768 });
   await page.goto('/commander/tablet/4');
 
-  await page.getByRole('button', { name: /Sit Player/i }).first().click();
+  await page.getByRole('button', { name: 'Verify Player', exact: true }).first().click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   const manualInput = dialog.locator('input[placeholder*="CMD-1996"]');
@@ -560,7 +560,7 @@ test('Table Tablet flags Wrong Tournament Table (409) and queues offline QR scan
 
   // 1. Wrong tournament table -> loud alert showing assigned Table 8 Seat 3 (and hides scan form while active)
   await manualInput.fill('CMD-990001-DEVON1');
-  await dialog.getByRole('button', { name: 'Sit', exact: true }).click();
+  // A whole card code submits itself, so there is no button left to press.
   const wrongAlert = dialog.getByTestId('tablet-wrong-tournament-table-alert');
   await expect(wrongAlert).toBeVisible();
   await expect(wrongAlert).toContainText('Table 8 · Seat 3');
@@ -572,7 +572,7 @@ test('Table Tablet flags Wrong Tournament Table (409) and queues offline QR scan
   // 2. Network drop -> queues offline scan cleanly, then explicit Retry succeeds
   scanMode = 'offline';
   await manualInput.fill('CMD-990001-DEVON2');
-  await dialog.getByRole('button', { name: 'Sit', exact: true }).click();
+  // A whole card code submits itself, so there is no button left to press.
   const queueBox = dialog.getByTestId('tablet-offline-scan-queue');
   await expect(queueBox).toBeVisible();
   await expect(queueBox).toContainText('Queued Offline Scans (1)');

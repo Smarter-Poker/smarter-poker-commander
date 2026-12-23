@@ -1653,7 +1653,7 @@ test('ten waiting names use the approved readable type and keep hold and call me
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 for (const palette of ['saved-black','standard-navy']) {
-test('Silver Split fills the board with three cash queues and a gold Next Up per game '+palette,async ({page,context,baseURL})=>{
+test('Silver Split fills the board with three cash queues and a silver Next Up per game '+palette,async ({page,context,baseURL})=>{
   await page.setViewportSize({width:960,height:540});
   const labels=['NLH 1/2','NLH 2/5','PLO 1/2'];
   const names=[['Sophia Z.','Ethan B.','Isabella F.'],['Liam O.'],['Ava S.','Noah P.']];
@@ -1687,10 +1687,13 @@ test('Silver Split fills the board with three cash queues and a gold Next Up per
     await expect(card.getByText(/^next up$/i)).toHaveCount(1);
     const next = rows.first().getByText(/^next up$/i);
     await expect(next).toBeVisible();
-    await expect(next).toHaveCSS('color', 'rgb(254, 215, 120)');
-    const medal = await rows.first().getByText('1', { exact: true })
-      .evaluate(rank => getComputedStyle(rank, '::before').backgroundImage);
-    expect(medal).toMatch(/rgb\(255, 218, 121\).*rgb\(214, 153, 56\)/);
+    await expect(next).toHaveCSS('color', 'rgb(220, 232, 245)');
+    // Owner's ruling: no yellow or gold anywhere. Every colour on the row stays neutral or cool.
+    const warm = await rows.first().evaluate((row) => [row, ...row.querySelectorAll('*')]
+      .flatMap((el) => [getComputedStyle(el), getComputedStyle(el, '::before')])
+      .flatMap((s) => [s.color, s.backgroundColor, s.backgroundImage, s.boxShadow, s.borderTopColor, s.borderBottomColor].join(' ').match(/rgba?\([^)]+\)/g) || [])
+      .filter((c) => { const [r, , b] = c.match(/[\d.]+/g)!.map(Number); return r > b + 12; }));
+    expect([...new Set(warm)]).toEqual([]);
     for (let i = 0; i < names[g].length; i++) {
       await expect(rows.nth(i).getByText(String(i + 1), { exact: true })).toBeVisible();
       await expect(rows.nth(i).getByText(names[g][i], { exact: true })).toBeVisible();

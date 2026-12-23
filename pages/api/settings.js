@@ -369,7 +369,6 @@ export function validateTabletOps(raw) {
     return 'Tablet Operations Settings Must Be An Object';
   }
   const boolFields = [
-    ['allow_freeroll_tablet_walkup_reg', 'Allow Freeroll Tablet Walk-Up Registration'],
     ['auto_print_seat_ticket', 'Auto-Print Seat Ticket'],
     ['floor_alert_unverified_seats', 'Unverified Tournament Seat Alerts'],
   ];
@@ -1627,9 +1626,6 @@ export default async function handler(req, res) {
             }
             if (incomingTabletOps.table_background !== undefined) {
               normalizedIncomingTabletOps.table_background = tabletBackground(incomingTabletOps.table_background);
-            }
-            if (incomingTabletOps.allow_freeroll_tablet_walkup_reg !== undefined) {
-              normalizedIncomingTabletOps.allow_freeroll_tablet_walkup_reg = Boolean(incomingTabletOps.allow_freeroll_tablet_walkup_reg);
             }
             if (incomingTabletOps.auto_print_seat_ticket !== undefined) {
               normalizedIncomingTabletOps.auto_print_seat_ticket = Boolean(incomingTabletOps.auto_print_seat_ticket);

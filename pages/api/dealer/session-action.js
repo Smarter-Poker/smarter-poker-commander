@@ -24,6 +24,7 @@ import { LIVE_SEAT_STATUSES } from '../../../src/lib/commander/tournamentSeating
 import {
   resolveTableTabletCaller,
   denyWrongDeviceTable,
+  denyTableAddTime,
   isTournamentTableRow,
   broadcastTableSync,
 } from '../../../src/lib/commander/tableTabletAuth';
@@ -61,6 +62,7 @@ export default async function handler(req, res) {
       const { table_number, seat_number, action: rawAction, target_seat, target_table, venue_id } = body;
       const action = rawAction === 'missed_blind' ? 'missed_blinds' : rawAction === 'move_seat' ? 'move' : rawAction;
 
+      if (action === 'add_time' && denyTableAddTime(req, res, caller)) return;
       if (!table_number && action !== 'tournament_chip_update') {
           return res.status(400).json({ success: false, error: 'Table Number Is Required' });
       }

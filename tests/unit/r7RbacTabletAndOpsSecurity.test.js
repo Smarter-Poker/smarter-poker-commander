@@ -862,7 +862,7 @@ describe('5. P1-8 & P2-5 Tournament/Session RBAC, Closed-Day/Idempotency & Quiet
     let adjustMemberCalls = 0;
 
     const db = resetWithExtras({
-      commander_staff: [DEALER, CASHIER, SECURITY],
+      commander_staff: [DEALER, FLOOR, CASHIER, SECURITY],
       poker_venues: [{ id: VENUE_A, timezone: 'UTC' }],
       commander_venue_settings: [{ venue_id: VENUE_A, room_open: false }],
       commander_day_closes: [...new Set([todayKey, chicagoKey])].map((key, i) => ({ id: `dc-today-${i}`, venue_id: VENUE_A, close_date: key })),
@@ -913,7 +913,7 @@ describe('5. P1-8 & P2-5 Tournament/Session RBAC, Closed-Day/Idempotency & Quiet
     // 2. Closed business day blocks add_time with 409 DAY_CLOSED and ZERO RPC calls
     const closedRes = await call(sessionActionHandler, {
       method: 'POST',
-      headers: await staffHeader(DEALER),
+      headers: await staffHeader(FLOOR),
       body: { table_number: 2, seat_number: 1, action: 'add_time', minutes: 60, idempotency_key: 'addtime-key-1' },
     });
     expect(closedRes.statusCode).toBe(409);
@@ -925,7 +925,7 @@ describe('5. P1-8 & P2-5 Tournament/Session RBAC, Closed-Day/Idempotency & Quiet
 
     const firstAdd = await call(sessionActionHandler, {
       method: 'POST',
-      headers: await staffHeader(DEALER),
+      headers: await staffHeader(FLOOR),
       body: { table_number: 2, seat_number: 1, action: 'add_time', minutes: 60, idempotency_key: 'addtime-key-1' },
     });
     expect(firstAdd.statusCode).toBe(200);
@@ -935,7 +935,7 @@ describe('5. P1-8 & P2-5 Tournament/Session RBAC, Closed-Day/Idempotency & Quiet
 
     const replayAdd = await call(sessionActionHandler, {
       method: 'POST',
-      headers: await staffHeader(DEALER),
+      headers: await staffHeader(FLOOR),
       body: { table_number: 2, seat_number: 1, action: 'add_time', minutes: 60, idempotency_key: 'addtime-key-1' },
     });
     expect(replayAdd.statusCode).toBe(200);
@@ -946,7 +946,7 @@ describe('5. P1-8 & P2-5 Tournament/Session RBAC, Closed-Day/Idempotency & Quiet
 
     const changedAdd = await call(sessionActionHandler, {
       method: 'POST',
-      headers: await staffHeader(DEALER),
+      headers: await staffHeader(FLOOR),
       body: { table_number: 2, seat_number: 1, action: 'add_time', minutes: 120, idempotency_key: 'addtime-key-1' },
     });
     expect(changedAdd.statusCode).toBe(409);

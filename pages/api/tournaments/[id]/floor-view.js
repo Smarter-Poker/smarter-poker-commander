@@ -23,6 +23,7 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { advanceOverdueLevel, endOverdueBreak, computeTotalPausedMs, getVenueAnnouncerConfig } from './clock';
 import { isLiveEntry } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
+import { isTableSeatPaid } from '../../../../src/lib/commander/tournamentEntryPaid';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { readTournamentRows } from '../../../../src/lib/commander/readTournamentRows';
 import { lateRegistrationFeed } from '../../../../src/lib/commander/clockExtras';
@@ -68,7 +69,8 @@ const TOURNAMENT_COLUMNS = [
 const ENTRY_COLUMNS = [
   'id', 'player_id', 'player_name', 'status', 'table_number', 'seat_number',
   'current_chips', 'rebuy_count', 'addon_taken', 'finish_position', 'eliminated_at',
-  'payout_amount', 'payout_status', 'paid_at', 'registered_at', 'created_at', 'metadata', 'bounties_collected'
+  'payout_amount', 'payout_status', 'paid_at', 'registered_at', 'created_at', 'metadata', 'bounties_collected',
+  'payment_method', 'cashier_staff_id'
 ].join(', ');
 
 // bounty_value/bounty_winnings arrive with migration
@@ -503,6 +505,7 @@ export default async function handler(req, res) {
               verified_at: ver.verified_at,
               ...(!isDeviceCaller ? { verified_by: ver.verified_by } : {}),
               pending_verification: ver.pending_verification,
+              seat_paid: isTableSeatPaid(e, tournament),
               incoming_move: wave4.incoming_move,
               incoming_move_from: wave4.incoming_move_from,
               absent_marked: wave4.absent_marked,

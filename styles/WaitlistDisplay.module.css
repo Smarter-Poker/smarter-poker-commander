@@ -10,7 +10,7 @@
   --blue: linear-gradient(#ffffff28, #00000012 32%, #0007), var(--header-color);
   --glass: linear-gradient(#ffffff08, #0007), linear-gradient(var(--card-bg), var(--card-bg));
   --band: linear-gradient(#ffffff0c, #0004), var(--board-bg);
-  --gold: #fed778;
+  --next-rim: #dce8f5;
   --hairline: #93abc069;
   container-type: size;
   display: flex;
@@ -191,8 +191,8 @@
   height: calc(var(--row-height) + var(--next-extra));
   color: #fff;
   background: linear-gradient(95deg, #12284b, #0a2451, #0a2145, #0b1932);
-  border-block: 1px solid var(--gold);
-  box-shadow: inset 4px 0 #e6ae54;
+  border-block: 1px solid var(--next-rim);
+  box-shadow: inset 4px 0 #dce8f5, inset 0 1px 0 #ffffff4d;
   font-size: min(calc(var(--player-size) * 1.17), calc(var(--player-size) + var(--next-extra) * .65));
 }
 .players [data-next-up] .number {
@@ -208,11 +208,11 @@
   content: ''; position: absolute; z-index: -1;
   width: min(68%, calc(49 * var(--u)), calc(var(--row-height) + var(--next-extra) - 5px));
   aspect-ratio: 1; border-radius: 50%;
-  background: linear-gradient(135deg, #fff4cd, #ffda79, #d69938, #ffdd8b);
-  border: 1px solid var(--gold);
-  box-shadow: inset 0 0 0 2px #ffe9a4, inset 0 0 0 3px #7c561865;
+  background: linear-gradient(135deg, #ffffff, #d5e0ec 36%, #93a3b5 68%, #e9f1fa);
+  border: 1px solid var(--next-rim);
+  box-shadow: inset 0 0 0 2px #f4f8fc, inset 0 0 0 3px #3b4c6070, 0 1px 3px #000a;
 }
-.nextLabel { color: var(--gold); display: flex; align-items: center; gap: .4em; flex: none; font-size: min(4.15cqw, max(18px, 19 * var(--u))); letter-spacing: .045em; white-space: nowrap; }
+.nextLabel { color: var(--next-rim); display: flex; align-items: center; gap: .4em; flex: none; font-size: min(4.15cqw, max(18px, 19 * var(--u))); letter-spacing: .045em; white-space: nowrap; }
 .nextLabel svg { height: 1.1em; width: 1.1em; }
 /* Feeder list: the movable players on the feeder tables of this game, by time seated, under its waiting list.
    The heading is the column-label band; the rows are waiting-list rows with their table and seat at the end. */
