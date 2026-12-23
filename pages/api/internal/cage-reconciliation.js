@@ -9,7 +9,9 @@
  *
  * For every venue with cage activity in its previous business day it compares
  * the expected drawer cash from the Cashier summary, Close Day, the Shift
- * Handoff Z report and a raw ledger sum (src/lib/commander/cageReconciliationCheck.js).
+ * Handoff Z report and a raw ledger sum (src/lib/commander/cageReconciliationCheck.js),
+ * and every member's Title 31 cash in and out from the cashier's Title 31 code
+ * against a raw sum of the rows tagged to that member (2026-12-22).
  * 200 when they all agree to the cent; 500 with the findings otherwise, so the
  * dispatcher alerts. Read-only: nothing is corrected here.
  *
@@ -21,6 +23,18 @@ import { authorizeInternalProbe, recordCronRun } from '../../../src/lib/probe/in
 import { runCageReconciliation, RUNBOOK_PATH } from '../../../src/lib/commander/cageReconciliationCheck';
 import { drawerRecordFindings } from '../../../src/lib/commander/cashierDrawersRead';
 import { classifyCashTxType, summarizeCashierDay } from '../cashier';
+import {
+  TITLE31_ROW_COLUMNS, MEMBER_HISTORY_LIMIT, aggregateAsOnePlayer, resolveLinkedMembers, title31OwnerOf,
+} from '../cashier/title31';
+
+/** The cashier's own Title 31 member code, for the by-member comparison. */
+export const TITLE31_READER = Object.freeze({
+  columns: TITLE31_ROW_COLUMNS,
+  resolveLinkedMembers,
+  ownerOf: title31OwnerOf,
+  aggregate: aggregateAsOnePlayer,
+  historyLimit: MEMBER_HISTORY_LIMIT,
+});
 
 export const CRON_JOB_NAME = '/commander/internal/cage-reconciliation';
 export const config = { maxDuration: 60 };
@@ -49,7 +63,9 @@ export default async function handler(req, res) {
 
   let report;
   try {
-    report = await runCageReconciliation(db, { classify: classifyCashTxType, cashierSummary: summarizeCashierDay, drawerRecords: drawerRecordFindings });
+    report = await runCageReconciliation(db, {
+      classify: classifyCashTxType, cashierSummary: summarizeCashierDay, drawerRecords: drawerRecordFindings, title31: TITLE31_READER,
+    });
   } catch (err) {
     const error = `Reconciliation Could Not Run: ${String(err?.message || err).slice(0, 200)} (runbook ${RUNBOOK_PATH})`;
     console.error('[cage-reconciliation] could not run', requestId, err?.message || err);
@@ -61,14 +77,14 @@ export default async function handler(req, res) {
   if (!report.ok) {
     const first = report.findings[0];
     const error = [
-      ...report.findings.map((f) => `venue ${f.venue_id} ${f.business_date}: ${f.disagreeing.join(', ')} disagree (${Object.entries(f.figures).map(([k, v]) => `${k} ${v}`).join(', ')})`),
+      ...report.findings.map((f) => `venue ${f.venue_id} ${f.business_date}${f.member_id ? ` member ${f.member_id}` : ''}: ${f.disagreeing.join(', ')} disagree (${Object.entries(f.figures).map(([k, v]) => `${k} ${v}`).join(', ')})`),
       ...report.errors.map((e) => `venue ${e.venue_id}: ${e.error}`),
     ].join('; ') + ` (runbook ${RUNBOOK_PATH})`;
     console.error('[cage-reconciliation] FAILED', JSON.stringify({ request_id: requestId, findings: report.findings, errors: report.errors }));
     await recordCronRun(db, { jobName: CRON_JOB_NAME, startedAt, ok: false, result: summary, error, tag: '[cage-reconciliation]' });
     return res.status(500).json({
       ok: false,
-      failure_code: first ? 'DRAWER_FIGURES_DISAGREE' : 'VENUE_UNREADABLE',
+      failure_code: !first ? 'VENUE_UNREADABLE' : first.check === 'title31_by_member' ? 'TITLE31_BY_MEMBER_DISAGREE' : 'DRAWER_FIGURES_DISAGREE',
       failed: report.findings.length + report.errors.length,
       message: `Cage Reconciliation Found Differences. See ${RUNBOOK_PATH}`,
       ...summary,

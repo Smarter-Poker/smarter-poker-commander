@@ -2,10 +2,9 @@
  * Fullscreen Room TV Pairing Receiver
  * /commander/displays/pair
  *
- * Open this page on ANY Smart TV, Amazon Fire TV, Google TV, Chromecast,
- * Apple TV, Chromebox, or HDMI stick browser:
+ * Open this page on the room's Fire Stick, in Commander TV or Silk:
  *
- *   1. If opened with ?invite=<token> (from Wireless Cast or QR scan):
+ *   1. If opened with ?invite=<token> (from a one-time QR or link):
  *      atomically redeems the one-time invite, stores the signed TV device
  *      credential in localStorage, and launches directly into the assigned
  *      room display with zero login required.

@@ -4,13 +4,12 @@
  * Full end-to-end "Pair TV Device" experience for /commander/displays:
  *   1. Live "Search For TVs" auto-discovery (same room Wi-Fi OR room pairing link)
  *   2. 6-character TV Code claim (works across any network / VLAN / guest Wi-Fi)
- *   3. Wireless Cast via W3C Presentation API (Chromecast / Google TV / wireless displays)
- *      plus one-time QR Code & direct authenticated setup link (no staff login on TV)
+ *   3. One-time QR Code & direct authenticated setup link (no staff login on TV)
  *   4. Manual registration fallback (preserves classic POST /api/commander/displays)
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
-  Tv, Wifi, Search, Cast, QrCode, Copy, CheckCircle2, ExternalLink,
+  Tv, Wifi, Search, QrCode, Copy, CheckCircle2, ExternalLink,
   Loader2, RefreshCw, KeyRound, Sliders, X, AlertCircle, MonitorSmartphone,
 } from 'lucide-react';
 import { supabase } from '../../../lib/supabase';
@@ -23,8 +22,6 @@ import {
   normalizePairCode,
   formatPairCode,
   tvPairChannelName,
-  detectBrowserCastSupport,
-  startWirelessPresentation,
 } from '../../../lib/commander/tvPairing';
 import {
   TV_TEXT_SCALE_PCTS,
@@ -144,7 +141,7 @@ export default function TvPairingPanel({
   onToast,
 }) {
   const isReconnect = Boolean(targetDevice?.device_id);
-  const [activeTab, setActiveTab] = useState(isReconnect ? 'cast' : 'discover'); // 'discover' | 'cast' | 'manual'
+  const [activeTab, setActiveTab] = useState(isReconnect ? 'qr' : 'discover'); // 'discover' | 'qr' | 'manual'
   const [discovered, setDiscovered] = useState([]);
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState('');
@@ -153,7 +150,6 @@ export default function TvPairingPanel({
   const [pairCodeInput, setPairCodeInput] = useState(initialCode ? formatPairCode(initialCode) : '');
   const [submitting, setSubmitting] = useState(false);
   const [claimingCode, setClaimingCode] = useState('');
-  const [castState, setCastState] = useState({ status: 'idle', message: '' });
   const [inviteData, setInviteData] = useState(null); // { invite_url, device_name, device_id, expires_at }
   const [connectedResult, setConnectedResult] = useState(null); // { device_name, device_id, code? }
 
@@ -172,7 +168,6 @@ export default function TvPairingPanel({
     text_scale: normalizeTvTextScale(targetDevice?.config?.text_scale),
   });
 
-  const castSupport = useMemo(() => detectBrowserCastSupport(), []);
   const scanInFlightRef = useRef(false);
   const prevTargetDeviceIdRef = useRef(targetDevice?.device_id || '');
   const defaultTournamentId = activeTournaments[0]?.id || '';
@@ -205,7 +200,7 @@ export default function TvPairingPanel({
       overscan_pct: normalizeOverscanPct(targetDevice.config?.overscan_pct),
       text_scale: normalizeTvTextScale(targetDevice.config?.text_scale),
     });
-    setActiveTab('cast');
+    setActiveTab('qr');
     setInviteData(null);
     setConnectedResult(null);
   }, [targetDeviceId, targetDevice, defaultTournamentId]);
@@ -368,7 +363,6 @@ export default function TvPairingPanel({
   const handleGenerateInviteQr = async () => {
     if (!venueId || submitting) return;
     setSubmitting(true);
-    setCastState({ status: 'idle', message: '' });
     try {
       const info = await requestInvite();
       onToast?.({
@@ -377,44 +371,6 @@ export default function TvPairingPanel({
       });
     } catch (err) {
       onToast?.({ type: 'error', text: err?.message || 'Could Not Generate TV Pairing Link' });
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleWirelessCast = async () => {
-    if (!venueId || submitting) return;
-    setSubmitting(true);
-    setCastState({ status: 'searching', message: 'Preparing Authenticated TV Link And Searching Wi-Fi For Cast TVs...' });
-    try {
-      const info = await requestInvite();
-      if (!castSupport.presentationApi) {
-        setCastState({
-          status: 'fallback',
-          message: castSupport.safariAirPlay
-            ? 'Safari Uses Apple AirPlay From Control Center. Use The QR Code Or Setup Link Below On Any Smart TV, Or Open Commander In Chrome / Edge For Direct Cast Discovery.'
-            : 'Direct Cast Discovery Requires Chrome Or Edge. Use The QR Code Or Setup Link Below On Your TV Browser.',
-        });
-        return;
-      }
-      const castResult = await startWirelessPresentation(info.invite_url);
-      if (castResult.ok) {
-        setCastState({
-          status: 'connected',
-          message: `Casting ${info.device_name} To Selected TV! The Display Will Authenticate And Start Automatically.`,
-        });
-        onToast?.({ type: 'success', text: `Casting ${info.device_name} To TV!` });
-      } else {
-        setCastState({
-          status: castResult.reason === 'cancelled' ? 'cancelled' : 'fallback',
-          message: castResult.message,
-        });
-      }
-    } catch (err) {
-      setCastState({
-        status: 'error',
-        message: err?.message || 'Could Not Start Wireless Cast',
-      });
     } finally {
       setSubmitting(false);
     }
@@ -454,11 +410,11 @@ export default function TvPairingPanel({
         setDraft((p) => ({ ...p, device_id: display.device_id, device_name: display.device_name }));
         onToast?.({
           type: 'success',
-          text: `${cleanName} Registered. Use Wireless Cast, QR, Or A TV Code To Connect It Live.`,
+          text: `${cleanName} Registered. Use QR Or A TV Code To Connect It Live.`,
         });
         await onPaired?.(display);
         // Immediately mint a one-time pairing QR/link so the manager can connect the TV right away.
-        setActiveTab('cast');
+        setActiveTab('qr');
         try {
           const invRes = await commanderFetch('/api/commander/displays/pair', {
             method: 'POST',
@@ -711,10 +667,10 @@ export default function TvPairingPanel({
           </div>
           <div>
             <h3 className="text-sm font-bold text-white">
-              {isReconnect ? `Connect Or Cast: ${targetDevice.device_name || targetDevice.device_id}` : 'Pair & Connect A Room TV'}
+              {isReconnect ? `Connect: ${targetDevice.device_name || targetDevice.device_id}` : 'Pair & Connect A Room TV'}
             </h3>
             <p className="text-xs text-[#9FB3C8]">
-              Search For Waiting Smart TVs, Enter A 6-Character TV Code, Cast Over Wi-Fi, Or Scan A One-Time QR
+              Search For Waiting Fire Sticks, Enter A 6-Character TV Code, Or Use A One-Time QR
             </p>
           </div>
         </div>
@@ -753,16 +709,16 @@ export default function TvPairingPanel({
         <button
           type="button"
           role="tab"
-          aria-selected={activeTab === 'cast'}
-          onClick={() => setActiveTab('cast')}
+          aria-selected={activeTab === 'qr'}
+          onClick={() => setActiveTab('qr')}
           className={`px-3 py-2.5 rounded-lg border text-xs font-bold flex items-center justify-center gap-1.5 ${
-            activeTab === 'cast'
+            activeTab === 'qr'
               ? 'bg-[#1054AE] border-[#1054AE] text-white'
               : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2] hover:text-white'
           }`}
         >
-          <Cast className="w-4 h-4 shrink-0" aria-hidden="true" />
-          Wireless Cast &amp; QR
+          <QrCode className="w-4 h-4 shrink-0" aria-hidden="true" />
+          One-Time QR
         </button>
 
         <button
@@ -913,17 +869,6 @@ export default function TvPairingPanel({
                     <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" /> Open TV Pairing Screen
                   </SatinButton>
                 </div>
-                <p className="text-[11px] text-[#9FB3C8]">
-                  Have A Chromecast Or Google TV Already On Wi-Fi?{' '}
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('cast')}
-                    className="text-[#F2F7FF] underline font-semibold hover:text-white"
-                  >
-                    Switch To Wireless Cast &amp; QR
-                  </button>{' '}
-                  To Search Cast Devices Directly.
-                </p>
               </div>
             )}
           </div>
@@ -981,8 +926,8 @@ export default function TvPairingPanel({
         </div>
       )}
 
-      {/* TAB 2: WIRELESS CAST (CHROMECAST / GOOGLE TV) & ONE-TIME QR SETUP */}
-      {activeTab === 'cast' && (
+      {/* TAB 2: ONE-TIME QR SETUP */}
+      {activeTab === 'qr' && (
         <div className="space-y-4">
           {!isReconnect && (
             <div className="bg-[#040D18] rounded-xl border border-[#2A4560] p-3.5">
@@ -990,58 +935,7 @@ export default function TvPairingPanel({
             </div>
           )}
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {/* Wireless Cast Card */}
-            <div className="bg-[#040D18] rounded-xl border border-[#2A4560] p-4 space-y-3 flex flex-col justify-between">
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Cast className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-white">
-                      Wireless Cast To TV
-                    </h4>
-                  </div>
-                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#132A42] text-[#BDD0E2]">
-                    {castSupport.label}
-                  </span>
-                </div>
-                <p className="text-xs text-[#BDD0E2] leading-relaxed">
-                  {castSupport.presentationApi
-                    ? 'Search Your Local Wi-Fi For Chromecast, Google TV, Android TV, Or Wireless Displays And Push An Authenticated Live Screen Directly.'
-                    : 'This Browser Does Not Expose Direct Cast Discovery. Use Chrome Or Edge For Native Chromecast Search, Or Use The One-Time QR / AirPlay Option.'}
-                </p>
-                {castState.message && (
-                  <p
-                    role={castState.status === 'error' ? 'alert' : 'status'}
-                    className={`text-xs rounded-lg p-2.5 border ${
-                      castState.status === 'connected'
-                        ? 'bg-[#1054AE]/20 border-[#1054AE] text-[#F2F7FF]'
-                        : castState.status === 'error'
-                          ? 'bg-[#EF4444]/15 border-[#EF4444]/50 text-[#EF4444]'
-                          : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2]'
-                    }`}
-                  >
-                    {castState.message}
-                  </p>
-                )}
-              </div>
-
-              <SatinButton
-                variant="primary"
-                type="button"
-                data-testid="tv-wireless-cast-btn"
-                disabled={submitting || !venueId}
-                onClick={handleWirelessCast}
-                className="w-full px-4 py-2.5 rounded-lg text-white text-xs font-bold flex items-center justify-center gap-2"
-              >
-                {submitting && castState.status === 'searching' ? (
-                  <><Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Searching Cast TVs...</>
-                ) : (
-                  <><Cast className="w-4 h-4" aria-hidden="true" /> Search &amp; Cast To Wireless TV</>
-                )}
-              </SatinButton>
-            </div>
-
+          <div className="grid grid-cols-1 gap-3">
             {/* One-Time QR & Link Card */}
             <div className="bg-[#040D18] rounded-xl border border-[#2A4560] p-4 space-y-3 flex flex-col justify-between">
               <div className="space-y-2">
@@ -1113,7 +1007,7 @@ export default function TvPairingPanel({
       {activeTab === 'manual' && (
         <form onSubmit={handleManualRegister} className="bg-[#040D18] rounded-xl border border-[#2A4560] p-4 space-y-3">
           <p className="text-xs text-[#9FB3C8]">
-            Pre-Register A Display Slot With A Custom Device ID. After Saving, A One-Time QR &amp; Cast Link Is Generated So The TV Authenticates Without Staff Login.
+            Pre-Register A Display Slot With A Custom Device ID. After Saving, A One-Time QR Link Is Generated So The TV Authenticates Without Staff Login.
           </p>
           {renderScreenConfigFields({ showDeviceId: true })}
           <div className="flex justify-end gap-2 pt-1">

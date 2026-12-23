@@ -139,7 +139,7 @@ describe('/api/internal/cashier-probe: outcome and wiring', () => {
     expect(typeof probe.deps.classify).toBe('function');
     expect(typeof probe.deps.summarize).toBe('function');
     expect(Object.keys(probe.deps.invoke).sort()).toEqual([
-      'cancel', 'drawer', 'fillTicket', 'listDrawers', 'listTickets', 'lookupAttempt', 'payPayout', 'postCash', 'recordPayout',
+      'addon', 'cancel', 'drawer', 'fillTicket', 'listDrawers', 'listTickets', 'lookupAttempt', 'payPayout', 'postCash', 'rebuy', 'recordPayout',
       'register', 'scan', 'sellMembership', 'sellTime', 'signReceipt', 'title31', 'verifyReceipt', 'voidCash', 'voidMembership', 'voidPayout', 'voidTime',
     ]);
   });
@@ -171,6 +171,35 @@ describe('/api/internal/cage-reconciliation: outcome', () => {
   it('passes the ledger classifier to the check', async () => {
     await (await load())(ticketReq(), mockRes());
     expect(typeof recon.deps.classify).toBe('function');
+  });
+
+  it('hands in the cashier\'s own Title 31 member code, not a copy', async () => {
+    await (await load())(ticketReq(), mockRes());
+    const title31 = await import('../../pages/api/cashier/title31');
+    expect(recon.deps.title31).toEqual({
+      columns: title31.TITLE31_ROW_COLUMNS,
+      resolveLinkedMembers: title31.resolveLinkedMembers,
+      ownerOf: title31.title31OwnerOf,
+      aggregate: title31.aggregateAsOnePlayer,
+      historyLimit: title31.MEMBER_HISTORY_LIMIT,
+    });
+  });
+
+  it('a Title 31 member finding answers 500 naming the member, both totals and the runbook', async () => {
+    const member = 'aaaaaaaa-0000-4000-8000-000000000001';
+    recon.report = {
+      ok: false, venues_seen: 1, checked: 1, errors: [], legs_unavailable: {},
+      findings: [{
+        venue_id: 7, business_date: '2026-12-17', member_id: member, check: 'title31_by_member', reference: 'raw_ledger',
+        figures: { title31_cash_in: 60, raw_cash_in: 0, title31_cash_out: 0, raw_cash_out: 0 },
+        disagreeing: ['title31_cash_in'], direction: { cash_in: 'title31_higher' }, spread: 60,
+      }],
+    };
+    const res = mockRes();
+    await (await load())(ticketReq(), res);
+    expect(res.statusCode).toBe(500);
+    expect(res.body.failure_code).toBe('TITLE31_BY_MEMBER_DISAGREE');
+    expect(db.inserts[0].row.error).toMatch(new RegExp(`venue 7 2026-12-17 member ${member}: title31_cash_in disagree \\(title31_cash_in 60, raw_cash_in 0`));
   });
 
   it('findings answer 500 with each venue-day, the four numbers and the runbook', async () => {

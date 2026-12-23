@@ -14,7 +14,10 @@
  * CASHIER_PROBE_VENUE_ID (refused unless poker_venues.is_sandbox is true),
  * scans the member CASHIER_PROBE_MEMBER_ID, registers them into
  * CASHIER_PROBE_TOURNAMENT_ID, confirms the entry and its tagged buy-in row,
- * pays that entry a prize and voids the payment, then voids the buy-in through
+ * calls commander_adopt_live_entry on it (seeding must adopt it, not add a
+ * second entry) and takes the marker back off, pays that entry a prize and
+ * voids the payment, takes a paid rebuy and add-on each sent twice with one
+ * key (the second must be the replay) and voids them, then voids the buy-in through
  * the cashier void and cancels the entry through the staff unregister. Once per
  * business day it opens, works, counts and closes a cash drawer. Then one of
  * each cage operation (cash buy-in sent twice and looked up by its key,
@@ -47,6 +50,8 @@ import registerHandler from '../tournaments/[id]/register';
 import entriesHandler from '../tournaments/[id]/entries';
 import payoutHandler from '../tournaments/[id]/payout';
 import payHandler from '../tournaments/[id]/entries/[entryId]/pay';
+import rebuyHandler from '../tournaments/[id]/entries/[entryId]/rebuy';
+import addonHandler from '../tournaments/[id]/entries/[entryId]/addon';
 import cashierHandler, { classifyCashTxType, summarizeCashierDay } from '../cashier';
 import prepaidHandler from '../cashier/prepaid';
 import membershipHandler from '../cashier/membership';
@@ -107,8 +112,13 @@ export function buildInvokers(requestId) {
   const pay = (action) => (s, { tournament_id: id, entry_id: entryId, ...body }) => callRoute(payHandler, {
     method: 'POST', url: `/api/commander/tournaments/${id}/entries/${entryId}/pay`, query: { id, entryId }, body: { ...body, action }, session: s, requestId,
   });
+  const entryCharge = (handler, path) => (s, { tournament_id: id, entry_id: entryId, ...body }) => callRoute(handler, {
+    method: 'POST', url: `/api/commander/tournaments/${id}/entries/${entryId}/${path}`, query: { id, entryId }, body, session: s, requestId,
+  });
   return {
     lookupAttempt: read(cashierHandler, 'cashier'),
+    rebuy: entryCharge(rebuyHandler, 'rebuy'),
+    addon: entryCharge(addonHandler, 'addon'),
     signReceipt: cage(signCashierReceiptHandler, 'POST', 'receipts/sign-cashier'),
     verifyReceipt: (s, query) => callRoute(verifyReceiptHandler, {
       method: 'GET', url: '/api/public/verify-receipt', query, session: s, requestId,

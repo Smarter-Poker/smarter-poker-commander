@@ -73,7 +73,7 @@ export default function TvDeviceCard({
   onMoveOrder,
   onRequestLiveProof,
   onCommission,
-  onConnectCast,
+  onConnect,
   onIdentify,
   onForceReload,
   onCopyUrl,
@@ -581,12 +581,12 @@ export default function TvDeviceCard({
               size="sm"
               disabled={isBusy || !canManageDisplays}
               title={roleHint}
-              onClick={() => onConnectCast?.(dev)}
-              aria-label={`Connect Or Cast ${displayName}`}
+              onClick={() => onConnect?.(dev)}
+              aria-label={`Connect ${displayName}`}
               className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
             >
               <Cast className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
-              Connect / Cast
+              Connect
             </SatinButton>
           )}
           {isTv && (

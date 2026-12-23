@@ -36,6 +36,8 @@ import { TV_PAIR_POLL_MS } from '../src/lib/requestPace/publicRoomBudget.mjs';
 const PAIRED_TV_STORAGE_KEY = 'commander_paired_tv_v1';
 const PENDING_CODE_STORAGE_KEY = 'commander_pending_pair_code_v1';
 const PENDING_TIME_KEY = PENDING_CODE_STORAGE_KEY + '_issued';
+const AUTO_RETRY_FIRST_MS = 5000;
+const AUTO_RETRY_MAX_MS = 60000;
 const CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 
 function generatePairingCode() {
@@ -77,6 +79,8 @@ export default function TvPairingPage() {
   const [status, setStatus] = useState('checking');
   const launchedRef = useRef(false);
   const [resumeAttempt, setResumeAttempt] = useState(0);
+  const autoRetriesRef = useRef(0);
+  const renewedAtRef = useRef(0);
   const retryResume = useCallback(() => {
     launchedRef.current = false;
     setStatus('checking');
@@ -99,6 +103,21 @@ export default function TvPairingPage() {
   const rawLost = router.query.device_id;
   const lostDeviceId = router.query.lost === '1' && typeof rawLost === 'string' && /^[a-zA-Z0-9._:-]{2,128}$/.test(rawLost.trim()) ? rawLost.trim() : '';
   const lostPairing = router.query.lost === '1';
+
+  // Nobody stands at a wall TV with a remote. A connection that failed (a stick starting before the
+  // Wi-Fi does, a server hiccup) is tried again by itself, soon at first and then once a minute.
+  useEffect(() => {
+    if (status !== 'interrupted' && status !== 'unavailable') return undefined;
+    const wait = Math.min(AUTO_RETRY_MAX_MS, AUTO_RETRY_FIRST_MS * 2 ** Math.min(autoRetriesRef.current, 6));
+    const timer = setTimeout(() => {
+      autoRetriesRef.current += 1;
+      if (status === 'interrupted') { retryResume(); return; }
+      // The code on screen was never registered: announce the same code again.
+      announcedCodeRef.current = '';
+      setStatus('waiting');
+    }, wait);
+    return () => clearTimeout(timer);
+  }, [status, retryResume]);
 
   const resetPairing = useCallback(() => {
     launchedRef.current = false;
@@ -214,8 +233,12 @@ export default function TvPairingPage() {
     let issuedAt;
     try { issuedAt = Number(sessionStorage.getItem(PENDING_TIME_KEY)); } catch { /* session-only code */ }
     const expires = setTimeout(() => {
-      if (!cancelled && !launchedRef.current) setStatus('expired');
-    }, Math.max(0, (issuedAt || Date.now()) + TV_PAIR_TTL_MS - Date.now()));
+      if (cancelled || launchedRef.current) return;
+      // A fresh code replaces an expired one on screen. Saved pairings are not touched.
+      announcedCodeRef.current = '';
+      renewedAtRef.current = Date.now();
+      setPairCode(readOrCreatePendingCode(true));
+    }, Math.max(0, (Math.max(issuedAt || 0, renewedAtRef.current) || Date.now()) + TV_PAIR_TTL_MS - Date.now()));
 
     const pollClaim = async () => {
       if (cancelled || inFlight || launchedRef.current) return;
@@ -280,6 +303,7 @@ export default function TvPairingPage() {
             }),
           }).catch(() => null);
           if (!cancelled && !announced?.ok) setStatus('unavailable');
+          else if (!cancelled) autoRetriesRef.current = 0;
         }
       } catch { /* retry next tick */ } finally {
         inFlight = false;
@@ -412,12 +436,12 @@ export default function TvPairingPage() {
         </header>
 
         {/* Center Pairing Workspace */}
-        {['interrupted', 'storage', 'expired', 'unavailable'].includes(status) ? (
+        {['interrupted', 'storage', 'unavailable'].includes(status) ? (
           <section role="alert" style={{ textAlign: 'center', fontSize: 26 }}>
             <p>{status === 'interrupted'
-              ? 'Unable To Open Your Screen. Check Wi-Fi And Retry With Your Saved Pairing.'
+              ? 'Reconnecting By Itself. Check Wi-Fi If This Stays On Screen.'
               : status === 'storage' ? 'Allow Site Storage Before Pairing This TV.'
-              : status === 'expired' ? 'Pairing Code Expired' : 'Unable To Register This Code. Check Wi-Fi And The Room Link.'}</p>
+              : 'Getting A Code. Check Wi-Fi If This Stays On Screen.'}</p>
             <button type="button" autoFocus className="cmd-satin-btn" style={{ marginTop: 20, padding: 18 }}
               onClick={status === 'interrupted' ? retryResume : resetPairing}>
               {status === 'interrupted' ? 'Retry Connection' : 'New Code'}

@@ -163,7 +163,7 @@ const DISPLAY_STEPS = [
   },
   {
     title: 'Pair Room TVs',
-    body: 'Use Pair TV Device To Search For Waiting Smart TVs On Your Room Network, Connect By 6-Character TV Code, Cast Wirelessly To Chromecast Or Google TV, Or Scan A One-Time QR Code.',
+    body: 'Use Pair TV Device To Search For Waiting Fire Sticks On Your Room Network, Connect By 6-Character TV Code, Or Scan A One-Time QR Code.',
   },
   {
     title: 'Send A Screen To A TV',
@@ -2393,7 +2393,7 @@ export default function DisplayManagement() {
                   onMoveOrder={handleReorderDevice}
                   onRequestLiveProof={handleRequestLiveProof}
                   onCommission={(d) => setCommissioningDevice(d)}
-                  onConnectCast={(d) => {
+                  onConnect={(d) => {
                     setPairTargetDevice(d);
                     setShowPairForm(true);
                   }}
