@@ -1260,6 +1260,7 @@ export default async function handler(req, res) {
             venueId: resolvedVenueId,
             tableNumber: fromTable,
             seatNumber: fromSeat,
+            moving: true,
           }), 'dealer/player-scan-in:move:commander_seats.release', { venueId: resolvedVenueId });
           noteWrite(await supabase
             .from('commander_table_seats')

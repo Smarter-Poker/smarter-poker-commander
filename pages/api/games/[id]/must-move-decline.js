@@ -22,6 +22,7 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
+import { closeDepartedPlayerSessions } from '../../../../src/lib/commander/playerSessionClose';
 import { releaseTableSeatsForGameSeats } from '../../../../src/lib/commander/tableSeatMirror';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import {
@@ -202,6 +203,7 @@ export default async function handler(req, res) {
         noteWrite(sessUpd, 'games/[id]/must-move-decline:commander_table_sessions.update');
         if (sessUpd?.error) throw sessUpd.error;
       }
+      await closeDepartedPlayerSessions(supabase, { venueId: game.venue_id, playerIds: [declined.player_id], nowIso });
       const nextCount = Math.max(0, (seats || []).length - 1);
       const countUpd = await supabase
         .from('commander_games')
