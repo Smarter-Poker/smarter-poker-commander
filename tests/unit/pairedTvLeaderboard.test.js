@@ -7,6 +7,7 @@ vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMIT
 vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: vi.fn() }));
 vi.mock('@supabase/auth-helpers-nextjs', () => ({ createPagesServerClient: () => ({ auth: { getUser: async () => ({ data: { user: null } }) } }) }));
 import hours from '../../pages/api/members/hours';
+import career from '../../pages/api/leagues/career';
 import leagues from '../../pages/api/leagues/index';
 import members from '../../pages/api/members/index';
 import houseRules from '../../pages/api/tables/house-rules';
@@ -32,6 +33,13 @@ describe('a paired TV fills its own Leaderboard', () => {
     expect(res.body.data).toMatchObject({ roster_total: 1, roster: [{ first_name: 'Sophia', last_name: 'Z', total_visits: 9 }] });
     clean(res.body);
     expect(harness.db.writes).toEqual([]);
+  });
+  it('reads its own career board with a credential only, and never another room', async () => {
+    const own = await call(career, { method: 'GET', query: { venue_id: '42' }, headers: tv() });
+    expect(own.statusCode).toBe(200);
+    clean(own.body);
+    expect((await call(career, { method: 'GET', query: { venue_id: '43' }, headers: tv(42) })).statusCode).toBe(403);
+    expect((await call(career, { method: 'GET', query: { venue_id: '42' }, headers: {} })).statusCode).toBe(401);
   });
   it('reads its leagues and table rules without staff fields', async () => {
     const list = await call(leagues, { method: 'GET', query: { venue_id: '42', status: 'active' }, headers: tv() });
