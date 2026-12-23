@@ -113,6 +113,11 @@ const fitEm = (text, cap, railEm = RAIL_EM) => Math.min(cap, railEm / Math.max(1
 // eleven column gaps, shared by twelve columns, less the frame and padding (a 3-wide cell is a rail).
 const cellEm = w => ((w * (98 - 11 * .735)) / CLOCK_GRID_COLS + (w - 1) * .735) * .86;
 const LIST_FORMS = ['payouts', 'levels', 'list'];
+// Payouts are read from across the room: seven large rows, and the rest scroll into view.
+const PAYOUT_ROWS = 7;
+// One size for the whole list, set by its widest row, with room between the place and the money.
+const payoutEm = (payouts, railEm, scale = 1) => payouts.reduce((size, p, index) => Math.min(size,
+  Number(fitEm(`${ordinal(p.place || index + 1)}000${money(p.amount)}`, 2.9 * scale, railEm))), 2.9 * scale);
 // Wrapped text: the first line may wrap onto up to four lines; later lines are single, smaller detail lines.
 // For each wrap count the type is limited by the rail's width and the tile's height, and the largest wins.
 function fitLines(lines, cap, reserve = '0em', railEm = RAIL_EM) {
@@ -275,8 +280,9 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
     if (tile.form === 'payouts') {
       const combined = appendMystery && !look.label ? `${label} · ${tr('Mystery Bounties')}` : null;
       const headingStyle = combined ? { fontSize: `${fitEm(combined.toUpperCase(), 1.8, railEm)}cqw` } : undefined;
+      const rowSize = `${payoutEm(payouts, railEm, textBoost)}em`;
       return <section className={styles.payouts + finish} aria-label="Remaining Payouts" key={id} {...frame}
-        style={custom ? sized({ flexGrow: at.grow, '--clock-list-rows': at.listRows }) : undefined}>
+        style={custom ? sized({ flexGrow: at.grow, '--clock-list-rows': at.listRows, '--clock-row-size': rowSize }) : { '--clock-list-rows': PAYOUT_ROWS, '--clock-row-size': rowSize }}>
         {showLabel && <h2 style={headingStyle}>{combined || label}</h2>}
         <ContinuousClockTicker axis="y" count={payouts.length + (appendMystery ? 1 + mysteryRows.length : 0)} manual={payoutPage} viewportClass={styles.payoutViewport} label="Payout List">
           {payouts.length ? payouts.map((p, index) => <div className={styles.payoutRow} key={p.place || index}>
@@ -345,7 +351,8 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
     const total = shown.reduce((sum, item) => sum + grow(item), 0) || 1;
     const slimShare = shown.filter(slim).length * .1;
     // A payout list that owns less of the rail shows fewer, larger rows and scrolls the rest.
-    const listRows = item => Math.max(3, Math.min(10, Math.round(10 * (1 - slimShare) * grow(item) / total / item.look.scale)));
+    const mostRows = item => (item.tile.form === 'payouts' ? PAYOUT_ROWS : 10);
+    const listRows = item => Math.max(3, Math.min(mostRows(item), Math.round(mostRows(item) * (1 - slimShare) * grow(item) / total / item.look.scale)));
     return shown.map(item => drawTile(item, { slim: slim(item), grow: grow(item), listRows: listRows(item) }));
   };
 
@@ -407,7 +414,7 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
       {blindsFrame(cell('blinds'))}
       {tiles.map(item => {
         const [, , w, h] = grid.cells[item.id];
-        return drawTile(item, { place: cell(item.id), railEm: cellEm(w), listRows: Math.max(3, Math.min(10, Math.round((h * 1.45) / item.look.scale))) });
+        return drawTile(item, { place: cell(item.id), railEm: cellEm(w), listRows: Math.max(3, Math.min(item.tile.form === 'payouts' ? PAYOUT_ROWS : 10, Math.round((h * (item.tile.form === 'payouts' ? 1.02 : 1.45)) / item.look.scale))) });
       })}
       {qr && grid.cells.qr && <div className={`${styles.qr} ${styles.qrCell}`} data-clock-qr-cell style={cell('qr')}>{qr}</div>}
     </div>;
