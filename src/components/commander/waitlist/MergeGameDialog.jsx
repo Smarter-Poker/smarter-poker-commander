@@ -16,14 +16,15 @@ import { SatinInput } from '../shared/SatinForms';
 import InlineStyle from '../shared/InlineStyle';
 import { isEnterableStaffPin, STAFF_PIN_ENTRY_MAX } from '../../../lib/commander/staffPinRules';
 import { mergeChoices, mergePreview } from '../../../lib/commander/waitlistMerge';
+import { choiceKey } from '../../../lib/commander/waitlistGameChoices';
 
 const tableLine = tables => (tables.length ? tables.map(number => 'T' + number).join(' · ') : 'Interest List');
 const waitingLine = count => count + ' Waiting';
 
-export default function MergeGameDialog({ mode = 'merge', game, columns, currentMain = null, onDismiss, onSubmit }) {
+export default function MergeGameDialog({ mode = 'merge', game, columns, currentMain = null, initialInto = null, onDismiss, onSubmit }) {
   const merging = mode === 'merge';
   const choices = useMemo(() => (merging ? mergeChoices(game.label, columns) : []), [merging, game.label, columns]);
-  const [intoLabel, setIntoLabel] = useState(choices.length === 1 ? choices[0].label : '');
+  const [intoLabel, setIntoLabel] = useState((initialInto && choices.find(choice => choiceKey(choice.label) === choiceKey(initialInto))?.label) || (choices.length === 1 ? choices[0].label : ''));
   const [mainTable, setMainTable] = useState(currentMain ?? undefined);
   const [pin, setPin] = useState('');
   const [busy, setBusy] = useState(false);

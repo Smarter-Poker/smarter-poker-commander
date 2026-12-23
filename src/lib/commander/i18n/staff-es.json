@@ -18704,5 +18704,9 @@
   "The Lists Changed After The Merge. It Can No Longer Be Undone": "Las listas cambiaron después de la unión. Ya no se puede deshacer",
   "This Player Is Waiting For A Running Game With A Different Name. Refresh And Try Again": "Este jugador espera una partida en curso con otro nombre. Actualiza e inténtalo de nuevo",
   "The Split List Check Could Not Be Completed": "No se pudo completar la revisión de listas divididas",
-  "Merge Roles Must Be A List Of Staff Roles": "Los roles para unir deben ser una lista de roles del personal"
+  "Merge Roles Must Be A List Of Staff Roles": "Los roles para unir deben ser una lista de roles del personal",
+  "Could Not Undo The Merge. Please Try Again": "No se pudo deshacer la unión. Inténtalo de nuevo",
+  "Undo Merge": "Deshacer unión",
+  "Confirm Undo": "Confirmar",
+  "These Players Are Waiting For That Table": "Estos jugadores esperan esa mesa"
 }

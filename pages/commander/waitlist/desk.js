@@ -54,6 +54,8 @@ const DeskPowerPanel = dynamic(() => import('../../../src/components/commander/w
 const WaitlistPriorityDialog = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistPriorityDialog'), { ssr: false });
 const CloseGameDialog = dynamic(() => import('../../../src/components/commander/waitlist/CloseGameDialog'), { ssr: false });
 const MergeGameDialog = dynamic(() => import('../../../src/components/commander/waitlist/MergeGameDialog'), { ssr: false });
+const MergePrompt = dynamic(() => import('../../../src/components/commander/waitlist/MergePrompt'), { ssr: false });
+const UndoMergeBar = dynamic(() => import('../../../src/components/commander/waitlist/UndoMergeBar'), { ssr: false });
 const RunningGameSheet = dynamic(() => import('../../../src/components/commander/waitlist/RunningGameSheet'), { ssr: false });
 const WaitlistSecondaryModals = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistSecondaryModals'), { ssr: false });
 const TableDemandAdvisorPanel = dynamic(() => import('../../../src/components/commander/floor/TableDemandAdvisorPanel'), { ssr: false });
@@ -241,6 +243,8 @@ export default function WaitlistDesk() {
   const [editGame, setEditGame] = useState(null);
   const [mergeGame, setMergeGame] = useState(null);
   const [tableView, setTableView] = useState(null);
+  const [splitLists, setSplitLists] = useState([]);
+  const [lastMerge, setLastMerge] = useState(null);
   const [showAddGame, setShowAddGame] = useState(false);
   const [newGameType, setNewGameType] = useState('');
   const [newGameStakes, setNewGameStakes] = useState('');
@@ -1262,11 +1266,41 @@ export default function WaitlistDesk() {
   };
 
   // ── MERGE TWO COLUMNS THAT ARE ONE GAME / NAME THE MAIN TABLE (feeders follow) ──
-  const openMergeGame = (label, mode = 'merge') => {
+  const openMergeGame = (label, mode = 'merge', into = null) => {
     setTableView(null);
     setEditGame(null);
     setCloseGame(null);
-    setMergeGame({ label, mode });
+    setMergeGame({ label, mode, into });
+  };
+  // Lists split from their own running game, for the card's "Same Game? Merge" key. The desk works without it.
+  const loadSplitLists = useCallback(async () => {
+    if (!venueId) return;
+    try {
+      const json = await readJson(await commanderFetch(`/api/commander/waitlist/split-lists?venue_id=${venueId}`));
+      setSplitLists(Array.isArray(apiData(json)?.splits) ? apiData(json).splits : []);
+    } catch { /* The prompt from the names alone still shows. */ }
+  }, [venueId]);
+  useEffect(() => { loadSplitLists(); }, [loadSplitLists]);
+  const submitUndoMerge = async pin => {
+    if (!club.current()) throw new Error(CLUB_CHANGED);
+    const intent = { merge_request_id: lastMerge.request_id };
+    const { floorOperationKey, finishFloorOperation } = await import('../../../src/lib/commander/floorOperationKey');
+    const response = await commanderFetch('/api/commander/waitlist/undo-merge', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ venue_id: venueId, ...intent, staff_pin: pin, request_id: floorOperationKey(venueId, 'waitlist-undo-merge', intent) }),
+    });
+    const json = await readJson(response);
+    if (!club.current()) throw new Error(CLUB_CHANGED);
+    if (!response.ok || !json?.success) throw new Error(extractApiError(json, 'Could Not Undo The Merge. Please Try Again.'));
+    finishFloorOperation(venueId, 'waitlist-undo-merge');
+    const result = apiData(json);
+    if (Array.isArray(result.game_types)) setCustom(prev => ({ ...prev, gameTypes: result.game_types }));
+    setLastMerge(null);
+    ['waitlist', 'tables', 'games', 'settings'].forEach(broadcastChange);
+    await fetchData();
+    loadSplitLists();
+    showBanner('sent', 'Merge Undone');
   };
   const submitMergeGame = async ({ into, mainTable, pin }) => {
     if (!club.current()) throw new Error(CLUB_CHANGED);
@@ -1289,9 +1323,15 @@ export default function WaitlistDesk() {
     const result = apiData(json);
     if (Array.isArray(result.game_types)) setCustom(prev => ({ ...prev, gameTypes: result.game_types }));
     setMergeGame(null);
+    if (merging) {
+      const shown = label => String(gameTitles.get(label) || label || '').replace('::', ' ').trim();
+      setLastMerge(result.request_id && result.undo_until ? { request_id: result.request_id, undo_until: result.undo_until,
+        kept: shown(result.label || into.label), merged: shown(result.merged_label || mergeGame.label) } : null);
+    }
     ['waitlist', 'tables', 'games', 'settings'].forEach(broadcastChange);
     await fetchData();
-    showBanner('sent', merging ? `Merged Into ${String(result.label || into.label).replace('::', ' ')}`
+    loadSplitLists();
+    showBanner('sent', merging ? `Merged Into ${String(gameTitles.get(result.label) || result.label || into.label).replace('::', ' ')}`
       : result.main_table != null ? `T${result.main_table} Is The Main Game` : 'Main Game Cleared');
   };
 
@@ -1494,6 +1534,7 @@ export default function WaitlistDesk() {
   const gameTitles = gameChoiceTitles(allGames.map(([label]) => label), venueGameTypes);
   const deskColumn = label => ({ label, title: gameTitles.get(label), tables: getTableNums(label),
     waiting: (waitlistByGame[label] || []).filter(entry => entry.status === 'waiting').length });
+  const deskColumns = allGames.map(([label]) => deskColumn(label));
   const mobileGame = gameEntries.some(([label]) => label === selectedGame) ? selectedGame : gameEntries[0]?.[0];
   waitlistsRef.current = {
     desktop: gameEntries.flatMap(([, entries]) => entries),
@@ -1632,6 +1673,8 @@ export default function WaitlistDesk() {
           />
         )}
 
+        {lastMerge && <UndoMergeBar merge={lastMerge} nowMs={nowMs} onUndo={submitUndoMerge} onDismiss={() => setLastMerge(null)} />}
+
         {/* ═══ BRAVO GRID (with overflowX: auto) ═══ */}
         {gameEntries.length === 0 ? (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '40px 16px' }}>
@@ -1702,6 +1745,11 @@ export default function WaitlistDesk() {
                         <button type="button" className="wl-main-key" onClick={() => openMergeGame(gameLabel, 'main')}>Set Main Game</button>
                       )}
                     </div>
+
+                    {tableNums.length === 0 && !filtering && (
+                      <MergePrompt label={gameLabel} columns={deskColumns} venueGameTypes={venueGameTypes} splits={splitLists}
+                        onMerge={(from, into) => openMergeGame(from, 'merge', into)} />
+                    )}
 
                     {/* Player Rows */}
                     <div style={{ background: c.bgColor }}>
@@ -1997,7 +2045,7 @@ export default function WaitlistDesk() {
           onRemove={() => { const label = tableView; setTableView(null); handleRemoveGame(label); }}
           onDismiss={() => setTableView(null)} />}
         {mergeGame && <MergeGameDialog key={mergeGame.mode + mergeGame.label} mode={mergeGame.mode}
-          game={deskColumn(mergeGame.label)} columns={allGames.map(([label]) => deskColumn(label))}
+          game={deskColumn(mergeGame.label)} columns={deskColumns} initialInto={mergeGame.into}
           currentMain={getTableNums(mergeGame.label).find(tn => tableRoles.get(String(tn)) === 'Main') ?? null}
           onSubmit={submitMergeGame} onDismiss={() => setMergeGame(null)} />}
         {(editGame || showAddGame || showSettings) && (
@@ -2018,6 +2066,8 @@ export default function WaitlistDesk() {
             newGameTable={newGameTable}
             setNewGameTable={setNewGameTable}
             onAddGame={handleAddGame}
+            venueGameTypes={venueGameTypes}
+            boardColumns={allGames.map(([label]) => deskColumn(label))}
             onCloseAddGame={() => setShowAddGame(false)}
             showSettings={showSettings}
             onSaveSettings={async newCustom => {
@@ -2091,7 +2141,7 @@ export default function WaitlistDesk() {
         .wl-signup-result button,.wl-signup-submit { border:1px solid var(--sd-line, #6e93b8); color:var(--sd-text, #f1f7ff); background:var(--sd-surface-elevated, #173451); padding:9px 12px; border-radius:6px; cursor:pointer; }
         .wl-signup-submit { width:100%; display:flex; align-items:center; justify-content:center; gap:8px; margin-top:14px; font-weight:700; min-height:44px; background:#1054ae; color:white; }
         .wl-game-control { box-sizing:border-box; width:32px; height:36px; min-height:36px; padding:0; background:var(--sd-surface-elevated, #113859); }
-        .wl-main-key { margin-left:8px; min-height:28px; padding:3px 10px; border:1px solid #46627d; border-radius:6px; color:#f2f7ff; font:inherit; font-size:12px; font-weight:800; letter-spacing:.03em; cursor:pointer;
+        .wl-main-key { margin-left:8px; min-height:44px; padding:3px 10px; border:1px solid #46627d; border-radius:6px; color:#f2f7ff; font:inherit; font-size:12px; font-weight:800; letter-spacing:.03em; cursor:pointer;
           background-color:#0e2236; background-image:var(--sd-cobalt); box-shadow:var(--sd-key-depth); }
         .wl-row-actions { gap:4px; }
         .wl-row-actions button { min-height:36px; padding:5px 9px; }
