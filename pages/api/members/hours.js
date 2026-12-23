@@ -8,7 +8,9 @@
  * Returns ranked list of members by total play time.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../../src/lib/commander/auth';
+import { guardStaffOrTvRead } from '../../../src/lib/commander/deviceCredential';
+import { tvHoursRow, tvRoster } from '../../../src/lib/commander/tvLeaderboardRead';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -24,7 +26,7 @@ function getSupabase() {
     return _supabase;
 }
 
-// Auth: STAFF on EVERY method, reads included.
+// Auth: STAFF, or a paired TV of this room (trimmed rows for its Leaderboard: tvLeaderboardRead.js).
 // 2026-08-20 audit fix: this route is GET-only and used guardWriteStaff, which
 // returns `true` for GET without verifying anything - the member hours ranking
 // (legal names, member numbers, photos, visit history) was public for any
@@ -33,7 +35,7 @@ export default async function handler(req, res) {
   try {
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
-      const _g = await guardStaff(req, res); if (!_g) return;
+      const _g = await guardStaffOrTvRead(req, res, getSupabase); if (!_g) return;
 
       res.setHeader('Cache-Control', 'private, no-store');
 
@@ -142,6 +144,19 @@ export default async function handler(req, res) {
               .sort((a, b) => b.total_hours - a.total_hours)
               .map((m, i) => ({ ...m, rank: i + 1 }));
 
+          if (_g.isTvDevice) {
+              // The staff roster stays a staff read: the TV gets only the members on its visit boards.
+              const { rows } = await readAllPages(() => getSupabase()
+                  .from('commander_members')
+                  .select('id, first_name, last_name, photo_url, total_visits, last_visit, membership_tier, membership_status, created_at')
+                  .eq('venue_id', venue_id)
+                  .eq('membership_status', 'active'), { maxRows: 50000 });
+              return res.status(200).json({ success: true, data: {
+                  players: ranked.slice(0, 15).map(tvHoursRow), total: ranked.length, period,
+                  has_session_data: ranked.some(r => r.has_session_data), ...tvRoster(rows),
+              } });
+          }
+
           return res.status(200).json({
               success: true,
               data: {
@@ -194,7 +209,7 @@ export default async function handler(req, res) {
 
               return res.status(200).json({
                   success: true,
-                  data: { players: ranked, total: ranked.length, period, has_session_data: false }
+                  data: { players: _g.isTvDevice ? ranked.slice(0, 15).map(tvHoursRow) : ranked, total: ranked.length, period, has_session_data: false }
               });
           } catch (fallbackErr) {
               return res.status(500).json({ success: false, error: 'Failed To Fetch Hours Data' });

@@ -31,7 +31,7 @@ import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 const PageHelp = dynamic(() => import('../../../src/components/commander/shared/PageHelp'), { ssr: false });
 import { cashWaitlistProjection } from '../../../src/lib/commander/cashWaitlist';
 import { cleanDisplayNotes } from '../../../src/lib/commander/waitlistDisplayNotes';
-import { parseGameLabel, deskGameAvailability, gameLabelFromParts, choiceKey, waitlistGameKey } from '../../../src/lib/commander/waitlistGameChoices';
+import { parseGameLabel, deskGameAvailability, gameLabelFromParts, choiceKey, waitlistGameKey, gameChoiceTitles } from '../../../src/lib/commander/waitlistGameChoices';
 import { usePublicWaitlistDetails } from '../../../src/hooks/usePublicWaitlistAccess';
 import { apiData, readJson } from '../../../src/lib/commander/apiShape';
 import { isSamePlayer } from '../../../src/lib/commander/playerIdentity';
@@ -52,6 +52,7 @@ const TableChangeBoardPanel = dynamic(() => import('../../../src/components/comm
 const DeskPowerPanel = dynamic(() => import('../../../src/components/commander/waitlist/DeskPowerPanel'), { ssr: false });
 const WaitlistPriorityDialog = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistPriorityDialog'), { ssr: false });
 const CloseGameDialog = dynamic(() => import('../../../src/components/commander/waitlist/CloseGameDialog'), { ssr: false });
+const MergeGameDialog = dynamic(() => import('../../../src/components/commander/waitlist/MergeGameDialog'), { ssr: false });
 const WaitlistSecondaryModals = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistSecondaryModals'), { ssr: false });
 const TableDemandAdvisorPanel = dynamic(() => import('../../../src/components/commander/floor/TableDemandAdvisorPanel'), { ssr: false });
 const WaitlistFairnessDrawer = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistFairnessDrawer'), { ssr: false });
@@ -236,6 +237,7 @@ export default function WaitlistDesk() {
   const [closeGame, setCloseGame] = useState(null);
   const gameTypesLoaded = useRef(false);
   const [editGame, setEditGame] = useState(null);
+  const [mergeGame, setMergeGame] = useState(null);
   const [showAddGame, setShowAddGame] = useState(false);
   const [newGameType, setNewGameType] = useState('');
   const [newGameStakes, setNewGameStakes] = useState('');
@@ -261,7 +263,7 @@ export default function WaitlistDesk() {
   const searchInputRef = useRef(null);
   const initialCustomRef = useRef(null);
   const waitlistsRef = useRef({ desktop: [], mobile: [] });
-  const modalOpen = Boolean(priorityMove || seatModal || showAddWalkIn || showAddGame || closeGame || editGame || showTableChanges || showSettings || showHistory || showFairnessAudit || showRuleTagsDrawer);
+  const modalOpen = Boolean(priorityMove || seatModal || showAddWalkIn || showAddGame || closeGame || mergeGame || editGame || showTableChanges || showSettings || showHistory || showFairnessAudit || showRuleTagsDrawer);
   const handleCallRef = useRef(null);
 
   useEffect(() => {
@@ -1103,6 +1105,13 @@ export default function WaitlistDesk() {
       return;
     }
 
+    // A game in play keeps its name. Renaming only its waiting players split them onto a second
+    // column away from their own table (Club JAQK, 2026-12-22); joining two lists is Merge Game.
+    if (getTableNums(oldLabel).length > 0) {
+      setToast({ type: 'error', text: 'This Game Is Running. Its Name Cannot Change While It Is In Play' });
+      return;
+    }
+
     renameGameRef.current = true;
     try {
       const entriesToUpdate = waitlists.filter(w =>
@@ -1249,11 +1258,44 @@ export default function WaitlistDesk() {
     }
   };
 
+  // ── MERGE TWO COLUMNS THAT ARE ONE GAME / NAME THE MAIN TABLE (feeders follow) ──
+  const openMergeGame = (label, mode = 'merge') => {
+    setEditGame(null);
+    setCloseGame(null);
+    setMergeGame({ label, mode });
+  };
+  const submitMergeGame = async ({ into, mainTable, pin }) => {
+    if (!club.current()) throw new Error(CLUB_CHANGED);
+    const merging = mergeGame.mode === 'merge';
+    const from = parseGameLabel(mergeGame.label);
+    const target = merging ? parseGameLabel(into.label) : null;
+    const intent = merging ? { from_game_type: from.gameType, from_stakes: from.stakes, into_game_type: target.gameType, into_stakes: target.stakes, main_table: mainTable }
+      : { game_type: from.gameType, stakes: from.stakes, main_table: mainTable };
+    const action = merging ? 'waitlist-merge' : 'waitlist-main';
+    const { floorOperationKey, finishFloorOperation } = await import('../../../src/lib/commander/floorOperationKey');
+    const response = await commanderFetch(`/api/commander/waitlist/${merging ? 'merge-game' : 'main-game'}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ venue_id: venueId, ...intent, staff_pin: pin, request_id: floorOperationKey(venueId, action, intent) }),
+    });
+    const json = await readJson(response);
+    if (!club.current()) throw new Error(CLUB_CHANGED);
+    if (!response.ok || !json?.success) throw new Error(extractApiError(json, merging ? 'Could Not Merge The Games. Please Try Again.' : 'Could Not Save The Main Game. Please Try Again.'));
+    finishFloorOperation(venueId, action);
+    const result = apiData(json);
+    if (Array.isArray(result.game_types)) setCustom(prev => ({ ...prev, gameTypes: result.game_types }));
+    setMergeGame(null);
+    ['waitlist', 'tables', 'games', 'settings'].forEach(broadcastChange);
+    await fetchData();
+    showBanner('sent', merging ? `Merged Into ${String(result.label || into.label).replace('::', ' ')}`
+      : result.main_table != null ? `T${result.main_table} Is The Main Game` : 'Main Game Cleared');
+  };
+
   // ── MOVE MUST-MOVE PLAYER FROM DESK ──
-  const handleMoveMustMove = async (mmGame, targetGame) => {
+  const handleMoveMustMove = async (mmGame, targetGame, seat) => {
     if (!club.current()) return showBanner('none', CLUB_CHANGED);
     if (moveLoading || moveLoadingRef.current || !mmGame || !targetGame) return;
-    const player = mmGame.seats?.[0];
+    const player = seat || mmGame.seats?.[0];
     const targetSeat = targetGame.open_seats?.[0];
     if (!player || !targetSeat) {
       showBanner('none', 'Refresh The Tables And Review The Player And Open Seat.');
@@ -1418,6 +1460,10 @@ export default function WaitlistDesk() {
   const gameEntries = filtering
     ? allGames.map(([label, entries]) => [label, entries.filter(matchesFilter)]).filter(([, entries]) => entries.length)
     : allGames;
+  // The room's own name for each game ("PLO 2/5/10"), not its catalog code and blind pair ("PLO2510 2/5").
+  const gameTitles = gameChoiceTitles(allGames.map(([label]) => label), venueGameTypes);
+  const deskColumn = label => ({ label, title: gameTitles.get(label), tables: getTableNums(label),
+    waiting: (waitlistByGame[label] || []).filter(entry => entry.status === 'waiting').length });
   const mobileGame = gameEntries.some(([label]) => label === selectedGame) ? selectedGame : gameEntries[0]?.[0];
   waitlistsRef.current = {
     desktop: gameEntries.flatMap(([, entries]) => entries),
@@ -1568,7 +1614,7 @@ export default function WaitlistDesk() {
           <div>
             {!searchLower && <label className="wl-game-selector">Game
               <select aria-label="Game" value={mobileGame} onChange={e => setSelectedGame(e.target.value)}>
-                {gameEntries.map(([label]) => <option key={label} value={label}>{label.replace('::', ' ').trim()}</option>)}
+                {gameEntries.map(([label]) => <option key={label} value={label}>{(gameTitles.get(label) || label).replace('::', ' ').trim()}</option>)}
               </select>
             </label>}
             <div className="wl-games">
@@ -1580,7 +1626,7 @@ export default function WaitlistDesk() {
 
               // Find must-move chain for this game using NORMALIZED stakes and multi-word safe parser
               const parsedCol = parseGameLabel(gameLabel);
-              const cardTitle = gameLabel.replace('::', ' ').trim();
+              const cardTitle = (gameTitles.get(gameLabel) || gameLabel).replace('::', ' ').trim();
               const colGameType = parsedCol.gameType.toLowerCase();
               const colStakesNorm = normStakes(parsedCol.stakes);
               const mmGroup = mmGroups.find(g =>
@@ -1599,7 +1645,8 @@ export default function WaitlistDesk() {
                         <button type="button" className="wl-game-title" aria-label={`Edit ${cardTitle}`}
                           onClick={() => {
                             const parsed = parseGameLabel(gameLabel);
-                            setEditGame({ oldLabel: gameLabel, gameType: parsed.gameType, stakes: parsed.stakes });
+                            setEditGame({ oldLabel: gameLabel, gameType: parsed.gameType, stakes: parsed.stakes,
+                              canMerge: allGames.length > 1, canSetMain: tableNums.length > 1, running: tableNums.length > 0 });
                           }}>{cardTitle}</button>
                         <span className="wl-count"><span>{waiting.length} Waiting</span>{waitMinutes !== null && <span>{waitMinutes} Min Avg</span>}</span>
                       </div>
@@ -1619,6 +1666,9 @@ export default function WaitlistDesk() {
                         </span>
                       )) : null}
                       {tableNums.length > 0 && ' · '}{deskGameAvailability(publicDetails, parsedCol.gameType, parsedCol.stakes)}
+                      {tableNums.length > 1 && !tableNums.some(tn => tableRoles.has(String(tn))) && (
+                        <button type="button" className="wl-main-key" onClick={() => openMergeGame(gameLabel, 'main')}>Set Main Game</button>
+                      )}
                     </div>
 
                     {/* Player Rows */}
@@ -1760,7 +1810,6 @@ export default function WaitlistDesk() {
                   {/* ═══ MUST-MOVE SIDE COLUMNS (Lazy-Loaded) ═══ */}
                   {mmTables.length > 0 && (
                     <WaitlistMustMoveColumns
-                      mmTables={mmTables}
                       chain={chain}
                       custom={c}
                       accentText={accentText}
@@ -1904,7 +1953,12 @@ export default function WaitlistDesk() {
             else showBanner('none', 'The Queue Changed. Review The List And Try Again');
           }} />}
         {closeGame && <CloseGameDialog game={closeGame} onSubmit={submitCloseGame}
+          onMerge={allGames.length > 1 ? () => openMergeGame(closeGame.label) : undefined}
           onDismiss={() => { if (!removeGameRef.current) setCloseGame(null); }} />}
+        {mergeGame && <MergeGameDialog key={mergeGame.mode + mergeGame.label} mode={mergeGame.mode}
+          game={deskColumn(mergeGame.label)} columns={allGames.map(([label]) => deskColumn(label))}
+          currentMain={getTableNums(mergeGame.label).find(tn => tableRoles.get(String(tn)) === 'Main') ?? null}
+          onSubmit={submitMergeGame} onDismiss={() => setMergeGame(null)} />}
         {(editGame || showAddGame || showSettings) && (
           <WaitlistSecondaryModals
             custom={custom}
@@ -1913,6 +1967,7 @@ export default function WaitlistDesk() {
             setEditGame={setEditGame}
             onRenameGame={handleRenameGame}
             onRemoveGame={handleRemoveGame}
+            onMergeGame={openMergeGame}
             onCloseEditGame={() => setEditGame(null)}
             showAddGame={showAddGame}
             newGameType={newGameType}
@@ -1995,6 +2050,8 @@ export default function WaitlistDesk() {
         .wl-signup-result button,.wl-signup-submit { border:1px solid var(--sd-line, #6e93b8); color:var(--sd-text, #f1f7ff); background:var(--sd-surface-elevated, #173451); padding:9px 12px; border-radius:6px; cursor:pointer; }
         .wl-signup-submit { width:100%; display:flex; align-items:center; justify-content:center; gap:8px; margin-top:14px; font-weight:700; min-height:44px; background:#1054ae; color:white; }
         .wl-game-control { box-sizing:border-box; width:32px; height:36px; min-height:36px; padding:0; background:var(--sd-surface-elevated, #113859); }
+        .wl-main-key { margin-left:8px; min-height:28px; padding:3px 10px; border:1px solid #46627d; border-radius:6px; color:#f2f7ff; font:inherit; font-size:12px; font-weight:800; letter-spacing:.03em; cursor:pointer;
+          background-color:#0e2236; background-image:var(--sd-cobalt); box-shadow:var(--sd-key-depth); }
         .wl-row-actions { gap:4px; }
         .wl-row-actions button { min-height:36px; padding:5px 9px; }
         .wl-game-selector { display:none; }
