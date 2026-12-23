@@ -113,6 +113,7 @@ async function setupTabletRoom(context: BrowserContext, baseURL: string | undefi
     verifyCalls: [] as Array<{ entryId: string; body: Record<string, unknown> }>,
     scanInCalls: [] as Array<Record<string, unknown>>,
     moveCalls: [] as Array<Record<string, unknown>>,
+    scanRefusal: '',
   };
 
   await context.routeWebSocket('**/*', (ws) => ws.close());
@@ -206,6 +207,9 @@ async function setupTabletRoom(context: BrowserContext, baseURL: string | undefi
     if (method === 'POST' && path === '/dealer/player-scan-in') {
       const body = (req.postDataJSON() || {}) as Record<string, unknown>;
       state.scanInCalls.push(body);
+      if (state.scanRefusal) {
+        return route.fulfill({ status: 409, headers, json: { success: false, error: { code: 'TICKET_OTHER_TOURNAMENT', message: state.scanRefusal } } });
+      }
       const tNum = Number(body.table_number);
       const sNum = Number(body.seat_number) || (tNum === 4 ? 5 : 1);
       const stamp = new Date().toISOString();
@@ -1167,3 +1171,38 @@ test('reusing a locked table number keeps the manager hidden until a same-club m
   await expect(picker).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem('tablet_locked_table'))).toBeNull();
 });
+
+// The + on an open seat (owner report 2026-12-22: it silently did nothing). On
+// all three table screens a tap opens the scan for that exact seat, a refusal
+// stays in the window, and a tournament receipt seats the player.
+const RECEIPT = `TKT-V1.${VENUE}.${'4'.repeat(32)}.${'5'.repeat(32)}.${'A'.repeat(32)}`;
+const REFUSAL = 'This Ticket Is For Noon Turbo. Go To Table 5, Seat 1.';
+for (const screen of [
+  { name: 'the table list', path: '/commander/table-tablets', plus: 'Table 4 Seat 6 Open - Scan A Player In' },
+  { name: 'the dealer tablet', path: '/commander/dealer/4', plus: 'Seat 6 Open - Scan A Player In' },
+  { name: 'the locked table tablet', path: '/commander/tablet/4', plus: 'Seat 6 Open - Scan Player QR' },
+]) {
+  test(`The + on an open seat scans a player in from ${screen.name}`, async ({ page, context, baseURL }) => {
+    const state = await setupTabletRoom(context, baseURL);
+    state.scanRefusal = REFUSAL;
+    await page.goto(screen.path, { waitUntil: 'domcontentloaded' });
+    const plus = page.getByRole('button', { name: screen.plus }).first();
+    await expect(plus).toBeVisible({ timeout: 20_000 });
+    await plus.click();
+
+    const code = page.getByRole('textbox').filter({ visible: true }).last();
+    await expect(code).toBeVisible();
+    await code.fill(RECEIPT);
+    await code.press('Enter');
+    await expect(page.getByText(REFUSAL).first()).toBeVisible();
+    await expect(code).toBeVisible();
+    await expect.poll(() => state.scanInCalls.length).toBe(1);
+    expect(state.scanInCalls[0]).toMatchObject({ qr_code: RECEIPT, table_number: 4, seat_number: 6 });
+
+    state.scanRefusal = '';
+    await code.fill(RECEIPT);
+    await code.press('Enter');
+    await expect.poll(() => state.t4Players.some((p) => p.seat_number === 6)).toBe(true);
+    await expect(page.getByText('Morgan S', { exact: false }).first()).toBeVisible({ timeout: 10_000 });
+  });
+}
