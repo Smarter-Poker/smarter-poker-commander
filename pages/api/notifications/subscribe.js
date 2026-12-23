@@ -9,6 +9,7 @@ import { getUser } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { pushDeviceToken } from '../../../src/lib/commander/pushDeviceToken';
 import { isBrowserPushEndpoint } from '../../../src/lib/commander/pushEndpoint';
 
 // A OneSignal player id is a UUID, never an address.
@@ -162,6 +163,7 @@ async function subscribe(req, res) {
       .insert({
         user_id: user.id,
         endpoint,
+        device_token: pushDeviceToken(endpoint),
         subscription_data: subscriptionData,
         platform: platform || 'web',
         device_id,
