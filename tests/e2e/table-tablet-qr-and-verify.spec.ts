@@ -610,16 +610,8 @@ async function submitQrScanInModal(page: Page, qrCode: string) {
   await expect(input, 'QR scan modal input should be visible').toBeVisible({ timeout: 15_000 });
   await input.fill(qrCode);
 
-  const submitBtn = page
-    .getByRole('button', {
-      name: /^(?:Seat|Seat Player|Seat & Verify|Seat & Register|Scan In|Scan & Seat|Register & Seat|Register & Activate|Register|Confirm|Lookup|Check In|Submit)$/i,
-    })
-    .last();
-  if (await submitBtn.isVisible({ timeout: 1500 }).catch(() => false)) {
-    await submitBtn.click();
-  } else {
-    await input.press('Enter');
-  }
+  // A whole card code submits itself on the tablet; Enter covers a screen that waits.
+  await input.press('Enter', { timeout: 1500 }).catch(() => {});
 
   // If the modal runs a 2-step lookup -> confirm seat preview, tap the confirm CTA too
   const confirmSeatBtn = page.getByRole('button', { name: /Seat At S\d+|Confirm Seat|Seat & Register/i }).first();
@@ -642,10 +634,10 @@ test.describe('Table Tablets QR Scan-In & Tournament Dealer Verification', () =>
     await expect(page.getByText(/Dana Cage/i).first()).toBeVisible({ timeout: 25_000 });
     await expect(page.getByText(/Pending Verify/i).first()).toBeVisible({ timeout: 10_000 });
 
-    let tabletVerifyBtn = page.getByRole('button', { name: /^Verify(?!\s+Roster)/i }).first();
+    let tabletVerifyBtn = page.getByRole('button', { name: /^Verify (?!Roster|Player$)/i }).first();
     if (!(await tabletVerifyBtn.isVisible({ timeout: 2000 }).catch(() => false))) {
       await page.getByText(/Dana Cage/i).first().click();
-      tabletVerifyBtn = page.getByRole('button', { name: /^Verify(?!\s+Roster)/i }).first();
+      tabletVerifyBtn = page.getByRole('button', { name: /^Verify (?!Roster|Player$)/i }).first();
     }
     await expect(tabletVerifyBtn, 'Verify button should be visible on /commander/tablet/4').toBeVisible({ timeout: 10_000 });
     await tabletVerifyBtn.click();
@@ -664,10 +656,10 @@ test.describe('Table Tablets QR Scan-In & Tournament Dealer Verification', () =>
     await expect(page.getByText(/Dana Cage/i).first()).toBeVisible({ timeout: 25_000 });
     await expect(page.getByText(/Pending Verify/i).first()).toBeVisible({ timeout: 10_000 });
 
-    let dealerVerifyBtn = page.getByRole('button', { name: /^Verify(?!\s+Roster)/i }).first();
+    let dealerVerifyBtn = page.getByRole('button', { name: /^Verify (?!Roster|Player$)/i }).first();
     if (!(await dealerVerifyBtn.isVisible({ timeout: 2000 }).catch(() => false))) {
       await page.getByRole('button', { name: /Seat 3 - Dana Cage/i }).first().click();
-      dealerVerifyBtn = page.getByRole('button', { name: /^Verify(?!\s+Roster)/i }).first();
+      dealerVerifyBtn = page.getByRole('button', { name: /^Verify (?!Roster|Player$)/i }).first();
     }
     await expect(dealerVerifyBtn, 'Verify button should be visible on /commander/dealer/4').toBeVisible({ timeout: 10_000 });
     await dealerVerifyBtn.click();
@@ -679,7 +671,7 @@ test.describe('Table Tablets QR Scan-In & Tournament Dealer Verification', () =>
     await expect(page.getByText(/Dana Cage/i).first()).toBeVisible();
   });
 
-  test('2. Dealer scans player QR on tournament table /tablet/4 -> registered, seated & active with starting chips', async ({
+  test('2. Dealer scans player QR on tournament table /tablet/4 -> verified & active, with no seat to pick', async ({
     page,
     context,
     baseURL,
@@ -692,15 +684,15 @@ test.describe('Table Tablets QR Scan-In & Tournament Dealer Verification', () =>
     await page.goto('/commander/tablet/4');
     await expect(page.getByText(/Evening Deepstack/i).first()).toBeVisible({ timeout: 25_000 });
 
-    await clickTabletSeat(page, 5);
+    await page.getByRole('button', { name: 'Verify Player', exact: true }).click();
     await submitQrScanInModal(page, 'CMD-TOURN-QR-005');
 
     await expect.poll(() => state.scanInCalls.length, { timeout: 10_000 }).toBe(1);
     expect(state.scanInCalls[0]).toMatchObject({
       qr_code: 'CMD-TOURN-QR-005',
       table_number: 4,
-      seat_number: 5,
     });
+    expect(state.scanInCalls[0].seat_number ?? null).toBeNull();
 
     await expect(page.getByText(/Morgan Scan/i).first()).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText(/25,000|25K/i).first()).toBeVisible({ timeout: 10_000 });
@@ -1172,37 +1164,45 @@ test('reusing a locked table number keeps the manager hidden until a same-club m
   expect(await page.evaluate(() => localStorage.getItem('tablet_locked_table'))).toBeNull();
 });
 
-// The + on an open seat (owner report 2026-12-22: it silently did nothing). On
-// all three table screens a tap opens the scan for that exact seat, a refusal
-// stays in the window, and a tournament receipt seats the player.
+// The + on an open cash seat opens the scan for that seat. An open tournament seat has
+// no +: the cage sells it, and the dealer verifies who sat down by receipt or card
+// (owner rulings 2026-12-22). A refusal stays in the window with its reason.
 const RECEIPT = `TKT-V1.${VENUE}.${'4'.repeat(32)}.${'5'.repeat(32)}.${'A'.repeat(32)}`;
-const REFUSAL = 'This Ticket Is For Noon Turbo. Go To Table 5, Seat 1.';
+const REFUSAL = 'Lee Has Not Paid For This Tournament. Send Them To The Cage.';
 for (const screen of [
-  { name: 'the table list', path: '/commander/table-tablets', plus: 'Table 4 Seat 6 Open - Scan A Player In' },
-  { name: 'the dealer tablet', path: '/commander/dealer/4', plus: 'Seat 6 Open - Scan A Player In' },
-  { name: 'the locked table tablet', path: '/commander/tablet/4', plus: 'Seat 6 Open - Scan Player QR' },
+  { name: 'the table list', path: (t: number) => '/commander/table-tablets', plus: (t: number, s: number) => `Table ${t} Seat ${s} Open - Scan A Player In`, open: true },
+  { name: 'the dealer tablet', path: (t: number) => `/commander/dealer/${t}`, plus: (_t: number, s: number) => `Seat ${s} Open - Scan A Player In` },
+  { name: 'the locked table tablet', path: (t: number) => `/commander/tablet/${t}`, plus: (_t: number, s: number) => `Seat ${s} Open - Scan Player QR` },
 ]) {
-  test(`The + on an open seat scans a player in from ${screen.name}`, async ({ page, context, baseURL }) => {
+  test(`A cash + opens the scan on ${screen.name}`, async ({ page, context, baseURL }) => {
+    await setupTabletRoom(context, baseURL);
+    await page.goto(screen.path(2), { waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: screen.plus(2, 6) }).first().click({ timeout: 20_000 });
+    await expect(page.getByRole('textbox').filter({ visible: true }).last()).toBeVisible();
+  });
+
+  test(`A tournament seat cannot be filled from ${screen.name}; the dealer verifies by receipt`, async ({ page, context, baseURL }) => {
     const state = await setupTabletRoom(context, baseURL);
     state.scanRefusal = REFUSAL;
-    await page.goto(screen.path, { waitUntil: 'domcontentloaded' });
-    const plus = page.getByRole('button', { name: screen.plus }).first();
-    await expect(plus).toBeVisible({ timeout: 20_000 });
-    await plus.click();
+    await page.goto(screen.path(4), { waitUntil: 'domcontentloaded' });
+    await expect(page.getByText('Dana C', { exact: false }).first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole('button', { name: screen.plus(4, 6) })).toHaveCount(0);
+    await expect(page.getByText('Tap To Seat')).toHaveCount(0);
+    if (screen.open) await page.getByText(/Table 4/i).first().click();
+    await page.getByRole('button', { name: 'Verify Player', exact: true }).first().click();
 
     const code = page.getByRole('textbox').filter({ visible: true }).last();
-    await expect(code).toBeVisible();
     await code.fill(RECEIPT);
     await code.press('Enter');
     await expect(page.getByText(REFUSAL).first()).toBeVisible();
-    await expect(code).toBeVisible();
     await expect.poll(() => state.scanInCalls.length).toBe(1);
-    expect(state.scanInCalls[0]).toMatchObject({ qr_code: RECEIPT, table_number: 4, seat_number: 6 });
+    expect(state.scanInCalls[0]).toMatchObject({ qr_code: RECEIPT, table_number: 4 });
+    expect(state.scanInCalls[0].seat_number ?? null).toBeNull();
 
     state.scanRefusal = '';
     await code.fill(RECEIPT);
     await code.press('Enter');
-    await expect.poll(() => state.t4Players.some((p) => p.seat_number === 6)).toBe(true);
     await expect(page.getByText('Morgan S', { exact: false }).first()).toBeVisible({ timeout: 10_000 });
+    await page.screenshot({ path: `test-results/verify-${screen.path(4).split('/')[2]}.png` });
   });
 }

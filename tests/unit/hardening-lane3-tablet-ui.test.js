@@ -671,7 +671,7 @@ describe('9. Cross-page hardening contracts across /tablet, /dealer, and /player
 
     // A1-H7 & A2-H4: tournament scan-in toast checks already_registered === false || action === registered_and_seated;
     // fetchTabletSync trusts server verified; device-only staff actions prompt Staff PIN
-    expect(dealer).toContain("d.already_registered === false || d.action === 'registered_and_seated'");
+    expect(dealer).not.toContain('registered_and_seated');
     expect(dealer).toContain('match.verified !== undefined ? Boolean(match.verified) : existing.verified');
     expect(dealer).toContain('maybePromptStaffPinOnAuthError');
 
