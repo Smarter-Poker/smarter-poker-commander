@@ -18658,6 +18658,7 @@
   "Could Not Record This Slip Row": "No Se Pudo Registrar Esta Fila De La Hoja",
   "Row {{1}} Was Already Recorded. Nothing Was Added": "La Fila {{1}} Ya Estaba Registrada. No Se Agregó Nada",
   "Row {{1}} Recorded": "Fila {{1}} Registrada",
+  "Row {{1}} Recorded And Flagged For Responsible Gaming Review": "Fila {{1}} Registrada Y Marcada Para Revisión De Juego Responsable",
   "Network Error. The Row May Not Be Recorded: Press Record Row Again, It Will Not Post Twice": "Error De Red. Es Posible Que La Fila No Se Haya Registrado: Presione Registrar Fila Otra Vez, No Se Registrará Dos Veces",
   "Type: BI Buy-In, AO Add-On, CO Cash Out, TP Time Purchase. Tender: Cash Or Write The Other Tender.": "Tipo: BI Entrada, AO Recarga, CO Salida De Efectivo, TP Compra De Tiempo. Pago: Efectivo O Escriba La Otra Forma De Pago.",
   "Member Card Number Or Name": "Número De Tarjeta De Miembro O Nombre",

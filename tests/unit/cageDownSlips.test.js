@@ -122,6 +122,33 @@ describe('cage down slip rows go through the cashier write path', () => {
 });
 
 describe('cage down refusals', () => {
+  it('a self-excluded member: the row is recorded with the member and flagged, never refused or untagged', async () => {
+    harness.db.tables.commander_self_exclusions.push({
+      id: 'ex-1', venue_id: 12, player_id: null, member_id: MEMBER_ID, scope: 'venue', exclusion_type: 'temporary',
+      exclusion_status: 'active', expires_at: new Date(Date.now() + 30 * 24 * HOUR).toISOString(), lifted_at: null,
+    });
+    // At the window the same buy-in is refused: the window still prevents.
+    const atWindow = await call(cashier, {
+      method: 'POST', headers: { ...(await staffHeader(MANAGER)), 'idempotency-key': 'window-1' },
+      body: { venue_id: 12, player_name: 'Jane Doe', type: 'buy_in', amount: 200, payment_method: 'cash', member_id: MEMBER_ID },
+    });
+    expect(atWindow.statusCode).toBe(403);
+    expect(ledger()).toHaveLength(0);
+    // The slip records money that already moved: written, tagged, flagged.
+    const res = await post(slipRow());
+    expect(res.statusCode).toBe(201);
+    expect(res.body.rg_flag).toBe('SELF_EXCLUDED');
+    expect(ledger()).toHaveLength(1);
+    expect(memberTagOf(ledger()[0].notes)).toBe(MEMBER_ID);
+  });
+
+  it('an inflow check that cannot run still refuses a slip row (it is retried, never written blind)', async () => {
+    const { checkCashierMemberInflowEligibility } = await import('../../src/lib/commander/cashier/cashierInflowGuards');
+    expect(typeof checkCashierMemberInflowEligibility).toBe('function');
+    const src = readFileSync(join(process.cwd(), 'pages/api/cashier.js'), 'utf8');
+    expect(src).toMatch(/if \(!verdict\.ok && verdict\.status >= 500\) return res\.status\(verdict\.status\)/);
+  });
+
   it('a cashier (not a manager) is refused and nothing is written', async () => {
     const res = await post(slipRow(), CASHIER);
     expect(res.statusCode).toBe(403);

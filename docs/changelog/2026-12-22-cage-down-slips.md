@@ -18,8 +18,22 @@ When the room's internet dropped, the cashier could not scan, register or take b
 
 ## Not changed
 
-No schema change. No new ledger writer. Responsible gaming applies to member inflows exactly as at the window, so a self-excluded member's paper buy-in is refused with the member attached (it can be entered without the member, losing the tag). The daily-limit check counts the current business day, not the slip's day.
+No schema change. No new ledger writer. Responsible gaming: the window still refuses a self-excluded or over-limit member. A slip row records money that already moved, so it is written with its member and flagged (`rg_flag` on the response and on the audit entry) rather than refused, which would push staff to enter it untagged and lose it from the member's Title 31 total. An inflow check that cannot run still refuses, so the row is retried. The daily-limit check counts the current business day, not the slip's day.
 
 ## Checks
 
 `tests/unit/cageDownSlips.test.js` (real route, real cashier handler, real auth over the in-memory database): the row carries member tag, marker, slip time and slip key; the same row twice is one row (with and without a member; a client key cannot dodge it); the same row with different details is refused; non-manager, closed day, failed close lookup, open drawer, bad amounts, another room's member, future or stale time, bad serial or row, other types, comp and split tender are refused; the plain POST strips a forged marker; the summary totals; and a law that the route delegates to `handlePost` and no cage-down file inserts, upserts or updates. `tests/unit/cageDownSlipPage.test.js` renders the slip sheets and drives the entry screen to the POST body. Runbook: `docs/runbooks/cashier.md`, When The Cage Goes Down.
+
+## Screens (same change)
+
+The first browser run of the printable slip found the workspace table finish
+(dark row texture, silver headings, separated rows) painted on the paper, a
+dark-on-dark button label, and an 85 px sideways scroll on a phone. Cause: the
+slip renders inside the staff workspace shell, whose table rules reach every
+table. Fix at the root: `[data-paper-sheet]` in `commander-smarterdesign.css`
+returns tables inside it to ink on white, on screen and in print; the slip
+carries it, keeps its paper column widths in its own scroll frame on a phone,
+and sets its ink on the sheet, not on the page. `tests/e2e/cage-down-screens.spec.ts`
+renders both screens at phone and desk widths and fails on sideways scroll,
+non-black headings, a textured or shadowed row, or a heading that overflows its
+column.

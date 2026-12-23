@@ -25,16 +25,18 @@ const MAX_SHEETS = 20;
 const PRINT_CSS = `
         @page { size: letter; margin: 0.4in; }
         @media print { .no-print { display: none !important; } body { background: #fff !important; } }
-        .cage-down-print { background: #fff; color: #000; font-family: Inter, Arial, sans-serif; min-height: 100vh; padding: 0.25in; }
+        .cage-down-print { background: #fff; font-family: Inter, Arial, sans-serif; min-height: 100vh; padding: 0.25in; }
+        .cage-down-sheet { color: #000; }
         .cage-down-sheet { max-width: 7.7in; margin: 0 auto 0.4in; break-after: page; page-break-after: always; }
         .cage-down-sheet:last-child { break-after: auto; page-break-after: auto; }
         .cage-down-sheet h1 { font-size: 20pt; font-weight: 800; margin: 0; }
-        .cage-down-sheet .serial { font-family: 'Courier New', monospace; font-size: 15pt; font-weight: 800; border: 2px solid #000; padding: 2pt 8pt; }
-        .cage-down-sheet table { width: 100%; border-collapse: collapse; font-size: 9.5pt; margin-top: 6pt; }
+        .cage-down-sheet .serial { font-family: 'Courier New', monospace; font-size: 15pt; font-weight: 800; border: 2px solid #000; padding: 2pt 8pt; white-space: nowrap; }
+        .cage-down-sheet .form-frame { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+        .cage-down-sheet table { width: 100%; min-width: 6.4in; table-layout: fixed; border-collapse: collapse; font-size: 9.5pt; margin-top: 6pt; }
         .cage-down-sheet th { border: 1px solid #000; padding: 3pt 4pt; text-align: left; background: #fff; font-weight: 700; }
         .cage-down-sheet td { border: 1px solid #000; height: 0.42in; padding: 0 4pt; }
-        .cage-down-sheet .meta { display: flex; gap: 18pt; font-size: 10.5pt; margin-top: 6pt; }
-        .cage-down-sheet .line { display: inline-block; min-width: 1.4in; border-bottom: 1px solid #000; }
+        .cage-down-sheet .meta { display: flex; flex-wrap: wrap; gap: 6pt 18pt; font-size: 10.5pt; margin-top: 6pt; }
+        .cage-down-sheet .line { display: inline-block; min-width: min(1.4in, 40vw); border-bottom: 1px solid #000; }
         .cage-down-sheet .small { font-size: 8.5pt; margin: 4pt 0 0; }
 `;
 
@@ -71,8 +73,8 @@ export default function CageDownSlipSheet() {
       </div>
 
       {serials.map((serial) => (
-        <section key={serial} className="cage-down-sheet" aria-label="Cage Down Slip">
-          <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
+        <section key={serial} className="cage-down-sheet" data-paper-sheet aria-label="Cage Down Slip">
+          <header style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
             <div>
               <h1>Cage Down Slip</h1>
               <p style={{ margin: '2pt 0 0', fontSize: '12pt', fontWeight: 700 }}>{venueName || 'Venue'}</p>
@@ -90,6 +92,7 @@ export default function CageDownSlipSheet() {
           <p className="small">
             Type: BI Buy-In, AO Add-On, CO Cash Out, TP Time Purchase. Tender: Cash Or Write The Other Tender.
           </p>
+          <div className="form-frame">
           <table>
             <thead>
               <tr>
@@ -112,6 +115,7 @@ export default function CageDownSlipSheet() {
               ))}
             </tbody>
           </table>
+          </div>
           <div className="meta" style={{ marginTop: '10pt' }}>
             <span>Entered By <span className="line" /></span>
             <span>Entered On <span className="line" /></span>

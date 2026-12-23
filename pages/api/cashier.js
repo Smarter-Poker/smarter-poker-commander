@@ -39,6 +39,7 @@ import {
   buildDailySummary,
   creditMemberCompBalance,
   enforceCashierMemberInflowGuard,
+  checkCashierMemberInflowEligibility,
   handleSplitTenderPost,
   notifyPrepaidActiveTables,
   refuseHighDollarCashOut,
@@ -781,14 +782,25 @@ export async function handlePost(req, res, staff, operation) {
       });
     }
 
+    // A cage-down row records money that already changed hands while the
+    // cage was offline. A responsible-gaming refusal cannot undo that, and
+    // refusing it would push staff to enter it untagged (out of the member's
+    // Title 31 total). So the row is written with its member and flagged for
+    // review; a check that cannot run (5xx) still refuses, so it is retried.
+    let cageDownRgFlag = null;
     if (INFLOW_RG_TYPES.has(type) && (linkedMemberId || req.body?.user_id)) {
-      if (await enforceCashierMemberInflowGuard(getSupabase(), res, {
+      const rgParams = {
         venueId: venue_id,
         memberId: linkedMemberId,
         userId: req.body?.user_id,
         amount: baseRow.amount,
         excludeIdempotencyKeys: [idempotencyKey],
-      })) return;
+      };
+      if (cageDown) {
+        const verdict = await checkCashierMemberInflowEligibility(getSupabase(), rgParams);
+        if (!verdict.ok && verdict.status >= 500) return res.status(verdict.status).json(verdict.body);
+        if (!verdict.ok) cageDownRgFlag = verdict.body?.code || 'RG_REFUSED';
+      } else if (await enforceCashierMemberInflowGuard(getSupabase(), res, rgParams)) return;
     }
 
     let compDeductedAmount = 0;
@@ -883,7 +895,7 @@ export async function handlePost(req, res, staff, operation) {
         method: normalizedMethod,
         table_number: baseRow.table_number,
         ...(linkedMemberId ? { member_id: linkedMemberId } : {}),
-        ...(cageDown ? { cage_down: { serial: cageDownEntry.serial, row: cageDownEntry.row, occurred_at: cageDownEntry.occurredAt } } : {}),
+        ...(cageDown ? { cage_down: { serial: cageDownEntry.serial, row: cageDownEntry.row, occurred_at: cageDownEntry.occurredAt, ...(cageDownRgFlag ? { rg_flag: cageDownRgFlag } : {}) } } : {}),
       },
       req,
     });
@@ -893,6 +905,7 @@ export async function handlePost(req, res, staff, operation) {
     return res.status(201).json({
       success: true, data: { ...saved, ...await readCashierStaffAttribution(getSupabase(), saved, actorStaff) },
       player_totals: playerTotals,
+      ...(cageDownRgFlag ? { rg_flag: cageDownRgFlag } : {}),
     });
   } catch (err) {
     console.warn('Cashier POST error:', err);

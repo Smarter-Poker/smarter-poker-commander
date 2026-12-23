@@ -171,7 +171,7 @@ export default function CageDownSlipEntry() {
       }
       setMessage({
         tone: 'ok',
-        text: json.replayed ? `Row ${form.row} Was Already Recorded. Nothing Was Added` : `Row ${form.row} Recorded`,
+        text: json.replayed ? `Row ${form.row} Was Already Recorded. Nothing Was Added` : json.rg_flag ? `Row ${form.row} Recorded And Flagged For Responsible Gaming Review` : `Row ${form.row} Recorded`,
       });
       setForm((prev) => ({ ...emptyRow, type: prev.type, method: prev.method, initials: prev.initials }));
       setMember(null);
