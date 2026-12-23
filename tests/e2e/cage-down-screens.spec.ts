@@ -5,6 +5,8 @@
 import { test, expect } from '@playwright/test';
 import { fakeRoom, settle, unlockIfGated } from './staffDeviceFixtures';
 
+test.use({ video: 'off', serviceWorkers: 'block', deviceScaleFactor: 1 });
+
 const SHOTS = process.env.SHOTS_DIR || '';
 const PAGES = [
   { path: '/commander/cashier/cage-down-slip', name: 'slip' },
@@ -16,7 +18,7 @@ for (const pg of PAGES) {
   for (const vp of WIDTHS) {
     test(`cage-down ${pg.name} renders at ${vp.tag} width`, async ({ browser, baseURL }) => {
       test.setTimeout(60_000);
-      const context = await browser.newContext({ viewport: { width: vp.w, height: vp.h } });
+      const context = await browser.newContext({ viewport: { width: vp.w, height: vp.h }, serviceWorkers: 'block' });
       await fakeRoom(context, baseURL, (path) => {
         if (path.startsWith('/cashier/cage-down')) return { success: true, data: { rows: [], serial: null } };
         if (path.startsWith('/members/search')) return { success: true, data: [] };
