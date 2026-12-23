@@ -32,7 +32,17 @@ Nothing was removed, only moved.
 
 The red per-row Deactivate key and its DELETE call are gone from this page:
 the Active Status switch in Edit already deactivates through PATCH with the
-same dealer-roster cascade on the server (`pages/api/staff/[id].js`).
+same dealer-roster and employee-member cascade on the server
+(`pages/api/staff/[id].js`). The audit log records it as a staff update with
+`is_active: false` instead of a staff removal.
+
+Because that switch is now the only way to deactivate here, it carries the
+rule DELETE had: nobody can deactivate their own account. The switch is
+disabled on your own row and PATCH refuses it too (it did not before).
+
+Page messages now sit above open dialogs (they were painted under the scrim),
+and Edit still offers `Rotate Badge QR` for an active person with no badge
+code. `tests/unit/staffPageSimplified.law.test.js` pins all of this.
 
 ## Files
 

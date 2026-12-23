@@ -1185,6 +1185,7 @@ export default function CommanderStaffPage() {
       {(showAddModal || editingStaff) && (
         <StaffModal
           viewerRole={currentStaff?.role || null}
+          isSelf={Boolean(editingStaff) && String(editingStaff.id) === String(currentStaff?.id)}
           staff={editingStaff}
           onClose={() => {
             setShowAddModal(false);
@@ -1236,7 +1237,9 @@ export default function CommanderStaffPage() {
         <div
           role="status"
           style={{
-            position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
+            position: 'fixed', bottom: 24, right: 24,
+            // Above .cmd-satin-scrim (99999): Settings and Edit report here too.
+            zIndex: 100001,
             padding: '12px 20px', borderRadius: 12,
             background: toast.type === 'success' ? '#1054AE' : '#EF4444',
             color: '#fff', fontSize: 13, fontWeight: 600,
@@ -1384,7 +1387,7 @@ function ResetPinModal({ staff, onClose, onSubmit }) {
 }
 
 function StaffModal({
-  staff, onClose, onPrintQR, onRotateQR, onSubmit, viewerRole = null,
+  staff, onClose, onPrintQR, onRotateQR, onSubmit, viewerRole = null, isSelf = false,
   linkCode = null, linkCodeBusy = false, onGenerateLinkCode, onCopyClaimUrl,
 }) {
   // Only an owner may create or promote an owner (the server refuses it too);
@@ -1617,24 +1620,26 @@ function StaffModal({
           </div>
 
           {/* QR Code (show when editing, with Reprint button) */}
-          {isEditing && staff?.qr_code && (
+          {isEditing && (staff?.qr_code || staff?.is_active !== false) && (
             <div className="flex items-center justify-between gap-3 p-3 bg-[#040D18] border border-[#445E77] rounded-lg">
               <div className="flex items-center gap-3 min-w-0">
                 <QrCode className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
                 <div className="min-w-0">
                   <p className="text-xs text-[#BDD0E2]">Staff QR Code</p>
-                  <p className="text-sm text-white font-mono truncate">{staff.qr_code}</p>
+                  <p className="text-sm text-white font-mono truncate">{staff.qr_code || 'No Badge Code On File'}</p>
                 </div>
               </div>
               <div className="flex items-center gap-1.5 flex-shrink-0">
-                <SatinButton
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => onPrintQR?.(staff)}
-                  className="px-3 py-1.5 text-xs font-semibold text-[#F2F7FF] inline-flex items-center gap-1"
-                >
-                  <Printer className="w-3.5 h-3.5" /> Reprint
-                </SatinButton>
+                {staff.qr_code && (
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => onPrintQR?.(staff)}
+                    className="px-3 py-1.5 text-xs font-semibold text-[#F2F7FF] inline-flex items-center gap-1"
+                  >
+                    <Printer className="w-3.5 h-3.5" /> Reprint
+                  </SatinButton>
+                )}
                 {staff?.is_active !== false && (staff?.role !== 'owner' || viewerRole === 'owner') && (
                   <SatinButton
                     variant="secondary"
@@ -1843,7 +1848,9 @@ function StaffModal({
             <div>
               <span className="font-medium text-white text-sm block">Active Status</span>
               <span className="text-xs text-[#9FB3C8]">
-                {isActive ? 'Employee Can Sign In And Clock In' : 'Employee Is Deactivated'}
+                {isSelf && isActive
+                  ? 'You Cannot Deactivate Your Own Staff Account'
+                  : isActive ? 'Employee Can Sign In And Clock In' : 'Employee Is Deactivated'}
               </span>
             </div>
             <SatinButton
@@ -1852,6 +1859,7 @@ function StaffModal({
               role="switch"
               aria-checked={isActive}
               aria-label="Toggle Active Status"
+              disabled={isSelf && isActive}
               onClick={() => setIsActive(!isActive)}
               className="w-12 h-7 rounded-full relative p-0"
             >
