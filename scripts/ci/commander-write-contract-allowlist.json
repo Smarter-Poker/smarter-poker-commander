@@ -7,42 +7,6 @@
       "reason": "Setting an exclusion on a member who is active always fails: the CHECK allows active, suspended, expired, banned, while 18 files name 'self_excluded'. Needs a migration that adds the value (or a decision to store the exclusion elsewhere)."
     },
     {
-      "id": "pages/api/dealer/seat-change.js commander_audit_logs.actor_type 'device'",
-      "verdict": "real",
-      "reason": "Fixed on another branch at the time of writing (2026-12-23). Delete this entry once that branch is merged.",
-      "fixedOnAnotherBranch": true
-    },
-    {
-      "id": "pages/api/player/table-concierge.js commander_audit_logs.actor_type 'device'",
-      "verdict": "real",
-      "reason": "Fixed on another branch at the time of writing (2026-12-23). Delete this entry once that branch is merged.",
-      "fixedOnAnotherBranch": true
-    },
-    {
-      "id": "pages/api/tables/house-rules.js commander_audit_logs.actor_type 'device'",
-      "verdict": "real",
-      "reason": "Fixed on another branch at the time of writing (2026-12-23). Delete this entry once that branch is merged.",
-      "fixedOnAnotherBranch": true
-    },
-    {
-      "id": "pages/api/tournaments/[id]/hand-for-hand.js commander_audit_logs.actor_type 'device'",
-      "verdict": "real",
-      "reason": "Same fault as the other 'device' actors: a tablet's hand-for-hand change leaves no audit row. Fixed on another branch at the time of writing (2026-12-23). Delete this entry once that branch is merged.",
-      "fixedOnAnotherBranch": true
-    },
-    {
-      "id": "pages/api/waitlist/checkin.js commander_waitlist.signup_method 'checked_in'",
-      "verdict": "real",
-      "reason": "Fixed on another branch at the time of writing (2026-12-23). Delete this entry once that branch is merged.",
-      "fixedOnAnotherBranch": true
-    },
-    {
-      "id": "pages/api/waitlist/sms-reply.js commander_waitlist.signup_method 'checked_in'",
-      "verdict": "real",
-      "reason": "Same fault as checkin.js: a text check-in answers with an error. Fixed on another branch at the time of writing (2026-12-23). Delete this entry once that branch is merged.",
-      "fixedOnAnotherBranch": true
-    },
-    {
       "id": "pages/api/tournaments/templates.js commander_tournament_templates.bounty_amount unknown column",
       "verdict": "real",
       "reason": "Nothing is lost: the first insert is refused, then insertTemplateRow retries with the bounty inside settings. The first attempt should go."

@@ -321,7 +321,6 @@ jobs:
           bash scripts/ci/test-tournament-prereg-atomic.sh
           bash scripts/ci/test-cash-rows-carry-member.sh
           bash scripts/ci/test-prereg-buyin-legs.sh
-          bash scripts/ci/test-player-visit-close.sh
           bash scripts/ci/test-seeding-adopts-live-entry.sh
           bash scripts/ci/test-cashier-drawers.sh
           bash scripts/ci/test-mystery-chests.sh

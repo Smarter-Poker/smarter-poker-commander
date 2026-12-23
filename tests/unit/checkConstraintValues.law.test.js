@@ -240,7 +240,7 @@ describe('Database allowed-value law', () => {
     // Each comparison (`access === 'device'`) is a question, not a value.
     const ALLOWED = CHECKS.commander_audit_logs.actor_type;
     // Owned by the tournament lane; remove when that file is corrected.
-    const PENDING = new Set(['pages/api/tournaments/[id]/hand-for-hand.js']);
+    const PENDING = new Set([]);
     const bad = (src) => stripComments(src).split('\n').flatMap((line, i) => {
       const m = /(?:\bactor_type\s*:|\bp_actor_type\s*:|\bactorType\s*[:=](?!=))(.*)$/.exec(line);
       if (!m) return [];

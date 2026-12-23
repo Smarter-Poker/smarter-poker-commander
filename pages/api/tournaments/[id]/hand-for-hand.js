@@ -197,14 +197,16 @@ async function fetchActiveTables(supabase, tournamentId) {
 
 async function logHandForHandAudit(supabase, { tournament, staff, caller, action, h4hState, progress }) {
   try {
-    const actorType = caller?.access === 'device' ? 'device' : 'staff';
+    // The audit log accepts user, staff, system and api. A tablet is 'system',
+    // and metadata says it was the tablet.
+    const fromDevice = caller?.access === 'device';
     const actorName = caller?.label || staff?.display_name || staff?.name || null;
     const { error: auditErr } = await supabase
       .from('commander_audit_logs')
       .insert({
         venue_id: tournament.venue_id,
         staff_id: caller?.staffId || staff?.id || null,
-        actor_type: actorType,
+        actor_type: fromDevice ? 'system' : 'staff',
         actor_name: actorName,
         action: `hand_for_hand_${action}`,
         action_category: 'tournament',
@@ -214,6 +216,7 @@ async function logHandForHandAudit(supabase, { tournament, staff, caller, action
         status: 'success',
         metadata: {
           tournament_id: tournament.id,
+          ...(fromDevice ? { access: 'device' } : {}),
           active: h4hState.active,
           round_number: h4hState.round_number,
           active_tables: progress.active_tables,
