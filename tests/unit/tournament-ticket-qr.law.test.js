@@ -55,7 +55,7 @@ const DEALER = staffRow('dealer-a', A, 'dealer', { display_name: 'Dealer Dana' }
 
 const entry = (n, over = {}) => ({
   id: E(n), tournament_id: EVENT, player_id: null, player_name: `Player ${n}`, table_number: null, seat_number: null,
-  current_chips: 0, status: 'registered', rebuy_count: 0, addon_taken: false, metadata: {}, ...over,
+  current_chips: 0, status: 'registered', rebuy_count: 0, addon_taken: false, metadata: {}, payment_method: 'cash', ...over,
 });
 const member = (n, over = {}) => ({
   id: M(n), venue_id: A, user_id: null, first_name: 'Member', last_name: `${n}`, qr_code: `CMD-101-M${n}`,

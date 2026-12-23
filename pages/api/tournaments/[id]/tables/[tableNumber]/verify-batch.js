@@ -13,6 +13,7 @@ import { reportApiError } from '../../../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
 import { denyTableStaff } from '../../../../../../src/lib/commander/tournamentRoles';
 import { LIVE_SEAT_STATUSES } from '../../../../../../src/lib/commander/tournamentSeating';
+import { isTableSeatPaid } from '../../../../../../src/lib/commander/tournamentEntryPaid';
 import { UUID_RE } from '../../../../../../src/lib/commander/memberQrLookup';
 import {
   resolveTableTabletCaller,
@@ -34,7 +35,7 @@ function getSupabase() {
 
 const MAX_BATCH_IDS = 20;
 const ENTRY_SELECT =
-  'id, tournament_id, player_id, player_name, table_number, seat_number, current_chips, status, metadata, rebuy_count, addon_taken';
+  'id, tournament_id, player_id, player_name, table_number, seat_number, current_chips, status, metadata, rebuy_count, addon_taken, payment_method, cashier_staff_id';
 
 function readIdempotencyKey(req, body) {
   const fromBody =
@@ -160,7 +161,7 @@ export default async function handler(req, res) {
 
     const { data: tournament, error: tErr } = await supabase
       .from('commander_tournaments')
-      .select('id, venue_id, name, status, starting_chips')
+      .select('id, venue_id, name, status, starting_chips, buyin_amount, buyin_fee, bounty_amount')
       .eq('id', tournamentId)
       .maybeSingle();
 
@@ -282,6 +283,10 @@ export default async function handler(req, res) {
       const entry = eligibleMap.get(id);
       if (!entry) {
         skipped.push({ entry_id: id, reason: 'not_eligible_on_table' });
+        continue;
+      }
+      if (!isTableSeatPaid(entry, tournament)) {
+        skipped.push({ entry_id: id, reason: 'entry_unpaid' });
         continue;
       }
       if (caller.access === 'device' && entry.seat_number == null) {

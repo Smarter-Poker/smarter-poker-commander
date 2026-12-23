@@ -446,8 +446,6 @@ export default function TableTabletsPage() {
             if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
         };
     }, []);
-    const [addTimeModal, setAddTimeModal] = useState(null); // { tableNumber, seatNumber, playerName }
-    const [addTimeMinutes, setAddTimeMinutes] = useState('60');
     const [crossTableMoveFor, setCrossTableMoveFor] = useState(null); // { seat, player_name, tableNumber, isTourn, entryId, tournId }
     const [highHandModal, setHighHandModal] = useState(false);
     const [hhPlayerName, setHhPlayerName] = useState('');
@@ -1009,7 +1007,7 @@ export default function TableTabletsPage() {
                                 ...t,
                                 _tournamentData: tData.tournament,
                                 _tournamentStats: tData.stats,
-                                seats: tData.players.map(p => {
+                                seats: tData.players.filter(p => p.seat_paid !== false).map(p => {
                                     const entryStatus = p.status || 'active';
                                     const verified = typeof p.verified === 'boolean'
                                         ? p.verified
@@ -2709,27 +2707,6 @@ export default function TableTabletsPage() {
         setHhBusy(false);
     };
 
-    const openAddTimeModal = (modal) => {
-        setAddTimeModal(modal ? { ...modal, seat: showPlayerMenu } : null);
-    };
-
-    const submitAddTimeModal = async () => {
-        if (!addTimeModal) return;
-        const mins = parseInt(addTimeMinutes, 10);
-        if (!mins || isNaN(mins) || mins <= 0) {
-            setToast({ type: 'error', text: 'Enter A Valid Number Of Minutes' });
-            return;
-        }
-        const json = await callSessionAction(addTimeModal.tableNumber, addTimeModal.seatNumber, 'add_time', { minutes: mins });
-        if (json.success) {
-            setToast({ type: 'success', text: `Added ${mins} Min For ${apiData(json).player_name || addTimeModal.playerName}` });
-            setAddTimeModal(null);
-            fetchAll();
-        } else {
-            setToast({ type: 'error', text: json.error || 'Failed To Add Time' });
-        }
-    };
-
     const updateCashChipCount = async (menu, chipCount) => {
         const saved = await saveCashChipCount(commanderFetch, {
             venueId, tableNumber: menu.tableNumber,
@@ -2743,7 +2720,7 @@ export default function TableTabletsPage() {
     // ── Player action handlers (for fullscreen mode) ──
     const callSessionAction = async (tableNumber, seatNumber, action, extra = {}) => {
         // These are the menu snapshots, never the current occupant at this position.
-        const selected = [showPlayerMenu, movingPlayer?.seat, crossTableMoveFor?.seat, addTimeModal?.seat]
+        const selected = [showPlayerMenu, movingPlayer?.seat, crossTableMoveFor?.seat]
             .find((seat) => Number(seat?.tableNumber) === Number(tableNumber) && Number(seat?.number) === Number(seatNumber));
         const player = selected?.taken;
         if (!(player?.is_untimed_seat ? player.occupancy_id : player?.session_id)) {
@@ -3455,7 +3432,7 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
         if (!Number.isInteger(lockedNum) || lockedNum < 1 || !venueId || typeof window === 'undefined') return undefined;
         const anyModalOpen = Boolean(
             showPinModal || scanningTable || seatScanner || quickPairMode !== null
-            || showPlayerMenu || highHandModal || addTimeModal || crossTableMoveFor
+            || showPlayerMenu || highHandModal || crossTableMoveFor
         );
         if (anyModalOpen) return undefined;
         const onHardwareScan = async (event) => {
@@ -3517,7 +3494,7 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
             window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
             nfcStop();
         };
-    }, [lockedTable, venueId, showPinModal, scanningTable, seatScanner, quickPairMode, showPlayerMenu, highHandModal, addTimeModal, crossTableMoveFor, fetchAll]);
+    }, [lockedTable, venueId, showPinModal, scanningTable, seatScanner, quickPairMode, showPlayerMenu, highHandModal, crossTableMoveFor, fetchAll]);
 
     // Idle / closed-table screen saver: dims OLED/LCD if locked table has 0 seated
     // players and no active game for 15+ minutes; tap anywhere to wake immediately.
@@ -3633,8 +3610,8 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                             </div>
                         )}
                         {!table._seatsUnavailable && isFullscreen && !lockedTable && (
-                            <SatinButton className="tt-center-camera" variant="secondary" size="sm" onClick={() => openSeatScanner(tNum, seatArr.find(s => !s.taken)?.number || 1)}>
-                                Open Camera
+                            <SatinButton className="tt-center-camera" variant="secondary" size="sm" onClick={() => openSeatScanner(tNum, isTourn ? null : seatArr.find(s => !s.taken)?.number || 1)}>
+                                {isTourn ? 'Verify Player' : 'Open Camera'}
                             </SatinButton>
                         )}
                         {!isTourn && table.table_purpose === 'must_move' && (
@@ -3716,7 +3693,10 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                         const membershipRequired = !isTourn && seat.taken?.membership_required === true;
                         const memberActive = membershipRequired && seat.taken?.membership_valid === true;
 
-                        const seatOpensFromList = !isFullscreen && !isOccupied && !movingPlayer;
+                        // An open tournament seat is sold at the cage; nobody is added from the table.
+                        const seatForSale = isOccupied || !isTourn;
+                        const seatOpensFromList = !isFullscreen && !isOccupied && !isTourn && !movingPlayer;
+                        const seatActs = seatOpensFromList || (isFullscreen && (seatForSale || Boolean(movingPlayer)));
                         const leftPct = parseFloat(pos.left);
                         const badgeTransform = 'translate(-50%, -50%)';
                         const badgeDirection = 'column';
@@ -3738,15 +3718,15 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                                 className={seatClass(leftPct)} data-seat={seat.number}
                                 data-empty={!isOccupied ? 'true' : undefined}
                                 {...playerPress(`${tNum}:${seat.number}`, () => { haptic('light'); setShowPlayerMenu({ ...seat, tableNumber: tNum }); }, !isFullscreen || !isOccupied || Boolean(movingPlayer))}
-                                role={isFullscreen || seatOpensFromList ? 'button' : undefined}
-                                tabIndex={isFullscreen || seatOpensFromList ? 0 : undefined}
+                                role={seatActs ? 'button' : undefined}
+                                tabIndex={seatActs ? 0 : undefined}
                                 aria-haspopup={(isOccupied && isFullscreen) || seatOpensFromList ? 'dialog' : undefined}
                                 aria-label={seatOpensFromList ? `Table ${tNum} Seat ${seat.number} Open - Scan A Player In` : isFullscreen ? `Seat ${seat.number} ${fullName || 'Open Seat'}${isOccupied ? ', Hold For Player Menu' : ''}` : undefined}
                                 onKeyDown={isFullscreen ? (e) => {
                                     if (e.target !== e.currentTarget || !['Enter', ' '].includes(e.key)) return;
                                     e.preventDefault();
                                     if (isOccupied) setShowPlayerMenu({ ...seat, tableNumber: tNum });
-                                    else openSeatScanner(tNum, seat.number);
+                                    else if (seatForSale) openSeatScanner(tNum, seat.number);
                                 } : seatOpensFromList ? (e) => {
                                     if (e.target !== e.currentTarget || !['Enter', ' '].includes(e.key)) return;
                                     openSeatFromList(e, table, seat.number);
@@ -3784,12 +3764,12 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                                     }
                                     if (movingPlayer && isOccupied) { setToast({ type: 'error', text: 'Seat Occupied - Pick An Empty Seat' }); return; }
                                     if (isOccupied) setShowPlayerMenu({ ...seat, tableNumber: tNum });
-                                    else openSeatScanner(tNum, seat.number);
+                                    else if (seatForSale) openSeatScanner(tNum, seat.number);
                                 } : seatOpensFromList ? (e) => openSeatFromList(e, table, seat.number) : undefined}
                                 style={{
                                     position: 'absolute', top: pos.top, left: pos.left,
                                     transform: badgeTransform, zIndex: 2,
-                                    cursor: isFullscreen || seatOpensFromList ? 'pointer' : 'default',
+                                    cursor: seatActs ? 'pointer' : 'default',
                                     display: 'flex', flexDirection: badgeDirection, alignItems: 'center', gap: sp(8, 3),
                                     background: 'rgba(36,37,38,0.9)',
                                     borderRadius: sp(12, 6),
@@ -3814,7 +3794,7 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                                     overflow: 'visible' }}>
                                     {isOccupied ? (
                                         <SeatPortrait player={seat.taken} seat={seat.number} />
-                                    ) : (
+                                    ) : seatForSale && (
                                         <span className="tt-open-plus" aria-hidden="true">+</span>
                                     )}
                                     {/* Missed Blinds Sticker - overlays top-right of avatar without clipping */}
@@ -3954,7 +3934,7 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                                         </div>
                                     )}
                                     {!isOccupied && isFullscreen && (
-                                        <div className="ca-seat__meta tt-open-hint" style={{ fontSize: sp(10, 8) }}>{movingPlayer ? 'Tap To Confirm' : 'Tap To Seat'}</div>
+                                        <div className="ca-seat__meta tt-open-hint" style={{ fontSize: sp(10, 8) }}>{movingPlayer ? 'Tap To Confirm' : isTourn ? 'Sold At The Cage' : 'Tap To Seat'}</div>
                                     )}
                                     {timerText && (
                                         <div className="ca-seat__meta tt-cash-time" data-urgent={timerUrgent} style={{
@@ -4186,7 +4166,7 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                 />
             )}
 
-            {(showPlayerMenu || tournamentNotice || restoreConfirm || seatScanner || addTimeModal || crossTableMoveFor || highHandModal || scanningTable || showPinModal) && (
+            {(showPlayerMenu || tournamentNotice || restoreConfirm || seatScanner || crossTableMoveFor || highHandModal || scanningTable || showPinModal) && (
                 <TableTabletModals
                     haptic={haptic}
                     tables={tables}
@@ -4214,8 +4194,6 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                     lastBustedEntry={lastBustedEntry}
                     chipCountInput={chipCountInput}
                     setChipCountInput={setChipCountInput}
-                    setAddTimeMinutes={setAddTimeMinutes}
-                    setAddTimeModal={openAddTimeModal}
                     tournamentNotice={tournamentNotice}
                     setTournamentNotice={setTournamentNotice}
                     restoreConfirm={restoreConfirm}
@@ -4233,9 +4211,6 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                     seatScanError={seatScanError}
                     seatScanBusy={seatScanBusy}
                     closeSeatScanner={closeSeatScanner}
-                    addTimeModal={addTimeModal}
-                    addTimeMinutes={addTimeMinutes}
-                    submitAddTimeModal={submitAddTimeModal}
                     crossTableMoveFor={crossTableMoveFor}
                     moveTournamentPlayer={moveTournamentPlayer}
                     highHandModal={highHandModal}

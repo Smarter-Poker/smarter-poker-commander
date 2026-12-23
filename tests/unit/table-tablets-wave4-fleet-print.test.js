@@ -445,7 +445,7 @@ describe('3. Fleet Telemetry Badges, Quick Power Actions & Runner/Absent Modals'
 
     expect(html).toContain('Incoming Move');
     expect(html).toContain('Pending Verify');
-    expect(html).toContain('Verify Player Active');
+    expect(html).toContain('Receipt Or ID Checked');
     expect(html).toContain('Mark Absent / Blinded-Off');
     expect(html).toContain('Open Runner Queue (2)');
     expect(html).toContain('Rebuy Runner');

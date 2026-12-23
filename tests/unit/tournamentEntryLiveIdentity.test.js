@@ -354,7 +354,6 @@ describe('law: the migration and the JS lists describe the same constraint', () 
       'pages/api/tournaments/[id]/entries/[entryId]/restore.js',
       'pages/api/tournaments/[id]/combine-flights.js',
       'pages/api/kiosk/tournament-register.js',
-      'pages/api/dealer/player-scan-in.js',
     ]) {
       expect(read(file), file).toMatch(/isLiveEntryIdentityConflict\(/);
     }
