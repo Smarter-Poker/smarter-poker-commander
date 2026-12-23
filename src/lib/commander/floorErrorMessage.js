@@ -110,6 +110,14 @@ export const FLOOR_ERROR_TEXT = {
   'Choose a different game to merge into.': 'Choose A Different Game To Merge Into.',
   'That game is no longer on the board. Refresh and try again.': 'That Game Is No Longer On The Board. Refresh And Try Again.',
   'That table is no longer running this game. Refresh and choose the main game again.': 'That Table Is No Longer Running This Game. Refresh And Choose The Main Game Again.',
+  // 20261223033117_commander_waitlist_name_lock_and_merge_undo
+  'This game is running. Its name cannot change while it is in play.': 'This Game Is Running. Its Name Cannot Change While It Is In Play.',
+  'This player is waiting for a running game with a different name. Refresh and try again.': 'This Player Is Waiting For A Running Game With A Different Name. Refresh And Try Again.',
+  'Choose the merge to undo.': 'Choose The Merge To Undo.',
+  'That merge was not found. Refresh and try again.': 'That Merge Was Not Found. Refresh And Try Again.',
+  'This merge was already undone.': 'This Merge Was Already Undone.',
+  'The time to undo this merge has passed.': 'The Time To Undo This Merge Has Passed.',
+  'The lists changed after the merge. It can no longer be undone.': 'The Lists Changed After The Merge. It Can No Longer Be Undone.',
   // Raised by the API layer itself.
   'Invalid Operation ID.': 'Invalid Operation ID.',
 };

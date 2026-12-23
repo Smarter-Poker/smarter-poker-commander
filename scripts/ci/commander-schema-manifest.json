@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 155,
+  "tableCount": 156,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -2601,6 +2601,13 @@
       "wait_time_minutes": "number | null",
       "was_seated": "boolean | null"
     },
+    "commander_waitlist_merge_undo": {
+      "created_at": "string",
+      "request_id": "string",
+      "snapshot": "Json",
+      "undone_at": "string | null",
+      "venue_id": "number"
+    },
     "cron_execution_log": {
       "completed_at": "string | null",
       "duration_ms": "number | null",
@@ -4084,6 +4091,15 @@
       ],
       "sourceMigration": "20261223023747_commander_waitlist_merge_games.sql"
     },
+    "commander_waitlist_undo_merge": {
+      "params": [
+        "p_key",
+        "p_merge_request",
+        "p_signer",
+        "p_venue"
+      ],
+      "sourceMigration": "20261223033117_commander_waitlist_name_lock_and_merge_undo.sql"
+    },
     "commander_waitlist_reorder": {
       "params": [
         "p_actor",
@@ -4457,5 +4473,5 @@
       "sourceMigration": "20261218160712_commander_seeding_adopts_live_entry.sql"
     }
   },
-  "rpcCount": 147
+  "rpcCount": 148
 }

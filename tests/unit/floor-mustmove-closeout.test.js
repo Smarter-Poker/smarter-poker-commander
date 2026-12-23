@@ -162,6 +162,13 @@ describe('Title Case floor transaction messages', () => {
     'Choose a different game to merge into.': 'Choose A Different Game To Merge Into.',
     'That game is no longer on the board. Refresh and try again.': 'That Game Is No Longer On The Board. Refresh And Try Again.',
     'That table is no longer running this game. Refresh and choose the main game again.': 'That Table Is No Longer Running This Game. Refresh And Choose The Main Game Again.',
+    'This game is running. Its name cannot change while it is in play.': 'This Game Is Running. Its Name Cannot Change While It Is In Play.',
+    'This player is waiting for a running game with a different name. Refresh and try again.': 'This Player Is Waiting For A Running Game With A Different Name. Refresh And Try Again.',
+    'Choose the merge to undo.': 'Choose The Merge To Undo.',
+    'That merge was not found. Refresh and try again.': 'That Merge Was Not Found. Refresh And Try Again.',
+    'This merge was already undone.': 'This Merge Was Already Undone.',
+    'The time to undo this merge has passed.': 'The Time To Undo This Merge Has Passed.',
+    'The lists changed after the merge. It can no longer be undone.': 'The Lists Changed After The Merge. It Can No Longer Be Undone.',
     'Invalid Operation ID.': 'Invalid Operation ID.',
     // Formatted messages: names and numbers are kept as written.
     'Table 7 changed. Review the assignment again.': 'Table 7 Changed. Review The Assignment Again.',

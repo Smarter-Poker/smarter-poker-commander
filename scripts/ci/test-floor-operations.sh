@@ -54,6 +54,20 @@ psql -Xq -v ON_ERROR_STOP=1 -f "$merge_migration" -f "$merge_migration" -f tests
   echo "The merge migration's @live-proof is false after installing it" >&2; exit 1;
 }
 
+# A list cannot be split from its running game again (name lock), and a merge can be undone for ten minutes.
+# The merge proof runs again on the replaced merge function, under the new guard.
+undo_migration="supabase/migrations/20261223033117_commander_waitlist_name_lock_and_merge_undo.sql"
+[[ $(psql -XAtq -v ON_ERROR_STOP=1 -c "select $(sed -n '1s/^-- @live-proof: //p' "$undo_migration")") == f ]] || {
+  echo "The name lock migration's @live-proof is true before installing it" >&2; exit 1;
+}
+psql -Xq -v ON_ERROR_STOP=1 -f "$undo_migration" -f "$undo_migration" \
+  -f tests/fixtures/waitlist-game-merge-proof.sql \
+  -f tests/fixtures/waitlist-game-close-proof.sql \
+  -f tests/fixtures/waitlist-name-lock-and-merge-undo-proof.sql
+[[ $(psql -XAtq -v ON_ERROR_STOP=1 -c "select $(sed -n '1s/^-- @live-proof: //p' "$undo_migration")") == t ]] || {
+  echo "The name lock migration's @live-proof is false after installing it" >&2; exit 1;
+}
+
 # Seed pre-R7 commander_member_invites shape so R7 migration 20261213170000
 # installs in full and its @live-proof predicate transitions cleanly from f -> t.
 psql -Xq -v ON_ERROR_STOP=1 <<'SQL'
