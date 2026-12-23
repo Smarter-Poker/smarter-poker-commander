@@ -12,7 +12,7 @@
  *    animation running), at most once per version per browser tab.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { shouldPreserveTvDocument, markTvUpdatePending } from './tvFullscreenPolicy';
+import { shouldPreserveTvDocument, markTvUpdatePending, silkMayRefresh } from './tvFullscreenPolicy';
 import {
   COMMANDER_HEALTH_PATH,
   extractVerifiedHealthVersion,
@@ -293,6 +293,7 @@ export function useTvAutoReload({ pollMs = TV_VERSION_POLL_MS, healthPath = COMM
     window.__commanderTvReloadOwner = (window.__commanderTvReloadOwner || 0) + 1;
     let baseline = bundleVersion();
     let pending = '';
+    let held = false; // a release waits on a Silk page; asked again at every poll
     let deferredSince = 0;
     let retry = null;
     let inFlight = null;
@@ -300,12 +301,15 @@ export function useTvAutoReload({ pollMs = TV_VERSION_POLL_MS, healthPath = COMM
     const tryReload = () => {
       retry = null;
       if (!pending) return;
-      // Preserve Silk's document even after fullscreen loss. Native and
+      // Silk keeps its page while that protects something (silkMayRefresh). Native and
       // standalone kiosks remain eligible for automatic release refresh.
-      if (shouldDeferBrowserFullscreenReload(document, window) || shouldPreserveTvDocument(document, window)) {
+      const mayRefresh = silkMayRefresh(window);
+      if (!mayRefresh && (shouldDeferBrowserFullscreenReload(document, window) || shouldPreserveTvDocument(document, window))) {
         markTvUpdatePending(window);
+        held = true;
         return;
       }
+      held = false;
       // Never interrupt an active emergency alert, even past the max defer cap.
       let emergencyActive = false;
       try { emergencyActive = Boolean(document.querySelector('[data-tv-emergency]')); } catch { emergencyActive = false; }
@@ -329,7 +333,7 @@ export function useTvAutoReload({ pollMs = TV_VERSION_POLL_MS, healthPath = COMM
     };
 
     const check = async () => {
-      if (inFlight || pending || document.visibilityState === 'hidden') return;
+      if (inFlight || (pending && !held) || document.visibilityState === 'hidden') return;
       const controller = new AbortController();
       inFlight = controller;
       try {
@@ -339,7 +343,7 @@ export function useTvAutoReload({ pollMs = TV_VERSION_POLL_MS, healthPath = COMM
         const observed = normalVersion(extractVerifiedHealthVersion(res, body) || '');
         if (!observed) return;
         if (!baseline) { baseline = observed; return; }
-        if (observed === baseline) return;
+        if (observed === baseline) { pending = ''; held = false; return; }
         pending = observed;
         deferredSince = 0;
         tryReload();
