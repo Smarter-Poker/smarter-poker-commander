@@ -3,7 +3,7 @@
  * Renames one game of the waitlist desk everywhere at once: every table
  * running it, everyone waiting or called for it and its name on the board
  * change in one transaction. A game in play can be renamed (the name must be
- * one the room can deal); a name that is already on the board is refused,
+ * one the room can deal, or a manager signs it onto the room's game list); a name that is already on the board is refused,
  * because joining two games is a merge.
  *
  * Body: { venue_id?, game_type, stakes, new_game_type, new_stakes, staff_pin, request_id }
@@ -18,6 +18,7 @@ import { requireDeskGameSigner } from '../../../src/lib/commander/deskGameSigner
 import { floorTransaction, invalidRequestId, isFloorRequestId } from '../../../src/lib/commander/floorOperationServer';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { gameLabelFromParts } from '../../../src/lib/commander/waitlistGameChoices';
+import { withCustomGameName } from '../../../src/lib/commander/customGameName';
 import { readGameName } from '../../../src/lib/commander/waitlistRename';
 
 export default async function handler(req, res) {
@@ -46,11 +47,11 @@ export default async function handler(req, res) {
     if (!signer) return;
     // A rename can change a game in play and its tables; that is supervisor work everywhere else.
     if (denyUnlessRole(res, signer, SUPERVISOR_ROLES, 'Renaming A Waitlist Game')) return;
-    return await floorTransaction(res, body.request_id, key => db.rpc('commander_waitlist_rename_game', {
+    return await floorTransaction(res, body.request_id, key => withCustomGameName(() => db.rpc('commander_waitlist_rename_game', {
       p_venue: Number(venueId), p_key: key, p_signer: signer.id,
       p_type: from.type, p_stakes: from.stakes,
       p_new_type: to.type, p_new_stakes: to.stakes, p_new_label: gameLabelFromParts(to.type, to.stakes),
-    }));
+    }), { db, venueId, signer, gameType: to.type, stakes: to.stakes, from }));
   } catch (error) {
     console.warn('[Waitlist] Game rename failed', error?.code || 'UNAVAILABLE');
     return res.status(500).json({ success: false, error: 'The Rename Could Not Be Confirmed. Retry With The Same Request.' });

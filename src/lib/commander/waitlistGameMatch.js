@@ -27,7 +27,8 @@ const FAMILY_ALIASES = {
 const FAMILY = new Map(Object.entries(FAMILY_ALIASES).flatMap(([family, names]) => names.map(name => [name, family])));
 
 const squash = value => String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-const family = value => { const name = squash(value); return name ? FAMILY.get(name) || name : ''; };
+/** One name for every spelling of a game (NL, NLHE and NL Hold'em are NLH). */
+export const gameFamily = value => { const name = squash(value); return name ? FAMILY.get(name) || name : ''; };
 const titleOf = value => String(value || '').replace('::', ' ').trim();
 
 /** "$2 / $5 / 10" -> ['2', '5', '10']; a piece that is not a number is kept as written. */
@@ -71,12 +72,12 @@ export function catalogTitle(game) {
 function identity(gameType, stakes, catalog) {
   const parts = stakesParts(stakes);
   const code = splitCode(gameType, parts);
-  const families = new Set([family(code.name)].filter(Boolean));
+  const families = new Set([gameFamily(code.name)].filter(Boolean));
   let full = null;
   const listed = catalog.find(game => catalogKey(game) === waitlistGameKey(gameType, stakes));
   if (listed?.name) {
     const named = parseGameLabel(listed.name);
-    if (family(named.gameType)) families.add(family(named.gameType));
+    if (gameFamily(named.gameType)) families.add(gameFamily(named.gameType));
     const namedParts = stakesParts(named.stakes);
     if (namedParts.length) full = namedParts;
   }

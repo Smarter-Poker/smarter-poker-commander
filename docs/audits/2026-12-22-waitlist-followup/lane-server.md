@@ -10,7 +10,7 @@ Worktree `/home/claude/wt-server`. No pull request, nothing installed in product
    `pl 2/5/10` (3) tied to `plo2510 2/5` T4. Every one of those 14 entries has a `commander_audit_logs` row
    (`changes ? 'game_type'`) at 2026-12-23 02:04 UTC: Edit Game renamed them one PATCH at a time. That confirms the
    cause and shows the incident was four lists, not one. Nothing in this branch repairs them; Merge Game does.
-2. **One migration needs installing**: `supabase/migrations/20261223033117_commander_waitlist_name_lock_and_merge_undo.sql`.
+2. **One migration needs installing**: `supabase/migrations/20261223053130_commander_waitlist_name_lock_and_merge_undo.sql`.
    Until it is installed: the API name lock works (it is JS), `split-lists` works, the history drawer works,
    merge roles work; `undo-merge` fails (function missing) and merges answer without `request_id` / `undo_until`.
 3. **Conflicts to expect when you combine lanes**: `src/lib/commander/floorErrorMessage.js`,
@@ -123,7 +123,7 @@ If the settings row cannot be read, merge/main-game/undo answer 500 rather than 
 
 ## Migration to install
 
-`supabase/migrations/20261223033117_commander_waitlist_name_lock_and_merge_undo.sql` (one file, idempotent, has
+`supabase/migrations/20261223053130_commander_waitlist_name_lock_and_merge_undo.sql` (one file, idempotent, has
 `-- @live-proof:`). It creates `commander_waitlist_merge_undo`, `commander_waitlist_active_game`,
 `commander_guard_waitlist_game_name` + trigger `ab_waitlist_game_name_lock` (BEFORE INSERT OR UPDATE OF game_type,
 stakes, game_id, status, venue_id), replaces `commander_waitlist_merge_games` (same signature) and adds

@@ -162,7 +162,7 @@ describe('the desk offers the merge where the dead end was', () => {
     expect(rename).not.toContain("method: 'PATCH'");
     expect(rename).toContain("if (plan.action === 'merge') return openMergeGame(editGame.oldLabel, 'merge', plan.label);");
     const edit = read('src/components/commander/waitlist/WaitlistSecondaryModals.jsx');
-    expect(edit).toContain("disabled={busy || !isEnterableStaffPin(editGame.pin || '')}");
+    expect(edit).toContain("disabled={busy || !editGame.gameType.trim() || !editGame.stakes.trim() || !isEnterableStaffPin(editGame.pin || '')}");
     expect(edit).not.toContain('readOnly={editGame.running}');
   });
   it('shows a game by the name the room gave it, in the dialog as on the card', () => {

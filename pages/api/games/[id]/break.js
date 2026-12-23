@@ -6,6 +6,8 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
+const FEEDER_BREAK_UNAVAILABLE = 'Breaking A Feeder Into Its Main Game Is Not Ready Yet. Move The Players One At A Time.';
+
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -50,9 +52,15 @@ export default async function handler(req, res) {
     const plan = { game_id: gameId, dry_run: body.dry_run === true };
     if (!plan.dry_run) plan.expected = body.expected;
     if (body.order === 'feeder') plan.order = 'feeder';
-    return await floorTransaction(res, body.request_id, p_key => getSupabase().rpc('commander_floor_break', {
-      p_venue: staff.venue_id, p_key, p_plan: plan,
-    }));
+    return await floorTransaction(res, body.request_id, async p_key => {
+      const answer = await getSupabase().rpc('commander_floor_break', { p_venue: staff.venue_id, p_key, p_plan: plan });
+      // A database without the feeder order ignores it and plans an ordinary break. Its review is
+      // refused here, so no hash of the wrong plan ever reaches the confirm step.
+      if (plan.order === 'feeder' && plan.dry_run && !answer.error && answer.data?.order !== 'feeder') {
+        return { data: null, error: { code: 'P0409', details: 'FEEDER_BREAK_UNAVAILABLE', message: FEEDER_BREAK_UNAVAILABLE } };
+      }
+      return answer;
+    });
   } catch (err) {
     try { reportApiError(err, req); } catch (_e) { console.warn('[games/break] report failed'); }
     console.warn('[games/break] error:', err?.message || err);

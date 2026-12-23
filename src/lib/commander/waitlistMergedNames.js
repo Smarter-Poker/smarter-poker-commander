@@ -15,7 +15,7 @@ export async function loadMergedNames(supabase, venueId, sinceIso) {
     const { data, error } = await supabase.from('commander_waitlist_merge_undo').select('created_at, snapshot')
       .eq('venue_id', venueId).is('undone_at', null).gte('created_at', sinceIso)
       .order('created_at', { ascending: true }).limit(200);
-    // The table arrives with migration 20261223033117; before it, no merge is on record.
+    // The table arrives with migration 20261223053130; before it, no merge is on record.
     if (error || !Array.isArray(data)) return [];
     return data.map(row => ({ keep: name(row?.snapshot?.keep), drop: name(row?.snapshot?.drop) }))
       .filter(merge => merge.keep.game_type && merge.drop.game_type);

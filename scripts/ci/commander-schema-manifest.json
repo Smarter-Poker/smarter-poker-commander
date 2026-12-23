@@ -4098,7 +4098,7 @@
         "p_signer",
         "p_venue"
       ],
-      "sourceMigration": "20261223033117_commander_waitlist_name_lock_and_merge_undo.sql"
+      "sourceMigration": "20261223053130_commander_waitlist_name_lock_and_merge_undo.sql"
     },
     "commander_waitlist_reorder": {
       "params": [
@@ -4483,7 +4483,7 @@
         "p_type",
         "p_venue"
       ],
-      "sourceMigration": "20261223051731_commander_waitlist_rename_and_split.sql"
+      "sourceMigration": "20261223054312_commander_waitlist_rename_and_split.sql"
     },
     "commander_waitlist_split_table": {
       "params": [
@@ -4495,7 +4495,7 @@
         "p_table",
         "p_venue"
       ],
-      "sourceMigration": "20261223051731_commander_waitlist_rename_and_split.sql"
+      "sourceMigration": "20261223054312_commander_waitlist_rename_and_split.sql"
     }
   },
   "rpcCount": 150

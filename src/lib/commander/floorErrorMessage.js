@@ -31,6 +31,9 @@ export const FLOOR_ERROR_TEXT = {
   'An available or seated dealer is required.': 'An Available Or Seated Dealer Is Required.',
   'Game is outside this room.': 'Game Is Outside This Room.',
   'The feeder chain changed. Review the tables again.': 'The Feeder Chain Changed. Review The Tables Again.',
+  'A New Name For A Running Game Needs A Manager PIN.': 'A New Name For A Running Game Needs A Manager PIN.',
+  'Keep A New Name For A Running Game To 12 Characters.': 'Keep A New Name For A Running Game To 12 Characters.',
+  'Breaking A Feeder Into Its Main Game Is Not Ready Yet. Move The Players One At A Time.': 'Breaking A Feeder Into Its Main Game Is Not Ready Yet. Move The Players One At A Time.',
   'The selected player changed. Refresh and review the move.': 'The Selected Player Changed. Refresh And Review The Move.',
   'The source seat is held. Review the physical table.': 'The Source Seat Is Held. Review The Physical Table.',
   'The physical seat occupant changed.': 'The Physical Seat Occupant Changed.',
@@ -110,7 +113,7 @@ export const FLOOR_ERROR_TEXT = {
   'Choose a different game to merge into.': 'Choose A Different Game To Merge Into.',
   'That game is no longer on the board. Refresh and try again.': 'That Game Is No Longer On The Board. Refresh And Try Again.',
   'That table is no longer running this game. Refresh and choose the main game again.': 'That Table Is No Longer Running This Game. Refresh And Choose The Main Game Again.',
-  // 20261223033117_commander_waitlist_name_lock_and_merge_undo
+  // 20261223053130_commander_waitlist_name_lock_and_merge_undo
   'This game is running. Its name cannot change while it is in play.': 'This Game Is Running. Its Name Cannot Change While It Is In Play.',
   'This player is waiting for a running game with a different name. Refresh and try again.': 'This Player Is Waiting For A Running Game With A Different Name. Refresh And Try Again.',
   'Choose the merge to undo.': 'Choose The Merge To Undo.',
@@ -118,7 +121,7 @@ export const FLOOR_ERROR_TEXT = {
   'This merge was already undone.': 'This Merge Was Already Undone.',
   'The time to undo this merge has passed.': 'The Time To Undo This Merge Has Passed.',
   'The lists changed after the merge. It can no longer be undone.': 'The Lists Changed After The Merge. It Can No Longer Be Undone.',
-  // 20261223051731_commander_waitlist_rename_and_split
+  // 20261223054312_commander_waitlist_rename_and_split
   'Enter a name for the game.': 'Enter A Name For The Game.',
   'That game is already on the board. Merge the two games instead.': 'That Game Is Already On The Board. Merge The Two Games Instead.',
   'Choose a table to split out.': 'Choose A Table To Split Out.',

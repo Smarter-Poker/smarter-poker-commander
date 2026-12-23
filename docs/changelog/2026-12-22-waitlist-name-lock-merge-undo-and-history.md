@@ -34,7 +34,7 @@ on the server stopped it. PR #831 locked the desk; the server and the database w
 
 ## Files
 
-`supabase/migrations/20261223033117_commander_waitlist_name_lock_and_merge_undo.sql`,
+`supabase/migrations/20261223053130_commander_waitlist_name_lock_and_merge_undo.sql`,
 `pages/api/waitlist/[id].js`, `split-lists.js`, `undo-merge.js`, `merge-game.js`, `main-game.js`, `audit-trail.js`,
 `pages/api/ai/wait-time/[venueId].js`, `pages/api/settings.js`,
 `src/lib/commander/waitlistNameLock.js`, `waitlistSplits.js`, `waitlistMergeRoles.js`, `waitlistMergedNames.js`,

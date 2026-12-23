@@ -92,7 +92,7 @@ describe('game changes in the desk history', () => {
     expect(DESK_GAME_ACTIONS).toEqual(['waitlist_games_merged', 'waitlist_merge_undone', 'waitlist_main_game_set', 'waitlist_manual_seat_move']);
     expect(deskGameEvent(log('reorder'))).toBeNull();
     expect(deskGameEvent(null)).toBeNull();
-    const sql = readFileSync('supabase/migrations/20261223033117_commander_waitlist_name_lock_and_merge_undo.sql', 'utf8');
+    const sql = readFileSync('supabase/migrations/20261223053130_commander_waitlist_name_lock_and_merge_undo.sql', 'utf8');
     expect(sql).toContain("'waitlist_merge_undone'");
     expect(sql).toContain("'waitlist_games_merged'");
   });

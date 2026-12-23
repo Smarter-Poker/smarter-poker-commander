@@ -64,7 +64,7 @@ table it fed. Without `order` the break is unchanged, preview hash included. Pla
 
 ## Migrations (install in this order)
 
-1. `supabase/migrations/20261223051731_commander_waitlist_rename_and_split.sql`
+1. `supabase/migrations/20261223054312_commander_waitlist_rename_and_split.sql`
 2. `supabase/migrations/20261223051732_commander_feeder_order_and_feeder_break.sql`
 
 The second replaces five installed functions with production's own bodies (read 2026-12-22, identical to this
@@ -74,3 +74,14 @@ repository's latest definitions) plus the changes above. Neither is installed by
 
 A plain table break of a feeder that has feeders of its own still leaves them pointing at the closed game (the
 status read shows them unlinked). Only the feeder order re-stitches them.
+
+## 2026-12-23: game name and stakes are drop-downs
+
+Owner request after the first release locked the name of a running game. Edit Game and Add Game choose the game and
+its stakes from two drop-downs, each ending in its own custom entry (`GameNameFields.jsx`, `gameNameOptions.js`). A
+choice is stored under the room's own code whenever its game list has the game, and in Edit Game so is a typed name
+that is a known game, so neither form can start a second spelling. A new name on a game in play joins the room's
+game list first (`customGameName.js`); that list is owner and manager work, so the signing PIN must be one.
+
+`POST /games/:id/break` refuses a feeder break review when the database planned an ordinary break
+(`FEEDER_BREAK_UNAVAILABLE`), so this release is safe before `20261223051732` is installed.

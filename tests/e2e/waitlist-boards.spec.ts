@@ -22,6 +22,20 @@ const unlinkedTable = { ...tables[5], id: 'table-independent', current_game_id: 
 const chainMain = { id: mainTable.current_game_id, table_number: 7 };
 const chainFeeder = { id: tables[5].current_game_id, table_number: 6, is_must_move: true, parent_game_id: chainMain.id, move_target_game_id: chainMain.id };
 
+// Game name and stakes are drop-downs; a name or stakes on neither list goes in through its custom entry.
+async function nameGame(scope: Page | Locator, name: string, stakes: string) {
+  for (const [list, own, value] of [['Game Name', 'Custom Game Name', name], ['Stakes', 'Custom Stakes', stakes]]) {
+    const select = scope.getByLabel(list, { exact: true });
+    await expect(select).toBeVisible();
+    const offered = await select.locator('option').evaluateAll(all => all.map(option => (option as HTMLOptionElement).value));
+    if (offered.includes(value)) await select.selectOption(value);
+    else {
+      await select.selectOption('::custom');
+      await scope.getByLabel(own, { exact: true }).fill(value);
+    }
+  }
+}
+
 function entry(id: string, player_name: string, game: string, position: number, status = 'waiting') {
   const [game_type, stakes] = game.split(' ');
   const now = new Date().toISOString();
@@ -1300,7 +1314,7 @@ for (const width of [390, 1440]) {
 test('interest lists retain free-form stakes on reload, signup and rename and avoid equivalent duplicates', async ({ page, context, baseURL }) => {
   const entries: ReturnType<typeof entry>[] = [];
   const state = await room(page, context, baseURL, entries);
-  let gameTypes = [...games, 'Mixed::Pot Limit'];
+  let gameTypes = [...games];
   const saves: string[][] = [];
   await page.route(/\/api\/commander\/settings(?:\?|$)/, async route => {
     const request = route.request();
@@ -1324,16 +1338,20 @@ test('interest lists retain free-form stakes on reload, signup and rename and av
     if (!exists) { gameTypes = [...gameTypes, label]; saves.push([...gameTypes]); }
     return route.fulfill({ json: { success: true, data: { game_types: gameTypes, already_open: exists } } });
   });
-  await page.route('**/waitlist/added', route => {
-    if (route.request().method() !== 'PATCH') return route.fallback();
-    Object.assign(entries[0], route.request().postDataJSON());
-    return route.fulfill({ json: { success: true, data: entries[0] } });
+  // A rename is one signed request for the list and everyone on it.
+  await page.route('**/waitlist/rename-game', route => {
+    const body = route.request().postDataJSON();
+    expect(body).toMatchObject({ game_type: 'BIG O', stakes: 'Spread Limit', staff_pin: '4091' });
+    const label = body.new_game_type + '::' + body.new_stakes;
+    gameTypes = gameTypes.map(game => (game === 'BIG O::Spread Limit' ? label : game));
+    saves.push([...gameTypes]);
+    Object.assign(entries[0], { game_type: body.new_game_type, stakes: body.new_stakes });
+    return route.fulfill({ json: { success: true, data: { game_types: gameTypes, label, stakes: body.new_stakes, renamed_waiting: 1, renamed_tables: 0 } } });
   });
   await page.goto('/commander/waitlist/desk');
   const addInterest = async (game: string, stakes: string) => {
     await page.getByRole('button', { name: 'Add Game', exact: true }).click();
-    await page.getByPlaceholder('NLH, PLO, Etc.').fill(game);
-    await page.getByPlaceholder('$1/$3, $2/$5, Etc.').fill(stakes);
+    await nameGame(page.locator('.wl-game-sheet'), game, stakes);
     await expect(page.locator('.wl-dialogs').getByRole('button', { name: 'Add Game', exact: true })).toBeDisabled();
     await page.getByLabel('Staff PIN', { exact: true }).fill('4091');
     await page.locator('.wl-dialogs').getByRole('button', { name: 'Add Game', exact: true }).click();
@@ -1349,9 +1367,9 @@ test('interest lists retain free-form stakes on reload, signup and rename and av
   await form.getByRole('button', { name: 'Add To Waitlist', exact: true }).click();
   await expect.poll(() => state.writes[0]?.body).toMatchObject({ game_type: 'BIG O', stakes: 'Spread Limit' });
   await page.getByRole('button', { name: 'Edit BIG O Spread Limit', exact: true }).click();
-  await expect(page.getByPlaceholder('$1/$3, $2/$5, Etc.')).toHaveValue('Spread Limit');
-  await page.getByPlaceholder('NLH, PLO, Etc.').fill('Mixed');
-  await page.getByPlaceholder('$1/$3, $2/$5, Etc.').fill('Pot Limit');
+  await expect(page.locator('.wl-game-sheet').getByLabel('Stakes', { exact: true })).toHaveValue('Spread Limit');
+  await nameGame(page.locator('.wl-game-sheet'), 'Mixed', 'Pot Limit');
+  await page.locator('.wl-game-sheet').getByLabel('Staff PIN', { exact: true }).fill('4091');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Close Edit Game Modal' })).toHaveCount(0);
   expect(gameTypes).toEqual([...games, 'MIXED::Pot Limit']);
@@ -1374,8 +1392,7 @@ test('desk includes concurrent interest games returned by the signed add operati
   });
   await page.goto('/commander/waitlist/desk');
   await page.getByRole('button', { name: 'Add Game', exact: true }).click();
-  await page.getByPlaceholder('NLH, PLO, Etc.').fill('Omaha');
-  await page.getByPlaceholder('$1/$3, $2/$5, Etc.').fill('3/6');
+  await nameGame(page.locator('.wl-game-sheet'), 'Omaha', '3/6');
   await page.getByLabel('Staff PIN', { exact: true }).fill('4091');
   const add = page.locator('.wl-dialogs').getByRole('button', { name: 'Add Game', exact: true });
   await add.click();
@@ -1399,8 +1416,7 @@ test('desk validates a table start and retains its signed operation through an u
   });
   await page.goto('/commander/waitlist/desk');
   await page.getByRole('button', { name: 'Add Game', exact: true }).click();
-  await page.getByPlaceholder('NLH, PLO, Etc.').fill('Omaha');
-  await page.getByPlaceholder('$1/$3, $2/$5, Etc.').fill('3/6');
+  await nameGame(page.locator('.wl-game-sheet'), 'Omaha', '3/6');
   const table = page.getByPlaceholder('Table Number', { exact: true });
   await table.fill('1.5');
   const add = page.locator('.wl-dialogs').getByRole('button', { name: 'Add Game', exact: true });
@@ -2043,7 +2059,8 @@ test('desk centers title and wait metrics between matching controls', async ({ p
     expect(sizes.offset).toBeLessThan(1);
     expect(sizes.clear).toBe(true);
     expect(sizes.left).toEqual(sizes.right);
-    expect(sizes.left).toMatchObject({ width: 32, height: 36, icon: [18, 18] });
+    // Keys take the 44px touch height on a phone.
+    expect(sizes.left).toMatchObject(width < 640 ? { width: 44, height: 44, icon: [18, 18] } : { width: 32, height: 36, icon: [18, 18] });
     expect(sizes.ratio).toBeCloseTo(0.75, 2);
   }
 });

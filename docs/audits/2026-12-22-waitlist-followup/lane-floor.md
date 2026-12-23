@@ -10,7 +10,7 @@ Screens of the new dialogs (static harness with the repo's CSS, not the live des
 
 ## Migrations to install, in this order (NOT installed)
 
-1. `supabase/migrations/20261223051731_commander_waitlist_rename_and_split.sql`
+1. `supabase/migrations/20261223054312_commander_waitlist_rename_and_split.sql`
    New: `commander_waitlist_rename_game`, `commander_waitlist_split_table`, helper `commander_waitlist_game_spelling`.
 2. `supabase/migrations/20261223051732_commander_feeder_order_and_feeder_break.sql`
    New: `commander_seat_time_after_move`. Replaces five installed functions: `commander_floor_move`,

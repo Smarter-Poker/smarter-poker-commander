@@ -329,7 +329,7 @@ describe('POST /games/:id/break with the feeder order', () => {
     breakMocks.rpc.mockReset();
     breakMocks.guard.mockReset();
     breakMocks.guard.mockResolvedValue({ id: 'floor-1', venue_id: 1996, role: 'floor' });
-    breakMocks.rpc.mockImplementation(() => Promise.resolve({ data: { preview: 'f'.repeat(32) }, error: null }));
+    breakMocks.rpc.mockImplementation((_name, { p_plan }) => Promise.resolve({ data: { preview: 'f'.repeat(32), ...(p_plan.order ? { order: p_plan.order } : {}) }, error: null }));
   });
 
   it('reviews and confirms a feeder break with the order inside the plan', async () => {
@@ -338,6 +338,15 @@ describe('POST /games/:id/break with the feeder order', () => {
     await post(feederBreakConfirmBody('f'.repeat(32), requestId));
     expect(breakMocks.rpc.mock.calls[1][1]).toEqual({ p_venue: 1996, p_key: requestId,
       p_plan: { game_id: game, dry_run: false, expected: 'f'.repeat(32), order: 'feeder' } });
+  });
+
+  it('refuses the review when the database planned an ordinary break instead of a feeder break', async () => {
+    breakMocks.rpc.mockResolvedValue({ data: { preview: 'f'.repeat(32), moves: [] }, error: null });
+    const refused = await post(feederBreakPreviewBody());
+    expect(refused.status).toHaveBeenCalledWith(409);
+    const answer = refused.json.mock.calls[0][0];
+    expect(answer.error.code).toBe('FEEDER_BREAK_UNAVAILABLE');
+    expect(JSON.stringify(answer)).not.toContain('f'.repeat(32));
   });
 
   it('leaves a plain break exactly as it was and refuses an unknown order', async () => {

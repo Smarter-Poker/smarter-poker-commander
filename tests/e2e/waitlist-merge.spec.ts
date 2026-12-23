@@ -276,8 +276,21 @@ test('Merge Game joins the hand-typed list to the running game in join order wit
   expect(state.errors).toEqual([]);
 });
 
-const editType = (page: Page) => page.getByPlaceholder('NLH, PLO, Etc.');
-const editStakes = (page: Page) => page.getByPlaceholder('$1/$3, $2/$5, Etc.');
+const editType = (page: Page) => page.getByLabel('Game Name', { exact: true });
+const editStakes = (page: Page) => page.getByLabel('Stakes', { exact: true });
+// Game name and stakes are drop-downs; a name or stakes on neither list goes in through its custom entry.
+async function nameGame(scope: Page | Locator, name: string, stakes: string) {
+  for (const [list, own, value] of [['Game Name', 'Custom Game Name', name], ['Stakes', 'Custom Stakes', stakes]]) {
+    const select = scope.getByLabel(list, { exact: true });
+    await expect(select).toBeVisible();
+    const offered = await select.locator('option').evaluateAll(all => all.map(option => (option as HTMLOptionElement).value));
+    if (offered.includes(value)) await select.selectOption(value);
+    else {
+      await select.selectOption('::custom');
+      await scope.getByLabel(own, { exact: true }).fill(value);
+    }
+  }
+}
 const editSheet = (page: Page) => sheetOf(page, 'Edit Game');
 
 test('Edit Game renames an interest list everywhere with one signed request', async ({ page, context, baseURL }) => {
@@ -289,11 +302,12 @@ test('Edit Game renames an interest list everywhere with one signed request', as
   await expect(sheet).toBeVisible();
   await expect(editType(page)).toHaveValue('PL');
   await expect(editStakes(page)).toHaveValue('2/5/10');
-  await expect(editType(page)).toHaveJSProperty('readOnly', false);
+  await expect(editType(page)).toBeEnabled();
+  await expect(editType(page).locator('option').last()).toHaveText('Add Custom Name');
+  await expect(editStakes(page).locator('option').last()).toHaveText('Add Custom Stakes');
   await expect(sheet.getByText('This Game Is Running.')).toHaveCount(0);
   const save = sheet.getByRole('button', { name: 'Save', exact: true });
-  await editType(page).fill('plo');
-  await editStakes(page).fill('2/5/20');
+  await nameGame(sheet, 'PLO', '2/5/20');
   // Save waits for a Staff PIN.
   await expect(save).toBeDisabled();
   await sheet.getByLabel('Staff PIN').fill(PIN);
@@ -314,8 +328,7 @@ test('Edit Game opens Merge Game when the typed name is already another column',
   await openDesk(page);
   await page.getByRole('button', { name: 'Edit PL 2/5/10', exact: true }).click();
   const sheet = editSheet(page);
-  await editType(page).fill('plo2510');
-  await editStakes(page).fill('2/5');
+  await nameGame(sheet, 'PLO', '2/5/10');
   await sheet.getByLabel('Staff PIN').fill(PIN);
   await sheet.getByRole('button', { name: 'Save', exact: true }).click();
   // Joining two lists is a merge: the window opens with the running game already chosen and nothing is renamed.
@@ -639,33 +652,27 @@ test('the dark merge window keeps its approved colours', async ({ page, context,
 
 // ---- Add Game: the room's games first -------------------------------------------------------------------------
 
-test('Add Game offers the room games first and names a hand-typed game that is already on the board', async ({ page, context, baseURL }) => {
+test('Add Game offers the room games in drop-downs and names a hand-typed game that is already on the board', async ({ page, context, baseURL }) => {
   const state = await desk(page, context, baseURL);
   await openDesk(page);
   await page.getByRole('button', { name: 'Add Game', exact: true }).click();
   const sheet = sheetOf(page, 'Add Game / Interest List');
   const add = sheet.getByRole('button', { name: 'Add Game', exact: true });
-  await expect(sheet.locator('.wl-addgame-choice strong')).toHaveText(["NL Hold'em 1/2", "NL Hold'em 2/5", 'PLO 1/2/5', 'PLO 2/5/10', 'Big O 2/4', 'Other Game']);
-  await expect(sheet.locator('.wl-addgame-choice', { hasText: 'PLO 2/5/10' })).toContainText('Running At T4');
-  await expect(sheet.locator('.wl-addgame-choice', { hasText: 'Big O 2/4' })).toContainText('Not On The Board');
-  await expect(sheet.getByPlaceholder('NLH, PLO, Etc.')).toHaveCount(0);
-
+  await expect(sheet.getByLabel('Game Name', { exact: true }).locator('option')).toContainText(['Choose A Game', "NL Hold'em", 'PLO', 'Big O']);
   // The hand-typed spelling of the incident is recognised and can be swapped for the game on T4.
-  await sheet.locator('.wl-addgame-choice', { hasText: 'Other Game' }).click();
-  await sheet.getByPlaceholder('NLH, PLO, Etc.').fill('pl');
-  await sheet.getByPlaceholder('$1/$3, $2/$5, Etc.').fill('2/5/10');
+  await nameGame(sheet, 'pl', '2/5/10');
   const same = sheet.getByRole('status');
   await expect(same).toContainText('This Looks Like PLO 2/5/10, Already On The Board At T4. Adding This Makes A Second List For The Same Game.');
   await same.getByRole('button', { name: 'Use PLO 2/5/10', exact: true }).click();
-  await expect(sheet.locator('.wl-addgame-choice', { hasText: 'PLO 2/5/10' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(sheet.getByPlaceholder('NLH, PLO, Etc.')).toHaveCount(0);
+  await expect(sheet.getByLabel('Game Name', { exact: true })).toHaveValue('PLO');
+  await expect(sheet.getByLabel('Stakes', { exact: true })).toHaveValue('2/5/10');
+  await expect(sheet.getByText('Running At T4', { exact: true })).toBeVisible();
+  await expect(sheet.getByLabel('Custom Game Name')).toHaveCount(0);
 
-  // A different game is typed without a warning; a room game is sent by its code and catalog stakes.
-  await sheet.locator('.wl-addgame-choice', { hasText: 'Other Game' }).click();
-  await sheet.getByPlaceholder('NLH, PLO, Etc.').fill('nlh');
-  await sheet.getByPlaceholder('$1/$3, $2/$5, Etc.').fill('5/10');
+  // A different game is chosen without a warning; a room game is sent by its code and catalog stakes.
+  await nameGame(sheet, "NL Hold'em", '5/10');
   await expect(sheet.getByRole('status')).toHaveCount(0);
-  await sheet.locator('.wl-addgame-choice', { hasText: "NL Hold'em 2/5" }).click();
+  await nameGame(sheet, "NL Hold'em", '2/5');
   await expect(add).toBeDisabled();
   await sheet.locator('input[type="password"]').fill(PIN);
   await add.click();
@@ -681,32 +688,22 @@ test('on a 390 x 844 phone the Add Game window fits with full-size keys', async 
   await page.getByRole('button', { name: 'Add Game', exact: true }).click();
   const sheet = sheetOf(page, 'Add Game / Interest List');
   await expectPhoneWindow(page, sheet, 'Add Game, Room Games');
-  await sheet.locator('.wl-addgame-choice', { hasText: 'Other Game' }).click();
-  await sheet.getByPlaceholder('NLH, PLO, Etc.').fill('pl');
-  await sheet.getByPlaceholder('$1/$3, $2/$5, Etc.').fill('2/5/10');
+  await nameGame(sheet, 'pl', '2/5/10');
   await expect(sheet.getByRole('status')).toBeVisible();
   await expectPhoneWindow(page, sheet, 'Add Game, Same Game Warning');
 });
 
-test('in the light theme the Add Game window keeps 4.5:1 on its room games, chosen game and warning', async ({ page, context, baseURL }) => {
+test('in the light theme the Add Game window keeps 4.5:1 on its lists and warning', async ({ page, context, baseURL }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await desk(page, context, baseURL);
   await openDesk(page, 'light');
   await page.getByRole('button', { name: 'Add Game', exact: true }).click();
   const sheet = sheetOf(page, 'Add Game / Interest List');
-  await expectReadable(page, sheet.locator('.wl-addgame-group legend'), 'Room Games Legend');
-  const idle = sheet.locator('.wl-addgame-choice', { hasText: "NL Hold'em 1/2" });
-  await expectReadable(page, idle.locator('strong'), 'Room Game Name');
-  await expectReadable(page, idle.locator('span'), 'Room Game Detail');
-  const chosen = sheet.locator('.wl-addgame-choice', { hasText: "NL Hold'em 2/5" });
-  await chosen.click();
-  await page.mouse.move(2, 2);
-  await expect(chosen).toHaveAttribute('aria-pressed', 'true');
-  await expectReadable(page, chosen.locator('strong'), 'Chosen Room Game Name');
-  await expectReadable(page, chosen.locator('span'), 'Chosen Room Game Detail');
-  await sheet.locator('.wl-addgame-choice', { hasText: 'Other Game' }).click();
-  await sheet.getByPlaceholder('NLH, PLO, Etc.').fill('pl');
-  await sheet.getByPlaceholder('$1/$3, $2/$5, Etc.').fill('2/5/10');
+  for (const name of ['Game Name', 'Stakes']) {
+    await expectReadable(page, sheet.locator('label', { hasText: name }).first(), name + ' Label');
+    await expectReadable(page, sheet.getByLabel(name, { exact: true }), name + ' List');
+  }
+  await nameGame(sheet, 'pl', '2/5/10');
   await expectReadable(page, sheet.locator('.wl-addgame-same p'), 'Same Game Warning');
 });
 
@@ -920,13 +917,13 @@ test('the keys of the table view open merge, main game, rename, split, remove an
   await view.getByRole('button', { name: 'Rename Game', exact: true }).click();
   const edit = editSheet(page);
   await expect(edit).toContainText('This Game Is Running. The New Name Goes To Its Tables, Its Tablets And Everyone Waiting, Together.');
-  await expect(editType(page)).toHaveValue('PLO2510');
-  await editType(page).fill('plo');
-  await editStakes(page).fill('2/5/10');
+  await expect(editType(page)).toHaveValue('PLO');
+  await expect(editStakes(page)).toHaveValue('2/5/10');
+  await nameGame(edit, 'PLO', '5/10');
   await edit.getByLabel('Staff PIN').fill(PIN);
   await edit.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(edit).toHaveCount(0);
-  expect(lastWrite(state, '/waitlist/rename-game')).toEqual({ venue_id: venueId, game_type: 'PLO2510', stakes: '2/5', new_game_type: 'PLO', new_stakes: '2/5/10',
+  expect(lastWrite(state, '/waitlist/rename-game')).toEqual({ venue_id: venueId, game_type: 'PLO2510', stakes: '2/5', new_game_type: 'PLO', new_stakes: '5/10',
     staff_pin: PIN, request_id: expect.stringMatching(REQUEST_ID) });
   expect(state.writes.filter(write => write.method === 'PATCH')).toEqual([]);
 

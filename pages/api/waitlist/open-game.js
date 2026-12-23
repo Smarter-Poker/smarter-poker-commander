@@ -6,6 +6,7 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { requireDeskGameSigner } from '../../../src/lib/commander/deskGameSigner';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { floorStepKey, floorRejection, invalidRequestId, isFloorRequestId } from '../../../src/lib/commander/floorOperationServer';
+import { withCustomGameName } from '../../../src/lib/commander/customGameName';
 import { gameLabelFromParts } from '../../../src/lib/commander/waitlistGameChoices';
 
 let database;
@@ -44,10 +45,10 @@ export default async function handler(req, res) {
     const signer = await requireDeskGameSigner({ supabase: db, res, staff, venueId, pin: body.staff_pin });
     if (!signer) return;
     if (table !== null && denyUnlessRole(res, signer, SUPERVISOR_ROLES, 'Opening A Game')) return;
-    const { data, error } = await db.rpc('commander_waitlist_open_game', {
+    const { data, error } = await withCustomGameName(() => db.rpc('commander_waitlist_open_game', {
       p_venue: Number(venueId), p_key: body.request_id, p_signer: signer.id, p_type: game, p_stakes: stakes,
       p_label: label, p_table: table, p_floor_key: floorStepKey(body.request_id, 'open-table'),
-    });
+    }), { db, venueId, signer, gameType: game, stakes });
     if (error) {
       const rejected = floorRejection(error);
       if (rejected) return res.status(rejected.status).json({ success: false, error: rejected.error });

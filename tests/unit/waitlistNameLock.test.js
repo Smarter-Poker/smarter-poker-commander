@@ -151,7 +151,7 @@ describe('PATCH /api/commander/waitlist/[id]', () => {
 });
 
 describe('the database guard', () => {
-  const sql = readFileSync('supabase/migrations/20261223033117_commander_waitlist_name_lock_and_merge_undo.sql', 'utf8');
+  const sql = readFileSync('supabase/migrations/20261223053130_commander_waitlist_name_lock_and_merge_undo.sql', 'utf8');
 
   it('recognises only its own refusals', () => {
     expect(isNameLockRefusal({ code: 'P0409', details: 'GAME_IN_PLAY' })).toBe(true);

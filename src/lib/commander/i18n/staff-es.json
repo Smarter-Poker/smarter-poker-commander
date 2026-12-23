@@ -18779,5 +18779,11 @@
   "In The Feeder Line": "En la fila de mesas de alimentación",
   "Feeder Move Texts Are Off For This Room": "Los textos de traslado están apagados en esta sala",
   "Text Messages Are Off In Settings": "Los mensajes de texto están apagados en Ajustes",
-  "Already Texted For This Seat": "Ya se envió un texto por este asiento"
+  "Already Texted For This Seat": "Ya se envió un texto por este asiento",
+  "Add Custom Name": "Agregar Nombre Personalizado",
+  "Add Custom Stakes": "Agregar Apuestas Personalizadas",
+  "Custom Game Name": "Nombre Personalizado Del Juego",
+  "A New Name For A Running Game Needs A Manager PIN": "Un Nombre Nuevo Para Un Juego En Curso Necesita El PIN De Un Gerente",
+  "Keep A New Name For A Running Game To 12 Characters": "Use Hasta 12 Caracteres Para El Nombre Nuevo De Un Juego En Curso",
+  "Breaking A Feeder Into Its Main Game Is Not Ready Yet. Move The Players One At A Time": "Unir Un Alimentador A Su Juego Principal Aún No Está Disponible. Mueva A Los Jugadores Uno Por Uno"
 }

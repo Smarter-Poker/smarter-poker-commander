@@ -95,8 +95,8 @@ describe('POST /waitlist/rename-game', () => {
       message: 'That Game Is Already On The Board. Merge The Two Games Instead.' } });
     mocks.rpc.mockImplementation(() => promiseLike({ error: { code: '23514', message: 'Choose a game from this room’s catalog.' } }));
     const outside = await call(renameHandler, rename);
-    expect(outside.status).toHaveBeenCalledWith(400);
-    expect(outside.json.mock.calls[0][0].error.message).toBe("Choose A Game From This Room's Catalog.");
+    expect(outside.status).toHaveBeenCalledWith(403);
+    expect(outside.json.mock.calls[0][0].error.message).toBe('A New Name For A Running Game Needs A Manager PIN.');
     mocks.rpc.mockImplementation(() => promiseLike({ error: { code: 'XX000', message: 'boom' } }));
     expect((await call(renameHandler, rename)).status).toHaveBeenCalledWith(500);
   });
@@ -177,7 +177,7 @@ describe('the rules the desk reads', () => {
   });
 
   it('every refusal the two functions raise has staff wording', () => {
-    const sql = read('supabase/migrations/20261223051731_commander_waitlist_rename_and_split.sql');
+    const sql = read('supabase/migrations/20261223054312_commander_waitlist_rename_and_split.sql');
     const raised = [...sql.matchAll(/errcode='(P04\d\d)',message='([^']+)'/g)];
     expect(raised.length).toBeGreaterThan(12);
     for (const [, code, message] of raised) {
@@ -188,7 +188,7 @@ describe('the rules the desk reads', () => {
   });
 
   it('the migration follows the shared database laws and the dialog is registered', () => {
-    const sql = read('supabase/migrations/20261223051731_commander_waitlist_rename_and_split.sql');
+    const sql = read('supabase/migrations/20261223054312_commander_waitlist_rename_and_split.sql');
     expect(sql.split('\n')[0]).toMatch(/^-- @live-proof: \(/);
     expect(sql).toContain("set local lock_timeout = '2s';");
     expect(sql).toContain("set local statement_timeout = '10s';");
@@ -206,7 +206,7 @@ describe('the rules the desk reads', () => {
   it('carries no dash characters, emoji or yellow in the new files', () => {
     for (const file of ['src/components/commander/waitlist/SplitTableDialog.jsx', 'src/lib/commander/waitlistRename.js',
       'pages/api/waitlist/rename-game.js', 'pages/api/waitlist/split-table.js',
-      'supabase/migrations/20261223051731_commander_waitlist_rename_and_split.sql', 'tests/fixtures/waitlist-game-rename-split-proof.sql']) {
+      'supabase/migrations/20261223054312_commander_waitlist_rename_and_split.sql', 'tests/fixtures/waitlist-game-rename-split-proof.sql']) {
       expect(read(file), file).not.toMatch(/[\u2012-\u2015]|\p{Extended_Pictographic}/u);
       expect(read(file), file).not.toMatch(/yellow|gold|amber|#(?:ff[c-f][0-9a-f][0-7][0-9a-f]|fbbf24|f59e0b|facc15|eab308)\b/i);
     }

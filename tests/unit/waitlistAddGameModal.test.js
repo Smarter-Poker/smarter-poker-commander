@@ -2,9 +2,9 @@
 /**
  * Add Game offers the room's games first (2026-12-22, Club JAQK).
  * A list typed by hand ("PL 2/5/10") beside the running game it was meant for ("PLO2510 2/5") is how one game
- * became two columns. With the room's game list the window fills the exact code and stakes; typing is the
- * "Other Game" fallback and a likely second spelling is named before it is added. Without the two new props the
- * window is the free-typed form it was, and the submit contract (onSubmit(pin, requestId), parent state) holds.
+ * became two columns. The game and its stakes are two drop-downs that fill the room's own code and stakes; a
+ * custom entry that is probably a known game is named before it is added. The submit contract
+ * (onSubmit(pin, requestId), parent state) holds.
  */
 import React, { useState } from 'react';
 import { readFileSync } from 'node:fs';
@@ -38,33 +38,42 @@ function Harness({ onSubmit = () => {}, onClose = () => {}, initial = {}, ...pro
     React.createElement('pre', { 'data-testid': 'state' }, JSON.stringify([type, stakes, table])));
 }
 const state = () => JSON.parse(screen.getByTestId('state').textContent);
-const typeField = () => screen.queryByPlaceholderText('NLH, PLO, Etc.');
-const stakesField = () => screen.queryByPlaceholderText('$1/$3, $2/$5, Etc.');
+const nameSelect = () => screen.getByLabelText('Game Name');
+const stakesSelect = () => screen.getByLabelText('Stakes');
+const typeField = () => screen.queryByLabelText('Custom Game Name');
+const stakesField = () => screen.queryByLabelText('Custom Stakes');
+const choose = (field, value) => fireEvent.change(field, { target: { value } });
+const options = field => [...field.options].map(option => option.textContent);
+const typeGame = (name, stakes) => {
+  choose(nameSelect(), '::custom');
+  choose(stakesSelect(), '::custom');
+  choose(typeField(), name);
+  choose(stakesField(), stakes);
+};
 const pinField = () => document.querySelector('input[type="password"]');
-const key = name => screen.getByRole('button', { name });
 const addKey = () => screen.getByRole('button', { name: 'Add Game' });
 
 describe('Add Game without the room game list', () => {
-  it('is the free-typed form: both fields, no room keys, no warning', () => {
+  it('offers the standard games and stakes, each list ending in its custom entry', () => {
     render(React.createElement(Harness));
-    expect(typeField()).toBeTruthy();
-    expect(stakesField()).toBeTruthy();
-    expect(screen.queryByText('Room Games')).toBeNull();
-    expect(screen.queryByRole('button', { name: /Other Game/ })).toBeNull();
-    fireEvent.change(typeField(), { target: { value: 'pl' } });
-    fireEvent.change(stakesField(), { target: { value: '2/5/10' } });
-    expect(state()).toEqual(['pl', '2/5/10', '']);
-    expect(screen.queryByRole('status')).toBeNull();
+    expect(options(nameSelect())).toEqual(expect.arrayContaining(["NL Hold'em", 'PLO', 'Big O']));
+    expect(options(nameSelect()).at(-1)).toBe('Add Custom Name');
+    expect(options(stakesSelect()).at(-1)).toBe('Add Custom Stakes');
+    expect(typeField()).toBeNull();
+    expect(stakesField()).toBeNull();
+    choose(nameSelect(), "NL Hold'em");
+    choose(stakesSelect(), '1/3');
+    expect(state()).toEqual(['NLH', '1/3', '']);
   });
 
   it('keeps the submit contract: the PIN and one request id per distinct entry', () => {
     const onSubmit = vi.fn();
     render(React.createElement(Harness, { onSubmit }));
     expect(addKey().disabled).toBe(true);
-    fireEvent.change(typeField(), { target: { value: 'nlh' } });
-    fireEvent.change(stakesField(), { target: { value: '5/10' } });
+    choose(nameSelect(), "NL Hold'em");
+    choose(stakesSelect(), '5/10');
     expect(addKey().disabled).toBe(true);
-    fireEvent.change(pinField(), { target: { value: '12a34' } });
+    choose(pinField(), '12a34');
     expect(pinField().value).toBe('1234');
     fireEvent.click(addKey());
     fireEvent.click(addKey());
@@ -73,119 +82,96 @@ describe('Add Game without the room game list', () => {
     expect(pin).toBe('1234');
     expect(first).toMatch(/^[0-9a-f-]{36}$/);
     expect(onSubmit.mock.calls[1][1]).toBe(first);
-    fireEvent.change(stakesField(), { target: { value: '10/20' } });
+    choose(stakesSelect(), '10/20');
     fireEvent.click(addKey());
     expect(onSubmit.mock.calls[2][1]).not.toBe(first);
   });
 
   it('still warns from the board alone when only the columns are passed', () => {
     render(React.createElement(Harness, { boardColumns: board }));
-    fireEvent.change(typeField(), { target: { value: 'pl' } });
-    fireEvent.change(stakesField(), { target: { value: '2/5/10' } });
+    typeGame('pl', '2/5/10');
+    expect(state()).toEqual(['pl', '2/5/10', '']);
     expect(screen.getByRole('status').textContent).toContain('This Looks Like PLO 2/5/10, Already On The Board At T4');
   });
 });
 
 describe('Add Game with the room game list', () => {
-  it('offers each active room game by the room name, then Other Game, and hides the typed fields', () => {
-    render(React.createElement(Harness, { venueGameTypes: catalog, boardColumns: board }));
-    const group = screen.getByRole('group', { name: 'Room Games' });
-    const names = within(group).getAllByRole('button').map(node => node.querySelector('strong').textContent);
-    expect(names).toEqual(["NL Hold'em 1/2", "NL Hold'em 2/5", 'PLO 1/2/5', 'PLO 2/5/10', 'Other Game']);
-    expect(key(/^PLO 2\/5\/10/).textContent).toContain('Running At T4');
-    expect(key(/^NL Hold'em 1\/2/).textContent).toContain('Not On The Board');
-    expect(typeField()).toBeNull();
-    expect(stakesField()).toBeNull();
-    for (const node of within(group).getAllByRole('button')) {
-      expect(node.className).toContain('cmd-satin-btn');
-      expect(node.getAttribute('aria-pressed')).toBe('false');
-    }
-  });
-
-  it('fills the catalog code and stakes when a room game is chosen, and sends them', () => {
+  it('sends the room code when the chosen name and stakes are a room game', () => {
     const onSubmit = vi.fn();
     render(React.createElement(Harness, { venueGameTypes: catalog, boardColumns: [], onSubmit }));
-    fireEvent.click(key(/^PLO 2\/5\/10/));
+    choose(nameSelect(), 'PLO');
+    choose(stakesSelect(), '2/5/10');
     expect(state()).toEqual(['PLO2510', '2/5', '']);
-    expect(key(/^PLO 2\/5\/10/).getAttribute('aria-pressed')).toBe('true');
-    expect(key(/^NL Hold'em 2\/5/).getAttribute('aria-pressed')).toBe('false');
-    expect(typeField()).toBeNull();
+    expect(nameSelect().value).toBe('PLO');
+    expect(stakesSelect().value).toBe('2/5/10');
+    expect(screen.getByText('Not On The Board')).toBeTruthy();
     expect(screen.queryByRole('status')).toBeNull();
-    fireEvent.change(pinField(), { target: { value: '1234' } });
+    choose(pinField(), '1234');
     fireEvent.click(addKey());
     expect(onSubmit).toHaveBeenCalledWith('1234', expect.stringMatching(/^[0-9a-f-]{36}$/));
   });
 
-  it('keeps free typing as Other Game and clears a chosen room game when it is opened', () => {
-    render(React.createElement(Harness, { venueGameTypes: catalog, boardColumns: [] }));
-    fireEvent.click(key(/^NL Hold'em 2\/5/));
-    fireEvent.click(key(/^Other Game/));
-    expect(state()).toEqual(['', '', '']);
-    expect(key(/^Other Game/).getAttribute('aria-pressed')).toBe('true');
-    expect(key(/^NL Hold'em 2\/5/).getAttribute('aria-pressed')).toBe('false');
-    fireEvent.change(typeField(), { target: { value: 'Big O' } });
-    fireEvent.change(stakesField(), { target: { value: '5/10' } });
-    expect(state()).toEqual(['Big O', '5/10', '']);
-    expect(screen.queryByRole('status')).toBeNull();
-    // Choosing a room game again leaves the typed entry behind.
-    fireEvent.click(key(/^PLO 1\/2\/5/));
-    expect(state()).toEqual(['PLO125', '1/2', '']);
-    expect(typeField()).toBeNull();
+  it('says where the chosen game already is', () => {
+    render(React.createElement(Harness, { venueGameTypes: catalog, boardColumns: [board[0]] }));
+    choose(nameSelect(), 'PLO');
+    choose(stakesSelect(), '2/5/10');
+    expect(screen.getByText('Running At T4')).toBeTruthy();
   });
 
-  it('names the game on the board that a typed entry probably is, and swaps to it on request', () => {
+  it('names the game on the board that a custom entry probably is, and swaps to it on request', () => {
     render(React.createElement(Harness, { venueGameTypes: catalog, boardColumns: board }));
-    fireEvent.click(key(/^Other Game/));
-    fireEvent.change(typeField(), { target: { value: 'pl' } });
-    fireEvent.change(stakesField(), { target: { value: '2/5/10' } });
+    typeGame('pl', '2/5/10');
     const note = screen.getByRole('status');
     expect(note.textContent).toContain('This Looks Like PLO 2/5/10, Already On The Board At T4. Adding This Makes A Second List For The Same Game.');
     fireEvent.click(within(note).getByRole('button', { name: 'Use PLO 2/5/10' }));
     expect(state()).toEqual(['PLO2510', '2/5', '']);
-    expect(key(/^PLO 2\/5\/10/).getAttribute('aria-pressed')).toBe('true');
+    expect(nameSelect().value).toBe('PLO');
+    expect(stakesSelect().value).toBe('2/5/10');
     expect(typeField()).toBeNull();
     expect(screen.queryByRole('status')).toBeNull();
   });
 
-  it('points a typed entry at the room game list when the game is not on the board', () => {
+  it('points a custom entry at the room game list when the game is not on the board', () => {
     render(React.createElement(Harness, { venueGameTypes: catalog, boardColumns: [] }));
-    fireEvent.click(key(/^Other Game/));
-    fireEvent.change(typeField(), { target: { value: 'nl' } });
-    fireEvent.change(stakesField(), { target: { value: '$2/$5' } });
+    typeGame('nl', '$2/$5');
     expect(screen.getByRole('status').textContent).toContain("This Looks Like NL Hold'em 2/5 In The Room's Game List");
     fireEvent.click(screen.getByRole('button', { name: "Use NL Hold'em 2/5" }));
     expect(state()).toEqual(['NLH25', '2/5', '']);
   });
 
-  it('says nothing for a different game: NLH 5/10 beside NLH 1/2 and 2/5', () => {
+  it('takes a name and stakes on neither list exactly as typed', () => {
     render(React.createElement(Harness, { venueGameTypes: catalog, boardColumns: board }));
-    fireEvent.click(key(/^Other Game/));
-    fireEvent.change(typeField(), { target: { value: 'nlh' } });
-    fireEvent.change(stakesField(), { target: { value: '5/10' } });
+    typeGame('Dealers Choice', 'Spread Limit');
+    expect(state()).toEqual(['Dealers Choice', 'Spread Limit', '']);
     expect(screen.queryByRole('status')).toBeNull();
   });
 
   it('warns that a hand-typed list is already on the board when its room game is chosen, without offering the typed name', () => {
     render(React.createElement(Harness, { venueGameTypes: catalog, boardColumns: [{ label: 'PL 2/5/10', tables: [], waiting: 3 }] }));
-    fireEvent.click(key(/^PLO 2\/5\/10/));
+    choose(nameSelect(), 'PLO');
+    choose(stakesSelect(), '2/5/10');
     const note = screen.getByRole('status');
     expect(note.textContent).toContain('This Looks Like PL 2/5/10, Already On The Board As An Interest List. Opening This Leaves Two Lists For One Game Until They Are Merged.');
     expect(within(note).queryByRole('button')).toBeNull();
     expect(state()).toEqual(['PLO2510', '2/5', '']);
   });
 
-  it('shows the typed fields for an entry the desk already holds that is not a room game', () => {
-    render(React.createElement(Harness, { venueGameTypes: catalog, boardColumns: [], initial: { type: 'MIXED', stakes: '4/8' } }));
-    expect(typeField().value).toBe('MIXED');
-    expect(key(/^Other Game/).getAttribute('aria-pressed')).toBe('true');
+  it('matches a game chosen before the room list arrived to the room code', () => {
+    const view = render(React.createElement(Harness, { venueGameTypes: [], boardColumns: [] }));
+    choose(nameSelect(), 'PLO');
+    choose(stakesSelect(), '2/5/10');
+    expect(state()).toEqual(['PLO', '2/5/10', '']);
+    view.rerender(React.createElement(Harness, { venueGameTypes: catalog, boardColumns: [] }));
+    expect(state()).toEqual(['PLO2510', '2/5', '']);
+    expect(stakesSelect().value).toBe('2/5/10');
   });
 
-  it('offers the room games when the list arrives after the window opened', () => {
+  it('uses the room games when the list arrives after the window opened', () => {
     const view = render(React.createElement(Harness, { venueGameTypes: [], boardColumns: [] }));
-    expect(typeField()).toBeTruthy();
     view.rerender(React.createElement(Harness, { venueGameTypes: catalog, boardColumns: [] }));
-    expect(screen.getByRole('group', { name: 'Room Games' })).toBeTruthy();
-    expect(typeField()).toBeNull();
+    choose(nameSelect(), 'PLO');
+    choose(stakesSelect(), '1/2/5');
+    expect(state()).toEqual(['PLO125', '1/2', '']);
   });
 });
 
@@ -206,8 +192,7 @@ describe('the desk forms pass the two props through', () => {
   it('renders the room games from the default export', () => {
     render(React.createElement(WaitlistSecondaryModals, { custom, showAddGame: true, newGameType: '', setNewGameType() {}, newGameStakes: '',
       setNewGameStakes() {}, newGameTable: '', setNewGameTable() {}, onAddGame() {}, onCloseAddGame() {}, venueGameTypes: catalog, boardColumns: board }));
-    expect(screen.getByRole('group', { name: 'Room Games' })).toBeTruthy();
-    expect(key(/^PLO 2\/5\/10/).textContent).toContain('Running At T4');
+    expect(options(nameSelect()).slice(1, 3)).toEqual(["NL Hold'em", 'PLO']);
   });
 
   it('keeps dashes and emoji out of the window and its helper', () => {

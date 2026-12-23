@@ -56,7 +56,7 @@ psql -Xq -v ON_ERROR_STOP=1 -f "$merge_migration" -f "$merge_migration" -f tests
 
 # A list cannot be split from its running game again (name lock), and a merge can be undone for ten minutes.
 # The merge proof runs again on the replaced merge function, under the new guard.
-undo_migration="supabase/migrations/20261223033117_commander_waitlist_name_lock_and_merge_undo.sql"
+undo_migration="supabase/migrations/20261223053130_commander_waitlist_name_lock_and_merge_undo.sql"
 [[ $(psql -XAtq -v ON_ERROR_STOP=1 -c "select $(sed -n '1s/^-- @live-proof: //p' "$undo_migration")") == f ]] || {
   echo "The name lock migration's @live-proof is true before installing it" >&2; exit 1;
 }
@@ -68,7 +68,7 @@ psql -Xq -v ON_ERROR_STOP=1 -f "$undo_migration" -f "$undo_migration" \
   echo "The name lock migration's @live-proof is false after installing it" >&2; exit 1;
 }
 # A game renamed everywhere at once (in play or not); one table of a game split out as its own game.
-rename_migration="supabase/migrations/20261223051731_commander_waitlist_rename_and_split.sql"
+rename_migration="supabase/migrations/20261223054312_commander_waitlist_rename_and_split.sql"
 psql -Xq -v ON_ERROR_STOP=1 -f "$rename_migration" -f "$rename_migration" -f tests/fixtures/waitlist-game-rename-split-proof.sql
 [[ $(psql -XAtq -v ON_ERROR_STOP=1 -c "select $(sed -n '1s/^-- @live-proof: //p' "$rename_migration")") == t ]] || {
   echo "The rename and split migration's @live-proof is false after installing it" >&2; exit 1;

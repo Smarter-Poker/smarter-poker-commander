@@ -165,7 +165,7 @@ describe('who may merge (desk_customization.mergeRoles)', () => {
 });
 
 describe('the merge keeps a record the undo can use', () => {
-  const sql = readFileSync('supabase/migrations/20261223033117_commander_waitlist_name_lock_and_merge_undo.sql', 'utf8');
+  const sql = readFileSync('supabase/migrations/20261223053130_commander_waitlist_name_lock_and_merge_undo.sql', 'utf8');
   const first = readFileSync('supabase/migrations/20261223023747_commander_waitlist_merge_games.sql', 'utf8');
 
   it('keeps the signature of the installed merge and adds request_id and undo_until to its answer', () => {
@@ -191,6 +191,6 @@ describe('the merge keeps a record the undo can use', () => {
   it('runs in the floor proof script right after the merge proof', () => {
     const script = readFileSync('scripts/ci/test-floor-operations.sh', 'utf8');
     expect(script.indexOf('waitlist-name-lock-and-merge-undo-proof.sql')).toBeGreaterThan(script.indexOf('merge_migration='));
-    expect(script).toContain('20261223033117_commander_waitlist_name_lock_and_merge_undo.sql');
+    expect(script).toContain('20261223053130_commander_waitlist_name_lock_and_merge_undo.sql');
   });
 });
