@@ -18658,5 +18658,7 @@
   "Feeder List": "Lista de alimentación",
   "No Other Game Is On The Board": "No hay otra partida en el tablero",
   "If Another List On The Board Is This Same Game, Merge Them Into One List Instead": "Si otra lista del tablero es esta misma partida, únelas en una sola lista",
-  "This Game Needs Two Tables Before One Can Be The Main Game": "Esta partida necesita dos mesas antes de que una pueda ser la principal"
+  "This Game Needs Two Tables Before One Can Be The Main Game": "Esta partida necesita dos mesas antes de que una pueda ser la principal",
+  "This Game Is Running. Its Name Cannot Change While It Is In Play": "Esta partida está en curso. Su nombre no puede cambiar mientras se juega",
+  "This Game Is Running, So Its Name Is Locked. To Join It With Another List, Use Merge Game": "Esta partida está en curso, así que su nombre está bloqueado. Para unirla con otra lista, usa Unir partida"
 }

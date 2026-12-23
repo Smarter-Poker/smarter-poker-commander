@@ -227,6 +227,7 @@ export function WaitlistEditGameModal({
             <label style={{ fontSize: '13px', color: '#BDD0E2', marginBottom: '4px', display: 'block' }}>Game Type</label>
             <input
               value={editGame.gameType}
+              readOnly={editGame.running}
               onChange={(e) => setEditGame((prev) => ({ ...prev, gameType: e.target.value }))}
               placeholder="NLH, PLO, Etc."
               style={{ ...formInputStyle(c), textTransform: 'uppercase' }}
@@ -237,14 +238,20 @@ export function WaitlistEditGameModal({
             <label style={{ fontSize: '13px', color: '#BDD0E2', marginBottom: '4px', display: 'block' }}>Stakes</label>
             <input
               value={editGame.stakes}
+              readOnly={editGame.running}
               onChange={(e) => setEditGame((prev) => ({ ...prev, stakes: e.target.value }))}
               placeholder="$1/$3, $2/$5, Etc."
               style={formInputStyle(c)}
             />
           </div>
+          {editGame.running && (
+            <p style={{ margin: 0, fontSize: '13px', lineHeight: 1.4, color: '#BDD0E2' }}>
+              This Game Is Running, So Its Name Is Locked. To Join It With Another List, Use Merge Game.
+            </p>
+          )}
           <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
             <button type="button" onClick={onClose} style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: '#132A42', color: '#F2F7FF', border: `1px solid ${c.borderColor}` }}>Cancel</button>
-            <button type="button" disabled={busy} onClick={onSave} style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: c.accentColor, color: '#040D18', fontWeight: 800 }}>Save</button>
+            <button type="button" disabled={busy || editGame.running} onClick={onSave} style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: c.accentColor, color: '#040D18', fontWeight: 800 }}>Save</button>
           </div>
           {onMerge && (editGame.canMerge || editGame.canSetMain) && (
             <div style={{ display: 'flex', gap: '8px', marginTop: '6px' }}>

@@ -22,7 +22,7 @@ export function mergeChoices(label, columns) {
   return (columns || []).filter(column => {
     const parsed = parseGameLabel(column.label);
     return parsed.gameType && waitlistGameKey(parsed.gameType, parsed.stakes) !== own;
-  }).map(column => ({ ...column, title: title(column.label) }));
+  }).map(column => ({ ...column, title: title(column.title || column.label) }));
 }
 
 /**
@@ -38,8 +38,8 @@ export function mergePreview(from, into) {
   const tables = [...new Set([...intoTables, ...fromTables])].sort((a, b) => a - b);
   return {
     keepLabel: keep?.label || '',
-    keepTitle: title(keep?.label),
-    goneTitle: title(gone?.label),
+    keepTitle: title(keep?.title || keep?.label),
+    goneTitle: title(gone?.title || gone?.label),
     tables,
     waiting: (Number(from?.waiting) || 0) + (Number(into?.waiting) || 0),
     needsMain: tables.length >= 2,

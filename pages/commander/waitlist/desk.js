@@ -31,7 +31,7 @@ import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 const PageHelp = dynamic(() => import('../../../src/components/commander/shared/PageHelp'), { ssr: false });
 import { cashWaitlistProjection } from '../../../src/lib/commander/cashWaitlist';
 import { cleanDisplayNotes } from '../../../src/lib/commander/waitlistDisplayNotes';
-import { parseGameLabel, deskGameAvailability, gameLabelFromParts, choiceKey, waitlistGameKey } from '../../../src/lib/commander/waitlistGameChoices';
+import { parseGameLabel, deskGameAvailability, gameLabelFromParts, choiceKey, waitlistGameKey, gameChoiceTitles } from '../../../src/lib/commander/waitlistGameChoices';
 import { usePublicWaitlistDetails } from '../../../src/hooks/usePublicWaitlistAccess';
 import { apiData, readJson } from '../../../src/lib/commander/apiShape';
 import { isSamePlayer } from '../../../src/lib/commander/playerIdentity';
@@ -1105,6 +1105,13 @@ export default function WaitlistDesk() {
       return;
     }
 
+    // A game in play keeps its name. Renaming only its waiting players split them onto a second
+    // column away from their own table (Club JAQK, 2026-12-22); joining two lists is Merge Game.
+    if (getTableNums(oldLabel).length > 0) {
+      setToast({ type: 'error', text: 'This Game Is Running. Its Name Cannot Change While It Is In Play' });
+      return;
+    }
+
     renameGameRef.current = true;
     try {
       const entriesToUpdate = waitlists.filter(w =>
@@ -1453,7 +1460,9 @@ export default function WaitlistDesk() {
   const gameEntries = filtering
     ? allGames.map(([label, entries]) => [label, entries.filter(matchesFilter)]).filter(([, entries]) => entries.length)
     : allGames;
-  const deskColumn = label => ({ label, tables: getTableNums(label),
+  // The room's own name for each game ("PLO 2/5/10"), not its catalog code and blind pair ("PLO2510 2/5").
+  const gameTitles = gameChoiceTitles(allGames.map(([label]) => label), venueGameTypes);
+  const deskColumn = label => ({ label, title: gameTitles.get(label), tables: getTableNums(label),
     waiting: (waitlistByGame[label] || []).filter(entry => entry.status === 'waiting').length });
   const mobileGame = gameEntries.some(([label]) => label === selectedGame) ? selectedGame : gameEntries[0]?.[0];
   waitlistsRef.current = {
@@ -1605,7 +1614,7 @@ export default function WaitlistDesk() {
           <div>
             {!searchLower && <label className="wl-game-selector">Game
               <select aria-label="Game" value={mobileGame} onChange={e => setSelectedGame(e.target.value)}>
-                {gameEntries.map(([label]) => <option key={label} value={label}>{label.replace('::', ' ').trim()}</option>)}
+                {gameEntries.map(([label]) => <option key={label} value={label}>{(gameTitles.get(label) || label).replace('::', ' ').trim()}</option>)}
               </select>
             </label>}
             <div className="wl-games">
@@ -1617,7 +1626,7 @@ export default function WaitlistDesk() {
 
               // Find must-move chain for this game using NORMALIZED stakes and multi-word safe parser
               const parsedCol = parseGameLabel(gameLabel);
-              const cardTitle = gameLabel.replace('::', ' ').trim();
+              const cardTitle = (gameTitles.get(gameLabel) || gameLabel).replace('::', ' ').trim();
               const colGameType = parsedCol.gameType.toLowerCase();
               const colStakesNorm = normStakes(parsedCol.stakes);
               const mmGroup = mmGroups.find(g =>
@@ -1637,7 +1646,7 @@ export default function WaitlistDesk() {
                           onClick={() => {
                             const parsed = parseGameLabel(gameLabel);
                             setEditGame({ oldLabel: gameLabel, gameType: parsed.gameType, stakes: parsed.stakes,
-                              canMerge: allGames.length > 1, canSetMain: tableNums.length > 1 });
+                              canMerge: allGames.length > 1, canSetMain: tableNums.length > 1, running: tableNums.length > 0 });
                           }}>{cardTitle}</button>
                         <span className="wl-count"><span>{waiting.length} Waiting</span>{waitMinutes !== null && <span>{waitMinutes} Min Avg</span>}</span>
                       </div>

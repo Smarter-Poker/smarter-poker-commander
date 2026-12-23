@@ -39,3 +39,12 @@ columns. Edit Game only renames waiting entries, never a game in play, and Close
 
 Whatever wrote the waiting entries as `pl 2/5/10` against a `plo2510 2/5` game is not fixed here; the merge is the
 remedy on the floor, the writer still needs finding.
+
+## Follow-up the same evening: how the two lists were made
+
+Dan confirmed the second list came from a title typed by hand. Edit Game's Save renamed only the waiting entries
+of a column, never the game in play, so retitling a running column moved its players onto a new column and left
+the table behind. Edit Game now locks the name of a game that has a table (fields read-only, Save off, the handler
+refuses too) and points to Merge Game. The reason to retitle is also gone: cards, the phone game picker and the
+merge dialog show the name the room gave the game in its game list ("PLO 2/5/10"), not its code and blind pair
+("PLO2510 2/5").

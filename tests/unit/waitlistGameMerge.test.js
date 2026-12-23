@@ -151,6 +151,20 @@ describe('the desk offers the merge where the dead end was', () => {
     expect(desk).toMatch(/const\s+MergeGameDialog\s*=\s*dynamic\(/);
     expect(desk).toContain('/api/commander/waitlist/${merging ? \'merge-game\' : \'main-game\'}');
   });
+  it('a game in play cannot be renamed away from its own table, which is how the two lists were made', () => {
+    const desk = read('pages/commander/waitlist/desk.js');
+    const rename = desk.slice(desk.indexOf('const handleRenameGame'), desk.indexOf('const handleAddGame'));
+    expect(rename.indexOf('getTableNums(oldLabel).length > 0')).toBeGreaterThan(-1);
+    expect(rename.indexOf('getTableNums(oldLabel).length > 0')).toBeLessThan(rename.indexOf("commanderFetch(`/api/commander/waitlist/${entry.id}`"));
+    const edit = read('src/components/commander/waitlist/WaitlistSecondaryModals.jsx');
+    expect(edit).toContain('readOnly={editGame.running}');
+    expect(edit).toContain('disabled={busy || editGame.running}');
+  });
+  it('shows a game by the name the room gave it, in the dialog as on the card', () => {
+    expect(mergePreview({ label: 'PLO2510 2/5', title: 'PLO 2/5/10', tables: [4], waiting: 0 }, { label: 'PL 2/5/10', tables: [], waiting: 3 }))
+      .toMatchObject({ keepLabel: 'PLO2510 2/5', keepTitle: 'PLO 2/5/10', goneTitle: 'PL 2/5/10' });
+    expect(read('pages/commander/waitlist/desk.js')).toContain('gameChoiceTitles(allGames.map(([label]) => label), venueGameTypes)');
+  });
   it('carries no dash characters or emoji in the new files', () => {
     for (const file of ['src/components/commander/waitlist/MergeGameDialog.jsx', 'src/lib/commander/waitlistMerge.js',
       'pages/api/waitlist/merge-game.js', 'pages/api/waitlist/main-game.js',

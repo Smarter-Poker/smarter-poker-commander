@@ -35,7 +35,7 @@ export default function MergeGameDialog({ mode = 'merge', game, columns, current
   const tables = preview?.tables || [];
   const choosesMain = tables.length >= 2;
   const ready = merging ? Boolean(into) : mainTable !== undefined;
-  const title = game.label.replace('::', ' ').trim();
+  const title = (game.title || game.label).replace('::', ' ').trim();
 
   useEffect(() => { if (ready && !choosesMain) pinInput.current?.focus(); }, [ready, choosesMain]);
 
