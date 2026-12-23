@@ -60,7 +60,7 @@
   }
 
   .preview:has(:global([data-cobalt-display-preview])) .promotionsMain {
-    flex: 0 0 auto;
+    flex: 1 0 auto;
     min-height: 320px;
     min-width: 0;
   }

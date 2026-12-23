@@ -193,6 +193,7 @@ export const SATIN_DIALOG_IDS = {
   'staff-edit-member': 'pages/commander/staff.js',
   'staff-change-own-pin': 'pages/commander/staff.js',
   'staff-rotate-badge-qr': 'pages/commander/staff.js',
+  'staff-page-settings': 'pages/commander/staff.js',
   'incident-form': 'pages/commander/incidents.js',
   'incident-detail': 'pages/commander/incidents.js',
   'membership-create-plan': 'pages/commander/membership-plans.js',
@@ -266,7 +267,7 @@ export const SATIN_DIALOG_IDS = {
  * shrink: migrate a file to SatinDialog, then lower or delete its entry.
  */
 export const LEGACY_POPUPS = [
-  { id: 'page-dealer-table-number', file: 'pages/commander/dealer/[tableNumber].js', count: 13 },
+  { id: 'page-dealer-table-number', file: 'pages/commander/dealer/[tableNumber].js', count: 11 },
   { id: 'page-dealers', file: 'pages/commander/dealers.js', count: 2 },
   { id: 'page-displays-announcements', file: 'pages/commander/displays/announcements.js', count: 1 },
   { id: 'page-floor-calls', file: 'pages/commander/floor-calls.js', count: 2 },

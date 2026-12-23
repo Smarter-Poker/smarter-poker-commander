@@ -46,6 +46,7 @@ import { resolveEarnedTierBadges } from '../../../src/lib/commander/earnedTierBa
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { filterActiveDirectivesForTable } from '../floor/directives';
 import { LIVE_SEAT_STATUSES } from '../../../src/lib/commander/tournamentSeating';
+import { isTableSeatPaid } from '../../../src/lib/commander/tournamentEntryPaid';
 import {
     isTournamentTableRow,
     extractEntryVerificationFields,
@@ -164,7 +165,6 @@ const APP_VERSION_RE = /^[a-zA-Z0-9._+-]{1,32}$/;
 export const DEFAULT_TABLET_OPS = Object.freeze({
     default_tablet_language: 'en',
     idle_tablet_dim_minutes: 15,
-    allow_freeroll_tablet_walkup_reg: false,
     auto_print_seat_ticket: false,
     unverified_alert_minutes: 10,
 });
@@ -193,7 +193,6 @@ export function normalizeTabletOps(deskCustomization) {
         table_theme: tabletTheme(raw.table_theme),
         default_tablet_language: lang === 'es' ? 'es' : 'en',
         idle_tablet_dim_minutes: clampBoundedInt(raw.idle_tablet_dim_minutes, 5, 120, DEFAULT_TABLET_OPS.idle_tablet_dim_minutes),
-        allow_freeroll_tablet_walkup_reg: raw.allow_freeroll_tablet_walkup_reg === true,
         auto_print_seat_ticket: raw.auto_print_seat_ticket === true,
         unverified_alert_minutes: clampBoundedInt(raw.unverified_alert_minutes, 3, 60, DEFAULT_TABLET_OPS.unverified_alert_minutes),
     };
@@ -687,7 +686,7 @@ export default async function handler(req, res) {
               : undefined;
           const todayStartIso = businessDayStartISO(new Date(), venueTimeZone);
 
-          const [
+          let [ // eslint-disable-line prefer-const
               venueSettingsRes,
               sessionsRes,
               rotationRes,
@@ -742,7 +741,7 @@ export default async function handler(req, res) {
               hasLinkedTournament
                   ? getSupabase()
                       .from('commander_tournaments')
-                      .select('id, name, buyin_amount, buyin_fee, settings, tournament_type')
+                      .select('id, name, buyin_amount, buyin_fee, bounty_amount, settings, tournament_type')
                       .eq('id', tableData.tournament_id)
                       .eq('venue_id', resolvedVenueId)
                       .maybeSingle()
@@ -767,7 +766,7 @@ export default async function handler(req, res) {
               hasLinkedTournament
                   ? getSupabase()
                       .from('commander_tournament_entries')
-                      .select('id, player_name, player_id, table_number, seat_number, current_chips, status, metadata, rebuy_count, addon_taken, bounties_collected')
+                      .select('id, player_name, player_id, table_number, seat_number, current_chips, status, metadata, rebuy_count, addon_taken, bounties_collected, payment_method, cashier_staff_id')
                       .eq('tournament_id', tableData.tournament_id)
                       .eq('table_number', tableNum)
                       // SEAT OCCUPANCY: LIVE_SEAT_STATUSES ('registered', 'seated', 'active')
@@ -780,7 +779,7 @@ export default async function handler(req, res) {
                   ? (() => {
                       const q = getSupabase()
                           .from('commander_tournament_entries')
-                          .select('id, player_name, table_number, seat_number, status, metadata')
+                          .select('id, player_name, table_number, seat_number, status, metadata, payment_method, cashier_staff_id')
                           .eq('tournament_id', tableData.tournament_id)
                           .in('status', LIVE_SEAT_STATUSES);
                       const filtered = typeof q?.not === 'function'
@@ -905,6 +904,13 @@ export default async function handler(req, res) {
           const requestedRoster = isTournamentTable ? hasLinkedTournament : Boolean(resolvedVenueId);
           if (roster.error || (requestedRoster && !Array.isArray(roster.data))) {
               return unavailable(roster.error);
+          }
+          // Only a paid player holds a seat on the tablet. If the event itself could not
+          // be read, nobody is judged unpaid on a guess.
+          if (hasLinkedTournament && tournamentRes.data) {
+              const paid = (entry) => isTableSeatPaid(entry, tournamentRes.data);
+              tournamentEntriesRes = { ...tournamentEntriesRes, data: (tournamentEntriesRes.data || []).filter(paid) };
+              outgoingMovesRes = { ...outgoingMovesRes, data: (outgoingMovesRes.data || []).filter(paid) };
           }
 
           const sessions = sessionsRes.data || [];

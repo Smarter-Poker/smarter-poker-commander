@@ -187,6 +187,7 @@ function loadTabletTelemetry() {
 
 const TABLET_LABEL_ES = {
     sitPlayer: 'Sentar Jugador',
+    verifyPlayer: 'Verificar Jugador',
     verify: 'Verificar',
     service: 'Servicio',
     open: 'Libre',
@@ -202,6 +203,7 @@ const TABLET_LABEL_ES = {
 };
 const TABLET_LABEL_EN = {
     sitPlayer: 'Sit Player',
+    verifyPlayer: 'Verify Player',
     verify: 'Verify',
     service: 'Service',
     open: 'Open',
@@ -2127,7 +2129,7 @@ export default function TabletDisplay() {
                                 return;
                             }
                             const isStaffFeltScan = scan?.kind === 'staff_badge' || /^(?:STAFF|DLR)-/i.test(String(scan?.value || ''));
-                            setSeatScanTarget(isStaffFeltScan ? null : firstOpenSeat);
+                            setSeatScanTarget(isStaffFeltScan || isTournamentTable ? null : firstOpenSeat);
                             setSeatScanInitialCode(scan.value);
                             setSeatScanIntent(isStaffFeltScan ? 'dealer' : 'auto');
                             setSeatScanOpen(true);
@@ -2180,11 +2182,11 @@ export default function TabletDisplay() {
                     <SatinButton variant="primary"
                         type="button"
                         disabled={preview}
-                        onClick={() => { setSeatScanInitialCode(''); setSeatScanTarget(firstOpenSeat); setSeatScanIntent('auto'); setSeatScanOpen(true); }}
-                        aria-label="Sit Player By QR Camera"
+                        onClick={() => { setSeatScanInitialCode(''); setSeatScanTarget(isTournamentTable ? null : firstOpenSeat); setSeatScanIntent('auto'); setSeatScanOpen(true); }}
+                        aria-label={isTournamentTable ? 'Verify Player' : 'Sit Player By QR Camera'}
                         style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #1054AE', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
                     >
-                        <QrCode size={14} color="currentColor" /> {copy.sitPlayer}
+                        <QrCode size={14} color="currentColor" /> {isTournamentTable ? copy.verifyPlayer : copy.sitPlayer}
                     </SatinButton>
                     <SatinButton variant="secondary"
                         type="button"
@@ -2496,6 +2498,8 @@ export default function TabletDisplay() {
                                     const activateSeat = () => {
                                         if (isOccupied) {
                                             setActiveSeatModal(seat);
+                                        } else if (isTournamentTable) {
+                                            // An open tournament seat is sold at the cage; nobody is added from the table.
                                         } else if (preview) {
                                             setToastMsg({ type: 'error', text: 'Preview Mode. Open This Table On Its Own Tablet To Seat A Player.' });
                                         } else if (incomingHold) {
@@ -2514,14 +2518,14 @@ export default function TabletDisplay() {
                                             data-empty={!isOccupied ? 'true' : 'false'}
                                             {...playerPress(`player:${seat.number}:${seat.player?.session_id || seat.player?.occupancy_id || seat.player?.entry_id || ''}`, () => openPlayerActions(seat), preview || !isOccupied)}
                                             data-rail={pos.top === "41%" ? "upper" : pos.top === "59%" ? "lower" : undefined}
-                                            role={isPendingVerify ? 'group' : 'button'}
-                                            tabIndex={isOccupied || !preview ? 0 : -1}
+                                            role={!isOccupied && isTournamentTable ? undefined : isPendingVerify ? 'group' : 'button'}
+                                            tabIndex={!isOccupied && isTournamentTable ? undefined : isOccupied || !preview ? 0 : -1}
                                             title={isOccupied ? 'Hold For Player Actions (Staff PIN Required)' : undefined}
                                             aria-label={isOccupied
                                                 ? `Seat ${seat.number} - ${fullName}${isPendingVerify ? ' - Awaiting Arrival Check' : ''}`
-                                                : `Seat ${seat.number} Open - Scan Player QR`}
+                                                : isTournamentTable ? undefined : `Seat ${seat.number} Open - Scan Player QR`}
                                             onClick={() => {
-                                                if (!isOccupied && !preview && !incomingHold) {
+                                                if (!isOccupied && !isTournamentTable && !preview && !incomingHold) {
                                                     setSeatScanTarget(seat.number);
                                                 }
                                                 activateSeat();
@@ -2534,7 +2538,7 @@ export default function TabletDisplay() {
                                                 }
                                                 if (e.key === 'Enter' || e.key === ' ') {
                                                     e.preventDefault();
-                                                    if (!isOccupied && !preview && !incomingHold) {
+                                                    if (!isOccupied && !isTournamentTable && !preview && !incomingHold) {
                                                         setSeatScanTarget(seat.number);
                                                     }
                                                     activateSeat();
@@ -2555,7 +2559,7 @@ export default function TabletDisplay() {
                                             border: `2px solid ${borderColor}`,
                                             backdropFilter: 'blur(8px)',
                                             minWidth: sp(90, 30),
-                                            cursor: isOccupied || !preview ? 'pointer' : 'default',
+                                            cursor: isOccupied || (!preview && !isTournamentTable) ? 'pointer' : 'default',
                                             animation: (isExpired || seatAwayExpired) ? 'pulse-border 1.5s ease-in-out infinite' : 'none'
                                         }}>
                                             <span className="tt-seat-number" aria-hidden="true">{seat.number}</span>
@@ -2571,7 +2575,7 @@ export default function TabletDisplay() {
                                             }}>
                                                 {isOccupied ? (
                                                     <SeatPortrait player={seat.player} seat={seat.number} />
-                                                ) : (
+                                                ) : !isTournamentTable && (
                                                     <span className="tt-open-plus" aria-hidden="true">+</span>
                                                 )}
                                                 {isOccupied && missedBlinds > 0 && (
@@ -2743,7 +2747,7 @@ export default function TabletDisplay() {
                                                 {isOccupied && seat.player?.membership_required === true && seat.player?.membership_valid === false && (
                                                     <div className="tt-membership-alert">Membership Check Required</div>
                                                 )}
-                                                {!isOccupied && !incomingHold && <div className="ca-seat__meta tt-open-hint">Tap To Seat</div>}
+                                                {!isOccupied && !incomingHold && <div className="ca-seat__meta tt-open-hint">{isTournamentTable ? 'Sold At The Cage' : 'Tap To Seat'}</div>}
                                             </div>
                                         </div>
                                     );

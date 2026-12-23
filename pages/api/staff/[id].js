@@ -255,6 +255,15 @@ async function handlePatch(req, res, id) {
       });
     }
 
+    // The same refusal DELETE makes: nobody locks themselves out by saving
+    // their own row with Active Status off (2026-12-23).
+    if (is_active === false && String(authResult.staff?.id) === String(id)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'You Cannot Deactivate Your Own Staff Account' }
+      });
+    }
+
     // 2026-12-08: a manager could switch any permission on for any row,
     // their own included. See staffPermissionRules.js for the rule.
     const permissionRefusal = permissionChangeRefusal({

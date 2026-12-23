@@ -241,7 +241,6 @@ function seedBase(overrides = {}) {
           tablet_ops: {
             default_tablet_language: 'en',
             idle_tablet_dim_minutes: 15,
-            allow_freeroll_tablet_walkup_reg: false,
             auto_print_seat_ticket: false,
             unverified_alert_minutes: 10,
             floor_alert_unverified_seats: true,
@@ -986,7 +985,6 @@ describe('Lane 1.6: pages/api/settings.js (tablet_ops validation, shallow merge 
           tablet_ops: {
             default_tablet_language: 'es',
             idle_tablet_dim_minutes: 25,
-            allow_freeroll_tablet_walkup_reg: true,
             auto_print_seat_ticket: true,
             unverified_alert_minutes: 12,
           },
@@ -1006,7 +1004,6 @@ describe('Lane 1.6: pages/api/settings.js (tablet_ops validation, shallow merge 
     expect(desk.tablet_ops).toEqual({
       default_tablet_language: 'es',
       idle_tablet_dim_minutes: 25,
-      allow_freeroll_tablet_walkup_reg: true,
       auto_print_seat_ticket: true,
       unverified_alert_minutes: 12,
       floor_alert_unverified_seats: true,

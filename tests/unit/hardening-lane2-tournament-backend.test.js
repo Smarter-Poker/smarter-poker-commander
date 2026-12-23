@@ -143,7 +143,7 @@ function seedLane2Room(overrides = {}) {
         venue_type: 'texas',
         desk_customization: {
           tc_config: { device_credential_version: 1 },
-          tablet_ops: { allow_freeroll_tablet_walkup_reg: false },
+          tablet_ops: {},
         },
       },
     ],
@@ -225,6 +225,7 @@ function seedLane2Room(overrides = {}) {
         table_number: 3,
         seat_number: 2,
         current_chips: 20000,
+        payment_method: 'cash',
         status: 'seated',
         rebuy_count: 0,
         addon_taken: false,
@@ -255,6 +256,7 @@ function seedLane2Room(overrides = {}) {
         table_number: null,
         seat_number: null,
         current_chips: 0,
+        payment_method: 'cash',
         status: 'registered',
         rebuy_count: 0,
         addon_taken: false,
@@ -269,6 +271,7 @@ function seedLane2Room(overrides = {}) {
         table_number: 3,
         seat_number: 6,
         current_chips: 35000,
+        payment_method: 'cash',
         status: 'active',
         rebuy_count: 0,
         addon_taken: false,
@@ -295,6 +298,7 @@ function seedLane2Room(overrides = {}) {
         table_number: 4,
         seat_number: 3,
         current_chips: 22000,
+        payment_method: 'cash',
         status: 'active',
         rebuy_count: 0,
         addon_taken: false,
@@ -309,6 +313,7 @@ function seedLane2Room(overrides = {}) {
         table_number: null,
         seat_number: null,
         current_chips: 45000,
+        payment_method: 'cash',
         status: 'bagged',
         rebuy_count: 0,
         addon_taken: false,
@@ -500,8 +505,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('1. player-scan-in.js concurrency guards, 23505->409, late_reg gates, already_registered, and auditActor FK safety', () => {
-  it('emits already_registered: true for Case A (seated) and Case B (unseated), and false ONLY for Case D (walk-up)', async () => {
+describe('1. player-scan-in.js concurrency guards, 23505->409, already_registered, and auditActor FK safety', () => {
+  it('emits already_registered: true for Case A (seated) and Case B (unseated), and refuses Case D (never bought in)', async () => {
     seedLane2Room();
     const floorHeaders = await staffHeader(FLOOR_STAFF);
 
@@ -525,15 +530,14 @@ describe('1. player-scan-in.js concurrency guards, 23505->409, late_reg gates, a
     expect(caseB.body.data.action).toBe('seated_and_verified');
     expect(caseB.body.data.already_registered).toBe(true);
 
-    // Case D: Walkup Wendy not registered -> already_registered: false
+    // Case D: Walkup Wendy never bought in -> refused, and nothing is written.
     const caseD = await call(playerScanIn, {
       method: 'POST',
       headers: floorHeaders,
       body: { qr_code: 'CMD-301-WENDY', table_number: 3 },
     });
-    expect(caseD.statusCode).toBe(200);
-    expect(caseD.body.data.action).toBe('registered_and_seated');
-    expect(caseD.body.data.already_registered).toBe(false);
+    expect(caseD.statusCode).toBe(409);
+    expect(caseD.body.error.code).toBe('NOT_IN_TOURNAMENT');
   });
 
   it('Case A & Case B return 409 ENTRY_STATE_CHANGED (no TypeError, no resurrection) when concurrently eliminated before UPDATE', async () => {
@@ -581,36 +585,6 @@ describe('1. player-scan-in.js concurrency guards, 23505->409, late_reg gates, a
     expect(raceB.statusCode).toBe(409);
     expect(raceB.body.error.code).toBe('ENTRY_STATE_CHANGED');
     expect(db.tables.commander_tournament_entries.find((e) => e.id === ENTRY_UNSEATED).status).toBe('eliminated');
-  });
-
-  it('enforces late_registration_levels even when blind_structure is null, and rejects walk-up when late_reg_open === false', async () => {
-    const db = seedLane2Room();
-    const floorHeaders = await staffHeader(FLOOR_STAFF);
-    const tourn = db.tables.commander_tournaments[0];
-
-    // blind_structure = null, current_level = 4 -> fallback playLevel = 5 > late_registration_levels (4) -> 409
-    tourn.blind_structure = null;
-    tourn.current_level = 4;
-    tourn.late_registration_levels = 4;
-    tourn.late_reg_open = true;
-    const nullStructRes = await call(playerScanIn, {
-      method: 'POST',
-      headers: floorHeaders,
-      body: { qr_code: 'CMD-301-WENDY', table_number: 3 },
-    });
-    expect(nullStructRes.statusCode).toBe(409);
-    expect(nullStructRes.body.error.code).toBe('REGISTRATION_CLOSED');
-
-    // late_reg_open === false rejects walk-up even inside level window
-    tourn.current_level = 0;
-    tourn.late_reg_open = false;
-    const flagClosedRes = await call(playerScanIn, {
-      method: 'POST',
-      headers: floorHeaders,
-      body: { qr_code: 'CMD-301-WENDY', table_number: 3 },
-    });
-    expect(flagClosedRes.statusCode).toBe(409);
-    expect(flagClosedRes.body.error.code).toBe('REGISTRATION_CLOSED');
   });
 
   it('guards cash 1-tap move against concurrently ended sessions (409) and maps cash insert 23505 to 409 SEAT_OCCUPIED with time rollback', async () => {

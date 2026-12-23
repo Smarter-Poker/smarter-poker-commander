@@ -272,10 +272,10 @@ describe('3. TableTabletModals Hardening (Cross-Table Move, Verify Active, 0-Chi
         },
       }))
     );
-    expect(pendingHtml).toContain('Verify Player Active');
+    expect(pendingHtml).toContain('Receipt Or ID Checked');
     expect(pendingHtml).toContain('Pending Verify');
     expect(pendingHtml).toContain('25,000 Chips');
-    expect(pendingHtml.indexOf('Verify Player Active')).toBeLessThan(pendingHtml.indexOf('Move Player (This Table)'));
+    expect(pendingHtml.indexOf('Receipt Or ID Checked')).toBeLessThan(pendingHtml.indexOf('Move Player (This Table)'));
 
     const verifiedHtml = renderToStaticMarkup(
       React.createElement(TableTabletModals, baseModalProps({
@@ -294,7 +294,7 @@ describe('3. TableTabletModals Hardening (Cross-Table Move, Verify Active, 0-Chi
         },
       }))
     );
-    expect(verifiedHtml).not.toContain('Verify Player Active');
+    expect(verifiedHtml).not.toContain('Receipt Or ID Checked');
     expect(verifiedHtml).not.toContain('Pending Verify');
     expect(verifiedHtml).toContain('25,000 Chips');
   });
@@ -346,10 +346,10 @@ describe('3. TableTabletModals Hardening (Cross-Table Move, Verify Active, 0-Chi
         seatCameraFacing: 'environment',
       }))
     );
-    expect(tournScanHtml).toContain('Scan Player QR - Register, Seat &amp; Verify');
+    expect(tournScanHtml).toContain('Verify Player');
     expect(tournScanHtml).toContain('Rear Camera (Switch To Front)');
     expect(tournScanHtml).toContain('Plugged-In Scanner Ready');
-    expect(tournScanHtml).toContain('Seat &amp; Verify');
+    expect(tournScanHtml).not.toContain('Seat &amp; Verify');
 
     const cashScanHtml = renderToStaticMarkup(
       React.createElement(TableTabletModals, baseModalProps({

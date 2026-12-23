@@ -236,6 +236,8 @@ describe('P0: Paused & Meal-Break sessions never vanish and are never overcharge
       return Promise.resolve({ data: null, error: null });
     };
 
+    mockGuardStaffResult = { id: 'staff-1', venue_id: 'venue-42', role: 'floor' };
+    mockVerifyStaffResult = { staff: { ...mockGuardStaffResult } };
     const { default: handler } = await import('../../pages/api/dealer/sessions/[id]/add-time.js');
     const req = { method: 'POST', headers: {}, query: { id: 'sess-paused-1' }, body: { minutes: 60 } };
     const res = makeRes();
