@@ -61,3 +61,12 @@ follow them (`expiredIdStop.law.test.js`, `cageDownSlips.test.js`). The Cage
 Down Slips key moved from the page into More Cashier Tools, Cage And
 Compliance, beside Practice Cashier, and `cashier-every-window.spec.ts` lists
 it as a labelled exit. Route 1286 lines, page 1140.
+
+## First-load budget (same change)
+
+CI measured `/commander/cashier` at 165.26 kB first load, 0.41 kB over its
+164.85 kB limit (157.0 + 5%). The growth is code the page runs at first paint:
+the expired-ID stop hook (`useCashierIdExpiredStop`) and its options on the
+four money actions; the ID Expired dialog loads on demand, and the Cage Down
+Slips key is in the on-demand tools panel. Budget 157.0 -> 158.0 in
+`scripts/ci/first-load-budget.json`.
