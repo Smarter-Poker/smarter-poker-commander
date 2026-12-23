@@ -132,7 +132,7 @@ test('narrow Staff and Reports pages keep actions, tabs and filter choices in bo
   await fakeRoom(context, baseURL, roomData);
   await page.setViewportSize({ width: 320, height: 740 });
   for (const [path, selector] of [
-    ['staff', '[data-cobalt-metrics] > *'],
+    ['staff', '[data-testid="staff-settings-btn"], [data-cobalt-staff-directory] button'],
     ['cashier', '[data-cashier-action], [aria-label="Refresh Cage Totals"]'],
     ['cashier/practice', '[data-cashier-action], [aria-label="Refresh Cage Totals"]'],
     ['system-info', '[aria-label="Scanner Health Window"]'],
