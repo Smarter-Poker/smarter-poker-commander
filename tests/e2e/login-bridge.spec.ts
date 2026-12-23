@@ -29,34 +29,40 @@
  * (default https://smarter.poker).
  */
 import { test, expect, type Locator, type Page } from '@playwright/test';
+import { EMAIL, HAVE_PROBE_SECRETS, passwordGrant } from './probeSession';
 
 const HUB = process.env.PLAYWRIGHT_HUB_ORIGIN || 'https://smarter.poker';
-const EMAIL = process.env.PLAYWRIGHT_TEST_EMAIL;
-const PASSWORD = process.env.PLAYWRIGHT_TEST_PASSWORD;
-const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-// Publishable key - it ships in the client bundle.
-const SUPABASE_ANON = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'sb_publishable__41LpJpzrfrb3hSUpEaYCA_tF53bBJx';
 
 // Video is a worker fixture, so Playwright cannot override it inside describe.
 // Only these deterministic entry checks run without the optional ffmpeg bundle;
-// the existing live authentication checks retain their configured video capture.
+// a run holding the probe's credentials records no video at all (playwright.config.ts).
 const entryTest = test.extend({ video: 'off' });
 
+// What the login form is given instead of the probe's password. The real one
+// goes from Node to Supabase Auth and never enters a page (see
+// answerPasswordFormFromNode), so no recording, report or call log can hold it.
+const TYPED_IN_FORM = 'the-real-password-never-enters-a-page';
+
 /**
- * A hub session the way the hub itself stores it: supabase-js v2 writes the
- * password-grant response verbatim under localStorage['smarter-poker-auth'].
- * Obtained over the API so the spec does not depend on the hub's login form.
+ * The form's own password request, answered with the session Node was granted
+ * for the real password. Everything the form does is still the product's: it
+ * sends what was typed, and it completes the login from Supabase's answer.
  */
-async function hubSessionViaPasswordGrant(): Promise<Record<string, unknown>> {
-  const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', apikey: SUPABASE_ANON },
-    body: JSON.stringify({ email: EMAIL, password: PASSWORD }),
+async function answerPasswordFormFromNode(page: Page): Promise<{ email?: string; password?: string }[]> {
+  const session = await passwordGrant();
+  const sent: { email?: string; password?: string }[] = [];
+  await page.route((url) => url.pathname === '/auth/v1/token' && url.searchParams.get('grant_type') === 'password', (route) => {
+    const request = route.request();
+    const headers = {
+      'access-control-allow-origin': '*',
+      'access-control-allow-headers': request.headers()['access-control-request-headers'] || '*',
+      'access-control-allow-methods': 'POST, OPTIONS',
+    };
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    sent.push(request.postDataJSON());
+    return route.fulfill({ status: 200, headers, json: session });
   });
-  if (!res.ok) throw new Error(`password grant failed: ${res.status}`);
-  const session = await res.json();
-  if (!session?.access_token || !session?.refresh_token || !session?.user) throw new Error('grant returned no session');
-  return session;
+  return sent;
 }
 
 function collectReferenceErrors(page: Page): string[] {
@@ -320,7 +326,7 @@ entryTest.describe('entry dialogs on a short screen', () => {
 });
 
 test.describe('signed-in flow', () => {
-  test.skip(!EMAIL || !PASSWORD, 'PLAYWRIGHT_TEST_EMAIL / PLAYWRIGHT_TEST_PASSWORD not set');
+  test.skip(!HAVE_PROBE_SECRETS, 'PLAYWRIGHT_TEST_EMAIL / PLAYWRIGHT_TEST_PASSWORD not set');
 
   /* Every test in here waits on a real navigation, and two of them ask for a
      budget the suite would not let them have. playwright.config.ts caps a test
@@ -343,12 +349,15 @@ test.describe('signed-in flow', () => {
     const refErrors = collectReferenceErrors(page);
     await page.goto('/commander/login');
     await expect(page.getByRole('button', { name: /continue as/i })).toBeVisible({ timeout: 15_000 });
+    const sent = await answerPasswordFormFromNode(page);
     await page.locator('input[type="email"]').fill(EMAIL!);
-    await page.locator('input[type="password"]').fill(PASSWORD!);
+    await page.locator('input[type="password"]').fill(TYPED_IN_FORM);
     const settings = observeDashboardSettings(page);
     await page.getByRole('button', { name: /^sign in$/i }).click();
 
     await page.waitForURL(/\/commander\/dashboard/, { timeout: 30_000 });
+    expect(sent.length, 'the form must ask Supabase Auth').toBeGreaterThan(0);
+    for (const body of sent) expect(body).toMatchObject({ email: EMAIL, password: TYPED_IN_FORM });
     await expect(page.getByText(/your session is not valid/i)).toHaveCount(0);
     expect(refErrors).toEqual([]);
 
@@ -380,7 +389,7 @@ test.describe('signed-in flow', () => {
     test.skip(commanderOrigin === new URL(HUB).origin, 'the hop only exists between two origins');
 
     // 1. Be signed in on smarter.poker, and ONLY there.
-    const session = await hubSessionViaPasswordGrant();
+    const session = await passwordGrant();
     await page.goto(`${HUB}/commander/login?probe=1`);
     await page.evaluate((s) => {
       localStorage.setItem('smarter-poker-auth', JSON.stringify(s));

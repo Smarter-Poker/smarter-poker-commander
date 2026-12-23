@@ -70,6 +70,7 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { apiData, apiError, asArray, readJson } from '../../src/lib/commander/apiShape';
+import { ticketSummary } from '../../src/lib/commander/ticketScan';
 import { collectMemberExport, readMemberPage } from '../../src/lib/commander/memberDirectory';
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import { earnedTierCells, earnedTierFilterOptions, indexMemberTiers } from '../../src/lib/commander/earnedTierTools';
@@ -83,7 +84,7 @@ import {
   isWorldHubProfileScan,
 } from '../../src/lib/commander/hardwareWedge';
 import {
-  consumePendingAamvaMember,
+  consumePendingIdScan,
   consumePendingWorldHubProfile,
   playScanTone,
 } from '../../src/lib/commander/scanFeedback';
@@ -814,7 +815,7 @@ export default function MembersPage() {
       const res = await commanderFetch('/api/commander/members/scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ qr_code: raw, venue_id: venueId }),
+        body: JSON.stringify({ qr_code: raw, venue_id: venueId, accept_ticket: true }),
       });
       const json = await readJson(res).catch(() => null);
       // Only fall back to the local offline cache when the backend is genuinely unreachable
@@ -829,6 +830,10 @@ export default function MembersPage() {
         return;
       }
       const payload = apiData(json);
+      if (payload.ticket && !payload.member) {
+        setToast({ type: 'success', text: ticketSummary(payload.ticket) });
+        return;
+      }
       const scanned = payload.member;
       const milestonesAwarded = asArray(payload.milestones_awarded);
       // Mirror check-in welcome & digital pass QR to any paired counter Desk Display (best-effort, zero first-load impact)
@@ -914,14 +919,20 @@ export default function MembersPage() {
   }, [venueId, fetchMembers, router]);
 
   // Consume ephemeral AAMVA walk-in handoff when navigated via ?add_from_id=1 from another page
+  const addFromIdHandledRef = useRef(false);
   useEffect(() => {
-    if (!staff || !router.isReady || String(router.query?.add_from_id || '') !== '1') return;
-    const fields = consumePendingAamvaMember(staff);
-    if (fields && canCreateMember) {
+    if (!staff || !router.isReady) return;
+    if (String(router.query?.add_from_id || '') !== '1') { addFromIdHandledRef.current = false; return; }
+    if (addFromIdHandledRef.current) return; // the scan is handed over once; a re-run is not a timeout
+    addFromIdHandledRef.current = true;
+    const waitingScan = consumePendingIdScan(staff);
+    if (!waitingScan || !canCreateMember) {
+      setToast({ type: 'error', text: waitingScan ? 'Member Enrollment Is Not Available For Your Role' : 'That Scan Timed Out. Scan The ID Again.' });
+    } else {
       setSelectedMember(null);
       setShowScanModal(false);
       setOpenAddWithScanner(false);
-      setPendingScannedId({ fields, meta: {}, source: 'scanner' });
+      setPendingScannedId(waitingScan);
       setShowAddModal(true);
     }
     router.replace('/commander/members', undefined, { shallow: true }).catch(() => {});

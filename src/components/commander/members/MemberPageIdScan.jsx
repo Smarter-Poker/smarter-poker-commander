@@ -31,7 +31,7 @@ export function anyWindowOpen(doc = typeof document !== 'undefined' ? document :
 
 export default function MemberPageIdScan({ venueId, staff, memberId, enabled = false, windowOpen = false, onNotice }) {
   const router = useRouter();
-  const [choice, setChoice] = useState(null); // { candidates, fields }
+  const [choice, setChoice] = useState(null); // { candidates, fields, pictures }
   const busyRef = useRef(false);
   const mountedRef = useRef(true);
   const latest = useRef({});
@@ -56,9 +56,9 @@ export default function MemberPageIdScan({ venueId, staff, memberId, enabled = f
     latest.current.router.push(`/commander/members/${encodeURIComponent(m.id)}`);
   }, [notify]);
 
-  const addNew = useCallback((fields) => {
+  const addNew = useCallback((fields, pictures = null) => {
     setChoice(null);
-    if (!stashPendingAamvaMember(fields, latest.current.staff)) {
+    if (!stashPendingAamvaMember(fields, latest.current.staff, pictures)) {
       playScanTone('error');
       notify('error', ID_LOOKUP_FAILED);
       return;
@@ -68,8 +68,11 @@ export default function MemberPageIdScan({ venueId, staff, memberId, enabled = f
     latest.current.router.push('/commander/members?add_from_id=1');
   }, [notify]);
 
-  const lookup = useCallback(async (fields) => {
-    if (busyRef.current) return;
+  const lookup = useCallback(async (fields, pictures = null) => {
+    if (busyRef.current) {
+      notify('error', 'Still Checking The Last ID. Scan This One Again In A Moment.');
+      return;
+    }
     if (!fields || Object.keys(fields).length === 0) {
       playScanTone('error');
       notify('error', 'That Scan Could Not Be Read As An ID.');
@@ -80,11 +83,11 @@ export default function MemberPageIdScan({ venueId, staff, memberId, enabled = f
       const match = await identifyScannedMember(latest.current.venueId, fields);
       if (!mountedRef.current) return;
       if (match) openMember(match);
-      else addNew(fields);
+      else addNew(fields, pictures);
     } catch (err) {
       if (!mountedRef.current) return;
       playScanTone(err?.candidates?.length ? 'alert' : 'error');
-      if (err?.candidates?.length) setChoice({ candidates: err.candidates, fields });
+      if (err?.candidates?.length) setChoice({ candidates: err.candidates, fields, pictures });
       else notify('error', err?.message || ID_LOOKUP_FAILED);
     } finally {
       busyRef.current = false;
@@ -96,32 +99,35 @@ export default function MemberPageIdScan({ venueId, staff, memberId, enabled = f
     return lookup(record?.ok ? record.fields : null);
   }, [lookup]);
 
+  /** Never leave the page from under a window staff are working in, and say so. */
+  const refusedByWindow = useCallback(() => {
+    if (!blocked()) return false;
+    playScanTone('error');
+    notify('error', 'Close The Open Window, Then Scan The ID Again.');
+    return true;
+  }, [blocked, notify]);
+
   useEffect(() => {
     if (!enabled || !venueId) return undefined;
     const onScan = (event) => {
       if (event?.defaultPrevented || !isDriverLicenseScan(event?.detail) || !event.detail.raw) return;
       event.preventDefault();
-      if (blocked()) {
-        // Never leave the page from under a window staff are working in.
-        playScanTone('error');
-        notify('error', 'Close The Open Window, Then Scan The ID Again.');
-        return;
-      }
+      if (refusedByWindow()) return;
       lookupRaw(event.detail.raw);
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onScan);
     return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onScan);
-  }, [enabled, venueId, blocked, lookupRaw, notify]);
+  }, [enabled, venueId, refusedByWindow, lookupRaw]);
 
   // Lowest priority: the Scan Or Enter ID window outranks this while it is open.
   useDirectIdScanners({
     active: Boolean(enabled && venueId),
     priority: 1,
-    onPayload: (raw) => { if (!blocked()) lookupRaw(raw); },
+    onPayload: (raw) => { if (!refusedByWindow()) lookupRaw(raw); },
     onFlatbedResult: (result) => {
-      if (blocked()) return;
+      if (refusedByWindow()) return;
       if (result.ok) {
-        lookup(result.fields);
+        lookup(result.fields, result);
         return;
       }
       playScanTone('error');
@@ -135,7 +141,7 @@ export default function MemberPageIdScan({ venueId, staff, memberId, enabled = f
       candidates={choice.candidates}
       scannedName={fullName(choice.fields)}
       onChoose={openMember}
-      onAddNew={() => addNew(choice.fields)}
+      onAddNew={() => addNew(choice.fields, choice.pictures)}
       onClose={() => setChoice(null)}
     />
   );

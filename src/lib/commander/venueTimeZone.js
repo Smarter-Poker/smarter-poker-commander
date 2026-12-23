@@ -27,6 +27,7 @@ export const MAX_VENUE_CACHE_ENTRIES = 512;
 
 const cache = new Map();
 const tzInFlight = new Map();
+const tzEpochByVenue = new Map();
 let tzGeneration = 0;
 
 const rolloverCache = new Map();
@@ -68,11 +69,25 @@ export async function fetchVenueTimeZone(client, venueId) {
   const hit = readBoundedLru(cache, key, TTL_MS);
   if (hit) return hit.tz;
 
+  const currentVenueEpoch = tzEpochByVenue.get(key) || 0;
   const existing = tzInFlight.get(key);
-  if (existing && existing.gen === tzGeneration) return existing.promise;
+  if (
+    existing &&
+    !existing.invalidated &&
+    existing.globalGen === tzGeneration &&
+    existing.venueEpoch === currentVenueEpoch
+  ) {
+    return existing.promise;
+  }
 
-  const startGen = tzGeneration;
-  const flight = { gen: startGen, promise: null };
+  const startGlobalGen = tzGeneration;
+  const startVenueEpoch = currentVenueEpoch;
+  const flight = {
+    globalGen: startGlobalGen,
+    venueEpoch: startVenueEpoch,
+    invalidated: false,
+    promise: null,
+  };
   tzInFlight.set(key, flight);
   flight.promise = (async () => {
     let tz = DEFAULT_TIME_ZONE;
@@ -84,7 +99,11 @@ export async function fetchVenueTimeZone(client, venueId) {
         .maybeSingle();
       if (error) throw error;
       tz = venueTimeZone(data);
-      if (tzGeneration === startGen) {
+      if (
+        !flight.invalidated &&
+        tzGeneration === startGlobalGen &&
+        (tzEpochByVenue.get(key) || 0) === startVenueEpoch
+      ) {
         writeBoundedLru(cache, key, { tz, at: Date.now() }, TTL_MS);
       }
     } catch (err) {
@@ -194,12 +213,32 @@ export function clearVenueRolloverCache(venueId) {
   }
 }
 
-/** Test hook: forget memoised zones and rollover hours. */
-export function clearVenueTimeZoneCache() {
+/** Forget memoised time zone for a venue (or clear all memoised zones and rollover hours when omitted). */
+export function clearVenueTimeZoneCache(venueId) {
+  if (venueId !== undefined && venueId !== null && venueId !== '') {
+    const key = String(venueId);
+    cache.delete(key);
+    const activeFlight = tzInFlight.get(key);
+    if (activeFlight) {
+      activeFlight.invalidated = true;
+      tzInFlight.delete(key);
+    }
+    if (tzEpochByVenue.size >= MAX_VENUE_CACHE_ENTRIES && !tzEpochByVenue.has(key)) {
+      const oldest = tzEpochByVenue.keys().next().value;
+      if (oldest !== undefined) tzEpochByVenue.delete(oldest);
+      tzGeneration += 1;
+    }
+    tzEpochByVenue.set(key, (tzEpochByVenue.get(key) || 0) + 1);
+    return;
+  }
   tzGeneration += 1;
   rolloverGlobalGeneration += 1;
   cache.clear();
+  for (const flight of tzInFlight.values()) {
+    flight.invalidated = true;
+  }
   tzInFlight.clear();
+  tzEpochByVenue.clear();
   rolloverCache.clear();
   rolloverInFlight.clear();
   rolloverEpochByVenue.clear();

@@ -410,10 +410,24 @@ export function sanitizePublicEmbedPayload({
 const MAX_EMBED_FEED_INFLIGHT = 256;
 const _embedFeedInFlight = new Map();
 
-async function coalesceEmbedFeedBatch(venueId, loader) {
-  const key = String(venueId);
+function cloneEmbedOutcome(val) {
+  if (!val || typeof val !== 'object') return val;
+  if (typeof structuredClone === 'function') {
+    try {
+      return structuredClone(val);
+    } catch {
+      // Fall through to JSON clone
+    }
+  }
+  return JSON.parse(JSON.stringify(val));
+}
+
+async function coalesceEmbedFeedBatch(cacheKey, loader) {
+  const key = String(cacheKey);
   const existing = _embedFeedInFlight.get(key);
-  if (existing) return existing;
+  if (existing) {
+    return cloneEmbedOutcome(await existing);
+  }
   if (_embedFeedInFlight.size >= MAX_EMBED_FEED_INFLIGHT) {
     const oldestKey = _embedFeedInFlight.keys().next().value;
     if (oldestKey !== undefined) _embedFeedInFlight.delete(oldestKey);
@@ -428,7 +442,7 @@ async function coalesceEmbedFeedBatch(venueId, loader) {
     }
   })();
   _embedFeedInFlight.set(key, promise);
-  return promise;
+  return cloneEmbedOutcome(await promise);
 }
 
 export default async function handler(req, res) {
@@ -457,192 +471,218 @@ export default async function handler(req, res) {
       });
     }
 
+    const rawFeedType = Array.isArray(req.query.type)
+      ? req.query.type[0]
+      : (req.query.type ?? (Array.isArray(req.query.feed) ? req.query.feed[0] : req.query.feed));
+    const feedType = String(rawFeedType || 'all').trim().toLowerCase().slice(0, 32) || 'all';
+
     const supabase = getSupabase();
-    const lookbackIso = liveFreshCutoffIso();
 
-    const batchResults = await coalesceEmbedFeedBatch(venueId, () => Promise.all([
-      supabase
-        .from('poker_venues')
-        .select('id, name, city, state, logo_url, timezone, is_active, is_suppressed, canonical_venue_id')
-        .eq('id', venueId)
-        .maybeSingle(),
-      supabase
-        .from('commander_games')
-        .select('id, table_id, game_type, stakes, status, current_players, max_players, min_buyin, max_buyin, is_must_move')
-        .eq('venue_id', venueId)
-        .in('status', ['waiting', 'running'])
-        .gte('created_at', lookbackIso)
-        .order('created_at', { ascending: false })
-        .limit(100),
-      supabase
-        .from('commander_waitlist')
-        .select('id, game_type, stakes, status, estimated_wait_minutes')
-        .eq('venue_id', venueId)
-        .in('status', ['waiting', 'called'])
-        .gte('created_at', lookbackIso)
-        .limit(500),
-      // Active / in-flight tournaments (including multi-day Day-2 events started >24h ago)
-      supabase
-        .from('commander_tournaments')
-        .select('id, name, tournament_type, variant, status, buyin_amount, buyin_fee, guaranteed_pool, starting_chips, scheduled_start, current_entries, players_remaining, late_reg_open, settings')
-        .eq('venue_id', venueId)
-        .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
-        .is('settings->>test_batch', null)
-        .in('status', ['running', 'paused', 'final_table'])
-        .order('scheduled_start', { ascending: true })
-        .limit(25),
-      // Upcoming / registration tournaments within lookback window
-      supabase
-        .from('commander_tournaments')
-        .select('id, name, tournament_type, variant, status, buyin_amount, buyin_fee, guaranteed_pool, starting_chips, scheduled_start, current_entries, players_remaining, late_reg_open, settings')
-        .eq('venue_id', venueId)
-        .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
-        .is('settings->>test_batch', null)
-        .in('status', ['scheduled', 'registration'])
-        .gte('scheduled_start', lookbackIso)
-        .order('scheduled_start', { ascending: true })
-        .limit(25),
-      supabase
-        .from('commander_promotions')
-        .select('id, name, description, promotion_type, prize_type, prize_value, prize_description, start_date, end_date, start_time, end_time, days_of_week, is_featured, is_active, status, settings')
-        .eq('venue_id', venueId)
-        .eq('status', 'active')
-        .order('is_featured', { ascending: false })
-        .limit(25),
-      supabase
-        .from('commander_tables')
-        .select('id, table_number, status, game_type, stakes, max_seats, mode')
-        .eq('venue_id', venueId)
-        .limit(200),
-      supabase
-        .from('commander_venue_settings')
-        .select('table_house_rules:desk_customization->tc_config->table_house_rules')
-        .eq('venue_id', venueId)
-        .maybeSingle(),
-      supabase
-        .from('commander_table_sessions')
-        .select('id, table_number, status')
-        .eq('venue_id', venueId)
-        .in('status', ['active', 'paused', 'meal_break'])
-        .limit(500),
-      supabase
-        .from('commander_progressive_jackpots')
-        .select('id, name, current_amount, seed_amount, status')
-        .eq('venue_id', venueId)
-        .eq('status', 'active')
-        .limit(10),
-      supabase
-        .from('commander_high_hands')
-        .select('id, hand_rank, notes, cards, prize_amount, table_number, created_at, verified_at')
-        .eq('venue_id', venueId)
-        .not('verified_at', 'is', null)
-        .gte('created_at', lookbackIso)
-        .order('created_at', { ascending: false })
-        .limit(20),
-      // The room's own game names (short_code, name, stakes only); a failed read answers [].
-      readRoomGameCatalog(supabase, venueId),
-    ]));
+    const coalesced = await coalesceEmbedFeedBatch(`${venueId}:${feedType}`, async () => {
+      const lookbackIso = liveFreshCutoffIso();
+      const batchResults = await Promise.all([
+        supabase
+          .from('poker_venues')
+          .select('id, name, city, state, logo_url, timezone, is_active, is_suppressed, canonical_venue_id')
+          .eq('id', venueId)
+          .maybeSingle(),
+        supabase
+          .from('commander_games')
+          .select('id, table_id, game_type, stakes, status, current_players, max_players, min_buyin, max_buyin, is_must_move')
+          .eq('venue_id', venueId)
+          .in('status', ['waiting', 'running'])
+          .gte('created_at', lookbackIso)
+          .order('created_at', { ascending: false })
+          .limit(100),
+        supabase
+          .from('commander_waitlist')
+          .select('id, game_type, stakes, status, estimated_wait_minutes')
+          .eq('venue_id', venueId)
+          .in('status', ['waiting', 'called'])
+          .gte('created_at', lookbackIso)
+          .limit(500),
+        // Active / in-flight tournaments (including multi-day Day-2 events started >24h ago)
+        supabase
+          .from('commander_tournaments')
+          .select('id, name, tournament_type, variant, status, buyin_amount, buyin_fee, guaranteed_pool, starting_chips, scheduled_start, current_entries, players_remaining, late_reg_open, settings')
+          .eq('venue_id', venueId)
+          .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
+          .is('settings->>test_batch', null)
+          .in('status', ['running', 'paused', 'final_table'])
+          .order('scheduled_start', { ascending: true })
+          .limit(25),
+        // Upcoming / registration tournaments within lookback window
+        supabase
+          .from('commander_tournaments')
+          .select('id, name, tournament_type, variant, status, buyin_amount, buyin_fee, guaranteed_pool, starting_chips, scheduled_start, current_entries, players_remaining, late_reg_open, settings')
+          .eq('venue_id', venueId)
+          .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
+          .is('settings->>test_batch', null)
+          .in('status', ['scheduled', 'registration'])
+          .gte('scheduled_start', lookbackIso)
+          .order('scheduled_start', { ascending: true })
+          .limit(25),
+        supabase
+          .from('commander_promotions')
+          .select('id, name, description, promotion_type, prize_type, prize_value, prize_description, start_date, end_date, start_time, end_time, days_of_week, is_featured, is_active, status, settings')
+          .eq('venue_id', venueId)
+          .eq('status', 'active')
+          .order('is_featured', { ascending: false })
+          .limit(25),
+        supabase
+          .from('commander_tables')
+          .select('id, table_number, status, game_type, stakes, max_seats, mode')
+          .eq('venue_id', venueId)
+          .limit(200),
+        supabase
+          .from('commander_venue_settings')
+          .select('table_house_rules:desk_customization->tc_config->table_house_rules')
+          .eq('venue_id', venueId)
+          .maybeSingle(),
+        supabase
+          .from('commander_table_sessions')
+          .select('id, table_number, status')
+          .eq('venue_id', venueId)
+          .in('status', ['active', 'paused', 'meal_break'])
+          .limit(500),
+        supabase
+          .from('commander_progressive_jackpots')
+          .select('id, name, current_amount, seed_amount, status')
+          .eq('venue_id', venueId)
+          .eq('status', 'active')
+          .limit(10),
+        supabase
+          .from('commander_high_hands')
+          .select('id, hand_rank, notes, cards, prize_amount, table_number, created_at, verified_at')
+          .eq('venue_id', venueId)
+          .not('verified_at', 'is', null)
+          .gte('created_at', lookbackIso)
+          .order('created_at', { ascending: false })
+          .limit(20),
+        // The room's own game names (short_code, name, stakes only); a failed read answers [].
+        readRoomGameCatalog(supabase, venueId),
+      ]);
 
-    const [
-      venueRes,
-      gamesRes,
-      waitlistRes,
-      liveTournamentsRes,
-      upcomingTournamentsRes,
-      promotionsRes,
-      tablesRes,
-      settingsRes,
-      sessionsRes,
-      jackpotsRes,
-      highHandsRes,
-      gameCatalog,
-    ] = batchResults;
+      const [
+        venueRes,
+        gamesRes,
+        waitlistRes,
+        liveTournamentsRes,
+        upcomingTournamentsRes,
+        promotionsRes,
+        tablesRes,
+        settingsRes,
+        sessionsRes,
+        jackpotsRes,
+        highHandsRes,
+        gameCatalog,
+      ] = batchResults;
 
-    const { data: venue, error: venueError } = venueRes;
-    const { data: games, error: gamesError } = gamesRes;
-    const { data: waitlist, error: waitlistError } = waitlistRes;
-    const { data: liveTournaments, error: liveTournamentsError } = liveTournamentsRes;
-    const { data: upcomingTournaments, error: upcomingTournamentsError } = upcomingTournamentsRes;
-    const { data: promotions, error: promotionsError } = promotionsRes;
-    const { data: tables, error: tablesError } = tablesRes;
-    const { data: settingsRow, error: settingsError } = settingsRes;
-    const { data: activeSessions, error: sessionsError } = sessionsRes;
-    const { data: jackpots, error: jackpotsError } = jackpotsRes;
-    const { data: highHands, error: highHandsError } = highHandsRes;
+      const { data: venue, error: venueError } = venueRes;
+      const { data: games, error: gamesError } = gamesRes;
+      const { data: waitlist, error: waitlistError } = waitlistRes;
+      const { data: liveTournaments, error: liveTournamentsError } = liveTournamentsRes;
+      const { data: upcomingTournaments, error: upcomingTournamentsError } = upcomingTournamentsRes;
+      const { data: promotions, error: promotionsError } = promotionsRes;
+      const { data: tables, error: tablesError } = tablesRes;
+      const { data: settingsRow, error: settingsError } = settingsRes;
+      const { data: activeSessions, error: sessionsError } = sessionsRes;
+      const { data: jackpots, error: jackpotsError } = jackpotsRes;
+      const { data: highHands, error: highHandsError } = highHandsRes;
 
-    const outcome = lookupOutcome({ error: venueError, record: venue, noun: 'Venue' });
-    if (sendLookupFailure(res, outcome)) return;
-    if (!isPublicVenueRow(venue)) {
-      return res.status(404).json({
-        success: false,
-        error: { code: 'NOT_FOUND', message: 'Venue Not Found' },
+      const outcome = lookupOutcome({ error: venueError, record: venue, noun: 'Venue' });
+      if (outcome.kind !== 'ok') {
+        return { kind: 'lookup_failure', outcome };
+      }
+      if (!isPublicVenueRow(venue)) {
+        return {
+          status: 404,
+          publicCache: false,
+          payload: {
+            success: false,
+            error: { code: 'NOT_FOUND', message: 'Venue Not Found' },
+          },
+        };
+      }
+
+      const coreErrors = [
+        gamesError,
+        waitlistError,
+        liveTournamentsError,
+        upcomingTournamentsError,
+        promotionsError,
+        tablesError,
+        settingsError,
+        sessionsError,
+        jackpotsError,
+        highHandsError,
+      ].filter(Boolean);
+      if (coreErrors.length > 0) {
+        throw coreErrors[0];
+      }
+
+      const tournamentById = new Map();
+      for (const t of [...(liveTournaments || []), ...(upcomingTournaments || [])]) {
+        if (!isPublicTournamentRow(t)) continue;
+        const pubTournament = stripTournamentInternalFields(t);
+        const key = pubTournament.id != null ? String(pubTournament.id) : `${pubTournament.name || ''}:${pubTournament.scheduled_start || ''}`;
+        if (!tournamentById.has(key)) tournamentById.set(key, pubTournament);
+      }
+      const tournaments = Array.from(tournamentById.values())
+        .sort((a, b) => {
+          const aTime = a.scheduled_start ? Date.parse(a.scheduled_start) : 0;
+          const bTime = b.scheduled_start ? Date.parse(b.scheduled_start) : 0;
+          return (Number.isFinite(aTime) ? aTime : 0) - (Number.isFinite(bTime) ? bTime : 0);
+        })
+        .slice(0, 25);
+
+      const liveGames = mergeLiveTablesWithGames(tables || [], activeSessions || [], games || []);
+
+      const rawTableHouseRules =
+        settingsRow?.table_house_rules ||
+        settingsRow?.desk_customization?.tc_config?.table_house_rules ||
+        {};
+
+      const venueTodayKey = businessDateKey(new Date(), venueTimeZone(venue));
+      const activePromotions = (promotions || []).filter((p) => {
+        if (p.is_active === false) return false;
+        if (p.start_date && String(p.start_date).slice(0, 10) > venueTodayKey) return false;
+        if (p.end_date && String(p.end_date).slice(0, 10) < venueTodayKey) return false;
+        return true;
       });
-    }
 
-    const coreErrors = [
-      gamesError,
-      waitlistError,
-      liveTournamentsError,
-      upcomingTournamentsError,
-      promotionsError,
-      tablesError,
-      settingsError,
-      sessionsError,
-      jackpotsError,
-      highHandsError,
-    ].filter(Boolean);
-    if (coreErrors.length > 0) {
-      throw coreErrors[0];
-    }
+      const payload = sanitizePublicEmbedPayload({
+        venue,
+        games: liveGames,
+        waitlist: waitlist || [],
+        tournaments,
+        promotions: activePromotions,
+        tables: tables || [],
+        tableHouseRules: rawTableHouseRules,
+        jackpots: jackpots || [],
+        highHands: highHands || [],
+        gameCatalog,
+      });
 
-    const tournamentById = new Map();
-    for (const t of [...(liveTournaments || []), ...(upcomingTournaments || [])]) {
-      if (!isPublicTournamentRow(t)) continue;
-      const pubTournament = stripTournamentInternalFields(t);
-      const key = pubTournament.id != null ? String(pubTournament.id) : `${pubTournament.name || ''}:${pubTournament.scheduled_start || ''}`;
-      if (!tournamentById.has(key)) tournamentById.set(key, pubTournament);
-    }
-    const tournaments = Array.from(tournamentById.values())
-      .sort((a, b) => {
-        const aTime = a.scheduled_start ? Date.parse(a.scheduled_start) : 0;
-        const bTime = b.scheduled_start ? Date.parse(b.scheduled_start) : 0;
-        return (Number.isFinite(aTime) ? aTime : 0) - (Number.isFinite(bTime) ? bTime : 0);
-      })
-      .slice(0, 25);
-
-    const liveGames = mergeLiveTablesWithGames(tables || [], activeSessions || [], games || []);
-
-    const rawTableHouseRules =
-      settingsRow?.table_house_rules ||
-      settingsRow?.desk_customization?.tc_config?.table_house_rules ||
-      {};
-
-    const venueTodayKey = businessDateKey(new Date(), venueTimeZone(venue));
-    const activePromotions = (promotions || []).filter((p) => {
-      if (p.is_active === false) return false;
-      if (p.start_date && String(p.start_date).slice(0, 10) > venueTodayKey) return false;
-      if (p.end_date && String(p.end_date).slice(0, 10) < venueTodayKey) return false;
-      return true;
+      return {
+        status: 200,
+        publicCache: true,
+        payload: {
+          success: true,
+          data: payload,
+        },
+      };
     });
 
-    const payload = sanitizePublicEmbedPayload({
-      venue,
-      games: liveGames,
-      waitlist: waitlist || [],
-      tournaments,
-      promotions: activePromotions,
-      tables: tables || [],
-      tableHouseRules: rawTableHouseRules,
-      jackpots: jackpots || [],
-      highHands: highHands || [],
-      gameCatalog,
-    });
+    if (coalesced.kind === 'lookup_failure') {
+      sendLookupFailure(res, coalesced.outcome);
+      return;
+    }
 
-    res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');
-    return res.status(200).json({
-      success: true,
-      data: payload,
-    });
+    if (coalesced.publicCache) {
+      res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');
+    }
+    return res.status(coalesced.status).json(coalesced.payload);
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[public/embed-feed] API error:', err?.message || err);

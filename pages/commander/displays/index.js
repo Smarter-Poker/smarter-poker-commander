@@ -954,7 +954,7 @@ export default function DisplayManagement() {
   };
 
   // Add A TV: the code on the TV plus the channel it should show.
-  const handleAddTv = async ({ code, mode, eventId, name }) => {
+  const handleAddTv = async ({ code, mode, eventId, name, screens }) => {
     if (!venueId) return false;
     const taken = new Set(devices.map((d) => String(d.device_name || '').trim().toLowerCase()));
     let label = name;
@@ -970,6 +970,7 @@ export default function DisplayManagement() {
           device_name: label,
           display_mode: mode,
           ...(mode === 'clock' && eventId ? { clock_tournament_id: eventId } : {}),
+          ...(mode === 'rotation' && screens ? { rotation_screens: screens } : {}),
         }),
       });
       const json = await res.json().catch(() => null);
@@ -989,9 +990,14 @@ export default function DisplayManagement() {
     }
   };
 
-  const handleChangeChannel = (dev, mode, eventId = null) => handleUpdateDeviceConfig(
+  const handleChangeChannel = (dev, mode, eventId = null, screens = null) => handleUpdateDeviceConfig(
     dev.device_id,
-    { display_mode: mode, clock_tournament_id: mode === 'clock' ? eventId : null },
+    {
+      display_mode: mode,
+      clock_tournament_id: mode === 'clock' ? eventId : null,
+      // Rotating always says what it rotates: the mode alone replayed whatever short list was saved.
+      ...(mode === 'rotation' && screens ? { rotation_screens: screens } : {}),
+    },
     'Channel Changed'
   );
 

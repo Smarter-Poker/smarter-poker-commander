@@ -15,7 +15,7 @@ vi.mock('../../src/lib/commander/commanderFetch', () => ({ commanderFetch: (...a
 
 import MemberPageIdScan from '../../src/components/commander/members/MemberPageIdScan';
 import { HARDWARE_SCAN_EVENT, attachWindowHardwareWedge } from '../../src/lib/commander/hardwareWedge';
-import { consumePendingAamvaMember } from '../../src/lib/commander/scanFeedback';
+import { consumePendingAamvaMember, consumePendingIdScan, stashPendingAamvaMember } from '../../src/lib/commander/scanFeedback';
 
 const RAW = '@\nANSI 636015090002DL00410288ZT03290015DLDAQTX90817263\nDCSRAMIREZ\nDACELENA\nDBB07141988\nDBA07142041\nDAJTX\nDCGUSA\r';
 const staff = { id: 's1', venue_id: 12 };
@@ -106,6 +106,33 @@ describe('scan from anywhere on a member page', () => {
     expect(event.defaultPrevented).toBe(true);
     expect(h.fetch).not.toHaveBeenCalled();
     expect(notices.at(-1).text).toMatch(/Close The Open Window/);
+  });
+
+  it('carries the flatbed pictures to Add Member, for the same person only, once', () => {
+    const images = { front: 'data:image/jpeg;base64,AAAA' };
+    stashPendingAamvaMember({ first_name: 'Elena' }, staff, { images, portraitPhotoUrl: 'data:image/jpeg;base64,BBBB', portraitQuality: { ok: true }, sideKey: 'front' });
+    expect(consumePendingIdScan(staff)).toEqual({
+      fields: { first_name: 'Elena' }, meta: {}, source: 'scanner',
+      idImages: images, portraitPhotoUrl: 'data:image/jpeg;base64,BBBB', portraitQuality: { ok: true }, flatbedSide: 'front',
+    });
+    expect(consumePendingIdScan(staff)).toBeNull();
+    stashPendingAamvaMember({ first_name: 'Elena' }, staff, { images });
+    expect(consumePendingIdScan({ id: 'other', venue_id: 12 })).toBeNull();
+    const page = fs.readFileSync('src/components/commander/members/MemberPageIdScan.jsx', 'utf8');
+    expect(page).toContain('lookup(result.fields, result)');
+    expect(page).toContain('addNew(choice.fields, choice.pictures)');
+    expect(fs.readFileSync('pages/commander/members.js', 'utf8')).toContain('setPendingScannedId(waitingScan)');
+  });
+
+  it('a second scan while the first is still being checked says so', async () => {
+    let finish;
+    h.fetch = vi.fn(() => new Promise((resolve) => { finish = () => resolve(res(200, { success: true, data: { member: { id: 'current' } } })); }));
+    mount();
+    await scan();
+    await scan();
+    expect(h.fetch).toHaveBeenCalledTimes(1);
+    expect(notices.at(-1).text).toMatch(/Still Checking The Last ID/);
+    await act(async () => { finish(); });
   });
 
   it('does nothing for a role that cannot look up members', async () => {

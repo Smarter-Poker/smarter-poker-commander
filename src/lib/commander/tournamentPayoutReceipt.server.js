@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { getTournamentInvestment } from './tournamentInvestment.server';
 import { buildTournamentPayoutDueReceipt } from './tournamentPayoutReceipts';
+import { entryPlayerName } from './tournamentTicket';
 
 const BUST_PAYOUT_SOURCE = 'tournament_bust_payout';
 
@@ -29,7 +30,7 @@ export async function enqueueRecordedBustPayout(supabase, { tournament, entry, s
     const hash = createHash('sha256')
       .update(JSON.stringify([BUST_PAYOUT_SOURCE, tournament.id, evidence])).digest('hex');
     const id = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
-    const name = entry.profiles?.display_name || entry.player_name || 'Player';
+    const name = entryPlayerName(entry);
     const receipt = buildTournamentPayoutDueReceipt({
       venueName: venue?.name, venueLogoUrl: settings?.club_logo_url,
       tournamentName: tournament.name, playerName: name,

@@ -39,7 +39,7 @@ async function room(context: BrowserContext, baseURL: string | undefined, events
         return ok({ device_id: body.device_id });
       }
       const target = tvs.find((d) => path === `/displays/${d.device_id}/config`);
-      if (target) Object.assign(target, { display_mode: body.display_mode, clock_tournament_id: body.clock_tournament_id ?? null });
+      if (target) Object.assign(target, { display_mode: body.display_mode, clock_tournament_id: body.clock_tournament_id ?? null, ...(body.rotation_screens ? { rotation_screens: body.rotation_screens } : {}) });
       return ok({});
     }
     if (path === '/displays') return ok({ displays: tvs });
@@ -118,3 +118,88 @@ test('a live TV that is not full screen says to press OK, and stops saying it on
   await expect(card).not.toContainText('Not Full Screen');
 });
 
+const ALL_SCREENS = ['waitlist', 'live_clock', 'high_hand', 'promotions', 'leaderboard', 'tables', 'freerolls', 'announcements'];
+
+test('a tap anywhere in a live TV frame opens its channels, and the current one is lit', async ({ page, context, baseURL }) => {
+  const { tvs, writes } = await room(context, baseURL, EVENTS);
+  Object.assign(tvs[1], { display_mode: 'clock' }); // follows the room, no event pinned
+  await page.goto('/commander/displays');
+  const card = page.getByTestId('live-tv-tv-wait');
+  const channels = card.getByRole('group', { name: 'Channels' });
+  for (const spot of ['heading', 'status', 'corner'] as const) {
+    if (spot === 'heading') await card.getByRole('heading', { name: 'Waiting List TV' }).click();
+    if (spot === 'status') await card.getByText('Live', { exact: true }).click();
+    if (spot === 'corner') await card.click({ position: { x: 6, y: 6 } });
+    await expect(channels).toBeVisible();
+    await expect(channels.getByRole('button', { name: 'Tournament Clock' })).toHaveAttribute('aria-pressed', 'true');
+    await card.getByRole('button', { name: 'Back' }).click();
+    await expect(channels).toHaveCount(0);
+  }
+  // The button still works from a keyboard, a disconnected TV keeps its code box, and looking changes nothing.
+  await card.getByRole('button', { name: 'Change Channel On Waiting List TV' }).press('Enter');
+  await expect(channels).toBeVisible();
+  await page.getByTestId('live-tv-tv-old').getByRole('heading').click();
+  await expect(page.getByTestId('live-tv-tv-old').getByRole('group', { name: 'Channels' })).toHaveCount(0);
+  expect(writes.filter((w) => w.path.endsWith('/config'))).toEqual([]);
+});
+
+test('a locked TV does not open', async ({ page, context, baseURL }) => {
+  const { tvs } = await room(context, baseURL);
+  Object.assign(tvs[1], { assignment_locked: true });
+  await page.goto('/commander/displays');
+  const card = page.getByTestId('live-tv-tv-wait');
+  await expect(card).toContainText('Channel Locked');
+  await card.getByRole('heading').click();
+  await expect(card.getByRole('group', { name: 'Channels' })).toHaveCount(0);
+});
+
+test('Rotate Some sends the picked displays in tap order, and Rotate All really sends all of them', async ({ page, context, baseURL }) => {
+  const { tvs, writes } = await room(context, baseURL);
+  Object.assign(tvs[1], { rotation_screens: ['waitlist', 'high_hand', 'promotions'] }); // the short list Rotate All used to replay
+  await page.goto('/commander/displays');
+  const card = page.getByTestId('live-tv-tv-wait');
+  const last = () => writes.filter((w) => w.path === '/displays/tv-wait/config').at(-1)?.body;
+  await card.click({ position: { x: 6, y: 6 } });
+  await card.getByRole('button', { name: 'Rotate All' }).click();
+  await expect(card).toContainText('Rotating All');
+  expect(last()).toMatchObject({ display_mode: 'rotation', rotation_screens: ALL_SCREENS });
+
+  await card.click({ position: { x: 6, y: 6 } });
+  await card.getByRole('button', { name: 'Rotate Some' }).click();
+  const displays = card.getByRole('group', { name: 'Displays To Rotate' });
+  await expect(card.getByRole('button', { name: 'Pick At Least 2' })).toBeDisabled();
+  await displays.getByRole('button', { name: 'High Hand' }).click();
+  await expect(card.getByRole('button', { name: 'Pick At Least 2' })).toBeDisabled();
+  for (const name of ['Waiting List', 'Leaderboard', 'Tournament Clock']) await displays.getByRole('button', { name }).click();
+  await displays.getByRole('button', { name: 'Leaderboard' }).click(); // a second tap takes it off
+  await card.getByRole('button', { name: 'Start Rotating' }).click();
+  await expect(card).toContainText('Rotating Some');
+  expect(last()).toMatchObject({ display_mode: 'rotation', clock_tournament_id: null, rotation_screens: ['high_hand', 'waitlist', 'live_clock'] });
+
+  // Opening it again shows what the TV rotates now.
+  await card.click({ position: { x: 6, y: 6 } });
+  await expect(card.getByRole('button', { name: 'Rotate Some' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(card.getByRole('button', { name: 'Rotate All' })).toHaveAttribute('aria-pressed', 'false');
+  await card.getByRole('button', { name: 'Rotate Some' }).click();
+  await expect(displays.getByRole('button', { name: 'High Hand' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(displays.getByRole('button', { name: 'Leaderboard' })).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('a screen Settings put in the rotation stays listed, and a new TV can rotate some', async ({ page, context, baseURL }) => {
+  const { tvs, writes } = await room(context, baseURL);
+  Object.assign(tvs[1], { display_mode: 'rotation', rotation_screens: ['waitlist', 'dealers'] });
+  await page.goto('/commander/displays');
+  const card = page.getByTestId('live-tv-tv-wait');
+  await card.click({ position: { x: 6, y: 6 } });
+  await card.getByRole('button', { name: 'Rotate Some' }).click();
+  await expect(card.getByRole('group', { name: 'Displays To Rotate' }).getByRole('button', { name: /Dealer/ })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Add A TV' }).click();
+  const add = page.getByTestId('add-tv');
+  await add.getByLabel('Code From The TV').fill('ABC234');
+  await add.getByRole('button', { name: 'Rotate Some' }).click();
+  await add.getByRole('button', { name: 'Promotions' }).click();
+  await add.getByRole('button', { name: 'Free Rolls' }).click();
+  await add.getByRole('button', { name: 'Start Rotating' }).click();
+  await expect(add).toHaveCount(0);
+  expect(writes.find((w) => w.path === '/displays/pair')?.body).toMatchObject({ display_mode: 'rotation', device_name: 'Rotating TV', rotation_screens: ['promotions', 'freerolls'] });
+});

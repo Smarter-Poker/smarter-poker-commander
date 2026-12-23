@@ -12,6 +12,7 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { enqueueSeatChangeReceipts } from '../../../../src/lib/commander/printQueue';
 import { rowConflict, countCollisions } from '../../../../src/lib/commander/dbErrors';
+import { issueTournamentTicket } from '../../../../src/lib/commander/tournamentTicketToken';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
 import { sendSMS, isTwilioConfigured } from '../../../../src/lib/commander/twilio';
@@ -502,6 +503,7 @@ export default async function handler(req, res) {
         to_seat: r.to_seat,
         chips: r.chips,
         timestamp: r.moved_at,
+        seat_ticket: issueTournamentTicket({ venueId: tournament.venue_id, tournamentId, entryId: r.entry_id }),
         seat_slip_reference: createSeatSlipReference({
           venueId: tournament.venue_id,
           tournamentId,

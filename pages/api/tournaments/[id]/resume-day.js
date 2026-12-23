@@ -30,6 +30,7 @@ import { logAction } from '../../../../src/lib/commander/audit';
 import { enqueuePrintJob } from '../../../../src/lib/commander/printQueue';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { rowConflict, countCollisions } from '../../../../src/lib/commander/dbErrors';
+import { issueTournamentTicket } from '../../../../src/lib/commander/tournamentTicketToken';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
 import { resumedDayClockState } from '../../../../src/lib/commander/dayClock';
@@ -470,6 +471,7 @@ export default async function handler(req, res) {
       to_table: a.table_number,
       to_seat: a.seat_number,
       chips: a.chips,
+      seat_ticket: issueTournamentTicket({ venueId: tournament.venue_id, tournamentId, entryId: a.entry_id }),
       timestamp: resumedAt
     }));
 

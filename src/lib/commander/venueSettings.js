@@ -7,6 +7,31 @@
  */
 import { createClient } from '../supabaseServerClient';
 import { requireServiceRoleKey } from './serviceRoleKey';
+import {
+  clearVenueSettingsCache,
+  cloneVenueSettingsValue,
+  readVenueSettingsWithCache,
+} from './venueSettingsCache';
+
+export { clearVenueSettingsCache };
+
+export const VENUE_SETTINGS_SELECT_COLUMNS = [
+  'default_wait_time_per_player',
+  'auto_refresh_interval',
+  'late_reg_levels',
+  'default_starting_chips',
+  'max_waitlist_size',
+  'max_tables',
+  'default_seats_per_table',
+  'show_player_names_on_display',
+  'default_game_type',
+  'default_stakes',
+  'time_billing_rate',
+  'sms_notifications_enabled',
+  'push_notifications_enabled',
+  'call_timeout_minutes',
+  'tc_config:desk_customization->tc_config',
+].join(', ');
 
 export const SETTING_DEFAULTS = Object.freeze({
   default_wait_time_per_player: 15,
@@ -100,9 +125,12 @@ export function renderSmsTemplate(template, { venue, timeout } = {}) {
 /** Effective settings from a commander_venue_settings row (pure). */
 export function effectiveVenueSettings(row) {
   const r = row && typeof row === 'object' ? row : {};
-  const tc = r.desk_customization && typeof r.desk_customization === 'object'
-    && r.desk_customization.tc_config && typeof r.desk_customization.tc_config === 'object'
-    ? r.desk_customization.tc_config : {};
+  const rawTc = r.tc_config !== undefined
+    ? r.tc_config
+    : (r.desk_customization && typeof r.desk_customization === 'object'
+        ? r.desk_customization.tc_config
+        : null);
+  const tc = rawTc && typeof rawTc === 'object' && !Array.isArray(rawTc) ? rawTc : {};
   const d = SETTING_DEFAULTS;
   const maxWait = num(r.max_waitlist_size, d.max_waitlist_size);
   const maxTables = num(r.max_tables, d.max_tables);
@@ -136,8 +164,6 @@ export function effectiveVenueSettings(row) {
   };
 }
 
-const TTL_MS = 30 * 1000;
-const cache = new Map();
 let _sb = null;
 function sb() {
   if (!_sb) {
@@ -150,30 +176,28 @@ function sb() {
 
 /** Load a room's effective settings. Never throws: a failed read gives defaults. */
 export async function loadVenueSettings(venueId, client = null) {
-  const key = String(venueId ?? '');
-  if (!key) return effectiveVenueSettings(null);
-  const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < TTL_MS) return hit.value;
-  let value = effectiveVenueSettings(null);
+  const key = String(venueId ?? '').trim();
+  if (!key) return cloneVenueSettingsValue(effectiveVenueSettings(null));
   try {
-    const { data, error } = await (client || sb())
-      .from('commander_venue_settings')
-      .select('*')
-      .eq('venue_id', venueId)
-      .maybeSingle();
-    if (error) throw error;
-    value = effectiveVenueSettings(data);
-    cache.set(key, { at: Date.now(), value });
+    const db = client || sb();
+    return await readVenueSettingsWithCache(db, key, Date.now(), async () => {
+      try {
+        const { data, error } = await db
+          .from('commander_venue_settings')
+          .select(VENUE_SETTINGS_SELECT_COLUMNS)
+          .eq('venue_id', venueId)
+          .maybeSingle();
+        if (error) throw error;
+        return { cacheable: true, value: effectiveVenueSettings(data) };
+      } catch (err) {
+        console.warn('[venueSettings] read failed, using defaults:', err?.message || err);
+        return { cacheable: false, value: effectiveVenueSettings(null) };
+      }
+    });
   } catch (err) {
     console.warn('[venueSettings] read failed, using defaults:', err?.message || err);
+    return cloneVenueSettingsValue(effectiveVenueSettings(null));
   }
-  return value;
-}
-
-/** Forget cached settings for a room (call after a save). */
-export function clearVenueSettingsCache(venueId) {
-  if (venueId === undefined) cache.clear();
-  else cache.delete(String(venueId));
 }
 
 /**

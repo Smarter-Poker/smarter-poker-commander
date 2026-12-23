@@ -258,7 +258,7 @@ describe('TV board reads', () => {
     expect(page).not.toMatch(/function gameLabel\(/);
     expect(page).toContain("entries.filter(e => e.status === 'waiting')");
     expect(page).toContain("tr('Feeder List')");
-    expect(read('pages/api/displays/room-board.js')).toContain("req.query.section === 'board-extras'");
+    expect(read('pages/api/displays/room-board.js')).toContain("rawSection === 'board-extras'");
     // The dealer rotation and table break strip stays in the bottom bar, below the waiting lists and their feeder lists.
     expect(page.indexOf('styles.feederHead')).toBeLessThan(page.indexOf('<FloorStatusStrip'));
     expect(page.indexOf('<FloorStatusStrip')).toBeGreaterThan(page.indexOf('className={styles.bottomBar}'));

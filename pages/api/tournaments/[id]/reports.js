@@ -23,6 +23,7 @@ import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commande
 import { isTournamentDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
 import { computeTotalPausedMs } from './clock';
+import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
 
 const TOURNAMENT_CORRECTION_ACTIONS = ['ticket_correction', 'seat_correction', 'correct_chip_count'];
 
@@ -168,7 +169,7 @@ async function registrationReport(req, res, tournamentId, staff) {
             : hasBounties(tournament)
             ? nonCancelled
                 .map(e => ({
-                    player_name: e.profiles?.display_name || e.player_name || 'Player',
+                    player_name: entryPlayerName(e),
                     player_id: e.player_id || null,
                     entry_id: e.id,
                     status: e.status || null,
@@ -397,7 +398,7 @@ async function activityReport(req, res, tournamentId, staff) {
         // Build activity timeline
         const activities = [];
         (entries || []).forEach(e => {
-            const name = e.profiles?.display_name || e.player_name || 'Unknown';
+            const name = entryPlayerName(e, undefined, 'Unknown');
 
             // Registration event
             if (e.registered_at) {

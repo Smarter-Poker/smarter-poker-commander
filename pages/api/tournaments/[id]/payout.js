@@ -42,6 +42,7 @@ import {
   buildPreFinalTableActionSwaps,
 } from '../../../../src/lib/commander/tournamentOperationsWave5';
 import { applyTournamentSettingsPatch } from '../../../../src/lib/commander/tournamentSettingsPatch';
+import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
 
 // 2026-12-10 route audit (CMD-B). Recording what a place is paid, saving a
 // deal and clearing one were open to every staff session: a dealer, brush or
@@ -701,7 +702,7 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
       const wave5DealComparison = buildFinalTableDealComparison({
         players: activeForDeal.map((e) => ({
           player_id: e.player_id || e.id,
-          player_name: e.profiles?.display_name || e.player_name || 'Player',
+          player_name: entryPlayerName(e),
           chips: Number(e.current_chips) || 0,
         })),
         remainingPayouts: remainingPayoutAmounts,
@@ -757,7 +758,7 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
       calculated.forEach(slot => {
         const match = eliminated.find(e => e.finish_position === slot.position);
         if (match) {
-          slot.player_name = match.profiles?.display_name || match.player_name;
+          slot.player_name = entryPlayerName(match);
           slot.player_id = match.player_id;
           // 2026-07-25 audit fix: carry entry_id so bulk saves can target the entry row
           slot.entry_id = match.id;
@@ -774,7 +775,7 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
       calculated.forEach(slot => {
         if (!slot.entry_id && !slot.player_id && activeIdx < activeEntries.length) {
           const e = activeEntries[activeIdx++];
-          slot.player_name = e.profiles?.display_name || e.player_name;
+          slot.player_name = entryPlayerName(e);
           slot.player_id = e.player_id || null;
           slot.entry_id = e.id;
           slot.is_projected = true;
@@ -1099,7 +1100,7 @@ async function handleCalculateDeal(req, res, tournamentId, staff) {
         dealPlayers = activeEntries.map((e) => ({
           id: e.id,
           entry_id: e.id,
-          name: e.profiles?.display_name || e.player_name || 'Player',
+          name: entryPlayerName(e),
           chips: Number(e.current_chips) || 0,
         }));
       }
@@ -1678,7 +1679,7 @@ async function handleExpressPayoutQueue(req, res, tournamentId, staff) {
         const gross = Number(e.payout_amount) || 0;
         const buyinCost = entryBuyinCost(tournament, e);
         const netWinnings = Math.max(0, Math.round(((gross - buyinCost) + Number.EPSILON) * 100) / 100);
-        const pName = e.profiles?.display_name || e.player_name || 'Player';
+        const pName = entryPlayerName(e);
         const taxForms = e?.metadata?.tax_forms_summary || buildTaxComplianceFormsSummary({
           playerName: pName,
           tinProvided: e?.metadata?.tin_provided !== false,

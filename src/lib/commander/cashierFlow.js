@@ -80,6 +80,11 @@ export const IDLE_LOOKUP = Object.freeze({ returnTo: null });
  */
 export const LOOKUP_OUTCOMES = Object.freeze(['selected', 'cancelled', 'failed', 'voucher', 'card_not_found']);
 
+/** Is some flow waiting for the player this lookup finds? */
+export function isLookupPending(state) {
+  return Boolean(state?.returnTo);
+}
+
 /** Begin a lookup. An unknown or missing flow means "return nowhere". */
 export function startLookup(returnTo = null) {
   return isCashierFlow(returnTo) ? Object.freeze({ returnTo }) : IDLE_LOOKUP;
