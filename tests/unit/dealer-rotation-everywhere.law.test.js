@@ -122,6 +122,9 @@ describe('staff screens hear a push made on another device', () => {
       expect(read(f), f).toMatch(/useDealerRotationSignal\(/);
       expect(read(f), f).not.toMatch(/^import .*tvRealtime/m);
     }
-    expect(read('src/lib/commander/useDealerRotationSignal.js')).not.toMatch(/^import .*tvRealtime/m);
+    // The dashboard went 10 bytes over its first-load budget with the listener inline.
+    const hook = read('src/lib/commander/useDealerRotationSignal.js');
+    expect(hook).toContain("import('./dealerRotationSignal')");
+    expect(hook.match(/^import /gm)).toHaveLength(1);
   });
 });

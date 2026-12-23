@@ -37,3 +37,11 @@ The migration `20261223070500` installs through the protected applier, outside t
 `tests/unit/dealer-down-alerts.test.js`, `tests/unit/dealer-down-length-room-setting.test.js`,
 `tests/unit/dealer-rotation-everywhere.law.test.js`, and the
 dealer rotation board test in `tests/e2e/cobalt-dashboard.spec.ts`.
+
+## Dashboard first load
+
+CI's page-weight budget stopped this change: `/commander/dashboard` was 0.01 kB
+over. Main was already within 0.01 kB of the limit, so the extra lazy chunk here
+was enough. The limit is unchanged. The Hard Stop countdown, which only charity
+rooms use, now loads with the dashboard's live panel, and the dealer listener
+loads after first paint. `dashboard-first-load.law.test.js` pins it.

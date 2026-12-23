@@ -30,7 +30,6 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import styles from '../../src/components/commander/dashboard/CobaltDashboard.module.css';
 import { PageHeaderSlotContext } from '@smarter-poker/commander-shared/components/commander/shared/PageHeaderSlot';
 import { apiData, readJson } from '../../src/lib/commander/apiShape';
-import { browserTimeZone, zonedParts } from '../../src/lib/commander/businessDate';
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 import { scopedVenueName, venueKey } from '../../src/lib/commander/venueDisplayName';
 const VenueDeskArtwork = dynamic(() => import('../../src/components/commander/dashboard/DashboardLive').then(module => module.VenueDeskArtwork), {
@@ -97,35 +96,6 @@ export function isValidPinStaffSession(sessionData) {
 
 function stripQuery(href) {
   return String(href || '').split('?')[0];
-}
-
-function formatClock24To12(h, m) {
-  const hour = Number(h) || 0;
-  const min = Number(m) || 0;
-  const ampm = hour >= 12 ? 'PM' : 'AM';
-  const h12 = hour % 12 || 12;
-  return `${h12}:${String(min).padStart(2, '0')} ${ampm}`;
-}
-
-export function computeHardStopCountdown(hardStopTime, timeZone, nowDate = new Date()) {
-  if (!hardStopTime || typeof hardStopTime !== 'string') return null;
-  const parts = hardStopTime.split(':').map(Number);
-  const h = parts[0];
-  const m = parts[1];
-  if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
-  const tz = timeZone || browserTimeZone();
-  const zp = zonedParts(nowDate, tz);
-  if (!zp) return null;
-  const nowMinutes = zp.hour * 60 + zp.minute;
-  const stopMinutes = h * 60 + m;
-  let diff = stopMinutes - nowMinutes;
-  if (diff <= 0) diff += 24 * 60;
-  return {
-    enabled: true,
-    time: hardStopTime,
-    minutesLeft: diff,
-    timeFormatted: formatClock24To12(h, m),
-  };
 }
 
 /* ─────────────────────────────────────────────────
@@ -448,6 +418,9 @@ export default function CommanderDashboard() {
         setVenueIdentity({ id: venueKey(venueId), name: scopedVenueName(venueId, settings.venue_profile) });
       }
       if (canHardStop && settings.hard_stop_available !== false && settings.hard_stop_enabled && settings.hard_stop_time) {
+        // Charity rooms only, so it travels with the live panel that shows it.
+        const { computeHardStopCountdown } = await import('../../src/components/commander/dashboard/DashboardLive');
+        if (signal?.aborted || request !== settingsRequest.current) return;
         const countdown = computeHardStopCountdown(settings.hard_stop_time, venueTimeZone);
         setHardStop(countdown ? { ...countdown, venueId: venueKey(venueId) } : null);
       } else {
