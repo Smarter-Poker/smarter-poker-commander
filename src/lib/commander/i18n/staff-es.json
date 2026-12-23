@@ -18724,5 +18724,13 @@
   "Tables That Fed T{{1}} Then Feed T{{2}}: {{3}}": "Las mesas que alimentaban la M{{1}} pasan a alimentar la M{{2}}: {{3}}",
   "Two Games": "Dos partidas",
   "T{{1}} Into T{{2}}": "M{{1}} hacia M{{2}}",
-  "T{{1}} Leaves The Must-Move Chain. Tables That Fed It Feed The Table It Fed. Waiting Players Stay With {{2}}": "La M{{1}} sale de la cadena must-move. Las mesas que la alimentaban pasan a alimentar la mesa que ella alimentaba. Los jugadores en espera siguen con {{2}}."
+  "T{{1}} Leaves The Must-Move Chain. Tables That Fed It Feed The Table It Fed. Waiting Players Stay With {{2}}": "La M{{1}} sale de la cadena must-move. Las mesas que la alimentaban pasan a alimentar la mesa que ella alimentaba. Los jugadores en espera siguen con {{2}}.",
+  "Could Not Rename The Game. Please Try Again": "No se pudo renombrar la partida. Inténtalo de nuevo",
+  "Could Not Split The Table. Please Try Again": "No se pudo separar la mesa. Inténtalo de nuevo",
+  "Could Not Break The Table. Please Try Again": "No se pudo cerrar la mesa. Inténtalo de nuevo",
+  "T{{1}} Is Now {{2}}": "M{{1}} ahora es {{2}}",
+  "Table Broken: {{1}} Moved, {{2}} On The Waitlist": "Mesa cerrada: {{1}} movidos, {{2}} en lista de espera",
+  "Rename Game": "Renombrar partida",
+  "Split A Table Out": "Separar una mesa",
+  "This Game Is Running. The New Name Goes To Its Tables, Its Tablets And Everyone Waiting, Together": "Esta partida está en curso. El nuevo nombre pasa a sus mesas, sus tabletas y a todos los que esperan, a la vez"
 }

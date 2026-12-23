@@ -56,6 +56,8 @@ const CloseGameDialog = dynamic(() => import('../../../src/components/commander/
 const MergeGameDialog = dynamic(() => import('../../../src/components/commander/waitlist/MergeGameDialog'), { ssr: false });
 const MergePrompt = dynamic(() => import('../../../src/components/commander/waitlist/MergePrompt'), { ssr: false });
 const UndoMergeBar = dynamic(() => import('../../../src/components/commander/waitlist/UndoMergeBar'), { ssr: false });
+const SplitTableDialog = dynamic(() => import('../../../src/components/commander/waitlist/SplitTableDialog'), { ssr: false });
+const BreakFeederDialog = dynamic(() => import('../../../src/components/commander/waitlist/BreakFeederDialog'), { ssr: false });
 const RunningGameSheet = dynamic(() => import('../../../src/components/commander/waitlist/RunningGameSheet'), { ssr: false });
 const WaitlistSecondaryModals = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistSecondaryModals'), { ssr: false });
 const TableDemandAdvisorPanel = dynamic(() => import('../../../src/components/commander/floor/TableDemandAdvisorPanel'), { ssr: false });
@@ -244,6 +246,8 @@ export default function WaitlistDesk() {
   const [mergeGame, setMergeGame] = useState(null);
   const [tableView, setTableView] = useState(null);
   const [splitLists, setSplitLists] = useState([]);
+  const [splitGame, setSplitGame] = useState(null);
+  const [breakFeeder, setBreakFeeder] = useState(null);
   const [lastMerge, setLastMerge] = useState(null);
   const [showAddGame, setShowAddGame] = useState(false);
   const [newGameType, setNewGameType] = useState('');
@@ -270,7 +274,7 @@ export default function WaitlistDesk() {
   const searchInputRef = useRef(null);
   const initialCustomRef = useRef(null);
   const waitlistsRef = useRef({ desktop: [], mobile: [] });
-  const modalOpen = Boolean(priorityMove || seatModal || showAddWalkIn || showAddGame || closeGame || mergeGame || tableView || editGame || showTableChanges || showSettings || showHistory || showFairnessAudit || showRuleTagsDrawer);
+  const modalOpen = Boolean(priorityMove || seatModal || showAddWalkIn || showAddGame || closeGame || mergeGame || tableView || splitGame || breakFeeder || editGame || showTableChanges || showSettings || showHistory || showFairnessAudit || showRuleTagsDrawer);
   const handleCallRef = useRef(null);
 
   useEffect(() => {
@@ -1099,76 +1103,38 @@ export default function WaitlistDesk() {
   const handleRenameGame = async () => {
     if (!club.current()) return showBanner('none', CLUB_CHANGED);
     if (!editGame || renameGameRef.current) return;
-    const { oldLabel, gameType, stakes } = editGame;
-    const newGameType = (gameType || '').trim().toUpperCase();
-    const newStakes = (stakes || '').trim();
-    if (!newGameType || !newStakes) return;
+    const { renamePlan } = await import('../../../src/lib/commander/waitlistRename');
+    const plan = renamePlan(editGame.oldLabel, editGame.gameType, editGame.stakes, allGames.map(([label]) => ({ label })));
+    if (plan.action === 'invalid') return;
+    if (plan.action === 'none') return setEditGame(null);
+    // The new name is already another column: that is joining two lists, which is Merge Game.
+    if (plan.action === 'merge') return openMergeGame(editGame.oldLabel, 'merge', plan.label);
 
-    const { gameType: oldGameType, stakes: oldStakes } = parseGameLabel(oldLabel);
-    const newLabel = gameLabelFromParts(newGameType, newStakes);
-
-    if (newGameType === oldGameType && normStakes(newStakes) === normStakes(oldStakes) && newStakes === oldStakes) {
-      setEditGame(null);
-      return;
-    }
-
-    // A game in play keeps its name. Renaming only its waiting players split them onto a second
-    // column away from their own table (Club JAQK, 2026-12-22); joining two lists is Merge Game.
-    if (getTableNums(oldLabel).length > 0) {
-      setToast({ type: 'error', text: 'This Game Is Running. Its Name Cannot Change While It Is In Play' });
-      return;
-    }
-
+    // One transaction renames the game everywhere: tables in play, their waiting players and the board.
+    // Renaming only the waiting players is what split a list from its own table (Club JAQK, 2026-12-22).
     renameGameRef.current = true;
     try {
-      const entriesToUpdate = waitlists.filter(w =>
-        (w.game_type || '').toUpperCase() === oldGameType &&
-        normStakes(w.stakes) === normStakes(oldStakes) &&
-        (w.status === 'waiting' || w.status === 'called')
-      );
-      const renameResults = await Promise.all(entriesToUpdate.map(entry =>
-        commanderFetch(`/api/commander/waitlist/${entry.id}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ game_type: newGameType, stakes: newStakes })
-        }).then(async r => {
-          const j = await r.json().catch(() => ({}));
-          return { ok: r.ok && j.success === true, error: extractApiError(j, `Failed (${r.status})`) };
-        }).catch(() => ({ ok: false, error: 'Update Unconfirmed' }))
-      ));
-
-      const failedRenames = renameResults.filter(r => !r.ok);
-      if (failedRenames.length > 0) {
-        setToast({
-          type: 'error',
-          text: `Failed To Rename ${failedRenames.length} Of ${entriesToUpdate.length} Entries: ${failedRenames[0].error}`
-        });
-        await fetchData();
+      const { floorOperationKey, finishFloorOperation } = await import('../../../src/lib/commander/floorOperationKey');
+      const response = await commanderFetch('/api/commander/waitlist/rename-game', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, ...plan.body, staff_pin: editGame.pin || '',
+          request_id: floorOperationKey(venueId, 'waitlist-rename', plan.body) }),
+      });
+      const json = await readJson(response);
+      if (!club.current()) return setToast({ type: 'error', text: CLUB_CHANGED });
+      if (!response.ok || !json?.success) {
+        setToast({ type: 'error', text: extractApiError(json, 'Could Not Rename The Game. Please Try Again.') });
+        setEditGame(current => current && { ...current, pin: '' });
         return;
       }
-
-      // Update custom.gameTypes so old empty column does NOT stay orphaned
-      if (Array.isArray(custom.gameTypes) && custom.gameTypes.length > 0) {
-        const oldKey = choiceKey(oldLabel);
-        const newKey = choiceKey(newLabel);
-        const gameTypes = [];
-        let includedNewLabel = false;
-        for (const label of custom.gameTypes) {
-          const key = choiceKey(label);
-          if (key === oldKey || key === newKey) {
-            if (!includedNewLabel) gameTypes.push(newLabel);
-            includedNewLabel = true;
-          } else {
-            gameTypes.push(label);
-          }
-        }
-        if (!await saveInterestGames(gameTypes)) { await fetchData(); return; }
-      }
-
+      finishFloorOperation(venueId, 'waitlist-rename');
+      const result = apiData(json);
+      if (Array.isArray(result.game_types)) setCustom(prev => ({ ...prev, gameTypes: result.game_types }));
       setEditGame(null);
+      ['waitlist', 'tables', 'games', 'settings'].forEach(broadcastChange);
       await fetchData();
-      broadcastChange('waitlist');
-      showBanner('sent', `Renamed ${oldLabel.replace('::', ' ')} To ${newLabel.replace('::', ' ')}`);
+      showBanner('sent', `Renamed ${editGame.oldLabel.replace('::', ' ')} To ${String(result.label || plan.label).replace('::', ' ')}`);
     } catch (err) {
       console.warn('Rename game error:', err);
       setToast({ type: 'error', text: 'Action Failed: Rename Game. Please Try Again.' });
@@ -1333,6 +1299,54 @@ export default function WaitlistDesk() {
     loadSplitLists();
     showBanner('sent', merging ? `Merged Into ${String(gameTitles.get(result.label) || result.label || into.label).replace('::', ' ')}`
       : result.main_table != null ? `T${result.main_table} Is The Main Game` : 'Main Game Cleared');
+  };
+
+  // ── SPLIT ONE TABLE OUT AS ITS OWN GAME (the reverse of a merge) ──
+  const submitSplitTable = async ({ table, gameType, stakes, pin }) => {
+    if (!club.current()) throw new Error(CLUB_CHANGED);
+    const { splitBody } = await import('../../../src/lib/commander/waitlistRename');
+    const intent = splitBody({ table, gameType, stakes });
+    const { floorOperationKey, finishFloorOperation } = await import('../../../src/lib/commander/floorOperationKey');
+    const response = await commanderFetch('/api/commander/waitlist/split-table', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ venue_id: venueId, ...intent, staff_pin: pin, request_id: floorOperationKey(venueId, 'waitlist-split', intent) }),
+    });
+    const json = await readJson(response);
+    if (!club.current()) throw new Error(CLUB_CHANGED);
+    if (!response.ok || !json?.success) throw new Error(extractApiError(json, 'Could Not Split The Table. Please Try Again.'));
+    finishFloorOperation(venueId, 'waitlist-split');
+    const result = apiData(json);
+    if (Array.isArray(result.game_types)) setCustom(prev => ({ ...prev, gameTypes: result.game_types }));
+    setSplitGame(null);
+    ['waitlist', 'tables', 'games', 'settings'].forEach(broadcastChange);
+    await fetchData();
+    showBanner('sent', `T${result.table_number} Is Now ${String(result.label).replace('::', ' ')}`);
+  };
+
+  // ── BREAK A SHORT FEEDER INTO THE GAME IT FEEDS, LONGEST SEATED FIRST ──
+  const postFeederBreak = async body => {
+    const { feederBreakPath } = await import('../../../src/lib/commander/feederBreak');
+    const response = await commanderFetch(feederBreakPath(breakFeeder.feederGameId), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const json = await readJson(response);
+    if (!response.ok || !json?.success) throw new Error(extractApiError(json, 'Could Not Break The Table. Please Try Again.'));
+    return apiData(json);
+  };
+  const previewFeederBreak = async () => {
+    const { feederBreakPreviewBody } = await import('../../../src/lib/commander/feederBreak');
+    return postFeederBreak(feederBreakPreviewBody());
+  };
+  const submitFeederBreak = async ({ expected }) => {
+    if (!club.current()) throw new Error(CLUB_CHANGED);
+    const { feederBreakConfirmBody } = await import('../../../src/lib/commander/feederBreak');
+    const { floorOperationKey, finishFloorOperation } = await import('../../../src/lib/commander/floorOperationKey');
+    const result = await postFeederBreak(feederBreakConfirmBody(expected, floorOperationKey(venueId, 'waitlist-break-feeder', { game: breakFeeder.feederGameId, expected })));
+    finishFloorOperation(venueId, 'waitlist-break-feeder');
+    setBreakFeeder(null);
+    ['waitlist', 'tables', 'games'].forEach(broadcastChange);
+    await fetchData();
+    showBanner('sent', `Table Broken: ${result.moved} Moved, ${result.listed} On The Waitlist`);
   };
 
   // ── TABLE VIEW: MOVE ANY SEATED PLAYER TO AN OPEN SEAT AT ANOTHER TABLE OF THE GAME (supervisor signed) ──
@@ -2043,7 +2057,19 @@ export default function WaitlistDesk() {
           onSeatNext={entry => { setTableView(null); openSeatPicker(entry); }}
           onMerge={() => openMergeGame(tableView)} onMain={() => openMergeGame(tableView, 'main')}
           onRemove={() => { const label = tableView; setTableView(null); handleRemoveGame(label); }}
+          onRename={() => { const label = tableView; const parsed = parseGameLabel(label); setTableView(null);
+            setEditGame({ oldLabel: label, gameType: parsed.gameType, stakes: parsed.stakes, running: true, pin: '' }); }}
+          onSplit={() => { const label = tableView; setTableView(null); setSplitGame(label); }}
+          onBreakFeeder={table => { const group = mmGroups.find(g => (g.chain || []).some(game => String(game.id) === String(table.id)));
+            if (group) { setTableView(null); setBreakFeeder({ group, feederGameId: table.id }); } }}
           onDismiss={() => setTableView(null)} />}
+        {splitGame && <SplitTableDialog
+          game={{ label: splitGame, title: gameTitles.get(splitGame), tables: getTableNums(splitGame),
+            mainTable: getTableNums(splitGame).find(tn => tableRoles.get(String(tn)) === 'Main') ?? null }}
+          venueGameTypes={venueGameTypes} takenLabels={allGames.map(([label]) => label)}
+          onDismiss={() => setSplitGame(null)} onSubmit={submitSplitTable} />}
+        {breakFeeder && <BreakFeederDialog group={breakFeeder.group} feederGameId={breakFeeder.feederGameId}
+          onDismiss={() => setBreakFeeder(null)} onPreview={previewFeederBreak} onSubmit={submitFeederBreak} />}
         {mergeGame && <MergeGameDialog key={mergeGame.mode + mergeGame.label} mode={mergeGame.mode}
           game={deskColumn(mergeGame.label)} columns={deskColumns} initialInto={mergeGame.into}
           currentMain={getTableNums(mergeGame.label).find(tn => tableRoles.get(String(tn)) === 'Main') ?? null}

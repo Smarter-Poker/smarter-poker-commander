@@ -8,7 +8,7 @@
  * and the next waiting player can be seated from here. Lazy-loaded by the desk.
  */
 import { useState } from 'react';
-import { ArrowRightLeft, Armchair, Combine, Crown, LayoutGrid, Trash, UserRound } from 'lucide-react';
+import { ArrowRightLeft, Armchair, Combine, Crown, LayoutGrid, PencilLine, Split, Trash, UserRound } from 'lucide-react';
 import { SatinButton, SatinDialog } from '../shared/Satin';
 import { SatinInput } from '../shared/SatinForms';
 import InlineStyle from '../shared/InlineStyle';
@@ -20,7 +20,7 @@ const SEAT_STATUS = { away: 'Away', reserved: 'Reserved' };
 
 export default function RunningGameSheet({
   game, tables, waiting, nextWaiting, nowMs, canMerge,
-  onDismiss, onMove, onSeatNext, onMerge, onMain, onRemove, extraActions = null,
+  onDismiss, onMove, onSeatNext, onMerge, onMain, onRemove, onRename, onSplit, onBreakFeeder,
 }) {
   const [move, setMove] = useState(null);
   const [pin, setPin] = useState('');
@@ -69,7 +69,8 @@ export default function RunningGameSheet({
       <div className="wl-tv-keys">
         {canMerge && <SatinButton onClick={onMerge} disabled={busy}><Combine size={15} /> Merge Game</SatinButton>}
         {tables.length > 1 && <SatinButton onClick={onMain} disabled={busy}><Crown size={15} /> Main Game</SatinButton>}
-        {extraActions}
+        {onRename && <SatinButton onClick={onRename} disabled={busy}><PencilLine size={15} /> Rename Game</SatinButton>}
+        {onSplit && tables.length > 1 && <SatinButton onClick={onSplit} disabled={busy}><Split size={15} /> Split A Table Out</SatinButton>}
         <SatinButton variant="danger" onClick={onRemove} disabled={busy}><Trash size={15} /> Remove This Game</SatinButton>
       </div>
 
@@ -159,6 +160,12 @@ export default function RunningGameSheet({
                 })}
                 {seated === 0 && <li className="wl-tv-empty">No Players Seated Yet</li>}
               </ul>
+              {table.role === 'Feeder' && onBreakFeeder && (
+                <footer>
+                  <span>Short Table?</span>
+                  <SatinButton size="sm" disabled={busy} onClick={() => onBreakFeeder(table)}>Break Into T{table.feeds}</SatinButton>
+                </footer>
+              )}
               {table.open_seats.length > 0 && (
                 <footer>
                   <span>Open Seats · {table.open_seats.join(', ')}</span>
@@ -200,7 +207,7 @@ export default function RunningGameSheet({
         .wl-tv-player strong { font-size:16px; font-weight:800; color:var(--sd-text, #f2f7ff); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
         .wl-tv-player small, .wl-tv-held, .wl-tv-empty, .wl-tv-note { font-size:12px; font-weight:650; color:var(--sd-silver, #9fb3c8); }
         .wl-tv-empty { justify-content:center; }
-        .wl-tv-table > footer { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:8px 12px; font-size:12px; font-weight:800; color:var(--sd-silver, #bdd0e2); }
+        .wl-tv-table > footer { border-top:1px solid #1d3550; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:8px 12px; font-size:12px; font-weight:800; color:var(--sd-silver, #bdd0e2); }
         .wl-tv-move { display:grid; gap:10px; padding:12px 14px; border:1px solid #8fc0ff; border-radius:12px; background:#040d18; box-shadow:var(--sd-field-depth); }
         .wl-tv-move fieldset { margin:0; padding:0; border:0; min-width:0; display:grid; gap:6px; }
         .wl-tv-move legend, .wl-tv-pin { padding:0; font-size:12px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; color:var(--sd-silver, #bdd0e2); }
