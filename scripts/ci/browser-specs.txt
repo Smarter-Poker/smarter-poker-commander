@@ -86,3 +86,5 @@ tests/e2e/pin-pads-fast-typing.spec.ts
 tests/e2e/cashier-practice.spec.ts
 tests/e2e/cashier-station-check.spec.ts
 tests/e2e/waitlist-merge.spec.ts
+tests/e2e/cage-down-screens.spec.ts
+tests/e2e/expired-id-stop.spec.ts

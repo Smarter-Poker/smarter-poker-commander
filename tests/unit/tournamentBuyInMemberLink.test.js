@@ -132,7 +132,12 @@ describe('the buy-in row carries the verified member', () => {
   it('a tag lookup that fails writes no buy-in row; the keyed retry completes it tagged', async () => {
     const body = { member_id: memberId, player_name: 'Card Holder', idempotency_key: 'reg_link_7' };
     const real = harness.db.rpcHandlers.commander_member_cash_tag;
-    harness.db.rpcHandlers.commander_member_cash_tag = () => ({ data: null, error: { message: 'statement timeout' } });
+    // 2026-12-22: the expired-ID stop (expiredIdStop.js) resolves the same tag
+    // before any write; that first lookup answers, the buy-in row's own
+    // lookup (after the entry is committed) is the one that fails here.
+    let tagCalls = 0;
+    harness.db.rpcHandlers.commander_member_cash_tag = (args) => (++tagCalls === 1
+      ? real(args) : { data: null, error: { message: 'statement timeout' } });
     expect((await submit(body)).statusCode).toBe(500);
     expect(cash()).toHaveLength(0);
     harness.db.rpcHandlers.commander_member_cash_tag = real;
