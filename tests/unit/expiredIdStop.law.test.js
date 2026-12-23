@@ -29,7 +29,8 @@ const WRITES = [
   /\brecordPromoPayout\(/,
   /\bhandleSplitTenderPost\(/,
 ];
-const CALLS_RULE = /\b(checkExpiredIdStop|refuseTournamentChargeIfIdExpired)\(/;
+// gateCashierRowOnExpiredId is the cashier POST's use of checkExpiredIdStop, in the rule's module.
+const CALLS_RULE = /\b(checkExpiredIdStop|refuseTournamentChargeIfIdExpired|gateCashierRowOnExpiredId)\(/;
 
 /** Routes that must call the rule (the set this change enforces). */
 const REQUIRED = [
@@ -92,13 +93,22 @@ describe('every Title 31 cash writer calls the expired-ID rule', () => {
   });
 
   it('an override is audited before the write and refused when it cannot be recorded', () => {
-    for (const f of ['pages/api/cashier.js', 'pages/api/tournaments/[id]/register.js', 'pages/api/tournaments/[id]/entries/[entryId]/pay.js',
+    for (const f of ['pages/api/tournaments/[id]/register.js', 'pages/api/tournaments/[id]/entries/[entryId]/pay.js',
       'pages/api/time-billing/sessions/[id]/payment.js', 'pages/api/leagues/[id]/season.js']) {
       const src = read(f);
       expect(src, f).toMatch(/recordExpiredIdOverride\(/);
       expect(src, f).toMatch(/OVERRIDE_NOT_RECORDED/);
     }
-    expect(read('src/lib/commander/expiredIdStop.js')).toMatch(/stop\.override && !\(await recordExpiredIdOverride\(/);
+    const rule = read('src/lib/commander/expiredIdStop.js');
+    expect(rule).toMatch(/stop\.override && !\(await recordExpiredIdOverride\(/);
+    // The cashier POST goes through gateCashierRowOnExpiredId, which audits the
+    // override before the write and answers OVERRIDE_NOT_RECORDED when it cannot.
+    const gate = rule.slice(rule.indexOf('export async function gateCashierRowOnExpiredId'));
+    expect(gate).toMatch(/if \(stop\.override && !\(await recordExpiredIdOverride\(stop\.override/);
+    expect(gate).toMatch(/OVERRIDE_NOT_RECORDED\.status/);
+    const cashier = read('pages/api/cashier.js');
+    expect(cashier).toMatch(/if \(idGate\.refuse\) return res\.status\(idGate\.refuse\.status\)\.json\(idGate\.refuse\.body\);/);
+    expect(cashier.indexOf('gateCashierRowOnExpiredId(getSupabase()')).toBeLessThan(cashier.indexOf('if (membershipSale) {\n      const { member_id, plan_id'));
   });
 });
 
@@ -181,7 +191,7 @@ describe('the stop never refuses a recorded operation (2026-12-22 double post)',
       for (const call of calls) {
         if (call.startsWith('supabase, {\n  venueId, memberId, type, paymentMethods')) continue; // the definition
         const args = call.slice(0, call.indexOf('});') + 3);
-        if (!/recordedKey:/.test(args)) missing.push(f);
+        if (!/\brecordedKey\s*[:,}]/.test(args)) missing.push(f);
       }
     }
     expect(missing, 'pass recordedKey (null only where the route answers a repeat before the stop, with a comment)').toEqual([]);

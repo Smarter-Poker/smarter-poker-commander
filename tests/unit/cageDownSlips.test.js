@@ -165,8 +165,13 @@ describe('cage down refusals', () => {
   it('an inflow check that cannot run still refuses a slip row (it is retried, never written blind)', async () => {
     const { checkCashierMemberInflowEligibility } = await import('../../src/lib/commander/cashier/cashierInflowGuards');
     expect(typeof checkCashierMemberInflowEligibility).toBe('function');
-    const src = readFileSync(join(process.cwd(), 'pages/api/cashier.js'), 'utf8');
-    expect(src).toMatch(/if \(!verdict\.ok && verdict\.status >= 500\) return res\.status\(verdict\.status\)/);
+    const { guardCashierMemberInflow } = await import('../../src/lib/commander/cashier/cashierInflowGuards');
+    const sent = {};
+    const res = { status(c) { sent.status = c; return this; }, json(b) { sent.body = b; return this; } };
+    const down = { from() { throw new Error('db down'); } };
+    const out = await guardCashierMemberInflow(down, res, { venueId: 12, memberId: MEMBER_ID, amount: 200, excludeIdempotencyKeys: ['k'] }, { afterTheFact: true });
+    expect(out.answered).toBe(true);
+    expect(sent.status).toBeGreaterThanOrEqual(500);
   });
 
   it('a cashier (not a manager) is refused and nothing is written', async () => {
@@ -323,6 +328,9 @@ describe('law: the slip path has no ledger writer of its own', () => {
     expect(src).toMatch(/const cageDown = operation === 'cage_down';/);
     expect(src).toMatch(/cageDown \? cageDownEntry\.clientKey : readCashierIdempotencyKey\(req\)/);
     expect(src).toMatch(/cageDown \? \{ created_at: cageDownEntry\.occurredAt \} : \{\}/);
-    expect(src).toMatch(/denyUnlessRole\(res, actorStaff, MANAGER_ROLES, 'Cage Down Slip Entry'\)/);
+    // The slip row is opened (manager role, parsed row, day and drawer) before anything else.
+    expect(src).toMatch(/openCageDownRow\(getSupabase\(\), res, \{ req, venueId: venue_id, actorStaff, denyUnlessRole, MANAGER_ROLES \}\)/);
+    expect(src).toMatch(/if \(cageDown && !cageDownEntry\) return;/);
+    expect(read('src/lib/commander/cashier/cageDownGuards.server.js')).toMatch(/denyUnlessRole\(res, actorStaff, MANAGER_ROLES, 'Cage Down Slip Entry'\)/);
   });
 });

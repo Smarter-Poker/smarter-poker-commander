@@ -48,3 +48,16 @@ with its member and flagged (`id_flag` on the response and the audit entry;
 the screen says "Recorded And Flagged: The Member's ID Has Expired"). A check
 that cannot run, or a bad override, still refuses. Test:
 `tests/unit/cageDownSlips.test.js`.
+
+## Readability limits after the merge (same change)
+
+Merged with #828 the cashier route was 1315 lines (limit 1300) and the cashier
+page 1141 (limit 1140). Moved to where each rule lives, not trimmed:
+`gateCashierRowOnExpiredId` (expiredIdStop.js: the cashier's stop, override
+audit and slip-row flag), `guardCashierMemberInflow` (cashierInflowGuards.js:
+window refusal, slip-row flag, 5xx still refuses) and `openCageDownRow`
+(cageDownGuards.server.js: manager, parsed row, day and drawer). The laws
+follow them (`expiredIdStop.law.test.js`, `cageDownSlips.test.js`). The Cage
+Down Slips key moved from the page into More Cashier Tools, Cage And
+Compliance, beside Practice Cashier, and `cashier-every-window.spec.ts` lists
+it as a labelled exit. Route 1286 lines, page 1140.

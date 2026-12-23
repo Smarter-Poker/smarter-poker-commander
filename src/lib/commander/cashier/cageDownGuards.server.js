@@ -22,6 +22,7 @@
  */
 import { businessDateKey } from '../businessDate';
 import { fetchVenueBusinessContext } from '../venueTimeZone';
+import { readCageDownEntry } from './cageDownSlip';
 
 export const CAGE_DOWN_DAY_CLOSED_MESSAGE = 'The Business Day This Slip Row Belongs To Is Closed - Reopen That Day With The Owner PIN Before Entering It';
 export const CAGE_DOWN_DRAWER_OPEN_MESSAGE = 'You Have An Open Cash Drawer - Close It Or Enter Slips From A Manager Session Without An Open Drawer, So Slip Rows Land In The Main Bank';
@@ -74,4 +75,21 @@ export async function refuseCageDownWrite(supabase, res, { venueId, occurredAt, 
     }
   }
   return false;
+}
+
+/**
+ * The cashier POST's first step for a cage-down row (handlePost, 'cage_down'):
+ * a manager, a well-formed slip row, and a day and drawer it may land in.
+ * Returns the parsed entry, or null once it has answered the request.
+ * denyUnlessRole and MANAGER_ROLES are the route's own, passed in.
+ */
+export async function openCageDownRow(supabase, res, { req, venueId, actorStaff, denyUnlessRole, MANAGER_ROLES }) {
+  if (denyUnlessRole(res, actorStaff, MANAGER_ROLES, 'Cage Down Slip Entry')) return null;
+  const entry = readCageDownEntry(req.body);
+  if (!entry.ok) {
+    res.status(400).json({ success: false, code: entry.code, error: entry.error });
+    return null;
+  }
+  if (await refuseCageDownWrite(supabase, res, { venueId, occurredAt: entry.occurredAt, actorStaff })) return null;
+  return entry;
 }

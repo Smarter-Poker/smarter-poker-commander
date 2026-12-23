@@ -39,7 +39,7 @@ import {
   buildDailySummary,
   creditMemberCompBalance,
   enforceCashierMemberInflowGuard,
-  checkCashierMemberInflowEligibility,
+  guardCashierMemberInflow,
   handleSplitTenderPost,
   notifyPrepaidActiveTables,
   refuseHighDollarCashOut,
@@ -52,11 +52,9 @@ import {
   MEMBER_HISTORY_COLUMNS, memberTagFor, normalizeMemberId, resolveLinkedMembers,
   exactNamePattern, ledgerNameKey, memberNamesToMatch, readOptionalPlayerName,
 } from './cashier/title31';
-import { cageDownNote, readCageDownEntry, stripCageDownMarkers } from '../../src/lib/commander/cashier/cageDownSlip';
-import { refuseCageDownWrite } from '../../src/lib/commander/cashier/cageDownGuards.server';
-import {
-  checkExpiredIdStop, recordExpiredIdOverride, withIdExpiredOverrideMarker, OVERRIDE_NOT_RECORDED, ID_EXPIRED_STOP_CODE,
-} from '../../src/lib/commander/expiredIdStop';
+import { cageDownNote, stripCageDownMarkers } from '../../src/lib/commander/cashier/cageDownSlip';
+import { openCageDownRow } from '../../src/lib/commander/cashier/cageDownGuards.server';
+import { gateCashierRowOnExpiredId } from '../../src/lib/commander/expiredIdStop';
 
 const { guardStaff, guardCageSecondFactor } = commanderAuth;
 
@@ -512,13 +510,8 @@ export async function handlePost(req, res, staff, operation) {
     // while the cage was offline. Same write path; the slip decides the key,
     // the marker and the real time (src/lib/commander/cashier/cageDownSlip.js).
     const cageDown = operation === 'cage_down';
-    let cageDownEntry = null;
-    if (cageDown) {
-      if (denyUnlessRole(res, actorStaff, MANAGER_ROLES, 'Cage Down Slip Entry')) return;
-      cageDownEntry = readCageDownEntry(req.body);
-      if (!cageDownEntry.ok) return res.status(400).json({ success: false, code: cageDownEntry.code, error: cageDownEntry.error });
-      if (await refuseCageDownWrite(getSupabase(), res, { venueId: venue_id, occurredAt: cageDownEntry.occurredAt, actorStaff })) return;
-    }
+    const cageDownEntry = cageDown ? await openCageDownRow(getSupabase(), res, { req, venueId: venue_id, actorStaff, denyUnlessRole, MANAGER_ROLES }) : null;
+    if (cageDown && !cageDownEntry) return;
 
     const membershipSale = operation === 'membership';
     if (membershipSale !== (type === 'membership')) {
@@ -679,26 +672,16 @@ export async function handlePost(req, res, staff, operation) {
     const idStopMemberId = linkedMemberId
       || (membershipSale ? req.body?.member_id : null)
       || (req.body?.prepaid_card ? req.body.prepaid_card.member_id : null);
-    const idStop = await checkExpiredIdStop(getSupabase(), {
-      venueId: venue_id, memberId: idStopMemberId, type, notes: baseRow.notes, body: req.body, approvingStaff: actorStaff,
-      recordedKey: idempotencyKey,
+    // A cage-down row records money that already moved: an expired ID flags it, never stops it.
+    const idGate = await gateCashierRowOnExpiredId(getSupabase(), {
+      req, venueId: venue_id, memberId: idStopMemberId, type, notes: baseRow.notes, amount: baseRow.amount,
+      approvingStaff: actorStaff, recordedKey: idempotencyKey, afterTheFact: cageDown, maxNotesLength: MAX_NOTES_LENGTH,
       paymentMethods: Array.isArray(req.body?.split_tender)
         ? req.body.split_tender.map((leg) => normalizeCashTxPaymentMethod(leg?.method)) : [normalizedMethod],
     });
-    // A cage-down row records money that already changed hands, so an expired
-    // ID cannot stop it (the window still does). It is written with its member
-    // and flagged for review, like a responsible-gaming refusal below. Every
-    // other refusal here (a check that cannot run, a bad override) still refuses.
-    const cageDownIdFlag = cageDown && !idStop.ok && idStop.code === ID_EXPIRED_STOP_CODE ? ID_EXPIRED_STOP_CODE : null;
-    if (!idStop.ok && !cageDownIdFlag) return res.status(idStop.status).json({ success: false, code: idStop.code, error: idStop.message });
-    if (idStop.override) {
-      if (!(await recordExpiredIdOverride(idStop.override, {
-        venueId: venue_id, amount: baseRow.amount, type, operationKey: idempotencyKey, route: 'cashier', req,
-      }))) {
-        return res.status(OVERRIDE_NOT_RECORDED.status).json({ success: false, code: OVERRIDE_NOT_RECORDED.code, error: OVERRIDE_NOT_RECORDED.message });
-      }
-      baseRow.notes = withIdExpiredOverrideMarker(baseRow.notes, MAX_NOTES_LENGTH);
-    }
+    if (idGate.refuse) return res.status(idGate.refuse.status).json(idGate.refuse.body);
+    baseRow.notes = idGate.notes;
+    const cageDownIdFlag = idGate.flag;
 
     if (membershipSale) {
       const { member_id, plan_id, operation_id, promo_code, apply_credit } = req.body || {};
@@ -810,25 +793,14 @@ export async function handlePost(req, res, staff, operation) {
       });
     }
 
-    // A cage-down row records money that already changed hands while the
-    // cage was offline. A responsible-gaming refusal cannot undo that, and
-    // refusing it would push staff to enter it untagged (out of the member's
-    // Title 31 total). So the row is written with its member and flagged for
-    // review; a check that cannot run (5xx) still refuses, so it is retried.
+    // A cage-down row (money already moved) is recorded and flagged, not refused (guardCashierMemberInflow).
     let cageDownRgFlag = null;
     if (INFLOW_RG_TYPES.has(type) && (linkedMemberId || req.body?.user_id)) {
-      const rgParams = {
-        venueId: venue_id,
-        memberId: linkedMemberId,
-        userId: req.body?.user_id,
-        amount: baseRow.amount,
-        excludeIdempotencyKeys: [idempotencyKey],
-      };
-      if (cageDown) {
-        const verdict = await checkCashierMemberInflowEligibility(getSupabase(), rgParams);
-        if (!verdict.ok && verdict.status >= 500) return res.status(verdict.status).json(verdict.body);
-        if (!verdict.ok) cageDownRgFlag = verdict.body?.code || 'RG_REFUSED';
-      } else if (await enforceCashierMemberInflowGuard(getSupabase(), res, rgParams)) return;
+      const rg = await guardCashierMemberInflow(getSupabase(), res, {
+        venueId: venue_id, memberId: linkedMemberId, userId: req.body?.user_id, amount: baseRow.amount, excludeIdempotencyKeys: [idempotencyKey],
+      }, { afterTheFact: cageDown });
+      if (rg.answered) return;
+      cageDownRgFlag = rg.flag;
     }
 
     let compDeductedAmount = 0;

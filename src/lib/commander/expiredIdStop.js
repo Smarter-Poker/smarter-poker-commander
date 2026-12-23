@@ -310,3 +310,27 @@ export default {
   withIdExpiredOverrideMarker,
   refuseTournamentChargeIfIdExpired,
 };
+
+/**
+ * The cashier POST's use of the stop (pages/api/cashier.js), kept here with the
+ * rule. Returns { refuse: { status, body } } to answer and write nothing, or
+ * { notes, flag }: the row's notes (marked when a manager override was
+ * recorded) and, for a row recorded after the fact (afterTheFact: a cage-down
+ * slip row, money that already changed hands), ID_EXPIRED_STOP_CODE when the
+ * stop would have refused, so the row is written with its member and flagged.
+ * Any other refusal (a check that cannot run, a bad override) still refuses.
+ */
+export async function gateCashierRowOnExpiredId(supabase, {
+  req, venueId, memberId, type, notes, amount, approvingStaff, recordedKey, paymentMethods, afterTheFact = false, maxNotesLength,
+} = {}) {
+  const stop = await checkExpiredIdStop(supabase, {
+    venueId, memberId, type, notes, body: req?.body, approvingStaff, paymentMethods,
+    recordedKey,
+  });
+  const flag = afterTheFact && !stop.ok && stop.code === ID_EXPIRED_STOP_CODE ? ID_EXPIRED_STOP_CODE : null;
+  if (!stop.ok && !flag) return { refuse: { status: stop.status, body: { success: false, code: stop.code, error: stop.message } } };
+  if (stop.override && !(await recordExpiredIdOverride(stop.override, { venueId, amount, type, operationKey: recordedKey, route: 'cashier', req }))) {
+    return { refuse: { status: OVERRIDE_NOT_RECORDED.status, body: { success: false, code: OVERRIDE_NOT_RECORDED.code, error: OVERRIDE_NOT_RECORDED.message } } };
+  }
+  return { notes: stop.override ? withIdExpiredOverrideMarker(notes, maxNotesLength) : notes, flag };
+}
