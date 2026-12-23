@@ -37,3 +37,14 @@ and sets its ink on the sheet, not on the page. `tests/e2e/cage-down-screens.spe
 renders both screens at phone and desk widths and fails on sideways scroll,
 non-black headings, a textured or shadowed row, or a heading that overflows its
 column.
+
+## With the expired-ID stop (same change, merged with #828)
+
+The expired-ID hard stop (#828) refuses Title 31 cash for a member whose ID has
+expired. At the window that stands. A slip row records money that already
+moved, and the entry screen has no override path, so `handlePost` treats the
+stop on a `cage_down` row like a responsible-gaming refusal: the row is written
+with its member and flagged (`id_flag` on the response and the audit entry;
+the screen says "Recorded And Flagged: The Member's ID Has Expired"). A check
+that cannot run, or a bad override, still refuses. Test:
+`tests/unit/cageDownSlips.test.js`.

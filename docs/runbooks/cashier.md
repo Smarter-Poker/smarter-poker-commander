@@ -332,3 +332,37 @@ paper before filing the slip.
 Every other cage rule applies exactly as at the window: amount limits, the
 member must belong to this room, responsible gaming (self-exclusion and daily
 limit) for member inflows, and the high-dollar cash-out second approval.
+
+## Expired ID stop for Title 31 cash (2026-12-22)
+
+One rule, `src/lib/commander/expiredIdStop.js` (`checkExpiredIdStop`), called
+by every route that writes a Title 31 counting row (cash `buy_in`, `add_on`,
+`time_purchase`, `membership`, `cash_out`, `payout`) before any write:
+`/api/commander/cashier` (and `/api/commander/cashier/membership`,
+`/api/commander/cashier/prepaid`), `POST /api/commander/tournaments/<id>/register`,
+`/api/commander/tournaments/<id>/entries/<entryId>/rebuy`, `.../addon`,
+`.../pay`, `/api/commander/time-billing/sessions/<id>/payment` and league dues
+(`/api/commander/leagues/<id>/season`). The expiry is the member record's
+`id_expiry` judged by the venue's calendar day on the server; a walk-up with no
+member, card or comp tender, and chip fills are not affected.
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `ID_EXPIRED_UPDATE_REQUIRED` (409) | The member's ID has expired. Nothing was written. | The ID Expired dialog: Capture Updated ID (saves through `PUT /api/commander/members/<id>`; Try Again then records it), or Manager Override. |
+| `ID_EXPIRED_OVERRIDE_REASON_REQUIRED` (400) | An override was sent with a reason under 3 characters. | Enter a reason. |
+| `MANAGER_APPROVAL_REQUIRED` (403) | An override was sent by someone who is not an owner, manager or admin. | Manager or owner PIN. |
+| `ID_EXPIRY_CHECK_UNAVAILABLE` (503) | The member record could not be read. Fail-closed, nothing written. | Retry. |
+| `ID_EXPIRED_OVERRIDE_NOT_RECORDED` (503) | The override could not be written to the audit log, so the transaction was refused. | Retry; if it persists the audit log is failing. |
+
+- **Finding an override:** audit log action `id_expired_override` (category
+  `cashier`), target the member, metadata `member_id`, `amount`, `type`,
+  `reason`, `manager_id`, `operation_key`, `route`. Cash rows written by a route
+  also carry `[ID EXPIRED OVERRIDE]` in their note. Membership and prepaid card
+  sales, rebuys, add-ons and registrations that convert an online entry are
+  written by database functions that build their own note: for those the audit
+  row (with its `operation_key`) is the record.
+- **An override is for one transaction.** Nothing is stored on the member; the
+  next cash transaction is stopped again until the ID is updated.
+- **Not covered yet:** promotion prize payouts (high hands, promotion awards).
+  `tests/unit/expiredIdStop.law.test.js` lists them as exempt pending an owner
+  decision.

@@ -54,6 +54,9 @@ import {
 } from './cashier/title31';
 import { cageDownNote, readCageDownEntry, stripCageDownMarkers } from '../../src/lib/commander/cashier/cageDownSlip';
 import { refuseCageDownWrite } from '../../src/lib/commander/cashier/cageDownGuards.server';
+import {
+  checkExpiredIdStop, recordExpiredIdOverride, withIdExpiredOverrideMarker, OVERRIDE_NOT_RECORDED, ID_EXPIRED_STOP_CODE,
+} from '../../src/lib/commander/expiredIdStop';
 
 const { guardStaff, guardCageSecondFactor } = commanderAuth;
 
@@ -672,6 +675,31 @@ export async function handlePost(req, res, staff, operation) {
       ...(cageDown ? { created_at: cageDownEntry.occurredAt } : {}),
     };
 
+    // Expired-ID stop for Title 31 cash (2026-12-22, expiredIdStop.js), before any write.
+    const idStopMemberId = linkedMemberId
+      || (membershipSale ? req.body?.member_id : null)
+      || (req.body?.prepaid_card ? req.body.prepaid_card.member_id : null);
+    const idStop = await checkExpiredIdStop(getSupabase(), {
+      venueId: venue_id, memberId: idStopMemberId, type, notes: baseRow.notes, body: req.body, approvingStaff: actorStaff,
+      recordedKey: idempotencyKey,
+      paymentMethods: Array.isArray(req.body?.split_tender)
+        ? req.body.split_tender.map((leg) => normalizeCashTxPaymentMethod(leg?.method)) : [normalizedMethod],
+    });
+    // A cage-down row records money that already changed hands, so an expired
+    // ID cannot stop it (the window still does). It is written with its member
+    // and flagged for review, like a responsible-gaming refusal below. Every
+    // other refusal here (a check that cannot run, a bad override) still refuses.
+    const cageDownIdFlag = cageDown && !idStop.ok && idStop.code === ID_EXPIRED_STOP_CODE ? ID_EXPIRED_STOP_CODE : null;
+    if (!idStop.ok && !cageDownIdFlag) return res.status(idStop.status).json({ success: false, code: idStop.code, error: idStop.message });
+    if (idStop.override) {
+      if (!(await recordExpiredIdOverride(idStop.override, {
+        venueId: venue_id, amount: baseRow.amount, type, operationKey: idempotencyKey, route: 'cashier', req,
+      }))) {
+        return res.status(OVERRIDE_NOT_RECORDED.status).json({ success: false, code: OVERRIDE_NOT_RECORDED.code, error: OVERRIDE_NOT_RECORDED.message });
+      }
+      baseRow.notes = withIdExpiredOverrideMarker(baseRow.notes, MAX_NOTES_LENGTH);
+    }
+
     if (membershipSale) {
       const { member_id, plan_id, operation_id, promo_code, apply_credit } = req.body || {};
       const promoCode = normalizePromoCode(promo_code);
@@ -895,7 +923,7 @@ export async function handlePost(req, res, staff, operation) {
         method: normalizedMethod,
         table_number: baseRow.table_number,
         ...(linkedMemberId ? { member_id: linkedMemberId } : {}),
-        ...(cageDown ? { cage_down: { serial: cageDownEntry.serial, row: cageDownEntry.row, occurred_at: cageDownEntry.occurredAt, ...(cageDownRgFlag ? { rg_flag: cageDownRgFlag } : {}) } } : {}),
+        ...(cageDown ? { cage_down: { serial: cageDownEntry.serial, row: cageDownEntry.row, occurred_at: cageDownEntry.occurredAt, ...(cageDownRgFlag ? { rg_flag: cageDownRgFlag } : {}), ...(cageDownIdFlag ? { id_flag: cageDownIdFlag } : {}) } } : {}),
       },
       req,
     });
@@ -906,6 +934,7 @@ export async function handlePost(req, res, staff, operation) {
       success: true, data: { ...saved, ...await readCashierStaffAttribution(getSupabase(), saved, actorStaff) },
       player_totals: playerTotals,
       ...(cageDownRgFlag ? { rg_flag: cageDownRgFlag } : {}),
+      ...(cageDownIdFlag ? { id_flag: cageDownIdFlag } : {}),
     });
   } catch (err) {
     console.warn('Cashier POST error:', err);

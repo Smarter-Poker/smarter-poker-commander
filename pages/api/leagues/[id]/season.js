@@ -87,7 +87,11 @@ import {
 } from '../../../../src/lib/commander/leagueOps';
 import { uniqueViolationKind } from '../../../../src/lib/commander/dbErrors';
 import { recordPromoPayout } from '../../../../src/lib/commander/cageTags';
-import { resolveMemberCashTag, placeMemberTag } from '../../../../src/lib/commander/cashMemberTag';
+import { resolveMemberCashTag, placeMemberTag, memberTagOf } from '../../../../src/lib/commander/cashMemberTag';
+import {
+  checkExpiredIdStop, readIdExpiredOverrideReason, recordExpiredIdOverride, withIdExpiredOverrideMarker, OVERRIDE_NOT_RECORDED,
+} from '../../../../src/lib/commander/expiredIdStop';
+import { resolveApprovingStaff } from '../../../../src/lib/commander/dualCustody';
 import { isReportable } from '../../../../src/lib/commander/w2gRules';
 import { businessDateKey, zonedTimeToDate, formatDateKey } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../../src/lib/commander/venueTimeZone';
@@ -1237,6 +1241,24 @@ async function collectDuesFor(league, staff, body) {
   if (mem?.dues_paid) return { ok: false, status: 409, code: 'DUES_PAID', message: 'Dues Are Already Paid For This Player' };
   const venueId = leagueHomeVenue(league, staff);
   const memberTag = await leagueMemberTag(sb, venueId, p);
+  // Expired-ID stop for Title 31 cash (2026-12-22, expiredIdStop.js), before any write.
+  const overrideReason = readIdExpiredOverrideReason(body);
+  const approving = overrideReason.supplied ? await resolveApprovingStaff({ headers: {}, body }, staff) : { staff };
+  if (approving.error) return { ok: false, status: approving.error.status, code: 'MANAGER_APPROVAL_REQUIRED', message: approving.error.message };
+  const idStop = await checkExpiredIdStop(sb, {
+    venueId, memberId: memberTagOf(memberTag), type: 'membership', paymentMethods: [method], body, approvingStaff: approving.staff,
+    recordedKey: `league-dues:${league.id}:${p.player_key}`.slice(0, 200),
+  });
+  if (!idStop.ok) return { ok: false, status: idStop.status, code: idStop.code, message: idStop.message };
+  let duesNotes = placeMemberTag(`League dues: ${league.name}${league.season ? ` (${league.season})` : ''}`, memberTag, { maxLength: 500 });
+  if (idStop.override) {
+    if (!(await recordExpiredIdOverride(idStop.override, {
+      venueId, amount, type: 'membership', operationKey: `league-dues:${league.id}:${p.player_key}`, route: 'league_dues',
+    }))) {
+      return { ok: false, status: OVERRIDE_NOT_RECORDED.status, code: OVERRIDE_NOT_RECORDED.code, message: OVERRIDE_NOT_RECORDED.message };
+    }
+    duesNotes = withIdExpiredOverrideMarker(duesNotes, 500);
+  }
   const { data: tx, error: txErr } = await sb.from('commander_cash_transactions').insert({
     venue_id: venueId,
     player_name: p.player_name || 'League Member',
@@ -1244,7 +1266,7 @@ async function collectDuesFor(league, staff, body) {
     amount,
     payment_method: method,
     processed_by: staffUuid(staff),
-    notes: placeMemberTag(`League dues: ${league.name}${league.season ? ` (${league.season})` : ''}`, memberTag, { maxLength: 500 }),
+    notes: duesNotes,
     idempotency_key: `league-dues:${league.id}:${p.player_key}`.slice(0, 200),
   }).select('id, created_at').maybeSingle();
   let cageTx = tx;

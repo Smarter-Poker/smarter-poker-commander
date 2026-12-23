@@ -142,6 +142,26 @@ describe('cage down refusals', () => {
     expect(memberTagOf(ledger()[0].notes)).toBe(MEMBER_ID);
   });
 
+  it('a member whose ID expired: the window refuses, the slip row is recorded with the member and flagged', async () => {
+    harness.db.tables.commander_members.find((m) => m.id === MEMBER_ID).id_expiry = '2020-01-31';
+    const atWindow = await call(cashier, {
+      method: 'POST', headers: { ...(await staffHeader(MANAGER)), 'idempotency-key': 'window-expired-1' },
+      body: { venue_id: 12, player_name: 'Jane Doe', type: 'buy_in', amount: 200, payment_method: 'cash', member_id: MEMBER_ID },
+    });
+    expect(atWindow.statusCode).toBe(409);
+    expect(atWindow.body.code).toBe('ID_EXPIRED_UPDATE_REQUIRED');
+    expect(ledger()).toHaveLength(0);
+    const res = await post(slipRow());
+    expect(res.statusCode).toBe(201);
+    expect(res.body.id_flag).toBe('ID_EXPIRED_UPDATE_REQUIRED');
+    expect(ledger()).toHaveLength(1);
+    expect(memberTagOf(ledger()[0].notes)).toBe(MEMBER_ID);
+    // The same row again is the replay, still one row.
+    const again = await post(slipRow());
+    expect(again.statusCode).toBe(200);
+    expect(ledger()).toHaveLength(1);
+  });
+
   it('an inflow check that cannot run still refuses a slip row (it is retried, never written blind)', async () => {
     const { checkCashierMemberInflowEligibility } = await import('../../src/lib/commander/cashier/cashierInflowGuards');
     expect(typeof checkCashierMemberInflowEligibility).toBe('function');
