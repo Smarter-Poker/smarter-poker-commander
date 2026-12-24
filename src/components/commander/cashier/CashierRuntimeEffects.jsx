@@ -8,7 +8,7 @@
  * critical First-Load JS bundle while preserving 100% runtime parity.
  */
 import { useEffect } from 'react';
-import { expireCashierMessages, nextCashierMessageExpiry } from '../../../lib/commander/cashierFlow';
+import { expireCashierMessages, nextCashierMessageExpiry } from '../../../lib/commander/cashierFlowDeferred';
 import { useCashierDeepLinks } from './useCashierDeepLinks';
 import { useCashierShortcuts } from './useCashierShortcuts';
 import { useCustomerDisplayMirror } from './useCustomerDisplayMirror';

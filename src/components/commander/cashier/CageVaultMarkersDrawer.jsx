@@ -12,7 +12,8 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Vault, Scale, CreditCard, X, RefreshCw, AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, asObject, apiFailed, readJson } from '../../../lib/commander/apiShape';
-import { ATTEMPT_UNKNOWN_TEXT, createMoneyAttempts, sendMoneyAttempt } from '../../../lib/commander/moneyAttempt';
+import { ATTEMPT_UNKNOWN_TEXT, createMoneyAttempts } from '../../../lib/commander/moneyAttempt';
+import { sendMoneyAttempt } from '../../../lib/commander/moneyAttemptSend';
 import { generateCashierUuid } from './cashierPageBasics';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import {

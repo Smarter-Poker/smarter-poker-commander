@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ListOrdered, Loader2, RefreshCw, X } from 'lucide-react';
 import { SatinButton, SatinPanel } from '../shared/Satin';
-import { checkMoneyAttempt } from '../../../lib/commander/moneyAttempt';
+import { checkMoneyAttempt } from '../../../lib/commander/moneyAttemptSend';
 import { askWhetherRecorded } from './cashierMoneyRequest';
 import styles from './CobaltCashier.module.css';
 

@@ -13,7 +13,9 @@
  *   (b) the pending-lookup state machine (start, settle, target always cleared
  *       when the lookup ends),
  *   (c) where a card read that nobody asked for goes,
- *   (d) the `?action=&member_id=` deep link, parsed into one intent.
+ *   (d) the `?action=&member_id=` deep link, parsed into one intent
+ *       (cashierFlowDeferred.js: only on-demand code reads it, so it and the
+ *       message expiry stay out of the page's first load, 2026-12-24).
  *
  * The page keeps the React state; it asks this module what to do with it.
  */
@@ -140,42 +142,6 @@ export function unpromptedScanFlow({ fromQrScan = false, resumed = false, anyFlo
 }
 
 /* ------------------------------------------------------------------ */
-/* (d) Deep link                                                       */
-/* ------------------------------------------------------------------ */
-
-const DEEP_LINK_ACTION_FLOW = Object.freeze({
-  addtime: 'addtime',
-  buy_time: 'addtime',
-  membership: 'membership',
-  cashout: 'cash_out',
-  register_tournament: 'register_tournament',
-});
-
-const first = (value) => (Array.isArray(value) ? value[0] : value);
-
-/**
- * `?action=<addtime|buy_time|membership|cashout|register_tournament>&member_id=<id>`
- * into one intent. The member id is the only identity a link carries; a link
- * never carries a name. A link that names only the member selects that player
- * and opens nothing. No member id means there is nothing to do (null).
- */
-export function parseCashierDeepLink(query) {
-  const source = query && typeof query === 'object' ? query : {};
-  const rawId = first(source.member_id) || first(source.memberId);
-  const memberId = typeof rawId === 'string' ? rawId.trim() : '';
-  if (!memberId || memberId.length > 128) return null;
-  const rawAction = first(source.action);
-  const action = typeof rawAction === 'string' ? rawAction.trim() : '';
-  const flow = Object.prototype.hasOwnProperty.call(DEEP_LINK_ACTION_FLOW, action) ? DEEP_LINK_ACTION_FLOW[action] : null;
-  return Object.freeze({
-    memberId,
-    action: action || null,
-    flow,
-    needsClubFeatures: flowNeedsClubFeatures(flow),
-  });
-}
-
-/* ------------------------------------------------------------------ */
 /* (e) Cashier messages                                                */
 /* ------------------------------------------------------------------ */
 
@@ -226,22 +192,6 @@ export function pushCashierMessage(stack, message, { id, now = Date.now() } = {}
 
 export function dismissCashierMessage(stack, id) {
   return (Array.isArray(stack) ? stack : []).filter((item) => item.id !== id);
-}
-
-/** Drop the successes whose time is up. Errors and warnings are never expired. */
-export function expireCashierMessages(stack, now = Date.now()) {
-  const current = Array.isArray(stack) ? stack : [];
-  const next = current.filter((item) => item.expiresAt == null || item.expiresAt > now);
-  return next.length === current.length ? current : next;
-}
-
-/** When the next success clears, or null when nothing is waiting to clear. */
-export function nextCashierMessageExpiry(stack) {
-  let soonest = null;
-  for (const item of Array.isArray(stack) ? stack : []) {
-    if (item.expiresAt != null && (soonest === null || item.expiresAt < soonest)) soonest = item.expiresAt;
-  }
-  return soonest;
 }
 
 // ── Identity and server contracts (2026-12-17) ───────────────────────────

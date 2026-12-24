@@ -52,3 +52,11 @@ published. +1 Hr and voiding a Time Billing payment depend on it.
   close such a session at $0; it now follows Stop.
 - +1 Hr on a member with no prepaid time moves the time limit only, and that session is still billed.
 - Pages left open from before this release are asked to refresh before they start a session, add time or record a vault entry.
+
+## Page size
+
+The retry work put the Cashier page 1.42 kB over its first load limit. The limit was not raised. Code that nothing needs
+at first paint moved out: the retry itself (`cashierMoneyRequest.js`, fetched as soon as the page is up, because the
+network may be gone by the time it is pressed), sending and looking up an attempt (`moneyAttemptSend.js`), and the deep
+link and message expiry (`cashierFlowDeferred.js`). A retry that cannot load keeps its key and can be pressed again.
+Test: `cashierRetryFrozen.test.js`.

@@ -10,7 +10,8 @@
  */
 import { commanderFetch } from './commanderFetch';
 import { readJson } from './apiShape';
-import { createMoneyAttempts, sendMoneyAttempt } from './moneyAttempt';
+import { createMoneyAttempts } from './moneyAttempt';
+import { sendMoneyAttempt } from './moneyAttemptSend';
 import { enqueuePendingAction, isNetworkWriteError, listPendingActions, removePendingAction } from './offlineActionQueue';
 import { generateCashierUuid } from '../../components/commander/cashier/cashierPageBasics';
 

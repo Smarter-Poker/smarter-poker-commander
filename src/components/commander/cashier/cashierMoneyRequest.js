@@ -9,7 +9,8 @@
  */
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiFailed, readJson } from '../../../lib/commander/apiShape';
-import { extractErrorMessage } from './cashierPageBasics';
+import { ATTEMPT_UNKNOWN_TEXT } from '../../../lib/commander/moneyAttempt';
+import { extractErrorMessage, loadCashierUtils } from './cashierPageBasics';
 
 /** The request as text. Nothing on the screen can change it afterwards. */
 export function freezeMoneyRequest({ url, headers, body }) {
@@ -49,4 +50,40 @@ export async function resendMoneyAttempt(attempt, { venueId }) {
   const recorded = await askWhetherRecorded(venueId, attempt.key);
   if (recorded === true) return { outcome: 'recorded', json: null, transaction: null };
   return recorded === false ? { outcome: 'refused', message: extractErrorMessage(json, 'Transaction Failed') } : { outcome: 'unknown' };
+}
+
+/** Retry Same Attempt: resends the frozen request, then settles the page by its answer. */
+export async function retryMoneyAttempt(attempt, {
+  venueId, attempts, setMessage, clearAttempt, attemptRecorded, setSelectedPlayer, receiptOptions, onPrintFailed,
+}) {
+  const result = await resendMoneyAttempt(attempt, { venueId });
+  if (result.outcome === 'unknown') {
+    setMessage({ type: 'error', text: ATTEMPT_UNKNOWN_TEXT });
+    return;
+  }
+  if (result.outcome === 'refused') {
+    attempts.confirm(attempt.key);
+    if (attempt.slotKey) {
+      try { sessionStorage.removeItem(attempt.slotKey); } catch { /* ignore */ }
+    }
+    clearAttempt(attempt.key);
+    setMessage({ type: 'error', text: result.message });
+    return;
+  }
+  attemptRecorded(attempt);
+  const { json, transaction } = result;
+  if (json?.prepaid_settled) {
+    setSelectedPlayer?.((prev) => (prev?.id === json.prepaid_member_id ? { ...prev, time_balance_minutes: json.prepaid_balance } : prev));
+  } else if (json?.membership_settled) {
+    setSelectedPlayer?.((prev) => (prev?.id === json.membership_member_id ? { ...prev, ...json.membership } : prev));
+  }
+  if (!transaction?.id || transaction.voided_at) return;
+  // Recorded already: a receipt that will not print is offered again, never the sale.
+  const printTx = { ...transaction, ...attempt.receipt, split_transactions: json.split_transactions };
+  let printed = false;
+  try {
+    const { autoPrintThermalReceipt } = await loadCashierUtils();
+    printed = await autoPrintThermalReceipt(printTx, receiptOptions);
+  } catch { /* offered again below */ }
+  onPrintFailed?.(printed ? null : printTx);
 }

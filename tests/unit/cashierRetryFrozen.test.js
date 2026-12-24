@@ -24,6 +24,12 @@ vi.mock('../../src/components/commander/cashier/cashierUtils', () => ({
   signCashierReceiptUrl: async () => null,
 }));
 
+const retry = vi.hoisted(() => ({ broken: false }));
+vi.mock('../../src/components/commander/cashier/cashierMoneyRequest', async (original) => {
+  const real = await original();
+  return { ...real, retryMoneyAttempt: (...args) => { if (retry.broken) throw new Error('Loading chunk failed'); return real.retryMoneyAttempt(...args); } };
+});
+
 const { useCashierMoneyAttempts } = await import('../../src/components/commander/cashier/useCashierMoneyAttempts');
 const { recordBuyIn, recordCageOperation } = await import('../../src/components/commander/cashier/cashierChipActions');
 const { sellMembership } = await import('../../src/components/commander/cashier/cashierMemberSales');
@@ -81,6 +87,19 @@ describe('Retry Same Attempt', () => {
     expect(printed.at(-1)).toMatchObject({ id: 'tx-1', type: 'cash_out', amount: 300, player_name: 'Alex' });
     expect(desk.hook.current.networkRetryAttempt).toBeNull();
     expect(desk.hook.current.unconfirmed).toBeNull();
+  });
+
+  it('a retry that could not finish keeps the attempt and its key, so it can be pressed again', async () => {
+    const desk = openCashier();
+    server.answer = lost;
+    await desk.cashOut('Alex', 300);
+    const { key } = desk.hook.current.networkRetryAttempt;
+    retry.broken = true;
+    try { await act(() => desk.hook.current.retryNetworkAttempt()); } finally { retry.broken = false; }
+    expect(desk.messages.at(-1).type).toBe('error');
+    expect(desk.hook.current.networkRetryAttempt?.key).toBe(key);
+    expect(desk.hook.current.moneyAttemptsRef.current.isOpen(key)).toBe(true);
+    expect(desk.hook.current.retryingNetworkAttempt).toBe(false);
   });
 
   it('is withdrawn when the server says the first one was recorded, and when the notice is dismissed', async () => {

@@ -53,7 +53,7 @@ const CASHIER_PAGE = 'pages/commander/cashier.js';
 const CASHIER_MESSAGES = 'src/components/commander/cashier/CashierMessages.jsx';
 const CASHIER_COMPONENTS = files('src/components/commander/cashier', /\.(js|jsx)$/);
 // The flow module and the dialog rules split out of it (cashierDialogRules.js) are both scanned.
-const CASHIER_CLIENT = [CASHIER_PAGE, 'src/lib/commander/cashierFlow.js', 'src/lib/commander/cashierDialogRules.js', ...CASHIER_COMPONENTS];
+const CASHIER_CLIENT = [CASHIER_PAGE, 'src/lib/commander/cashierFlow.js', 'src/lib/commander/cashierFlowDeferred.js', 'src/lib/commander/cashierDialogRules.js', ...CASHIER_COMPONENTS];
 const CASHIER_API = [
   'pages/api/cashier.js',
   ...files('pages/api/cashier', /\.js$/),

@@ -1,8 +1,10 @@
 /** One retry key per money operation, and automatic on-reload recovery for lost answers across Buy-In, Cage Ops, Add Time, and Membership. */
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { ATTEMPT_UNKNOWN_TEXT, createMoneyAttempts } from '../../../lib/commander/moneyAttempt';
-import { generateCashierUuid, loadCashierUtils } from './cashierPageBasics';
-import { resendMoneyAttempt } from './cashierMoneyRequest';
+import { generateCashierUuid } from './cashierPageBasics';
+
+// Only needed once an answer is lost, so it is not part of the page's first load.
+const loadMoneyRetry = () => import('./cashierMoneyRequest');
 
 const PREPAID_PREFIX = 'commander.prepaid.';
 const MEMBERSHIP_PREFIX = 'commander.membership.';
@@ -117,6 +119,9 @@ export function useCashierMoneyAttempts({
     showUnconfirmed(findPendingSessionMoneyAttempt(venueId));
   }, [unconfirmedSlot, venueId, showUnconfirmed]);
 
+  // Fetched as soon as the page is up: by the time it is needed the network may be gone.
+  useEffect(() => { loadMoneyRetry().catch(() => {}); }, []);
+
   // After a press: an operation still owed an answer is remembered, a settled one clears its own notice.
   const trackAttempt = (known, label, key) => {
     if (!known) rememberUnconfirmed({ key, label });
@@ -145,31 +150,13 @@ export function useCashierMoneyAttempts({
     retryingRef.current = true;
     setRetryingNetworkAttempt(true);
     try {
-      const result = await resendMoneyAttempt(attempt, { venueId });
-      if (result.outcome === 'unknown') {
-        setMessage({ type: 'error', text: ATTEMPT_UNKNOWN_TEXT });
-        return;
-      }
-      if (result.outcome === 'refused') {
-        moneyAttemptsRef.current.confirm(attempt.key);
-        if (attempt.slotKey) {
-          try { sessionStorage.removeItem(attempt.slotKey); } catch { /* ignore */ }
-        }
-        clearAttempt(attempt.key);
-        setMessage({ type: 'error', text: result.message });
-        return;
-      }
-      attemptRecorded(attempt);
-      const { json, transaction } = result;
-      if (json?.prepaid_settled) {
-        setSelectedPlayer?.((prev) => (prev?.id === json.prepaid_member_id ? { ...prev, time_balance_minutes: json.prepaid_balance } : prev));
-      } else if (json?.membership_settled) {
-        setSelectedPlayer?.((prev) => (prev?.id === json.membership_member_id ? { ...prev, ...json.membership } : prev));
-      }
-      if (!transaction?.id || transaction.voided_at) return;
-      const { autoPrintThermalReceipt } = await loadCashierUtils();
-      const printTx = { ...transaction, ...attempt.receipt, split_transactions: json.split_transactions };
-      onPrintFailed?.(await autoPrintThermalReceipt(printTx, receiptOptions) ? null : printTx);
+      const { retryMoneyAttempt } = await loadMoneyRetry();
+      await retryMoneyAttempt(attempt, {
+        venueId, attempts: moneyAttemptsRef.current, setMessage, clearAttempt, attemptRecorded, setSelectedPlayer, receiptOptions, onPrintFailed,
+      });
+    } catch {
+      // The retry could not be loaded or finished: the key is kept, so it can be pressed again.
+      setMessage({ type: 'error', text: ATTEMPT_UNKNOWN_TEXT });
     } finally {
       retryingRef.current = false;
       setRetryingNetworkAttempt(false);
