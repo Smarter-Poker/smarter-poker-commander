@@ -1,3 +1,4 @@
+import { overIssuedText } from '../../../../src/lib/commander/chipsIssued';
 import { useDirectorTables } from '../../../../src/hooks/useDirectorTables';
 import styles from '../../../../styles/Director.module.css';
 import { DirectorNav, PhotoKey } from '../../../../src/components/commander/td/DirectorUI';
@@ -1069,7 +1070,8 @@ export default function TDPlayers() {
         setChipModal(null);
         setChipValue('');
         setSelectedPlayer(null);
-        setToast({ type: 'success', text: `Updated ${playerName} To ${parsedChips.toLocaleString()} Chips.` });
+        const overIssued = overIssuedText(json?.data?.chip_check);
+        setToast(overIssued ? { type: 'error', text: overIssued } : { type: 'success', text: `Updated ${playerName} To ${parsedChips.toLocaleString()} Chips.` });
         await fetchFloor();
         broadcastChange('tournaments');
       } else {

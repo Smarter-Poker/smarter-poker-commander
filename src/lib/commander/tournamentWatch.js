@@ -18,12 +18,11 @@
  * Read-only. Test events (settings.test_batch) and sandbox rooms are skipped.
  * A problem of severity 'error' makes the run fail, which is what pages.
  */
-import { readAllPages } from './pagedRead';
+import { chipTotals } from './chipsIssued';
 
 export const RELAY_PURPOSE_TOURNAMENT_WATCH = 'commander-tournament-watch';
 export const WATCH_MODES = Object.freeze(['live', 'money']);
 const LIVE_STATUSES = ['running', 'paused', 'final_table'];
-const LIVE_ENTRY = ['registered', 'seated', 'active', 'alternate', 'bagged'];
 const MAX_EVENTS = 200;
 export const SANDBOX_SOURCES = Object.freeze(['floor_sandbox_probe', 'tournament_practice_room']);
 
@@ -36,38 +35,6 @@ async function sandboxVenues(sb, venueIds) {
   const { data, error } = await sb.from('poker_venues').select('id, source').in('id', venueIds);
   if (error) throw new Error(`venue read failed: ${error.message}`);
   return new Set((data || []).filter((v) => SANDBOX_SOURCES.includes(v.source)).map((v) => String(v.id)));
-}
-
-/** Chips ever issued to an event: each entry's first recorded stack, plus rebuys and add-ons. */
-export function chipsIssued(tournament, entries, firstStacks) {
-  let total = 0;
-  for (const e of entries) {
-    const opening = firstStacks.has(String(e.id)) ? Number(firstStacks.get(String(e.id))) : Number(tournament.starting_chips) || 0;
-    total += Math.max(0, opening);
-    total += (Number(e.rebuy_count) || 0) * (Number(tournament.rebuy_chips) || Number(tournament.starting_chips) || 0);
-    if (e.addon_taken) total += Number(tournament.addon_chips) || Number(tournament.starting_chips) || 0;
-  }
-  return total;
-}
-
-async function chipCheck(sb, tournament) {
-  const { rows: entries } = await readAllPages(() => sb
-    .from('commander_tournament_entries')
-    .select('id, status, current_chips, rebuy_count, addon_taken')
-    .eq('tournament_id', tournament.id)
-    .neq('status', 'cancelled'));
-  const { rows: history } = await readAllPages(() => sb
-    .from('commander_tournament_chip_history')
-    .select('id, entry_id, chips, recorded_at')
-    .eq('tournament_id', tournament.id));
-  // Each entry's opening stack is its earliest chip-history row (the insert,
-  // which already includes any bonus chips it was registered with).
-  const ordered = [...history].sort((x, y) => String(x.recorded_at || '').localeCompare(String(y.recorded_at || '')) || Number(x.id) - Number(y.id));
-  const firstStacks = new Map();
-  for (const h of ordered) if (!firstStacks.has(String(h.entry_id))) firstStacks.set(String(h.entry_id), h.chips);
-  const issued = chipsIssued(tournament, entries, firstStacks);
-  const inPlay = entries.filter((e) => LIVE_ENTRY.includes(e.status)).reduce((t, e) => t + (Number(e.current_chips) || 0), 0);
-  return { issued, inPlay };
 }
 
 /**
@@ -119,7 +86,7 @@ export async function runTournamentWatch(sb, opts = {}) {
     // Chips: live events, and finished events whose day ended with bags.
     if (mode === 'live' || (t.day_end_chip_counts && Object.keys(t.day_end_chip_counts).length)) {
       try {
-        const { issued, inPlay } = await chipCheck(sb, t);
+        const { issued, inPlay } = await chipTotals(sb, t);
         if (issued > 0 && inPlay > issued) add(t, 'CHIPS_OVER_ISSUED', 'error', `${inPlay} Chips Counted But Only ${issued} Were Ever Issued`);
       } catch (err) {
         add(t, 'CHIP_READ_FAILED', 'error', String(err?.message || err).slice(0, 200));

@@ -1,3 +1,4 @@
+import { withChipsIssued } from '../../../src/lib/commander/chipsIssued';
 import { COMPLETED_WINDOW_MS } from '../../../src/lib/commander/tournamentManager';
 import { filterBatchQuery } from '../../../src/lib/commander/testDataFilter';
 /**
@@ -540,8 +541,9 @@ export function collectedPoolForRow(t, rows) {
   });
 }
 
-async function withPrizePools(list) {
-  if (!Array.isArray(list) || list.length === 0) return list;
+async function withPrizePools(stored) {
+  if (!Array.isArray(stored) || stored.length === 0) return stored;
+  const list = await withChipsIssued(getSupabase(), stored);
   try {
     const ids = list.map((t) => t.id);
     const rows = [];

@@ -3,6 +3,7 @@
  * GET /api/commander/displays/:deviceId/content
  * Returns content for table display based on current mode
  */
+import { withChipsIssued } from '../../../../src/lib/commander/chipsIssued';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { parseBlindStructure } from '../../../../src/lib/parseBlindStructure';
@@ -344,13 +345,14 @@ async function getClockContent(venueId, tournamentId) {
     .eq('venue_id', venueId);
   if (tournamentId) tournamentQuery = tournamentQuery.eq('id', tournamentId);
   else tournamentQuery = tournamentQuery.in('status', ['running', 'paused', 'final_table']);
-  const { data: tournament, error: tournamentErr } = await tournamentQuery
+  const { data: storedTournament, error: tournamentErr } = await tournamentQuery
     .order('actual_start', { ascending: false }).limit(1).maybeSingle();
   if (tournamentErr) {
     console.error('[displays/content] tournament query error:', tournamentErr.message || tournamentErr);
     throw tournamentErr;
   }
 
+  const [tournament] = await withChipsIssued(getSupabase(), [storedTournament]);
   if (!tournament) {
     return { active: false };
   }

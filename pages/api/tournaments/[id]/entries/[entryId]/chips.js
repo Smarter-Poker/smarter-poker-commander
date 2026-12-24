@@ -16,6 +16,7 @@ import { resolveAuditActor } from '../../../../../../src/lib/commander/auditActo
 import { matchEntrySnapshot, rejectChangedEntry } from '../../../../../../src/lib/commander/tournamentTicket';
 import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
+import { chipTotals } from '../../../../../../src/lib/commander/chipsIssued';
 import { LIVE_SEAT_STATUSES } from '../../../../../../src/lib/commander/tournamentSeating';
 import {
   resolveTableTabletCaller,
@@ -70,7 +71,7 @@ export default async function handler(req, res) {
     try {
       const { data: tournament, error: tournamentErr } = await supabase
         .from('commander_tournaments')
-        .select('id, venue_id, day_end_chip_counts')
+        .select('id, venue_id, day_end_chip_counts, starting_chips, rebuy_chips, addon_chips')
         .eq('id', tournamentId)
         .maybeSingle();
       if (tournamentErr) {
@@ -251,9 +252,20 @@ export default async function handler(req, res) {
         reason: 'chip_count_updated',
       });
 
+      // Do the stacks still fit the chips that exist? The count is saved either
+      // way: mid-count the total runs high until every table is done.
+      let chipCheck = null;
+      try {
+        const { issued, inPlay } = await chipTotals(supabase, tournament);
+        chipCheck = { issued, counted: inPlay };
+      } catch (checkErr) {
+        console.warn('[chips] chip total check skipped:', checkErr?.message || checkErr);
+      }
+
       return res.status(200).json({
         success: true,
         data: {
+          chip_check: chipCheck,
           entry_id: entryId,
           player_name: entry.player_name,
           previous_chips: previousChips,

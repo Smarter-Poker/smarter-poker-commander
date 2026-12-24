@@ -9,6 +9,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { harness, call, staffHeader, staffRow, installPinLimiter } from './helpers/w2cHarness';
+import { waiverVersionFor } from '../../src/lib/commander/clubWaiver';
+import { DEFAULT_WAIVER_SUMMARY } from '../../src/lib/commander/prefillWaiver';
+
+const V3 = waiverVersionFor('v3', DEFAULT_WAIVER_SUMMARY);
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
@@ -46,7 +50,7 @@ function seed(extra = {}) {
     commander_members: [{
       id: MEMBER_ID, venue_id: VENUE_ID, first_name: 'Rita', last_name: 'Return', member_number: 'CB-00007',
       membership_status: 'expired', membership_tier: 'monthly', membership_expires: '2026-10-01T00:00:00Z',
-      id_number: 'R123-4567', id_state: 'IL', id_expiry: '2030-01-01', waiver_version: 'v3',
+      id_number: 'R123-4567', id_state: 'IL', id_expiry: '2030-01-01', waiver_version: V3,
     }],
     commander_cash_transactions: [],
     commander_member_invites: [],
@@ -361,7 +365,7 @@ describe('POST /api/members/quick-renew', () => {
     seed();
     const res = await call(quickRenewHandler, { method: 'POST', headers: await staffHeader(CASHIER), body: { venue_id: VENUE_ID, member_id: MEMBER_ID, action: 'check' } });
     expect(res.statusCode).toBe(200);
-    expect(res.body.data).toMatchObject({ needs_rescan: false, id_expired: false, waiver_outdated: false, waiver_version: 'v3' });
+    expect(res.body.data).toMatchObject({ needs_rescan: false, id_expired: false, waiver_outdated: false, waiver_version: V3 });
   });
 
   it('renews through the Cashier money path with the PIN staff as the actor', async () => {
@@ -450,7 +454,7 @@ describe('POST /api/members/quick-renew', () => {
     const ok = await call(quickRenewHandler, { method: 'POST', headers: await staffHeader(CASHIER),
       body: renewBody({ rescan: scan, waiver_accepted: true, waiver_signer_name: 'Rita Return' }) });
     expect(ok.statusCode).toBe(201);
-    expect(db.tables.commander_members[0]).toMatchObject({ waiver_version: 'v3', waiver_signer_name: 'Rita Return' });
+    expect(db.tables.commander_members[0]).toMatchObject({ waiver_version: V3, waiver_signer_name: 'Rita Return' });
   });
 
   it('refuses a member from another club, comp, and a restricted card', async () => {

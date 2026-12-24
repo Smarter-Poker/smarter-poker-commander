@@ -9,9 +9,8 @@
 import {
   PREFILL_WAIVER_MAX_DATA_URL,
   PREFILL_PNG_DATA_URL_RE,
-  resolveWaiverText,
 } from './prefillWaiver';
-import { normalizeIdSecurityConfig } from './idSecurityConfig';
+import { clubWaiver } from './clubWaiver';
 
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 export const PREFILL_SIGNATURE_MIN_DIM = 40;
@@ -60,17 +59,6 @@ export function validatePrefillSignature(raw) {
   return { ok: true, value: raw, width, height };
 }
 
-/** The club's current waiver as the public page shows it: { required, version, text }. */
-export function publicWaiverFromSettings(settingsRow) {
-  const idSecurity = normalizeIdSecurityConfig(settingsRow?.desk_customization?.id_security);
-  return {
-    required: idSecurity.require_waiver_on_enroll !== false,
-    version: idSecurity.waiver_version || 'v1',
-    text: resolveWaiverText(idSecurity, settingsRow?.house_rules),
-    ownText: idSecurity.waiver_text,
-  };
-}
-
 /**
  * What the desk gets back for a consumed pre-fill row (staff-authenticated only).
  * - no pre-signed waiver on the row  -> null
@@ -82,13 +70,13 @@ export function publicWaiverFromSettings(settingsRow) {
 export function deskWaiverFromPrefillRow(row, settingsRow) {
   if (!row || row.waiver_accepted !== true || !row.waiver_signature_data) return null;
   if (!row.waiver_version || !row.waiver_signed_at || !row.waiver_signer_name) return null;
-  const current = publicWaiverFromSettings(settingsRow);
+  const current = clubWaiver(settingsRow);
   const base = {
     version: String(row.waiver_version),
     signer_name: String(row.waiver_signer_name),
     signed_at: row.waiver_signed_at,
     current_version: current.version,
-    current_text: current.ownText,
+    current_text: current.text,
   };
   if (!current.required) return { status: 'not_required', ...base };
   if (base.version !== current.version) return { status: 'stale', ...base };

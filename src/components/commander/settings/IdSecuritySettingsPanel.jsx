@@ -445,6 +445,9 @@ export default function IdSecuritySettingsPanel({
               <p className={s.rowHint}>
                 Displayed Above The Signature Pad On Enrollment Step 3 (Falls Back To Room House Rules If Left Blank)
               </p>
+              <p className={s.rowHint}>
+                Changing The Wording Asks For New Signatures By Itself. The Version Name Is Only A Label.
+              </p>
             </div>
             <label className="flex items-center gap-2 text-xs text-[#BDD0E2]">
               <span>Version</span>

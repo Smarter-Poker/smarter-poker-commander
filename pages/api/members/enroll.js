@@ -35,8 +35,8 @@ import { logAction } from '../../../src/lib/commander/audit';
 import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 import { memberRowFor } from '../../../src/lib/commander/memberPrivacy';
 import { buildMemberDigitalPassUrl } from '../../../src/lib/commander/memberPassToken';
+import { enforcedIdSecurity, clubWaiver } from '../../../src/lib/commander/clubWaiver';
 import {
-  normalizeIdSecurityConfig,
   computeAgeYears,
   isIsoDateInPast,
   normalizeIdNumberToken,
@@ -367,7 +367,7 @@ export default async function handler(req, res) {
     const sb = getSupabase();
 
     // 0. Load venue ID security policy & saved member card sticker settings before any DB writes (fail closed 503).
-    let idSecurity = normalizeIdSecurityConfig(null);
+    let idSecurity = enforcedIdSecurity(null);
     let memberCardTheme = 'light';
     let memberCardDensity = 'crisp';
     let memberCardDefaultCopies = 1;
@@ -376,7 +376,7 @@ export default async function handler(req, res) {
     try {
       const { data, error: venueSettingsErr } = await sb
         .from('commander_venue_settings')
-        .select('desk_customization')
+        .select('desk_customization, house_rules')
         .eq('venue_id', Number(venueId))
         .maybeSingle();
       if (venueSettingsErr) {
@@ -396,8 +396,8 @@ export default async function handler(req, res) {
         error: 'Could Not Load Club ID Security Policy. Please Try Again.',
       });
     }
+    idSecurity = enforcedIdSecurity(venueSettingsRow);
     if (venueSettingsRow?.desk_customization) {
-      idSecurity = normalizeIdSecurityConfig(venueSettingsRow.desk_customization.id_security);
       const tc = venueSettingsRow.desk_customization?.tc_config || {};
       const rawCardTheme = String(
         tc.member_card_theme ?? venueSettingsRow.desk_customization?.member_card_theme ?? ''
@@ -648,19 +648,19 @@ export default async function handler(req, res) {
       });
     }
 
-    // A waiver signed on the player's own phone counts only for that player and
-    // only for the club's current waiver. Never asked of a replay: that sale
+    // A signature counts only for the club's current waiver, and one made on the
+    // player's own phone only for that player. Never asked of a replay: that sale
     // already exists, and a refusal would read as "not enrolled".
-    if (!isExistingOperationReplay && waiver_presigned === true && waiverSignedAt) {
-      if (waiverVersion !== (idSecurity.waiver_version || 'v1')) {
+    if (!isExistingOperationReplay && waiverSignedAt) {
+      if (waiverVersion !== idSecurity.waiver_version) {
         return res.status(409).json({
           success: false,
           code: 'WAIVER_VERSION_CHANGED',
           error: 'The Club Waiver Changed Since The Player Signed It. A Fresh Signature Is Required.',
-          waiver: { current_version: idSecurity.waiver_version || 'v1', current_text: idSecurity.waiver_text || '' },
+          waiver: { current_version: idSecurity.waiver_version, current_text: clubWaiver(venueSettingsRow).text },
         });
       }
-      if (!prefillSignerMatches(waiver_signer_name, trimmedFirst, trimmedLast)) {
+      if (waiver_presigned === true && !prefillSignerMatches(waiver_signer_name, trimmedFirst, trimmedLast)) {
         return res.status(409).json({
           success: false,
           code: 'WAIVER_SIGNER_MISMATCH',

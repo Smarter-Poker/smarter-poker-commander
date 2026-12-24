@@ -40,7 +40,7 @@ import { afterMembershipSale } from '../../../src/lib/commander/membershipSale';
 import { businessDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { logAction } from '../../../src/lib/commander/audit';
-import { normalizeIdSecurityConfig } from '../../../src/lib/commander/idSecurityConfig';
+import { enforcedIdSecurity } from '../../../src/lib/commander/clubWaiver';
 import { quickRenewCompliance, normalizeIdToken, roundMoney } from '../../../src/lib/commander/memberBundle';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -84,7 +84,7 @@ export default async function handler(req, res) {
     const sb = getSupabase();
     const [{ data: member, error: memberErr }, { data: settings, error: settingsErr }] = await Promise.all([
       sb.from('commander_members').select(MEMBER_SELECT).eq('id', memberId).eq('venue_id', venueId).maybeSingle(),
-      sb.from('commander_venue_settings').select('desk_customization').eq('venue_id', Number(venueId)).maybeSingle(),
+      sb.from('commander_venue_settings').select('desk_customization, house_rules').eq('venue_id', Number(venueId)).maybeSingle(),
     ]);
     if (memberErr || settingsErr) {
       console.warn('[members/quick-renew] lookup failed:', memberErr?.code || settingsErr?.code || 'unknown');
@@ -95,7 +95,7 @@ export default async function handler(req, res) {
       return fail(res, 403, 'MEMBER_RESTRICTED', 'This Member Card Is Restricted');
     }
 
-    const idSecurity = normalizeIdSecurityConfig(settings?.desk_customization?.id_security);
+    const idSecurity = enforcedIdSecurity(settings);
     const { timeZone, rolloverHour } = await fetchVenueBusinessContext(sb, venueId);
     const todayKey = businessDateKey(new Date(), timeZone, 0);
     const compliance = quickRenewCompliance({ member, idSecurity, todayKey });

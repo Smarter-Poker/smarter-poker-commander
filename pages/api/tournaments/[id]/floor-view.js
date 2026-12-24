@@ -1,3 +1,4 @@
+import { withChipsIssued } from '../../../../src/lib/commander/chipsIssued';
 import { lateRegistrationIsOpen } from '../../../../src/lib/commander/registrationWindow';
 import { clockMysteryInventory } from '../../../../src/lib/commander/clockMysteryInventory';
 import { venueDisplayBrand } from '../../../../src/lib/commander/venueDisplayBrand';
@@ -59,7 +60,7 @@ function getSupabase() {
 // each entry's current_chips.
 const TOURNAMENT_COLUMNS = [
   'id', 'venue_id', 'name', 'status', 'tournament_type', 'buyin_amount', 'buyin_fee',
-  'starting_chips', 'allows_rebuys', 'rebuy_amount', 'rebuy_chips', 'rebuy_end_level',
+  'starting_chips', 'total_chips_in_play', 'players_remaining', 'current_entries', 'updated_at', 'allows_rebuys', 'rebuy_amount', 'rebuy_chips', 'rebuy_end_level',
   'allows_addon', 'addon_amount', 'addon_chips', 'late_registration_levels',
   'guaranteed_pool', 'actual_start', 'scheduled_start', 'payout_structure',
   'bounty_amount', 'actual_prizepool', 'paying_places', 'max_entries',
@@ -325,7 +326,8 @@ export default async function handler(req, res) {
           : Promise.resolve({ data: [], error: null })
       ]);
 
-      const { data: tournament, error: tErr } = tournamentRes;
+      const { data: storedTournament, error: tErr } = tournamentRes;
+      const [tournament] = await withChipsIssued(getSupabase(), [storedTournament]);
       if (tErr) return res.status(503).json({ success: false, error: 'Tournament Read Unavailable' });
       if (!tournament) return res.status(404).json({ success: false, error: 'Tournament Not Found' });
 
@@ -544,7 +546,10 @@ export default async function handler(req, res) {
       // Excluding them made the average stack jump overnight and made the
       // chip-leader board drop the overnight leader entirely.
       const totalChips = remainingEntries.reduce((sum, e) => sum + (e.current_chips || 0), 0);
-      const avgStack = remainingEntries.length > 0 ? Math.round(totalChips / remainingEntries.length) : 0;
+      // Chips issued (withChipsIssued above), not the last typed counts: those
+      // stand still while the field shrinks.
+      const chipsInPlay = Number(tournament.total_chips_in_play) || totalChips;
+      const avgStack = remainingEntries.length > 0 ? Math.round(chipsInPlay / remainingEntries.length) : 0;
       // 2026-07-25 audit fix: rebuy_cost/addon_cost are not real columns,
       // use rebuy_amount/addon_amount so rebuys and add-ons count in the pool.
       // 2026-08-19 fix: dropped the dead tournament.prize_pool read (not a column)
@@ -891,6 +896,7 @@ export default async function handler(req, res) {
             bounty_pool: bountyPool,
             bounty_per_entry: bountyPerEntry,
             total_chips: totalChips,
+            total_chips_in_play: chipsInPlay,
             average_stack: avgStack,
             tables_active: tableNumbers.length,
             late_reg_open: lateRegOpen,

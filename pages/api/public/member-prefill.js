@@ -21,7 +21,8 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { trustedClientAddress } from '../../../src/lib/trustedClientAddress';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { validatePrefillSignature, publicWaiverFromSettings } from '../../../src/lib/commander/prefillWaiverServer';
+import { validatePrefillSignature } from '../../../src/lib/commander/prefillWaiverServer';
+import { clubWaiver } from '../../../src/lib/commander/clubWaiver';
 
 // A signature is at most 150,000 characters; nothing else in the body is large.
 export const config = { api: { bodyParser: { sizeLimit: '200kb' } } };
@@ -164,7 +165,7 @@ async function loadVenueWaiver(sb, venueId) {
     console.warn('[public/member-prefill] waiver settings warning:', error.message || error);
     return null;
   }
-  return publicWaiverFromSettings(data || null);
+  return clubWaiver(data || null);
 }
 
 /** Parse the optional pre-signed waiver. { present: false } | { ok: true, ... } | { ok: false, status, code, error }. */

@@ -111,6 +111,16 @@ is_retired() {
 # A branch whose tip is the very commit a merged pull request ended on has
 # shipped. A list that fails only means more is reported, never less.
 MERGED_TIPS=$(gh pr list --repo "$REPO" --state merged --limit 1000 --json headRefOid --jq '.[].headRefOid' 2>/dev/null || true)
+# One commit whose parents are the merged tips, so "is this inside any merged
+# pull request" is one ancestry question per branch.
+git fetch -q origin '+refs/pull/*/head:refs/orphan-sweep/pull/*' 2>/dev/null || true
+PARENTS=$(for T in $MERGED_TIPS; do git cat-file -e "$T^{commit}" 2>/dev/null && printf ' -p %s' "$T"; done)
+if [ -n "$PARENTS" ]; then
+  # shellcheck disable=SC2086
+  MERGED_SET=$(GIT_AUTHOR_NAME=sweep GIT_AUTHOR_EMAIL=sweep@localhost GIT_COMMITTER_NAME=sweep GIT_COMMITTER_EMAIL=sweep@localhost \
+    git commit-tree "$(git rev-parse 'origin/main^{tree}')" $PARENTS -m 'merged pull request tips' 2>/dev/null || true)
+  [ -n "$MERGED_SET" ] && git update-ref refs/orphan-sweep/merged "$MERGED_SET" 2>/dev/null
+fi
 MAIN_TREES=$(git log -200 --format=%T origin/main 2>/dev/null || true)
 while read -r BR LAST_EPOCH LAST; do
   [ -z "${BR:-}" ] && continue
@@ -125,6 +135,8 @@ while read -r BR LAST_EPOCH LAST; do
   fi
   TIP=$(git rev-parse "origin/$BR" 2>/dev/null || echo "")
   [ -n "$TIP" ] && printf '%s\n' "$MERGED_TIPS" | grep -qxF "$TIP" && continue
+  # A branch merged into another that then shipped (#779 inside #868) has shipped.
+  if [ -n "$TIP" ] && git merge-base --is-ancestor "$TIP" refs/orphan-sweep/merged 2>/dev/null; then continue; fi
   is_retired "$BR" "$TIP" && continue
   [ "${LAST_EPOCH:-0}" -eq 0 ] && continue
   [ "$LAST_EPOCH" -gt "$CUTOFF" ] && continue   # author may still be working

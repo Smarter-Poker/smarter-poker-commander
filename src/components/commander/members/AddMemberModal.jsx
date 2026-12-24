@@ -758,9 +758,6 @@ export default function AddMemberModal({
           const synced = hydrateMemberCardPrefsFromSettings(d);
           setVenueCardTheme(synced.theme);
         }
-        if (d.desk_customization?.id_security) {
-          setIdSecurity(normalizeIdSecurityConfig(d.desk_customization.id_security));
-        }
         if (typeof d.house_rules === 'string' && d.house_rules.trim()) {
           setHouseRules(d.house_rules);
         }
@@ -2037,7 +2034,7 @@ export default function AddMemberModal({
       const data = await res.json().catch(() => null);
 
       if (!res.ok || !data?.success) {
-        if (prefillPresigned && (data?.code === 'WAIVER_VERSION_CHANGED' || data?.code === 'WAIVER_SIGNER_MISMATCH')) {
+        if (data?.code === 'WAIVER_VERSION_CHANGED' || data?.code === 'WAIVER_SIGNER_MISMATCH') {
           clearWaiverSignature();
           setWaiverAccepted(false);
           if (data.waiver?.current_version) {

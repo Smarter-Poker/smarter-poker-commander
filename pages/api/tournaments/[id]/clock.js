@@ -1,3 +1,4 @@
+import { withChipsIssued } from '../../../../src/lib/commander/chipsIssued';
 import { pushBreakEnding } from '../../../../src/lib/commander/breakEndingPush';
 import { registrationRefusal } from '../../../../src/lib/commander/registrationWindow';
 import crypto from 'node:crypto';
@@ -540,7 +541,7 @@ const CLOCK_TOURNAMENT_COLUMNS = [
   'final_payouts', 'tournament_type', 'bounty_amount',
   'variant', 'is_multi_day', 'total_days', 'current_day', 'flight_label',
   'resume_time', 'late_registration_levels', 'late_reg_open', 'starting_chips',
-  'allows_rebuys', 'actual_start', 'scheduled_start', 'tables_remaining',
+  'allows_rebuys', 'rebuy_chips', 'addon_chips', 'actual_start', 'scheduled_start', 'tables_remaining',
   'broadcast_to_smarter',
   'poker_venues(id,name,logo_url,is_active,is_suppressed,canonical_venue_id)'
 ].join(', ');
@@ -827,7 +828,8 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         : Promise.resolve({ data: null })
     ]);
 
-    const { data: tournament, error } = tournamentRes;
+    const { data: storedTournament, error } = tournamentRes;
+    const [tournament] = await withChipsIssued(getSupabase(), [storedTournament]);
 
     if (error || !tournament) {
       return res.status(404).json({
@@ -2008,11 +2010,12 @@ async function handleWave5TabletOrStaffAction(req, res, tournamentId, caller) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
     const action = String(req.body?.action || '').trim();
-    const { data: tournament, error: fetchError } = await getSupabase()
+    const { data: storedTournament, error: fetchError } = await getSupabase()
       .from('commander_tournaments')
-      .select('id, venue_id, name, status, variant, total_chips_in_play, actual_start, settings, updated_at')
+      .select('id, venue_id, name, status, variant, total_chips_in_play, players_remaining, current_entries, starting_chips, rebuy_chips, addon_chips, actual_start, settings, updated_at')
       .eq('id', tournamentId)
       .maybeSingle();
+    const [tournament] = await withChipsIssued(getSupabase(), [storedTournament]);
 
     if (fetchError || !tournament) {
       return res.status(404).json({
@@ -3385,7 +3388,8 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         tableNumber: req.body?.table_number ?? req.body?.tableNumber,
         handNumber: req.body?.hand_number ?? req.body?.handNumber,
         potSize: req.body?.pot_size ?? req.body?.potSize,
-        totalChipsExpected: req.body?.total_chips_expected ?? req.body?.totalChipsExpected ?? tournament.total_chips_in_play,
+        totalChipsExpected: req.body?.total_chips_expected ?? req.body?.totalChipsExpected
+          ?? (await withChipsIssued(getSupabase(), [tournament]))[0].total_chips_in_play,
         boardCards: req.body?.board_cards ?? req.body?.boardCards,
         seats: req.body?.seats,
       });
@@ -4975,7 +4979,7 @@ export async function handleClockAction(req, res, tournamentId, staff) {
         if (rollbackTarget === undefined || rollbackTarget === null || rollbackTarget === '') {
           const evalRes = evaluateFinalTableStructureAdjustment({
             playersRemaining: Number(tournament.players_remaining) || 0,
-            totalChipsInPlay: Number(tournament.total_chips_in_play) || 0,
+            totalChipsInPlay: Number((await withChipsIssued(getSupabase(), [tournament]))[0].total_chips_in_play) || 0,
             blindStructure: structureRows,
             currentLevelIndex: Number(tournament.current_level) || 0,
             ftMinAvgBb: Number(settings.ft_min_avg_bb) || 25,

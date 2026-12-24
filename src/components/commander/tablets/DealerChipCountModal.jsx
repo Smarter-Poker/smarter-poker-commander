@@ -12,6 +12,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { AlertTriangle, CheckCircle2, Coins, Delete, Loader2, SkipForward, X } from 'lucide-react';
 import { SatinButton, SatinChip, SatinDialog } from '../shared/Satin';
 import { apiError } from '../../../lib/commander/apiShape';
+import { overIssuedText } from '../../../lib/commander/chipsIssued';
 
 /**
  * Pure helper: apply a keypad token to the current draft input string.
@@ -86,6 +87,8 @@ export default function DealerChipCountModal({
   const [savedCounts, setSavedCounts] = useState({});
   const [saving, setSaving] = useState(false);
   const [errorText, setErrorText] = useState('');
+  const [chipCheck, setChipCheck] = useState(null);
+  const overIssued = overIssuedText(chipCheck);
 
   useEffect(() => {
     if (!open) {
@@ -98,6 +101,7 @@ export default function DealerChipCountModal({
     setSeatIdx(0);
     setSavedCounts({});
     setErrorText('');
+    setChipCheck(null);
     const first = seats[0];
     setDraft(first && Number(first.current_chips) > 0 ? String(first.current_chips) : '');
   }, [open, roster]);
@@ -171,6 +175,8 @@ export default function DealerChipCountModal({
         setErrorText(apiError(json, 'Failed To Save Chip Count.'));
         return;
       }
+      const check = json.data?.chip_check || null;
+      setChipCheck(check);
       const nextSaved = { ...savedCounts, [activeEntryId]: parsedValue };
       setSavedCounts(nextSaved);
       onSaved?.({ entry_id: activeEntryId, seat_number: activeSeat.seat_number, chips: parsedValue });
@@ -187,7 +193,7 @@ export default function DealerChipCountModal({
         } else {
           setDraft('');
         }
-      } else {
+      } else if (!overIssuedText(check)) {
         onClose?.();
       }
     } catch {
@@ -281,6 +287,13 @@ export default function DealerChipCountModal({
         <div role="alert" className="mb-3 p-2.5 rounded-xl bg-[#EF4444]/15 border border-[#EF4444] text-xs font-bold text-[#FCA5A5] flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0 text-[#EF4444]" aria-hidden="true" />
           <span>{errorText}</span>
+        </div>
+      )}
+
+      {overIssued && !errorText && (
+        <div role="alert" data-testid="chip-count-over-issued" className="mb-3 p-2.5 rounded-xl bg-[#EF4444]/15 border border-[#EF4444] text-xs font-bold text-[#FCA5A5] flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0 text-[#EF4444]" aria-hidden="true" />
+          <span>{overIssued}</span>
         </div>
       )}
 
