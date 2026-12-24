@@ -79,6 +79,8 @@ export const SPANISH_COVERED_FILES = [
   'src/components/commander/settings/DeskStationsPanel.jsx',
   'src/components/commander/members/VenueRewards.jsx',
   'src/components/commander/members/RewardProgramCustomizer.jsx',
+  'src/components/commander/members/QuickRenewPanel.jsx',
+  'src/components/commander/members/MemberBundleAddon.jsx',
   'src/components/commander/members/DuplicateMembersPanel.jsx',
   'src/components/commander/security/StaffTwoFactorPanel.jsx',
   'src/components/commander/system/SystemHealthOpsPanel.jsx',

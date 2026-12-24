@@ -535,9 +535,16 @@ async function handleRegister(req, res, tournamentId, staff) {
  * @param {object}   args.body   - the register payload (player_id, payment_method, reentry_of, as_alternate, player_name)
  * @param {object}   args.staff  - the verified staff session
  * @param {object}   args.req    - the original request, for audit attribution
+ * @param {Function} [args.atomicWrite] - Add Member bundle checkout only
+ *   (members/enroll.js). Called with { tournament } in place of the entry
+ *   insert AND the buy-in cash row, after every gate has passed. It writes both
+ *   in one database transaction (commander_enroll_member_bundle) and resolves
+ *   to { data: entry, error }. An error carrying `bundleResult` is returned as
+ *   is, before any seat, comp or push. Only a plain first buy-in at the listed
+ *   price is taken this way; anything else is refused before any write.
  * @returns {Promise<{ status: number, body: object }>}
  */
-export async function registerPlayerForTournament({ tournamentId, body = {}, staff, req }) {
+export async function registerPlayerForTournament({ tournamentId, body = {}, staff, req, atomicWrite = null }) {
   // The registration screen reuses one UUID for repeated submissions of the
   // same ticket. The entry primary key rejects the second insert before any
   // cash or seat side effects, including for a walk-in with no player_id.
@@ -870,6 +877,13 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     // the buy-in converts that entry inside one database transaction with the
     // cash receipt. Anything else already live is a duplicate, as before.
     const convertingSelfRegistration = existing && isUnpaidSelfRegistration(existing) ? existing : null;
+    // Taking that entry's money is a conversion, which the bundle does not do.
+    if (atomicWrite && convertingSelfRegistration) {
+      return _result(409, {
+        success: false,
+        error: { code: 'ONLINE_REGISTRATION_ON_FILE', message: 'This Player Already Registered Online. Sell The Membership Alone, Then Take The Buy-In At The Cashier.' }
+      });
+    }
     if (existing && !convertingSelfRegistration) {
       // The same keyed attempt, committed between the early lookup and here.
       const racedReplay = await replayKeyedRegistration(replayContext);
@@ -1282,6 +1296,15 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     });
     if (settled.error) return _result(400, { success: false, error: settled.error });
     const { settlement } = settled;
+    // The bundle writes one row at the listed price. A discount, voucher, bonus,
+    // split payment or re-entry must be settled at the Cashier.
+    if (atomicWrite && (priorEntry || operation || ticketId || bonusChipsTotal > 0 || freerollQualification
+        || seatVoucher || !isPlainSettlement(settlement) || !(settlement.due > 0))) {
+      return _result(409, {
+        success: false,
+        error: { code: 'BUNDLE_UNSUPPORTED', message: 'This Buy-In Cannot Be Combined With A Membership Sale. Take It At The Cashier.' }
+      });
+    }
     const totalAmount = settlement.due;
     const splitTenderSettlement = Array.isArray(body?.split_tenders) && body.split_tenders.length > 0
       ? reconcileSplitTenderSettlement({ totalDue: settlement.due + settlement.voucher_credit, tenders: body.split_tenders })
@@ -1422,7 +1445,9 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     };
 
     let entryResult;
-    if (convertingSelfRegistration) {
+    if (atomicWrite) {
+      entryResult = await atomicWrite({ tournament });
+    } else if (convertingSelfRegistration) {
       const { data, error: conversionError } = await getSupabase().rpc('commander_convert_tournament_preregistration', {
         p_tournament_id: tournamentId,
         p_online_entry_id: convertingSelfRegistration.id,
@@ -1454,6 +1479,9 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       if (entryResult.error) await keepOrReleaseVoucher();
     }
     const { data: entry, error } = entryResult;
+    if (atomicWrite && error?.bundleResult) return error.bundleResult;
+    // The member card the bundle just created; the comp below is theirs.
+    if (atomicWrite && entry) venueMemberId = entry.metadata?.member_id || null;
     if (!error && !entry) throw new Error('Registration Did Not Return An Entry');
 
     if (error) {
@@ -1534,8 +1562,8 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       if (placeErr) console.error('[register.js] keeping the place in line failed:', placeErr.message || placeErr);
     }
 
-    // A converted online entry already committed its receipt in the RPC.
-    if (totalAmount > 0 && !convertingSelfRegistration) {
+    // A converted online entry, or a bundle, already committed its receipt in the RPC.
+    if (totalAmount > 0 && !convertingSelfRegistration && !atomicWrite) {
       // 2026-07-28 audit fix: link the cash-drawer row to the tournament
       // (commander_cash_transactions.tournament_id), and surface the insert
       // error - this write previously discarded it, so a rejected buy_in row
