@@ -58,6 +58,22 @@ async function resolveServiceWorkerRegistration(timeoutMs = 3000) {
   }
 }
 
+/**
+ * This browser's push subscription, made if there is none. Null when the
+ * browser, the page's origin or the server cannot do push.
+ */
+export async function browserPushSubscription(swReadyTimeoutMs = 3000) {
+  const vapidPublicKey = (process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || '').trim();
+  if (!isWebPushSupported() || !vapidPublicKey || !isCommanderServiceWorkerHost() || Notification.permission !== 'granted') return null;
+  const registration = await resolveServiceWorkerRegistration(swReadyTimeoutMs);
+  if (!registration?.pushManager) return null;
+  const subscription = await registration.pushManager.getSubscription() || await registration.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+  });
+  return typeof subscription?.toJSON === 'function' ? subscription.toJSON() : subscription || null;
+}
+
 /** The `k` capability of the waitlist status link this page was opened from, or ''. */
 function currentLinkCapability() {
   try {

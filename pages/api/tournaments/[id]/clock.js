@@ -1,3 +1,5 @@
+import { pushBreakEnding } from '../../../../src/lib/commander/breakEndingPush';
+import { registrationRefusal } from '../../../../src/lib/commander/registrationWindow';
 import crypto from 'node:crypto';
 import { venueDisplayBrand } from '../../../../src/lib/commander/venueDisplayBrand';
 /**
@@ -946,6 +948,8 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
       }
     }
 
+    pushBreakEnding(getSupabase(), { tournament, clockState, blindRow: currentBlind, levelRemainingMs: timeRemaining, nowMs: serverNowMs });
+
     const remainingSeconds = Math.floor(timeRemaining / 1000);
     const isBba = isBigBlindAnte(currentBlind);
     const nextColorUp = findNextColorUp(blindStructure, currentLevel, remainingSeconds);
@@ -993,9 +997,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
     }
 
     // Live late-reg velocity & guarantee overlay forecast while late reg is still open
-    const isLateRegStillOpen = ['scheduled', 'registration', 'registering', 'running', 'paused'].includes(tournament.status)
-      && tournament.late_reg_open !== false
-      && (lateRegLevels === 0 || currentPlayLevel <= lateRegLevels);
+    const isLateRegStillOpen = !registrationRefusal(tournament);
     const overlayForecast = (Number(tournament.guaranteed_pool) > 0 && isLateRegStillOpen)
       ? calculateRegistrationVelocityAndOverlay({
           guarantee: Number(tournament.guaranteed_pool) || 0,

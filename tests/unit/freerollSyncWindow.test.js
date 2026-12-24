@@ -78,14 +78,30 @@ describe('a listed player with nothing in the window', () => {
 
   it('is worked out again at zero; rows added by staff, carried over or paid for stay', async () => {
     seed({ commander_freeroll_qualifications: [
-      listed('stale'), listed('by-staff', { manually_added: true }), listed('carried', { notes: 'Excess Hour Rollover From Last Week' }),
+      listed('stale'), listed('by-staff', { manually_added: true }), listed('carried', { hours_logged: 6, rollover_hours: 6 }),
       listed('redeemed', { points_redeemed: 50, points_refunded: false }),
     ] });
     await sync(event());
     expect(row('stale')).toMatchObject({ is_qualified: false, hours_logged: 0, qualified_at: null });
     expect(row('by-staff')).toMatchObject({ is_qualified: true, hours_logged: 40 });
-    expect(row('carried')).toMatchObject({ is_qualified: true, hours_logged: 40 });
+    expect(row('carried')).toMatchObject({ is_qualified: true, hours_logged: 6 });
     expect(row('redeemed').is_qualified).toBe(true);
+  });
+
+  it('adds carried hours to the hours played, the same after every sync, and leaves them out of the pool', async () => {
+    seed({
+      commander_freerolls: [event()],
+      commander_freeroll_qualifications: [listed('p-1', { hours_logged: 3, rollover_hours: 3, is_qualified: false })],
+      commander_player_sessions: [session('s-1', 'p-1', '2026-12-14T15:00:00Z', '2026-12-14T17:00:00Z')],
+    });
+    const fr = event({ settings: { progressive_pool: { enabled: true, amount_per_hour: 1 } } });
+    await sync(fr);
+    const pool = () => harness.db.tables.commander_freerolls[0].progressive_pool_accrued;
+    expect(row('p-1')).toMatchObject({ hours_logged: 5, rollover_hours: 3, is_qualified: true });
+    const first = pool();
+    await sync(fr);
+    expect(row('p-1')).toMatchObject({ hours_logged: 5, rollover_hours: 3 });
+    expect(pool()).toBe(first);
   });
 
   it("leaves a 'custom' event's hand-kept list alone", async () => {

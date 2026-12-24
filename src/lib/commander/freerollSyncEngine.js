@@ -51,7 +51,6 @@ const CLOSED_SESSION_STATUSES = new Set(['completed', 'closed', 'ended', 'checke
 // Qualification types whose whole candidate list is read from play each sync.
 // 'open' and 'new_player' admit everyone they ever listed; 'custom' is by hand.
 const RECOMPUTED_TYPES = new Set(['cash_hours', 'tournament_points', 'hybrid', 'vip_tier', 'high_hand']);
-const ROLLOVER_NOTE = 'Excess Hour Rollover From';
 const AUTO_CLOSE_REASONS = new Set(['auto_timeout', 'stale_cleanup', 'abandoned']);
 function round2(n) {
   return Math.round((Number(n) || 0) * 100) / 100;
@@ -362,7 +361,7 @@ async function fetchProfileNames(supabase, playerIds) {
 async function loadExistingQualificationsForSync(supabase, freerollId) {
   const existingByPlayer = new Map();
   const fullCols =
-    'id, player_id, player_name, notes, manually_added, is_qualified, qualified_at, bonus_chips, dealer_addon_paid, early_bird_awarded, points_redeemed, points_refunded, dispute_adjusted_minutes, referred_by_player_id';
+    'id, player_id, player_name, notes, manually_added, is_qualified, qualified_at, bonus_chips, dealer_addon_paid, early_bird_awarded, points_redeemed, points_refunded, dispute_adjusted_minutes, referred_by_player_id, rollover_hours';
   const legacyCols =
     'id, player_id, player_name, notes, manually_added, is_qualified, qualified_at, bonus_chips, dealer_addon_paid, early_bird_awarded, points_redeemed, points_refunded';
   const read = (cols) => readAllPages(() => supabase
@@ -1098,10 +1097,10 @@ export async function runFreerollQualificationSync(
   // A player on the list whom this read no longer finds has nothing in the
   // window (hours corrected, window moved, or credited from the running stats
   // before 2026-12-23). They are worked out again at zero, not left qualified.
-  // Rows staff added stay, and so do hours carried over from the last event.
+  // Rows staff added stay.
   if (RECOMPUTED_TYPES.has(qType)) {
     for (const [pid, row] of existingByPlayer) {
-      if (candidates.has(pid) || row.manually_added || String(row.notes || '').startsWith(ROLLOVER_NOTE)) continue;
+      if (candidates.has(pid) || row.manually_added) continue;
       candidates.set(pid, {
         player_id: pid,
         player_name: row.player_name || 'Club Player',
@@ -1116,6 +1115,17 @@ export async function runFreerollQualificationSync(
         is_vip: false,
       });
     }
+  }
+
+  // Hours carried over from the last event are not play in this window, so no
+  // read above finds them. They are kept in their own column and added here:
+  // every sync used to replace them with the hours played (2026-12-24).
+  let carriedHours = 0;
+  for (const c of candidates.values()) {
+    const carried = Math.max(0, Number(existingByPlayer.get(c.player_id)?.rollover_hours) || 0);
+    if (!carried || excludedSet.has(String(c.player_id))) continue;
+    c.hours_logged = round1((Number(c.hours_logged) || 0) + carried);
+    carriedHours += carried;
   }
 
   // Filter out self-excluded / banned players (fail-closed) and remove any previously synced excluded rows.
@@ -1304,7 +1314,8 @@ export async function runFreerollQualificationSync(
     if (upsertErr) throw upsertErr;
   }
 
-  const totalHoursLogged = upserts.reduce((sum, u) => sum + (Number(u.hours_logged) || 0), 0);
+  // Hours played in this window. Carried hours already grew the last event's pool.
+  const totalHoursLogged = Math.max(0, upserts.reduce((sum, u) => sum + (Number(u.hours_logged) || 0), 0) - carriedHours);
   const progSummary = computeProgressivePool(freeroll, totalHoursLogged);
   const progressivePoolAccrued = settings.progressive_pool?.enabled
     ? progSummary.accruedAmount
@@ -1427,6 +1438,40 @@ function scheduleRuleForCadence(cadence) {
   if (cadence === 'quarterly') return { kind: 'next_quarter_finale', hour: 12, minute: 0 };
   if (cadence === 'biweekly') return { kind: 'default', hour: 14, minute: 0 };
   return { kind: 'next_weekday', weekday: 0, hour: 14, minute: 0 };
+}
+
+/**
+ * The rows that carry excess hours into the next event. `rollover_hours` is the
+ * record of what was carried; the sync adds it to the hours played there.
+ */
+export function buildRolloverRows({ created, source, qualifications, config, excludedSet, nowIso }) {
+  const rows = [];
+  let excludedCount = 0;
+  for (const q of qualifications) {
+    if (q.player_id && excludedSet?.has(String(q.player_id))) {
+      excludedCount += 1;
+      continue;
+    }
+    const carried = computeRolloverHours(q.hours_logged, source.qualification_threshold, config);
+    if (carried <= 0) continue;
+    const evalRes = evaluateQualification(created, { hours_logged: carried, points_earned: 0 });
+    rows.push({
+      freeroll_id: created.id,
+      player_id: q.player_id || null,
+      player_name: q.player_name || 'Club Player',
+      hours_logged: carried,
+      rollover_hours: carried,
+      points_earned: 0,
+      tier_label: evalRes.tierLabel || null,
+      starting_chips: evalRes.startingChips || 0,
+      bonus_chips: evalRes.bonusChips || 0,
+      is_qualified: evalRes.isQualified,
+      qualified_at: evalRes.isQualified ? nowIso : null,
+      notes: `Excess Hour Rollover From ${source.name}`,
+      updated_at: nowIso,
+    });
+  }
+  return { rows, excludedCount };
 }
 
 /**
@@ -1653,39 +1698,9 @@ export async function spawnNextRecurringFreeroll(
       if (list.length < pageSize) break;
     }
 
-    const rolloverRows = [];
-    for (const q of sourceQuals) {
-      if (q.player_id && excludedSet.has(String(q.player_id))) {
-        excludedBlockedCount += 1;
-        continue;
-      }
-      const rolledHours = computeRolloverHours(
-        q.hours_logged,
-        freeroll.qualification_threshold,
-        settings.hour_rollover
-      );
-      if (rolledHours <= 0) continue;
-
-      const evalRes = evaluateQualification(created, {
-        hours_logged: rolledHours,
-        points_earned: 0,
-      });
-
-      rolloverRows.push({
-        freeroll_id: created.id,
-        player_id: q.player_id || null,
-        player_name: q.player_name || 'Club Player',
-        hours_logged: rolledHours,
-        points_earned: 0,
-        tier_label: evalRes.tierLabel || null,
-        starting_chips: evalRes.startingChips || 0,
-        bonus_chips: evalRes.bonusChips || 0,
-        is_qualified: evalRes.isQualified,
-        qualified_at: evalRes.isQualified ? nowIso : null,
-        notes: `${ROLLOVER_NOTE} ${freeroll.name}`,
-        updated_at: nowIso,
-      });
-    }
+    const seeded = buildRolloverRows({ created, source: freeroll, qualifications: sourceQuals, config: settings.hour_rollover, excludedSet, nowIso });
+    const rolloverRows = seeded.rows;
+    excludedBlockedCount += seeded.excludedCount;
 
     if (rolloverRows.length > 0) {
       const { error: rollErr } = await supabase

@@ -5,6 +5,7 @@
  * POST /api/commander/tournaments/[id]/entries - Register player
  * DELETE /api/commander/tournaments/[id]/entries - Unregister player
  */
+import { isInProgress, registrationRefusal } from '../../../../src/lib/commander/registrationWindow';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 // 2026-07-25 audit fix: POST and DELETE support both staff sessions (PIN & owner)
 // and authenticated players (self-registration / self-unregister); GET redacts PII
@@ -20,7 +21,6 @@ import { businessDayStartISO } from '../../../../src/lib/commander/businessDate'
 import { isPublicTournamentRow } from '../../../../src/lib/commander/publicVisibility';
 import { fetchVenueBusinessContext } from '../../../../src/lib/commander/venueTimeZone';
 import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../../src/lib/commander/selfExclusionGuard';
-import { displayPlayLevelNumber } from '../../../../src/lib/parseBlindStructure';
 import { isPreStart, readEntryRefund, sumRows, voidCageRows, UNREGISTER_REFUND_REASON } from '../../../../src/lib/commander/tournamentRefunds';
 import { transactionDayIsClosed } from '../../../../src/lib/commander/closedDayGuard';
 import { logAction } from '../../../../src/lib/commander/audit';
@@ -274,31 +274,9 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
     }
 
-    // Check if registration is allowed
-    // 'registration' is the value commander_tournaments_status_check actually
-    // allows; 'registering' is not and never matched a row, so a tournament
-    // whose registration had been OPENED was the one state in which nobody
-    // could register. Same fix as register.js:210 - this copy was missed.
-    if (!['scheduled', 'registration', 'registering', 'running', 'paused', 'break'].includes(tournament.status)) {
-      return res.status(400).json({ success: false, error: { code: 'REGISTRATION_CLOSED', message: 'Registration Is Closed For This Tournament' } });
-    }
-
-    const isInProgressStatus = ['running', 'paused', 'break'].includes(tournament.status);
-    // Check late registration flag and display play-level number (skipping is_break rows)
-    if (isInProgressStatus) {
-      if (
-        tournament.late_reg_open === false
-        || (['paused', 'break'].includes(tournament.status) && tournament.late_reg_open !== true)
-      ) {
-        return res.status(400).json({ success: false, error: { code: 'LATE_REG_CLOSED', message: 'Late Registration Period Has Ended' } });
-      }
-      if (tournament.late_registration_levels != null) {
-        const playLevel = displayPlayLevelNumber(tournament.blind_structure, tournament.current_level);
-        if (playLevel > Number(tournament.late_registration_levels)) {
-          return res.status(400).json({ success: false, error: { code: 'LATE_REG_CLOSED', message: 'Late Registration Period Has Ended' } });
-        }
-      }
-    }
+    const refusal = registrationRefusal(tournament);
+    if (refusal) return res.status(400).json({ success: false, error: refusal });
+    const isInProgressStatus = isInProgress(tournament);
 
     // Check physical capacity (only count people taking up a chair).
     // 2026-08-20: a full field no longer hard-rejects. The player joins the

@@ -81,6 +81,16 @@ describe('push subscriptions are saved', () => {
     expect(written('commander_push_subscriptions')[0].device_token).toMatch(/^endpoint:/);
   });
 
+  it('turning them off stops this event, and keeps a phone that also gets its owner alerts', async () => {
+    const off = async (row) => {
+      useDb({ commander_tournaments: { id: 't-1', venue_id: 12, name: 'Nightly', status: 'running' }, commander_push_subscriptions: { id: 'p-1', subscription_data: { keys: {}, tournament_id: 't-1' }, ...row } });
+      expect((await call(breakAlert, { query: { id: 't-1' }, body: { subscription, enabled: false } })).statusCode).toBe(200);
+      return written('commander_push_subscriptions', 'update')[0];
+    };
+    expect(await off({ user_id: null })).toMatchObject({ is_active: false, subscription_data: { keys: {} } });
+    expect(await off({ user_id: 'u-1' })).not.toHaveProperty('is_active');
+  });
+
   it('a phone on the public clock subscribes to break alerts', async () => {
     useDb({ commander_push_subscriptions: saves, commander_tournaments: { id: 't-1', venue_id: 12, name: 'Nightly', status: 'running' } });
     const res = await call(breakAlert, { query: { id: 't-1' }, body: { subscription } });

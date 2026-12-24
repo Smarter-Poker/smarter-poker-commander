@@ -8,6 +8,7 @@
  * tournament schedules/buy-ins, and active promotions.
  */
 // Auth: PUBLIC — read-only live poker room widget feed (strictly zero PII).
+import { lateRegistrationIsOpen } from '../../../src/lib/commander/registrationWindow';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, provenCallerKey } from '../../../src/lib/apiRateLimit';
 import { countedCaller } from '../../../src/lib/requestPace/sharedAddressRoom.mjs';
@@ -332,7 +333,7 @@ export function sanitizePublicEmbedPayload({
       scheduled_start: t.scheduled_start ? String(t.scheduled_start) : null,
       current_entries: safeNonNegativeInt(t.current_entries, 0),
       players_remaining: safeNonNegativeInt(t.players_remaining, 0),
-      late_reg_open: Boolean(t.late_reg_open),
+      late_reg_open: lateRegistrationIsOpen(t),
     }));
 
   const rawPromotions = Array.isArray(promotions) ? promotions : [];
@@ -504,7 +505,7 @@ export default async function handler(req, res) {
         // Active / in-flight tournaments (including multi-day Day-2 events started >24h ago)
         supabase
           .from('commander_tournaments')
-          .select('id, name, tournament_type, variant, status, buyin_amount, buyin_fee, guaranteed_pool, starting_chips, scheduled_start, current_entries, players_remaining, late_reg_open, settings')
+          .select('id, name, tournament_type, variant, status, buyin_amount, buyin_fee, guaranteed_pool, starting_chips, scheduled_start, current_entries, players_remaining, late_reg_open, late_registration_levels, current_level, blind_structure, settings')
           .eq('venue_id', venueId)
           .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
           .is('settings->>test_batch', null)
@@ -514,7 +515,7 @@ export default async function handler(req, res) {
         // Upcoming / registration tournaments within lookback window
         supabase
           .from('commander_tournaments')
-          .select('id, name, tournament_type, variant, status, buyin_amount, buyin_fee, guaranteed_pool, starting_chips, scheduled_start, current_entries, players_remaining, late_reg_open, settings')
+          .select('id, name, tournament_type, variant, status, buyin_amount, buyin_fee, guaranteed_pool, starting_chips, scheduled_start, current_entries, players_remaining, late_reg_open, late_registration_levels, current_level, blind_structure, settings')
           .eq('venue_id', venueId)
           .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
           .is('settings->>test_batch', null)

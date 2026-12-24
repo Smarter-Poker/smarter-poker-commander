@@ -1292,8 +1292,8 @@ export default function TDRegisterPlayer() {
         !floorStats?.late_reg_open;
 
     const registrationClosed = isTournamentEnded || isLateRegClosed || !!loadError || !tournament ||
-        !['scheduled','registration','registering','running'].includes(tournament?.status) ||
-        (tournament?.status === 'running' && Number(tournament.late_registration_levels) === 0 && tournament.late_registration_levels != null);
+        !['scheduled','registration','registering','running','paused'].includes(tournament?.status) ||
+        (['running','paused'].includes(tournament?.status) && Number(tournament.late_registration_levels) === 0 && tournament.late_registration_levels != null);
     return (
         <CommanderLayout title="Commander - Register Player"  backHref={`/commander/td/${tournamentId}`}>
             <SEOHead title="Commander - Register Player" description="Club Commander Poker Room Management Tool." noindex={true} />

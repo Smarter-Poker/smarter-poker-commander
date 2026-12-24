@@ -68,4 +68,22 @@ O3=44444444-0000-4000-8000-000000000003; E3=55555555-0000-4000-8000-000000000003
 online $O3
 convert $O3 $E3 '{"amount":120}' >/dev/null
 [[ "$(rows $O3)" = "buy_in|cash|120|[MEMBER:$B] Tournament: Nightly (Buy-In: \$100, Fee: \$20) (ID: $E3)|tournament_prereg:$O3" ]]
+# Late registration follows the level: the untouched default stops closing events, and a paused event takes a buy-in.
+set_event() { "${psql[@]}" -c "update commander_tournaments set $1 where id='$T'"; }
+"${psql[@]}" -c "alter table commander_tournaments alter column late_reg_open set default false"
+"${psql[@]}" -c "delete from commander_tournament_entries where player_id='$P'"
+O4=44444444-0000-4000-8000-000000000004; E4=55555555-0000-4000-8000-000000000004
+online $O4
+set_event "status='running', late_reg_open=false"
+if convert $O4 $E4 '{"amount":120}' >/dev/null 2>&1; then echo 'Expected the default to refuse a running event' >&2; exit 1; fi
+migration='supabase/migrations/20261224102033_commander_late_registration_follows_the_level.sql'
+"${psql[@]}" -f "$migration"
+proof="$(sed -n '1s/^-- @live-proof: //p' "$migration")"
+[[ "$("${psql[@]}" -c "select $proof")" = t ]]
+set_event "status='paused', late_reg_open=false"
+if convert $O4 $E4 '{"amount":120}' >/dev/null 2>&1; then echo 'An event closed by hand took a buy-in' >&2; exit 1; fi
+set_event "late_reg_open=null"
+convert $O4 $E4 '{"amount":120}' >/dev/null
+[[ "$("${psql[@]}" -c "select status from commander_tournament_entries where id='$E4'")" = registered ]]
+
 echo 'Passed settlement legs, refusal without a partial write, a fully covered entry, and the unchanged call without legs.'

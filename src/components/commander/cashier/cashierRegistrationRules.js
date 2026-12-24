@@ -1,10 +1,12 @@
 /** Who is being registered, for which event, and under which retry key. No React, no network. */
+import { REGISTRATION_STATUSES, registrationRefusal } from '../../../lib/commander/registrationWindow';
 
-export const OPEN_REG_STATUSES = new Set(['scheduled', 'registration', 'registering', 'running']);
+/** A paused event stays on the list while late registration is open; one bagged for the night long after it does not. */
+export const takesEntries = (t) => (t?.status === 'paused' ? !registrationRefusal(t) : REGISTRATION_STATUSES.includes(String(t?.status || '').toLowerCase()));
 // Ask the API for open tournaments only. Unfiltered, it returns the venue's 50
 // OLDEST tournaments, so a room with a long history never saw today's event.
-export const OPEN_REG_QUERY = 'status=scheduled,registration,running&limit=500';
-export const STATUS_RANK = { running: 0, registration: 1, registering: 1, scheduled: 2 };
+export const OPEN_REG_QUERY = 'status=scheduled,registration,running,paused&limit=500';
+export const STATUS_RANK = { running: 0, paused: 0, registration: 1, registering: 1, scheduled: 2 };
 
 /** Events taking entries now come first; scheduled ones follow, nearest start first. */
 export function sortOpenTournaments(list, now = Date.now()) {
