@@ -186,7 +186,8 @@ async function toSignOff(page: Page, count = '1300') {
   await page.getByRole('button', { name: /^Next: Z-Report/ }).click();
   await page.getByLabel('Actual Cash Drawer Count ($)').fill(count);
   await page.getByRole('button', { name: /^Next: Manager Sign-Off/ }).click();
-  await expect(page.getByRole('heading', { name: 'Manager Sign-Off' })).toBeVisible();
+  // A day that is already closed asks for the owner instead.
+  await expect(page.getByRole('heading', { name: /^(Manager|Owner Override) Sign-Off$/ })).toBeVisible();
 }
 
 test.describe('Close Day', () => {

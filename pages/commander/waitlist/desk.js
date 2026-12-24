@@ -47,7 +47,7 @@ const WaitlistMustMoveColumns = dynamic(() => import('../../../src/components/co
 const DealerTicker = dynamic(() => import('../../../src/components/commander/shared/DealerTicker'), { ssr: false });
 const SkeletonDark = dynamic(() => import('../../../src/components/ui/SkeletonDark'), { ssr: false });
 const WaitlistSeatPicker = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistSeatPicker'), { ssr: false });
-const AddPlayerModal = dynamic(() => import('../../../src/components/commander/waitlist/AddPlayerModal'), { ssr: false });
+const AddPlayerModal = dynamic(() => import(/* webpackChunkName: "desk-add" */ '../../../src/components/commander/waitlist/AddPlayerModal'), { ssr: false });
 const TableChangeDrawer = dynamic(() => import('../../../src/components/commander/waitlist/TableChangeDrawer'), { ssr: false });
 const TableChangeBoardPanel = dynamic(() => import('../../../src/components/commander/waitlist/TableChangeBoardPanel'), { ssr: false });
 const DeskPowerPanel = dynamic(() => import('../../../src/components/commander/waitlist/DeskPowerPanel'), { ssr: false });
@@ -62,7 +62,7 @@ const FeederMoveAlerts = dynamic(() => gameTools().then(tools => tools.FeederMov
 const SplitTableDialog = dynamic(() => gameTools().then(tools => tools.SplitTableDialog), { ssr: false });
 const BreakFeederDialog = dynamic(() => gameTools().then(tools => tools.BreakFeederDialog), { ssr: false });
 const RunningGameSheet = dynamic(() => gameTools().then(tools => tools.RunningGameSheet), { ssr: false });
-const WaitlistSecondaryModals = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistSecondaryModals'), { ssr: false });
+const WaitlistSecondaryModals = dynamic(() => import(/* webpackChunkName: "desk-more" */ '../../../src/components/commander/waitlist/WaitlistSecondaryModals'), { ssr: false });
 const TableDemandAdvisorPanel = dynamic(() => import('../../../src/components/commander/floor/TableDemandAdvisorPanel'), { ssr: false });
 const WaitlistFairnessDrawer = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistFairnessDrawer'), { ssr: false });
 const WaitlistHistoryDrawer = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistHistoryDrawer'), { ssr: false });
@@ -993,7 +993,7 @@ export default function WaitlistDesk() {
           if (!club.current()) { setToast({ type: 'error', text: CLUB_CHANGED }); return false; }
           // The remove is a soft remove, so Undo puts the SAME row back:
           // original join time and place in line, not a new entry at the back.
-          const { resilientWrite } = await import('../../../src/lib/commander/resilientWrite');
+          const { resilientWrite } = await import(/* webpackChunkName: "write" */ '../../../src/lib/commander/resilientWrite');
           const restore = await resilientWrite(
             `/api/commander/waitlist/${entry.id}`,
             { method: 'PATCH', body: { status: 'waiting', expected_status: 'removed' } },
@@ -1029,7 +1029,7 @@ export default function WaitlistDesk() {
     try {
       // Saved on this device when the internet is down, and sent with the time
       // the player really arrived: sending it twice sets the same time.
-      const { resilientWrite } = await import('../../../src/lib/commander/resilientWrite');
+      const { resilientWrite } = await import(/* webpackChunkName: "write" */ '../../../src/lib/commander/resilientWrite');
       const result = await resilientWrite(`/api/commander/waitlist/${entry.id}`, {
         method: 'PATCH',
         body: { checked_in_at: new Date().toISOString() },
@@ -1071,7 +1071,7 @@ export default function WaitlistDesk() {
 
   const handleAddWalkIn = async (playerData, attempts) => {
     if (!club.current()) return attempts.map(({ label, id }) => ({ label, id, status: 'Failed', error: CLUB_CHANGED }));
-    const { resilientWrite } = await import('../../../src/lib/commander/resilientWrite');
+    const { resilientWrite } = await import(/* webpackChunkName: "write" */ '../../../src/lib/commander/resilientWrite');
     const results = await Promise.all(attempts.map(async ({ label, id }) => {
       const { gameType, stakes } = parseGameLabel(label);
       try {

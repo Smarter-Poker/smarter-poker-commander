@@ -227,7 +227,7 @@ let tabletWriteHelpersPromise = null;
 function loadTabletWriteHelpers() {
     if (!tabletWriteHelpersPromise) {
         tabletWriteHelpersPromise = Promise.all([
-            import('../../../src/lib/commander/resilientWrite'),
+            import(/* webpackChunkName: "write" */ '../../../src/lib/commander/resilientWrite'),
             import('../../../src/lib/commander/floorOperationKey'),
         ])
             .then(([rw, fk]) => ({

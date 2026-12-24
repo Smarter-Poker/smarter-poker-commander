@@ -119,6 +119,21 @@ const nextConfig = {
     agentUpgrade: false,
   },
 
+  // ─── One file per piece of code ───────────────────────────────────────────────
+  // webpack merges identical chunks BEFORE splitChunks runs, and splitChunks then
+  // leaves several chunks holding the same modules: six copies of the QR helper,
+  // three of one icon, 19 spare files in all (2026-12-24). Every copy is one more
+  // entry in the chunk list each page downloads first, so new lazy windows slowly
+  // pushed unrelated pages over their first-load limit. A second merge after the
+  // split leaves one. scripts/check-first-load-budget.mjs fails if copies return.
+  webpack(config, { dev, isServer, webpack }) {
+    if (!dev && !isServer) {
+      const AFTER_SPLIT_CHUNKS = 20; // splitChunks runs at stage 10
+      config.plugins.push(new webpack.optimize.MergeDuplicateChunksPlugin({ stage: AFTER_SPLIT_CHUNKS }));
+    }
+    return config;
+  },
+
   // ───────────────────────────────────────────────────────────────────────────────
   // API PATH COMPATIBILITY REWRITE
   // All Commander pages call /api/commander/* (World Hub path convention).

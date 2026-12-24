@@ -758,7 +758,7 @@ export default function MembersPage() {
     if (!venueId) return undefined;
     let active = true;
     const sync = () => {
-      import('../../src/lib/commander/offlineQrCache')
+      import(/* webpackChunkName: "qr" */ '../../src/lib/commander/offlineQrCache')
         .then((mod) => { if (active) return mod.syncOfflineQrCache(venueId, commanderFetch); })
         .catch(() => {});
     };
@@ -896,7 +896,7 @@ export default function MembersPage() {
     } catch {
       // Brief-outage fail-closed offline verification fallback (15-min TTL, bans/exclusions enforced)
       try {
-        const { lookupOfflineQr } = await import('../../src/lib/commander/offlineQrCache');
+        const { lookupOfflineQr } = await import(/* webpackChunkName: "qr" */ '../../src/lib/commander/offlineQrCache');
         const offlineRes = lookupOfflineQr(venueId, raw);
         if (offlineRes?.ok && offlineRes?.member) {
           const m = offlineRes.member;
@@ -1193,7 +1193,7 @@ export default function MembersPage() {
     // answer is still one visit.
     const operationId = globalThis.crypto?.randomUUID?.();
     const saveOffline = async () => {
-      const { queueOfflineCheckin } = await import('../../src/lib/commander/offlineEnqueue');
+      const { queueOfflineCheckin } = await import(/* webpackChunkName: "queue" */ '../../src/lib/commander/offlineEnqueue');
       const saved = await queueOfflineCheckin(m, operationId);
       setToast(saved.ok
         ? { type: 'success', text: 'Offline: Check-In Saved, Will Sync When Reconnected' }
@@ -2583,7 +2583,7 @@ export default function MembersPage() {
           onViewProfile={handleScanViewProfile}
           onOpenCashier={handleScanCashier}
           onOfflineLookup={async (rawCode) => {
-            const { lookupOfflineQr } = await import('../../src/lib/commander/offlineQrCache');
+            const { lookupOfflineQr } = await import(/* webpackChunkName: "qr" */ '../../src/lib/commander/offlineQrCache');
             return lookupOfflineQr(venueId, rawCode);
           }}
         />

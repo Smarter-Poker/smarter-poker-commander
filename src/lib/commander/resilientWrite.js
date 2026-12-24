@@ -23,7 +23,7 @@ import { offlineWriteContext } from './offlineContext';
 let offlineQueueModule = null;
 export function loadOfflineQueue() {
   if (!offlineQueueModule) {
-    offlineQueueModule = import('./offlineEnqueue').catch((err) => {
+    offlineQueueModule = import(/* webpackChunkName: "queue" */ './offlineEnqueue').catch((err) => {
       offlineQueueModule = null;
       throw err;
     });

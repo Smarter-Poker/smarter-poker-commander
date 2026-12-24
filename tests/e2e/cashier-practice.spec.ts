@@ -214,6 +214,8 @@ for (const width of [390, 1280]) {
       await sheet.getByRole('button', { name: 'Pay', exact: true }).click();
       await page.getByRole('button', { name: /Confirm Pay \$150/ }).click();
       await expect(sheet.getByRole('button', { name: 'Pay', exact: true })).toHaveCount(0);
+      // The pay window ignores Escape until the money is recorded; then it closes itself.
+      await expect(dialogs).toHaveCount(1);
       await page.keyboard.press('Escape');
       await expect(dialogs).toHaveCount(0);
       await expect.poll(expected).toBe(2470);
