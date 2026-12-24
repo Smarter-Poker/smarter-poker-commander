@@ -21,7 +21,7 @@ Built on 2026-12-13 and never merged. The cage changed under it, and these were 
 | A repeated sale could seat and award again, and an alternate's ticket read as a seat | The replay was treated as a first sale | `member-quick-renew-bundle.test.js` |
 
 Database: `20261214040354` was installed on 2026-12-14 but was missing from this repository.
-`20261224143100_commander_member_bundle_obeys_the_cage.sql` replaces the function and must be
+`20261224174752_commander_member_bundle_obeys_the_cage.sql` replaces the function and must be
 installed before this ships. Late registration is decided by `registrationWindow.js` alone; the
 function refuses if the event's clock moved after it was judged. The drawer is set by the table's
 own trigger.

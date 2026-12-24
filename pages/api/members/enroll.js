@@ -42,6 +42,7 @@ import {
   normalizeIdNumberToken,
   buildNormalizedIdNumberPattern,
 } from '../../../src/lib/commander/idSecurityConfig';
+import { prefillSignerMatches } from '../../../src/lib/commander/prefillWaiver';
 import { coerceDateField, DUPLICATE_MEMBER_SELECT } from './index';
 import {
   findExistingSmarterPokerUserByEmail,
@@ -240,6 +241,7 @@ export default async function handler(req, res) {
       waiver_version,
       waiver_signer_name,
       bundle_addon,
+      waiver_presigned,
     } = body;
     const shouldSendSms = parseBooleanFlag(send_sms, true);
 
@@ -644,6 +646,27 @@ export default async function handler(req, res) {
         code: 'BUNDLE_ID_EXPIRED',
         error: 'This ID Is Expired. Sell The Membership Alone, Then Take The Rest At The Cashier.',
       });
+    }
+
+    // A waiver signed on the player's own phone counts only for that player and
+    // only for the club's current waiver. Never asked of a replay: that sale
+    // already exists, and a refusal would read as "not enrolled".
+    if (!isExistingOperationReplay && waiver_presigned === true && waiverSignedAt) {
+      if (waiverVersion !== (idSecurity.waiver_version || 'v1')) {
+        return res.status(409).json({
+          success: false,
+          code: 'WAIVER_VERSION_CHANGED',
+          error: 'The Club Waiver Changed Since The Player Signed It. A Fresh Signature Is Required.',
+          waiver: { current_version: idSecurity.waiver_version || 'v1', current_text: idSecurity.waiver_text || '' },
+        });
+      }
+      if (!prefillSignerMatches(waiver_signer_name, trimmedFirst, trimmedLast)) {
+        return res.status(409).json({
+          success: false,
+          code: 'WAIVER_SIGNER_MISMATCH',
+          error: 'The Waiver Was Signed Under A Different Name. A Fresh Signature Is Required.',
+        });
+      }
     }
 
     // Check duplicate member & banned/excluded status by normalized id_number,

@@ -1,6 +1,6 @@
 -- @live-proof: coalesce((select p.prosecdef and not has_function_privilege('anon', p.oid, 'EXECUTE') and not has_function_privilege('authenticated', p.oid, 'EXECUTE') and has_function_privilege('service_role', p.oid, 'EXECUTE') from pg_proc p where p.oid = to_regprocedure('public.commander_enroll_member_bundle(bigint,jsonb,uuid,numeric,text,uuid,text,uuid,date,text,jsonb)')), false)
 -- Applied live to kuklfnapbkmacvwxktbh on 2026-12-14 as version 20261214040354 (function body verified identical).
--- timeout-budget-ok: already installed on 2026-12-14. It creates one function and touches no row. 20261224143100 replaces it.
+-- timeout-budget-ok: already installed on 2026-12-14. It creates one function and touches no row. 20261224174752 replaces it.
 -- Membership + first seat time / open tournament entry in ONE payment.
 --
 -- commander_enroll_member_bundle runs the existing paid enrollment

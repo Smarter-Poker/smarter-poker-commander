@@ -3540,7 +3540,7 @@
         "p_timezone",
         "p_addon"
       ],
-      "sourceMigration": "20261224143100_commander_member_bundle_obeys_the_cage.sql"
+      "sourceMigration": "20261224174752_commander_member_bundle_obeys_the_cage.sql"
     },
     "commander_enroll_member_with_payment": {
       "params": [

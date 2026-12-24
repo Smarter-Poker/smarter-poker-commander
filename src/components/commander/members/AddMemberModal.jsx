@@ -92,6 +92,8 @@ import { toBundleAddonRequest, bundleAmountDue } from '../../../lib/commander/me
 import { buildBundleReceiptTx, buildBundleEntryTicket, printBundleEntryTicket } from '../../../lib/commander/memberBundleReceipts';
 import useDeskDisplayLink from '../../../lib/commander/useDeskDisplayLink';
 import { makeDeskSessionNonce, counterSignatureToWaiverPayload } from '../../../lib/commander/deskDisplayMirror';
+import { prefillSignerMatches, prefillWaiverToDeskPayload } from '../../../lib/commander/prefillWaiver';
+import PrefillWaiverStatus from './PrefillWaiverStatus';
 import { HARDWARE_SCAN_EVENT, isWorldHubProfileScan } from '../../../lib/commander/hardwareWedge';
 
 const SCANNER_BAUD_PREF_KEY = 'commander_id_scanner_baud';
@@ -429,6 +431,8 @@ export default function AddMemberModal({
 
   // Venue ID security policy & house rules (loaded from pre-check / settings)
   const [idSecurity, setIdSecurity] = useState(DEFAULT_ID_SECURITY);
+  const idSecurityRef = useRef(DEFAULT_ID_SECURITY);
+  idSecurityRef.current = idSecurity;
   const [houseRules, setHouseRules] = useState('');
 
   // Step 1: Cross-check, Portrait Quality, Pre-Check, Expired Override & Supervisor Exception
@@ -453,6 +457,9 @@ export default function AddMemberModal({
   const [prefillLoading, setPrefillLoading] = useState(false);
   const prefillLoadingRef = useRef(false);
   const [prefillFeedback, setPrefillFeedback] = useState(null);
+  // Waiver the player pre-signed on their phone at /commander/prefill:
+  // { status: 'signed'|'stale'|'signer'|'unverified', version, signerName, signedAt, preview }.
+  const [prefillWaiver, setPrefillWaiver] = useState(null);
 
   // Step 3: Digital Club Rules & Membership Waiver Signature Pad (RAM-only)
   const [waiverAccepted, setWaiverAccepted] = useState(false);
@@ -594,6 +601,9 @@ export default function AddMemberModal({
 
   const step2Ready = emailReady && phoneReady;
   const requireWaiver = idSecurity.require_waiver_on_enroll !== false;
+  const prefillPresigned = Boolean(
+    prefillWaiver && prefillWaiver.status === 'signed' && waiverAccepted && waiverCapturedInMemory,
+  );
   const step3Ready = Boolean(
     selectedPlan &&
     selectedPlan.price > 0 &&
@@ -619,6 +629,7 @@ export default function AddMemberModal({
 
   const clearWaiverSignature = useCallback(() => {
     pendingWaiverSigRef.current = null;
+    setPrefillWaiver(null);
     waiverDrawingRef.current = false;
     waiverLastPointRef.current = null;
     waiverStrokeLengthRef.current = 0;
@@ -633,6 +644,20 @@ export default function AddMemberModal({
       } catch { /* ignore detached canvas */ }
     }
   }, []);
+
+  // A lobby signature is only good for the club's current waiver and for the
+  // person who signed it. Names are still being typed or scanned on steps 1 and
+  // 2, so the name is compared from step 3 on. Otherwise ask for a new one.
+  useEffect(() => {
+    if (!prefillWaiver || prefillWaiver.status !== 'signed') return;
+    const current = idSecurity.waiver_version || 'v1';
+    const versionOk = prefillWaiver.version === current;
+    if (versionOk && (step < 3 || prefillSignerMatches(prefillWaiver.signerName, form.first_name, form.last_name))) return;
+    pendingWaiverSigRef.current = null;
+    setWaiverCapturedInMemory(false);
+    setWaiverAccepted(false);
+    setPrefillWaiver({ ...prefillWaiver, status: versionOk ? 'signer' : 'stale', currentVersion: current, preview: null });
+  }, [idSecurity.waiver_version, prefillWaiver, step, form.first_name, form.last_name]);
 
   // M6 + H5: Whenever Step 3 mounts its fresh blank canvas, dynamically size the
   // backing store to rect * dpr (uniform aspect ratio, crisp Retina strokes) and
@@ -671,7 +696,7 @@ export default function AddMemberModal({
         cancelAnimationFrame(rafId);
       }
     };
-  }, [step, requireWaiver]);
+  }, [step, requireWaiver, prefillPresigned]);
 
   const clearPendingIdImages = useCallback(() => {
     pendingIdImagesRef.current = null;
@@ -1562,7 +1587,62 @@ export default function AddMemberModal({
         last_name: (!prev.last_name.trim() && d.last_name) ? String(d.last_name).trim() : prev.last_name,
       }));
       setPrefillCode('');
-      setPrefillFeedback({ tone: 'ok', text: 'Pre-Fill Contact Details Applied' });
+      // Pre-signed lobby waiver: carried exactly like a counter-iPad signature
+      // (RAM only, uploaded through id-images after enrollment). A signature
+      // for an older waiver version is never carried; the desk re-signs.
+      const pw = d.waiver && typeof d.waiver === 'object' ? d.waiver : null;
+      // The club may have changed its waiver after this dialog loaded its settings.
+      const currentWaiverVersion = pw?.current_version || idSecurityRef.current.waiver_version || 'v1';
+      if (pw && typeof pw.current_text === 'string') {
+        setIdSecurity((prev) => ({ ...prev, waiver_version: currentWaiverVersion, waiver_text: pw.current_text }));
+      }
+      // Another code is another player: never keep the last player's signature.
+      if (prefillWaiver) {
+        clearWaiverSignature();
+        setWaiverAccepted(false);
+      }
+      let presignedApplied = false;
+      if (pw && idSecurityRef.current.require_waiver_on_enroll !== false && pw.status !== 'not_required') {
+        const sig = prefillWaiverToDeskPayload(pw, currentWaiverVersion);
+        if (sig && isValidIdImagePayload(sig)) {
+          const canvas = waiverCanvasRef.current;
+          if (canvas) {
+            try { canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height); } catch { /* ignore */ }
+          }
+          waiverCanvasDirtyRef.current = false;
+          waiverDrawingRef.current = false;
+          waiverStrokeLengthRef.current = 0;
+          pendingWaiverSigRef.current = sig;
+          setWaiverHasInk(false);
+          setWaiverAccepted(true);
+          setWaiverCapturedInMemory(true);
+          setPrefillWaiver({
+            status: 'signed',
+            version: String(pw.version || ''),
+            currentVersion: currentWaiverVersion,
+            signerName: String(pw.signer_name || ''),
+            signedAt: pw.signed_at || null,
+            preview: sig.data,
+          });
+          presignedApplied = true;
+        } else {
+          setPrefillWaiver({
+            status: pw.status === 'stale' ? 'stale' : 'unverified',
+            version: String(pw.version || ''),
+            currentVersion: currentWaiverVersion,
+            signedAt: pw.signed_at || null,
+            preview: null,
+          });
+        }
+      }
+      setPrefillFeedback({
+        tone: 'ok',
+        text: presignedApplied
+          ? 'Pre-Fill Contact Details And Pre-Signed Waiver Applied'
+          : pw && pw.status !== 'not_required'
+            ? 'Pre-Fill Contact Details Applied. The Waiver Needs A Fresh Signature.'
+            : 'Pre-Fill Contact Details Applied',
+      });
     } catch {
       if (mountedRef.current) {
         setPrefillFeedback({ tone: 'error', text: 'Could Not Reach Pre-Fill Lookup' });
@@ -1571,7 +1651,7 @@ export default function AddMemberModal({
       prefillLoadingRef.current = false;
       if (mountedRef.current) setPrefillLoading(false);
     }
-  }, [prefillCode, venueId]);
+  }, [prefillCode, venueId, prefillWaiver, clearWaiverSignature]);
 
   const getCanvasPoint = (e, canvas) => {
     const rect = canvas.getBoundingClientRect();
@@ -1946,7 +2026,10 @@ export default function AddMemberModal({
           ...(requireWaiver ? {
             waiver_accepted: Boolean(waiverAccepted),
             waiver_version: idSecurity.waiver_version || 'v1',
-            waiver_signer_name: `${form.first_name.trim()} ${form.last_name.trim()}`.trim(),
+            waiver_signer_name: prefillPresigned
+              ? prefillWaiver.signerName
+              : `${form.first_name.trim()} ${form.last_name.trim()}`.trim(),
+            ...(prefillPresigned ? { waiver_presigned: true } : {}),
           } : {}),
         }),
       });
@@ -1954,6 +2037,14 @@ export default function AddMemberModal({
       const data = await res.json().catch(() => null);
 
       if (!res.ok || !data?.success) {
+        if (prefillPresigned && (data?.code === 'WAIVER_VERSION_CHANGED' || data?.code === 'WAIVER_SIGNER_MISMATCH')) {
+          clearWaiverSignature();
+          setWaiverAccepted(false);
+          if (data.waiver?.current_version) {
+            setIdSecurity((prev) => ({ ...prev, waiver_version: data.waiver.current_version, waiver_text: data.waiver.current_text || '' }));
+          }
+          setStep(3);
+        }
         throw new Error(extractError(data, `Failed To Confirm Payment & Create Member (${res.status})`));
       }
 
@@ -2409,6 +2500,7 @@ export default function AddMemberModal({
       waiverDrawingRef.current = false;
       waiverStrokeLengthRef.current = 0;
       pendingWaiverSigRef.current = sig;
+      setPrefillWaiver(null);
       setWaiverHasInk(false);
       setWaiverAccepted(true);
       setWaiverCapturedInMemory(true);
@@ -4046,6 +4138,13 @@ export default function AddMemberModal({
                         {idSecurity.waiver_text.trim() || houseRules.trim() || DEFAULT_WAIVER_SUMMARY}
                       </div>
 
+                      <PrefillWaiverStatus
+                        prefillWaiver={prefillPresigned || !(waiverHasInk || waiverCapturedInMemory) ? prefillWaiver : null}
+                        presigned={prefillPresigned}
+                        onResign={() => { clearWaiverSignature(); setWaiverAccepted(false); setError(''); }}
+                      />
+
+                      {!prefillPresigned && (<>
                       <label className="flex items-start gap-2.5 text-xs text-[#F2F7FF] cursor-pointer select-none">
                         <input
                           type="checkbox"
@@ -4097,6 +4196,7 @@ export default function AddMemberModal({
                           )}
                         </div>
                       </div>
+                      </>)}
                     </SatinPanel>
                   )}
                 </>
