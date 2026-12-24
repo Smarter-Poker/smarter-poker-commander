@@ -6,12 +6,17 @@
  * and `/api/compliance/id-retention-purge`.
  */
 
+import { MAX_WAIVER_TEXT } from './membershipAgreement';
 import { businessDateKey, browserTimeZone, isDateKey } from './businessDate';
+
+/** Where a new member signs: the printed form, a screen, or whichever the player prefers. */
+export const WAIVER_METHODS = Object.freeze(['both', 'paper', 'screen']);
 
 export const DEFAULT_ID_SECURITY = Object.freeze({
   minimum_age: 21,
   require_front_and_back: true,
   require_waiver_on_enroll: true,
+  waiver_method: 'both',
   waiver_version: 'v1',
   waiver_text: '',
   id_retention_days: null,
@@ -43,6 +48,10 @@ export function validateIdSecurityConfig(raw) {
     }
   }
 
+  if (raw.waiver_method !== undefined && !WAIVER_METHODS.includes(raw.waiver_method)) {
+    return 'Signature Method Must Be Paper, Screen, Or Both';
+  }
+
   if (raw.waiver_version !== undefined && raw.waiver_version !== null) {
     if (typeof raw.waiver_version !== 'string') {
       return 'Waiver Version Must Be A String';
@@ -56,8 +65,8 @@ export function validateIdSecurityConfig(raw) {
     if (typeof raw.waiver_text !== 'string') {
       return 'Waiver Text Must Be A String';
     }
-    if (raw.waiver_text.length > 4000) {
-      return 'Waiver Text Must Be 4,000 Characters Or Fewer';
+    if (raw.waiver_text.length > MAX_WAIVER_TEXT) {
+      return 'Waiver Text Must Be 12,000 Characters Or Fewer';
     }
   }
 
@@ -81,10 +90,12 @@ export function normalizeIdSecurityConfig(raw) {
   const require_front_and_back = src.require_front_and_back !== false;
   const require_waiver_on_enroll = src.require_waiver_on_enroll !== false;
 
+  const waiver_method = WAIVER_METHODS.includes(src.waiver_method) ? src.waiver_method : 'both';
+
   const rawVersion = typeof src.waiver_version === 'string' ? src.waiver_version.trim().slice(0, 32) : '';
   const waiver_version = rawVersion || DEFAULT_ID_SECURITY.waiver_version;
 
-  const waiver_text = typeof src.waiver_text === 'string' ? src.waiver_text.slice(0, 4000) : '';
+  const waiver_text = typeof src.waiver_text === 'string' ? src.waiver_text.slice(0, MAX_WAIVER_TEXT) : '';
 
   let id_retention_days = null;
   if (src.id_retention_days !== undefined && src.id_retention_days !== null && src.id_retention_days !== '') {
@@ -98,6 +109,7 @@ export function normalizeIdSecurityConfig(raw) {
     minimum_age,
     require_front_and_back,
     require_waiver_on_enroll,
+    waiver_method,
     waiver_version,
     waiver_text,
     id_retention_days,

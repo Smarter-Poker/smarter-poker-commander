@@ -40,6 +40,7 @@ const IdMatchChooserDialog = dynamic(() => import('../../src/components/commande
 const MemberIdScannerModal = dynamic(() => import('../../src/components/commander/members/MemberIdScannerModal'), { ssr: false });
 const AddMemberModal = dynamic(() => import('../../src/components/commander/members/AddMemberModal'), { ssr: false });
 import ScanMemberModal from '../../src/components/commander/members/ScanMemberModal';
+const MembershipFormButton = dynamic(() => import('../../src/components/commander/members/MembershipFormButton'), { ssr: false });
 const BulkBonusDialog = dynamic(() => import('../../src/components/commander/members/BulkBonusDialog'), { ssr: false });
 // Register the lazy WASM QR decoder before the Scan button can open its camera.
 import '../../src/lib/commander/registerQrFallback';
@@ -1807,6 +1808,7 @@ export default function MembersPage() {
                   >
                     <QrCode className="w-4 h-4" /> Counter Pre-Fill QR
                   </SatinButton>
+                  <MembershipFormButton label="Print Blank Membership Form" />
                   <SatinButton
                     variant="secondary"
                     data-testid="members-batch-print-cards-btn"

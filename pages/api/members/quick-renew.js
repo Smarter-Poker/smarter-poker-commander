@@ -227,7 +227,7 @@ export default async function handler(req, res) {
           venueId: Number(venueId), staffId: pinStaff.id, targetId: transaction.id,
           targetType: 'commander_cash_transactions', targetName: transaction.player_name,
           metadata: { amount: transaction.amount, method: transaction.payment_method, memberId: member.id, source: 'quick_renew',
-            ...(compliancePatch ? { rescanned: true, waiverResigned: Boolean(compliancePatch.waiver_version) } : {}) },
+            ...(compliancePatch ? { rescanned: true, waiverResigned: Boolean(compliancePatch.waiver_version), ...(compliancePatch.waiver_version ? { waiverVersion: compliancePatch.waiver_version, waiverMethod: idSecurity.waiver_method } : {}) } : {}) },
           req,
         });
       } catch (auditErr) {

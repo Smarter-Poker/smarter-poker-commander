@@ -242,6 +242,7 @@ export default async function handler(req, res) {
       waiver_signer_name,
       bundle_addon,
       waiver_presigned,
+      waiver_method,
     } = body;
     const shouldSendSms = parseBooleanFlag(send_sms, true);
 
@@ -438,6 +439,9 @@ export default async function handler(req, res) {
         error: 'Club Rules & Waiver Acceptance Is Required To Enroll',
       });
     }
+    // On the printed form or on a screen, whichever the club allows. Only a new
+    // sale is refused: a retry of a posted one must still get its answer.
+    const waiverMethod = waiver_method === 'paper' ? 'paper' : 'screen';
     let waiverSignedAt = null;
     let waiverVersion = null;
     let waiverSignerName = null;
@@ -658,6 +662,16 @@ export default async function handler(req, res) {
           code: 'WAIVER_VERSION_CHANGED',
           error: 'The Club Waiver Changed Since The Player Signed It. A Fresh Signature Is Required.',
           waiver: { current_version: idSecurity.waiver_version, current_text: clubWaiver(venueSettingsRow).text },
+        });
+      }
+      if (idSecurity.waiver_method !== 'both' && idSecurity.waiver_method !== waiverMethod) {
+        return res.status(409).json({
+          success: false,
+          code: 'WAIVER_METHOD_CHANGED',
+          error: idSecurity.waiver_method === 'paper'
+            ? 'This Club Signs Members On The Printed Form. Print It And Have The Player Sign.'
+            : 'This Club Signs Members On Screen. Have The Player Sign On Screen.',
+          waiver: { method: idSecurity.waiver_method },
         });
       }
       if (waiver_presigned === true && !prefillSignerMatches(waiver_signer_name, trimmedFirst, trimmedLast)) {
@@ -1156,6 +1170,7 @@ export default async function handler(req, res) {
             memberId: createdMember.id,
             planId: plan.id,
             enrollment: true,
+            ...(waiverSignedAt ? { waiverMethod, waiverVersion } : {}),
             ...(bundleAddon ? { bundle: bundleAddon.kind, bundleAmount: bundleAddon.price } : {}),
           },
           req,

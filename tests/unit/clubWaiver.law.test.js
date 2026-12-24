@@ -41,7 +41,7 @@ describe('the club waiver version', () => {
       waiver_accepted: true, waiver_signature_data: 'x', waiver_signed_at: '2026-12-24T18:00:00Z', waiver_signer_name: 'Jordan River',
       waiver_version: clubWaiver(before).version,
     };
-    expect(deskWaiverFromPrefillRow(signed, row('New Words'))).toMatchObject({ status: 'stale', current_text: 'New Words' });
+    expect(deskWaiverFromPrefillRow(signed, row('New Words'))).toMatchObject({ status: 'stale', current_text: expect.stringContaining('New Words') });
     expect(deskWaiverFromPrefillRow(signed, before).status).not.toBe('stale');
   });
 

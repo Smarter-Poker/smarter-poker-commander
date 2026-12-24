@@ -19,6 +19,8 @@ import { SatinButton, SatinChip } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../../lib/commander/apiShape';
 import { normalizeIdSecurityConfig } from '../../../lib/commander/idSecurityConfig';
+import { MAX_WAIVER_TEXT, standardMembershipAgreement } from '../../../lib/commander/membershipAgreement';
+import MembershipFormButton from '../members/MembershipFormButton';
 import s from './SettingsPage.module.css';
 
 const RETENTION_CHOICES = [
@@ -314,7 +316,7 @@ export default function IdSecuritySettingsPanel({
             Member ID Security, Waiver &amp; Retention
           </h2>
           <p className="text-xs text-[#BDD0E2]">
-            Enforce Minimum Age, Front &amp; Back ID Capture, Digital Waiver Signing, Retention Purge, And View ID Access Logs
+            Enforce Minimum Age, Front &amp; Back ID Capture, Membership Agreement, Retention Purge, And View ID Access Logs
           </p>
         </div>
         {canManageSettings && (
@@ -415,16 +417,16 @@ export default function IdSecuritySettingsPanel({
         {/* 3. Require Digital Waiver Signature */}
         <div className={s.row}>
           <div className={s.rowText}>
-            <p className={s.rowLabel}>Require Digital Waiver Signature On Enrollment</p>
+            <p className={s.rowLabel}>Require A Signed Agreement On Enrollment</p>
             <p className={s.rowHint}>
-              Prompts New Members To Agree To Club Rules And Sign On Screen Before Payment Confirmation
+              New Members Sign The Membership Agreement Before Payment Is Confirmed
             </p>
           </div>
           <button
             type="button"
             role="switch"
             aria-checked={config.require_waiver_on_enroll !== false}
-            aria-label="Require Digital Waiver Signature On Enrollment"
+            aria-label="Require A Signed Agreement On Enrollment"
             disabled={disabled}
             onClick={() => updateField('require_waiver_on_enroll', !(config.require_waiver_on_enroll !== false))}
             className={s.switch}
@@ -435,15 +437,41 @@ export default function IdSecuritySettingsPanel({
           </button>
         </div>
 
+        {config.require_waiver_on_enroll !== false && (
+          <div className={s.row}>
+            <div className={s.rowText}>
+              <p className={s.rowLabel} id="id-security-method-label">Where Members Sign</p>
+              <p className={s.rowHint}>
+                Paper Uses The Printed Form. Both Lets The Desk Choose For Each Player.
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0" role="group" aria-labelledby="id-security-method-label">
+              {[['paper', 'Paper'], ['screen', 'Screen'], ['both', 'Both']].map(([value, label]) => (
+                <SatinChip
+                  key={value}
+                  selected={config.waiver_method === value}
+                  disabled={disabled}
+                  aria-pressed={config.waiver_method === value}
+                  data-testid={`waiver-method-${value}`}
+                  onClick={() => updateField('waiver_method', value)}
+                  className="min-h-[44px] px-4 text-sm font-semibold"
+                >
+                  {label}
+                </SatinChip>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* 4. Custom Waiver Version & Club Rules Text */}
         <div className="p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <label htmlFor="id-security-waiver-text" className={s.rowLabel}>
-                Custom Club Waiver &amp; Membership Terms
+                Your Own Membership Agreement
               </label>
               <p className={s.rowHint}>
-                Displayed Above The Signature Pad On Enrollment Step 3 (Falls Back To Room House Rules If Left Blank)
+                Leave Blank To Use The Standard Agreement With Your House Rules Added. Have Your Lawyer Read It Before You Rely On It.
               </p>
               <p className={s.rowHint}>
                 Changing The Wording Asks For New Signatures By Itself. The Version Name Is Only A Label.
@@ -464,14 +492,28 @@ export default function IdSecuritySettingsPanel({
           </div>
           <textarea
             id="id-security-waiver-text"
-            rows={4}
-            maxLength={4000}
+            rows={8}
+            maxLength={MAX_WAIVER_TEXT}
             value={config.waiver_text}
             disabled={disabled}
             onChange={(e) => updateField('waiver_text', e.target.value)}
-            placeholder="Enter Your Club Rules, Code Of Conduct, And Membership Waiver Terms..."
+            placeholder="The Standard Agreement Is In Use"
             className="w-full px-3 py-2.5 bg-[#040D18] border border-[#5A7590] rounded-lg text-sm text-[#F2F7FF] focus:outline-none focus:border-[#1054AE] resize-y"
           />
+          <div className="flex flex-wrap items-center gap-2">
+            <SatinButton
+              type="button"
+              variant="secondary"
+              data-testid="load-standard-agreement"
+              disabled={disabled || Boolean(config.waiver_text.trim())}
+              onClick={() => updateField('waiver_text', standardMembershipAgreement({ minimumAge: config.minimum_age }))}
+              className="min-h-[44px] px-3 text-sm font-medium"
+            >
+              Edit The Standard Agreement
+            </SatinButton>
+            <MembershipFormButton label="Preview And Print Form" disabled={isDirty} />
+            {isDirty && <span className="text-xs text-[#BDD0E2]">Save First To Print Your Changes.</span>}
+          </div>
         </div>
 
         {/* 5. ID Image Retention Policy */}
