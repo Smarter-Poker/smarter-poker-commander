@@ -51,6 +51,7 @@ import {
   WALK_UP_NAME_MIN_CHARS, memberSearchRefusal, newRegistrationKey, registrationEntrant, registrationAttemptSignature, entrantFor, makeIdemKey,
 } from './cashierRegistrationRules';
 import { extractErrorMessage } from './cashierUtils';
+import { staysInPractice } from './staysInPractice';
 import { isIdExpiredStop, idExpiredOverrideFields } from './expiredIdStopClient';
 import { scanSignal } from './cashierScanSignal';
 import { useTitle31Watch } from './useTitle31Watch';
@@ -911,6 +912,7 @@ export default function CashierSeatAndTournamentModal({
                 variant="secondary"
                 size="lg"
                 onClick={() => {
+                  if (staysInPractice()) return;
                   onClose?.();
                   router.push('/commander/tournament-controls');
                 }}
@@ -972,6 +974,7 @@ export default function CashierSeatAndTournamentModal({
                 <SatinButton
                   variant="secondary"
                   onClick={() => {
+                    if (staysInPractice()) return;
                     onClose?.();
                     router.push('/commander/tournament-controls');
                   }}

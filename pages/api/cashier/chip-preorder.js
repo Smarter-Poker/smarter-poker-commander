@@ -23,12 +23,16 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { checkCashierMemberInflowEligibility } from '../../../src/lib/commander/cashier/cashierInflowGuards';
+import {
+  CHIP_PREORDER_STAGES, MAX_PREORDER_TOTAL, computeDenominationTotal, normalizeDenominations, normalizePreorderMemberId,
+  summarizePreorders, validateChipPreorderTransition,
+} from '../../../src/lib/commander/chipPreorderRules';
 import { ledgerNameKey, memberNamesToMatch, readOptionalPlayerName } from './title31';
 
 const PREORDER_PREFIX = '[CHIP_PREORDER] ';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export const CHIP_PREORDER_STAGES = Object.freeze(['requested', 'racked', 'delivered', 'cancelled']);
+export { CHIP_PREORDER_STAGES, computeDenominationTotal, normalizeDenominations, normalizePreorderMemberId, validateChipPreorderTransition };
 
 const STAGE_TO_DB_STATUS = Object.freeze({
   requested: 'pending',
@@ -45,13 +49,6 @@ const DB_STATUS_TO_STAGE = Object.freeze({
   cancelled: 'cancelled',
 });
 
-const ALLOWED_TRANSITIONS = Object.freeze({
-  requested: new Set(['racked', 'delivered', 'cancelled']),
-  racked: new Set(['delivered', 'cancelled']),
-  delivered: new Set([]),
-  cancelled: new Set([]),
-});
-
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -60,38 +57,6 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
-}
-
-export function normalizeDenominations(raw = {}) {
-  const src = raw && typeof raw === 'object' ? raw : {};
-  const d5 = Math.max(0, Math.min(2000, Math.floor(Number(src['5'] ?? src.red_5 ?? 0) || 0)));
-  const d25 = Math.max(0, Math.min(2000, Math.floor(Number(src['25'] ?? src.green_25 ?? 0) || 0)));
-  const d100 = Math.max(0, Math.min(2000, Math.floor(Number(src['100'] ?? src.black_100 ?? 0) || 0)));
-  return { '5': d5, '25': d25, '100': d100 };
-}
-
-export function computeDenominationTotal(denominations = {}) {
-  const norm = normalizeDenominations(denominations);
-  return norm['5'] * 5 + norm['25'] * 25 + norm['100'] * 100;
-}
-
-export function validateChipPreorderTransition(fromStage, toStage) {
-  const from = String(fromStage || 'requested').trim().toLowerCase();
-  const to = String(toStage || '').trim().toLowerCase();
-  if (!CHIP_PREORDER_STAGES.includes(to)) {
-    return { ok: false, error: 'Stage Must Be Requested, Racked, Delivered, Or Cancelled' };
-  }
-  if (from === to) return { ok: true };
-  const allowed = ALLOWED_TRANSITIONS[from];
-  if (!allowed || !allowed.has(to)) {
-    return { ok: false, error: `Cannot Transition Chip Pre-Order From ${from} To ${to}` };
-  }
-  return { ok: true };
-}
-
-/** A member id as stored on a pre-order (lower case), or null when it is not one. */
-export function normalizePreorderMemberId(value) {
-  return typeof value === 'string' && UUID_RE.test(value.trim()) ? value.trim().toLowerCase() : null;
 }
 
 export function serializeChipPreorderDescription(meta) {
@@ -308,15 +273,7 @@ export default async function handler(req, res) {
           return order;
         })
         .filter(Boolean);
-      const summary = {
-        total_orders: orders.length,
-        requested_count: orders.filter((o) => o.stage === 'requested').length,
-        racked_count: orders.filter((o) => o.stage === 'racked').length,
-        delivered_count: orders.filter((o) => o.stage === 'delivered').length,
-        total_value: orders
-          .filter((o) => o.stage === 'requested' || o.stage === 'racked')
-          .reduce((sum, o) => sum + (Number(o.total_amount) || 0), 0),
-      };
+      const summary = summarizePreorders(orders);
 
       timer.flush();
       return res.status(200).json({
@@ -390,7 +347,7 @@ export default async function handler(req, res) {
       const explicitTotal = Number(body.total_amount) || 0;
       const totalAmount = computedTotal > 0 ? computedTotal : explicitTotal;
 
-      if (!Number.isFinite(totalAmount) || totalAmount <= 0 || totalAmount > 250000) {
+      if (!Number.isFinite(totalAmount) || totalAmount <= 0 || totalAmount > MAX_PREORDER_TOTAL) {
         timer.flush();
         return res.status(400).json({
           success: false,

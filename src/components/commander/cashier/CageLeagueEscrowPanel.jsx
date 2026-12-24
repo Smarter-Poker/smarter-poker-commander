@@ -10,6 +10,7 @@ import { Trophy, Loader2, RefreshCw, ExternalLink, ShieldCheck, X } from 'lucide
 import { SatinButton, SatinPanel } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiFailed, asArray, asNumber, readJson } from '../../../lib/commander/apiShape';
+import { staysInPractice } from './staysInPractice';
 import { getScoringLabel, parseLeagueConfig } from '../../../lib/commander/leagueConfig';
 
 function fmtDollars(amount) {
@@ -106,7 +107,7 @@ export default function CageLeagueEscrowPanel({ venueId, onClose }) {
             variant="secondary"
             size="sm"
             onClick={() => {
-              if (typeof window !== 'undefined') window.location.assign('/commander/leagues');
+              if (!staysInPractice()) window.location.assign('/commander/leagues');
             }}
             className="px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5"
           >
@@ -118,7 +119,7 @@ export default function CageLeagueEscrowPanel({ venueId, onClose }) {
             variant="secondary"
             size="sm"
             onClick={() => {
-              if (typeof window !== 'undefined') window.location.assign('/commander/verify-receipt');
+              if (!staysInPractice()) window.location.assign('/commander/verify-receipt');
             }}
             className="px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5"
           >
@@ -223,6 +224,7 @@ export default function CageLeagueEscrowPanel({ venueId, onClose }) {
                   <span className="truncate">{withholdingLabel}</span>
                   <a
                     href={`/commander/leagues?league_id=${encodeURIComponent(lg.id)}`}
+                    onClick={(event) => { if (staysInPractice()) event.preventDefault(); }}
                     className="font-semibold text-[#F2F7FF] hover:underline shrink-0 inline-flex items-center gap-1"
                   >
                     Collect Dues / Pay

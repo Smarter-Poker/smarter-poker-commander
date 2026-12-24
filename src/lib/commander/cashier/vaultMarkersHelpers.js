@@ -16,13 +16,23 @@ import {
   checkPlayerSelfExclusion,
   EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
 } from '../selfExclusionGuard';
+import { normalizeIdentityToken, roundMoney, sanitizeChipCounts } from '../markerRules';
 
-export const MAX_DROP_RECONCILIATIONS = 200;
-export const MAX_PLAYER_MARKERS = 500;
-export const MAX_MONEY_USD = 50000000;
-export const MAX_MARKER_AMOUNT_USD = 1000000;
-export const MAX_OPEN_MARKERS = MAX_PLAYER_MARKERS;
-export const DEFAULT_MEMBER_MARKER_LIMIT_USD = 5000;
+// The pure rules live in markerRules.js, which the practice cashier shares.
+export {
+  DEFAULT_MEMBER_MARKER_LIMIT_USD,
+  MAX_DROP_RECONCILIATIONS,
+  MAX_MARKER_AMOUNT_USD,
+  MAX_MONEY_USD,
+  MAX_OPEN_MARKERS,
+  VALID_PAYMENT_METHODS,
+  boundedMoney,
+  isOpenMarker,
+  normalizeIdentityToken,
+  roundMoney,
+  sanitizeChipCounts,
+  trimMarkerLedger,
+} from '../markerRules';
 
 export const MEMBER_SELECT_COLUMNS =
   'id, venue_id, user_id, first_name, last_name, phone, email, membership_status, membership_active, notes';
@@ -30,34 +40,8 @@ export const MEMBER_SELECT_COLUMNS =
 export const EXCLUSION_SELECT_COLUMNS =
   'id, member_id, player_id, venue_id, exclusion_type, exclusion_status, scope, reason, expires_at, lifted_at';
 
-export const VALID_PAYMENT_METHODS = new Set(['cash', 'chips', 'wire', 'check']);
 export const MANAGER_SIGNOFF_ROLES = new Set(['owner', 'manager', 'admin']);
-const VALID_DENOM_KEYS = new Set(DEFAULT_VAULT_DENOMINATIONS.map((d) => String(d.denom)));
 const GLOBAL_EXCLUSION_SCOPES = new Set(['network', 'global', 'all']);
-
-export function roundMoney(value) {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return 0;
-  const rounded = Math.round((n + Number.EPSILON) * 100) / 100;
-  return Object.is(rounded, -0) ? 0 : rounded;
-}
-
-export function parsePolicyLimit(raw) {
-  if (raw === undefined || raw === null || raw === '') return null;
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n < 0) return null;
-  return roundMoney(Math.min(n, MAX_MARKER_AMOUNT_USD));
-}
-
-export function boundedMoney(value) {
-  const n = Number(value);
-  return Number.isFinite(n) && n >= 0 && n <= MAX_MONEY_USD;
-}
-
-export function normalizeIdentityToken(value) {
-  if (value === undefined || value === null) return '';
-  return String(value).trim().toLowerCase();
-}
 
 export function escapeIlikeLiteral(value) {
   return String(value || '').replace(/[\\%_]/g, '\\$&');
@@ -99,49 +83,6 @@ export function isSameStaffPerson(staff, pinCheck) {
     if (coIds.has(id)) return true;
   }
   return false;
-}
-
-export function isOpenMarker(m) {
-  if (!m || typeof m !== 'object') return false;
-  const status = String(m.status || 'active').trim().toLowerCase();
-  if (status === 'paid' || status === 'settled' || status === 'void' || status === 'cancelled') return false;
-  return roundMoney(Number(m.remaining_usd ?? 0)) > 0;
-}
-
-/**
- * Keep the ledger within MAX_PLAYER_MARKERS without ever dropping an open
- * marker: only the oldest settled ones make room. The list is newest first.
- */
-export function trimMarkerLedger(markers) {
-  if (markers.length <= MAX_PLAYER_MARKERS) return markers;
-  let excess = markers.length - MAX_PLAYER_MARKERS;
-  const keep = new Array(markers.length).fill(true);
-  for (let i = markers.length - 1; i >= 0 && excess > 0; i -= 1) {
-    if (!isOpenMarker(markers[i])) {
-      keep[i] = false;
-      excess -= 1;
-    }
-  }
-  return markers.filter((_, i) => keep[i]);
-}
-
-export function sanitizeChipCounts(raw) {
-  const clean = {};
-  for (const { denom } of DEFAULT_VAULT_DENOMINATIONS) {
-    clean[String(denom)] = 0;
-  }
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return clean;
-  }
-  for (const [k, v] of Object.entries(raw)) {
-    const normalizedKey = String(k).replace(/^chip_/i, '').replace(/[$,\s]/g, '');
-    if (!VALID_DENOM_KEYS.has(normalizedKey)) continue;
-    const qty = Number(v);
-    if (Number.isFinite(qty) && qty >= 0) {
-      clean[normalizedKey] = Math.min(10000000, Math.round(qty));
-    }
-  }
-  return clean;
 }
 
 export function buildMarkerNumber() {

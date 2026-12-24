@@ -6,8 +6,8 @@
  *  2. Every other fetch is refused unless it is on the short list below. A
  *     refusal is an ordinary 403 answer, never a thrown network error: the
  *     cashier would put a network error in the offline queue and send it later.
- *  3. Nothing is posted to other tabs, printed by the browser, or saved as a
- *     Commander preference of this station.
+ *  3. Nothing is posted to other tabs, printed by the browser, opened in a
+ *     window of its own, or saved as a Commander preference of this station.
  *
  * Why the second and third parts exist: a screen may call fetch, or a shared
  * helper that does, without commanderFetch. The wall is closed to whatever
@@ -16,6 +16,7 @@
 import { PRACTICE_REFUSAL } from './practiceRoom';
 
 const PRINT_OFF = 'Printing Is Off In Practice';
+const OUTSIDE = 'That Opens The Real Room. Leave Practice First';
 
 /** Real room configuration the page layout reads: no player, no money. */
 const READABLE = new Set(['/api/commander/settings', '/api/commander/health']);
@@ -74,6 +75,8 @@ export function installPracticeWall({ room, note = () => {} }) {
   };
   // The printer code asks for this answer instead of printing (escposPrinter.js, receiptTemplates.js).
   handler.printOff = () => { note(PRINT_OFF); return { ok: false, printed: false, kicked: false, connected: false, fallback: false, error: PRINT_OFF }; };
+  // A cashier key that opens another screen asks this first (staysInPractice.js).
+  handler.outside = () => { note(OUTSIDE); return true; };
 
   const undo = [];
   /** Replaces target[name]; a copy someone kept passes through once the wall is down. */
@@ -87,7 +90,13 @@ export function installPracticeWall({ room, note = () => {} }) {
   wrap(window, 'fetch', (real) => function practiceFetch(input, init) {
     return !standing || practiceAllowsFetch(input, init, window.location.href) ? real.call(window, input, init) : Promise.resolve(refusal());
   });
+  // A beacon is a request nobody waits for; a copy of the fetch rule decides it.
+  wrap(window.navigator, 'sendBeacon', (real) => function practiceBeacon(url, data) {
+    return standing && !practiceAllowsFetch(url, { method: 'POST' }, window.location.href) ? false : real.call(window.navigator, url, data);
+  });
   wrap(window, 'print', (real) => function practicePrint() { if (standing) handler.printOff(); else real.call(window); });
+  // A window of its own prints with its own print(), which the line above cannot see.
+  wrap(window, 'open', (real) => function practiceOpen(...args) { return standing ? null : real.apply(window, args); });
   wrap(window.BroadcastChannel?.prototype, 'postMessage', (real) => function practicePost(message) {
     if (!standing || OPEN_CHANNEL.test(this.name)) real.call(this, message);
   });

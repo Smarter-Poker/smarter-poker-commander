@@ -752,7 +752,7 @@ export default function ChipFillRunnerDrawer({
                           <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
                           <span>Manager Or Owner PIN Required To Sign {formatCurrency(ticket.amount)}</span>
                         </p>
-                        <div className="flex gap-2">
+                        <div className="flex flex-wrap gap-2">
                           <input
                             type="password"
                             inputMode="numeric"
@@ -761,7 +761,7 @@ export default function ChipFillRunnerDrawer({
                             onChange={(e) => setCoSignPin(e.target.value.replace(/\D/g, ''))}
                             placeholder="Enter Manager PIN"
                             autoFocus
-                            className="flex-1 px-3 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-sm text-[#F2F7FF] font-mono tracking-widest focus:outline-none focus:border-[#1054AE]"
+                            className="flex-1 min-w-[180px] px-3 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-sm text-[#F2F7FF] font-mono tracking-widest focus:outline-none focus:border-[#1054AE]"
                           />
                           <button
                             type="button"

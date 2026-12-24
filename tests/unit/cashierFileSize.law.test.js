@@ -35,7 +35,7 @@ const cashierImports = (file) => [...read(file).matchAll(/^import [^;]*? from '(
 
 // Shared by several windows, and read by their own laws.
 const SHARED = [
-  'cashierUtils', 'cageMemberIdentity', 'CobaltCashierActions', 'CashierOperationalAlerts',
+  'cashierUtils', 'cageMemberIdentity', 'cashierPageBasics', 'staysInPractice', 'CobaltCashierActions', 'CashierOperationalAlerts',
   'useTitle31Watch', 'CashierTitle31Notices',
 ].map((name) => `${DIR}/${name}`);
 

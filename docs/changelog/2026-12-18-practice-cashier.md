@@ -22,6 +22,6 @@ The wall goes up at the page's first commit, before the router is ready and befo
 
 **Money.** The room adds up its ledger with the shared cage functions (`buildCageZReport`, `drawerExpectedCash`), and the unit test compares every figure with the Cashier route's own summary and with the independent ledger sum.
 
-**Not simulated.** Title 31, vault and markers, chip fill dispatch, player boxes, leagues, seating, vouchers, pre-orders and card rotation answer "Not Available In Practice". Promo codes are always unknown.
+**Not simulated.** Promo codes are always unknown. The other cage windows were added the same day: `2026-12-18-practice-every-window.md`.
 
 **Guards.** `tests/unit/practiceCashier.test.js` (money, refusals, fail closed, queue isolation, wall removal, and the law that `commanderFetch` asks practice before any network) and `tests/e2e/cashier-practice.spec.ts` (every task at 390 and 1280 wide with no player, money or write request leaving the browser, then the real cashier on the network again).
