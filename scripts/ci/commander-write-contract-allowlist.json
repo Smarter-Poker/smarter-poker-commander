@@ -2,11 +2,6 @@
   "note": "Known differences between what the source writes and what production accepts, each checked by hand. The law fails on anything not listed and on any entry that no longer occurs, so this list only shrinks. Never add an entry for a new write: fix the write.",
   "entries": [
     {
-      "id": "pages/api/compliance/self-exclusion.js commander_members.membership_status 'self_excluded'",
-      "verdict": "real",
-      "reason": "Setting an exclusion on a member who is active always fails: the CHECK allows active, suspended, expired, banned, while 18 files name 'self_excluded'. Needs a migration that adds the value (or a decision to store the exclusion elsewhere)."
-    },
-    {
       "id": "pages/api/tournaments/templates.js commander_tournament_templates.bounty_amount unknown column",
       "verdict": "real",
       "reason": "Nothing is lost: the first insert is refused, then insertTemplateRow retries with the bounty inside settings. The first attempt should go."

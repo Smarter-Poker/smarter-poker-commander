@@ -187,8 +187,6 @@ export default function Cashier() {
   const [isOffline, setIsOffline] = useState(false);
   const [failedPrintTx, setFailedPrintTx] = useState(null);
   const [reprintingLastReceipt, setReprintingLastReceipt] = useState(false);
-  const [networkRetryAttempt, setNetworkRetryAttempt] = useState(null);
-  const [retryingNetworkAttempt, setRetryingNetworkAttempt] = useState(false);
   const [dualCustodyRequired, setDualCustodyRequired] = useState(false);
   const [printCardInitialPlayer, setPrintCardInitialPlayer] = useState(null);
   const [receiptPreviewTx, setReceiptPreviewTx] = useState(null);
@@ -677,8 +675,12 @@ export default function Cashier() {
     await requestPinFor({ type: 'set_opening_bank', amount });
   };
 
-  const { unconfirmed, moneyAttemptsRef, rememberUnconfirmed, trackAttempt, attemptRecorded } = useCashierMoneyAttempts({
-    venueId, setMessage, setShowBuyIn, setCageOpMode, setShowAddTime, setShowMembership, fetchData,
+  const {
+    unconfirmed, moneyAttemptsRef, clearAttempt, trackAttempt, attemptRecorded,
+    networkRetryAttempt, retryingNetworkAttempt, offerNetworkRetry, dismissNetworkRetry, retryNetworkAttempt,
+  } = useCashierMoneyAttempts({
+    venueId, setMessage, setShowBuyIn, setCageOpMode, setShowAddTime, setShowMembership, setSelectedPlayer,
+    receiptOptions, onPrintFailed: setFailedPrintTx, fetchData,
   });
 
   const doBuyIn = async (staff, idOverride = null) => (await loadChipActions()).recordBuyIn(staff, {
@@ -686,13 +688,13 @@ export default function Cashier() {
     setShowBuyIn, buyInAmount, setBuyInAmount, payMethod, splitTender, setSplitTender,
     activeSession: activePlayerSession, emitCustomerDisplay, fetchData, moneyAttemptsRef,
     trackAttempt, playSuccessSound, showSuccessPopup, onPrintFailed: setFailedPrintTx,
-    onNetworkRetryAvailable: setNetworkRetryAttempt,
+    onNetworkRetryAvailable: offerNetworkRetry,
   });
 
   const doCageOperation = async (payload, staff, idOverride = null) => (await loadChipActions()).recordCageOperation(payload, staff, {
     ...idStop.opts({ type: 'cage_op', payload }, idOverride), venueId, receiptOptions, setMessage, actionLoading, setActionLoading, setCageOpMode, emitCustomerDisplay,
     fetchData, moneyAttemptsRef, trackAttempt, playSuccessSound, showSuccessPopup,
-    onPrintFailed: setFailedPrintTx, onNetworkRetryAvailable: setNetworkRetryAttempt,
+    onPrintFailed: setFailedPrintTx, onNetworkRetryAvailable: offerNetworkRetry,
   });
 
   const getSelectedTimeOption = () => {
@@ -706,7 +708,7 @@ export default function Cashier() {
     ...idStop.opts('addtime', idOverride), venueId, receiptOptions, timePricingUnavailable, setMessage, actionLoading, setActionLoading,
     selectedPlayer, setSelectedPlayer, setShowAddTime, setSelectedTime, timePayMethod, emitCustomerDisplay,
     fetchData, getSelectedTimeOption, playSuccessSound, showSuccessPopup,
-    onPrintFailed: setFailedPrintTx, onNetworkRetryAvailable: setNetworkRetryAttempt,
+    onPrintFailed: setFailedPrintTx, onNetworkRetryAvailable: offerNetworkRetry,
   });
 
   const {
@@ -720,7 +722,7 @@ export default function Cashier() {
     ...idStop.opts('membership', idOverride), club, venueId, receiptOptions, membershipPricingUnavailable, MEMBERSHIP_TIERS, setMessage, actionLoading,
     setActionLoading, selectedPlayer, setSelectedPlayer, setShowMembership, selectedTier, memberPayMethod,
     emitCustomerDisplay, fetchData, membershipPromo, membershipQuote, membershipQuoteError, playSuccessSound,
-    showSuccessPopup, onPrintFailed: setFailedPrintTx, onNetworkRetryAvailable: setNetworkRetryAttempt,
+    showSuccessPopup, onPrintFailed: setFailedPrintTx, onNetworkRetryAvailable: offerNetworkRetry,
   });
 
   const handleReprintFailedReceipt = async () => {
@@ -735,12 +737,7 @@ export default function Cashier() {
     finally { setReprintingLastReceipt(false); }
   };
 
-  const handleRetryNetworkAttempt = async () => {
-    if (!networkRetryAttempt || retryingNetworkAttempt || isOffline) return;
-    setRetryingNetworkAttempt(true);
-    try { await executeAction(networkRetryAttempt.action, networkRetryAttempt.staff); }
-    finally { setRetryingNetworkAttempt(false); }
-  };
+  const handleRetryNetworkAttempt = () => { if (!isOffline && club.current()) retryNetworkAttempt(); };
 
   const voidTransaction = (txId, type, details) => {
     loadVoidAction().catch(() => {});
@@ -892,7 +889,7 @@ export default function Cashier() {
           reprintingLastReceipt={reprintingLastReceipt} onReprintLastReceipt={handleReprintFailedReceipt}
           onDismissFailedPrint={() => setFailedPrintTx(null)} networkRetryAttempt={networkRetryAttempt}
           retryingNetworkAttempt={retryingNetworkAttempt} onRetryNetworkAttempt={handleRetryNetworkAttempt}
-          onDismissNetworkRetry={() => setNetworkRetryAttempt(null)}
+          onDismissNetworkRetry={dismissNetworkRetry}
           onClose={() => router.push('/commander/dashboard?card=staff')}
         >
         {loading ? (
@@ -905,7 +902,7 @@ export default function Cashier() {
           <div className={cashierStyles.workspace}>
             {unconfirmed && (
               <CashierUnconfirmed key={unconfirmed.key} venueId={venueId} attempt={unconfirmed} onRecorded={attemptRecorded}
-                onDismiss={() => rememberUnconfirmed(null)} onOpenLog={() => { setToolsOpened(true); setShowMoreTools(true); setShowLog(true); }} />
+                onDismiss={() => clearAttempt(unconfirmed.key)} onOpenLog={() => { setToolsOpened(true); setShowMoreTools(true); setShowLog(true); }} />
             )}
             <CobaltCashierActions
               showClubFeatures={showClubFeatures} scanning={scanning}

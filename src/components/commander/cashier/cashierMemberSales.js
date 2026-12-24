@@ -4,6 +4,7 @@ import { readJson, apiData } from '../../../lib/commander/apiShape';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { busEmit } from '../../../engine/EventBus';
 import { generateCashierUuid, buildStaffOverrideHeaders, extractErrorMessage, formatCurrency, loadCashierUtils, MEMBERSHIP_QUOTE_FAILED } from './cashierPageBasics';
+import { askWhetherRecorded, freezeMoneyRequest } from './cashierMoneyRequest';
 import { isIdExpiredStop, idExpiredOverrideFields } from './expiredIdStopClient';
 
 // Add Time to Player (atomic time_balance_delta — no client-side RMW race; C-P0-4 rate guard)
@@ -44,21 +45,23 @@ export async function sellTime(staff, {
     setMessage({ type: 'error', text: 'The Cashier Cannot Save A Purchase Receipt Key On This Device' });
     return;
   }
+  const attemptKey = `prepaid_${operation}`;
+  // Frozen now: a retry resends this sale, not what the page shows by then.
+  const request = freezeMoneyRequest({
+    url: '/api/commander/cashier/prepaid',
+    headers: { ...buildStaffOverrideHeaders(staff), 'X-Idempotency-Key': attemptKey },
+    body: {
+      venue_id: venueId, player_name: selectedPlayer.player_name, type: 'time_purchase',
+      amount: price, payment_method: timePayMethod,
+      prepaid_card: { member_id: selectedPlayer.id, minutes: mins, operation_id: operation },
+      ...idExpiredOverrideFields(idExpiredOverride),
+      override_staff_session: staff?.sig ? staff : undefined,
+    },
+  });
+  const retry = { key: attemptKey, label: `Table Time (${timeLabelPkg})`, request, slotKey: purchaseSlot, receipt: { type: 'time_purchase' } };
   setActionLoading(true);
   try {
-    const headers = buildStaffOverrideHeaders(staff);
-
-    const res = await commanderFetch('/api/commander/cashier/prepaid', {
-      method: 'POST',
-      headers: { ...headers, 'X-Idempotency-Key': `prepaid_${operation}` },
-      body: JSON.stringify({
-        venue_id: venueId, player_name: selectedPlayer.player_name, type: 'time_purchase',
-        amount: price, payment_method: timePayMethod,
-        prepaid_card: { member_id: selectedPlayer.id, minutes: mins, operation_id: operation },
-        ...idExpiredOverrideFields(idExpiredOverride),
-        override_staff_session: staff?.sig ? staff : undefined,
-      }),
-    });
+    const res = await commanderFetch(request.url, { method: request.method, headers: request.headers, body: request.body });
     const json = await readJson(res);
     if (!res.ok || !json?.prepaid_settled) {
       if (isIdExpiredStop(json) && onIdExpiredStop) {
@@ -68,15 +71,13 @@ export async function sellTime(staff, {
         onIdExpiredStop({ memberId: selectedPlayer.id, memberName: selectedPlayer.player_name || '' });
         return;
       }
-      if (res.status >= 500) {
-        onNetworkRetryAvailable?.({ key: `prepaid_${operation}`, label: `Table Time (${timeLabelPkg})`, action: 'addtime', staff });
-      }
+      if (res.ok || res.status >= 500) onNetworkRetryAvailable?.(retry);
       setMessage({ type: 'error', text: extractErrorMessage(json, 'Prepaid Purchase Unconfirmed. Press Collect Again: It Records Once.'), about: operation });
       return;
     }
-    onNetworkRetryAvailable?.(null);
+    sessionStorage.removeItem(purchaseSlot);
+    onNetworkRetryAvailable?.(null, attemptKey);
     if (apiData(json).voided_at) {
-      sessionStorage.removeItem(purchaseSlot);
       setMessage({ type: 'warning', text: 'This Purchase Was Already Voided. Review Its Cashier Receipt.' });
       fetchData();
       return;
@@ -90,7 +91,6 @@ export async function sellTime(staff, {
     setSelectedPlayer(prev => prev ? { ...prev, time_balance_minutes: newBalance } : prev);
     setShowAddTime(false);
     setSelectedTime(null);
-    sessionStorage.removeItem(purchaseSlot);
     if (wasReplayed) {
       setMessage({ type: 'success', text: 'Purchase Already Recorded - Balance Confirmed', about: operation });
       fetchData();
@@ -139,7 +139,7 @@ export async function sellTime(staff, {
     }
   } catch (err) {
     console.warn('Add time error:', err);
-    onNetworkRetryAvailable?.({ key: `prepaid_${operation}`, label: `Table Time (${timeLabelPkg})`, action: 'addtime', staff });
+    onNetworkRetryAvailable?.(retry);
     setMessage({ type: 'error', text: 'Add Time Failed, Please Try Again', about: operation });
   } finally {
     setActionLoading(false);
@@ -186,12 +186,15 @@ export async function sellMembership(staff, {
   const intent = JSON.stringify([tierInfo.planId, memberPayMethod, staff?.id, membershipPromo, true]);
   let operation;
   let priceAtConfirmation;
+  // An earlier send of this same sale may already be on the ledger.
+  let sentBefore = false;
   try {
     const pending = JSON.parse(sessionStorage.getItem(slot));
     if (pending && pending.intent !== intent) {
       setMessage({ type: 'error', text: 'A Membership Receipt Is Unconfirmed. Retry With The Original Plan, Payment Method, Promo Code, And Staff PIN.' });
       return;
     }
+    sentBefore = Boolean(pending?.operation);
     operation = pending?.operation || generateCashierUuid();
     priceAtConfirmation = pending?.price ?? Number(membershipQuote.final_price);
     sessionStorage.setItem(slot, JSON.stringify({ intent, operation, price: priceAtConfirmation }));
@@ -200,22 +203,24 @@ export async function sellMembership(staff, {
     return;
   }
 
+  const attemptKey = `membership_${operation}`;
+  const request = freezeMoneyRequest({
+    url: '/api/commander/cashier/membership',
+    headers: { ...buildStaffOverrideHeaders(staff), 'X-Idempotency-Key': attemptKey },
+    body: {
+      venue_id: venueId, player_name: selectedPlayer.player_name, type: 'membership',
+      member_id: memberId, plan_id: tierInfo.planId, operation_id: operation,
+      amount: priceAtConfirmation, payment_method: memberPayMethod,
+      // quoteUsable is always true past the guard above; the form is kept for membershipLifecycle.test.js.
+      ...(quoteUsable ? { apply_credit: true, ...(membershipPromo ? { promo_code: membershipPromo } : {}) } : {}),
+      ...idExpiredOverrideFields(idExpiredOverride),
+      override_staff_session: staff?.sig ? staff : undefined,
+    },
+  });
+  const retry = { key: attemptKey, label: `${tierInfo.label} Membership`, request, slotKey: slot, receipt: { type: 'membership', tier: tierInfo.label } };
   setActionLoading(true);
   try {
-    const headers = buildStaffOverrideHeaders(staff);
-    const res = await commanderFetch('/api/commander/cashier/membership', {
-      method: 'POST',
-      headers: { ...headers, 'X-Idempotency-Key': `membership_${operation}` },
-      body: JSON.stringify({
-        venue_id: venueId, player_name: selectedPlayer.player_name, type: 'membership',
-        member_id: memberId, plan_id: tierInfo.planId, operation_id: operation,
-        amount: priceAtConfirmation, payment_method: memberPayMethod,
-        // quoteUsable is always true past the guard above; the form is kept for membershipLifecycle.test.js.
-        ...(quoteUsable ? { apply_credit: true, ...(membershipPromo ? { promo_code: membershipPromo } : {}) } : {}),
-        ...idExpiredOverrideFields(idExpiredOverride),
-        override_staff_session: staff?.sig ? staff : undefined,
-      }),
-    });
+    const res = await commanderFetch(request.url, { method: request.method, headers: request.headers, body: request.body });
     const json = await readJson(res);
     if (!res.ok || !json?.membership_settled) {
       if (isIdExpiredStop(json) && onIdExpiredStop) {
@@ -225,17 +230,20 @@ export async function sellMembership(staff, {
         onIdExpiredStop({ memberId, memberName: selectedPlayer.player_name || '' });
         return;
       }
-      // Only an explicit database refusal proves this operation made no write.
-      if (json?.code === 'MEMBERSHIP_NOT_POSTED') sessionStorage.removeItem(slot);
-      else if (res.status >= 500) {
-        onNetworkRetryAvailable?.({ key: `membership_${operation}`, label: `${tierInfo.label} Membership`, action: 'membership', staff });
-      }
+      // Only the server saying "not posted" proves this request made no write.
+      // It speaks for this request alone, so when the sale was sent before, the
+      // ledger is asked too. The choice is then free again.
+      const notPosted = json?.not_posted === true || json?.code === 'MEMBERSHIP_NOT_POSTED';
+      if (notPosted && (!sentBefore || await askWhetherRecorded(venueId, attemptKey) === false)) {
+        sessionStorage.removeItem(slot);
+        onNetworkRetryAvailable?.(null, attemptKey);
+      } else if (res.ok || res.status >= 500) onNetworkRetryAvailable?.(retry);
       setMessage({ type: 'error', text: extractErrorMessage(json, 'Membership Receipt Unconfirmed. Retry The Same Request.'), about: operation });
       return;
     }
-    onNetworkRetryAvailable?.(null);
     const transaction = apiData(json);
     sessionStorage.removeItem(slot);
+    onNetworkRetryAvailable?.(null, attemptKey);
     if (!club.current()) return;
     const membership = json.membership;
     setSelectedPlayer(prev => prev?.id === memberId ? { ...prev, ...membership } : prev);
@@ -277,7 +285,7 @@ export async function sellMembership(staff, {
     }
   } catch (err) {
     console.warn('Membership settlement error:', err);
-    onNetworkRetryAvailable?.({ key: `membership_${operation}`, label: `${tierInfo.label} Membership`, action: 'membership', staff });
+    onNetworkRetryAvailable?.(retry);
     setMessage({ type: 'error', text: 'Check The Cashier Receipt. If Unconfirmed, Retry The Same Membership Request.', about: operation });
   } finally {
     setActionLoading(false);

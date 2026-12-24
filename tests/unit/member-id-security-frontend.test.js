@@ -15,7 +15,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { SPANISH_COVERED_FILES, missingSpanish } from '../../scripts/staff-spanish-coverage.mjs';
 import { qrImageUrl } from '../../vendor/commander-shared/src/lib/commander/qrSymbol.js';
-import { flowSurface, parseCashierDeepLink } from '../../src/lib/commander/cashierFlow';
+import { flowSurface } from '../../src/lib/commander/cashierFlow';
+import { parseCashierDeepLink } from '../../src/lib/commander/cashierFlowDeferred';
 import { readCashierWindow } from './helpers/cashierSource.js';
 
 const ROOT = path.resolve(__dirname, '../..');

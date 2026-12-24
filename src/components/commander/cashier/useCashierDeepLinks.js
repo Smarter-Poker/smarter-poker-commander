@@ -7,7 +7,8 @@
 import { useEffect } from 'react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiFailed, readJson } from '../../../lib/commander/apiShape';
-import { parseCashierDeepLink, withoutClubOnlyTarget } from '../../../lib/commander/cashierFlow';
+import { withoutClubOnlyTarget } from '../../../lib/commander/cashierFlow';
+import { parseCashierDeepLink } from '../../../lib/commander/cashierFlowDeferred';
 import { extractErrorMessage } from './cashierPageBasics';
 
 export function useCashierDeepLinks({

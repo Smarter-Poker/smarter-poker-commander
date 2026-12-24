@@ -12,6 +12,7 @@
  * the cashier's identity confirmation, enforced by the route.
  * Real handlers, real auth.js, in-memory database.
  */
+import { randomUUID } from 'node:crypto';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { harness, call, staffHeader, staffRow, installPinLimiter } from './helpers/w2cHarness';
 import { resetWithExtras } from './helpers/cmdbHarness';
@@ -70,7 +71,7 @@ function seedRoom(tcConfig = {}) {
 }
 
 const post = async (handler, body) => call(handler, {
-  method: 'POST', headers: await staffHeader(CASHIER), body: { venue_id: VENUE_ID, ...body },
+  method: 'POST', headers: await staffHeader(CASHIER), body: { venue_id: VENUE_ID, idempotency_key: randomUUID(), ...body },
 });
 
 describe('cageMemberIdentity: a record belongs to a member by id only', () => {
