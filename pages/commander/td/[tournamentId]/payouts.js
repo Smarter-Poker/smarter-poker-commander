@@ -62,6 +62,7 @@ import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../../../src/lib/comma
 import { playScanTone, recordScanTelemetry } from '../../../../src/lib/commander/scanFeedback';
 import { getVenueId } from '../../../../src/lib/commander/clientAuth';
 import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
+import { recordedDealAmount } from '../../../../src/lib/commander/recordedDeal';
 
 const NAV_ITEMS = [
     { key: 'control', label: 'Control', path: '' },
@@ -184,14 +185,12 @@ export default function TDPayouts() {
                     setDenomination(Number(payload.denomination) || 1);
                 }
                 const initial = {};
+                // A recorded share belongs to the player, not to the place: the
+                // deal lists players in chip order, so reading it by place put
+                // one player's money against another once the finish differed.
                 asArray(payload.calculated_payouts).forEach(p => {
-                    initial[p.position] = p.amount;
+                    initial[p.position] = p.recorded_amount ?? recordedDealAmount(payload.final_payouts, p) ?? p.amount;
                 });
-                if (Array.isArray(payload.final_payouts)) {
-                    payload.final_payouts.forEach(p => {
-                        initial[p.position] = p.amount;
-                    });
-                }
                 setOverrides(initial);
             }
         } catch (err) {
@@ -222,15 +221,10 @@ export default function TDPayouts() {
         if (!tournamentId) return;
         setSavingDenom(true);
         try {
-            const currentRes = await commanderFetch(`/api/commander/tournaments/${tournamentId}`, {}).catch(() => null);
-            const currentJson = currentRes ? await readJson(currentRes) : null;
-            const currentData = apiData(currentJson);
-            const existingTournament = asObject(currentData.tournament || currentData);
-            const existingSettings = asObject(existingTournament.settings);
             const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}`, {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ settings: { ...existingSettings, payout_denomination: next } })
+                body: JSON.stringify({ settings_patch: { payout_denomination: next } })
             });
             const json = await readJson(res);
             if (!res.ok || !json?.success) {
@@ -949,6 +943,11 @@ export default function TDPayouts() {
                                     {formatMoney(totalOverridden)}
                                 </span>
                             </div>
+                            {Number(calcData?.saved_for_first) > 0 && (
+                                <p className="text-xs text-[#BDD0E2] mt-1">
+                                    Plus {formatMoney(calcData.saved_for_first)} Saved To Play For 1st Place. It Is Paid To Whoever Wins.
+                                </p>
+                            )}
                             {Math.abs(diff) > 0 && (
                                 <p className="text-xs text-[#BDD0E2] mt-1">
                                     {diff > 0 ? `${formatMoney(diff)} Over Prize Pool` : `${formatMoney(Math.abs(diff))} Remaining`}
@@ -964,7 +963,7 @@ export default function TDPayouts() {
                                 <div className="flex items-center gap-2">
                                     <AlertTriangle className="w-4 h-4 text-[#EF4444] flex-shrink-0" />
                                     <h3 className="text-xs font-bold text-[#EF4444] uppercase tracking-wider">
-                                        W-2G Required (Net Over {formatMoney(W2G_NET_THRESHOLD)})
+                                        W-2G Required (Net {formatMoney(W2G_NET_THRESHOLD)} Or More)
                                     </h3>
                                 </div>
                                 <div className="flex items-center gap-2 flex-wrap justify-end">
@@ -1221,7 +1220,9 @@ function DealCalculator({ tournamentId, tournamentName, tournamentInfo, calcData
                 setPlayers(remaining);
                 const slots = asArray(calcData?.calculated_payouts).filter(p => p.position <= remaining.length);
                 const prefill = slots.reduce((sum, p) => sum + (overrides?.[p.position] !== undefined ? overrides[p.position] : (p.amount || 0)), 0);
-                setMoneyInput(prefill > 0 ? String(Math.round(prefill)) : '');
+                // A deal made again before 1st is decided splits the saved money too.
+                const pool = prefill + (Number(calcData?.saved_for_first) || 0);
+                setMoneyInput(pool > 0 ? String(Math.round(pool)) : '');
             } catch (err) {
                 console.warn('Deal calc floor fetch:', err);
                 if (!cancelled) setPlayers([]);
@@ -1279,12 +1280,10 @@ function DealCalculator({ tournamentId, tournamentName, tournamentInfo, calcData
         if (n === 0 || money <= 0) return [];
         const base = (dealCalc.players || []).map((p) => Number(p.dealAmount) || 0);
         if (dealDenomination > 1 && base.length > 0) {
-            const withReserve = base.map((a, i) => a + (i === 0 ? reserve : 0));
-            const rounded = roundPayoutsToDenomination(withReserve, money, dealDenomination).amounts;
-            return rounded.map((a, i) => a - (i === 0 ? reserve : 0));
+            return roundPayoutsToDenomination(base, chopAmount, dealDenomination).amounts;
         }
         return base;
-    }, [n, money, dealCalc.players, dealDenomination, reserve]);
+    }, [n, money, chopAmount, dealCalc.players, dealDenomination]);
 
     const amounts = (players || []).map((_, i) => (
         customAmounts[i] !== undefined ? customAmounts[i] : (calculatedAmounts[i] || 0)
@@ -1293,7 +1292,6 @@ function DealCalculator({ tournamentId, tournamentName, tournamentInfo, calcData
     const allocatedChopSum = amounts.reduce((s, a) => s + (Number(a) || 0), 0);
     const poolVariance = allocatedChopSum - chopAmount;
     const poolSumValid = money > 0 && poolVariance === 0;
-    const paidAmounts = amounts.map((a, i) => (Number(a) || 0) + (i === 0 ? reserve : 0));
 
     const canApply = n > 0 && money > 0 && poolSumValid && !applying && players.every(p => p.entry_id);
 
@@ -1361,7 +1359,7 @@ td.date { width: 14%; }
   </thead>
   <tbody>${rowsHtml}</tbody>
 </table>
-<p class="terms">By Signing Above, Each Player Agrees To The Prize Pool Distribution Shown Above As Full And Final Settlement Of The Chopped Prize Pool${reserve > 0 ? `, With $${reserve.toLocaleString()} (${saveForFirstPct}%) Saved To Be Played Out For 1st Place` : ''}. ${dealDenomination > 1 ? `Amounts Are Rounded To $${dealDenomination.toLocaleString()} Notes And Match Cage Payouts.` : 'Amounts Match Exact Cage Payouts.'} All Payouts Over $5,000 Net Profit Are Subject To IRS W-2G Tax Reporting.</p>
+<p class="terms">By Signing Above, Each Player Agrees To The Prize Pool Distribution Shown Above As Full And Final Settlement Of The Chopped Prize Pool${reserve > 0 ? `, With $${reserve.toLocaleString()} (${saveForFirstPct}%) Saved To Be Played Out For 1st Place` : ''}. ${dealDenomination > 1 ? `Amounts Are Rounded To $${dealDenomination.toLocaleString()} Notes And Match Cage Payouts.` : 'Amounts Match Exact Cage Payouts.'} All Payouts Of $5,000 Or More Net Profit Are Subject To IRS W-2G Tax Reporting.</p>
 <div class="td-sign">
   <div>Tournament Director Signature</div>
   <div>Floor / Cage Witness Signature</div>
@@ -1382,36 +1380,27 @@ td.date { width: 14%; }
                 player_name: p.name,
                 chips: p.chips,
                 position: i + 1,
-                amount: paidAmounts[i] || 0,
-                deal_amount: amounts[i] || 0,
+                amount: amounts[i] || 0,
             }));
-            let res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/payout`, {
-                method: 'POST',
+            // One request: the shares, what was agreed, and the money left to
+            // play for are recorded together or refused together.
+            const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/payout`, {
+                method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    action: 'apply_deal',
-                    mode,
-                    save_for_first_pct: saveForFirstPct,
-                    saved_for_first: reserve,
-                    denomination: dealDenomination,
                     payouts,
-                    deal_payouts: payouts,
+                    deal_only: true,
+                    denomination: dealDenomination,
+                    deal: { mode, saved_for_first: reserve },
                 }),
             });
-            let json = await readJson(res);
-            // Graceful fallback to legacy PUT if server only accepts PUT deal_only
-            if (!res.ok && res.status === 400) {
-                res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/payout`, {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ payouts, deal_only: true, denomination: dealDenomination }),
-                });
-                json = await readJson(res);
-            }
+            const json = await readJson(res);
             if (res.ok && json?.success) {
                 const payload = apiData(json);
                 const adj = asArray(payload.rounding_adjustments);
-                if (adj.length > 0) {
+                if (payload.deal_recorded === false) {
+                    setToast({ type: 'error', text: payload.message || 'The Deal Was Not Fully Recorded. Apply It Again.' });
+                } else if (adj.length > 0) {
                     const denom = payload.denomination || 1;
                     const detail = adj
                         .map(a => `${ordinal(a.position)} ${formatMoney(a.from)} To ${formatMoney(a.to)}`)
@@ -1555,7 +1544,7 @@ td.date { width: 14%; }
                                 {players.map((p, i) => {
                                     const agreedAmt = amounts[i] || 0;
                                     const invested = entryTotalInvested(tournamentInfo, p);
-                                    const rowW2g = assessW2G({ grossPayout: agreedAmt + (i === 0 ? reserve : 0), totalInvested: invested });
+                                    const rowW2g = assessW2G({ grossPayout: agreedAmt, totalInvested: invested });
                                     return (
                                         <div key={p.entry_id || `${p.name}-${i}`} className="px-3.5 py-3 flex items-center gap-3">
                                             <span className="w-7 h-7 rounded-full bg-[#0D192E] text-[#F2F7FF] flex items-center justify-center text-xs font-bold flex-shrink-0">{i + 1}</span>
@@ -1600,7 +1589,7 @@ td.date { width: 14%; }
 
                             {reserve > 0 && (
                                 <p className="text-xs text-[#F2F7FF]">
-                                    Plus {formatMoney(reserve)} ({saveForFirstPct}%) Saved To Play For 1st Place.
+                                    Plus {formatMoney(reserve)} ({saveForFirstPct}%) Saved To Play For 1st Place. It Is Paid To Whoever Wins.
                                 </p>
                             )}
 

@@ -3,7 +3,7 @@
  * Player Kiosk, Table Tablets, Dealer/Player/Tablet Views, Lobby, Check-In & Waitlist Status.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const ROOT = join(__dirname, '..', '..');
@@ -448,7 +448,10 @@ describe('Wave 4B UI pages preserve all P0/P1 wiring and safety invariants', () 
     expect(src).toContain('/api/commander/tables?venue_id=');
     expect(src).toContain('/api/commander/members/checkin');
     expect(src).toContain('KioskAccountPanel');
+    // Time is sold at the cage, where the cash lands in a drawer. The kiosk
+    // route took cash with no ledger row, so it was removed (2026-12-24).
     expect(src).not.toContain('/api/commander/kiosk/buy-time');
+    expect(existsSync(join(process.cwd(), 'pages/api/kiosk/buy-time.js'))).toBe(false);
     expect(src).toContain('IDLE_RESET_MS = 60 * 1000');
   });
 

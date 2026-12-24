@@ -2,7 +2,7 @@
  * R5-2 Regression & Hardening Test Suite:
  *   1. Financial rollback RPC error handling + audit trail on:
  *      - POST  /api/time-billing/sessions/[id]/payment (comp & prepaid time rollbacks)
- *      - POST  /api/kiosk/buy-time (credit transfer rollback)
+
  *      - PATCH /api/time-billing/sessions/[id] (add_time rollback)
  *      - POST  /api/time-billing/sessions (start session rollback)
  *      - GET   /api/tournaments/[id]/clock & floor-view (commander_clock_write backfill logging)
@@ -113,7 +113,7 @@ vi.mock('../../src/lib/commander/bigWinTakeover', () => ({
 
 // Handlers under test
 const { default: timePaymentHandler } = await import('../../pages/api/time-billing/sessions/[id]/payment.js');
-const { default: kioskBuyTimeHandler } = await import('../../pages/api/kiosk/buy-time.js');
+
 const { default: timeSessionByIdHandler } = await import('../../pages/api/time-billing/sessions/[id]/index.js');
 const { default: timeSessionsHandler } = await import('../../pages/api/time-billing/sessions/index.js');
 const { default: clockHandler } = await import('../../pages/api/tournaments/[id]/clock.js');
@@ -442,40 +442,6 @@ describe('1. Financial rollback RPCs surface/log errors & record audit trail on 
     );
     expect(harness.db.tables.commander_audit_logs).toHaveLength(1);
     expect(harness.db.tables.commander_audit_logs[0].action).toBe('time_payment_prepaid_rollback_failed');
-  });
-
-  it('POST /api/kiosk/buy-time surfaces credit-transfer rollback RPC error with rollback_failed: true + audit log', async () => {
-    let balCalls = 0;
-    harness.db.rpcHandlers.commander_adjust_member_balances = () => {
-      balCalls += 1;
-      if (balCalls === 1) return { data: { ok: true }, error: null };
-      return { data: null, error: { code: '08006', message: 'connection lost on kiosk rollback' } };
-    };
-    harness.db.rpcHandlers.commander_adjust_session_added_minutes = () => ({
-      data: null,
-      error: { code: 'XX000', message: 'session add minutes failed' },
-    });
-
-    const res = await call(kioskBuyTimeHandler, {
-      method: 'POST',
-      headers: await as('cashier'),
-      body: {
-        member_id: 'mem-1',
-        minutes: 60,
-        use_member_credit: true,
-        idempotency_key: 'kiosk-rb-1',
-      },
-    });
-
-    expect(res.statusCode).toBe(500);
-    expect(res.body.rollback_failed).toBe(true);
-    expect(balCalls).toBe(2);
-    expect(errorSpy).toHaveBeenCalledWith(
-      expect.stringContaining('[CRITICAL][kiosk/buy-time]'),
-      expect.objectContaining({ member_id: 'mem-1', minutes: 60, error_code: '08006' })
-    );
-    expect(harness.db.tables.commander_audit_logs).toHaveLength(1);
-    expect(harness.db.tables.commander_audit_logs[0].action).toBe('kiosk_credit_transfer_rollback_failed');
   });
 
   it('PATCH /api/time-billing/sessions/[id] add_time is one database call, so a failure leaves nothing to roll back', async () => {

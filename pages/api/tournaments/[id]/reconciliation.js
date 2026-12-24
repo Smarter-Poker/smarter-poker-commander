@@ -78,6 +78,8 @@ import {
 } from '../../../../src/lib/commander/tournamentOperationsWave8';
 import { DEALER_BONUS_NOTE, dealerBonusFiled, entryMoneyDue } from '../../../../src/lib/commander/tournamentBuyInSettlement';
 import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
+import { prizePoolCounts } from '../../../../src/lib/commander/prizePoolCounts';
+import { isReportable } from '../../../../src/lib/commander/w2gRules';
 
 let _supabase = null;
 function getSupabase() {
@@ -301,14 +303,15 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
   const expectedInTotal = money(expectedBuyins + expectedRebuys + expectedAddons + expectedDealerBonus);
   const listedInTotal = money(listedBuyins + expectedRebuys + expectedAddons);
 
-  const counts = { entries: totalEntries, rebuys: totalRebuys, addons: totalAddons };
+  // The cash above includes an alternate's money while they wait; the pool does not.
+  const counts = prizePoolCounts(live);
   const collectedPool = money(collectedPrizePool(tournament, counts));
   const bountyPool = money(collectedBountyPool(tournament, counts));
   const houseFees = money(totalEntries * buyinFee);
   const prizePool = money(effectivePrizePool(tournament, collectedPool));
   const overlay = money(Math.max(0, (Number(tournament.guaranteed_pool) || 0) - collectedPool));
 
-  const payoutTable = buildPayoutTable(tournament, prizePool, totalEntries);
+  const payoutTable = buildPayoutTable(tournament, prizePool, counts.entries);
   const paidPlaces = payoutTable.rows.filter(r => Number(r.amount) > 0).length;
 
   // ── Cash transactions ────────────────────────────────────────────────────
@@ -540,11 +543,11 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
 
   if (w2gCandidates.length > 0) {
     add('W2G_REQUIRED', 'warning',
-      `${w2gCandidates.length} Finisher${w2gCandidates.length === 1 ? '' : 's'} Net More Than ${(5000).toLocaleString()} And Require A W-2G. Collect The Taxpayer Identification Number Before They Leave.`,
+      `${w2gCandidates.length} Finisher${w2gCandidates.length === 1 ? '' : 's'} Net ${(5000).toLocaleString()} Or More And Require A W-2G. Collect The Taxpayer Identification Number Before They Leave.`,
       { count: w2gCandidates.length });
   }
 
-  // Flagged W-2G payouts using IRS net profit > $5,000 rule (payout_amount - buyin_cost > 5000)
+  // Flagged W-2G payouts using the one W-2G rule (w2gRules.js)
   const w2gFlaggedPayouts = live
     .filter(e => Number(e.payout_amount) > 0)
     .map(e => {
@@ -562,7 +565,7 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
         payout_amount: gross,
         buyin_cost: buyinCost,
         net_profit: netProfit,
-        w2g_required: netProfit > 5000
+        w2g_required: isReportable('tournament_win', netProfit)
       };
     })
     .filter(r => r.w2g_required)

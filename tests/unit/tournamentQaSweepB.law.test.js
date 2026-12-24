@@ -5,6 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { dealPayoutTable } from '../../src/lib/commander/recordedDeal';
 
 const ROOT = join(__dirname, '..', '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
@@ -218,14 +219,13 @@ describe('the structure display fits a phone', () => {
 describe('the public payouts tab keeps places paid before a deal', () => {
   it('adds finishers below the deal to the deal rows', () => {
     const src = read('pages/api/tournaments/[id]/clock.js');
-    const dealPayoutTable = extractFunction(src, 'dealPayoutTable');
     const rows = dealPayoutTable(
       [{ position: 1, amount: 515 }, { position: 2, amount: 415 }, { position: 3, amount: 395 }, { position: 4, amount: 385 }],
       [{ finish_position: 5, payout_amount: '190.00' }, { finish_position: 6, payout_amount: '0.00' }, { finish_position: 1, payout_amount: 515 }]
     );
     expect(rows.map((r) => r.position)).toEqual([1, 2, 3, 4, 5]);
     expect(rows.reduce((s, r) => s + r.amount, 0)).toBe(1900);
-    expect(src).toMatch(/\? dealPayoutTable\(tournament\.final_payouts, entries\)/);
+    expect(src).toMatch(/\? dealPayoutTable\(tournament\.final_payouts, entries, dealSavedForFirst\(tournament\)\)/);
   });
 });
 

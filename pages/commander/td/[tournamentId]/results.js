@@ -46,6 +46,7 @@ import { SatinButton, SatinDialog } from '../../../../src/components/commander/s
 import { buildAccountingGlJournalCsv } from '../../../../src/lib/commander/tournamentOperationsWave3';
 import { computePostEventStructureAutoTune } from '../../../../src/lib/commander/tournamentAnalytics';
 import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
+import { recordedDealAmount } from '../../../../src/lib/commander/recordedDeal';
 
 const Wave4TdOperationsPanels = dynamic(
     () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
@@ -291,9 +292,7 @@ export default function TDResults() {
     const dealTable = useMemo(() => {
         const deal = payoutData?.final_payouts;
         if (!Array.isArray(deal) || deal.length === 0) return null;
-        const map = {};
-        deal.forEach((p, i) => { map[Number(p.position || i + 1)] = Number(p.amount) || 0; });
-        return map;
+        return deal;
     }, [payoutData]);
 
     const seatPositions = useMemo(() => {
@@ -308,7 +307,7 @@ export default function TDResults() {
     const seatValue = Number(payoutData?.seat_value) || 0;
 
     const wonSeatAt = useCallback((position, entry) => {
-        if (dealTable && dealTable[position] !== undefined) return false;
+        if (dealTable && recordedDealAmount(dealTable, { entry_id: entry?.id, player_id: entry?.player_id, position }) !== null) return false;
         if (entry?.metadata?.won_seat) return true;
         return seatPositions.has(Number(position));
     }, [dealTable, seatPositions]);
@@ -320,7 +319,7 @@ export default function TDResults() {
             .map(e => ({
                 position: e.finish_position,
                 player_name: entryPlayerName(e),
-                amount: Number(e.payout_amount) || dealTable?.[e.finish_position] || 0,
+                amount: Number(e.payout_amount) || recordedDealAmount(dealTable, { entry_id: e.id, player_id: e.player_id, position: e.finish_position }) || 0,
                 entry_id: e.id,
                 player_id: e.player_id || null,
                 rebuys: e.rebuy_count || 0,
@@ -344,7 +343,11 @@ export default function TDResults() {
                 return {
                     position: slot.position,
                     player_name: slot.player_name || entry.player_name || 'Player',
-                    amount: dealTable?.[slot.position] ?? (Number(slot.amount) || 0),
+                    // The money a deal saved to play for goes with 1st place.
+                    amount: dealTable
+                        ? (recordedDealAmount(dealTable, slot) ?? (Number(entry.payout_amount) || 0))
+                            + (slot.position === 1 ? Number(payoutData?.saved_for_first) || 0 : 0)
+                        : (Number(slot.amount) || 0),
                     entry_id: slot.entry_id || null,
                     player_id: slot.player_id || null,
                     rebuys: entry.rebuy_count || 0,

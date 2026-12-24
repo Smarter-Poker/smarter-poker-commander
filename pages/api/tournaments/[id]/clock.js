@@ -113,6 +113,8 @@ import { loadScreenClockPreset } from '../../../../src/lib/commander/screenClock
 import { describeNextColorUp } from '../../../../src/lib/commander/colorUpDisplay';
 import { sanitizePaSchedule } from '../../../../src/lib/commander/paScheduler';
 import { isStaleWrite } from '../../../../src/lib/commander/dbErrors';
+import { prizePoolCounts } from '../../../../src/lib/commander/prizePoolCounts';
+import { dealPayoutTable, dealSavedForFirst } from '../../../../src/lib/commander/recordedDeal';
 
 /**
  * Whether the caller of the public clock may see full player names on the
@@ -598,25 +600,6 @@ export function nextLevelStartTime({ priorClockState, priorDurationMs, isRunning
   return lateMs >= 0 && lateMs <= ON_TIME_ADVANCE_WINDOW_MS ? dueMs : nowMs;
 }
 
-/**
- * The public payout table once a deal is recorded (2026-12-07 QA sweep).
- * final_payouts holds only the players IN the deal, so the places paid before
- * it (5th place's $190 in the venue 3707 test) vanished from the public
- * Payouts tab and its total no longer matched the prize pool. Places the deal
- * does not cover come from the finishers' recorded payouts.
- */
-export function dealPayoutTable(finalPayouts, entries) {
-  const deal = (Array.isArray(finalPayouts) ? finalPayouts : []).map((p, i) => ({
-    position: Number(p.position) || i + 1,
-    amount: Math.round(Number(p.amount) || 0)
-  }));
-  const covered = new Set(deal.map((r) => r.position));
-  const earlier = (Array.isArray(entries) ? entries : [])
-    .filter((e) => Number(e.finish_position) > 0 && Number(e.payout_amount) > 0 && !covered.has(Number(e.finish_position)))
-    .map((e) => ({ position: Number(e.finish_position), amount: Math.round(Number(e.payout_amount) || 0) }));
-  return [...deal, ...earlier].sort((a, b) => a.position - b.position);
-}
-
 /** True when a running level ended more than the grace period ago. */
 export function serverAdvanceDue({ status, clockState, levelDurationMs, nowMs, graceMs = SERVER_ADVANCE_GRACE_MS }) {
   if (!['running', 'final_table'].includes(status)) return false;
@@ -1069,23 +1052,21 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
       }
 
       if (include.includes('payouts')) {
-        const totalRebuys = entries.reduce((s, e) => s + (e.rebuy_count || 0), 0);
-        const totalAddons = entries.filter(e => e.addon_taken).length;
+        const poolCounts = prizePoolCounts(entries);
+        const { rebuys: totalRebuys, addons: totalAddons } = poolCounts;
         // Shared pool math: the bounty slice of a bounty/PKO buy-in is bounty
         // money, not prize money, so it is taken out here exactly as it is on
         // the TD payouts screen and in eliminate.js.
-        const collected = collectedPrizePool(tournament, {
-          entries: entries.length, rebuys: totalRebuys, addons: totalAddons
-        });
+        const collected = collectedPrizePool(tournament, poolCounts);
         const pool = effectivePrizePool(tournament, collected);
 
         // Deal overrides win; otherwise the shared builder, which applies the
         // saved structure (or the standard field-size band), the satellite
         // seat schedule and the room's denomination rounding.
         const isDeal = Array.isArray(tournament.final_payouts) && tournament.final_payouts.length > 0;
-        const built = isDeal ? null : buildPayoutTable(tournament, pool, entries.length);
+        const built = isDeal ? null : buildPayoutTable(tournament, pool, poolCounts.entries);
         const table = isDeal
-          ? dealPayoutTable(tournament.final_payouts, entries)
+          ? dealPayoutTable(tournament.final_payouts, entries, dealSavedForFirst(tournament))
           : built.rows.map(r => ({
               position: r.position,
               percentage: r.percentage,
@@ -1111,7 +1092,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           denomination: built ? built.denomination : 1,
           // Bounty money, deliberately held out of prize_pool.
           tournament_type: tournament.tournament_type || null,
-          bounty_pool: collectedBountyPool(tournament, { entries: entries.length, rebuys: totalRebuys }),
+          bounty_pool: collectedBountyPool(tournament, poolCounts),
           bounty_per_entry: bountyPortionPerEntry(tournament),
           // Room totals for the wall clock's optional tiles. Counts only, the
           // same definitions the staff floor view reports.

@@ -24,6 +24,7 @@ import { isTournamentDirector } from '../../../../src/lib/commander/tournamentRo
 import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
 import { computeTotalPausedMs } from './clock';
 import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
+import { prizePoolCounts } from '../../../../src/lib/commander/prizePoolCounts';
 
 const TOURNAMENT_CORRECTION_ACTIONS = ['ticket_correction', 'seat_correction', 'correct_chip_count'];
 
@@ -152,12 +153,9 @@ async function registrationReport(req, res, tournamentId, staff) {
         // 2026-08-21 fix: the bounty slice of a bounty/PKO buy-in funds the
         // bounties, not the prize pool. It used to be counted as prize money,
         // so a $50 + $50 bounty event reported twice the prize pool it had.
-        const collectedPool = collectedPrizePool(tournament, {
-            entries: totalEntries, rebuys: totalRebuys, addons: totalAddons
-        });
-        const bountyPool = collectedBountyPool(tournament, {
-            entries: totalEntries, rebuys: totalRebuys
-        });
+        const poolCounts = prizePoolCounts(nonCancelled);
+        const collectedPool = collectedPrizePool(tournament, poolCounts);
+        const bountyPool = collectedBountyPool(tournament, poolCounts);
         const prizePool = effectivePrizePool(tournament, collectedPool);
         const overlay = Math.max(0, (Number(tournament?.guaranteed_pool) || 0) - collectedPool);
 

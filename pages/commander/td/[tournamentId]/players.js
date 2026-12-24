@@ -52,6 +52,7 @@ import {
 } from '../../../../src/lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../../../src/lib/commander/scanFeedback';
 import { ticketRefusal } from '../../../../src/lib/commander/ticketScan';
+import { milestoneSeatNextStep } from '../../../../src/lib/commander/milestoneSeat';
 const FloorDesk = dynamic(() => import('../../../../src/components/commander/td/FloorDesk'), { ssr: false });
 const TdLeagueContextStrip = dynamic(
   () => import('../../../../src/components/commander/leagues/TdLeagueContextStrip'),
@@ -1206,7 +1207,7 @@ export default function TDPlayers() {
       const d = apiData(json);
       setToast({
         type: 'success',
-        text: `Awarded Milestone Seat To ${qualifier.player_name} (${qualifier.current_chips.toLocaleString()} Chips).`,
+        text: `Awarded Milestone Seat To ${qualifier.player_name} (${qualifier.current_chips.toLocaleString()} Chips). ${milestoneSeatNextStep(d)}`,
       });
       openPrintReport({
         title: `Milestone Satellite Seat Voucher: ${qualifier.player_name}`,
@@ -1216,7 +1217,9 @@ export default function TDPlayers() {
           { label: 'Player', value: qualifier.player_name },
           { label: 'Milestone Target', value: `${qualifier.milestone_chips.toLocaleString()} Chips` },
           { label: 'Verified Stack', value: `${qualifier.current_chips.toLocaleString()} Chips` },
-          { label: 'Voucher Code', value: d.voucher_code || d.ticket?.voucher_code || 'AWARDED' },
+          { label: 'Voucher Code', value: d.voucher?.voucher_code || 'See The Tournament Director' },
+          { label: 'Target Event', value: d.voucher?.target_event_name || 'Target Event' },
+          { label: 'Entry', value: milestoneSeatNextStep(d) },
         ],
         sections: [],
         notice: 'Milestone Chip Threshold Verified. Chips Removed From Play And Target Seat Awarded.',

@@ -148,7 +148,7 @@ describe('B-26 the deal pop-up shows what the cage pays', () => {
   it('the calculator rounds with the same function the API uses and sends the denomination', () => {
     const page = read('pages/commander/td/[tournamentId]/payouts.js');
     expect(page).toMatch(/import \{ roundPayoutsToDenomination \} from '..\/..\/..\/..\/src\/lib\/commander\/payoutRounding'/);
-    expect(page).toMatch(/amount: paidAmounts\[i\] \|\| 0/);
+    expect(page).toMatch(/amount: amounts\[i\] \|\| 0/);
     expect(page).toMatch(/denomination: dealDenomination/);
     expect(read('pages/api/tournaments/[id]/payout.js')).toMatch(/from '..\/..\/..\/..\/src\/lib\/commander\/payoutRounding'/);
   });

@@ -8,8 +8,14 @@
  *      { venue_id, id, bsa_id, notes? } records that the CTR was filed with
  *      FinCEN. A record is filed once; a filed record cannot be changed.
  *
- * Records are created by GET /api/commander/reports/title31 when a player's
- * cash in or cash out for the day is more than $10,000.
+ * Records are created by GET /api/commander/reports/title31 and by the nightly
+ * job (src/lib/commander/ctrTracking.js) when a player's cash in or cash out
+ * for the day is more than $10,000.
+ *
+ * format=fincen-csv is a worksheet for typing a CTR into FinCEN's BSA E-Filing
+ * site. It is not a FinCEN batch file: Commander does not hold the ID, date of
+ * birth or SSN a CTR needs. (The "FinCEN XML" export removed on 2026-12-24
+ * used element names FinCEN does not have and would have been rejected.)
  *
  * Auth: manager session, own venue only. private, no-store.
  */
@@ -23,18 +29,16 @@ import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZ
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
 import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
-import { shapeCtrFiling } from './title31';
+import { escalateCtrDeadlines, shapeCtrFiling } from '../../../src/lib/commander/ctrTracking';
 import {
   classifyCtrDeadline,
-  ctrEscalationTag,
   validateCtrBatchFilings,
   buildFincenCtrCsv,
-  buildFincenCtrXml,
 } from '../../../src/lib/commander/fincenExport';
 import { denyExportPermission, logExportAudit } from '../../../src/lib/commander/exportPermissions';
 
 const STATUSES = ['open', 'overdue', 'filed', 'all'];
-const EXPORT_FORMATS = ['json', 'fincen-csv', 'fincen-xml'];
+const EXPORT_FORMATS = ['json', 'fincen-csv'];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BSA_ID_RE = /^[A-Za-z0-9-]{1,40}$/;
 
@@ -122,13 +126,13 @@ export default async function handler(req, res) {
       const warningCount = filings.filter((f) => f.escalation_status === 'warning_day_12').length;
       const overdueCount = filings.filter((f) => f.escalation_status === 'overdue_day_15' || f.status === 'overdue').length;
 
-      if (format === 'fincen-csv' || format === 'fincen-xml') {
+      if (format === 'fincen-csv') {
         if (!validation.valid) {
           return res.status(422).json({
             success: false,
             error: {
               code: 'CTR_BATCH_VALIDATION_FAILED',
-              message: 'CTR Batch Failed FinCEN Validation Before Export',
+              message: 'A CTR Record Is Incomplete, So The Worksheet Was Not Exported',
               errors: validation.errors,
             },
             data: { validation },
@@ -164,22 +168,16 @@ export default async function handler(req, res) {
           dateFrom: filings[0]?.business_date || todayKey,
           dateTo: filings[filings.length - 1]?.business_date || todayKey,
           rowCount: filings.length,
-          action: format === 'fincen-xml' ? 'export_fincen_ctr_xml' : 'export_fincen_ctr_csv',
+          action: 'export_fincen_ctr_csv',
           targetType: 'commander_ctr_filings',
           targetId: String(venueId),
           req,
         });
 
         res.setHeader('X-Content-Type-Options', 'nosniff');
-        if (format === 'fincen-xml') {
-          const xml = buildFincenCtrXml(filings, venueMeta, { now: todayKey });
-          res.setHeader('Content-Type', 'application/xml; charset=utf-8');
-          res.setHeader('Content-Disposition', `attachment; filename="fincen-ctr-batch-${todayKey}.xml"`);
-          return res.status(200).send(xml);
-        }
         const csv = buildFincenCtrCsv(filings, venueMeta, { now: todayKey });
         res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-        res.setHeader('Content-Disposition', `attachment; filename="fincen-ctr-batch-${todayKey}.csv"`);
+        res.setHeader('Content-Disposition', `attachment; filename="ctr-worksheet-${todayKey}.csv"`);
         return res.status(200).send(csv);
       }
 
@@ -199,89 +197,9 @@ export default async function handler(req, res) {
     }
 
     if (req.body?.action === 'escalate_overdue') {
-      const { rows: rawOpenRows } = await readAllPages(() => supabase
-        .from('commander_ctr_filings')
-        .select('id, business_date, player_key, player_name, total_cash_in, total_cash_out, due_date, filed_at, filed_by_name, bsa_id, notes')
-        .eq('venue_id', venueId)
-        .is('filed_at', null));
-      const openRows = sortRows(rawOpenRows || [], [['due_date', 'asc'], ['id', 'asc']]);
-
-      const classified = openRows
-        .map((r) => {
-          const shaped = shapeCtrFiling(r, todayKey);
-          if (!shaped) return null;
-          const esc = classifyCtrDeadline(shaped.due_date, shaped.filed_at, todayKey);
-          return { ...shaped, ...esc };
-        })
-        .filter(Boolean);
-
-      const actionable = classified.filter(
-        (f) => f.escalation_status === 'warning_day_12' || f.escalation_status === 'overdue_day_15'
-      );
-
-      let existingDescriptions = [];
-      if (actionable.length > 0) {
-        const { rows: existingIncidents } = await readAllPages(() => supabase
-          .from('commander_incidents')
-          .select('id, description')
-          .eq('venue_id', venueId)
-          .ilike('description', '%[CTR-ESCALATION:%'));
-        existingDescriptions = (Array.isArray(existingIncidents) ? existingIncidents : [])
-          .map((row) => String(row?.description || ''));
-      }
-
-      const pendingEscalations = [];
-      let skippedExistingCount = 0;
-
-      for (const filing of actionable) {
-        const tag = ctrEscalationTag(filing.id, filing.escalation_status);
-        const alreadyLogged = existingDescriptions.some((d) => d.includes(tag));
-        if (alreadyLogged) {
-          skippedExistingCount += 1;
-          continue;
-        }
-        const isOverdue = filing.escalation_status === 'overdue_day_15';
-        const summaryText = isOverdue
-          ? `CTR Day 15 Overdue Alert: ${filing.player_name} (Business Day ${filing.business_date}, Due ${filing.due_date}, ${filing.days_overdue} Day(s) Overdue). Cash In $${filing.total_cash_in.toFixed(2)} / Cash Out $${filing.total_cash_out.toFixed(2)}. ${tag}`
-          : `CTR Day 12 Warning Alert: ${filing.player_name} (Business Day ${filing.business_date}, Due ${filing.due_date}, ${filing.days_until_due} Day(s) Remaining). Cash In $${filing.total_cash_in.toFixed(2)} / Cash Out $${filing.total_cash_out.toFixed(2)}. ${tag}`;
-        existingDescriptions.push(summaryText);
-        pendingEscalations.push({
-          filing,
-          isOverdue,
-          payload: {
-            venue_id: Number(venueId),
-            incident_type: 'other',
-            severity: isOverdue ? 'critical' : 'high',
-            incident_status: 'open',
-            follow_up_required: true,
-            reported_by: staff.id != null ? String(staff.id) : null,
-            players_involved: filing.player_name ? [filing.player_name] : [],
-            description: summaryText,
-          },
-        });
-      }
-
-      // Bounded parallel batches of 8 instead of serial N+1 round-trips
-      const incidentsCreated = [];
-      const BATCH_SIZE = 8;
-      for (let i = 0; i < pendingEscalations.length; i += BATCH_SIZE) {
-        const slice = pendingEscalations.slice(i, i + BATCH_SIZE);
-        const batchResults = await Promise.all(slice.map(async (item) => {
-          const { data: inserted, error: insertErr } = await supabase
-            .from('commander_incidents')
-            .insert(item.payload)
-            .select('id, severity, description, created_at')
-            .maybeSingle();
-          if (insertErr) throw insertErr;
-          return {
-            incident_id: inserted?.id || null,
-            filing_id: item.filing.id,
-            escalation_status: item.filing.escalation_status,
-            severity: item.isOverdue ? 'critical' : 'high',
-          };
-        }));
-        incidentsCreated.push(...batchResults);
-      }
+      const { incidents_created: incidentsCreated, ...chased } = await escalateCtrDeadlines(supabase, {
+        venueId, todayKey, reportedBy: staff.id,
+      });
 
       if (incidentsCreated.length > 0) {
         await recordStaffAction({
@@ -292,7 +210,7 @@ export default async function handler(req, res) {
           targetType: 'commander_ctr_filings',
           targetId: String(venueId),
           targetName: `${incidentsCreated.length} CTR Escalation Alert(s)`,
-          changes: { escalated_count: incidentsCreated.length, skipped_existing_count: skippedExistingCount },
+          changes: { escalated_count: incidentsCreated.length, skipped_existing_count: chased.skipped_existing_count },
           message: `Logged ${incidentsCreated.length} CTR Deadline Escalation Alert(s)`,
           detail: `Business Day ${todayKey}`,
         });
@@ -302,10 +220,7 @@ export default async function handler(req, res) {
         success: true,
         data: {
           business_today: todayKey,
-          warning_count: classified.filter((f) => f.escalation_status === 'warning_day_12').length,
-          overdue_count: classified.filter((f) => f.escalation_status === 'overdue_day_15').length,
-          escalated_count: incidentsCreated.length,
-          skipped_existing_count: skippedExistingCount,
+          ...chased,
           incidents_created: incidentsCreated,
         },
       });
