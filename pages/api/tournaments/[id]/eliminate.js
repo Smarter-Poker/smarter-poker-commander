@@ -23,6 +23,8 @@ import { isUniqueViolation, isStaleWrite, conflictError, conflictMessage } from 
 // winner's payout here always matches position 1 there).
 import { applyTournamentToLeagues } from '../../../../src/lib/commander/leagueStandings';
 import { releaseEventTables } from '../../../../src/lib/commander/releaseEventTables';
+import { prizePoolCounts } from '../../../../src/lib/commander/prizePoolCounts';
+import { recordedDealRow, dealSavedForFirst } from '../../../../src/lib/commander/recordedDeal';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { enqueueRecordedBustPayout } from '../../../../src/lib/commander/tournamentPayoutReceipt.server';
 import { buildPayoutTable, collectedPrizePool, effectivePrizePool as poolFor, recordPayoutsLocked, awardTournamentPoints } from './payout';
@@ -421,17 +423,12 @@ export default async function handler(req, res) {
       // payout.js so the amounts always agree) ──
       // collected = entries*buyin + rebuys*rebuy_amount + addons*addon_amount;
       // pool = actual_prizepool when set, else max(collected, guaranteed_pool).
-      const [totalEntries, totalRebuys, totalAddons] = await Promise.all([
-        getTotalEntries(tournamentId),
-        getTotalRebuys(tournamentId),
-        getTotalAddons(tournamentId)
-      ]);
+      const poolCounts = await readPrizePoolCounts(tournamentId);
+      const totalEntries = poolCounts.entries;
       // The bounty slice of each buy-in is NOT prize money (house rule:
       // charge = buyin + fee, prize = buyin - bounty), so collectedPrizePool
       // takes it out for bounty and PKO events.
-      const collectedPool = collectedPrizePool(tournament, {
-        entries: totalEntries, rebuys: totalRebuys, addons: totalAddons
-      });
+      const collectedPool = collectedPrizePool(tournament, poolCounts);
       const effectivePool = poolFor(tournament, collectedPool);
 
       // ONE payout table, built by the shared helper: the saved structure (or
@@ -460,10 +457,7 @@ export default async function handler(req, res) {
       // negotiated figure with the structure amount for that finish position,
       // silently paying players something other than what they agreed to.
       const dealTable = Array.isArray(tournament.final_payouts) ? tournament.final_payouts : [];
-      const dealRow = dealTable.find(d =>
-        (d.entry_id && String(d.entry_id) === String(entry_id)) ||
-        (d.player_id && entry.player_id && String(d.player_id) === String(entry.player_id))
-      );
+      const dealRow = recordedDealRow(dealTable, { entry_id, player_id: entry.player_id });
       const dealAmount = dealRow != null ? Number(dealRow.amount) || 0 : null;
       const preRecordedAmount = dealTable.length > 0 ? Number(entry.payout_amount) || 0 : 0;
 
@@ -722,15 +716,15 @@ export default async function handler(req, res) {
           // Winner payout: exactly position 1 of the same structure + pool
           // math used above (and by payout.js), so the numbers always agree.
           // A recorded deal wins over the structure, same as for busts.
-          const winnerDealRow = dealTable.find(d =>
-            (d.entry_id && String(d.entry_id) === String(winner.id)) ||
-            (d.player_id && winner.player_id && String(d.player_id) === String(winner.player_id))
-          );
-          const winnerAmount = winnerDealRow != null
+          // Money the deal saved to play for goes to whoever won it (2026-12-24;
+          // it used to be inside the chip leader's share, win or lose).
+          const winnerDealRow = recordedDealRow(dealTable, { entry_id: winner.id, player_id: winner.player_id });
+          const winnerShare = winnerDealRow != null
             ? (Number(winnerDealRow.amount) || 0)
-            : (dealTable.length > 0 && Number(winner.payout_amount) > 0
-                ? Number(winner.payout_amount)
-                : payoutForPosition(1));
+            : (dealTable.length > 0 && Number(winner.payout_amount) > 0 ? Number(winner.payout_amount) : null);
+          const winnerAmount = winnerShare != null
+            ? winnerShare + dealSavedForFirst(tournament)
+            : payoutForPosition(1);
 
           // uq_commander_entries_finish_position rejects a second row claiming
           // place 1. This write used to discard its error entirely, so a
@@ -1220,60 +1214,23 @@ export default async function handler(req, res) {
 }
 
 // Field size: every non-cancelled entry (re-entries count as fresh entries).
-async function getTotalEntries(tournamentId) {
-  const { count, error } = await getSupabase()
-    .from('commander_tournament_entries')
-    .select('id', { count: 'exact', head: true })
-    .eq('tournament_id', tournamentId)
-    .neq('status', 'cancelled');
-
-  if (error) {
-    console.error('[eliminate] total entries read failed', {
-      tournamentId, code: error.code, message: error.message
-    });
-    throw error;
-  }
-
-  return count || 0;
-}
-
-async function getTotalRebuys(tournamentId) {
-  // Paged across all entries (r4 sweep): PostgREST caps single reads at 1,000
-  // rows, so a single .limit(5000) silently undercounted rebuys on big fields.
-  let data;
+/** The field the prize pool is built from. A failed read throws; it is never a pool of zero. */
+async function readPrizePoolCounts(tournamentId) {
   try {
-    ({ rows: data } = await readAllPages(
+    const { rows } = await readAllPages(
       () => getSupabase()
         .from('commander_tournament_entries')
-        .select('id, rebuy_count')
+        .select('id, status, rebuy_count, addon_taken')
         .eq('tournament_id', tournamentId),
       { maxRows: 50000 }
-    ));
+    );
+    return prizePoolCounts(rows);
   } catch (error) {
-    console.error('[eliminate] rebuy total read failed', {
+    console.error('[eliminate] prize pool field read failed', {
       tournamentId, code: error.code, message: error.message
     });
     throw error;
   }
-
-  return data?.reduce((sum, e) => sum + (e.rebuy_count || 0), 0) || 0;
-}
-
-async function getTotalAddons(tournamentId) {
-  const { count, error } = await getSupabase()
-    .from('commander_tournament_entries')
-    .select('*', { count: 'exact', head: true })
-    .eq('tournament_id', tournamentId)
-    .eq('addon_taken', true);
-
-  if (error) {
-    console.error('[eliminate] total addons read failed', {
-      tournamentId, code: error.code, message: error.message
-    });
-    throw error;
-  }
-
-  return count || 0;
 }
 
 // --- Push Notification Helper ---

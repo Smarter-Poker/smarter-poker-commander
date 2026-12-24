@@ -12,7 +12,6 @@ import {
   ctrEscalationTag,
   validateCtrBatchFilings,
   buildFincenCtrCsv,
-  buildFincenCtrXml,
 } from '../../src/lib/commander/fincenExport.js';
 import {
   computeCageReconciliation,
@@ -192,7 +191,7 @@ describe('Item #6 — CTR Deadline Escalation & FinCEN Batch Export', () => {
     });
   });
 
-  it('builds formula-safe FinCEN CTR CSV and XML-escaped FinCEN BSA XML with validation', () => {
+  it('builds a formula-safe CTR worksheet with validation', () => {
     const filings = [
       {
         id: '11111111-1111-4111-8111-111111111111',
@@ -225,18 +224,9 @@ describe('Item #6 — CTR Deadline Escalation & FinCEN Batch Export', () => {
     expect(csv).toContain('warning_day_12');
     expect(csv).toContain('12500.50');
 
-    const xml = buildFincenCtrXml(filings, venue, { now: '2026-12-14', generatedAt: '2026-12-14T12:00:00.000Z' });
-    expect(xml).toContain('<?xml version="1.0" encoding="UTF-8"?>');
-    expect(xml).toContain('<fc2:EFilingBatchXML');
-    expect(xml).toContain('ActivityCount="1"');
-    expect(xml).toContain('Club &amp; Aces');
-    expect(xml).toContain('&lt;script&gt;');
-    expect(xml).not.toContain('<script>');
-    expect(xml).toContain('<fc2:TotalCashInReceiveAmountText usd="12500.50">12501</fc2:TotalCashInReceiveAmountText>');
-    expect(xml).toContain('<fc2:PartyIdentificationNumberText>123456789</fc2:PartyIdentificationNumberText>');
   });
 
-  it('GET /api/reports/ctr-filings returns escalation_status, warning_count, overdue_count, and FinCEN CSV/XML exports', async () => {
+  it('GET /api/reports/ctr-filings returns escalation_status, warning_count, overdue_count, and the CTR worksheet', async () => {
     const today = '2026-12-15';
     vi.useFakeTimers();
     try {
@@ -278,10 +268,10 @@ describe('Item #6 — CTR Deadline Escalation & FinCEN Batch Export', () => {
       expect(csvRes.body).toContain('overdue_day_15');
 
       const xmlRes = await invoke(handler, { query: { venue_id: '77', status: 'open', format: 'fincen-xml' } });
-      expect(xmlRes.statusCode).toBe(200);
-      expect(xmlRes.headers['content-type']).toContain('application/xml');
-      expect(xmlRes.body).toContain('<fc2:EFilingBatchXML');
-      expect(insertedAudit.length).toBe(2);
+      // Never offered as a FinCEN file: its element names were invented and it
+      // carried no ID, date of birth or SSN (removed 2026-12-24).
+      expect(xmlRes.statusCode).toBe(400);
+      expect(insertedAudit.length).toBe(1);
 
       // Invalid format refused
       const badFmt = await invoke(handler, { query: { venue_id: '77', format: 'pdf' } });
@@ -1042,13 +1032,13 @@ describe('Item #11 — IRS IRIS CSV, FIRE Fixed-Width W-2G Export & Delivery Rec
 // UI WIRING CHECKS
 // ═════════════════════════════════════════════════════════════════════════════
 describe('UI wiring for Items #6, #7, #8, #9, #11 uses SatinButton and has no raw dialog additions', () => {
-  it('CurrencyReportsPanel renders escalation badges and FinCEN CSV/XML SatinButton actions', () => {
+  it('CurrencyReportsPanel renders escalation badges and the CTR worksheet action', () => {
     const src = read('src/components/commander/reports/CurrencyReportsPanel.jsx');
     expect(src).toContain('SatinButton');
     expect(src).toContain('Day 12 Warning');
     expect(src).toContain('Day 15 Overdue');
-    expect(src).toContain('FinCEN CSV');
-    expect(src).toContain('FinCEN XML');
+    expect(src).toContain('CTR Worksheet');
+    expect(src).not.toMatch(/fincen-xml|FinCEN XML/);
     expect(src).toContain("action: 'escalate_overdue'");
   });
 

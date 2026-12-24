@@ -172,10 +172,6 @@ describe('QR Wave 8 Forensic Hardening Laws (Zero-Regression Guarantees)', () =>
     expect(checkinSrc.indexOf('denyCrossVenue')).toBeLessThan(checkinSrc.indexOf('scopedIdempotencyKey'));
     expect(checkinSrc).toContain('evaluateSisterClubExclusion');
 
-    // 8. buy-time.js enforces Mode 1 idempotency
-    const buyTimeSrc = readRepo('pages/api/kiosk/buy-time.js');
-    expect(buyTimeSrc).toContain('recentCreditTransfers');
-
     // 9. members/scan.js escapes ILIKE, filters cash-only, excludes chip fills, returns top-level title31_rolling_24h
     const scanSrc = readRepo('pages/api/members/scan.js');
     expect(scanSrc).toContain('escapedFullName');

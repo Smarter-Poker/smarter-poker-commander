@@ -37,6 +37,7 @@ import {
   evaluateTdaPenaltyAndRuling,
 } from '../../../../src/lib/commander/tournamentOperationsWave8';
 import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
+import { prizePoolCounts } from '../../../../src/lib/commander/prizePoolCounts';
 
 let _supabase = null;
 function getSupabase() {
@@ -550,19 +551,16 @@ export default async function handler(req, res) {
       // and applied the guarantee: the advertised pool is max(collected, guarantee),
       // TableCaptain-style, so overlays display correctly.
       // Cancelled entries never paid (their money row is reversed), so they
-      // must not count toward the pool. Alternates DID pay at sign-up.
+      // must not count toward the pool, and neither does an alternate until
+      // they are seated (prizePoolCounts.js, the one rule).
       // 2026-08-21 fix: the bounty slice of a bounty/PKO buy-in is bounty
       // money, never prize money (house rule: charge = buyin + fee,
       // prize = buyin - bounty). Counting the whole buy-in as prize pool
       // double counted every bounty event. collectedPrizePool is the one
       // definition shared with payout.js, eliminate.js and clock.js.
-      const paidEntryCount = entries.filter(e => e.status !== 'cancelled').length;
-      const collectedPool = collectedPrizePool(tournament, {
-        entries: paidEntryCount, rebuys: totalRebuys, addons: totalAddons
-      });
-      const bountyPool = collectedBountyPool(tournament, {
-        entries: paidEntryCount, rebuys: totalRebuys
-      });
+      const poolCounts = prizePoolCounts(entries);
+      const collectedPool = collectedPrizePool(tournament, poolCounts);
+      const bountyPool = collectedBountyPool(tournament, poolCounts);
       const bountyPerEntry = bountyPortionPerEntry(tournament);
       const prizePool = tournament.actual_prizepool ||
         Math.max(collectedPool, tournament.guaranteed_pool || 0);
@@ -867,7 +865,7 @@ export default async function handler(req, res) {
       };
 
       if (want('stats')) data.stats = {
-            total_entries: paidEntryCount,
+            total_entries: poolCounts.entries,
             // Field count: bagged players are still in the tournament. This is
             // the number the TD reads out, the number eliminate.js derives a
             // finish position from, and the number the payout screen sizes the

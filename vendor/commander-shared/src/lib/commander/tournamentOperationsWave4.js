@@ -100,7 +100,8 @@ export function buildBustToCashConversionOffer(rawOpts) {
         finish_position: finishPosition,
         gross_payout: roundCents(payoutAmount),
         net_winnings: roundCents(Math.max(0, roundCents(payoutAmount) - buyin - fee)),
-        w2g_required: roundCents(Math.max(0, roundCents(payoutAmount) - buyin)) > 5000,
+        // The IRS January 2026 instructions report a net of exactly $5,000.
+        w2g_required: roundCents(Math.max(0, roundCents(payoutAmount) - buyin - fee)) >= 5000,
       }
     : null;
 
@@ -551,12 +552,14 @@ export function buildTaxComplianceFormsSummary(rawOpts) {
         formType = '1042-S';
         withholdingRate = treaty ? 0 : 0.30;
       }
-    } else if (rNet > 5000) {
+    } else if (rNet >= 5000) {
       formType = 'W-2G';
       withholdingRate = hasTin ? 0 : 0.24;
     }
 
-    const withholdingAmount = roundCents(rNet * withholdingRate);
+    // Backup withholding (no TIN) is taken on the full tournament winnings;
+    // the 1042-S rate stays on the net.
+    const withholdingAmount = roundCents((formType === 'W-2G' ? rGross : rNet) * withholdingRate);
     const netDisbursement = roundCents(rGross - withholdingAmount);
 
     return {

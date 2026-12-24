@@ -510,7 +510,7 @@ describe('Phase 4.2 — Star CloudPRNT Podium Slips & /api/freerolls/[id]/print-
     const cloudText = formatPrintJobForCloudPrntText(jobRow);
     expect(cloudText).toContain('THE LODGE CARD CLUB');
     expect(cloudText).toContain('TABLE 4 · SEAT 8');
-    expect(cloudText).toContain('Alice Ace');
+    expect(cloudText).toContain('ALICE ACE'); // as the paper receipt prints it
     expect(cloudText).toContain('22,000');
 
     // Dealer cannot queue print jobs

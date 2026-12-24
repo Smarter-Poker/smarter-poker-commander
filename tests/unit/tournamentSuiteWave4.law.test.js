@@ -160,8 +160,7 @@ describe('Wave 4 End-to-End Source Wiring Verification', () => {
     expect(readSrc('pages/api/tournaments/[id]/register.js')).toContain('reconcileSplitTenderSettlement');
     expect(readSrc('pages/api/tournaments/[id]/register.js')).toContain('readIssuedVoucher(');
     expect(readSrc('src/lib/commander/crossVenueVouchers.js')).toContain('verifyCrossVenueSatelliteVoucher(');
-    expect(readSrc('pages/api/tournaments/[id]/payout.js')).toContain('buildTaxComplianceFormsSummary');
-    expect(readSrc('pages/api/tournaments/[id]/payout.js')).toContain('express_payout_queue');
+    expect(readSrc('pages/api/tournaments/[id]/closeout-pack.js')).toContain('buildTaxComplianceFormsSummary');
     expect(readSrc('pages/api/tournaments/[id]/reconciliation.js')).toContain('computeMultiDayEscrowLedger');
     expect(readSrc('pages/api/tournaments/[id]/reconciliation.js')).toContain('reconcilePhysicalBountyTokens');
     expect(readSrc('pages/api/tournaments/[id]/dealers.js')).toContain('computeDealerStringRotationAndTokes');

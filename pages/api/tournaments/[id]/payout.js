@@ -32,10 +32,6 @@ import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRole
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
 import {
-  calculateIcmDeal,
-  calculateSatellitePayouts as calculateWave3SatellitePayouts,
-  detectMilestoneQualifiers,
-  buildTaxComplianceFormsSummary,
   reconcileSplitTenderSettlement,
 } from '../../../../src/lib/commander/tournamentAnalytics';
 import {
@@ -44,6 +40,9 @@ import {
 } from '../../../../src/lib/commander/tournamentOperationsWave5';
 import { applyTournamentSettingsPatch } from '../../../../src/lib/commander/tournamentSettingsPatch';
 import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
+import { prizePoolCounts } from '../../../../src/lib/commander/prizePoolCounts';
+import { dealSavedForFirst } from '../../../../src/lib/commander/recordedDeal';
+import { isReportable } from '../../../../src/lib/commander/w2gRules';
 
 // 2026-12-10 route audit (CMD-B). Recording what a place is paid, saving a
 // deal and clearing one were open to every staff session: a dealer, brush or
@@ -640,10 +639,6 @@ export function buildPayoutTable(tournament, pool, fieldSize) {
 async function handleGetPayouts(req, res, tournamentId, staff) {
   try {
     const { mode } = req.query;
-    if (String(req.query?.express_queue || '') === '1' || mode === 'express_queue') {
-      return handleExpressPayoutQueue(req, res, tournamentId, staff);
-    }
-
     // Get tournament details
     const { data: tournament, error: tErr } = await getSupabase()
       .from('commander_tournaments')
@@ -671,20 +666,15 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
       { maxRows: 50000 }
     );
 
-    const totalEntries = (entries || []).length;
-    const totalRebuys = (entries || []).reduce((sum, e) => sum + (e.rebuy_count || 0), 0);
-    const totalAddons = (entries || []).filter(e => e.addon_taken).length
+    const poolCounts = prizePoolCounts(entries);
+    const { entries: totalEntries, rebuys: totalRebuys, addons: totalAddons } = poolCounts;
     const buyinFee = tournament.buyin_fee || 0;
     // Collected pool uses the REAL per-item amounts (a null rebuy/addon price
     // collects nothing; it must not silently default to the buy-in), and takes
     // the bounty slice of each buy-in OUT of the prize money for bounty/PKO
     // events, where it used to be double counted as prize pool.
-    const collectedPool = collectedPrizePool(tournament, {
-      entries: totalEntries, rebuys: totalRebuys, addons: totalAddons
-    });
-    const bountyPool = collectedBountyPool(tournament, {
-      entries: totalEntries, rebuys: totalRebuys
-    });
+    const collectedPool = collectedPrizePool(tournament, poolCounts);
+    const bountyPool = collectedBountyPool(tournament, poolCounts);
     // Effective pool: actual_prizepool wins; otherwise max(collected, guaranteed).
     const prizePool = effectivePrizePool(tournament, collectedPool);
     const overlay = Math.max(0, (Number(tournament.guaranteed_pool) || 0) - collectedPool);
@@ -694,7 +684,7 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
       const tSettings = (tournament.settings && typeof tournament.settings === 'object') ? tournament.settings : {};
       const dealCfg = (tSettings.wave5_deal_config && typeof tSettings.wave5_deal_config === 'object') ? tSettings.wave5_deal_config : {};
       const activeForDeal = (entries || [])
-        .filter((e) => !e.finish_position && !['cancelled', 'eliminated'].includes(e.status) && Number(e.current_chips) > 0)
+        .filter((e) => !e.finish_position && !['cancelled', 'eliminated', 'alternate'].includes(e.status) && Number(e.current_chips) > 0)
         .sort((a, b) => (Number(b.current_chips) || 0) - (Number(a.current_chips) || 0))
         .slice(0, 9);
       const remainingPayoutAmounts = (Array.isArray(payoutRows) ? payoutRows : [])
@@ -770,7 +760,7 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
       // the unfilled top slots so deal/chop saves can identify their entries even
       // though they have no finish_position (and possibly no player_id).
       const activeEntries = (entries || [])
-        .filter(e => !e.finish_position && !['cancelled', 'eliminated'].includes(e.status))
+        .filter(e => !e.finish_position && !['cancelled', 'eliminated', 'alternate'].includes(e.status))
         .sort((a, b) => (b.current_chips || 0) - (a.current_chips || 0));
       let activeIdx = 0;
       calculated.forEach(slot => {
@@ -788,7 +778,12 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
       calculated.forEach((slot) => {
         const matchedEntry = slot.entry_id ? entryById.get(String(slot.entry_id)) : null;
         const totalBuyin = matchedEntry ? entryBuyinCost(tournament, matchedEntry) : defaultBuyinCost;
-        slot.w2g_required = (Number(slot.amount || 0) - totalBuyin) > 5000;
+        slot.w2g_required = isReportable('tournament_win', Number(slot.amount || 0) - totalBuyin);
+        // What is recorded for the finisher in this place (a deal share, a
+        // hand-entered amount). The screen shows this, not the ladder.
+        slot.recorded_amount = matchedEntry && !slot.is_projected && Number(matchedEntry.payout_amount) > 0
+          ? Number(matchedEntry.payout_amount)
+          : null;
       });
 
       const { wave5DealComparison, actionSwaps } = buildWave5GetContext(table.rows);
@@ -805,6 +800,7 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
           total_rebuys: totalRebuys,
           total_addons: totalAddons,
           final_payouts: tournament.final_payouts || null,
+          saved_for_first: dealSavedForFirst(tournament),
           guaranteed: tournament.guaranteed_pool || 0,
           is_overlay: overlay > 0,
           // Denomination rounding: what the table was rounded to, and how much
@@ -845,7 +841,7 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
       const totalBuyin = entryBuyinCost(tournament, p);
       return {
         ...p,
-        w2g_required: (Number(p.payout_amount || 0) - totalBuyin) > 5000,
+        w2g_required: isReportable('tournament_win', Number(p.payout_amount || 0) - totalBuyin),
       };
     });
 
@@ -932,12 +928,7 @@ const PAYOUT_POOL_COLUMNS = 'id, venue_id, buyin_amount, rebuy_amount, addon_amo
 const PAYOUT_CEILING_EPSILON = 0.01;
 
 export function payoutCeilingFor(tournament, entries) {
-  const live = (entries || []).filter(e => e && e.status !== 'cancelled');
-  const counts = {
-    entries: live.length,
-    rebuys: live.reduce((sum, e) => sum + (Number(e.rebuy_count) || 0), 0),
-    addons: live.filter(e => e.addon_taken).length
-  };
+  const counts = prizePoolCounts(entries);
   const collected = collectedPrizePool(tournament, counts);
   const pool = effectivePrizePool(tournament, collected);
   const table = buildPayoutTable(tournament, pool, counts.entries);
@@ -1048,309 +1039,40 @@ function positionValue(v) {
   return Number.isFinite(n) ? n : undefined;
 }
 
-async function handleCalculateDeal(req, res, tournamentId, staff) {
-  try {
-    const modeRaw = req.body?.mode ? String(req.body.mode).trim().toLowerCase() : 'icm';
-    if (!['icm', 'chip_chop', 'even'].includes(modeRaw)) {
-      return res.status(400).json({
-        success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'mode Must Be One Of: icm, chip_chop, even' }
-      });
-    }
-    const rawSavePct = req.body?.save_for_first_pct ?? req.body?.saveForFirstPct ?? 0;
-    const saveForFirstPct = Number(rawSavePct);
-    if (!Number.isFinite(saveForFirstPct) || saveForFirstPct < 0 || saveForFirstPct > 50) {
-      return res.status(400).json({
-        success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'save_for_first_pct Must Be Between 0 And 50' }
-      });
-    }
-
-    const { data: tournament, error: tErr } = await getSupabase()
-      .from('commander_tournaments')
-      .select('*')
-      .eq('id', tournamentId)
-      .maybeSingle();
-
-    if (tErr) throw tErr;
-    if (!tournament) {
-      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-    }
-    if (denyCrossVenue(res, staff, tournament)) return;
-
-    let dealPlayers = Array.isArray(req.body?.players) && req.body.players.length > 0 ? req.body.players : null;
-    let dealRemainingPayouts = Array.isArray(req.body?.remaining_payouts) && req.body.remaining_payouts.length > 0
-      ? req.body.remaining_payouts
-      : null;
-
-    if (!dealPlayers || !dealRemainingPayouts) {
-      const { rows: entries } = await readAllPages(
-        () => getSupabase()
-          .from('commander_tournament_entries')
-          .select('*, profiles(display_name, avatar_url)')
-          .eq('tournament_id', tournamentId)
-          .neq('status', 'cancelled'),
-        { maxRows: 50000 }
-      );
-      const allEntries = entries || [];
-      const activeEntries = allEntries
-        .filter((e) => !e.finish_position && !['cancelled', 'eliminated', 'alternate'].includes(e.status) && Number(e.current_chips) > 0)
-        .sort((a, b) => (Number(b.current_chips) || 0) - (Number(a.current_chips) || 0));
-
-      if (!dealPlayers) {
-        dealPlayers = activeEntries.map((e) => ({
-          id: e.id,
-          entry_id: e.id,
-          name: entryPlayerName(e),
-          chips: Number(e.current_chips) || 0,
-        }));
-      }
-
-      if (!dealRemainingPayouts) {
-        const counts = {
-          entries: allEntries.filter((e) => e.status !== 'alternate').length,
-          rebuys: allEntries.reduce((s, e) => s + (Number(e.rebuy_count) || 0), 0),
-          addons: allEntries.filter((e) => e.addon_taken).length,
-        };
-        const collected = collectedPrizePool(tournament, counts);
-        const pool = effectivePrizePool(tournament, collected);
-        const table = buildPayoutTable(tournament, pool, counts.entries);
-        const paidElimPositions = new Set(
-          allEntries
-            .filter((e) => e.status === 'eliminated' && Number(e.finish_position) > 0)
-            .map((e) => Number(e.finish_position))
-        );
-        dealRemainingPayouts = (table.rows || [])
-          .filter((r) => !paidElimPositions.has(Number(r.position)))
-          .map((r) => Number(r.amount) || 0);
-      }
-    }
-
-    const result = calculateIcmDeal(dealPlayers, dealRemainingPayouts, {
-      mode: modeRaw,
-      saveForFirstPct,
-    });
-
-    return res.status(200).json({
-      success: true,
-      data: {
-        ...result,
-        w2g_threshold: 5000,
-      }
-    });
-  } catch (error) {
-    console.warn('Calculate deal error:', error);
-    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Calculate Deal' } });
+/**
+ * Why this deal cannot be recorded, or null. Every player in it must be an
+ * entry in this event, and the shares plus the money saved for 1st must fit in
+ * the pool with what is already recorded for everyone else. The locked write
+ * only sees the shares, so without this a deal could be accepted whose winner
+ * the pool then refuses to pay.
+ */
+async function refuseUnfundedDeal(tournamentId, { payouts, resolvedEntryIds, preSkipped, rowsByEntry, savedForFirst }) {
+  const unmatched = payouts.filter((p) => !p || p.is_projected || !resolvedEntryIds.get(p) || preSkipped.has(p));
+  if (rowsByEntry.size === 0 || unmatched.length > 0) {
+    return { status: 400, error: { code: 'DEAL_PLAYER_NOT_FOUND', message: 'Every Player In The Deal Must Have One Entry In This Tournament And A Valid Amount' } };
   }
-}
-
-async function handleApplyDeal(req, res, tournamentId, staff) {
-  try {
-    if (denyUnlessRole(res, staff, DEAL_APPROVER_ROLES, 'Approving A Tournament Deal')) return;
-
-    const rawPlayers = req.body?.players;
-    if (!Array.isArray(rawPlayers) || rawPlayers.length === 0) {
-      return res.status(400).json({
-        success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Deal Players Array Required' }
-      });
-    }
-
-    const savedForFirst = Math.max(0, Math.round(Number(req.body?.saved_for_first ?? req.body?.savedForFirst ?? 0)));
-    if (!Number.isFinite(savedForFirst) || savedForFirst < 0) {
-      return res.status(400).json({
-        success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'saved_for_first Must Be Zero Or Greater' }
-      });
-    }
-
-    const { data: tournament, error: tErr } = await getSupabase()
-      .from('commander_tournaments')
-      .select('*')
-      .eq('id', tournamentId)
-      .maybeSingle();
-
-    if (tErr) throw tErr;
-    if (!tournament) {
-      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-    }
-    if (denyCrossVenue(res, staff, tournament)) return;
-
-    const { rows: entries } = await readAllPages(
-      () => getSupabase()
-        .from('commander_tournament_entries')
-        .select('id, status, rebuy_count, addon_taken, payout_amount')
-        .eq('tournament_id', tournamentId)
-        .neq('status', 'cancelled'),
-      { maxRows: 50000 }
-    );
-    const allEntries = entries || [];
-    const counts = {
-      entries: allEntries.filter((e) => e.status !== 'alternate').length,
-      rebuys: allEntries.reduce((s, e) => s + (Number(e.rebuy_count) || 0), 0),
-      addons: allEntries.filter((e) => e.addon_taken).length,
-    };
-    const collected = collectedPrizePool(tournament, counts);
-    const pool = effectivePrizePool(tournament, collected);
-    const alreadyPaidOut = allEntries
-      .filter((e) => e.status === 'eliminated' && Number(e.payout_amount) > 0)
-      .reduce((s, e) => s + Math.round(Number(e.payout_amount) || 0), 0);
-
-    let remainingPool = Math.max(0, Math.round(pool - alreadyPaidOut));
-    if (remainingPool <= 0 && Array.isArray(req.body?.remaining_payouts) && req.body.remaining_payouts.length > 0) {
-      remainingPool = Math.round(
-        req.body.remaining_payouts.reduce((s, v) => s + Math.max(0, Number(typeof v === 'object' ? v.amount : v) || 0), 0)
-      );
-    }
-
-    const normalizedPlayers = [];
-    let playersSum = 0;
-    for (let idx = 0; idx < rawPlayers.length; idx += 1) {
-      const p = rawPlayers[idx];
-      const amt = Math.round(Number(p?.dealAmount ?? p?.amount));
-      if (!Number.isFinite(amt) || amt < 0) {
-        return res.status(400).json({
-          success: false,
-          error: { code: 'VALIDATION_ERROR', message: 'Every Deal Player Must Have A Non-Negative Amount' }
-        });
-      }
-      playersSum += amt;
-      normalizedPlayers.push({
-        id: p.id ?? p.entry_id ?? String(idx + 1),
-        entry_id: p.entry_id ?? p.id ?? null,
-        name: p.name || p.player_name || `Player ${idx + 1}`,
-        chips: Math.max(0, Number(p.chips ?? p.current_chips ?? 0) || 0),
-        amount: amt,
-      });
-    }
-
-    const dealSum = playersSum + savedForFirst;
-    if (remainingPool <= 0 || dealSum !== remainingPool) {
-      return res.status(400).json({
-        success: false,
-        error: {
-          code: 'DEAL_SUM_MISMATCH',
-          message: `Deal Total ($${dealSum.toLocaleString()}) Must Equal Remaining Prize Pool ($${remainingPool.toLocaleString()})`,
-          deal_sum: dealSum,
-          remaining_pool: remainingPool,
-        }
-      });
-    }
-
-    const mode = ['icm', 'chip_chop', 'even'].includes(String(req.body?.mode || '').toLowerCase())
-      ? String(req.body.mode).toLowerCase()
-      : 'icm';
-
-    const approvedDeal = {
-      approved_by: staff.display_name || staff.name || staff.id || 'Director',
-      approved_by_id: staff.id || null,
-      approved_at: new Date().toISOString(),
-      mode,
-      saved_for_first: savedForFirst,
-      total_pool: remainingPool,
-      players: normalizedPlayers,
-    };
-
-    const existingSettings = (tournament.settings && typeof tournament.settings === 'object' && !Array.isArray(tournament.settings))
-      ? tournament.settings
-      : {};
-    const { error: updErr } = await getSupabase()
-      .from('commander_tournaments')
-      .update({ settings: { ...existingSettings, approved_deal: approvedDeal } })
-      .eq('id', tournamentId)
-      .eq('venue_id', tournament.venue_id);
-
-    if (updErr) throw updErr;
-
-    return res.status(200).json({
-      success: true,
-      data: { approved_deal: approvedDeal }
-    });
-  } catch (error) {
-    console.warn('Apply deal error:', error);
-    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Apply Deal' } });
-  }
-}
-
-async function handleSatellitePreview(req, res, tournamentId, staff) {
-  try {
-    const { data: tournament, error: tErr } = await getSupabase()
-      .from('commander_tournaments')
-      .select('*')
-      .eq('id', tournamentId)
-      .maybeSingle();
-
-    if (tErr) throw tErr;
-    if (!tournament) {
-      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-    }
-    if (denyCrossVenue(res, staff, tournament)) return;
-
-    const { rows: entries } = await readAllPages(
-      () => getSupabase()
-        .from('commander_tournament_entries')
-        .select('id, player_id, player_name, status, table_number, seat_number, current_chips, rebuy_count, addon_taken, metadata')
-        .eq('tournament_id', tournamentId)
-        .neq('status', 'cancelled'),
-      { maxRows: 50000 }
-    );
-
-    const allEntries = entries || [];
-    const counts = {
-      entries: allEntries.filter((e) => e.status !== 'alternate').length,
-      rebuys: allEntries.reduce((sum, e) => sum + (Number(e.rebuy_count) || 0), 0),
-      addons: allEntries.filter((e) => e.addon_taken).length,
-    };
-    const collected = collectedPrizePool(tournament, counts);
-    const computedPrizePool = effectivePrizePool(tournament, collected);
-    const settings = tournamentSettings(tournament);
-
-    const reqPrizePool = req.body?.prize_pool !== undefined && req.body?.prize_pool !== null && req.body?.prize_pool !== ''
-      ? Number(req.body.prize_pool)
-      : computedPrizePool;
-    const targetSeatCost = Number(
-      req.body?.target_seat_cost
-      ?? req.body?.seat_value
-      ?? settings.satellite?.seat_value
-      ?? settings.target_seat_cost
-      ?? settings.satellite_target_seat_cost
-      ?? 0
-    ) || 0;
-    const milestoneChips = Number(
-      req.body?.milestone_chips
-      ?? settings.milestone_chip_target
-      ?? settings.satellite?.milestone_chips
-      ?? 0
-    ) || 0;
-
-    const activeChipsSum = allEntries
-      .filter((e) => !['cancelled', 'eliminated', 'alternate'].includes(String(e.status || '').toLowerCase()))
-      .reduce((sum, e) => sum + Math.max(0, Number(e.current_chips) || 0), 0);
-    const totalChipsInPlay = activeChipsSum > 0
-      ? activeChipsSum
-      : Math.max(0, Number(tournament.total_chips_in_play) || 0);
-
-    const satellite = calculateWave3SatellitePayouts({
-      prizePool: Number.isFinite(reqPrizePool) ? reqPrizePool : computedPrizePool,
-      targetSeatCost,
-      milestoneChips,
-      totalChipsInPlay,
-    });
-    const milestoneQualifiers = detectMilestoneQualifiers(allEntries, milestoneChips);
-
-    return res.status(200).json({
-      success: true,
-      data: {
-        satellite,
-        milestone_qualifiers: milestoneQualifiers,
-        prize_pool: Number.isFinite(reqPrizePool) ? reqPrizePool : computedPrizePool,
-        total_chips_in_play: totalChipsInPlay,
-      },
-    });
-  } catch (error) {
-    console.warn('Satellite preview error:', error);
-    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Preview Satellite Payouts' } });
-  }
+  const [poolRes, entriesRes] = await Promise.all([
+    getSupabase().from('commander_tournaments').select(PAYOUT_POOL_COLUMNS).eq('id', tournamentId).maybeSingle(),
+    readAllPages(() => getSupabase()
+      .from('commander_tournament_entries')
+      .select('id, status, rebuy_count, addon_taken, payout_amount')
+      .eq('tournament_id', tournamentId), { maxRows: 50000 }),
+  ]);
+  if (poolRes.error || !poolRes.data) throw poolRes.error || new Error('Prize pool unavailable');
+  const ceiling = payoutCeilingFor(poolRes.data, entriesRes.rows);
+  const others = (entriesRes.rows || [])
+    .filter((e) => e.status !== 'cancelled' && !rowsByEntry.has(String(e.id)))
+    .reduce((sum, e) => sum + (Number(e.payout_amount) || 0), 0);
+  const shares = [...rowsByEntry.values()].reduce((sum, v) => sum + v.row.payout_amount, 0);
+  const total = others + shares + savedForFirst;
+  if (total <= ceiling + PAYOUT_CEILING_EPSILON) return null;
+  return {
+    status: 400,
+    error: {
+      code: 'PAYOUTS_EXCEED_PRIZE_POOL',
+      message: `This Deal Needs $${total.toLocaleString()} With What Is Already Recorded, And The Prize Pool Is $${ceiling.toLocaleString()}. Nothing Was Saved.`,
+    },
+  };
 }
 
 async function handleClaimMilestoneSeat(req, res, tournamentId, staff) {
@@ -1460,14 +1182,24 @@ async function handleClaimMilestoneSeat(req, res, tournamentId, staff) {
       })
       .eq('id', entry.id)
       .eq('tournament_id', tournamentId)
+      // Two taps (or two tablets) both pass the check above. Only the one that
+      // still finds the player in the event awards a seat and a voucher.
+      .not('status', 'in', '(eliminated,cancelled)')
       .select('*')
       .maybeSingle();
 
     if (updErr) throw updErr;
+    if (!updatedEntry) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'ALREADY_CLAIMED', message: 'Milestone Seat Has Already Been Claimed For This Entry' },
+      });
+    }
     // They leave the table with their seat won; its tablet shows the open chair.
     notifySeatTables({ venueId: tournament.venue_id, tournamentId, tables: [entry.table_number], reason: 'milestone_seat_claimed' });
 
     let autoRegistered = false;
+    let alreadyRegistered = false;
     let targetEntryId = null;
 
     if (targetTournament && !['completed', 'cancelled'].includes(targetTournament.status)) {
@@ -1516,6 +1248,9 @@ async function handleClaimMilestoneSeat(req, res, tournamentId, staff) {
           autoRegistered = true;
           targetEntryId = createdTargetEntry.id;
         }
+      } else {
+        alreadyRegistered = true;
+        targetEntryId = existingInTarget[0].id;
       }
     }
 
@@ -1536,6 +1271,7 @@ async function handleClaimMilestoneSeat(req, res, tournamentId, staff) {
       data: {
         entry: updatedEntry || entry,
         auto_registered: autoRegistered,
+        already_registered: alreadyRegistered,
         target_entry_id: targetEntryId,
         voucher,
       },
@@ -1543,187 +1279,6 @@ async function handleClaimMilestoneSeat(req, res, tournamentId, staff) {
   } catch (error) {
     console.warn('Claim milestone seat error:', error);
     return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Claim Milestone Seat' } });
-  }
-}
-
-function isExpressEntryPaid(entry) {
-  if (!entry || typeof entry !== 'object') return false;
-  const st = String(entry.payout_status || '').toLowerCase();
-  if (st === 'voided') return false;
-  return st === 'paid' || Boolean(entry.paid_at) || Boolean(entry.paid_by) || Boolean(entry.metadata?.payout_paid);
-}
-
-async function handleTaxFormsPreview(req, res, tournamentId, staff) {
-  try {
-    const { data: tournament, error: tErr } = await getSupabase()
-      .from('commander_tournaments')
-      .select('*')
-      .eq('id', tournamentId)
-      .maybeSingle();
-
-    if (tErr) throw tErr;
-    if (!tournament) {
-      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-    }
-    if (denyCrossVenue(res, staff, tournament)) return;
-
-    const entryId = req.body?.entry_id ? String(req.body.entry_id).trim() : '';
-    let entry = null;
-    if (entryId) {
-      const { data: entryRow, error: entryErr } = await getSupabase()
-        .from('commander_tournament_entries')
-        .select('id, tournament_id, player_id, player_name, finish_position, payout_amount, total_invested, rebuy_count, addon_taken, metadata')
-        .eq('id', entryId)
-        .eq('tournament_id', tournamentId)
-        .maybeSingle();
-      if (entryErr) throw entryErr;
-      if (!entryRow && req.body?.gross_payout === undefined) {
-        return res.status(404).json({
-          success: false,
-          error: { code: 'ENTRY_NOT_FOUND', message: 'Tournament Entry Not Found' },
-        });
-      }
-      entry = entryRow || null;
-    }
-
-    const defaultBuyin = (Number(tournament.buyin_amount) || 0) + (Number(tournament.buyin_fee) || 0);
-    const resolvedGross = req.body?.gross_payout !== undefined && req.body?.gross_payout !== null && req.body?.gross_payout !== ''
-      ? Number(req.body.gross_payout)
-      : (Number(entry?.payout_amount) || 0);
-    const resolvedBuyin = req.body?.buyin_cost !== undefined && req.body?.buyin_cost !== null && req.body?.buyin_cost !== ''
-      ? Number(req.body.buyin_cost)
-      : (entry ? entryBuyinCost(tournament, entry) : defaultBuyin);
-
-    const taxSummary = buildTaxComplianceFormsSummary({
-      playerName: req.body?.player_name || entry?.player_name || 'Winner',
-      tinProvided: req.body?.tin_provided !== undefined
-        ? Boolean(req.body.tin_provided)
-        : (entry?.metadata?.tin_provided !== false),
-      isForeignPlayer: Boolean(
-        req.body?.is_foreign_player ?? req.body?.is_foreign ?? entry?.metadata?.is_foreign_player
-      ),
-      foreignTreatyExempt: Boolean(
-        req.body?.foreign_treaty_exempt ?? req.body?.treaty_exempt ?? entry?.metadata?.foreign_treaty_exempt
-      ),
-      grossPayout: Number.isFinite(resolvedGross) ? resolvedGross : 0,
-      buyinCost: Number.isFinite(resolvedBuyin) ? resolvedBuyin : 0,
-      splitRecipients: Array.isArray(req.body?.split_recipients) ? req.body.split_recipients : [],
-    });
-
-    let persisted = false;
-    if (entry && req.body?.persist !== false) {
-      const prevMeta = (entry.metadata && typeof entry.metadata === 'object' && !Array.isArray(entry.metadata))
-        ? entry.metadata
-        : {};
-      const { error: metaErr } = await getSupabase()
-        .from('commander_tournament_entries')
-        .update({
-          metadata: {
-            ...prevMeta,
-            tax_forms_summary: taxSummary,
-          },
-        })
-        .eq('id', entry.id)
-        .eq('tournament_id', tournamentId);
-      if (metaErr) {
-        console.warn('[payout] tax_forms_summary metadata persist warning:', metaErr.message || metaErr);
-      } else {
-        persisted = true;
-      }
-    }
-
-    return res.status(200).json({
-      success: true,
-      data: {
-        entry_id: entry?.id || (entryId || null),
-        persisted,
-        tax_forms_summary: taxSummary,
-      },
-    });
-  } catch (error) {
-    console.warn('Tax forms preview error:', error);
-    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Compute Tax Forms Summary' } });
-  }
-}
-
-async function handleExpressPayoutQueue(req, res, tournamentId, staff) {
-  try {
-    const { data: tournament, error: tErr } = await getSupabase()
-      .from('commander_tournaments')
-      .select('*')
-      .eq('id', tournamentId)
-      .maybeSingle();
-
-    if (tErr) throw tErr;
-    if (!tournament) {
-      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
-    }
-    if (denyCrossVenue(res, staff, tournament)) return;
-
-    // Select ONLY real commander_tournament_entries columns (NEVER payout_paid!)
-    const { rows: entries } = await readAllPages(
-      () => getSupabase()
-        .from('commander_tournament_entries')
-        .select('id, tournament_id, player_id, player_name, status, finish_position, payout_amount, payout_position, payout_status, paid_at, paid_by, total_invested, rebuy_count, addon_taken, eliminated_at, metadata, profiles(display_name, avatar_url)')
-        .eq('tournament_id', tournamentId)
-        .neq('status', 'cancelled'),
-      { maxRows: 50000 }
-    );
-
-    const unpaidItm = (entries || [])
-      .filter((e) => {
-        if (!e) return false;
-        const st = String(e.status || '').toLowerCase();
-        const isElimOrPlaced = ['eliminated', 'cashed', 'winner'].includes(st) || Number(e.finish_position) > 0;
-        return isElimOrPlaced && (Number(e.payout_amount) || 0) > 0 && !isExpressEntryPaid(e);
-      })
-      .sort((a, b) => (Number(a.finish_position) || 9999) - (Number(b.finish_position) || 9999))
-      .map((e) => {
-        const gross = Number(e.payout_amount) || 0;
-        const buyinCost = entryBuyinCost(tournament, e);
-        const netWinnings = Math.max(0, Math.round(((gross - buyinCost) + Number.EPSILON) * 100) / 100);
-        const pName = entryPlayerName(e);
-        const taxForms = e?.metadata?.tax_forms_summary || buildTaxComplianceFormsSummary({
-          playerName: pName,
-          tinProvided: e?.metadata?.tin_provided !== false,
-          isForeignPlayer: Boolean(e?.metadata?.is_foreign_player),
-          foreignTreatyExempt: Boolean(e?.metadata?.foreign_treaty_exempt),
-          grossPayout: gross,
-          buyinCost,
-          splitRecipients: Array.isArray(e?.metadata?.tax_split_recipients) ? e.metadata.tax_split_recipients : [],
-        });
-        return {
-          entry_id: e.id,
-          player_id: e.player_id || null,
-          player_name: pName,
-          status: e.status,
-          finish_position: Number(e.finish_position) || null,
-          payout_amount: gross,
-          buyin_cost: buyinCost,
-          net_winnings: netWinnings,
-          w2g_required: netWinnings > 5000,
-          payout_paid: false,
-          payout_status: e.payout_status || 'pending',
-          eliminated_at: e.eliminated_at || null,
-          tax_forms_summary: taxForms,
-        };
-      });
-
-    const totalUnpaidAmount = Math.round(
-      (unpaidItm.reduce((s, r) => s + r.payout_amount, 0) + Number.EPSILON) * 100
-    ) / 100;
-
-    return res.status(200).json({
-      success: true,
-      data: {
-        express_payout_queue: unpaidItm,
-        unpaid_count: unpaidItm.length,
-        total_unpaid_amount: totalUnpaidAmount,
-      },
-    });
-  } catch (error) {
-    console.warn('Express payout queue error:', error);
-    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Load Express Payout Queue' } });
   }
 }
 
@@ -1956,23 +1511,8 @@ async function handleRecordSplitTenderPayout(req, res, tournamentId, staff) {
 
 async function handlePayout(req, res, tournamentId, staff) {
   const action = typeof req.body?.action === 'string' ? req.body.action.trim().toLowerCase() : '';
-  if (action === 'calculate_deal') {
-    return handleCalculateDeal(req, res, tournamentId, staff);
-  }
-  if (action === 'apply_deal') {
-    return handleApplyDeal(req, res, tournamentId, staff);
-  }
-  if (action === 'satellite_preview') {
-    return handleSatellitePreview(req, res, tournamentId, staff);
-  }
   if (action === 'claim_milestone_seat') {
     return handleClaimMilestoneSeat(req, res, tournamentId, staff);
-  }
-  if (action === 'tax_forms_preview') {
-    return handleTaxFormsPreview(req, res, tournamentId, staff);
-  }
-  if (action === 'express_payout_queue') {
-    return handleExpressPayoutQueue(req, res, tournamentId, staff);
   }
   if (action === 'action_swaps') {
     return handleWave5ActionSwaps(req, res, tournamentId, staff);
@@ -2200,6 +1740,14 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
     // old finalize-now behavior (paying out a completed tournament).
     const dealOnly = req.body?.deal_only !== false;
     const explicitClear = req.body?.clear === true;
+    // A deal the players agreed on ({ mode, saved_for_first }), as opposed to a
+    // plain save of places already decided. Approving one is a floor decision.
+    const deal = dealOnly && !explicitClear && req.body?.deal && typeof req.body.deal === 'object' ? req.body.deal : null;
+    if (deal && denyUnlessRole(res, staff, DEAL_APPROVER_ROLES, 'Approving A Tournament Deal')) return;
+    const savedForFirst = deal ? Math.round(Number(deal.saved_for_first ?? 0)) : 0;
+    if (!Number.isFinite(savedForFirst) || savedForFirst < 0) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'saved_for_first Must Be Zero Or Greater' } });
+    }
 
     if (!payouts || !Array.isArray(payouts)) {
       return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Payouts Array Required' } });
@@ -2238,7 +1786,7 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
       // season whose window actually contains this event.
       // rebuy_amount/addon_amount/ended_at additionally feed the W-2G
       // assessment below (net of that entry's own total investment).
-      .select('id, name, venue_id, buyin_amount, buyin_fee, rebuy_amount, addon_amount, bounty_amount, tournament_type, settings, ended_at, leaderboard_id, scheduled_start, actual_start')
+      .select('id, name, venue_id, buyin_amount, buyin_fee, rebuy_amount, addon_amount, bounty_amount, tournament_type, settings, final_payouts, ended_at, leaderboard_id, scheduled_start, actual_start')
       .eq('id', tournamentId)
       .maybeSingle();
 
@@ -2359,6 +1907,10 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
       const earlier = rowsByEntry.get(String(rowId));
       if (earlier) preSkipped.set(earlier.p, 'Same Entry Named Again Below. The Later Row Was Saved.');
       rowsByEntry.set(String(rowId), { p, row });
+    }
+    if (deal) {
+      const refusal = await refuseUnfundedDeal(tournamentId, { payouts, resolvedEntryIds, preSkipped, rowsByEntry, savedForFirst });
+      if (refusal) return res.status(refusal.status).json({ success: false, error: refusal.error });
     }
     const writtenById = new Map();
     if (rowsByEntry.size > 0) {
@@ -2528,10 +2080,18 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
     // the deal path - that IS the agreed schedule and the public page reads it.
     // Persist final_payouts only when rows actually landed OR an explicit clear
     // was requested. Never overwrite a recorded deal with an empty or all-skipped payload.
-    const persistedPayouts = explicitClear
+    const submittedPayouts = explicitClear
       ? []
       : payouts.filter(p => !p?.is_projected);
-    const payoutsTotal = persistedPayouts.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+    // Saving the places decided so far names only the finishers. It used to
+    // replace the whole list, so the shares of everybody still playing out a
+    // deal were dropped from it. A new deal and a finalize carry every row.
+    const submittedIds = new Set(submittedPayouts.map((p) => String(resolvedEntryIds.get(p) || p.entry_id || '')));
+    const stillInDeal = dealOnly && !deal && !explicitClear && Array.isArray(tournament.final_payouts)
+      ? tournament.final_payouts.filter((row) => row?.entry_id && !submittedIds.has(String(row.entry_id)))
+      : [];
+    const persistedPayouts = [...submittedPayouts, ...stillInDeal];
+    const payoutsTotal = submittedPayouts.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
 
     let poolErr = null;
     if (explicitClear || results.length > 0) {
@@ -2551,6 +2111,35 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
         console.error('[payout] failed to record final payouts', {
           tournamentId, dealOnly, code: poolErr.code, message: poolErr.message
         });
+      }
+    }
+
+    // Who agreed to what, and the money left to play for. The bust route reads
+    // saved_for_first to pay the winner and leagues read the players, so a deal
+    // that could not be recorded here is reported, never assumed. Written with
+    // the settings patch so the running clock in the same column is untouched.
+    let dealRecordFailed = false;
+    if (!poolErr && (deal ? results.length > 0 : explicitClear && tournament.settings?.approved_deal)) {
+      const approvedDeal = deal ? {
+        approved_by: staff.display_name || staff.name || staff.id || 'Director',
+        approved_by_id: staff.id || null,
+        approved_at: new Date().toISOString(),
+        mode: ['icm', 'chip_chop', 'even'].includes(String(deal.mode)) ? String(deal.mode) : 'icm',
+        saved_for_first: savedForFirst,
+        total_pool: payoutsTotal + savedForFirst,
+        players: submittedPayouts.map((p) => ({
+          entry_id: resolvedEntryIds.get(p) || p.entry_id || null,
+          name: writtenById.get(String(resolvedEntryIds.get(p)))?.player_name || p.player_name || null,
+          chips: Math.max(0, Number(p.chips) || 0),
+          amount: Number(p.amount) || 0,
+        })),
+      } : null;
+      const patched = await applyTournamentSettingsPatch(getSupabase(), {
+        tournamentId, venueId: tournament.venue_id, patch: { approved_deal: approvedDeal },
+      });
+      dealRecordFailed = !patched.ok;
+      if (dealRecordFailed) {
+        console.error('[payout] approved deal not recorded', { tournamentId, conflict: Boolean(patched.conflict), message: patched.error?.message });
       }
     }
 
@@ -2619,6 +2208,8 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
         payout_slips_dispatched: payoutSlipsDispatched,
         message: poolErr
           ? 'Payout Rows Saved, But Updating The Tournament Prize Pool Summary Failed.'
+          : dealRecordFailed
+            ? 'The Shares Were Saved, But The Deal Itself Was Not Recorded. Apply The Deal Again Before Play Continues.'
           : (skipped.length > 0
             ? `${results.length.toLocaleString()} Payout${results.length === 1 ? '' : 's'} Saved. ${skipped.length.toLocaleString()} Could Not Be Written.`
             : (explicitClear
@@ -2626,6 +2217,8 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
               : (dealOnly
                 ? 'Deal Recorded. Play Continues And Finishing Order Is Still Assigned On Elimination.'
                 : 'Final Payouts Saved.'))),
+        deal_recorded: deal ? !poolErr && !dealRecordFailed && results.length > 0 : undefined,
+        saved_for_first: deal ? savedForFirst : undefined,
         pool_recorded: !dealOnly && payoutsTotal > 0 && !poolErr
       }
     });
