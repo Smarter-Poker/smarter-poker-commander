@@ -604,13 +604,9 @@ export default function MemberImport() {
                   <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 space-y-2">
                     <div className="flex items-center justify-between">
                       <p className="text-xs text-[#9FB3C8] uppercase tracking-wider font-semibold">Expected Format</p>
-                      <button
-                        type="button"
-                        onClick={downloadSampleCSV}
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#F2F7FF] hover:underline"
-                      >
+                      <SatinButton size="sm" onClick={downloadSampleCSV}>
                         <FileSpreadsheet className="w-3.5 h-3.5" /> Sample CSV Template
-                      </button>
+                      </SatinButton>
                     </div>
                     <p className="text-sm text-white">CSV With Headers. Required: First Name, Last Name</p>
                     <p className="text-xs text-[#BDD0E2]">

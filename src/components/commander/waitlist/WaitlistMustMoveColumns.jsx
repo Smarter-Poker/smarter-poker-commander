@@ -124,7 +124,7 @@ export default function WaitlistMustMoveColumns({
                         fontWeight: 800,
                         letterSpacing: '0.4px',
                         flexShrink: 0,
-                        background: canMove ? c.accentColor : '#EF4444',
+                        background: canMove ? c.accentColor : '#DC2626',
                         color: '#FFFFFF',
                       }}>
                         {canMove ? 'Next' : 'Full'}

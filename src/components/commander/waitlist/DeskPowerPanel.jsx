@@ -399,7 +399,8 @@ export default function DeskPowerPanel({
                 setAudioLockState(getAudioUnlockState());
                 onToast?.({ type: 'success', text: 'Room Audio Armed.' });
               }}
-              style={{ minHeight: '30px', padding: '4px 10px', fontSize: '11px', fontWeight: 700 }}
+              className="min-h-[44px] sm:min-h-[30px]"
+              style={{ padding: '4px 10px', fontSize: '11px', fontWeight: 700 }}
             >
               Tap To Arm Audio
             </SatinButton>

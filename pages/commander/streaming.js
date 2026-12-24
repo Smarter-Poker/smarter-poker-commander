@@ -674,7 +674,7 @@ export default function StreamingPage() {
             size="sm"
             onClick={() => setToast(null)}
             aria-label="Dismiss Notification"
-            className="ml-2 min-h-[36px] min-w-[36px] px-1.5 flex items-center justify-center"
+            className="ml-2 min-h-[44px] sm:min-h-[36px] min-w-[36px] px-1.5 flex items-center justify-center"
           >
             <X className="w-4 h-4" />
           </SatinButton>

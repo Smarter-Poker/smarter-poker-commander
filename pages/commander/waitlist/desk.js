@@ -1809,7 +1809,8 @@ export default function WaitlistDesk() {
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                                   <span style={{
                                     fontSize: `${c.playerFontSize}px`, fontWeight: 700, letterSpacing: '0.2px',
-                                    color: isCalled ? c.accentColor : c.textColor,
+                                    // The stock cobalt is unreadable as words on the dark row; a color the desk chose stays.
+                                    color: isCalled && String(c.accentColor).toUpperCase() !== '#1054AE' ? c.accentColor : c.textColor,
                                     lineHeight: 1.15
                                   }}>
                                     {isCalled ? 'Called · ' : `${entry.place_in_line ?? (waiting.indexOf(entry) + 1)}. `}{titleCase(entry.player_name)}
@@ -2132,7 +2133,7 @@ export default function WaitlistDesk() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#1054AE' : '#EF4444',
+          background: toast.type === 'success' ? '#1054AE' : '#DC2626',
           color: '#FFFFFF', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.45)',
           display: 'flex', alignItems: 'center', gap: 8, maxWidth: 380

@@ -134,7 +134,7 @@ export default function AutomationPauseBanner({ venueId, staff, onNotify }) {
           size="sm"
           onClick={() => loadStatus()}
           data-testid="automation-pause-retry"
-          className="min-h-[36px] px-2.5 text-xs font-semibold inline-flex items-center gap-1"
+          className="min-h-[44px] sm:min-h-[36px] px-2.5 text-xs font-semibold inline-flex items-center gap-1"
         >
           <RefreshCw className="w-3 h-3" aria-hidden="true" />
           Retry

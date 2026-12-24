@@ -146,9 +146,9 @@ function IncidentCard({ incident, now, onClick }) {
           )}
           {incident.follow_up_required && (
             <span style={{
-              background: '#22D3EE18',
+              background: '#2D53D318',
               color: '#F2F7FF',
-              border: '1px solid #22D3EE40',
+              border: '1px solid #2D53D340',
               padding: '2px 8px',
               borderRadius: 6,
               fontSize: 12,
@@ -163,7 +163,7 @@ function IncidentCard({ incident, now, onClick }) {
         </div>
         {incident.resolved ? (
           <span style={{
-            background: '#5AA9FF18',
+            background: '#2D53D318',
             color: '#F2F7FF',
             padding: '2px 8px',
             borderRadius: 6,
@@ -762,12 +762,12 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
               {typeInfo.label}
             </span>
             {incident.resolved && (
-              <span style={{ background: '#5AA9FF18', color: '#F2F7FF', padding: '3px 10px', borderRadius: 6, fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
+              <span style={{ background: '#2D53D318', color: '#F2F7FF', padding: '3px 10px', borderRadius: 6, fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
                 <Check size={12} /> Resolved
               </span>
             )}
             {incident.follow_up_required && (
-              <span style={{ background: '#22D3EE18', color: '#F2F7FF', border: '1px solid #22D3EE40', padding: '3px 10px', borderRadius: 6, fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
+              <span style={{ background: '#2D53D318', color: '#F2F7FF', border: '1px solid #2D53D340', padding: '3px 10px', borderRadius: 6, fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
                 <Flag size={12} /> Follow-Up Needed
               </span>
             )}
@@ -821,14 +821,14 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
           <SatinButton
             variant="danger"
             onClick={() => onBanPlayer(incident)}
-            className="w-full h-10 text-[13px] font-bold flex items-center justify-center gap-1.5"
+            className="w-full h-11 sm:h-10 text-[13px] font-bold flex items-center justify-center gap-1.5"
           >
             <ShieldAlert size={15} /> Flag Or Ban Player In Responsible Gaming
           </SatinButton>
 
           {/* Resolution / Reopen */}
           {incident.resolved ? (
-            <div style={{ background: '#5AA9FF14', border: '1px solid #5AA9FF35', borderRadius: 10, padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ background: '#2D53D314', border: '1px solid #2D53D335', borderRadius: 10, padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div>
                 <div style={{ fontSize: 12, color: '#F2F7FF', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 4 }}>Resolution</div>
                 <div style={{ fontSize: 14, color: '#F2F7FF', lineHeight: 1.5 }}>{incident.resolution || 'Resolved'}</div>
@@ -841,7 +841,7 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
                 variant="secondary"
                 disabled={loading}
                 onClick={handleReopenClick}
-                className="w-full h-10 text-[13px] font-semibold text-[#F2F7FF] flex items-center justify-center gap-1.5"
+                className="w-full h-11 sm:h-10 text-[13px] font-semibold text-[#F2F7FF] flex items-center justify-center gap-1.5"
               >
                 {loading ? <Loader2 size={14} className="animate-spin" /> : <RotateCcw size={14} />}
                 Reopen Incident
@@ -921,7 +921,7 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
           <SatinButton
             variant="secondary"
             onClick={onClose}
-            className="w-full h-[42px] text-sm font-semibold justify-center"
+            className="w-full h-11 sm:h-[42px] text-sm font-semibold justify-center"
           >
             Close
           </SatinButton>
@@ -1553,7 +1553,7 @@ export default function IncidentsPage() {
           style={{
             position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
             padding: '12px 20px', borderRadius: 12,
-            background: toast.type === 'success' ? '#1054AE' : '#EF4444',
+            background: toast.type === 'success' ? '#1054AE' : '#DC2626',
             color: '#FFFFFF', fontSize: 13, fontWeight: 600,
             boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
             display: 'flex', alignItems: 'center', gap: 8,

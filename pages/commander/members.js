@@ -1920,7 +1920,7 @@ export default function MembersPage() {
                   data-testid="test-all-desk-hardware-button"
                   disabled={hardwareStatus.testing}
                   onClick={handleTestAllDeskHardware}
-                  className="min-h-[38px] px-3 text-xs font-semibold shrink-0"
+                  className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-semibold shrink-0"
                 >
                   {hardwareStatus.testing
                     ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
@@ -1939,7 +1939,7 @@ export default function MembersPage() {
                       setComplianceFilter((prev) => (prev === 'missing_id' ? '' : 'missing_id'));
                       setPage(1);
                     }}
-                    className="min-h-[38px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+                    className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
                   >
                     <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" /> Missing ID
                   </SatinChip>
@@ -1953,7 +1953,7 @@ export default function MembersPage() {
                     if (next === 'unlinked') setLinkedFilter('all');
                     setPage(1);
                   }}
-                  className="min-h-[38px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+                  className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
                 >
                   <Users className="w-3.5 h-3.5" aria-hidden="true" /> Pending Invite
                 </SatinChip>
@@ -2674,7 +2674,7 @@ export default function MembersPage() {
           <div
             role="status"
             className="fixed bottom-6 right-6 z-50 px-4 py-3 rounded-xl text-white text-sm font-semibold shadow-2xl flex items-center gap-2 max-w-sm"
-            style={{ background: toast.type === 'success' ? '#1054AE' : '#EF4444' }}
+            style={{ background: toast.type === 'success' ? '#1054AE' : '#DC2626' }}
           >
             {toast.type === 'success' ? <Check className="w-4 h-4 flex-shrink-0" /> : <AlertCircle className="w-4 h-4 flex-shrink-0" />}
             <span>{toast.text}</span>

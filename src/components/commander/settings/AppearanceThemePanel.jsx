@@ -181,7 +181,7 @@ export default function AppearanceThemePanel({
                   disabled={disabled}
                   aria-pressed={active}
                   onClick={() => onChangeThemeConfig({ ...norm, default_theme: opt.value })}
-                  className="flex-1 min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs font-semibold"
+                  className="flex-1 min-h-[44px] sm:min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs font-semibold"
                 >
                   {opt.label}
                 </SatinButton>
@@ -208,7 +208,7 @@ export default function AppearanceThemePanel({
                   disabled={disabled}
                   aria-pressed={active}
                   onClick={() => onChangeThemeConfig({ ...norm, kiosk_theme: opt.value })}
-                  className="flex-1 min-h-[40px] px-2 py-1.5 rounded-lg text-xs font-semibold"
+                  className="flex-1 min-h-[44px] sm:min-h-[40px] px-2 py-1.5 rounded-lg text-xs font-semibold"
                 >
                   {opt.label}
                 </SatinButton>
@@ -235,7 +235,7 @@ export default function AppearanceThemePanel({
                   disabled={disabled}
                   aria-pressed={active}
                   onClick={() => onChangeThemeConfig({ ...norm, display_theme: opt.value })}
-                  className="flex-1 min-h-[40px] px-2 py-1.5 rounded-lg text-xs font-semibold"
+                  className="flex-1 min-h-[44px] sm:min-h-[40px] px-2 py-1.5 rounded-lg text-xs font-semibold"
                 >
                   {opt.label}
                 </SatinButton>

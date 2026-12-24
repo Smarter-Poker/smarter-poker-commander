@@ -133,7 +133,7 @@ export default function TvWallGridOverview({
               disabled={busy || !canOperateReloads}
               title={!canOperateReloads ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
               onClick={onReloadCanary}
-              className="min-h-[36px] px-2.5 text-xs font-semibold flex items-center gap-1.5"
+              className="min-h-[44px] sm:min-h-[36px] px-2.5 text-xs font-semibold flex items-center gap-1.5"
             >
               <ShieldCheck className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
               Reload Canary First
@@ -148,7 +148,7 @@ export default function TvWallGridOverview({
               disabled={busy || !canOperateReloads}
               title={!canOperateReloads ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
               onClick={onStaggeredReload}
-              className="min-h-[36px] px-2.5 text-xs font-semibold flex items-center gap-1.5"
+              className="min-h-[44px] sm:min-h-[36px] px-2.5 text-xs font-semibold flex items-center gap-1.5"
             >
               <RotateCw className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
               Rolling Reload (3s)
@@ -164,7 +164,7 @@ export default function TvWallGridOverview({
               setShowVisualTiles((v) => !v);
               if (!showGrid) setGridExpanded(true);
             }}
-            className="min-h-[36px] px-2.5 text-xs font-semibold flex items-center gap-1.5"
+            className="min-h-[44px] sm:min-h-[36px] px-2.5 text-xs font-semibold flex items-center gap-1.5"
           >
             <Eye className="w-3.5 h-3.5" aria-hidden="true" />
             {showVisualTiles ? 'Hide Visual Tiles' : 'Visual Tiles'}
@@ -175,7 +175,7 @@ export default function TvWallGridOverview({
             type="button"
             data-testid="tv-toggle-wall-grid-btn"
             onClick={() => setGridExpanded(!showGrid)}
-            className="min-h-[36px] px-2.5 text-xs font-semibold"
+            className="min-h-[44px] sm:min-h-[36px] px-2.5 text-xs font-semibold"
           >
             {showGrid ? 'Hide Grid' : 'Show Wall Grid'}
           </SatinButton>
@@ -192,7 +192,7 @@ export default function TvWallGridOverview({
           selected={!selectedZone}
           data-testid="tv-zone-filter-all"
           onClick={() => onSelectZone?.('')}
-          className="min-h-[34px] px-2.5 text-xs font-semibold"
+          className="min-h-[44px] sm:min-h-[34px] px-2.5 text-xs font-semibold"
         >
           All Zones ({tvDevices.length})
         </SatinChip>
@@ -202,7 +202,7 @@ export default function TvWallGridOverview({
             selected={selectedZone === z.value}
             data-testid={`tv-zone-filter-${z.value}`}
             onClick={() => onSelectZone?.(selectedZone === z.value ? '' : z.value)}
-            className="min-h-[34px] px-2.5 text-xs font-semibold"
+            className="min-h-[44px] sm:min-h-[34px] px-2.5 text-xs font-semibold"
           >
             {z.label} ({z.count})
           </SatinChip>
@@ -212,7 +212,7 @@ export default function TvWallGridOverview({
             selected={selectedZone === '__unassigned__'}
             data-testid="tv-zone-filter-unassigned"
             onClick={() => onSelectZone?.(selectedZone === '__unassigned__' ? '' : '__unassigned__')}
-            className="min-h-[34px] px-2.5 text-xs font-semibold"
+            className="min-h-[44px] sm:min-h-[34px] px-2.5 text-xs font-semibold"
           >
             Unassigned ({zoneCounts.get('__unassigned__')})
           </SatinChip>
@@ -398,7 +398,7 @@ export default function TvWallGridOverview({
                     size="sm"
                     disabled={busy || !canManageDisplays}
                     onClick={() => onIdentify?.(dev)}
-                    className="flex-1 min-h-[30px] px-2 py-1 text-[11px] font-semibold inline-flex items-center justify-center gap-1"
+                    className="flex-1 min-h-[44px] sm:min-h-[30px] px-2 py-1 text-[11px] font-semibold inline-flex items-center justify-center gap-1"
                   >
                     <Tv className="w-3 h-3" aria-hidden="true" />
                     Identify
@@ -407,7 +407,7 @@ export default function TvWallGridOverview({
                     variant="secondary"
                     size="sm"
                     onClick={() => onFocusDevice?.(dev.device_id)}
-                    className="flex-1 min-h-[30px] px-2 py-1 text-[11px] font-semibold inline-flex items-center justify-center"
+                    className="flex-1 min-h-[44px] sm:min-h-[30px] px-2 py-1 text-[11px] font-semibold inline-flex items-center justify-center"
                   >
                     Configure
                   </SatinButton>
@@ -420,7 +420,7 @@ export default function TvWallGridOverview({
                       title={!canManageDisplays ? 'Display Management Requires Owner, Manager, Floor, Or Brush Role' : `Remove ${dev.device_name || dev.device_id}`}
                       aria-label={`Remove ${dev.device_name || dev.device_id}`}
                       onClick={() => onRemove(dev)}
-                      className="min-h-[30px] px-2 py-1 text-[11px] font-semibold inline-flex items-center justify-center gap-1"
+                      className="min-h-[44px] sm:min-h-[30px] px-2 py-1 text-[11px] font-semibold inline-flex items-center justify-center gap-1"
                     >
                       <Trash2 className="w-3 h-3" aria-hidden="true" />
                       Remove TV

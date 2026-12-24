@@ -967,7 +967,7 @@ export default function CommanderTournamentsPage() {
               <SatinButton variant="secondary"
                 onClick={() => !cloning && setCloneModal(null)}
                 aria-label="Close Clone Modal"
-                style={{ padding: 0, minHeight: 34, width: 34, height: 34 }}
+                className="w-11 h-11 min-h-0 sm:w-[34px] sm:h-[34px] flex-shrink-0"
               >
                 <X size={16} style={{ color: '#BDD0E2' }} />
               </SatinButton>
@@ -1056,7 +1056,7 @@ export default function CommanderTournamentsPage() {
         <div style={{
           position: 'fixed', top: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#1054AE' : '#EF4444',
+          background: toast.type === 'success' ? '#1054AE' : '#DC2626',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

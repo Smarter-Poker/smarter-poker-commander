@@ -221,7 +221,7 @@ export default function FloorTvRemoteDrawer({
                       disabled={Boolean(busyKey)}
                       data-testid={`remote-prev-${dev.device_id}`}
                       onClick={() => sendCommand(dev, { slide_step: -1 }, 'config', { slide_step: -1 }, `Previous Slide Sent To ${name}`)}
-                      className="min-h-[40px] px-2.5 text-xs font-bold inline-flex items-center gap-1"
+                      className="min-h-[44px] sm:min-h-[40px] px-2.5 text-xs font-bold inline-flex items-center gap-1"
                     >
                       <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
                       Prev Slide
@@ -232,7 +232,7 @@ export default function FloorTvRemoteDrawer({
                       disabled={Boolean(busyKey)}
                       data-testid={`remote-next-${dev.device_id}`}
                       onClick={() => sendCommand(dev, { slide_step: 1 }, 'config', { slide_step: 1 }, `Next Slide Sent To ${name}`)}
-                      className="min-h-[40px] px-2.5 text-xs font-bold inline-flex items-center gap-1"
+                      className="min-h-[44px] sm:min-h-[40px] px-2.5 text-xs font-bold inline-flex items-center gap-1"
                     >
                       Next Slide
                       <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -243,7 +243,7 @@ export default function FloorTvRemoteDrawer({
                       disabled={Boolean(busyKey)}
                       data-testid={`remote-identify-${dev.device_id}`}
                       onClick={() => sendCommand(dev, { identify: true }, 'identify', { duration_ms: 8000 }, `Identify Flash Sent To ${name}`)}
-                      className="min-h-[40px] px-2.5 text-xs font-bold inline-flex items-center gap-1"
+                      className="min-h-[44px] sm:min-h-[40px] px-2.5 text-xs font-bold inline-flex items-center gap-1"
                     >
                       <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
                       Identify TV
@@ -254,7 +254,7 @@ export default function FloorTvRemoteDrawer({
                       disabled={Boolean(busyKey)}
                       data-testid={`remote-reload-${dev.device_id}`}
                       onClick={() => sendCommand(dev, { force_reload: true }, 'force_reload', {}, `Force Reload Sent To ${name}`)}
-                      className="min-h-[40px] px-2.5 text-xs font-bold inline-flex items-center gap-1"
+                      className="min-h-[44px] sm:min-h-[40px] px-2.5 text-xs font-bold inline-flex items-center gap-1"
                     >
                       <RotateCw className="w-3.5 h-3.5" aria-hidden="true" />
                       Force Reload
@@ -278,7 +278,7 @@ export default function FloorTvRemoteDrawer({
                         { screen: m.value },
                         `${name} Pinned To ${m.label}`
                       )}
-                      className="min-h-[36px] px-3 text-xs font-bold"
+                      className="min-h-[44px] sm:min-h-[36px] px-3 text-xs font-bold"
                     >
                       {m.label}
                     </SatinChip>

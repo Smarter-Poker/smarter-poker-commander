@@ -407,7 +407,7 @@ export default function TdWave2OperationsDrawer({
           size="sm"
           aria-label="Close Room Operations Drawer"
           onClick={onClose}
-          className="min-h-[38px] min-w-[38px] p-1.5"
+          className="min-h-[44px] sm:min-h-[38px] min-w-[38px] p-1.5"
         >
           <X className="w-4 h-4" aria-hidden="true" />
         </SatinButton>
@@ -467,7 +467,7 @@ export default function TdWave2OperationsDrawer({
                 disabled={loading}
                 data-testid="td-run-readiness-btn"
                 onClick={fetchReadiness}
-                className="min-h-[36px] px-3 text-xs font-bold inline-flex items-center gap-1.5"
+                className="min-h-[44px] sm:min-h-[36px] px-3 text-xs font-bold inline-flex items-center gap-1.5"
               >
                 {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
                 Run Readiness Check
@@ -598,7 +598,7 @@ export default function TdWave2OperationsDrawer({
                           size="sm"
                           disabled={busy}
                           onClick={() => handleUpdateTvAudio(tv, { pa_muted: !draft.pa_muted })}
-                          className="min-h-[34px] px-2.5 text-xs font-bold inline-flex items-center gap-1"
+                          className="min-h-[44px] sm:min-h-[34px] px-2.5 text-xs font-bold inline-flex items-center gap-1"
                         >
                           {draft.pa_muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
                           {draft.pa_muted ? 'Unmute' : 'Mute'}
@@ -608,7 +608,7 @@ export default function TdWave2OperationsDrawer({
                           size="sm"
                           disabled={busy}
                           onClick={() => handleUpdateTvAudio(tv, { trigger_test_chime: true })}
-                          className="min-h-[34px] px-2.5 text-xs font-bold"
+                          className="min-h-[44px] sm:min-h-[34px] px-2.5 text-xs font-bold"
                         >
                           {busy ? 'Sending...' : 'Test Chime'}
                         </SatinButton>
@@ -670,7 +670,7 @@ export default function TdWave2OperationsDrawer({
                       disabled={Boolean(roomActionBusy)}
                       data-testid={`td-room-ctrl-${ctrl.key}`}
                       onClick={() => handleRoomControlClick(ctrl.key, ctrl.payload, ctrl.successLabel)}
-                      className="flex-1 min-h-[42px] text-xs font-bold inline-flex items-center justify-center gap-2"
+                      className="flex-1 min-h-[44px] sm:min-h-[42px] text-xs font-bold inline-flex items-center justify-center gap-2"
                     >
                       {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Icon className="w-4 h-4" />}
                       {busy ? 'Executing...' : (armed ? ctrl.confirmLabel : ctrl.label)}
@@ -680,7 +680,7 @@ export default function TdWave2OperationsDrawer({
                         variant="ghost"
                         size="sm"
                         onClick={() => setPendingRoomAction('')}
-                        className="min-h-[38px] px-3 text-xs font-semibold"
+                        className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-semibold"
                       >
                         Cancel
                       </SatinButton>
@@ -705,7 +705,7 @@ export default function TdWave2OperationsDrawer({
                   disabled={auditEntries.length === 0}
                   data-testid="td-audit-export-csv-btn"
                   onClick={handleExportAuditCsv}
-                  className="min-h-[36px] px-3 text-xs font-bold inline-flex items-center gap-1.5"
+                  className="min-h-[44px] sm:min-h-[36px] px-3 text-xs font-bold inline-flex items-center gap-1.5"
                 >
                   <Download className="w-3.5 h-3.5" aria-hidden="true" />
                   Export Audit CSV
@@ -715,7 +715,7 @@ export default function TdWave2OperationsDrawer({
                   size="sm"
                   data-testid="td-audit-print-btn"
                   onClick={handlePrintAuditLog}
-                  className="min-h-[36px] px-3 text-xs font-bold inline-flex items-center gap-1.5"
+                  className="min-h-[44px] sm:min-h-[36px] px-3 text-xs font-bold inline-flex items-center gap-1.5"
                 >
                   <Printer className="w-3.5 h-3.5" aria-hidden="true" />
                   Print Audit Log

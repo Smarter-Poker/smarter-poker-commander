@@ -1418,7 +1418,7 @@ export default function TablesDisplay() {
                               <div style={{
                                 position: 'absolute', top: -4, right: -4,
                                 width: sp(22, 10), height: sp(22, 10), borderRadius: '50%',
-                                background: (seat.player.missed_blinds >= 2) ? '#EF4444' : '#1054AE',
+                                background: (seat.player.missed_blinds >= 2) ? '#DC2626' : '#1054AE',
                                 border: '2px solid #040D18',
                                 display: 'flex', alignItems: 'center', justifyContent: 'center',
                                 fontSize: sp(10, 6), fontWeight: 900, color: seat.player.missed_blinds >= 2 ? '#fff' : '#040D18',

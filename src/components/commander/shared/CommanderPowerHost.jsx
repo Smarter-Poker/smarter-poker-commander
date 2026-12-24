@@ -2302,7 +2302,7 @@ export default function CommanderPowerHost() {
         <div
           role="status"
           className="fixed top-16 right-4 z-[70] px-4 py-2.5 rounded-xl text-white text-xs font-bold shadow-2xl flex items-center gap-2 print:hidden"
-          style={{ background: bannerToast.type === 'success' ? '#0C55C0' : '#EF4444' }}
+          style={{ background: bannerToast.type === 'success' ? '#0C55C0' : '#DC2626' }}
         >
           <span>{bannerToast.text}</span>
           <button type="button" onClick={() => setBannerToast(null)} aria-label="Dismiss Notice" className="p-0.5">

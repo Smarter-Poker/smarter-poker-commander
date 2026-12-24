@@ -350,8 +350,8 @@ function Wave8ClockEnterpriseSuite({
           <span
             className="px-2 py-0.5 rounded text-[10px] font-bold uppercase"
             style={{
-              background: preflight && !preflight.all_green ? '#EF4444' : '#1054AE',
-              color: '#F2F7FF',
+              background: preflight && !preflight.all_green ? '#DC2626' : '#1054AE',
+              color: '#FFFFFF',
             }}
           >
             {preflight ? `Pre-Flight ${preflight.passed_count}/${preflight.total_checks}` : 'Pre-Flight Not Read'}
@@ -359,7 +359,7 @@ function Wave8ClockEnterpriseSuite({
           {overlayVelocity.projected_overlay > 0 && (
             <span
               className="px-2 py-0.5 rounded text-[10px] font-bold uppercase"
-              style={{ background: '#EF4444', color: '#F2F7FF' }}
+              style={{ background: '#DC2626', color: '#FFFFFF' }}
             >
               Overlay Risk {formatMoney(overlayVelocity.projected_overlay)}
             </span>
@@ -420,7 +420,7 @@ function Wave8ClockEnterpriseSuite({
               {preflight && (
                 <span
                   className="px-2 py-0.5 rounded text-[10px] font-bold uppercase"
-                  style={{ background: preflight.ready_to_start ? '#1054AE' : '#EF4444', color: '#F2F7FF' }}
+                  style={{ background: preflight.ready_to_start ? '#1054AE' : '#DC2626', color: '#FFFFFF' }}
                 >
                   {preflight.all_green ? 'All Green' : preflight.ready_to_start ? 'Ready (Warnings)' : `${preflight.blocker_count} Blocker${preflight.blocker_count === 1 ? '' : 's'}`}
                 </span>
@@ -493,8 +493,8 @@ function Wave8ClockEnterpriseSuite({
               <span
                 className="px-2 py-0.5 rounded text-[10px] font-bold uppercase"
                 style={{
-                  background: overlayVelocity.risk_level === 'covered' ? '#1054AE' : '#EF4444',
-                  color: '#F2F7FF',
+                  background: overlayVelocity.risk_level === 'covered' ? '#1054AE' : '#DC2626',
+                  color: '#FFFFFF',
                 }}
               >
                 {overlayVelocity.risk_level === 'covered'
@@ -529,7 +529,7 @@ function Wave8ClockEnterpriseSuite({
               </span>
               <span
                 className="px-2 py-0.5 rounded text-[10px] font-bold uppercase"
-                style={{ background: floorplan.needs_balance ? '#EF4444' : '#1054AE', color: '#F2F7FF' }}
+                style={{ background: floorplan.needs_balance ? '#DC2626' : '#1054AE', color: '#FFFFFF' }}
               >
                 {floorplan.table_count} Tables · Δ {floorplan.imbalance_delta}
               </span>
@@ -913,7 +913,7 @@ function Wave8ReportsAndResultsSuite({
               </span>
               <span
                 className="px-2 py-0.5 rounded text-[10px] font-bold uppercase"
-                style={{ background: form5754.w2g_forms_required > 0 ? '#EF4444' : '#1054AE', color: '#F2F7FF' }}
+                style={{ background: form5754.w2g_forms_required > 0 ? '#DC2626' : '#1054AE', color: '#FFFFFF' }}
               >
                 {form5754.w2g_forms_required} W-2G Required
               </span>

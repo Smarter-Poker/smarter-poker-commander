@@ -1350,7 +1350,8 @@ export function FullscreenTableChrome({
             disabled={h4hBusy}
             data-testid="fullscreen-h4h-complete-btn"
             onClick={handleToggleFullscreenH4h}
-            style={{ minHeight: 40, padding: '6px 14px', fontSize: 12, fontWeight: 800 }}
+            className="min-h-[44px] sm:min-h-[40px]"
+            style={{ padding: '6px 14px', fontSize: 12, fontWeight: 800 }}
           >
             {h4hComplete ? <CheckCircle size={15} aria-hidden="true" /> : <Hand size={15} aria-hidden="true" />}
             {h4hBusy ? 'Syncing...' : h4hComplete ? 'Hand Complete (Tap To Undo)' : 'Hand Complete'}
@@ -1385,7 +1386,8 @@ export function FullscreenTableChrome({
                 pressed={active}
                 disabled={breakReadyBusy}
                 onClick={() => handleToggleFullscreenBreakReady(item.key)}
-                style={{ minHeight: 38, padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
+                className="min-h-[44px] sm:min-h-[38px]"
+                style={{ padding: '4px 10px', fontSize: 11, fontWeight: 800 }}
               >
                 {active && <CheckCircle size={13} aria-hidden="true" />}
                 {item.label}
@@ -1743,7 +1745,7 @@ export function FullscreenTableChrome({
               size="sm"
               data-testid="fullscreen-print-move-slip-btn"
               onClick={() => { haptic(); onPrintMoveSlip(toast.moveSlip); }}
-              style={{ minHeight: 36 }}
+              className="min-h-[44px] sm:min-h-[36px]"
             >
               <Printer size={14} aria-hidden="true" /> Print Move Slip
             </SatinButton>
@@ -1796,7 +1798,8 @@ export function FullscreenTableChrome({
               disabled={Boolean(momentBusyKey)}
               data-testid={`fullscreen-moment-${m.key}`}
               onClick={() => handleTagFullscreenFeatureMoment(m.key, m.label)}
-              style={{ minHeight: 38, padding: '4px 12px', fontSize: 12, fontWeight: 800 }}
+              className="min-h-[44px] sm:min-h-[38px]"
+              style={{ padding: '4px 12px', fontSize: 12, fontWeight: 800 }}
             >
               {momentBusyKey === m.key ? 'Tagging...' : m.label}
             </SatinButton>
@@ -1805,7 +1808,8 @@ export function FullscreenTableChrome({
             variant="ghost"
             size="sm"
             onClick={() => setMomentStripOpen(false)}
-            style={{ minHeight: 38, padding: '4px 8px' }}
+            className="min-h-[44px] sm:min-h-[38px]"
+            style={{ padding: '4px 8px' }}
           >
             <X size={14} aria-hidden="true" />
           </SatinButton>

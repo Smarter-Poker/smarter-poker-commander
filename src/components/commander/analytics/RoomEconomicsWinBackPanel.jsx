@@ -1013,7 +1013,7 @@ export default function RoomEconomicsWinBackPanel({
                     onClick={() => setConfirmOpen(false)}
                     disabled={queuing}
                     aria-label="Close Confirmation Drawer"
-                    className="min-h-[36px] min-w-[36px] p-1.5"
+                    className="min-h-[44px] sm:min-h-[36px] min-w-[36px] p-1.5"
                   >
                     <X size={16} />
                   </SatinButton>
@@ -1048,7 +1048,7 @@ export default function RoomEconomicsWinBackPanel({
                     size="sm"
                     onClick={() => setConfirmOpen(false)}
                     disabled={queuing}
-                    className="min-h-[40px] px-4 text-xs font-semibold"
+                    className="min-h-[44px] sm:min-h-[40px] px-4 text-xs font-semibold"
                   >
                     Cancel
                   </SatinButton>
@@ -1057,7 +1057,7 @@ export default function RoomEconomicsWinBackPanel({
                     size="sm"
                     onClick={handleQueueCampaign}
                     disabled={queuing}
-                    className="min-h-[40px] px-4 text-xs font-bold inline-flex items-center gap-1.5"
+                    className="min-h-[44px] sm:min-h-[40px] px-4 text-xs font-bold inline-flex items-center gap-1.5"
                   >
                     {queuing ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
                     Confirm & Queue Campaign

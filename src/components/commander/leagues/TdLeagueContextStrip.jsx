@@ -291,7 +291,7 @@ export default function TdLeagueContextStrip({
           variant="secondary"
           size="sm"
           onClick={openLeagueConsole}
-          className="min-h-[36px] px-3 py-1 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+          className="min-h-[44px] sm:min-h-[36px] px-3 py-1 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
         >
           {mode === 'register' ? 'League Roster' : 'League Standings'}
           <ExternalLink className="w-3 h-3 text-[#BDD0E2]" aria-hidden="true" />

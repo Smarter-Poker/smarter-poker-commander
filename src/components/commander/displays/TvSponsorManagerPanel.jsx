@@ -376,7 +376,7 @@ export default function TvSponsorManagerPanel({ venueId, onToast, canViewReport 
                   disabled={draft.time_windows.length >= SPONSOR_WINDOWS_MAX}
                   data-testid="add-sponsor-window"
                   onClick={() => setDraft((p) => ({ ...p, time_windows: [...p.time_windows, { ...BLANK_WINDOW, days: [] }] }))}
-                  className="min-h-[36px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+                  className="min-h-[44px] sm:min-h-[36px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
                 >
                   <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                   Add Time Window
@@ -396,7 +396,7 @@ export default function TvSponsorManagerPanel({ venueId, onToast, canViewReport 
                         key={d.value}
                         selected={w.days.includes(d.value)}
                         onClick={() => toggleWindowDay(index, d.value)}
-                        className="min-h-[32px] min-w-[44px] px-2 text-[11px] font-bold"
+                        className="min-h-[44px] sm:min-h-[32px] min-w-[44px] px-2 text-[11px] font-bold"
                       >
                         {d.label}
                       </SatinChip>
@@ -427,7 +427,7 @@ export default function TvSponsorManagerPanel({ venueId, onToast, canViewReport 
                     size="sm"
                     aria-label={`Remove Window ${index + 1}`}
                     onClick={() => setDraft((p) => ({ ...p, time_windows: p.time_windows.filter((_, i) => i !== index) }))}
-                    className="min-h-[32px] min-w-[32px] px-2 ml-auto flex items-center justify-center"
+                    className="min-h-[44px] sm:min-h-[32px] min-w-[32px] px-2 ml-auto flex items-center justify-center"
                   >
                     <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                   </SatinButton>
@@ -440,7 +440,7 @@ export default function TvSponsorManagerPanel({ venueId, onToast, canViewReport 
                 variant="secondary"
                 size="sm"
                 disabled={saving} onClick={closeForm}
-                className="min-h-[40px] px-3.5 text-xs font-semibold"
+                className="min-h-[44px] sm:min-h-[40px] px-3.5 text-xs font-semibold"
               >
                 Cancel
               </SatinButton>
@@ -450,7 +450,7 @@ export default function TvSponsorManagerPanel({ venueId, onToast, canViewReport 
                 size="sm"
                 disabled={saving || loadFailed}
                 data-testid="save-sponsor-ad-btn"
-                className="min-h-[40px] px-4 text-xs font-bold inline-flex items-center gap-1.5"
+                className="min-h-[44px] sm:min-h-[40px] px-4 text-xs font-bold inline-flex items-center gap-1.5"
               >
                 {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
                 {editingId ? 'Save Sponsor Schedule' : 'Save Sponsor Slot'}
@@ -515,7 +515,7 @@ export default function TvSponsorManagerPanel({ venueId, onToast, canViewReport 
                     data-testid="edit-sponsor-btn"
                     aria-label={`Edit Sponsor ${slot.title}`}
                     onClick={() => openEdit(slot)}
-                    className="min-h-[38px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+                    className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
                   >
                     <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
                     Edit
@@ -524,7 +524,7 @@ export default function TvSponsorManagerPanel({ venueId, onToast, canViewReport 
                     selected={slot.schedule_mode === 'tournament_break'}
                     disabled={saving || loadFailed || showForm}
                     onClick={() => handleCycleScheduleMode(slot)}
-                    className="min-h-[38px] px-3 text-xs font-semibold"
+                    className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-semibold"
                   >
                     Cycle Schedule
                   </SatinChip>
@@ -534,7 +534,7 @@ export default function TvSponsorManagerPanel({ venueId, onToast, canViewReport 
                     disabled={saving || loadFailed || showForm}
                     aria-label={`Delete Sponsor Slot ${slot.title}`}
                     onClick={() => handleRemoveSlot(slot.id)}
-                    className="min-h-[38px] min-w-[38px] px-2 flex items-center justify-center"
+                    className="min-h-[44px] sm:min-h-[38px] min-w-[38px] px-2 flex items-center justify-center"
                   >
                     <Trash2 className="w-4 h-4" aria-hidden="true" />
                   </SatinButton>

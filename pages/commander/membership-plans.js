@@ -744,7 +744,7 @@ export default function MembershipPlansPage() {
         className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         innerClassName="max-w-4xl mx-auto"
       >
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {venueId && (
             <SatinButton variant="secondary"
               type="button"
@@ -988,7 +988,7 @@ export default function MembershipPlansPage() {
                         <div className="mp-plan__actions">
                           <button
                             type="button"
-                            className="sd-button"
+                            className="sd-button inline-flex items-center gap-1.5"
                             disabled={togglingAutoRenewId === String(plan.id)}
                             onClick={() => handleSaveAutoRenew(plan, !autoRenewOn)}
                             aria-label={`Toggle Auto-Renew For ${plan.name || plan.tier}`}
@@ -1000,7 +1000,7 @@ export default function MembershipPlansPage() {
                           </button>
                           <button
                             type="button"
-                            className="sd-button"
+                            className="sd-button inline-flex items-center gap-1.5"
                             onClick={() => openAutoRenewModal(plan)}
                             aria-label={`Open Self-Renewal QR For ${plan.name || plan.tier}`}
                           >
@@ -1008,7 +1008,7 @@ export default function MembershipPlansPage() {
                           </button>
                           <button
                             type="button"
-                            className="sd-button"
+                            className="sd-button inline-flex items-center gap-1.5"
                             onClick={() => startEdit(plan)}
                             aria-label={`Edit ${plan.name || plan.tier} Plan`}
                           >
@@ -1016,7 +1016,7 @@ export default function MembershipPlansPage() {
                           </button>
                           <button
                             type="button"
-                            className="sd-button"
+                            className="sd-button inline-flex items-center gap-1.5"
                             disabled={savingId === plan.id}
                             onClick={() => handleToggleActive(plan)}
                             aria-label={isInactive ? `Activate ${plan.name || plan.tier}` : `Deactivate ${plan.name || plan.tier}`}
@@ -1211,7 +1211,7 @@ export default function MembershipPlansPage() {
               size="sm"
               disabled={creating}
               onClick={dismissCreate}
-              className="min-h-[36px] min-w-[36px] p-1.5"
+              className="min-h-[44px] sm:min-h-[36px] min-w-[36px] p-1.5"
               aria-label="Close Custom Plan Modal"
             >
               <X className="w-5 h-5" />
@@ -1401,7 +1401,7 @@ export default function MembershipPlansPage() {
               size="sm"
               disabled={Boolean(togglingAutoRenewId)}
               onClick={() => setShowAutoRenewModal(false)}
-              className="min-h-[36px] min-w-[36px] p-1.5"
+              className="min-h-[44px] sm:min-h-[36px] min-w-[36px] p-1.5"
               aria-label="Close Auto-Renew Modal"
             >
               <X className="w-5 h-5" />

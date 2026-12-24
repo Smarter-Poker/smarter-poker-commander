@@ -300,8 +300,8 @@ export function TdClockWave4Panel({
           <span
             className="px-2 py-0.5 rounded text-[11px] font-bold"
             style={{
-              background: paceTelemetry.overflowAlert ? '#EF4444' : '#0D192E',
-              color: '#F2F7FF',
+              background: paceTelemetry.overflowAlert ? '#DC2626' : '#0D192E',
+              color: '#FFFFFF',
               border: '1px solid #1E3A5F',
             }}
           >
@@ -544,7 +544,7 @@ export function TdDealersStringAndTokesPanel({
             variant="primary"
             disabled={advancing || combinedRoster.length === 0}
             onClick={handleAdvanceString}
-            className="min-h-[42px] px-3 py-2 text-xs font-bold flex items-center justify-center gap-1.5"
+            className="min-h-[44px] sm:min-h-[42px] px-3 py-2 text-xs font-bold flex items-center justify-center gap-1.5"
           >
             {advancing ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRightLeft className="w-4 h-4" />}
             {advancing ? 'Advancing String...' : 'Advance Dealer String'}
@@ -553,7 +553,7 @@ export function TdDealersStringAndTokesPanel({
             variant="secondary"
             disabled={settling || rotationPlan.tokeSettlement.length === 0 || rotationPlan.tokePool <= 0}
             onClick={handleSettleTokes}
-            className="min-h-[42px] px-3 py-2 text-xs font-bold flex items-center justify-center gap-1.5"
+            className="min-h-[44px] sm:min-h-[42px] px-3 py-2 text-xs font-bold flex items-center justify-center gap-1.5"
           >
             {settling ? <Loader2 className="w-4 h-4 animate-spin" /> : <DollarSign className="w-4 h-4" />}
             {settling ? 'Settling Tokes...' : `Settle Toke Pool ($${rotationPlan.totalDistributed.toFixed(2)})`}
@@ -1083,8 +1083,8 @@ export function TdPayoutsWave4Section({
             <span
               className="px-2 py-0.5 rounded text-[11px] font-bold"
               style={{
-                background: taxSummary.requiresForm5754 ? '#EF4444' : '#0D192E',
-                color: '#F2F7FF',
+                background: taxSummary.requiresForm5754 ? '#DC2626' : '#0D192E',
+                color: '#FFFFFF',
               }}
             >
               {taxSummary.requiresForm5754 ? 'IRS Form 5754 Required' : 'Single-Recipient Filing'}
@@ -1268,8 +1268,8 @@ export function TdReportsWave4Section({
           <span
             className="px-2 py-0.5 rounded text-[11px] font-bold"
             style={{
-              background: bountyReconciliation.balanced ? '#0D192E' : '#EF4444',
-              color: '#F2F7FF',
+              background: bountyReconciliation.balanced ? '#0D192E' : '#DC2626',
+              color: '#FFFFFF',
             }}
           >
             {bountyReconciliation.balanced
@@ -1605,8 +1605,8 @@ export function TdRegisterWave4Panel({
             <span
               className="px-2 py-0.5 rounded text-[11px] font-bold"
               style={{
-                background: qualification.qualified ? '#1054AE' : '#EF4444',
-                color: '#F2F7FF',
+                background: qualification.qualified ? '#1054AE' : '#DC2626',
+                color: '#FFFFFF',
               }}
             >
               {qualification.tier === 'full_freeroll'

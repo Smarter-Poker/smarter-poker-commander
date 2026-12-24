@@ -688,7 +688,7 @@ export function WaitlistDeskSettingsModal({
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#0C55C0' : '#EF4444',
+          background: toast.type === 'success' ? '#0C55C0' : '#DC2626',
           color: '#FFFFFF', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.45)',
           display: 'flex', alignItems: 'center', gap: 8, maxWidth: 360,

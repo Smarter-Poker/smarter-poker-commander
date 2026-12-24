@@ -1547,7 +1547,7 @@ export default function MarketplacePage() {
             size="sm"
             onClick={() => setToast(null)}
             aria-label="Dismiss Notification"
-            className="ml-2 min-h-[32px] min-w-[32px] p-1 text-white/90 hover:text-white"
+            className="ml-2 min-h-[44px] sm:min-h-[32px] min-w-[32px] p-1 text-white/90 hover:text-white"
           >
             <X className="w-4 h-4" />
           </SatinButton>

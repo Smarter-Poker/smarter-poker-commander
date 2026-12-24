@@ -195,7 +195,7 @@ export function TopPlayersTable({ players }) {
   }
 
   return (
-    <div className="overflow-x-auto">
+    <div className="overflow-x-auto" tabIndex={0} role="group" aria-label="Chart">
       <table className="w-full">
         <thead>
           <tr className="border-b border-[#445E77]">
