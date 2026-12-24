@@ -207,7 +207,7 @@ describe('domain and login evidence are reported together', () => {
     const workflow = readFileSync(new URL('../../.github/workflows/login-bridge-probe.yml', import.meta.url), 'utf8');
     for (const source of [cli, route]) {
       expect(source).toMatch(/runLoginBridgeObservation\(/);
-      expect(source).toMatch(/\(probeOptions\) => runLoginBridgeProbe\(probeOptions\)/);
+      expect(source).toMatch(/\(probeOptions\) => runLoginBridgeProbe\(\{ fetchImpl: steadyRead\(\), \.\.\.probeOptions \}\)/);
     }
     expect(cli).toContain('incident_kind=${report.incidentKind}');
     expect(route).toContain('incident_kind: report.incidentKind');

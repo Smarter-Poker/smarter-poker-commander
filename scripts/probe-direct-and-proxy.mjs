@@ -20,6 +20,7 @@
  *   PROXY_ORIGIN=https://smarter.poker
  */
 import { pathToFileURL } from 'node:url';
+import { steadyRead } from '../src/lib/probe/steadyRead.mjs';
 
 export const DEFAULT_DIRECT_ORIGIN = 'https://commander.smarter.poker';
 export const DEFAULT_PROXY_ORIGIN = 'https://smarter.poker';
@@ -139,7 +140,7 @@ export async function runDirectAndProxyProbe({
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
-  runDirectAndProxyProbe()
+  runDirectAndProxyProbe({ fetchImpl: steadyRead() })
     .then((result) => {
       if (!result.ok) {
         console.error(`[direct-and-proxy-probe] FAILED (${result.failures.length} issue(s), version=${result.version}):`);
