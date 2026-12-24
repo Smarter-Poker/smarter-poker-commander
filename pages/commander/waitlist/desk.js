@@ -1027,14 +1027,17 @@ export default function WaitlistDesk() {
     if (actionLock || actionLockRef.current) return;
     setDeskActionLock(entry.id);
     try {
-      const res = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
+      // Saved on this device when the internet is down, and sent with the time
+      // the player really arrived: sending it twice sets the same time.
+      const { resilientWrite } = await import('../../../src/lib/commander/resilientWrite');
+      const result = await resilientWrite(`/api/commander/waitlist/${entry.id}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ checked_in_at: new Date().toISOString() })
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success) {
-        showBanner('none', `Check-In Failed: ${extractApiError(json, `Request Failed (${res.status})`)}`);
+        body: { checked_in_at: new Date().toISOString() },
+      }, { actionType: 'waitlist_checkin', label: `Arrived: ${titleCase(entry.player_name)}`, recordConflict: false });
+      if (result.queuedOffline) {
+        showBanner('sent', `Offline: ${titleCase(entry.player_name)} Arrival Saved, Will Sync When Reconnected`);
+      } else if (!result.ok || !result.data?.success) {
+        showBanner('none', `Check-In Failed: ${result.error || 'Please Try Again'}`);
       } else {
         showBanner('sent', `${titleCase(entry.player_name)} Marked Arrived`);
       }

@@ -8,7 +8,7 @@ import { Calculator, ChevronDown, Loader2, RefreshCw, Vault, X } from 'lucide-re
 import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
 import { SatinInput } from '../shared/SatinForms';
 import StaffPinModal from '../shared/StaffPinModal';
-import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { cageFetch as commanderFetch } from '../../../lib/commander/cageFetch';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { apiData, apiFailed, asArray, extractErrorMessage, readJson } from '../../../lib/commander/apiShape';
 import { createMoneyAttempts, ATTEMPT_UNKNOWN_TEXT } from '../../../lib/commander/moneyAttempt';

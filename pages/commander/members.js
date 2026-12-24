@@ -1189,12 +1189,30 @@ export default function MembersPage() {
     // A new check-in starts clean: the previous member's league strip must
     // never sit under someone else's check-in (or a failed one).
     setCheckinLeague(null);
+    // The server counts this ID once, so a check-in saved offline after a lost
+    // answer is still one visit.
+    const operationId = globalThis.crypto?.randomUUID?.();
+    const saveOffline = async () => {
+      const { queueOfflineCheckin } = await import('../../src/lib/commander/offlineEnqueue');
+      const saved = await queueOfflineCheckin(m, operationId);
+      setToast(saved.ok
+        ? { type: 'success', text: 'Offline: Check-In Saved, Will Sync When Reconnected' }
+        : { type: 'error', text: saved.error });
+      if (saved.ok) setShowScanModal(false);
+    };
     try {
-      const res = await commanderFetch('/api/commander/members/checkin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ member_id: m.id }),
-      });
+      if (navigator.onLine === false) return await saveOffline();
+      let res;
+      try {
+        res = await commanderFetch('/api/commander/members/checkin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ member_id: m.id, operation_id: operationId }),
+        });
+      } catch (err) {
+        if (err?.name === 'TypeError') return await saveOffline();
+        throw err;
+      }
       const json = await readJson(res);
       if (!res.ok || !json?.success) {
         setToast({ type: 'error', text: extractErrText(json, 'Check-In Failed') });

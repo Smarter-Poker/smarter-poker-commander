@@ -4,6 +4,7 @@ import { useConfirmationClub } from '../../../lib/commander/clubConfirmation';
 import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
 import { SatinInput } from '../shared/SatinForms';
 import { resolveTxType } from './cashierUtils';
+import { cageOffline, OFFLINE_CAGE_TEXT } from '../../../lib/commander/cageFetch';
 import { PIN_PAD_KEYS } from '../../../lib/commander/usePinPadKeys';
 import { DialogHead, CashierPinSubmitButton } from './CashierDialogParts';
 import { CashierTransactionLogPanel } from './CashierTransactionLogPanel';
@@ -52,7 +53,8 @@ export function CashierSuccessOverlay({ successOverlay }) {
 
 export function CashierPinKeypad({ pinDigits, pinError, pinVerifying, onDigit, onDelete, onSubmit, onClose, color = '#0C55C0' }) {
   const club = useConfirmationClub();
-  const canSubmit = !pinVerifying && pinDigits.length === 4 && Boolean(color);
+  const offline = cageOffline();
+  const canSubmit = !offline && !pinVerifying && pinDigits.length === 4 && Boolean(color);
   return (
     <SatinDialog
       id="cashier-pin-keypad"
@@ -78,7 +80,8 @@ export function CashierPinKeypad({ pinDigits, pinError, pinVerifying, onDigit, o
             />
           ))}
         </div>
-        {pinError && <p role="alert" className={`${dlg.alertText} ${dlg.hintCenter}`}>{pinError}</p>}
+        {offline && <p role="alert" className={`${dlg.alertText} ${dlg.hintCenter}`}>{OFFLINE_CAGE_TEXT}</p>}
+        {pinError && !offline && <p role="alert" className={`${dlg.alertText} ${dlg.hintCenter}`}>{pinError}</p>}
         {pinVerifying ? (
           <div className={dlg.status}>
             <Loader2 className="w-6 h-6 animate-spin" aria-hidden="true" />

@@ -9,7 +9,7 @@
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { ShieldAlert, Calculator, Vault, X, CheckCircle2, AlertTriangle } from 'lucide-react';
-import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { cageFetch as commanderFetch } from '../../../lib/commander/cageFetch';
 import { apiData, asArray, apiFailed, readJson } from '../../../lib/commander/apiShape';
 import { ATTEMPT_UNKNOWN_TEXT, createMoneyAttempts } from '../../../lib/commander/moneyAttempt';
 import { sendMoneyAttempt } from '../../../lib/commander/moneyAttemptSend';

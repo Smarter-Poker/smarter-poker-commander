@@ -13,7 +13,7 @@ import {
   Coins, ArrowRight, CheckCircle2, X, Plus, RefreshCw, Printer,
   Lock, ShieldCheck, AlertTriangle, Loader2, Ban, ArrowDownLeft, Layers,
 } from 'lucide-react';
-import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { cageFetch as commanderFetch } from '../../../lib/commander/cageFetch';
 import { apiData, asArray, apiFailed, readJson } from '../../../lib/commander/apiShape';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import useClubBranding from '../../../lib/commander/useClubBranding';

@@ -12,7 +12,7 @@ import { Loader2, RefreshCw, Search, TicketX, X } from 'lucide-react';
 import { SatinButton, SatinChip, SatinDialog, SatinPanel } from '../shared/Satin';
 import { SatinInput, SatinSelect } from '../shared/SatinForms';
 import StaffPinModal from '../shared/StaffPinModal';
-import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { cageFetch as commanderFetch } from '../../../lib/commander/cageFetch';
 import { apiData, apiFailed, extractErrorMessage, readJson } from '../../../lib/commander/apiShape';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { MANAGER_ROLES } from '../../../lib/commander/roleGuard';

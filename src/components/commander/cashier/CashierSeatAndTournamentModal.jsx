@@ -27,7 +27,7 @@ import { cashierPlayerAlerts } from '../../../lib/commander/cashierVenueMode';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import { X, Loader2, Armchair, Trophy, Printer, RefreshCw } from 'lucide-react';
-import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { cageFetch as commanderFetch, cageOffline, OFFLINE_CAGE_TEXT } from '../../../lib/commander/cageFetch';
 import { apiData, readJson } from '../../../lib/commander/apiShape';
 import { getMemberCardQrPayload } from '../../../lib/commander/memberCardQr';
 import { classifyHardwareScan, extractSatelliteVoucherToken } from '../../../lib/commander/hardwareWedge';
@@ -494,6 +494,8 @@ export default function CashierSeatAndTournamentModal({
     }
     const isWalkUp = !selectedPlayer;
     if (registerInFlightRef.current) return;
+    // Stopped before the attempt's stored key is touched: an earlier press may still be owed an answer.
+    if (cageOffline()) { setErrorMsg(OFFLINE_CAGE_TEXT); return; }
     registerInFlightRef.current = true;
     setSubmitting(true);
     setErrorMsg('');

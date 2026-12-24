@@ -64,6 +64,8 @@ import {
 import { playToneSequence } from '../../../lib/commander/soundEngine';
 import { qrImageUrl } from '../../../lib/commander/qrSymbol';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { cageFetch } from '../../../lib/commander/cageFetch';
+import { ATTEMPT_UNKNOWN_TEXT } from '../../../lib/commander/moneyAttempt';
 import { getStaffData } from '../../../lib/commander/clientAuth';
 import { hasRole, PRINT_QUEUE_ROLES } from '../../../lib/commander/roleGuard';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
@@ -1895,7 +1897,7 @@ export default function AddMemberModal({
         requestFingerprint.current = fingerprint;
       }
 
-      const res = await commanderFetch('/api/commander/members/enroll', {
+      const res = await cageFetch('/api/commander/members/enroll', {
         method: 'POST',
         headers: { 'Idempotency-Key': `membership_${requestId.current}` },
         body: JSON.stringify({
@@ -2055,7 +2057,8 @@ export default function AddMemberModal({
         printOutcome,
       });
     } catch (err) {
-      setError(err?.message || 'Failed To Confirm Payment & Create Member');
+      // No answer: it may be recorded. The same press again carries the same ID.
+      setError(err?.name === 'TypeError' ? ATTEMPT_UNKNOWN_TEXT : err?.message || 'Failed To Confirm Payment & Create Member');
     } finally {
       saving.current = false;
       setSubmitting(false);

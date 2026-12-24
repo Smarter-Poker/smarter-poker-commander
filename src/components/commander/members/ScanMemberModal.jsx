@@ -308,7 +308,8 @@ export default function ScanMemberModal({
             setMember(outcome.member);
             setOfflineVerified(Boolean(outcome.offline));
             broadcastChange('members');
-            if (onMemberFound) onMemberFound(outcome.member);
+            // A profile needs the server. Offline, the member stays here with Check In.
+            if (onMemberFound && !outcome.offline) onMemberFound(outcome.member);
         } catch (err) {
             if (mountedRef.current) {
                 setError(err?.message || 'Member Not Found');

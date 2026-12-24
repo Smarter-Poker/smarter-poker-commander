@@ -657,7 +657,7 @@ describe('LAW Q.4 — Zero Dead /api/commander/offline/* URLs & Verified Offline
     });
 
     const flushResult = await flushOfflineQueue(mockFetch);
-    expect(flushResult).toEqual({ flushed: 1, failed: 0, remaining: 0 });
+    expect(flushResult).toEqual({ flushed: 1, failed: 0, held: 0, signInRequired: false, remaining: 0 });
     expect(fetched).toHaveLength(1);
     expect(fetched[0].url).toBe('/api/commander/waitlist');
     expect(fetched[0].init.headers['X-Idempotency-Key']).toBe('valid-idb-drain-test');
