@@ -26,8 +26,7 @@ import { DESK_CONFLICT_BODY, DESK_VERSION_COLUMNS, patchDeskKeyIfUnchanged } fro
 import { hasRecordedRoomOpening } from '../../src/lib/commander/roomOpening';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { normalizePromoCode } from '../../src/lib/commander/membershipLifecycle';
-import { awardReferral } from '../../src/lib/commander/loyaltyAwards';
-import { emitMemberEvent } from '../../src/lib/commander/memberEvents';
+import { afterMembershipSale } from '../../src/lib/commander/membershipSale';
 import {
   DEFAULT_DUAL_CUSTODY_THRESHOLD,
   refuseWithoutDualCustody as sharedRefuseWithoutDualCustody,
@@ -1006,8 +1005,7 @@ async function respondMembership(req, res, { data, error }, actor, action) {
     return res.status(500).json({ success: false, error: 'Membership Transaction Unconfirmed. Retry The Same Request.' });
   }
   const saved = normalizeRow(data.transaction);
-  if (action === 'cashier_membership' && data.member_id) await awardReferral(getSupabase(), saved.venue_id, data.member_id);
-  if (action === 'cashier_membership' && data.member_id) await emitMembershipSaleEvent(saved, data);
+  if (action === 'cashier_membership' && data.member_id) await afterMembershipSale(getSupabase(), saved, data);
   if (!data.replayed) await logAction({ action, category: 'cashier' }, {
     venueId: saved.venue_id, staffId: actor.id, targetId: saved.id, targetType: 'commander_cash_transactions',
     targetName: saved.player_name, metadata: { amount: saved.amount, method: saved.payment_method, memberId: data.member_id }, req,
@@ -1020,22 +1018,6 @@ async function respondMembership(req, res, { data, error }, actor, action) {
     membership_upgrade_credit: data.upgrade_credit ?? 0, membership_promo_discount: data.promo_discount ?? 0,
     membership_sale_kind: data.sale_kind || null,
     replayed: data.replayed,
-  });
-}
-
-// A renewal or a plan upgrade is announced on the member event stream
-// (src/lib/commander/memberEvents.js). Best effort; the sale's transaction id
-// is the dedupe key, so a replayed sale announces nothing twice.
-async function emitMembershipSaleEvent(saved, data) {
-  const type = data.sale_kind === 'renewal' ? 'membership.renewed' : data.sale_kind === 'upgrade' ? 'member.tier_upgraded' : null;
-  if (!type || !saved?.id) return;
-  await emitMemberEvent(getSupabase(), {
-    venueId: saved.venue_id, type, memberId: data.member_id, subjectId: saved.id, dedupeKey: `${type}:${saved.id}`,
-    payload: {
-      source: 'plan', plan_name: data.plan_name || null, tier: data.membership?.membership_tier || null,
-      amount: Number(saved.amount) || 0, expires_at: data.expires_at || null,
-      upgrade_credit: Number(data.upgrade_credit) || 0, promo_discount: Number(data.promo_discount) || 0,
-    },
   });
 }
 

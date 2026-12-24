@@ -6,19 +6,160 @@
  * their Email, Phone, and optional Name, and receives a single-use 6-character
  * code + scannable QR valid for 15 minutes at the front desk.
  * Strictly zero staff auth required, zero existing-member PII exposed.
+ *
+ * v2 (2026-12-13): when the club collects a Club Rules & Waiver at enrollment,
+ * the player can read it here (same text and version Add Member shows), tick
+ * I Agree and sign on a signature pad. The signature is optional; it travels
+ * with the pre-fill code and expires with it, and the desk then skips the
+ * waiver step for this player.
  */
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import {
-  Mail, Phone, User, ShieldCheck, AlertTriangle, Loader2, QrCode, Check, RotateCcw, Clock,
+  Mail, Phone, User, ShieldCheck, AlertTriangle, Loader2, QrCode, Check, RotateCcw, Clock, PenTool,
 } from 'lucide-react';
 import { suggestEmailCorrection } from '@smarter-poker/commander-shared/lib/commander/emailTypoCheck.mjs';
 import SEOHead from '../../src/components/seo/SEOHead';
 import { qrImageUrl } from '../../src/lib/commander/qrSymbol';
 import { apiData, readJson } from '../../src/lib/commander/apiShape';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
+import { PREFILL_WAIVER_MAX_DATA_URL, isPrefillSignatureShapeOk } from '../../src/lib/commander/prefillWaiver';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const MIN_SIGNATURE_STROKE_PX = 24;
+
+/** Encode the pad as a PNG data URL under the server cap (downscaled if needed). */
+function encodeSignatureCanvas(canvas) {
+  if (!canvas || typeof canvas.toDataURL !== 'function') return null;
+  let url = canvas.toDataURL('image/png');
+  if (url.length <= PREFILL_WAIVER_MAX_DATA_URL) return url;
+  const scaled = document.createElement('canvas');
+  const ratio = 600 / canvas.width;
+  scaled.width = 600;
+  scaled.height = Math.max(60, Math.round(canvas.height * ratio));
+  const ctx = scaled.getContext('2d');
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, scaled.width, scaled.height);
+  ctx.drawImage(canvas, 0, 0, scaled.width, scaled.height);
+  url = scaled.toDataURL('image/png');
+  return url.length <= PREFILL_WAIVER_MAX_DATA_URL ? url : null;
+}
+
+function WaiverSignaturePad({ padRef, onInkChange, disabled }) {
+  const canvasRef = useRef(null);
+  const drawingRef = useRef(false);
+  const lastRef = useRef(null);
+  const strokeRef = useRef(0);
+  const [hasInk, setHasInk] = useState(false);
+
+  const paintBlank = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const dpr = Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);
+    canvas.width = Math.max(280, Math.round((rect.width || 320) * dpr));
+    canvas.height = Math.max(100, Math.round((rect.height || 140) * dpr));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }, []);
+
+  // A pad that has just appeared is blank, whatever the page remembers: after a
+  // failed "Generate New Code" the form comes back with a new pad, and a stale
+  // "has ink" would send an empty white picture as the player's signature.
+  useEffect(() => {
+    paintBlank();
+    onInkChange(false);
+  }, [paintBlank, onInkChange]);
+
+  const clear = useCallback(() => {
+    paintBlank();
+    strokeRef.current = 0;
+    setHasInk(false);
+    onInkChange(false);
+  }, [paintBlank, onInkChange]);
+
+  useEffect(() => {
+    if (!padRef) return undefined;
+    padRef.current = {
+      encode: () => (strokeRef.current >= MIN_SIGNATURE_STROKE_PX ? encodeSignatureCanvas(canvasRef.current) : null),
+      clear,
+    };
+    return () => { padRef.current = null; };
+  }, [padRef, clear]);
+
+  const point = (e) => {
+    const c = canvasRef.current;
+    const r = c.getBoundingClientRect();
+    return { x: (e.clientX - r.left) * (c.width / (r.width || 1)), y: (e.clientY - r.top) * (c.height / (r.height || 1)) };
+  };
+  const down = (e) => {
+    if (disabled) return;
+    e.preventDefault();
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    drawingRef.current = true;
+    lastRef.current = point(e);
+  };
+  const move = (e) => {
+    if (!drawingRef.current) return;
+    const c = canvasRef.current;
+    const p = point(e);
+    const l = lastRef.current || p;
+    const ctx = c.getContext('2d');
+    const scale = c.width / (c.getBoundingClientRect().width || c.width);
+    ctx.strokeStyle = '#0A1829';
+    ctx.lineWidth = 2.5 * scale;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(l.x, l.y);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+    strokeRef.current += Math.hypot(p.x - l.x, p.y - l.y) / (scale || 1);
+    if (!hasInk && strokeRef.current >= MIN_SIGNATURE_STROKE_PX) {
+      setHasInk(true);
+      onInkChange(true);
+    }
+    lastRef.current = p;
+  };
+  const up = () => { drawingRef.current = false; lastRef.current = null; };
+
+  return (
+    <div className="space-y-1.5">
+      <div className="relative rounded-lg overflow-hidden border border-[#5A7590] bg-white">
+        <canvas
+          ref={canvasRef}
+          data-testid="prefill-waiver-signature-canvas"
+          aria-label="Signature Pad"
+          onPointerDown={down}
+          onPointerMove={move}
+          onPointerUp={up}
+          onPointerCancel={up}
+          style={{ touchAction: 'none' }}
+          className="block w-full h-36"
+        />
+        {!hasInk && (
+          <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-sm text-[#5A7590]">
+            Sign Here With Your Finger
+          </span>
+        )}
+      </div>
+      <div className="flex justify-end">
+        <SatinButton
+          variant="ghost"
+          size="sm"
+          type="button"
+          data-testid="prefill-waiver-clear-button"
+          onClick={clear}
+          className="px-3 py-1.5 text-xs min-h-[44px]"
+        >
+          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" /> Clear Signature
+        </SatinButton>
+      </div>
+    </div>
+  );
+}
 
 function formatCountdownMMSS(totalSeconds) {
   const sec = Math.max(0, Math.floor(Number(totalSeconds) || 0));
@@ -60,6 +201,15 @@ export default function LobbyMemberPrefillPage() {
   const [result, setResult] = useState(null);
   const [secondsLeft, setSecondsLeft] = useState(null);
 
+  // Optional pre-signed Club Rules & Waiver ({ version, text } from the club, or null).
+  const [waiver, setWaiver] = useState(null);
+  const [waiverAgree, setWaiverAgree] = useState(false);
+  const [waiverHasInk, setWaiverHasInk] = useState(false);
+  const [padNonce, setPadNonce] = useState(0);
+  const padRef = useRef(null);
+  // Signature captured at the last submit, reused by "Generate New Code".
+  const signedWaiverRef = useRef(null);
+
   useEffect(() => {
     if (!router.isReady) return undefined;
     if (!venueId) {
@@ -87,6 +237,8 @@ export default function LobbyMemberPrefillPage() {
         }
         const d = apiData(json);
         setVenueName(d.venue_name || 'Club Commander');
+        const w = d.waiver && typeof d.waiver === 'object' ? d.waiver : null;
+        setWaiver(w && typeof w.version === 'string' && typeof w.text === 'string' ? { version: w.version, text: w.text } : null);
       })
       .catch((err) => {
         if (!active || err?.name === 'AbortError') return;
@@ -139,8 +291,45 @@ export default function LobbyMemberPrefillPage() {
     }
   }, [result?.qr_payload]);
 
-  const submitPrefill = useCallback(async () => {
+  const resetWaiverPad = useCallback(() => {
+    signedWaiverRef.current = null;
+    setWaiverAgree(false);
+    setWaiverHasInk(false);
+    setPadNonce((n) => n + 1);
+  }, []);
+
+  const submitPrefill = useCallback(async ({ reuseSignature = false } = {}) => {
     if (submitting || !venueId) return;
+    let waiverFields = {};
+    if (reuseSignature) {
+      if (signedWaiverRef.current) waiverFields = signedWaiverRef.current;
+    } else if (waiver && (waiverAgree || waiverHasInk)) {
+      if (!waiverAgree) {
+        setResult(null);
+        setFormError('Tick I Agree To Pre-Sign The Waiver, Or Clear Your Signature To Sign At The Desk');
+        return;
+      }
+      if (!waiverHasInk) {
+        setResult(null);
+        setFormError('Sign The Waiver, Or Untick I Agree To Sign At The Desk');
+        return;
+      }
+      if (!firstName.trim() || !lastName.trim()) {
+        setResult(null);
+        setFormError('Enter Your First And Last Name To Sign The Waiver');
+        return;
+      }
+      const sig = padRef.current?.encode?.() || null;
+      if (!sig || !isPrefillSignatureShapeOk(sig)) {
+        setResult(null);
+        setFormError('Signature Image Is Too Large. Clear It And Sign Again.');
+        return;
+      }
+      waiverFields = { waiver_accepted: true, waiver_version: waiver.version, waiver_signature: sig };
+      signedWaiverRef.current = waiverFields;
+    } else {
+      signedWaiverRef.current = null;
+    }
     if (!EMAIL_RE.test(email.trim())) {
       setResult(null);
       setFormError('Enter A Valid Email Address');
@@ -164,9 +353,18 @@ export default function LobbyMemberPrefillPage() {
           phone: phone.trim(),
           first_name: firstName.trim() || undefined,
           last_name: lastName.trim() || undefined,
+          ...waiverFields,
         }),
       });
       const json = await readJson(res);
+      if (res.status === 409 && json?.code === 'WAIVER_VERSION_CHANGED') {
+        const w = json?.data?.waiver;
+        setWaiver(w && typeof w.version === 'string' && typeof w.text === 'string' ? { version: w.version, text: w.text } : null);
+        resetWaiverPad();
+        setResult(null);
+        setFormError(extractErrText(json, 'The Club Updated Its Waiver. Please Read The New Version And Sign Again.'));
+        return;
+      }
       if (!res.ok || !json?.success) {
         setResult(null);
         setFormError(extractErrText(json, 'Could Not Save Pre-Fill Registration. Please Try Again.'));
@@ -184,6 +382,8 @@ export default function LobbyMemberPrefillPage() {
         createdAtMs: Date.now(),
         venueName: d.venue_name || venueName || 'Club Commander',
         qr_payload: d.qr_payload || `PREFILL:${venueId}:${d.code}`,
+        waiverPresigned: Boolean(d.waiver_presigned),
+        waiverVersion: d.waiver_version || '',
       });
     } catch {
       setResult(null);
@@ -191,7 +391,7 @@ export default function LobbyMemberPrefillPage() {
     } finally {
       setSubmitting(false);
     }
-  }, [submitting, venueId, email, phone, phoneDigitsLen, firstName, lastName, venueName]);
+  }, [submitting, venueId, email, phone, phoneDigitsLen, firstName, lastName, venueName, waiver, waiverAgree, waiverHasInk, resetWaiverPad]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -265,7 +465,7 @@ export default function LobbyMemberPrefillPage() {
                 type="button"
                 disabled={submitting}
                 data-testid="prefill-generate-new-code-button"
-                onClick={submitPrefill}
+                onClick={() => submitPrefill({ reuseSignature: true })}
                 className="w-full min-h-[48px] justify-center text-sm font-bold"
               >
                 {submitting ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <RotateCcw className="w-4 h-4" aria-hidden="true" />}
@@ -289,6 +489,15 @@ export default function LobbyMemberPrefillPage() {
                   >
                     <Clock className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Expires In {formatCountdownMMSS(secondsLeft)}</span>
+                  </div>
+                )}
+                {result.waiverPresigned && (
+                  <div
+                    data-testid="prefill-waiver-presigned-badge"
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#2D53D3]/25 border border-[#2D53D3] text-xs font-semibold text-[#F2F7FF]"
+                  >
+                    <PenTool className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Waiver Signed{result.waiverVersion ? ` (Version ${result.waiverVersion})` : ''}</span>
                   </div>
                 )}
               </div>
@@ -332,6 +541,7 @@ export default function LobbyMemberPrefillPage() {
                   setFirstName('');
                   setLastName('');
                   setFormError('');
+                  resetWaiverPad();
                 }}
                 className="w-full min-h-[44px] justify-center text-xs"
               >
@@ -402,7 +612,7 @@ export default function LobbyMemberPrefillPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label htmlFor="prefill-first-name" className="block text-xs text-[#BDD0E2] mb-1 flex items-center gap-1">
-                    <User className="w-3.5 h-3.5" aria-hidden="true" /> First Name (Optional)
+                    <User className="w-3.5 h-3.5" aria-hidden="true" /> First Name {waiverAgree ? '*' : '(Optional)'}
                   </label>
                   <input
                     id="prefill-first-name"
@@ -417,7 +627,7 @@ export default function LobbyMemberPrefillPage() {
                 </div>
                 <div>
                   <label htmlFor="prefill-last-name" className="block text-xs text-[#BDD0E2] mb-1">
-                    Last Name (Optional)
+                    Last Name {waiverAgree ? '*' : '(Optional)'}
                   </label>
                   <input
                     id="prefill-last-name"
@@ -431,6 +641,48 @@ export default function LobbyMemberPrefillPage() {
                   />
                 </div>
               </div>
+
+              {waiver && (
+                <div
+                  data-testid="prefill-waiver-section"
+                  className="rounded-xl border border-[#445E77] bg-[#040D18] p-3.5 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-semibold text-[#F2F7FF] flex items-center gap-1.5">
+                      <PenTool className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
+                      Club Rules &amp; Waiver
+                    </p>
+                    <span className="text-[11px] font-mono text-[#9FB3C8]" data-testid="prefill-waiver-version">
+                      Version {waiver.version}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#BDD0E2]">
+                    Optional: Sign Now And You Can Skip The Waiver At The Front Desk.
+                  </p>
+                  <div
+                    data-testid="prefill-waiver-text"
+                    className="max-h-40 overflow-y-auto rounded-lg bg-[#0A1829] border border-[#445E77] p-3 text-sm text-[#BDD0E2] whitespace-pre-wrap leading-relaxed"
+                  >
+                    {waiver.text}
+                  </div>
+                  <label className="flex items-start gap-3 text-sm text-[#F2F7FF] cursor-pointer select-none min-h-[44px]">
+                    <input
+                      type="checkbox"
+                      checked={waiverAgree}
+                      onChange={(e) => { setWaiverAgree(e.target.checked); setFormError(''); }}
+                      data-testid="prefill-waiver-agree"
+                      className="w-5 h-5 mt-0.5 shrink-0 text-base accent-[#2D53D3]"
+                    />
+                    <span>I Have Read And Agree To The Club Rules &amp; Waiver</span>
+                  </label>
+                  <WaiverSignaturePad
+                    key={padNonce}
+                    padRef={padRef}
+                    disabled={submitting}
+                    onInkChange={setWaiverHasInk}
+                  />
+                </div>
+              )}
 
               <SatinButton
                 variant="primary"

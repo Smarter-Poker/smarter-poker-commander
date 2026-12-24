@@ -86,8 +86,14 @@ import {
 import { CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
 import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
 import DeskDisplayPairControl from './DeskDisplayPairControl';
+import QuickRenewPanel from './QuickRenewPanel';
+import MemberBundleAddon, { MemberBundleSummary } from './MemberBundleAddon';
+import { toBundleAddonRequest, bundleAmountDue } from '../../../lib/commander/memberBundle';
+import { buildBundleReceiptTx, buildBundleEntryTicket, printBundleEntryTicket } from '../../../lib/commander/memberBundleReceipts';
 import useDeskDisplayLink from '../../../lib/commander/useDeskDisplayLink';
 import { makeDeskSessionNonce, counterSignatureToWaiverPayload } from '../../../lib/commander/deskDisplayMirror';
+import { prefillSignerMatches, prefillWaiverToDeskPayload } from '../../../lib/commander/prefillWaiver';
+import PrefillWaiverStatus from './PrefillWaiverStatus';
 import { HARDWARE_SCAN_EVENT, isWorldHubProfileScan } from '../../../lib/commander/hardwareWedge';
 
 const SCANNER_BAUD_PREF_KEY = 'commander_id_scanner_baud';
@@ -425,6 +431,8 @@ export default function AddMemberModal({
 
   // Venue ID security policy & house rules (loaded from pre-check / settings)
   const [idSecurity, setIdSecurity] = useState(DEFAULT_ID_SECURITY);
+  const idSecurityRef = useRef(DEFAULT_ID_SECURITY);
+  idSecurityRef.current = idSecurity;
   const [houseRules, setHouseRules] = useState('');
 
   // Step 1: Cross-check, Portrait Quality, Pre-Check, Expired Override & Supervisor Exception
@@ -449,6 +457,9 @@ export default function AddMemberModal({
   const [prefillLoading, setPrefillLoading] = useState(false);
   const prefillLoadingRef = useRef(false);
   const [prefillFeedback, setPrefillFeedback] = useState(null);
+  // Waiver the player pre-signed on their phone at /commander/prefill:
+  // { status: 'signed'|'stale'|'signer'|'unverified', version, signerName, signedAt, preview }.
+  const [prefillWaiver, setPrefillWaiver] = useState(null);
 
   // Step 3: Digital Club Rules & Membership Waiver Signature Pad (RAM-only)
   const [waiverAccepted, setWaiverAccepted] = useState(false);
@@ -485,6 +496,8 @@ export default function AddMemberModal({
   // Step 4: Payment Collection & Employee PIN Confirmation
   const [paymentMethod, setPaymentMethod] = useState('cash');
   const [amountCollected, setAmountCollected] = useState('');
+  const [bundleAddon, setBundleAddon] = useState(null);
+  const [quickRenewMember, setQuickRenewMember] = useState(null);
   const [staffPin, setStaffPin] = useState('');
   const [sendSmsInvite, setSendSmsInvite] = useState(true);
   const [enrollmentComplete, setEnrollmentComplete] = useState(null);
@@ -511,15 +524,17 @@ export default function AddMemberModal({
   const [preCheckRetryNonce, setPreCheckRetryNonce] = useState(0);
 
   const selectedPlan = plans.find((p) => String(p.planId) === String(selectedPlanId)) || null;
+  // Membership plus the optional bundle add-on (seat time / tournament entry).
+  const amountDueTotal = selectedPlan ? bundleAmountDue(selectedPlan.price, bundleAddon) : 0;
   const parsedCollected = Number(amountCollected);
   const collectedValid = Boolean(
     selectedPlan &&
     Number.isFinite(parsedCollected) &&
-    parsedCollected >= selectedPlan.price &&
+    parsedCollected >= amountDueTotal &&
     parsedCollected <= 1000000
   );
   const changeDue = selectedPlan && collectedValid && paymentMethod === 'cash'
-    ? Math.max(0, Math.round((parsedCollected - selectedPlan.price) * 100) / 100)
+    ? Math.max(0, Math.round((parsedCollected - amountDueTotal) * 100) / 100)
     : 0;
 
   const emailReady = isValidEmail(form.email);
@@ -586,6 +601,9 @@ export default function AddMemberModal({
 
   const step2Ready = emailReady && phoneReady;
   const requireWaiver = idSecurity.require_waiver_on_enroll !== false;
+  const prefillPresigned = Boolean(
+    prefillWaiver && prefillWaiver.status === 'signed' && waiverAccepted && waiverCapturedInMemory,
+  );
   const step3Ready = Boolean(
     selectedPlan &&
     selectedPlan.price > 0 &&
@@ -611,6 +629,7 @@ export default function AddMemberModal({
 
   const clearWaiverSignature = useCallback(() => {
     pendingWaiverSigRef.current = null;
+    setPrefillWaiver(null);
     waiverDrawingRef.current = false;
     waiverLastPointRef.current = null;
     waiverStrokeLengthRef.current = 0;
@@ -625,6 +644,20 @@ export default function AddMemberModal({
       } catch { /* ignore detached canvas */ }
     }
   }, []);
+
+  // A lobby signature is only good for the club's current waiver and for the
+  // person who signed it. Names are still being typed or scanned on steps 1 and
+  // 2, so the name is compared from step 3 on. Otherwise ask for a new one.
+  useEffect(() => {
+    if (!prefillWaiver || prefillWaiver.status !== 'signed') return;
+    const current = idSecurity.waiver_version || 'v1';
+    const versionOk = prefillWaiver.version === current;
+    if (versionOk && (step < 3 || prefillSignerMatches(prefillWaiver.signerName, form.first_name, form.last_name))) return;
+    pendingWaiverSigRef.current = null;
+    setWaiverCapturedInMemory(false);
+    setWaiverAccepted(false);
+    setPrefillWaiver({ ...prefillWaiver, status: versionOk ? 'signer' : 'stale', currentVersion: current, preview: null });
+  }, [idSecurity.waiver_version, prefillWaiver, step, form.first_name, form.last_name]);
 
   // M6 + H5: Whenever Step 3 mounts its fresh blank canvas, dynamically size the
   // backing store to rect * dpr (uniform aspect ratio, crisp Retina strokes) and
@@ -663,7 +696,7 @@ export default function AddMemberModal({
         cancelAnimationFrame(rafId);
       }
     };
-  }, [step, requireWaiver]);
+  }, [step, requireWaiver, prefillPresigned]);
 
   const clearPendingIdImages = useCallback(() => {
     pendingIdImagesRef.current = null;
@@ -841,15 +874,15 @@ export default function AddMemberModal({
   // or when switching away from cash so non-cash never carries leftover cash tender.
   useEffect(() => {
     if (selectedPlan && selectedPlan.price > 0) {
-      setAmountCollected(selectedPlan.price.toFixed(2));
+      setAmountCollected(amountDueTotal.toFixed(2));
     }
-  }, [selectedPlan]);
+  }, [selectedPlan, amountDueTotal]);
 
   useEffect(() => {
     if (paymentMethod !== 'cash' && selectedPlan && selectedPlan.price > 0) {
-      setAmountCollected(selectedPlan.price.toFixed(2));
+      setAmountCollected(amountDueTotal.toFixed(2));
     }
-  }, [paymentMethod, selectedPlan]);
+  }, [paymentMethod, selectedPlan, amountDueTotal]);
 
   useEffect(() => {
     if (!isOpen || step !== 2) return undefined;
@@ -1190,6 +1223,8 @@ export default function AddMemberModal({
     setSelectedPlanId('');
     setPaymentMethod('cash');
     setAmountCollected('');
+    setBundleAddon(null);
+    setQuickRenewMember(null);
     setStaffPin('');
     setSendSmsInvite(true);
     setEnrollmentComplete(null);
@@ -1552,7 +1587,62 @@ export default function AddMemberModal({
         last_name: (!prev.last_name.trim() && d.last_name) ? String(d.last_name).trim() : prev.last_name,
       }));
       setPrefillCode('');
-      setPrefillFeedback({ tone: 'ok', text: 'Pre-Fill Contact Details Applied' });
+      // Pre-signed lobby waiver: carried exactly like a counter-iPad signature
+      // (RAM only, uploaded through id-images after enrollment). A signature
+      // for an older waiver version is never carried; the desk re-signs.
+      const pw = d.waiver && typeof d.waiver === 'object' ? d.waiver : null;
+      // The club may have changed its waiver after this dialog loaded its settings.
+      const currentWaiverVersion = pw?.current_version || idSecurityRef.current.waiver_version || 'v1';
+      if (pw && typeof pw.current_text === 'string') {
+        setIdSecurity((prev) => ({ ...prev, waiver_version: currentWaiverVersion, waiver_text: pw.current_text }));
+      }
+      // Another code is another player: never keep the last player's signature.
+      if (prefillWaiver) {
+        clearWaiverSignature();
+        setWaiverAccepted(false);
+      }
+      let presignedApplied = false;
+      if (pw && idSecurityRef.current.require_waiver_on_enroll !== false && pw.status !== 'not_required') {
+        const sig = prefillWaiverToDeskPayload(pw, currentWaiverVersion);
+        if (sig && isValidIdImagePayload(sig)) {
+          const canvas = waiverCanvasRef.current;
+          if (canvas) {
+            try { canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height); } catch { /* ignore */ }
+          }
+          waiverCanvasDirtyRef.current = false;
+          waiverDrawingRef.current = false;
+          waiverStrokeLengthRef.current = 0;
+          pendingWaiverSigRef.current = sig;
+          setWaiverHasInk(false);
+          setWaiverAccepted(true);
+          setWaiverCapturedInMemory(true);
+          setPrefillWaiver({
+            status: 'signed',
+            version: String(pw.version || ''),
+            currentVersion: currentWaiverVersion,
+            signerName: String(pw.signer_name || ''),
+            signedAt: pw.signed_at || null,
+            preview: sig.data,
+          });
+          presignedApplied = true;
+        } else {
+          setPrefillWaiver({
+            status: pw.status === 'stale' ? 'stale' : 'unverified',
+            version: String(pw.version || ''),
+            currentVersion: currentWaiverVersion,
+            signedAt: pw.signed_at || null,
+            preview: null,
+          });
+        }
+      }
+      setPrefillFeedback({
+        tone: 'ok',
+        text: presignedApplied
+          ? 'Pre-Fill Contact Details And Pre-Signed Waiver Applied'
+          : pw && pw.status !== 'not_required'
+            ? 'Pre-Fill Contact Details Applied. The Waiver Needs A Fresh Signature.'
+            : 'Pre-Fill Contact Details Applied',
+      });
     } catch {
       if (mountedRef.current) {
         setPrefillFeedback({ tone: 'error', text: 'Could Not Reach Pre-Fill Lookup' });
@@ -1561,7 +1651,7 @@ export default function AddMemberModal({
       prefillLoadingRef.current = false;
       if (mountedRef.current) setPrefillLoading(false);
     }
-  }, [prefillCode, venueId]);
+  }, [prefillCode, venueId, prefillWaiver, clearWaiverSignature]);
 
   const getCanvasPoint = (e, canvas) => {
     const rect = canvas.getBoundingClientRect();
@@ -1865,7 +1955,7 @@ export default function AddMemberModal({
     if (saving.current) return;
     if (!validateStep(1) || !validateStep(2) || !validateStep(3)) return;
     if (!collectedValid) {
-      setError(`Amount Collected Must Be At Least ${formatMoney(selectedPlan?.price || 0)}`);
+      setError(`Amount Collected Must Be At Least ${formatMoney(amountDueTotal)}`);
       return;
     }
     const cleanPin = staffPin.trim();
@@ -1891,6 +1981,7 @@ export default function AddMemberModal({
         selectedPlan.planId,
         paymentMethod,
         cleanPin,
+        JSON.stringify(toBundleAddonRequest(bundleAddon)),
       ].join('|');
       if (!requestId.current || requestFingerprint.current !== fingerprint) {
         requestId.current = generateOperationUuid();
@@ -1925,6 +2016,7 @@ export default function AddMemberModal({
           amount_collected: parsedCollected,
           staff_pin: cleanPin,
           operation_id: requestId.current,
+          ...(bundleAddon ? { bundle_addon: toBundleAddonRequest(bundleAddon) } : {}),
           send_sms: sendSmsInvite,
           ...(isIdExpired && expiredOverrideValid ? { expired_id_override_pin: expiredIdOverridePin.trim() } : {}),
           ...(requireFrontAndBack && !normalIdCaptureComplete && idExceptionValid ? {
@@ -1934,7 +2026,10 @@ export default function AddMemberModal({
           ...(requireWaiver ? {
             waiver_accepted: Boolean(waiverAccepted),
             waiver_version: idSecurity.waiver_version || 'v1',
-            waiver_signer_name: `${form.first_name.trim()} ${form.last_name.trim()}`.trim(),
+            waiver_signer_name: prefillPresigned
+              ? prefillWaiver.signerName
+              : `${form.first_name.trim()} ${form.last_name.trim()}`.trim(),
+            ...(prefillPresigned ? { waiver_presigned: true } : {}),
           } : {}),
         }),
       });
@@ -1942,6 +2037,14 @@ export default function AddMemberModal({
       const data = await res.json().catch(() => null);
 
       if (!res.ok || !data?.success) {
+        if (prefillPresigned && (data?.code === 'WAIVER_VERSION_CHANGED' || data?.code === 'WAIVER_SIGNER_MISMATCH')) {
+          clearWaiverSignature();
+          setWaiverAccepted(false);
+          if (data.waiver?.current_version) {
+            setIdSecurity((prev) => ({ ...prev, waiver_version: data.waiver.current_version, waiver_text: data.waiver.current_text || '' }));
+          }
+          setStep(3);
+        }
         throw new Error(extractError(data, `Failed To Confirm Payment & Create Member (${res.status})`));
       }
 
@@ -1984,7 +2087,7 @@ export default function AddMemberModal({
       const expiresDateStr = payload.expires_at
         ? new Date(payload.expires_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
         : '';
-      const receiptTx = {
+      const membershipReceiptTx = {
         ...payload.transaction,
         type: 'membership',
         venue_name: resolvedVenue,
@@ -1997,6 +2100,14 @@ export default function AddMemberModal({
         change_due: payload.change_due,
         notes: `Member #${createdMember.member_number || ''}`,
       };
+      // A bundle prints ONE combined receipt for the one payment.
+      const receiptTx = payload.bundle
+        ? buildBundleReceiptTx(membershipReceiptTx, payload.bundle, {
+          planName: payload.plan_name || selectedPlan.label,
+          expires: expiresDateStr,
+          seatLabel: bundleAddon?.kind === 'seat_time' ? bundleAddon.label : '',
+        })
+        : membershipReceiptTx;
 
       const receiptHtml = buildThermalReceiptHtml(receiptTx, { venueName: resolvedVenue });
       const receiptThermal = buildCashierThermalPayload(receiptTx, { venueName: resolvedVenue });
@@ -2036,6 +2147,18 @@ export default function AddMemberModal({
       } catch (printErr) {
         console.warn('[AddMemberModal] Auto-print warning:', printErr?.message || printErr);
       }
+      let bundleSummary = payload.bundle || null;
+      if (bundleSummary?.kind === 'tournament') {
+        const ticket = await printBundleEntryTicket(buildBundleEntryTicket(bundleSummary, {
+          playerName: `${createdMember.first_name || ''} ${createdMember.last_name || ''}`.trim(),
+          memberNumber: createdMember.member_number,
+          venueName: resolvedVenue,
+          venueLogoUrl: venueReceiptLogo,
+          staffName: payload.cashier_name,
+          paymentMethod: payload.payment_method || paymentMethod,
+        }));
+        bundleSummary = { ...bundleSummary, ticketPrinted: Boolean(ticket?.printed) };
+      }
 
       setStaffPin('');
       setExpiredIdOverridePin('');
@@ -2054,6 +2177,7 @@ export default function AddMemberModal({
         cashierName: payload.cashier_name || 'Staff',
         digitalPassUrl: typeof payload.digital_pass_url === 'string' ? payload.digital_pass_url : '',
         accountLink: payload.account_link || null,
+        bundle: bundleSummary,
         printOutcome,
       });
     } catch (err) {
@@ -2376,6 +2500,7 @@ export default function AddMemberModal({
       waiverDrawingRef.current = false;
       waiverStrokeLengthRef.current = 0;
       pendingWaiverSigRef.current = sig;
+      setPrefillWaiver(null);
       setWaiverHasInk(false);
       setWaiverAccepted(true);
       setWaiverCapturedInMemory(true);
@@ -2429,7 +2554,7 @@ export default function AddMemberModal({
       phone: form.phone,
       plan_name: selectedPlan?.label || '',
       plan_price: selectedPlan ? selectedPlan.price : null,
-      total_due: selectedPlan ? selectedPlan.price : null,
+      total_due: selectedPlan ? amountDueTotal : null,
       require_waiver: requireWaiver,
       waiver_version: idSecurity.waiver_version || 'v1',
       waiver_text: deskWaiverText,
@@ -2439,7 +2564,7 @@ export default function AddMemberModal({
   }, [
     venueClubName, venueReceiptLogo, deskSessionNonce, enrollmentComplete, step, deskSelfieRequested,
     form.first_name, form.last_name, form.email, form.phone, form.photo_url, selectedPlan, requireWaiver,
-    idSecurity.waiver_version, deskWaiverText, waiverCapturedInMemory, waiverHasInk,
+    idSecurity.waiver_version, deskWaiverText, waiverCapturedInMemory, waiverHasInk, amountDueTotal,
   ]);
   const deskPublish = deskLink.publish;
   useEffect(() => {
@@ -2555,6 +2680,7 @@ export default function AddMemberModal({
                   <span>Confirmed By</span>
                   <span className="text-[#F2F7FF]">{enrollmentComplete.cashierName}</span>
                 </div>
+                <MemberBundleSummary bundle={enrollmentComplete.bundle} />
               </SatinPanel>
 
               <SatinPanel depth="inset" className="p-3.5 space-y-2 text-xs">
@@ -3364,15 +3490,27 @@ export default function AddMemberModal({
                           handleHandoffNavigation(`/commander/members/${encodeURIComponent(existing.id)}`);
                         }
                       };
+                      // Renewal happens right here (QuickRenewPanel), not in the Cashier.
                       const openOneTapRenewal = () => {
                         if (!existing?.id) {
                           openExistingProfile();
                           return;
                         }
-                        handleHandoffNavigation(
-                          `/commander/cashier?action=membership&member_id=${encodeURIComponent(existing.id)}`,
-                        );
+                        setQuickRenewMember(existing);
                       };
+                      if (quickRenewMember?.id && existing?.id && String(quickRenewMember.id) === String(existing.id)) {
+                        return (
+                          <QuickRenewPanel
+                            venueId={venueId}
+                            member={existing}
+                            scan={{ id_number: form.id_number, id_state: form.id_state, id_expiry: sanitizeDateField(form.id_expiry) }}
+                            venueLogoUrl={venueReceiptLogo}
+                            onClose={() => setQuickRenewMember(null)}
+                            onOpenCashier={() => handleHandoffNavigation(`/commander/cashier?action=membership&member_id=${encodeURIComponent(existing.id)}`)}
+                            onRenewed={(renewed) => { onMemberSynced?.(renewed); broadcastChange('members'); }}
+                          />
+                        );
+                      }
                       return (
                         <div
                           data-testid="precheck-duplicate-member-card"
@@ -4000,6 +4138,13 @@ export default function AddMemberModal({
                         {idSecurity.waiver_text.trim() || houseRules.trim() || DEFAULT_WAIVER_SUMMARY}
                       </div>
 
+                      <PrefillWaiverStatus
+                        prefillWaiver={prefillPresigned || !(waiverHasInk || waiverCapturedInMemory) ? prefillWaiver : null}
+                        presigned={prefillPresigned}
+                        onResign={() => { clearWaiverSignature(); setWaiverAccepted(false); setError(''); }}
+                      />
+
+                      {!prefillPresigned && (<>
                       <label className="flex items-start gap-2.5 text-xs text-[#F2F7FF] cursor-pointer select-none">
                         <input
                           type="checkbox"
@@ -4051,6 +4196,7 @@ export default function AddMemberModal({
                           )}
                         </div>
                       </div>
+                      </>)}
                     </SatinPanel>
                   )}
                 </>
@@ -4128,10 +4274,17 @@ export default function AddMemberModal({
                       <div className="text-right">
                         <p className="text-xs text-[#9FB3C8]">Amount Due</p>
                         <p className="text-xl font-bold text-[#F2F7FF]" data-testid="enrollment-amount-due">
-                          {formatMoney(selectedPlan?.price || 0)}
+                          {formatMoney(amountDueTotal)}
                         </p>
                       </div>
                     </div>
+
+                    <MemberBundleAddon
+                      venueId={venueId}
+                      value={bundleAddon}
+                      onChange={(next) => { setBundleAddon(next); setError(''); }}
+                      disabled={submitting}
+                    />
 
                     {/* Payment Method */}
                     <div>
@@ -4145,7 +4298,7 @@ export default function AddMemberModal({
                             onClick={() => {
                               setPaymentMethod(m.value);
                               if (m.value !== 'cash' && selectedPlan && selectedPlan.price > 0) {
-                                setAmountCollected(selectedPlan.price.toFixed(2));
+                                setAmountCollected(amountDueTotal.toFixed(2));
                               }
                               setError('');
                             }}
@@ -4166,7 +4319,7 @@ export default function AddMemberModal({
                         type="number"
                         inputMode="decimal"
                         step="0.01"
-                        min={selectedPlan?.price || 0}
+                        min={amountDueTotal}
                         value={amountCollected}
                         onChange={(e) => { setAmountCollected(e.target.value); setError(''); }}
                         aria-label="Payment Amount Collected"
@@ -4179,7 +4332,7 @@ export default function AddMemberModal({
                       )}
                       {amountCollected !== '' && !collectedValid && (
                         <p className="text-[11px] text-[#FCA5A5] mt-1">
-                          Payment Collected Must Be At Least {formatMoney(selectedPlan?.price || 0)}.
+                          Payment Collected Must Be At Least {formatMoney(amountDueTotal)}.
                         </p>
                       )}
                     </div>

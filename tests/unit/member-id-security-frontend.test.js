@@ -67,6 +67,8 @@ describe('1. AddMemberModal.jsx — Steps 1-4 ID Security, Cross-Check, Waiver &
     expect(src).toContain('Player Is Banned Or Self-Excluded - Cannot Enroll');
     expect(src).toContain('Renew Membership');
     expect(src).toContain('View Member Profile');
+    // Roadmap item 3 (2026-12-13): renewal is inline (QuickRenewPanel), not a Cashier handoff.
+    expect(src).toContain('setQuickRenewMember(existing)');
     // 2026-12-17: cashier links carry the member id only, never a name.
     expect(src).toContain('/commander/cashier?action=membership&member_id=');
     expect(src).toContain('onOpenExistingMember');
@@ -397,7 +399,7 @@ describe('8. Forensic Hardening Contracts (C1-C3, H1-H6, M1-M4, L1)', () => {
     expect(modalSrc).toContain('function isDuplicateMemberExpiredOrInactive(existing)');
     expect(modalSrc).toContain('data-testid="open-existing-member-button"');
     expect(modalSrc).toContain('data-testid="view-existing-member-profile-button"');
-    expect(modalSrc).toContain('/commander/cashier?action=membership&member_id=');
+    expect(modalSrc).toContain('<QuickRenewPanel');
   });
 
   it('H5: hardens Step 3 waiver signature canvas with dynamic DPR sizing, >= 24px stroke threshold, pointer capture, and O(1) incremental drawing', () => {

@@ -94,3 +94,4 @@ tests/e2e/alternates-in-order.spec.ts
 tests/e2e/promo-id-expired.spec.ts
 tests/e2e/tournament-deal.spec.ts
 tests/e2e/offline-desk.spec.ts
+tests/e2e/phone-waiver-bundle-and-renew.spec.ts

@@ -25,7 +25,7 @@ const walk = (dir) => readdirSync(join(ROOT, dir), { withFileTypes: true }).flat
 /** What makes a route a cash-row writer. */
 const WRITES = [
   /from\('commander_cash_transactions'\)\s*\.insert\(/,
-  /rpc\(\s*'(commander_purchase_membership|commander_purchase_card_time|commander_txn_tournament_rebuy|commander_txn_tournament_addon|commander_convert_tournament_preregistration|commander_enroll_member_with_payment|fn_commander_promo_payout_atomic)'/,
+  /rpc\(\s*'(commander_purchase_membership|commander_purchase_card_time|commander_txn_tournament_rebuy|commander_txn_tournament_addon|commander_convert_tournament_preregistration|commander_enroll_member_with_payment|commander_enroll_member_bundle|fn_commander_promo_payout_atomic)'/,
   /\brecordPromoPayout\(/,
   /\bhandleSplitTenderPost\(/,
 ];
@@ -36,6 +36,7 @@ const CALLS_RULE = /\b(checkExpiredIdStop|refuseTournamentChargeIfIdExpired|gate
 /** Routes that must call the rule (the set this change enforces). */
 const REQUIRED = [
   'pages/api/cashier.js',
+  'pages/api/members/quick-renew.js',
   'pages/api/tournaments/[id]/register.js',
   'pages/api/tournaments/[id]/entries/[entryId]/pay.js',
   'pages/api/tournaments/[id]/entries/[entryId]/rebuy.js',
@@ -51,7 +52,8 @@ const REQUIRED = [
 /** Writers that do not call the rule, each with its reason. May only shrink. */
 const EXEMPT = {
   // Enrollment creates the member and captures the ID in the same request:
-  // there is no earlier ID on file to have expired.
+  // there is no earlier ID on file to have expired. Its bundle refuses cash on
+  // an expired ID outright (route and database function, pinned below).
   'pages/api/members/enroll.js': 'enrollment captures the ID it is judged by',
 };
 
@@ -66,6 +68,13 @@ describe('every Title 31 cash writer calls the expired-ID rule', () => {
   it('each writer calls the rule or is exempt with a reason', () => {
     const missing = writers.filter((f) => !CALLS_RULE.test(read(f)) && !EXEMPT[f]);
     expect(missing).toEqual([]);
+  });
+
+  it('the membership bundle refuses Title 31 cash on an expired ID before any write', () => {
+    const src = read('pages/api/members/enroll.js');
+    const stop = src.indexOf("code: 'BUNDLE_ID_EXPIRED'");
+    expect(stop).toBeGreaterThan(src.indexOf('countsTowardTitle31({'));
+    expect(stop).toBeLessThan(src.indexOf("rpc('commander_enroll_member_bundle'"));
   });
 
   it('every required route calls the rule and none of them is exempt', () => {

@@ -4,7 +4,7 @@
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-24",
   "tableCount": 172,
-  "rpcCount": 152,
+  "rpcCount": 153,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -3526,6 +3526,22 @@
         "p_ended_by"
       ]
     },
+    "commander_enroll_member_bundle": {
+      "params": [
+        "p_venue",
+        "p_member",
+        "p_plan",
+        "p_price",
+        "p_method",
+        "p_actor",
+        "p_actor_name",
+        "p_operation",
+        "p_day",
+        "p_timezone",
+        "p_addon"
+      ],
+      "sourceMigration": "20261224174752_commander_member_bundle_obeys_the_cage.sql"
+    },
     "commander_enroll_member_with_payment": {
       "params": [
         "p_venue",
@@ -3911,7 +3927,9 @@
         "p_actor_name",
         "p_operation",
         "p_day",
-        "p_timezone"
+        "p_timezone",
+        "p_promo_code",
+        "p_apply_credit"
       ],
       "sourceMigration": "20261211010000_commander_membership_cash_settlement.sql"
     },
