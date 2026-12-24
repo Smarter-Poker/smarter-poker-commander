@@ -33,7 +33,7 @@ else
 fi
 
 first_migration='supabase/migrations/20261214040354_commander_enroll_member_bundle_checkout.sql'
-bundle_migration='supabase/migrations/20261224143000_commander_member_bundle_obeys_the_cage.sql'
+bundle_migration='supabase/migrations/20261224143100_commander_member_bundle_obeys_the_cage.sql'
 
 "${psql[@]}" -c 'CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;'
 "${psql[@]}" \
