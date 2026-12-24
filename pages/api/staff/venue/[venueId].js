@@ -7,6 +7,7 @@ import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardManager } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import { attachLinkedMemberNumbers } from '../../../../src/lib/commander/staffMemberLinks';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -70,7 +71,9 @@ export default async function handler(req, res) {
           hired_at,
           created_at,
           qr_code,
+          user_id,
           linked_user_id,
+          member_id,
           id_type,
           id_number,
           id_state,
@@ -98,9 +101,11 @@ export default async function handler(req, res) {
         });
       }
 
+      const rows = await attachLinkedMemberNumbers(getSupabase(), (staff || []).map(sanitizeStaffRow), venueId);
+
       return res.status(200).json({
         success: true,
-        data: { staff: (staff || []).map(sanitizeStaffRow) }
+        data: { staff: rows }
       });
     } catch (error) {
       console.warn('Commander venue staff API error:', error);

@@ -18,7 +18,7 @@ import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/r
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { OPEN_TABLE_STATUSES, LIVE_SESSION_STATUSES, LIVE_WAITLIST_STATUSES } from '../../../src/lib/commander/roomClear';
+import { OPEN_TABLE_STATUSES, LIVE_SESSION_STATUSES, LIVE_WAITLIST_STATUSES, LIVE_DRAWER_STATUSES } from '../../../src/lib/commander/roomClear';
 import { buildCloseoutChecklist, LIVE_GAME_STATUSES, OPEN_CALL_STATUSES } from '../../../src/lib/commander/floorRecords';
 import {
   readDeviceRevocationState,
@@ -78,7 +78,7 @@ export default async function handler(req, res) {
     const sb = getSupabase();
     const unavailable = [];
     const now = Date.now();
-    const [allTables, games, sessions, waitlist, floorCalls, rawTablets, credVersion] = await Promise.all([
+    const [allTables, games, sessions, waitlist, floorCalls, rawTablets, credVersion, drawers] = await Promise.all([
       read('open_tables', unavailable, () => sb.from('commander_tables')
         .select('id, table_number, status, mode, game_type, stakes, features')
         .eq('venue_id', venueId).limit(READ_LIMIT)),
@@ -98,6 +98,9 @@ export default async function handler(req, res) {
         .select('device_id, device_name, last_heartbeat, config')
         .eq('venue_id', venueId).eq('device_type', 'tablet').limit(READ_LIMIT)),
       readDeviceRevocationState(sb, venueId, now).catch(() => ({ error: new Error('unavailable') })),
+      read('cashier_drawers', unavailable, () => sb.from('commander_cashier_drawers')
+        .select('id, staff_name, status')
+        .eq('venue_id', venueId).in('status', LIVE_DRAWER_STATUSES).limit(READ_LIMIT)),
     ]);
 
     if (unavailable.includes('open_tables') && !unavailable.includes('held_seats')) {
@@ -161,6 +164,7 @@ export default async function handler(req, res) {
       sessions,
       waitlist,
       floorCalls,
+      drawers,
       heldTables: allTables,
       mustMoveGames: games.filter((g) => g.is_must_move === true),
       tablets,

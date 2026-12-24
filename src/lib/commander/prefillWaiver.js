@@ -34,6 +34,37 @@ export function resolveWaiverText(idSecurity, houseRules) {
   return DEFAULT_WAIVER_SUMMARY;
 }
 
+function nameTokens(raw) {
+  return String(raw || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/['\u2019.`]/g, '')
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+}
+
+/**
+ * Is the member being added the person who signed? The name typed on the phone
+ * must have the same first name and the same whole last name. A middle name or
+ * initial may be missing on one side (an ID scan reads "TAYLOR ANN"), but two
+ * different ones are two people. Anything unsure is a no: the player just signs
+ * again at the desk.
+ */
+export function prefillSignerMatches(signerName, firstName, lastName) {
+  const signer = nameTokens(signerName);
+  const first = nameTokens(firstName);
+  const last = nameTokens(lastName);
+  if (!first.length || !last.length || signer.length <= last.length) return false;
+  if (signer.slice(-last.length).join(' ') !== last.join(' ')) return false;
+  const signerFirst = signer.slice(0, -last.length);
+  if (signerFirst[0] !== first[0]) return false;
+  const a = signerFirst.slice(1);
+  const b = first.slice(1);
+  if (!a.length || !b.length) return true;
+  const sameMiddle = (x, y) => x === y || (x.length === 1 && y.startsWith(x)) || (y.length === 1 && x.startsWith(y));
+  return a.length === b.length && a.every((token, i) => sameMiddle(token, b[i]));
+}
+
 /** Cheap shape check (no decoding) shared by the phone page and the desk. */
 export function isPrefillSignatureShapeOk(dataUrl) {
   return typeof dataUrl === 'string'

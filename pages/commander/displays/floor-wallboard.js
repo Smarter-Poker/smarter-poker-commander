@@ -23,6 +23,7 @@ import { SatinButton, SatinChip } from '../../../src/components/commander/shared
 import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import WaitlistQr from '../../../src/components/commander/displays/WaitlistQr';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
+import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData, getVenueId } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
@@ -98,7 +99,10 @@ export function buildWallboardModel({
   rotations = [],
   waitlist = [],
   nowMs = 0,
+  // The room's saved down length; the warning keeps its lead time.
+  downMinutes = DOWN_DURATION_MIN,
 }) {
+  const warnMinutes = downMinutes - (DOWN_DURATION_MIN - WARN_DOWN_MIN);
   const tableList = asArray(tables);
   const activeRots = asArray(rotations).filter((r) => r && !r.ended_at);
   const currentString = asArray(rotationData?.current_string?.assignments || rotationData?.current_string);
@@ -219,9 +223,9 @@ export function buildWallboardModel({
     const elapsedMin = startedAt && nowMs > 0
       ? Math.max(0, Math.floor((nowMs - new Date(startedAt).getTime()) / 60000))
       : null;
-    const pushDue = elapsedMin !== null && elapsedMin >= DOWN_DURATION_MIN;
-    const pushWarning = elapsedMin !== null && !pushDue && elapsedMin >= WARN_DOWN_MIN;
-    const minsLeft = elapsedMin !== null ? Math.max(0, DOWN_DURATION_MIN - elapsedMin) : null;
+    const pushDue = elapsedMin !== null && elapsedMin >= downMinutes;
+    const pushWarning = elapsedMin !== null && !pushDue && elapsedMin >= warnMinutes;
+    const minsLeft = elapsedMin !== null ? Math.max(0, downMinutes - elapsedMin) : null;
     const tableCalls = callsByTableNum.get(String(tNum)) || [];
 
     activeTables.push({
@@ -335,6 +339,7 @@ export default function FloorWallboardDisplay() {
   const [tables, setTables] = useState([]);
   const [attention, setAttention] = useState(null);
   const [rotationData, setRotationData] = useState(null);
+  const [downMinutes, setDownMinutes] = useState(DOWN_DURATION_MIN);
   const [rotations, setRotations] = useState([]);
   const [waitlist, setWaitlist] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -459,6 +464,7 @@ export default function FloorWallboardDisplay() {
       }
       if (rotsJson?.success) {
         const d = apiData(rotsJson);
+        if (Number(d.down_minutes) > 0) setDownMinutes(Number(d.down_minutes));
         nextRotations = asArray(d.rotations).length > 0 ? asArray(d.rotations) : asArray(rotsJson.data);
         setRotations(nextRotations);
       }
@@ -528,6 +534,10 @@ export default function FloorWallboardDisplay() {
   useCommanderSync(venueId, () => fetchData(), {
     entities: ['tables', 'games', 'floor_calls', 'dealers', 'waitlist'],
   });
+  useTvRealtime(venueId, () => fetchData(), {
+    events: ['dealer_rotation'],
+    enabled: Boolean(venueId),
+  });
 
   // Auto-cycle focus between podium zones when enabled
   useEffect(() => {
@@ -574,8 +584,8 @@ export default function FloorWallboardDisplay() {
 
   const nowMs = now ? now.getTime() : 0;
   const model = useMemo(
-    () => buildWallboardModel({ tables, attention, rotationData, rotations, waitlist, nowMs }),
-    [tables, attention, rotationData, rotations, waitlist, nowMs]
+    () => buildWallboardModel({ tables, attention, rotationData, rotations, waitlist, nowMs, downMinutes }),
+    [tables, attention, rotationData, rotations, waitlist, nowMs, downMinutes]
   );
 
   const urgentCueIds = useMemo(() => {

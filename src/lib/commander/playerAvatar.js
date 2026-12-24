@@ -43,3 +43,20 @@ export function resolvePlayerAvatar(avatarUrl, seed) {
   }
   return fallbackPlayerAvatar(seed);
 }
+
+/**
+ * One illustrated avatar per name for a list shown together: each player keeps
+ * their usual avatar unless someone above already has it, then takes the next
+ * free one. Repeats only when the list is longer than the art. Pure.
+ */
+export function distinctPlayerAvatars(names) {
+  const total = ILLUSTRATED_PLAYER_AVATARS.length;
+  let used = new Set();
+  return (Array.isArray(names) ? names : []).map((name) => {
+    if (used.size >= total) used = new Set();
+    let idx = hashSeed(name) % total;
+    while (used.has(idx)) idx = (idx + 1) % total;
+    used.add(idx);
+    return `${ASSET_PREFIX}${ILLUSTRATED_PLAYER_AVATARS[idx]}`;
+  });
+}

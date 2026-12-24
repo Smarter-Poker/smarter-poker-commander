@@ -1,0 +1,291 @@
+/* Reference-specific tablet artwork. Keep this scoped to the tablet renderer,
+   never the legacy arena, table management lists, or player menus. */
+.tt-premium {
+  --tt-seat-w:15.25%; --tt-seat-h:20.5%; --tt-dealer-w:25%;
+  --tt-portrait-size:6.85cqw; --tt-name-size:1.51cqw;
+  --tt-metal:#c7d0d8; --tt-warm:#e8b96f;
+  --tt-panel:linear-gradient(160deg,#172d43,#071524 65%,#07111c);
+  --tt-dock:linear-gradient(180deg,#26313e,#0a1018 15%,#040910 84%,#202b36);
+}
+.tt-premium[data-tablet-theme="midnight-reserve"] {
+  --tt-ground:#10100f; --tt-frame:#b6986e; --tt-metal:#e4c79c;
+  --tt-seat-w:20.2%; --tt-seat-h:17%; --tt-dealer-w:26%;
+  --tt-portrait-size:6.45cqw; --tt-name-size:1.45cqw;
+  --tt-panel:linear-gradient(160deg,#182733,#090f16);
+  --tt-dock:repeating-linear-gradient(0deg,#362219 0 2px,#493021 3px 5px,#20150f 7px 9px);
+}
+.tt-premium[data-tablet-theme="arena-command"] {
+  --tt-seat-w:16.3%; --tt-seat-h:24%; --tt-dealer-w:27.8%;
+  --tt-portrait-size:6.2cqw; --tt-name-size:1.45cqw;
+  --tt-metal:#d3dce8; --tt-frame:#6e7c89;
+  --tt-panel:linear-gradient(160deg,#192330,#080d14);
+  --tt-dock:linear-gradient(180deg,#8b929a,#323840 9%,#11161d 20%,#080d13 85%,#515a64);
+}
+.tt-premium[data-tablet-theme="emerald-club"] {
+  --tt-ground:#132A42; --tt-frame:#1054AE; --tt-metal:#BDD0E2;
+  --tt-face:linear-gradient(155deg,#132A42,#0A1829 43%,#040D18);
+  --tt-accent:#1054AE; --tt-panel:linear-gradient(160deg,#132A42,#0A1829);
+  --tt-seat-w:16%; --tt-seat-h:21.4%; --tt-dealer-w:25%; --tt-radius:1.3cqw;
+  --tt-dock:linear-gradient(#132A42,#0A1829 20%,#040D18);
+}
+.tt-premium[data-tablet-theme="arctic-steel"] {
+  --tt-ground:#263746; --tt-metal:#edf5fc; --tt-frame:#d6e7f2;
+  --tt-face:linear-gradient(160deg,#57728a,#29445c 40%,#10273a);
+  --tt-seat-w:16.3%; --tt-seat-h:22%; --tt-dealer-w:26%;
+  --tt-panel:linear-gradient(170deg,#526c80,#152d43 62%,#0b1929);
+  --tt-dock:linear-gradient(#bdcbd5,#647e91 12%,#223c51 90%,#becbd5);
+}
+
+/* The original nine-seat render is a wide board, not a square fit inside it.
+   Other seat counts keep their established collision-tested layout. */
+.tt-premium .tt-viewport .tt-landscape:has([data-seat="9"]):not(:has([data-seat="10"])) {
+  width:min(100%,220cqh) !important; padding-bottom:0 !important;
+  aspect-ratio:2.2 / 1; height:auto; max-height:100%;
+}
+.tt-premium .tt-felt-area > div:has(.tt-landscape [data-seat="9"]):not(:has([data-seat="10"])) {
+  width:min(100cqw,1480px,220cqh) !important;
+}
+.tt-premium .tt-landscape:has([data-seat="9"]):not(:has([data-seat="10"])):not(.tt-mini) {
+  padding-bottom:0 !important; aspect-ratio:2.2 / 1;
+}
+.tt-premium .tt-landscape:has([data-seat="9"]):not(:has([data-seat="10"])):not(.tt-mini) .ca-seat-box {
+  inset:0 !important; height:100%; width:100%; margin:0 !important; aspect-ratio:auto !important;
+}
+.tt-premium .tt-dealer-board:has([data-seat="9"]):not(:has([data-seat="10"])) {
+  width:min(100%, 1550px, max(550px,calc(220dvh - 525px))); aspect-ratio:2.2 / 1;
+}
+.tt-premium :is(.ca-seat-box:not(.tt-mini .ca-seat-box),.tt-dealer-board,.tt-preview-board):has([data-seat="9"]):not(:has([data-seat="10"])) > [data-tablet-theme-art] {
+  width:94% !important; height:97% !important; object-fit:fill; top:51% !important; left:50% !important;
+}
+.tt-premium[data-tablet-theme="arena-command"] :is(.ca-seat-box:not(.tt-mini .ca-seat-box),.tt-dealer-board,.tt-preview-board):has([data-seat="9"]):not(:has([data-seat="10"])) > [data-tablet-theme-art] {
+  width:99% !important; height:98% !important;
+}
+.tt-premium :is(.ca-seat-box:not(.tt-mini .ca-seat-box),.tt-dealer-board,.tt-preview-board):has([data-seat="9"]):not(:has([data-seat="10"])) > [data-seat] {
+  left:var(--seat-x) !important; top:var(--seat-y) !important; transform:translate(-50%,-50%) !important;
+}
+.tt-premium [data-seat="1"] {--seat-x:30%;--seat-y:82%}
+.tt-premium [data-seat="2"] {--seat-x:13.4%;--seat-y:66%}
+.tt-premium [data-seat="3"] {--seat-x:13.4%;--seat-y:34%}
+.tt-premium [data-seat="4"] {--seat-x:30%;--seat-y:16.5%}
+.tt-premium [data-seat="5"] {--seat-x:50%;--seat-y:16.5%}
+.tt-premium [data-seat="6"] {--seat-x:70%;--seat-y:16.5%}
+.tt-premium [data-seat="7"] {--seat-x:86.6%;--seat-y:34%}
+.tt-premium [data-seat="8"] {--seat-x:86.6%;--seat-y:66%}
+.tt-premium [data-seat="9"] {--seat-x:70%;--seat-y:82%}
+.tt-premium[data-tablet-theme="midnight-reserve"] [data-seat="1"] {--seat-x:25%;--seat-y:84%}
+.tt-premium[data-tablet-theme="midnight-reserve"] [data-seat="9"] {--seat-x:75%;--seat-y:84%}
+.tt-premium[data-tablet-theme="midnight-reserve"] [data-seat="2"],.tt-premium[data-tablet-theme="midnight-reserve"] [data-seat="3"] {--seat-x:14%}
+.tt-premium[data-tablet-theme="midnight-reserve"] [data-seat="7"],.tt-premium[data-tablet-theme="midnight-reserve"] [data-seat="8"] {--seat-x:86%}
+.tt-premium[data-tablet-theme="midnight-reserve"] [data-seat="4"] {--seat-x:27.8%}
+.tt-premium[data-tablet-theme="midnight-reserve"] [data-seat="6"] {--seat-x:72.2%}
+.tt-premium[data-tablet-theme="arena-command"] [data-seat="1"] {--seat-x:28%;--seat-y:81%}
+.tt-premium[data-tablet-theme="arena-command"] [data-seat="9"] {--seat-x:72%;--seat-y:81%}
+.tt-premium[data-tablet-theme="arena-command"] [data-seat="2"],.tt-premium[data-tablet-theme="arena-command"] [data-seat="3"] {--seat-x:11%}
+.tt-premium[data-tablet-theme="arena-command"] [data-seat="7"],.tt-premium[data-tablet-theme="arena-command"] [data-seat="8"] {--seat-x:89%}
+.tt-premium :is(.ca-seat-box:not(.tt-mini .ca-seat-box),.tt-dealer-board,.tt-preview-board):has([data-seat="9"]):not(:has([data-seat="10"])) > :is(.ca-seat--dealer,.tt-dealer-person) {
+  top:85% !important; left:50% !important; width:var(--tt-dealer-w) !important; transform:translate(-50%,-50%) !important;
+}
+.tt-premium :is(.ca-seat-box,.tt-dealer-board,.tt-preview-board) > [data-seat] {
+  width:var(--tt-seat-w) !important; position:absolute;
+  display:flex !important; flex-direction:column !important; justify-content:center;
+  border:0 !important; border-radius:var(--tt-radius) !important;
+  box-shadow:0 .55cqw .7cqw #000b !important;
+  padding:.45cqw .85cqw .75cqw !important; gap:.2cqw !important;
+}
+.tt-premium :is(.ca-seat-box,.tt-dealer-board,.tt-preview-board) > [data-seat]:has(.tt-clock-warning) {box-shadow:0 0 0 2px #f48d44,0 .55cqw .7cqw #000b !important}
+.tt-premium :is(.ca-seat-box,.tt-dealer-board,.tt-preview-board) > [data-seat] :is(.ca-seat__avatar,.tt-player-avatar,.tt-portrait) {
+  width:var(--tt-portrait-size) !important;height:var(--tt-portrait-size) !important;
+  flex:0 0 auto; max-width:none;
+}
+.tt-premium :is(.ca-seat-box,.tt-dealer-board,.tt-preview-board) > [data-seat] :is(.ca-seat__avatar,.tt-player-avatar) {
+  border: .19cqw solid var(--tt-metal) !important;
+  box-shadow:0 .16cqw .35cqw #000c,inset 0 .1cqw .2cqw #fff7 !important;
+}
+.tt-premium :is(.ca-seat-box,.tt-dealer-board,.tt-preview-board) > [data-seat] :is(.ca-seat__name,.tt-dealer-name) {
+  font-size:clamp(9px,var(--tt-name-size),25px) !important; line-height:1.12 !important;
+  overflow-wrap:anywhere; text-shadow:0 .12cqw .18cqw #000b;
+}
+.tt-premium :is(.ca-seat-box,.tt-dealer-board,.tt-preview-board) > [data-seat] .ca-seat__text {max-width:100%;min-width:0; width:100%;text-align:center}
+.tt-premium :is(.ca-seat-box,.tt-dealer-board,.tt-preview-board) > [data-seat] .ca-seat__name {white-space:normal!important;overflow-wrap:normal}
+.tt-premium :is(.ca-seat-box,.tt-dealer-board,.tt-preview-board) > [data-seat] .ca-seat__meta {font-size:clamp(8px,1.3cqw,21px)!important;line-height:1.15!important}
+.tt-premium :is(.ca-seat-box,.tt-dealer-board,.tt-preview-board) > [data-seat] .tt-seat-number {top:.65cqw;right:1.0cqw;min-width:2.55cqw;height:2.55cqw;box-shadow:0 .2cqw .3cqw #000b; font-size:clamp(10px,1.72cqw,28px)}
+.tt-premium [data-seat][data-empty="true"] :is(.tt-open-plus,.ca-seat__avatar) {color:#F2F7FF}
+.tt-premium [data-seat][data-empty="true"] .ca-seat__avatar {width:4.35cqw!important;height:4.35cqw!important;border-color:#1054AE!important;box-shadow:inset 0 0 .45cqw #1054AE,0 .2cqw .25cqw #0009!important}
+.tt-premium [data-seat][data-empty="true"] .tt-open-plus {font-size:3.85cqw!important;line-height:1}
+.tt-premium[data-tablet-theme="cobalt-edge"] :is(.ca-seat-box,.tt-preview-board) > [data-seat]:not([data-empty="true"]) > .ca-seat__avatar {margin-top:-1.55cqw}
+.tt-premium[data-tablet-theme="cobalt-edge"] :is(.ca-seat-box,.tt-preview-board) > [data-seat] > .ca-seat__text {padding-top:.2cqw}
+.tt-premium[data-tablet-theme="midnight-reserve"] :is(.ca-seat-box,.tt-preview-board) > [data-seat] {
+  flex-direction:row!important; align-items:center!important; justify-content:flex-start!important;
+  padding:.65cqw .65cqw .65cqw 2.65cqw!important; gap:.7cqw!important;
+}
+.tt-premium[data-tablet-theme="midnight-reserve"] [data-seat] :is(.ca-seat__text,.ca-seat__name) {text-align:left}
+.tt-premium[data-tablet-theme="midnight-reserve"] [data-seat] .tt-seat-number {
+  left:.2cqw;right:auto;top:50%;transform:translateY(-50%);color:#fff;background:linear-gradient(#2a251f,#08090a);
+  border:.16cqw solid #e2ba83;
+}
+.tt-premium[data-tablet-theme="arena-command"] :is(.ca-seat-box,.tt-dealer-board,.tt-preview-board) > [data-seat] {
+  padding:.85cqw .65cqw .9cqw!important; border-radius:0!important;
+  clip-path:polygon(9% 0,91% 0,100% 14%,100% 86%,91% 100%,9% 100%,0 86%,0 14%);
+}
+.tt-premium[data-tablet-theme="arena-command"] [data-seat] :is(.ca-seat__avatar,.tt-player-avatar,.tt-portrait,.tt-portrait img) {border-radius:.9cqw!important}
+.tt-premium[data-tablet-theme="arena-command"] [data-seat] .tt-seat-number {
+  top:.7cqw;left:.5cqw;right:auto;min-width:4.7cqw;
+  background:linear-gradient(#1054AE,#0341b8);border:1px solid #BDD0E2;color:white;
+  clip-path:polygon(19% 0,100% 0,78% 100%,0 100%);border-radius:0;
+}
+.tt-premium [data-seat]:focus-visible {outline:3px solid #F2F7FF!important;outline-offset:3px}
+.tt-premium .ca-seat--dealer .ca-seat__card,.tt-premium .tt-dealer-person {
+  background:var(--tt-panel)!important;border:.24cqw solid var(--tt-warm)!important;
+  border-radius:18% 18% 7% 7% / 28% 28% 8% 8%!important;box-shadow:inset 0 0 0 .2cqw #6b451e,0 .4cqw 0 #634c2d,0 .8cqw .7cqw #000b!important;
+  width:100%; padding:.8cqw 1.1cqw!important; gap:.6cqw!important;
+}
+.tt-premium .tt-dealer-person {width:var(--tt-dealer-w)!important}
+.tt-premium .tt-dealer-label {background:linear-gradient(#ffebc6,#c49b5c)!important;color:#1e180e!important}
+.tt-premium[data-tablet-theme="arena-command"] :is(.ca-seat--dealer .ca-seat__card,.tt-dealer-person) {border-color:#a1a8ae!important; border-radius:.6cqw!important;box-shadow:inset 0 0 0 .2cqw #525860,0 .45cqw 0 #1d2229,0 .8cqw .7cqw #000b!important}
+.tt-premium[data-tablet-theme="arena-command"] .tt-dealer-label {background:linear-gradient(#fff,#b3bdc9)!important;color:#10151b!important}
+.tt-premium .ca-seat--dealer .ca-seat__meta::before {content:"";display:inline-block;width:1.4em;height:1.4em;margin-right:.5em;vertical-align:middle;background:linear-gradient(#f5f6ff,#f5f6ff) 0 0/38% 13%,linear-gradient(#f5f6ff,#f5f6ff) 0 0/13% 38%,linear-gradient(#f5f6ff,#f5f6ff) 100% 0/38% 13%,linear-gradient(#f5f6ff,#f5f6ff) 100% 0/13% 38%,linear-gradient(#f5f6ff,#f5f6ff) 0 100%/38% 13%,linear-gradient(#f5f6ff,#f5f6ff) 0 100%/13% 38%,linear-gradient(#f5f6ff,#f5f6ff) 100% 100%/38% 13%,linear-gradient(#f5f6ff,#f5f6ff) 100% 100%/13% 38%;background-repeat:no-repeat}
+.tt-premium .tt-brand-spade {display:block;font:normal 900 5.8cqw/.88 Arial,sans-serif;letter-spacing:0}
+.tt-premium .tt-felt-wordmark {font-size:clamp(20px,3.65cqw,64px);color:var(--tt-metal);text-shadow:0 1px 0 #fff,0 3px 0 #697785,0 5px 7px #000a}
+.tt-premium .tt-felt-venue {display:flex;align-items:center;justify-content:center;gap:1cqw;text-transform:uppercase;letter-spacing:.25em}
+.tt-premium .tt-felt-venue::before,.tt-premium .tt-felt-venue::after {content:"";display:inline-block;width:3cqw;height:1px;background:var(--tt-metal)}
+.tt-premium .tt-felt-event {background:none!important;border:0!important;border-radius:0!important;box-shadow:none!important;padding:.1em .45em!important; margin-top:.4cqw; font-size:clamp(11px,1.8cqw,26px)}
+.tt-premium[data-tablet-theme="midnight-reserve"] .tt-felt-wordmark {font-family:Georgia,serif;color:#e9cda7;text-shadow:0 1px 0 #fff4,0 3px 0 #6c462a,0 5px 6px #000}
+.tt-premium[data-tablet-theme="midnight-reserve"] .tt-brand-spade {display:none}
+.tt-premium[data-tablet-theme="arena-command"] .tt-brand-spade {display:inline-block;color:#1054AE;margin-right:.45cqw;vertical-align:middle;font-size:4.7cqw}
+.tt-premium .tt-header,.tt-premium .tt-preview-header {
+  background:var(--tt-panel)!important;border:2px solid var(--tt-metal)!important;
+  border-radius:1vw;box-shadow:inset 0 0 0 2px #111e2c,inset 0 3px 3px #fff4,0 4px 7px #0009;
+}
+.tt-premium .tt-header strong {font-size:clamp(15px,2.6vw,39px);font-weight:900}
+.tt-premium[data-tablet-theme="midnight-reserve"] :is(.tt-header,.tt-preview-header) {border-color:#c8a579!important;border-radius:1.3vw}
+.tt-premium[data-tablet-theme="arena-command"] :is(.tt-header,.tt-preview-header) {border-color:#aebbc5!important;box-shadow:inset 0 0 0 2px #1a232c,inset 0 -5px 0 #1054AE,0 4px 7px #0009;clip-path:polygon(2% 0,98% 0,100% 50%,98% 100%,2% 100%,0 50%)}
+.tt-premium .tt-tray,.tt-premium .tt-preview-dock {background:var(--tt-dock)!important;gap:.65vw;padding:1vw;border:2px solid var(--tt-frame);border-radius:1.2vw;box-shadow:inset 0 2px 4px #ffffff35,inset 0 -4px 5px #000a}
+.tt-premium .tt-tray button,.tt-premium .tt-preview-key {
+  background:var(--tt-panel)!important;border:2px solid var(--tt-frame)!important;border-radius:1vw!important;
+  min-height:clamp(58px,12dvh,120px);box-shadow:inset 0 2px 2px #fff6,inset 0 -4px 2px #0008,0 4px 0 #040910,0 6px 6px #000b!important;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.35em;
+  font-weight:800;font-size:clamp(10px,1.52vw,24px);
+}
+.tt-premium .tt-tray button:focus-visible {outline:3px solid #F2F7FF;outline-offset:-4px}
+/* Same art and nine-seat renderer class names inside the saved design picker. */
+.tt-design-preview {display:flex;flex-direction:column;width:100%;aspect-ratio:1.6;container-type:inline-size;overflow:hidden;border-radius:5px;position:relative}
+.tt-design-preview .tt-preview-header {height:8.9%;display:flex;align-items:center;justify-content:space-around;font-weight:800;font-size:1.9cqw;flex:none;box-shadow:none;border-width:.16cqw!important;border-radius:.65cqw!important}
+.tt-design-preview .tt-preview-board {position:relative;flex:1;min-height:0;container-type:inline-size}
+.tt-design-preview .tt-preview-board .ca-seat__avatar {border-radius:50%;display:grid;place-items:center;font-size:3.5cqw;background:linear-gradient(#8ba3bc,#142538)}
+.tt-design-preview .tt-preview-board .ca-seat__name {font-size:1.43cqw!important;white-space:normal}
+.tt-design-preview .tt-preview-board .ca-seat__meta {font-size:1.12cqw!important}
+.tt-design-preview .tt-preview-board .tt-seat-number {font-size:1.6cqw!important}
+.tt-design-preview .tt-preview-board .tt-felt-wordmark {font-size:3.4cqw!important}
+.tt-design-preview .tt-preview-board .tt-felt-venue {font-size:1.5cqw!important}
+.tt-design-preview .tt-preview-board .tt-felt-event {font-size:1.4cqw!important}
+.tt-design-preview .tt-preview-board .tt-brand-spade {font-size:5cqw!important}
+.tt-design-preview .tt-preview-board .tt-dealer-label {font-size:1.15cqw!important}
+.tt-design-preview .tt-preview-dock {height:17.5%;display:flex;gap:.5cqw;padding:.75cqw;border-width:.18cqw!important;border-radius:.7cqw!important;flex:none}
+.tt-design-preview .tt-preview-key {flex:1;min-width:0;min-height:0;font-size:1.35cqw!important;border-radius:.6cqw!important;border-width:.12cqw!important;gap:.12em;box-shadow:inset 0 1px 1px #fff5,0 2px 2px #0009!important;text-align:center}
+.tt-design-preview .tt-preview-board .ca-seat__card {display:flex;align-items:center;justify-content:center}
+.tt-design-preview .tt-preview-board .ca-seat--dealer {position:absolute}
+.tt-design-preview .tt-preview-board .ca-seat-center {position:absolute;left:50%;top:48%;transform:translate(-50%,-50%);text-align:center}
+.tt-design-preview .tt-preview-board .ca-seat-center .tt-felt-identity {display:flex;flex-direction:column}
+@media (max-width:600px) {
+  .tt-premium .tt-tray button {font-size:10px!important;gap:3px;padding:3px!important;min-height:52px}
+  .tt-premium .tt-tray {padding:4px;gap:3px;border-radius:7px}
+}
+
+.tt-design-preview .ca-seat__text > span {display:block}
+.tt-design-preview .ca-seat__card .tt-dealer-label {display:inline-block}
+.tt-design-preview .ca-seat__card .ca-seat__name,.tt-design-preview .ca-seat__card .ca-seat__meta {display:block}
+.tt-design-preview .ca-seat__avatar {box-sizing:border-box}
+.tt-premium .tt-design-preview .tt-felt-wordmark {font-size:3.4cqw!important}
+
+/* Live identity and status stay independent of decorative bezel segments. */
+.tt-premium .tt-header {display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1.2fr) minmax(0,.85fr);gap:0;padding-left:0}
+.tt-premium .tt-header-identity {display:flex;align-items:center;gap:1.3vw;min-width:0;height:100%;padding:0 1.5vw;border-right:2px solid var(--tt-metal);box-shadow:2px 0 2px #000a}
+.tt-premium .tt-header-venue {font-size:clamp(10px,1.5vw,23px);text-transform:uppercase;letter-spacing:.075em}
+.tt-premium .tt-header-game {text-align:center;line-height:1.2;min-width:0;padding:0 .8vw;font-size:clamp(13px,1.9vw,30px);color:#fff!important}
+.tt-premium .tt-header-game small {font-size:clamp(9px,1.3vw,19px);font-weight:500;margin-top:0}
+.tt-premium .tt-header-status {min-width:0;height:100%;display:flex;align-items:center;gap:.5vw;justify-content:center;border-left:2px solid var(--tt-metal);padding:0 .5vw}
+.tt-premium .tt-header-status .tt-occupancy {margin:0}
+.tt-premium .tt-header-status .tt-feedback-controls {flex:0 0 auto;position:static}
+.tt-premium .tt-header-status .tt-feedback-controls button {min-width:28px;min-height:28px;padding:4px}
+.tt-premium .tt-tray button[disabled] {opacity:.72;filter:saturate(.7)}
+.tt-premium :is(.ca-seat-box:not(.tt-mini .ca-seat-box),.tt-dealer-board,.tt-preview-board):has([data-seat="9"]):not(:has([data-seat="10"])) > [data-seat] {min-height:var(--tt-seat-h)}
+.tt-premium :is(.ca-seat-box,.tt-dealer-board):not(:has([data-seat="9"])) > [data-seat],.tt-premium :is(.ca-seat-box,.tt-dealer-board):has([data-seat="10"]) > [data-seat],.tt-mini .ca-seat-box > [data-seat] {width:16%!important}
+.tt-premium .ca-seat-box:has([data-seat="10"]) > [data-seat] {width:14%!important}
+.tt-premium [data-seat][data-empty="true"] {--tt-seat-border:transparent}
+.tt-premium [data-seat]:not([data-empty="true"]) {outline:1px solid var(--tt-seat-border,transparent);outline-offset:-2px}
+@media(max-width:760px) {
+  .tt-premium .tt-header {grid-template-columns:minmax(0,1fr) minmax(0,1fr);padding-right:90px}
+  .tt-premium .tt-header-identity {flex-wrap:wrap;align-content:center;gap:2px;line-height:1}
+  .tt-premium .tt-header-status {position:absolute;top:100%;right:4px;height:auto;border:0;z-index:2}
+  .tt-premium .tt-header-venue {flex-basis:100%}
+}
+
+/* Reserve the dealer hit area as well as the other eight player rectangles.
+   Wider finishes must never intercept a hold on the edge of seats 1 and 9. */
+.tt-premium[data-tablet-theme="arctic-steel"] [data-seat="1"] {--seat-x:28.5%}
+.tt-premium[data-tablet-theme="arctic-steel"] [data-seat="9"] {--seat-x:71.5%}
+.tt-premium[data-tablet-theme="arctic-steel"] :is([data-seat="2"],[data-seat="3"]) {--seat-x:11.8%}
+.tt-premium[data-tablet-theme="arctic-steel"] :is([data-seat="7"],[data-seat="8"]) {--seat-x:88.2%}
+
+/* The fixed oval has room for the tablet rail. On a phone keep the dealer,
+   scanner and every seat in reading order, with room for verification keys. */
+@media screen and (max-width: 599px) {
+  .tt-premium[data-tablet-theme] .tt-dealer-map .tt-dealer-board {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0,1fr));
+    gap: 10px;
+    padding: 10px;
+    aspect-ratio: auto;
+    margin-block: 0;
+    --tt-portrait-size: 44px;
+  }
+  .tt-premium[data-tablet-theme] .tt-dealer-map .tt-dealer-board:has(> [data-seat]) > :is(.tt-dealer-seat[data-seat],.tt-dealer-center,.tt-dealer-person) {
+    position: relative;
+    inset: auto !important;
+    transform: none !important;
+    translate: none;
+    width: 100% !important;
+    min-width: 0;
+    height: auto;
+    padding: 8px !important;
+  }
+  .tt-premium .tt-dealer-map .tt-dealer-board > :is(.tt-dealer-center,.tt-dealer-person) {
+    grid-column: 1 / -1;
+    justify-self: center;
+    max-width: 260px;
+  }
+  .tt-premium .tt-dealer-map .tt-dealer-board > .tt-dealer-person { max-width: 190px; }
+  .tt-premium .tt-dealer-map .tt-dealer-board .tt-seat-open-hint { font-size: .8rem; }
+  .tt-premium[data-tablet-theme] .tt-dealer-map .tt-dealer-board:has([data-seat]):not(.tt-preview-board) > [data-tablet-theme-art] {
+    top: 109px !important;
+    height: 218px !important;
+    object-fit: contain;
+  }
+  .tt-premium[data-tablet-theme] .tt-dealer-map .tt-dealer-person .tt-dealer-label { font-size: .65rem; }
+  .tt-premium[data-tablet-theme] .tt-dealer-map .tt-dealer-person > b,
+  .tt-premium .tt-dealer-map .tt-dealer-board > [data-seat] .tt-dealer-name { font-size: .8rem !important; }
+  .tt-premium .tt-dealer-map .tt-dealer-board > [data-seat] .tt-seat-number { min-width: 20px; height: 20px; font-size: .75rem; }
+}
+
+.tt-premium .tt-felt-area .tt-landscape { overflow: hidden; }
+@media screen and (max-width: 599px) {
+  .tt-premium > [data-page-bar] { flex-wrap: wrap; }
+  .tt-premium > [data-page-bar] > [role="status"] { flex-basis: 100%; }
+  .tt-premium > [data-page-bar] > [role="status"] p { white-space: normal; }
+  .tt-premium > [data-page-bar] > .flex { justify-content: flex-start; }
+  .tt-premium .tt-felt-area { padding-block-end: 62px; }
+  .tt-premium .tt-felt-area .tt-landscape { overflow: visible; }
+  .tt-premium[data-tablet-theme] .tt-felt-area .tt-landscape .ca-seat-box:not(.tt-mini .ca-seat-box) > .ca-seat--dealer {
+    --dealer-photo: 32px;
+    --dealer-padding: 12px;
+    --dealer-height: 46px;
+    width: 156px !important;
+    max-width: 100% !important;
+    left: 50% !important;
+    top: calc(100% + 28px) !important;
+  }
+  .tt-premium[data-tablet-theme] .tt-felt-area .ca-seat--dealer :is(.ca-seat__name,.ca-seat__meta,.tt-dealer-label) {
+    font-size: 11px !important;
+    line-height: 1.15 !important;
+  }
+}

@@ -570,7 +570,7 @@ export default function CommanderAnnouncementsPage() {
                   <label className="block text-xs font-semibold text-[#BDD0E2] uppercase tracking-wide mb-2">
                     Player Audience
                   </label>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     {[
                       { value: 'all', label: 'All Active', icon: Users },
                       { value: 'waitlist', label: 'Waitlist Only', icon: Clock },
@@ -685,7 +685,7 @@ export default function CommanderAnnouncementsPage() {
                         key={exp.value}
                         selected={expiryPreset === exp.value}
                         onClick={() => setExpiryPreset(exp.value)}
-                        className="min-h-[44px] px-1 text-xs font-semibold justify-center"
+                        className="min-h-[44px] px-1.5 text-xs font-semibold justify-center"
                       >
                         {exp.label}
                       </SatinChip>
@@ -706,7 +706,7 @@ export default function CommanderAnnouncementsPage() {
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   maxLength={100}
-                  placeholder="E.g. High-Hand Bonus Starting Now"
+                  placeholder="High-Hand Bonus Starts Now"
                   className="w-full px-3 py-2.5 cmd-input text-sm"
                 />
               </div>

@@ -3,7 +3,7 @@
  * Player Kiosk, Table Tablets, Dealer/Player/Tablet Views, Lobby, Check-In & Waitlist Status.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const ROOT = join(__dirname, '..', '..');
@@ -67,7 +67,7 @@ vi.mock('../../src/lib/supabaseServerClient', () => ({
 }));
 
 vi.mock('../../src/lib/apiRateLimit', () => ({
-  applyRateLimit: () => true,
+  applyRateLimit: () => true, rateLimit: () => ({ ok: true }), provenCallerKey: () => null,
   LIMITS: { read: {}, write: {} },
 }));
 
@@ -224,6 +224,11 @@ describe('P0: Paused & Meal-Break sessions never vanish and are never overcharge
         return b;
       }
       if (table === 'commander_tables') return makeQueryBuilder({ data: { mode: 'cash' }, error: null });
+      if (table === 'poker_venues') return makeQueryBuilder({ data: { id: 'venue-42', venue_type: 'poker_club' }, error: null });
+      if (table === 'commander_members') return makeQueryBuilder({ data: {
+        id: 'mem-1', venue_id: 'venue-42', membership_status: 'active', membership_active: true,
+        membership_tier: 'standard', time_balance_minutes: 60,
+      }, error: null });
       return makeQueryBuilder({ data: null, error: null });
     };
     mockRpcHandler = (fn) => {
@@ -231,6 +236,8 @@ describe('P0: Paused & Meal-Break sessions never vanish and are never overcharge
       return Promise.resolve({ data: null, error: null });
     };
 
+    mockGuardStaffResult = { id: 'staff-1', venue_id: 'venue-42', role: 'floor' };
+    mockVerifyStaffResult = { staff: { ...mockGuardStaffResult } };
     const { default: handler } = await import('../../pages/api/dealer/sessions/[id]/add-time.js');
     const req = { method: 'POST', headers: {}, query: { id: 'sess-paused-1' }, body: { minutes: 60 } };
     const res = makeRes();
@@ -441,7 +448,10 @@ describe('Wave 4B UI pages preserve all P0/P1 wiring and safety invariants', () 
     expect(src).toContain('/api/commander/tables?venue_id=');
     expect(src).toContain('/api/commander/members/checkin');
     expect(src).toContain('KioskAccountPanel');
+    // Time is sold at the cage, where the cash lands in a drawer. The kiosk
+    // route took cash with no ledger row, so it was removed (2026-12-24).
     expect(src).not.toContain('/api/commander/kiosk/buy-time');
+    expect(existsSync(join(process.cwd(), 'pages/api/kiosk/buy-time.js'))).toBe(false);
     expect(src).toContain('IDLE_RESET_MS = 60 * 1000');
   });
 

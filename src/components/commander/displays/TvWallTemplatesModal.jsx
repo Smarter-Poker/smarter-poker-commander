@@ -6,6 +6,7 @@
  * named blueprints, and imports/clones blueprints cleanly to this or another
  * manager-owned venue via GET/POST /api/commander/displays/templates.
  */
+import { copyText } from '../../../lib/commander/copyText';
 import { useState, useEffect, useCallback } from 'react';
 import { Copy, Download, Upload, Layers, X, Loader2, CheckCircle2, Save } from 'lucide-react';
 import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
@@ -90,16 +91,15 @@ export default function TvWallTemplatesModal({
     setStatusMsg('Wall Blueprint JSON Downloaded');
   };
 
-  const handleCopyJson = () => {
+  const handleCopyJson = async () => {
     if (!blueprint) return;
     const named = { ...blueprint, name: templateName.trim() || blueprint.name };
     const text = JSON.stringify(named, null, 2);
-    if (onCopy) {
-      onCopy(text, 'TV Wall Template JSON Copied');
-    } else if (navigator?.clipboard?.writeText) {
-      navigator.clipboard.writeText(text).catch(() => {});
-    }
-    setStatusMsg('Wall Blueprint Copied To Clipboard');
+    setStatusMsg('');
+    setErrorMsg('');
+    const ok = onCopy ? await onCopy(text, 'TV Wall Template JSON Copied') : await copyText(text);
+    if (ok) setStatusMsg('Wall Blueprint Copied To Clipboard');
+    else setErrorMsg('Could Not Copy Blueprint. Download The JSON Instead.');
   };
 
   const handleSaveTemplate = async () => {
@@ -308,6 +308,11 @@ export default function TvWallTemplatesModal({
                   <p className="text-[11px] text-[#9FB3C8]">
                     {asArray(tpl.slots).length} TV Slots · Bilingual: {tpl.room_settings?.bilingual_tv_mode || 'off'}
                   </p>
+                  {tpl.slot_warning && (
+                    <p data-testid="wall-template-slot-warning" className="text-[11px] font-semibold text-[#EF4444] mt-0.5">
+                      {tpl.slot_warning}
+                    </p>
+                  )}
                 </div>
                 <SatinButton
                   variant="secondary"

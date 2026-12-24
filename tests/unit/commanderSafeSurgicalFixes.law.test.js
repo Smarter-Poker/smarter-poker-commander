@@ -7,6 +7,7 @@ import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { summarizeTableTimeAlerts } from '../../src/lib/commander/timeAlertEngine';
 import { DISPLAY_SCREENS } from '../../src/lib/commander/displayRegistration';
+import { readCashierWindow } from './helpers/cashierSource.js';
 
 const ROOT = path.resolve(__dirname, '../..');
 const readSrc = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -40,7 +41,7 @@ describe('Tier A — Isolated crashes and broken wiring regressions', () => {
   });
 
   it('Cashier keyboard shortcut O sets valid mode cash_out (not cashout)', () => {
-    const src = readSrc('pages/commander/cashier.js');
+    const src = readCashierWindow('page');
     expect(src).toContain("setCageOpMode('cash_out')");
     expect(src).not.toContain("setCageOpMode('cashout')");
   });

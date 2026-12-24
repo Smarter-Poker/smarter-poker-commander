@@ -19,6 +19,10 @@ import {
 } from '../../../../src/lib/commander/dedicatedLedgerAdapter';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
+import {
+  buildReceiptQrSvgDataUrl,
+  signSatelliteVoucherToken,
+} from '../../../../src/lib/commander/receiptVerification';
 
 let _supabase = null;
 function getSupabase() {
@@ -84,6 +88,28 @@ function mergeDedicatedSatelliteTickets(dedicatedRows, jsonbTickets, tournamentI
   }
 
   return merged;
+}
+
+function attachSignedSatelliteQr(ticket, venueId, sourceTournamentId) {
+  if (!ticket || typeof ticket !== 'object' || !ticket.id || !ticket.voucher_code) return ticket;
+  try {
+    const signedToken = signSatelliteVoucherToken({
+      ticketId: ticket.id,
+      voucherCode: ticket.voucher_code,
+      venueId,
+      sourceTournamentId,
+      targetTournamentId: ticket.target_tournament_id || null,
+      buyinValue: Number(ticket.buyin_value) || 0,
+    });
+    const qrDataUrl = buildReceiptQrSvgDataUrl(signedToken);
+    return {
+      ...ticket,
+      signed_token: signedToken,
+      ...(qrDataUrl ? { voucher_qr_data_url: qrDataUrl } : {}),
+    };
+  } catch {
+    return ticket;
+  }
 }
 
 export default async function handler(req, res) {
@@ -167,7 +193,7 @@ export default async function handler(req, res) {
       return res.status(200).json({
         success: true,
         data: {
-          tickets: existingTickets,
+          tickets: existingTickets.map((t) => attachSignedSatelliteQr(t, tournament.venue_id, tournamentId)),
         },
       });
     }
@@ -256,7 +282,7 @@ export default async function handler(req, res) {
         ({ rows: targetEntries } = await readAllPages(
           () => supabase
             .from('commander_tournament_entries')
-            .select('id, player_id, player_name, status')
+            .select('id, player_id, player_name, status, metadata')
             .eq('tournament_id', targetTournament.id)
             .neq('status', 'cancelled'),
           { maxRows: 50000 }
@@ -280,6 +306,39 @@ export default async function handler(req, res) {
       });
 
       if (existingMatch) {
+        // 2026-12-14: mark the existing entry as covered by this voucher. Left
+        // unmarked, a player's own unpaid online sign-up looked unpaid, and the
+        // cage would convert it and charge a cash buy-in for a seat already won.
+        let stamp = supabase
+          .from('commander_tournament_entries')
+          .update({
+            metadata: {
+              ...(existingMatch.metadata || {}),
+              satellite_voucher_code: voucherCode,
+              satellite_source_tournament_id: tournamentId,
+              satellite_source_tournament_name: tournament.name || 'Satellite',
+            },
+          })
+          .eq('id', existingMatch.id)
+          .eq('tournament_id', targetTournament.id)
+          .neq('status', 'cancelled');
+        stamp = existingMatch.metadata == null ? stamp.is('metadata', null) : stamp.eq('metadata', JSON.stringify(existingMatch.metadata));
+        const { data: stamped, error: stampErr } = await stamp.select('id').maybeSingle();
+        if (stampErr) {
+          console.error('[satellite-tickets] could not mark the existing entry with the voucher', {
+            tournamentId, targetTournamentId: targetTournament.id, entryId: existingMatch.id, code: stampErr.code, message: stampErr.message,
+          });
+          return res.status(500).json({
+            success: false,
+            error: { code: 'DB_ERROR', message: 'Failed To Attach The Voucher To The Existing Entry' },
+          });
+        }
+        if (!stamped) {
+          return res.status(409).json({
+            success: false,
+            error: { code: 'ENTRY_CHANGED', message: 'The Target Registration Changed. Refresh Before Issuing This Voucher' },
+          });
+        }
         autoRegistered = true;
         targetEntryId = existingMatch.id || null;
       } else {
@@ -355,10 +414,16 @@ export default async function handler(req, res) {
       satellite_tickets: nextTickets,
     };
 
-    const { error: updateErr } = await supabase
+    let casUpdate = supabase
       .from('commander_tournaments')
       .update({ settings: nextSettings })
-      .eq('id', tournamentId);
+      .eq('id', tournamentId)
+      .eq('venue_id', tournament.venue_id);
+    casUpdate = tournament.settings == null
+      ? casUpdate.is('settings', null)
+      : casUpdate.eq('settings', JSON.stringify(tournament.settings));
+
+    const { data: casUpdatedRow, error: updateErr } = await casUpdate.select('id').maybeSingle();
 
     if (updateErr) {
       console.error('[satellite-tickets] tournament settings update failed', {
@@ -369,6 +434,15 @@ export default async function handler(req, res) {
       return res.status(500).json({
         success: false,
         error: { code: 'DB_ERROR', message: 'Failed To Save Satellite Voucher' },
+      });
+    }
+    if (!casUpdatedRow) {
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: 'SATELLITE_CONCURRENT_MODIFICATION',
+          message: 'Satellite Voucher List Changed Concurrently. Please Retry Issuance',
+        },
       });
     }
 
@@ -404,7 +478,7 @@ export default async function handler(req, res) {
     return res.status(201).json({
       success: true,
       data: {
-        ticket,
+        ticket: attachSignedSatelliteQr(ticket, tournament.venue_id, tournamentId),
         auto_registered: autoRegistered,
       },
     });

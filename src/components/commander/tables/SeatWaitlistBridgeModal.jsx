@@ -54,6 +54,7 @@ import { SatinButton, SatinChip, SatinDialog, SatinPanel } from '../shared/Satin
 const LazyFloorAuditPanel = dynamic(() => import('../floor/FloorAuditPanel'), { ssr: false });
 const LazyFloorQuickJumpBar = dynamic(() => import('../floor/FloorQuickJumpBar'), { ssr: false });
 const LazyFloorTvRemoteDrawer = dynamic(() => import('../floor/FloorTvRemoteDrawer'), { ssr: false });
+const LazyFloorQrSpotlightBar = dynamic(() => import('./FloorQrSpotlightBar'), { ssr: false });
 
 function normGame(val) {
   return String(val || '').trim().toUpperCase();
@@ -238,6 +239,9 @@ export function TablesWave3OpsDeck({
   dealerMap = {},
   floorCallMap = {},
   activeZoneId = 'all',
+  selectedTableId = null,
+  seatDrawerOpen = false,
+  onSelectTable,
   onZoneChange,
   onZonesLoaded,
   onRefreshTables,
@@ -474,6 +478,24 @@ export function TablesWave3OpsDeck({
       {/* Cash Table Imbalance Strip */}
       <CashTableBalanceStrip tables={tables} games={games} sessions={sessions} />
 
+      {/* Floor QR & Dealer Badge Spotlight (zero First-Load JS impact on /commander/tables) */}
+      {Boolean(venueId) && (
+        <LazyFloorQrSpotlightBar
+          venueId={venueId}
+          tables={tables}
+          sessions={sessions}
+          waitlist={waitlist}
+          selectedTableId={selectedTableId}
+          disabled={Boolean(seatDrawerOpen || waitlistBridge)}
+          onSelectTable={(idOrObj) => {
+            const nextId = typeof idOrObj === 'object' ? idOrObj?.id : idOrObj;
+            if (nextId) onSelectTable?.(nextId);
+          }}
+          onRefreshTables={onRefreshTables}
+          onToast={onToast}
+        />
+      )}
+
       {/* Live Seat-To-Waitlist Bridge Modal */}
       {Boolean(waitlistBridge && venueId) && (
         <SeatWaitlistBridgeModal
@@ -510,7 +532,7 @@ export function TablesWave3OpsDeck({
 
       {/* Lazy-Loaded Floor TV Remote Drawer */}
       {Boolean(showTvRemote && venueId) && (
-        <LazyFloorTvRemoteDrawer
+        <LazyFloorTvRemoteDrawer tables={tables}
           open={true}
           venueId={venueId}
           onClose={() => setShowTvRemote(false)}

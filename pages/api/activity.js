@@ -10,6 +10,7 @@ import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { CASHIER_FAILURE_EVENT } from '../../src/lib/commander/cashierFailureLog';
 import { jsonBytes } from '../../src/lib/commander/inputBounds';
 
 const MAX_ACTIVITY_METADATA_BYTES = 4000;
@@ -157,6 +158,10 @@ export default async function handler(req, res) {
 
         if (event_type && String(event_type).trim()) {
           query = query.eq('event_type', String(event_type).trim());
+        } else {
+          // Health counters, not room activity: they belong to the station
+          // health panel and would push real events out of this page's limit.
+          query = query.neq('event_type', CASHIER_FAILURE_EVENT);
         }
         if (table_number !== undefined && table_number !== '') {
           const parsedTable = parseInt(table_number, 10);

@@ -2099,6 +2099,35 @@ describe('7. Forensic Hardening Round 2 (C1, H1-H5, M1-M5, L1-L5, World Hub H1-H
     expect(badIdType.statusCode).toBe(400);
     expect(badIdType.body.code).toBe('INVALID_ID_TYPE');
 
+    // 2026-12-18 (memberIdTypes.js): a temporary paper ID is accepted only with
+    // an expiry, judged on the values the member will have after the edit.
+    const priorExpiry = db.tables.commander_members[0].id_expiry;
+    db.tables.commander_members[0].id_expiry = null;
+    const paperNoExpiry = await call(memberByIdHandler, {
+      method: 'PUT', query: { id: MEM_1 }, headers: ownerHdr,
+      body: { id_type: 'Temporary_Paper_ID' },
+    });
+    expect(paperNoExpiry.statusCode).toBe(400);
+    expect(paperNoExpiry.body.code).toBe('ID_EXPIRY_REQUIRED');
+    expect(db.tables.commander_members[0].id_type).not.toBe('temporary_paper_id');
+    const paperWithExpiry = await call(memberByIdHandler, {
+      method: 'PUT', query: { id: MEM_1 }, headers: ownerHdr,
+      body: { id_type: 'temporary_paper_id', id_expiry: '2027-01-15' },
+    });
+    expect(paperWithExpiry.statusCode).toBe(200);
+    expect(db.tables.commander_members[0].id_type).toBe('temporary_paper_id');
+    const clearPaperExpiry = await call(memberByIdHandler, {
+      method: 'PUT', query: { id: MEM_1 }, headers: ownerHdr,
+      body: { id_expiry: '' },
+    });
+    expect(clearPaperExpiry.statusCode).toBe(400);
+    expect(clearPaperExpiry.body.code).toBe('ID_EXPIRY_REQUIRED');
+    const backToLicense = await call(memberByIdHandler, {
+      method: 'PUT', query: { id: MEM_1 }, headers: ownerHdr,
+      body: { id_type: 'drivers_license', id_expiry: priorExpiry ?? null },
+    });
+    expect(backToLicense.statusCode).toBe(200);
+
     const overridePreserve = await call(memberByIdHandler, {
       method: 'PUT',
       query: { id: MEM_1 },

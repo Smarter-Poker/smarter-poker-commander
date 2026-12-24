@@ -84,7 +84,7 @@ const OTHER_VENUE_OWNER = { ...staffRow('owner-other', 99, 'owner'), user_id: 'u
 describe('1. Multi-TV Wall Zones & Staggered Playlists', () => {
   it('computes deterministic zone stagger offsets so side-by-side TVs show distinct boards', () => {
     expect(DEFAULT_WALL_ZONES).toEqual(['Main Wall', 'Tournament Wing', 'Lobby', 'High Limit']);
-    expect(Object.keys(WALL_ZONE_PRESETS)).toEqual(['cash_night', 'tournament_day', 'final_table', 'lobby_welcome']);
+    expect(Object.keys(WALL_ZONE_PRESETS)).toEqual(['special_event', 'closed', 'cash_night', 'tournament_day', 'final_table', 'lobby_welcome']);
     expect(sanitizeWallZoneName('  Main Wall #1!!  ')).toBe('Main Wall 1');
 
     const base = ['waitlist', 'high_hand', 'promotions'];

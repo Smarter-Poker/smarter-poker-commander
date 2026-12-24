@@ -18,7 +18,7 @@ create table commander_seats(id uuid primary key default gen_random_uuid(),game_
   unique(game_id,seat_number));
 create table commander_table_seats(venue_id bigint,table_number int,seat_number int,status text,member_id uuid,player_name text,
   seated_at timestamptz,away_since timestamptz,away_status text,missed_blinds int,primary key(venue_id,table_number,seat_number));
-create table commander_table_sessions(venue_id bigint,table_number int,seat_number int,status text,time_allocated_minutes integer,amount_paid numeric,updated_at timestamptz,id uuid primary key default gen_random_uuid(),member_id uuid,player_name text);
+create table commander_table_sessions(venue_id bigint,table_number int,seat_number int,status text,time_allocated_minutes integer,amount_paid numeric,updated_at timestamptz,id uuid primary key default gen_random_uuid(),member_id uuid,player_name text,started_at timestamptz);
 create table commander_dealers(id uuid primary key,venue_id int,is_active boolean,current_status text,name text,break_started_at timestamptz);
 create table commander_dealer_rotations(id uuid primary key default gen_random_uuid(),venue_id int,dealer_id uuid,dealer_name text,
   table_id uuid,table_number int,started_at timestamptz,ended_at timestamptz);

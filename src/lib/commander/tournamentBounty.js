@@ -379,6 +379,44 @@ export async function reverseKnockoutBounty(supabase, {
   };
 }
 
+/**
+ * Count a knockout, or take one back, in an event that pays no bounties.
+ * Compare-and-set on the count just read, so two busts by the same player, or a
+ * bust and an undo, never lose each other. Never below 0.
+ * @returns {Promise<boolean>} true when the count was written
+ */
+export async function adjustKnockoutCount(supabase, { entryId, tournamentId, delta }) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const { data: row, error: readErr } = await supabase
+      .from('commander_tournament_entries')
+      .select('id, bounties_collected')
+      .eq('id', entryId)
+      .eq('tournament_id', tournamentId)
+      .maybeSingle();
+    if (readErr || !row) {
+      console.warn('[tournamentBounty] knockout count read failed:', readErr?.message || 'missing row');
+      return false;
+    }
+    const next = Math.max(0, toNumber(row.bounties_collected, 0) + delta);
+    if (next === toNumber(row.bounties_collected, 0)) return false;
+    let write = supabase
+      .from('commander_tournament_entries')
+      .update({ bounties_collected: next })
+      .eq('id', entryId)
+      .eq('tournament_id', tournamentId);
+    write = row.bounties_collected == null
+      ? write.is('bounties_collected', null)
+      : write.eq('bounties_collected', row.bounties_collected);
+    const { data: saved, error: writeErr } = await write.select('id');
+    if (writeErr) {
+      console.warn('[tournamentBounty] knockout count write failed:', writeErr.message || writeErr);
+      return false;
+    }
+    if (Array.isArray(saved) && saved.length > 0) return true;
+  }
+  return false;
+}
+
 /** Test seam: forget the probed column state. */
 export function _resetBountyColumnProbe() {
   _hasBountyColumns = null;

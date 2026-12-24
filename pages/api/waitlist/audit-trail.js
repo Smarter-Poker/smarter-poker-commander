@@ -8,9 +8,12 @@
  *  - `manual_skip_count`
  *  - `checked_in_priority_rate`
  *  - Recent timestamped audit entries with PII-redacted player names
+ *  - `game_events`: lists merged, a merge undone, a main game named or cleared and a
+ *    seated player moved by hand, each with its signer (Waitlist History on the desk)
  *
  * Auth: STAFF (`guardStaff` + venue scoping)
  */
+import { isInRoom } from '../../../src/lib/commander/waitlistArrival';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
@@ -21,6 +24,8 @@ import { redactPlayerNameForSocial } from '../../../src/lib/commander/socialAuto
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 import { PRIORITY_REASONS } from '../../../src/lib/commander/waitlistPriority';
+import { DESK_GAME_ACTIONS, deskGameEvents } from '../../../src/lib/commander/waitlistDeskHistory';
+import { hasRole, WAITLIST_ROLES } from '../../../src/lib/commander/roleGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -54,8 +59,7 @@ export function computeWaitlistFairnessTelemetry({ waitlistRows = [], auditLogs 
 
     if (String(r.status || '').toLowerCase() === 'seated') {
       seatedTotal += 1;
-      const method = String(r.signup_method || '').toLowerCase();
-      if (r.checked_in_at || method === 'checked_in' || method === 'walk_in' || method === 'kiosk') {
+      if (isInRoom(r)) {
         seatedCheckedInPriority += 1;
       }
 
@@ -151,7 +155,7 @@ export default async function handler(req, res) {
     const supabase = getSupabase();
     const since7dIso = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
 
-    const [waitlistRes, auditRes] = await Promise.all([
+    const [waitlistRes, auditRes, gameRes] = await Promise.all([
       supabase
         .from('commander_waitlist')
         .select(
@@ -171,10 +175,19 @@ export default async function handler(req, res) {
         .or('action_category.eq.waitlist,target_type.eq.commander_waitlist,target_type.eq.waitlist')
         .order('created_at', { ascending: false })
         .limit(100),
+      // Read on their own so a busy list cannot push a merge out of the hundred rows above.
+      supabase
+        .from('commander_audit_logs')
+        .select('id, action, target_id, target_name, actor_name, metadata, created_at')
+        .eq('venue_id', venueId)
+        .gte('created_at', since7dIso)
+        .in('action', DESK_GAME_ACTIONS)
+        .order('created_at', { ascending: false })
+        .limit(50),
     ]);
 
-    if (waitlistRes.error || auditRes.error) {
-      console.error('[waitlist/audit-trail] Query error:', (waitlistRes.error || auditRes.error).message);
+    if (waitlistRes.error || auditRes.error || gameRes.error) {
+      console.error('[waitlist/audit-trail] Query error:', (waitlistRes.error || auditRes.error || gameRes.error).message);
       timer.flush();
       return res.status(500).json({
         success: false,
@@ -194,6 +207,8 @@ export default async function handler(req, res) {
         venue_id: venueId,
         window_days: 7,
         ...telemetry,
+        // A moved player's name is for the roles that work the desk.
+        game_events: deskGameEvents(gameRes.data || [], { showPlayer: hasRole(staff, WAITLIST_ROLES) }),
       },
     });
   } catch (err) {

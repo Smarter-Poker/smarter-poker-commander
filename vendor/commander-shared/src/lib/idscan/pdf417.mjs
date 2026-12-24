@@ -53,8 +53,15 @@ let detector = null;
 async function getDetector() {
     if (detector) return detector;
     if (!(await isPdf417Supported())) return null;
-    detector = new window.BarcodeDetector({ formats: [PDF417] });
-    return detector;
+    try {
+        detector = new window.BarcodeDetector({ formats: [PDF417] });
+        return detector;
+    } catch (_err) {
+        // A browser can advertise PDF417 yet refuse native initialization.
+        // Use the registered WASM decoder instead of throwing out of capture.
+        supportCache = false;
+        return null;
+    }
 }
 
 /**
@@ -65,23 +72,24 @@ async function getDetector() {
  *          `reason` is 'unsupported' when the browser cannot decode at all,
  *          which the caller must present differently from 'not-found'.
  */
-export async function decodePdf417(source) {
+export async function decodePdf417(source, { score = null, completeScore = Infinity } = {}) {
     const det = await getDetector();
     if (!det) return decodeWithFallback(source);
 
     let nativeError = null;
+    let nativeHit = null;
     try {
         const results = await det.detect(source);
         if (Array.isArray(results) && results.length) {
             // Longest wins: a licence barcode is hundreds of bytes, and anything
             // shorter that happens to decode is not the record we want.
-            const best = results.reduce((a, b) => {
-                const al = (a && typeof a.rawValue === 'string') ? a.rawValue.length : 0;
-                const bl = (b && typeof b.rawValue === 'string') ? b.rawValue.length : 0;
-                return bl > al ? b : a;
-            }, null);
-            const value = (best && typeof best.rawValue === 'string') ? best.rawValue : '';
-            if (value.trim()) return { ok: true, value };
+            const values = results.map((r) => r?.rawValue).filter((v) => typeof v === 'string' && v.trim());
+            const rank = (v) => typeof score === 'function' ? score(v) : v.length;
+            const value = values.reduce((best, v) => !best || rank(v) > rank(best) ? v : best, '');
+            if (value) {
+                nativeHit = { ok: true, value };
+                if (typeof score !== 'function' || score(value) >= completeScore) return nativeHit;
+            }
         }
     } catch (err) {
         nativeError = err;
@@ -92,12 +100,14 @@ export async function decodePdf417(source) {
     // tryHarder decodes cleanly. Try the registered fallback before giving up.
     if (hasPdf417Fallback()) {
         const fallback = await decodeWithFallback(source);
-        if (fallback.ok) return fallback;
+        if (fallback.ok && (!nativeHit || typeof score !== 'function' || score(fallback.value) > score(nativeHit.value))) return fallback;
+        if (nativeHit) return nativeHit;
         if (!nativeError) {
             return { ok: false, reason: fallback.reason === 'unsupported' ? 'not-found' : fallback.reason };
         }
     }
 
+    if (nativeHit) return nativeHit;
     if (nativeError) {
         return { ok: false, reason: 'decode-failed', error: String((nativeError && nativeError.message) || nativeError) };
     }
@@ -115,20 +125,25 @@ export async function decodePdf417(source) {
  *
  * @param {Array<{label:string, source:*}>} candidates in preference order
  */
-export async function decodePdf417FromCandidates(candidates) {
+export async function decodePdf417FromCandidates(candidates, { score = null, completeScore = Infinity } = {}) {
     // No native decoder and nothing registered means nothing to try. With a
     // fallback registered, every candidate goes through it exactly as it would
     // through the native detector.
     if (!(await isPdf417Supported()) && !hasPdf417Fallback()) return { ok: false, reason: 'unsupported' };
 
     let lastReason = 'not-found';
+    let best = null;
     for (const candidate of candidates) {
         if (!candidate || !candidate.source) continue;
-        const result = await decodePdf417(candidate.source);
-        if (result.ok) return { ...result, via: candidate.label };
-        if (result.reason !== 'not-found') lastReason = result.reason;
+        const result = await decodePdf417(candidate.source, { score, completeScore });
+        if (result.ok) {
+            const hit = { ...result, via: candidate.label };
+            if (typeof score !== 'function') return hit;
+            if (!best || score(hit.value) > score(best.value)) best = hit;
+            if (score(best.value) >= completeScore) return best;
+        } else if (result.reason !== 'not-found') lastReason = result.reason;
     }
-    return { ok: false, reason: lastReason };
+    return best || { ok: false, reason: lastReason };
 }
 
 // ---------------------------------------------------------------------------

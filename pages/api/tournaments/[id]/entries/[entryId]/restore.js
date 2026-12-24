@@ -16,9 +16,12 @@ import { logAction } from '../../../../../../src/lib/commander/audit';
 import { reportApiError } from '../../../../../../src/lib/apiErrorHandler';
 import { claimOpenSeat } from '../../../../../../src/lib/commander/tournamentSeating';
 import { isUniqueViolation, conflictError } from '../../../../../../src/lib/commander/dbErrors';
-import { reverseKnockoutBounty } from '../../../../../../src/lib/commander/tournamentBounty';
+import { adjustKnockoutCount, hasBounties, reverseKnockoutBounty } from '../../../../../../src/lib/commander/tournamentBounty';
 import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
+import { isLiveEntryIdentityConflict } from '../../../../../../src/lib/commander/liveEntryIdentity';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
+import { seatMovePatch } from '../../../../../../src/lib/commander/seatMovePatch';
+import { notifySeatTables } from '../../../../../../src/lib/commander/seatTableSync';
 import { denyNonDirector } from '../../../../../../src/lib/commander/tournamentRoles';
 
 let _supabase = null;
@@ -29,6 +32,28 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
+}
+
+/** The chair they busted from, when it is still open. uq_commander_entries_live_seat decides. */
+async function reclaimChair(chair, tournamentId, entryId) {
+  if (!Number.isInteger(chair?.table) || !Number.isInteger(chair?.seat)) return null;
+  const { data: table, error: tableErr } = await getSupabase()
+    .from('commander_tables')
+    .select('id, status')
+    .eq('tournament_id', tournamentId)
+    .eq('table_number', chair.table)
+    .maybeSingle();
+  if (tableErr || !table || table.status === 'maintenance') return null;
+  const { data, error } = await getSupabase()
+    .from('commander_tournament_entries')
+    .update({ table_number: chair.table, seat_number: chair.seat })
+    .eq('id', entryId)
+    .eq('tournament_id', tournamentId)
+    .eq('status', 'active')
+    .select('table_number, seat_number')
+    .maybeSingle();
+  if (error || !data) return null;
+  return { table_number: data.table_number, seat_number: data.seat_number };
 }
 
 export default async function handler(req, res) {
@@ -199,6 +224,26 @@ export default async function handler(req, res) {
     // has taken since the bust, so the violation is reported as a conflict
     // rather than a 500.
     if (restoreError) {
+      if (restoreError.message === 'MYSTERY_PRIZE_SETTLED') {
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'MYSTERY_PRIZE_SETTLED',
+            message: 'A Mystery Prize Has Already Been Awarded For This Knockout. The Bust Cannot Be Undone.',
+          },
+        });
+      }
+      // The player re-entered after this bust and that entry is still in
+      // the event. Bringing this one back would give one player two stacks.
+      if (isLiveEntryIdentityConflict(restoreError)) {
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'PLAYER_HAS_LIVE_ENTRY',
+            message: 'This Player Has Re-Entered And Is Still In The Tournament. Cancel Or Eliminate The Re-Entry Before Undoing This Elimination.',
+          },
+        });
+      }
       if (isUniqueViolation(restoreError)) {
         return res.status(409).json({
           success: false,
@@ -227,25 +272,45 @@ export default async function handler(req, res) {
       try {
         // Atomic claim so the restored player cannot be dropped into a seat
         // another request is taking at the same moment.
-        const seat = await claimOpenSeat(getSupabase(), tournamentId, entryId, 'active');
+        const seat = await reclaimChair(entry.metadata?.seat_at_bust, tournamentId, entryId)
+          || await claimOpenSeat(getSupabase(), tournamentId, entryId, 'active');
         if (seat) {
           seatAssignment = seat;
-          const { data: reseated, error: reseatedErr } = await getSupabase()
-            .from('commander_tournament_entries')
-            .select()
-            .eq('id', entryId)
-            .maybeSingle();
-          if (reseatedErr) {
-            console.error('[restore.js] Reseated entry lookup error:', reseatedErr.message || reseatedErr);
-          } else if (reseated) {
-            restored.table_number = reseated.table_number;
-            restored.seat_number = reseated.seat_number;
+          restored.table_number = seat.table_number;
+          restored.seat_number = seat.seat_number;
+          // Back in the chair they busted from, they are where the dealer last
+          // saw them. In any other chair they are an arrival.
+          const from = entry.metadata?.seat_at_bust;
+          if (Number(from?.table) !== seat.table_number || Number(from?.seat) !== seat.seat_number) {
+            const patch = seatMovePatch(
+              { status: 'active', table_number: from?.table ?? null, seat_number: from?.seat ?? null, metadata: restored.metadata },
+              { table: seat.table_number, seat: seat.seat_number },
+              { actor: staff.display_name || staff.name || 'Staff', newChair: true, metadata: { move_reason: 'elimination_undone' } }
+            );
+            const { data: arrived, error: arrivedErr } = await getSupabase()
+              .from('commander_tournament_entries')
+              .update({ status: patch.status, metadata: patch.metadata })
+              .eq('id', entryId)
+              .eq('tournament_id', tournamentId)
+              .eq('table_number', seat.table_number)
+              .eq('seat_number', seat.seat_number)
+              .select()
+              .maybeSingle();
+            if (arrivedErr) console.error('[restore.js] arrival not marked:', arrivedErr.message || arrivedErr);
+            if (arrived) Object.assign(restored, arrived);
           }
         }
       } catch (seatErr) {
         console.warn('[restore.js] Re-seat failed (entry restored without a seat):', seatErr.message);
       }
     }
+
+    notifySeatTables({
+      venueId: tournament.venue_id,
+      tournamentId,
+      tables: [restored.table_number],
+      reason: 'elimination_undone',
+    });
 
     // Claw back the bounty that the eliminator collected for this bust.
     //
@@ -300,6 +365,13 @@ export default async function handler(req, res) {
           eliminatorEntryId
         });
         bountyReversed = !!bountyReversal?.reversed;
+        // An event that pays no bounties still counts knockouts (eliminate.js), so
+        // an undone bust takes its count back. A mystery knockout is counted by the
+        // pick itself, and the database refuses to undo a picked one.
+        const isMystery = String(tournament.tournament_type || '').trim().toLowerCase() === 'mystery_bounty';
+        if (!bountyReversal && !isMystery && !hasBounties(tournament) && eliminatorEntryId) {
+          await adjustKnockoutCount(getSupabase(), { entryId: eliminatorEntryId, tournamentId, delta: -1 });
+        }
       } catch (bountyErr) {
         // The restore itself already stands; a failed claw-back is reported,
         // never allowed to undo the undo.
@@ -350,8 +422,8 @@ export default async function handler(req, res) {
     }
 
     // ── Did this bust already pull an alternate into the field? ───────────
-    // eliminate.js auto-seats the longest-waiting alternate into the freed
-    // chair during late registration, and stamps promoted_for_entry. Restoring
+    // The Director can seat an alternate in the freed chair, and promote.js
+    // then stamps promoted_for_entry. Restoring
     // the busted player WITHOUT noticing that grows the field by one, and
     // commander_claim_finish_position derives every subsequent place from the
     // field count - so the finishing order silently shifts.

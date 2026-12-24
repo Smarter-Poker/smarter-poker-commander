@@ -40,6 +40,27 @@ describe('PUT /api/commander/tournaments/[id] settings_patch', () => {
     expect(row.updated_at).not.toBe('2026-12-14T00:00:00.000Z');
   });
 
+  it('stores the event theme independently of both the prize inventory and a stale editor', async () => {
+    const row = harness.db.tables.commander_tournaments[0];
+    row.tournament_type = 'mystery_bounty';
+    row.settings.mystery_bounty = { tiers: [{ amount: 500, remaining_count: 2 }] };
+    const current = () => harness.db.tables.commander_tournaments[0].settings;
+    const original = { ...row.settings };
+    const update = async (body) => call(handler, {
+      method: 'PUT', query: { id: T_ID }, headers: await staffHeader(TD), body,
+    });
+    for (const id of ['emerald', 'platinum', 'ruby', 'arctic', 'noir', 'cobalt']) {
+      const res = await update({ settings_patch: { mystery_chest_theme: id } });
+      expect(res.statusCode).toBe(200);
+      expect(current()).toEqual({ ...original, mystery_chest_theme: id });
+    }
+    expect((await update({ settings_patch: { mystery_chest_theme: '../rogue' } })).statusCode).toBe(400);
+    expect((await update({ settings: { ...original, mystery_chest_theme: 'emerald' } })).statusCode).toBe(200);
+    expect(current().mystery_chest_theme).toBe('cobalt');
+    expect((await update({ settings: original })).statusCode).toBe(200);
+    expect(current().mystery_chest_theme).toBe('cobalt');
+  });
+
   it('refuses the clock state, mixed bodies, dealers and other rooms', async () => {
     const clock = await call(handler, { method: 'PUT', query: { id: T_ID }, headers: await staffHeader(TD), body: { settings_patch: { clock_state: {} } } });
     expect(clock.statusCode).toBe(400);

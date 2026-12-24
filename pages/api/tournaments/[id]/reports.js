@@ -14,6 +14,7 @@ import {
   bountyPortionPerEntry,
   effectivePrizePool
 } from './payout';
+import { mysteryPayouts } from '../../../../src/lib/commander/mysteryPayouts';
 import { entryBountyValue, entryBountyWinnings, hasBounties } from '../../../../src/lib/commander/tournamentBounty';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
@@ -22,6 +23,8 @@ import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commande
 import { isTournamentDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
 import { computeTotalPausedMs } from './clock';
+import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
+import { prizePoolCounts } from '../../../../src/lib/commander/prizePoolCounts';
 
 const TOURNAMENT_CORRECTION_ACTIONS = ['ticket_correction', 'seat_correction', 'correct_chip_count'];
 
@@ -150,22 +153,21 @@ async function registrationReport(req, res, tournamentId, staff) {
         // 2026-08-21 fix: the bounty slice of a bounty/PKO buy-in funds the
         // bounties, not the prize pool. It used to be counted as prize money,
         // so a $50 + $50 bounty event reported twice the prize pool it had.
-        const collectedPool = collectedPrizePool(tournament, {
-            entries: totalEntries, rebuys: totalRebuys, addons: totalAddons
-        });
-        const bountyPool = collectedBountyPool(tournament, {
-            entries: totalEntries, rebuys: totalRebuys
-        });
+        const poolCounts = prizePoolCounts(nonCancelled);
+        const collectedPool = collectedPrizePool(tournament, poolCounts);
+        const bountyPool = collectedBountyPool(tournament, poolCounts);
         const prizePool = effectivePrizePool(tournament, collectedPool);
         const overlay = Math.max(0, (Number(tournament?.guaranteed_pool) || 0) - collectedPool);
 
         // Bounty winnings per player, for the cage sheet. In a PKO this is the
         // cash half of every head that player knocked out; in a standard
         // bounty event it is knockouts * bounty_amount.
-        const bountyLeaderboard = hasBounties(tournament)
+        const bountyLeaderboard = tournament.tournament_type === 'mystery_bounty'
+            ? mysteryPayouts(nonCancelled).filter(r => r.bounty_winnings > 0 || r.knockouts > 0)
+            : hasBounties(tournament)
             ? nonCancelled
                 .map(e => ({
-                    player_name: e.profiles?.display_name || e.player_name || 'Player',
+                    player_name: entryPlayerName(e),
                     player_id: e.player_id || null,
                     entry_id: e.id,
                     status: e.status || null,
@@ -394,7 +396,7 @@ async function activityReport(req, res, tournamentId, staff) {
         // Build activity timeline
         const activities = [];
         (entries || []).forEach(e => {
-            const name = e.profiles?.display_name || e.player_name || 'Unknown';
+            const name = entryPlayerName(e, undefined, 'Unknown');
 
             // Registration event
             if (e.registered_at) {

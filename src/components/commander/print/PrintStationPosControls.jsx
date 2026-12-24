@@ -11,6 +11,7 @@
  *  4. Failed-Receipt Recovery Queue & Local Print Audit History with *** REPRINT ***
  *  5. Collapsible First-Time Star TSP100IIIW Wi-Fi Setup Guide
  */
+import { copyText } from '../../../lib/commander/copyText';
 import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import {
@@ -267,8 +268,16 @@ export default function PrintStationPosControls({
   const checkDeskRoutes = async () => {
     setCheckingDesks(true);
     try {
-      const hosts = [...new Set(deskRoutes.map(({ host }) => host).filter(Boolean))];
-      const statuses = await Promise.all(hosts.map(async (host) => [host, await getLanPrinterStatus(host)]));
+      // An empty desk override means the default station (including Bluetooth).
+      const hosts = [...new Set(deskRoutes.map(({ host }) => host))];
+      const statuses = await Promise.all(hosts.map(async host => {
+        try {
+          const status = await getLanPrinterStatus(host, host === printerInfo?.host ? printerInfo.port : undefined);
+          return [host, status || { ok: false }];
+        } catch {
+          return [host, { ok: false }];
+        }
+      }));
       setDeskHealth(Object.fromEntries(statuses));
     } finally {
       setCheckingDesks(false);
@@ -411,12 +420,10 @@ export default function PrintStationPosControls({
   const handleCopyDiagnosticReport = async () => {
     try {
       const report = await buildSanitizedPrintDiagnostics({ includeLiveProbe: true, includeNetworkDiag: true });
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
-        setCopiedReport(true);
-        onToast?.({ type: 'success', text: 'Sanitized Printer Diagnostic Report Copied (Zero PII).' });
-        setTimeout(() => setCopiedReport(false), 2500);
-      }
+      if (!await copyText(JSON.stringify(report, null, 2))) throw new Error('Clipboard Unavailable');
+      setCopiedReport(true);
+      onToast?.({ type: 'success', text: 'Sanitized Printer Diagnostic Report Copied (Zero PII).' });
+      setTimeout(() => setCopiedReport(false), 2500);
     } catch {
       onToast?.({ type: 'error', text: 'Could Not Copy Printer Diagnostic Report.' });
     }
@@ -461,16 +468,18 @@ export default function PrintStationPosControls({
       });
       const json = await res.json().catch(() => null);
       const cpUrl = apiData(json)?.cloudprnt_url;
-      if (res.ok && cpUrl) {
+      if (res.ok && json?.success === true && cpUrl) {
         setCloudPrntUrl(cpUrl);
         updatePosSetting({ cloudPrntEnabled: true });
-        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-          navigator.clipboard.writeText(cpUrl).catch(() => {});
-        }
-        onToast?.({ type: 'success', text: 'Star CloudPRNT URL Generated And Copied.' });
+        const copied = await copyText(cpUrl);
+        onToast?.(copied
+          ? { type: 'success', text: 'Star CloudPRNT URL Generated And Copied.' }
+          : { type: 'error', text: 'URL Generated. Copy Blocked. Select The URL Below.' });
       } else {
         onToast?.({ type: 'error', text: json?.error?.message || json?.error || 'Manager Permission Required For CloudPRNT Setup.' });
       }
+    } catch {
+      onToast?.({ type: 'error', text: 'Could Not Confirm CloudPRNT Setup. Check The Printer Before Retrying.' });
     } finally {
       setCloudPrntBusy(false);
     }
@@ -843,7 +852,7 @@ export default function PrintStationPosControls({
               <span>Desktop Disk Spool Waiting ({desktopSpool.length})</span>
             </div>
             <div className="flex items-center gap-2">
-              <SatinButton
+              <SatinButton className="text-xs"
                 type="button"
                 variant="primary"
                 size="sm"
@@ -854,7 +863,7 @@ export default function PrintStationPosControls({
                 <RotateCcw className="w-3.5 h-3.5 mr-1 inline" />
                 {spoolBusy ? 'Retrying...' : 'Retry All Spooled'}
               </SatinButton>
-              <SatinButton
+              <SatinButton className="text-xs"
                 type="button"
                 variant="ghost"
                 size="sm"
@@ -880,7 +889,7 @@ export default function PrintStationPosControls({
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <SatinButton
+                  <SatinButton className="text-xs"
                     type="button"
                     variant="secondary"
                     size="sm"
@@ -889,7 +898,7 @@ export default function PrintStationPosControls({
                   >
                     Retry
                   </SatinButton>
-                  <SatinButton
+                  <SatinButton className="text-xs"
                     type="button"
                     variant="ghost"
                     size="sm"
@@ -930,7 +939,7 @@ export default function PrintStationPosControls({
                   <div className="text-[11px] text-[#FCA5A5]">{item.error}</div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <SatinButton
+                  <SatinButton className="text-xs"
                     type="button"
                     variant="primary"
                     size="sm"
@@ -939,7 +948,7 @@ export default function PrintStationPosControls({
                   >
                     <RotateCcw className="w-3.5 h-3.5 mr-1 inline" /> {item.deliveryUnknown ? 'Review And Reprint' : 'Retry Print'}
                   </SatinButton>
-                  <SatinButton
+                  <SatinButton className="text-xs"
                     type="button"
                     variant="ghost"
                     size="sm"
@@ -974,7 +983,7 @@ export default function PrintStationPosControls({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <SatinButton
+            <SatinButton className="text-xs"
               type="button"
               variant="secondary"
               size="sm"
@@ -985,13 +994,13 @@ export default function PrintStationPosControls({
               <Cloud className="w-3.5 h-3.5 mr-1 inline" />
               {venueSaveBusy ? 'Syncing...' : 'Save As Venue Standard'}
             </SatinButton>
-            <SatinButton type="button" variant="secondary" size="sm" disabled={Boolean(sampleBusyId)} onClick={handlePrintAcceptancePack}>
+            <SatinButton className="text-xs" type="button" variant="secondary" size="sm" disabled={Boolean(sampleBusyId)} onClick={handlePrintAcceptancePack}>
               Print Club-Branded Samples
             </SatinButton>
-            <SatinButton type="button" variant="secondary" size="sm" disabled={Boolean(sampleBusyId)} onClick={handlePrintCompleteSamplePack}>
+            <SatinButton className="text-xs" type="button" variant="secondary" size="sm" disabled={Boolean(sampleBusyId)} onClick={handlePrintCompleteSamplePack}>
               {sampleBusyId === 'complete' ? 'Printing Complete Sample Pack...' : 'Print Complete Receipt Sample Pack'}
             </SatinButton>
-            <SatinButton
+            <SatinButton className="text-xs"
               type="button"
               variant="primary"
               size="sm"
@@ -1047,7 +1056,7 @@ export default function PrintStationPosControls({
 
                 <div className="pt-1 flex flex-wrap items-center gap-2">
                   {!isActive && (
-                    <SatinButton
+                    <SatinButton className="text-xs"
                       type="button"
                       variant="primary"
                       size="sm"
@@ -1057,7 +1066,7 @@ export default function PrintStationPosControls({
                       Use As Standard
                     </SatinButton>
                   )}
-                  <SatinButton
+                  <SatinButton className="text-xs"
                     type="button"
                     variant="secondary"
                     size="sm"
@@ -1106,7 +1115,7 @@ export default function PrintStationPosControls({
             >
               {healthLabel}{healthStatus?.statusSource ? ` (${healthStatus.statusSource})` : ''}
             </span>
-            <SatinButton
+            <SatinButton className="text-xs"
               type="button"
               variant="secondary"
               size="sm"
@@ -1117,7 +1126,7 @@ export default function PrintStationPosControls({
               <RefreshCw className={`w-3.5 h-3.5 mr-1.5 inline ${healthBusy ? 'animate-spin' : ''}`} />
               {healthBusy ? 'Checking...' : 'Check Printer Health'}
             </SatinButton>
-            <SatinButton
+            <SatinButton className="text-xs"
               type="button"
               variant="secondary"
               size="sm"
@@ -1128,7 +1137,7 @@ export default function PrintStationPosControls({
               <Printer className="w-3.5 h-3.5 mr-1 inline" />
               {sampleBusyId === 'calibration' ? 'Printing...' : 'Print Calibration Card'}
             </SatinButton>
-            <SatinButton
+            <SatinButton className="text-xs"
               type="button"
               variant="secondary"
               size="sm"
@@ -1139,7 +1148,7 @@ export default function PrintStationPosControls({
               <Wifi className="w-3.5 h-3.5 mr-1 inline" />
               {diagBusy ? 'Testing...' : 'Firewall Check'}
             </SatinButton>
-            <SatinButton
+            <SatinButton className="text-xs"
               type="button"
               variant="ghost"
               size="sm"
@@ -1174,7 +1183,7 @@ export default function PrintStationPosControls({
               />
             </div>
           </div>
-          <SatinButton
+          <SatinButton className="text-xs"
             type="button"
             variant="secondary"
             size="sm"
@@ -1242,7 +1251,7 @@ export default function PrintStationPosControls({
                 { id: '80mm', label: '80mm Standard' },
                 { id: '58mm', label: '58mm Compact' },
               ].map((opt) => (
-                <SatinChip
+                <SatinChip className="text-xs"
                   key={opt.id}
                   type="button"
                   selected={posSettings.paperWidth === opt.id}
@@ -1264,7 +1273,7 @@ export default function PrintStationPosControls({
                 { id: 'dark', label: 'Dark' },
                 { id: 'extra-dark', label: 'Extra Dark' },
               ].map((opt) => (
-                <SatinChip
+                <SatinChip className="text-xs"
                   key={opt.id}
                   type="button"
                   selected={posSettings.density === opt.id}
@@ -1286,7 +1295,7 @@ export default function PrintStationPosControls({
                 { id: 'en', label: 'English' },
                 { id: 'es', label: 'Spanish' },
               ].map((opt) => (
-                <SatinChip
+                <SatinChip className="text-xs"
                   key={opt.id}
                   type="button"
                   selected={posSettings.receiptLang === opt.id}
@@ -1329,7 +1338,7 @@ export default function PrintStationPosControls({
                 <div className="text-xs font-bold text-[#F2F7FF]">Cash Drawer Kick (DK)</div>
                 <div className="text-[11px] text-[#BDD0E2]">Open Drawer On Cage Receipts</div>
               </div>
-              <SatinButton
+              <SatinButton className="text-xs"
                 type="button"
                 variant={posSettings.cashDrawerKickCashier ? 'primary' : 'secondary'}
                 size="sm"
@@ -1364,11 +1373,11 @@ export default function PrintStationPosControls({
               <h3 className="text-xs font-bold text-[#F2F7FF]">Receipt Station Readiness</h3>
               <p className="text-xs text-[#BDD0E2]">Configured Paper Width: {posSettings.paperWidth}. Match The Loaded Roll Before Printing.</p>
             </div>
-            <SatinButton type="button" variant="secondary" size="sm" disabled={checkingDesks} onClick={checkDeskRoutes}>
+            <SatinButton className="text-xs" type="button" variant="secondary" size="sm" disabled={checkingDesks} onClick={checkDeskRoutes}>
               {checkingDesks ? 'Checking Desk Printers...' : 'Check Desk Printers'}
             </SatinButton>
           </div>
-          <ul className="space-y-1 text-xs">
+          <ul aria-live="polite" className="space-y-1 text-xs">
             {deskRoutes.map(({ role, label, host }) => {
               const status = deskHealth[host];
               const attention = status?.paperOut || status?.paperLow || status?.coverOpen || status?.cutterError;
@@ -1377,7 +1386,7 @@ export default function PrintStationPosControls({
                   <span>{label} · {host || printerInfo?.name || 'Browser Print Service'}</span>
                   <span className={attention || (status?.ok && status.online === false) ? 'text-[#FCA5A5]' : 'text-[#BDD0E2]'}>
                     {attention ? 'Printer Needs Attention' : (status?.ok && status.online === false) ? 'Printer Offline'
-                      : status?.online ? 'Printer Online' : 'Hardware Status Unverified'}
+                      : status?.ok && status.online ? 'Printer Online' : status ? 'Printer Check Unavailable' : 'Hardware Status Unverified'}
                   </span>
                 </li>
               );
@@ -1394,7 +1403,7 @@ export default function PrintStationPosControls({
                 Assign Dedicated Star LAN IPs Per Desk, Or Leave Blank To Use Your Primary Connected Star Printer.
               </div>
             </div>
-            <SatinButton
+            <SatinButton className="text-xs"
               type="button"
               variant="secondary"
               size="sm"
@@ -1440,7 +1449,7 @@ export default function PrintStationPosControls({
                 { id: 'partial', label: 'Partial Cut' },
                 { id: 'full', label: 'Full Cut' },
               ].map((opt) => (
-                <SatinChip
+                <SatinChip className="text-xs"
                   key={opt.id}
                   type="button"
                   selected={posSettings.cutMode === opt.id}
@@ -1460,7 +1469,7 @@ export default function PrintStationPosControls({
                 { id: 'standard', label: 'Standard' },
                 { id: 'compact', label: 'Compact (-15%)' },
               ].map((opt) => (
-                <SatinChip
+                <SatinChip className="text-xs"
                   key={opt.id}
                   type="button"
                   selected={posSettings.marginTrim === opt.id}
@@ -1478,7 +1487,7 @@ export default function PrintStationPosControls({
               <div className="text-xs font-bold text-[#F2F7FF]">Star Buzzer Alert</div>
               <div className="text-[11px] text-[#BDD0E2]">Ring On Remote Slips</div>
             </div>
-            <SatinButton
+            <SatinButton className="text-xs"
               type="button"
               variant={posSettings.buzzerOnQueue ? 'primary' : 'secondary'}
               size="sm"
@@ -1498,7 +1507,7 @@ export default function PrintStationPosControls({
               <div className="text-xs font-bold text-[#F2F7FF]">1D Code 128 Barcode</div>
               <div className="text-[11px] text-[#BDD0E2]">Legacy Laser Scanners</div>
             </div>
-            <SatinButton
+            <SatinButton className="text-xs"
               type="button"
               variant={posSettings.show1dBarcode ? 'primary' : 'secondary'}
               size="sm"
@@ -1522,7 +1531,7 @@ export default function PrintStationPosControls({
                 <div className="text-xs font-bold text-[#F2F7FF]">Failover Printer And Legal Copy</div>
                 <div className="text-[11px] text-[#BDD0E2]">Auto-Switch If Primary Fails, Plus Custom Room Disclaimer</div>
               </div>
-              <SatinButton
+              <SatinButton className="text-xs"
                 type="button"
                 variant="secondary"
                 size="sm"
@@ -1557,7 +1566,7 @@ export default function PrintStationPosControls({
                   maxLength={280}
                   value={disclaimerDraft}
                   onChange={(e) => setDisclaimerDraft(e.target.value)}
-                  placeholder="Management Reserves The Right To Modify Or Cancel This Event."
+                  placeholder="Enter Event Terms"
                   className="w-full rounded-lg border border-[#2A4560] bg-[#040D18] px-2.5 py-1.5 text-xs text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
                 />
               </div>
@@ -1571,7 +1580,7 @@ export default function PrintStationPosControls({
                   maxLength={280}
                   value={mediaReleaseDraft}
                   onChange={(e) => setMediaReleaseDraft(e.target.value)}
-                  placeholder="Player Consents To Event Photography And Video Coverage."
+                  placeholder="Enter Consent Text"
                   className="w-full rounded-lg border border-[#2A4560] bg-[#040D18] px-2.5 py-1.5 text-xs text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
                 />
               </div>
@@ -1591,9 +1600,9 @@ export default function PrintStationPosControls({
                 value={vlanDraft}
                 onChange={(e) => setVlanDraft(e.target.value)}
                 placeholder="10.20.30.80"
-                className="flex-1 rounded-lg border border-[#2A4560] bg-[#040D18] px-2.5 py-1.5 text-xs text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
+                className="min-w-0 flex-1 rounded-lg border border-[#2A4560] bg-[#040D18] px-2.5 py-1.5 text-xs text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
               />
-              <SatinButton type="button" variant="secondary" size="sm" onClick={handleAddVlanPrinter}>
+              <SatinButton className="text-xs" type="button" variant="secondary" size="sm" onClick={handleAddVlanPrinter}>
                 Add VLAN IP
               </SatinButton>
             </div>
@@ -1626,7 +1635,7 @@ export default function PrintStationPosControls({
                   <div className="text-xs font-bold text-[#F2F7FF]">Star CloudPRNT (iPad Zero-Relay)</div>
                   <div className="text-[11px] text-[#BDD0E2]">Star Printer Pulls Queued iPad Slips Directly Over HTTPS</div>
                 </div>
-                <SatinButton
+                <SatinButton className="text-xs"
                   type="button"
                   variant="secondary"
                   size="sm"
@@ -1665,7 +1674,7 @@ export default function PrintStationPosControls({
             </p>
           </div>
           {printHistory.length > 0 && (
-            <SatinButton
+            <SatinButton className="text-xs"
               type="button"
               variant="ghost"
               size="sm"
@@ -1706,7 +1715,7 @@ export default function PrintStationPosControls({
                   </div>
                 </div>
                 {row.receiptPayload && (
-                  <SatinButton
+                  <SatinButton className="text-xs"
                     type="button"
                     variant="secondary"
                     size="sm"
@@ -1735,7 +1744,7 @@ export default function PrintStationPosControls({
               First-Time Star TSP100IIIW Wi-Fi Setup Guide
             </h2>
           </div>
-          <SatinButton
+          <SatinButton className="text-xs"
             type="button"
             variant="secondary"
             size="sm"

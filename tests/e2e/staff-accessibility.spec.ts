@@ -25,7 +25,7 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
-import { DYNAMIC_STAFF_ROUTES, fakeRoom, settle, staffRoutes, unlockIfGated } from './staffDeviceFixtures';
+import { DYNAMIC_STAFF_ROUTES, fakeRoom, flushSatinKeys, settle, staffRoutes, unlockIfGated } from './staffDeviceFixtures';
 
 test.use({ serviceWorkers: 'block', video: 'off' });
 
@@ -86,7 +86,7 @@ async function invisibleFocus(page: Page, stops = 6): Promise<string[]> {
 /** Primary staff controls at 390px: the masthead's help key and page bar keys. */
 async function smallTargets(page: Page): Promise<string[]> {
   return page.evaluate(() => {
-    const sel = '.cmd-sd-header [data-page-help], .cmd-page-bar button, .cmd-page-bar a[href], [data-page-bar] button, [data-page-bar] a[href]';
+    const sel = '.cmd-sd-header [data-page-help], [data-cobalt-page-header] [data-page-help], .cmd-page-bar button, .cmd-page-bar a[href], [data-page-bar] button, [data-page-bar] a[href]';
     return Array.from(document.querySelectorAll(sel)).filter((el) => {
       const s = getComputedStyle(el);
       const r = el.getBoundingClientRect();
@@ -124,10 +124,12 @@ test.describe('staff accessibility', () => {
             const findings = await axe(page);
             const focus = size.width === 1440 ? await invisibleFocus(page) : [];
             const small = size.width === 390 ? await smallTargets(page) : [];
-            report.push({ route, width: size.width, findings, focus, small });
+            const flush = size.width === 1440 ? await flushSatinKeys(page) : [];
+            report.push({ route, width: size.width, findings, focus, small, flush });
             expect.soft(findings, `${where}: serious or critical axe violations`).toEqual([]);
             expect.soft(focus, `${where}: keyboard focus is visible`).toEqual([]);
             expect.soft(small, `${where}: primary controls are at least 44x44`).toEqual([]);
+            expect.soft(flush, `${where}: satin keys whose words touch their own edge`).toEqual([]);
           });
         }
         writeFileSync(info.outputPath('accessibility-report.json'), JSON.stringify(report, null, 2));

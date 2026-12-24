@@ -84,6 +84,16 @@ export const SatinChip = forwardRef(function SatinChip(
   );
 });
 
+// Informational status on a player display is never a toggle or a tab stop.
+export function SatinBadge({ tone, className, children }) {
+  return (
+    <span className={cx('cmd-satin-chip', 'cmd-satin-badge', className)}
+      data-tone={pick(tone, ['default', 'danger'], 'default')}>
+      {children}
+    </span>
+  );
+}
+
 /**
  * A satin surface. `depth="raised"` is a page panel; `depth="inset"` is a
  * quieter nested panel; `depth="row"` is a list row. `as` picks the element.
@@ -118,32 +128,12 @@ function getFocusables(root) {
 }
 
 /**
- * A modal popup: scrim plus a satin sheet. `id` is the popup's registry id
- * (src/components/commander/shared/staffRouteRegistry.js SATIN_DIALOG_IDS);
- * the law test fails on an id that is not registered. Clicking the scrim
- * calls onDismiss; clicks inside the sheet do not.
- *
- * Automatically provides WCAG modal keyboard behavior for every dialog:
- *  - Captures trigger focus on open, moves initial focus into the sheet
- *    (preserving any child autoFocus), and restores focus on close.
- *  - Traps Tab / Shift+Tab inside the topmost dialog sheet.
- *  - Dismisses the topmost dialog on Escape unless `disableEscape` is true.
+ * The keyboard behavior of every modal window, for SatinDialog and for a
+ * window that draws its own layer. Attach the returned ref to the sheet.
+ * Without it focus stays on the page behind: Tab walks hidden keys and Enter
+ * presses the tile under the window (Cashier Buy-In, 2026-12-18).
  */
-export function SatinDialog({
-  id,
-  open = true,
-  onDismiss,
-  disableEscape = false,
-  pauseFocusTrap = false,
-  labelledBy,
-  label,
-  tone = 'info',
-  className,
-  sheetClassName,
-  style,
-  scrimRef,
-  children,
-}) {
+export function useDialogFocus({ open = true, onDismiss, disableEscape = false, pauseFocusTrap = false, focusSheet = false } = {}) {
   const sheetRef = useRef(null);
   const metaRef = useRef({ wasOpen: false, prev: null, onDismiss, disableEscape, pauseFocusTrap });
   metaRef.current.onDismiss = onDismiss;
@@ -169,7 +159,8 @@ export function SatinDialog({
     dialogStack.push(sheetRef);
 
     if (sheet && !sheet.contains(document.activeElement)) {
-      focusEl(getFocusables(sheet)[0] || sheet);
+      // focusSheet: a keypad, where a stray Enter must not press the first key.
+      focusEl((!focusSheet && getFocusables(sheet)[0]) || sheet);
     }
 
     const onKeyDown = (e) => {
@@ -182,9 +173,9 @@ export function SatinDialog({
         }
         return;
       }
-      if (meta.pauseFocusTrap) return;
       const cur = e.key === 'Tab' && sheetRef.current;
-      if (!cur) return;
+      // A sheet parked under `hidden` (the camera is open) must not hold the keyboard.
+      if (!cur || meta.pauseFocusTrap || cur.closest('[hidden]')) return;
       const list = getFocusables(cur);
       const active = document.activeElement;
       const outside = !cur.contains(active);
@@ -209,6 +200,39 @@ export function SatinDialog({
       }
     };
   }, [open]);
+
+  return sheetRef;
+}
+
+/**
+ * A modal popup: scrim plus a satin sheet. `id` is the popup's registry id
+ * (src/components/commander/shared/staffRouteRegistry.js SATIN_DIALOG_IDS);
+ * the law test fails on an id that is not registered. Clicking the scrim
+ * calls onDismiss; clicks inside the sheet do not.
+ *
+ * Automatically provides WCAG modal keyboard behavior for every dialog:
+ *  - Captures trigger focus on open, moves initial focus into the sheet
+ *    (preserving any child autoFocus), and restores focus on close.
+ *  - Traps Tab / Shift+Tab inside the topmost dialog sheet.
+ *  - Dismisses the topmost dialog on Escape unless `disableEscape` is true.
+ */
+export function SatinDialog({
+  id,
+  open = true,
+  onDismiss,
+  disableEscape = false,
+  pauseFocusTrap = false,
+  focusSheet = false,
+  labelledBy,
+  label,
+  tone = 'info',
+  className,
+  sheetClassName,
+  style,
+  scrimRef,
+  children,
+}) {
+  const sheetRef = useDialogFocus({ open, onDismiss, disableEscape, pauseFocusTrap, focusSheet });
 
   if (!open) return null;
   // The sheet, not the scrim, is the dialog: assistive technology reads the

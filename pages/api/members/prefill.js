@@ -8,8 +8,8 @@
  * contact fields for instant desk enrollment.
  *
  * v2 (2026-12-13): when the player pre-signed the Club Rules & Waiver on their
- * phone, the response carries `waiver` ({ status: 'signed', version, signed_at,
- * signature } or, when the club changed its waiver since, { status: 'stale' }
+ * phone, the response carries `waiver` ({ status: 'signed', version, signer_name,
+ * signed_at, signature } or, when the club changed its waiver since, { status: 'stale' }
  * with no signature). The signature leaves the server only here: staff-auth,
  * same club, holding the single-use code. The row (signature included) is
  * deleted right after it is read.
@@ -102,7 +102,7 @@ export default async function handler(req, res) {
       .eq('code', normalizedCode)
       .is('consumed_at', null)
       .gt('expires_at', nowIso)
-      .select('id, venue_id, email, phone, first_name, last_name, waiver_version, waiver_signed_at, waiver_signature')
+      .select('id, venue_id, email, phone, first_name, last_name, waiver_accepted, waiver_version, waiver_signer_name, waiver_signed_at, waiver_signature_data')
       .maybeSingle();
 
     if (consumeErr) {
@@ -119,7 +119,7 @@ export default async function handler(req, res) {
     }
 
     let waiver = null;
-    if (consumed.waiver_signature) {
+    if (consumed.waiver_accepted === true && consumed.waiver_signature_data) {
       const { data: settingsRow, error: settingsErr } = await sb
         .from('commander_venue_settings')
         .select('desk_customization, house_rules')
@@ -129,8 +129,9 @@ export default async function handler(req, res) {
         console.warn('[members/prefill] waiver settings warning:', settingsErr.message || settingsErr);
         // Without the club's current version we cannot vouch for the signature: ask for a fresh one.
         waiver = {
-          status: 'stale',
+          status: 'unverified',
           version: String(consumed.waiver_version || ''),
+          signer_name: String(consumed.waiver_signer_name || ''),
           signed_at: consumed.waiver_signed_at || null,
           current_version: null,
         };
@@ -138,6 +139,8 @@ export default async function handler(req, res) {
         waiver = deskWaiverFromPrefillRow(consumed, settingsRow || null);
       }
       if (waiver) {
+        // No name here: this person is not a member yet and may never become one,
+        // and the audit log outlives the pre-fill row.
         await recordStaffAction({
           staff,
           req,
@@ -145,7 +148,6 @@ export default async function handler(req, res) {
           action: 'member_prefill_waiver_loaded',
           targetType: 'member_prefill',
           targetId: consumed.id,
-          targetName: `${consumed.first_name || ''} ${consumed.last_name || ''}`.trim() || null,
           metadata: {
             waiver_status: waiver.status,
             waiver_version: waiver.version,

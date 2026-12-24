@@ -20,6 +20,8 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
+import { voucherConfigNeedsCompRole, VOUCHER_CONFIG_ROLES } from '../../../src/lib/commander/freerollSecurity';
+import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 
 let _supabase = null;
 function getSupabase() {
@@ -196,6 +198,8 @@ async function createFreeroll(req, res, guard) {
     status,
     is_public,
     parent_series_id,
+    feeder_target_freeroll_id,
+    recurrence_rule,
     settings,
   } = req.body || {};
 
@@ -232,6 +236,12 @@ async function createFreeroll(req, res, guard) {
   }
 
   const normalizedSettings = normalizeFreerollSettings(settings);
+  if (
+    voucherConfigNeedsCompRole(null, normalizedSettings) &&
+    denyUnlessRole(res, guard, VOUCHER_CONFIG_ROLES, 'Setting A Club Voucher Value')
+  ) {
+    return;
+  }
 
   try {
     const supabase = getSupabase();
@@ -270,35 +280,88 @@ async function createFreeroll(req, res, guard) {
       });
     }
 
-    const { data: freeroll, error } = await supabase
+    const resolvedFeederTargetId = feeder_target_freeroll_id || null;
+    if (resolvedFeederTargetId) {
+      const feederErr = await verifyFeederTargetFreeroll(supabase, venueId, resolvedFeederTargetId);
+      if (feederErr) {
+        return res.status(feederErr.status).json({
+          success: false,
+          error: { code: feederErr.code, message: feederErr.message },
+        });
+      }
+    }
+
+    const resolvedRecurrenceRule = buildRecurrenceRuleFromSettings(recurrence_rule, normalizedSettings, req.body);
+    const baseInsertRow = {
+      venue_id: venueId,
+      name: name.trim(),
+      description: description?.trim() || null,
+      template_id: template_id || null,
+      qualification_type: qualification_type || 'cash_hours',
+      qualification_threshold: qualification_threshold ? parseFloat(qualification_threshold) : 0,
+      qualification_period: qualification_period || 'weekly',
+      qualification_game_types: qualification_game_types || ['nlhe'],
+      qualification_min_stakes: qualification_min_stakes || null,
+      qualification_rules_text: qualification_rules_text || null,
+      qualification_start: qualification_start || null,
+      qualification_end: qualification_end || null,
+      scheduled_date: scheduled_date || null,
+      prize_pool: prize_pool ? parseFloat(prize_pool) : 0,
+      prize_description: prize_description || null,
+      max_qualifiers: max_qualifiers ? parseInt(max_qualifiers, 10) : null,
+      status: status || 'upcoming',
+      is_public: Boolean(is_public),
+      parent_series_id: parent_series_id || null,
+      ...(resolvedFeederTargetId !== null ? { feeder_target_freeroll_id: resolvedFeederTargetId } : {}),
+      settings: normalizedSettings,
+      created_by: guard.id || null,
+    };
+
+    let { data: freeroll, error } = await supabase
       .from('commander_freerolls')
-      .insert({
-        venue_id: venueId,
-        name: name.trim(),
-        description: description?.trim() || null,
-        template_id: template_id || null,
-        qualification_type: qualification_type || 'cash_hours',
-        qualification_threshold: qualification_threshold ? parseFloat(qualification_threshold) : 0,
-        qualification_period: qualification_period || 'weekly',
-        qualification_game_types: qualification_game_types || ['nlhe'],
-        qualification_min_stakes: qualification_min_stakes || null,
-        qualification_rules_text: qualification_rules_text || null,
-        qualification_start: qualification_start || null,
-        qualification_end: qualification_end || null,
-        scheduled_date: scheduled_date || null,
-        prize_pool: prize_pool ? parseFloat(prize_pool) : 0,
-        prize_description: prize_description || null,
-        max_qualifiers: max_qualifiers ? parseInt(max_qualifiers, 10) : null,
-        status: status || 'upcoming',
-        is_public: Boolean(is_public),
-        parent_series_id: parent_series_id || null,
-        settings: normalizedSettings,
-        created_by: guard.id || null,
-      })
+      .insert(
+        resolvedRecurrenceRule !== undefined
+          ? { ...baseInsertRow, recurrence_rule: resolvedRecurrenceRule }
+          : baseInsertRow
+      )
       .select()
       .maybeSingle();
 
+    if (error && (resolvedRecurrenceRule !== undefined || resolvedFeederTargetId !== null) && (String(error.code || '') === '42703' || String(error.code || '') === 'PGRST204')) {
+      const { feeder_target_freeroll_id: _ft, ...fallbackRow } = baseInsertRow;
+      const retry = await supabase
+        .from('commander_freerolls')
+        .insert(fallbackRow)
+        .select()
+        .maybeSingle();
+      freeroll = retry.data;
+      error = retry.error;
+    }
+
     if (error) throw error;
+
+    try {
+      await recordStaffAction({
+        staff: guard,
+        req,
+        category: 'promotion',
+        action: 'freeroll_created',
+        targetType: 'commander_freerolls',
+        targetId: freeroll?.id || null,
+        targetName: freeroll?.name || name.trim(),
+        message: `Created Freeroll "${freeroll?.name || name.trim()}"`,
+        metadata: {
+          freeroll_id: freeroll?.id || null,
+          template_id: template_id || null,
+          qualification_type: baseInsertRow.qualification_type,
+          qualification_threshold: baseInsertRow.qualification_threshold,
+          prize_pool: baseInsertRow.prize_pool,
+          scheduled_date: baseInsertRow.scheduled_date,
+        },
+      });
+    } catch {
+      /* best-effort staff audit */
+    }
 
     return res.status(201).json({
       success: true,
@@ -361,10 +424,71 @@ export function freerollFieldError(b) {
       return 'Parent Series ID Must Be A Valid UUID';
     }
   }
+  if (b.feeder_target_freeroll_id !== undefined && b.feeder_target_freeroll_id !== null && b.feeder_target_freeroll_id !== '') {
+    if (typeof b.feeder_target_freeroll_id !== 'string' || !UUID_RE.test(b.feeder_target_freeroll_id)) {
+      return 'Feeder Target Freeroll ID Must Be A Valid UUID';
+    }
+  }
+  if (b.recurrence_rule !== undefined && b.recurrence_rule !== null) {
+    if (typeof b.recurrence_rule !== 'object' || Array.isArray(b.recurrence_rule)) {
+      return 'Recurrence Rule Must Be An Object';
+    }
+    try {
+      if (JSON.stringify(b.recurrence_rule).length > 4000) return 'Recurrence Rule Payload Is Too Large';
+    } catch {
+      return 'Recurrence Rule Must Be Serializable';
+    }
+  }
   const bounded = (v, max) =>
     v === undefined || v === null || v === '' || (Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) <= max);
   if (!bounded(b.prize_pool, 1000000)) return 'Prize Pool Must Be Between 0 And 1,000,000';
   if (!bounded(b.qualification_threshold, 100000)) return 'Qualification Threshold Is Out Of Range';
   if (!bounded(b.max_qualifiers, 10000)) return 'Max Qualifiers Is Out Of Range';
+  return null;
+}
+
+export function buildRecurrenceRuleFromSettings(explicitRule, normalizedSettings, rawBody = {}) {
+  if (explicitRule !== undefined) {
+    return explicitRule === null ? null : { ...explicitRule };
+  }
+  const hasRecurringUpdate =
+    rawBody?.settings?.recurring !== undefined || Boolean(normalizedSettings?.recurring?.auto_rollover);
+  if (!hasRecurringUpdate || !normalizedSettings?.recurring) return undefined;
+  return {
+    auto_rollover: Boolean(normalizedSettings.recurring.auto_rollover),
+    cadence: String(normalizedSettings.recurring.cadence || 'weekly'),
+    carry_progressive_pool: normalizedSettings.recurring.carry_progressive_pool !== false,
+    next_spawned_freeroll_id: normalizedSettings.recurring.next_spawned_freeroll_id || null,
+  };
+}
+
+export async function verifyFeederTargetFreeroll(supabase, venueId, feederTargetId, selfFreerollId = null) {
+  if (feederTargetId === undefined || feederTargetId === null || feederTargetId === '') return null;
+  if (typeof feederTargetId !== 'string' || !UUID_RE.test(feederTargetId)) {
+    return { status: 400, code: 'VALIDATION_ERROR', message: 'Valid feeder_target_freeroll_id UUID Required' };
+  }
+  if (selfFreerollId && String(feederTargetId) === String(selfFreerollId)) {
+    return {
+      status: 400,
+      code: 'VALIDATION_ERROR',
+      message: 'Feeder Target Freeroll Cannot Reference Itself',
+    };
+  }
+  const { data: targetFr, error: tErr } = await supabase
+    .from('commander_freerolls')
+    .select('id, venue_id')
+    .eq('id', feederTargetId)
+    .maybeSingle();
+  if (tErr) throw tErr;
+  if (!targetFr) {
+    return { status: 404, code: 'NOT_FOUND', message: 'Feeder Target Freeroll Not Found' };
+  }
+  if (parseInt(targetFr.venue_id, 10) !== parseInt(venueId, 10)) {
+    return {
+      status: 403,
+      code: 'FORBIDDEN',
+      message: 'Feeder Target Freeroll Does Not Belong To This Venue',
+    };
+  }
   return null;
 }

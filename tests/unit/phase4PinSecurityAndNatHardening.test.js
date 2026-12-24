@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { harness, call, staffHeader, staffRow, installPinLimiter } from './helpers/w2cHarness';
+import { readCashierWindow } from './helpers/cashierSource.js';
 
 globalThis.React = React;
 
@@ -799,7 +800,7 @@ describe('7. UI strict 4-digit enforcement, StaffPinModal consolidation, Manager
     expect(tablesDisplay).toContain('pinValue.length !== STAFF_PIN_ENTRY_MAX');
     expect(tablesDisplay).not.toContain('4 To 6');
 
-    const cage = readRepo('src/components/commander/cashier/CageComplianceDrawer.jsx');
+    const cage = readCashierWindow('compliance');
     expect(cage).toContain('if (cleanPin.length !== STAFF_PIN_ENTRY_MAX)');
     expect(cage).toContain('Manager PIN (4 Digits)');
     expect(cage).not.toContain('4 To 6');

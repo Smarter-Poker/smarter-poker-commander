@@ -20,7 +20,7 @@ import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Plus, Users, Calendar, DollarSign, Loader2, ChevronDown, ChevronUp,
   Gift, Target, UserPlus, Trash2, RefreshCw, Edit2, Download, Search, X,
-  Zap, Sliders, Copy, Play, Layers, Shield, Sparkles,
+  Zap, Sliders, Copy, Play, Layers, Shield, Sparkles, WifiOff,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import FreerollRoster from '../../src/components/commander/FreerollRoster';
@@ -37,6 +37,12 @@ import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 import { parseVenueLocalStart } from '../../src/lib/commander/tournamentSchedule';
 import { apiData, asArray, apiFailed, readJson } from '../../src/lib/commander/apiShape';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
+import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../src/lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../src/lib/commander/scanFeedback';
+import {
+  saveOfflineFreerollRoster,
+  loadOfflineFreerollRoster,
+} from '../../src/lib/commander/freerollOfflineCache';
 import {
   FREEROLL_TEMPLATES,
   FREEROLL_QUALIFICATION_TYPES,
@@ -59,6 +65,18 @@ const FreerollOpsPanel = dynamic(
   () => import('../../src/components/commander/FreerollOpsPanel'),
   { ssr: false }
 );
+
+const FreerollPodiumScanner = dynamic(
+  () => import('../../src/components/commander/FreerollPodiumScanner'),
+  { ssr: false }
+);
+
+const StaffPinModal = dynamic(
+  () => import('../../src/components/commander/shared/StaffPinModal'),
+  { ssr: false }
+);
+
+const MANAGER_PIN_ROLES = ['owner', 'manager', 'admin', 'gm'];
 
 const STATUS_COLORS = {
   active: { bg: 'bg-[#1054AE]/15', text: 'text-[#F2F7FF]' },
@@ -205,10 +223,107 @@ export default function FreerollsManagement() {
   const submitRef = useRef(false);
 
   const [expandedId, setExpandedId] = useState(null);
+  const deepLinkAppliedRef = useRef(null);
   const [qualifications, setQualifications] = useState({});
+
+  // Direct Member QR Scan on Freerolls -> Instant Qualification Check & 1-Scan Check-In
+  useEffect(() => {
+    const vid = staff?.venue_id || null;
+    if (!vid) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!isMemberCardScan(parsed)) return;
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+      event.preventDefault();
+      try {
+        const res = await commanderFetch('/api/commander/members/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qr_code: code, venue_id: vid, record_visit: false }),
+        });
+        const json = await readJson(res);
+        const member = apiData(json).member;
+        if (!res.ok || !json?.success || !member?.id) {
+          playScanTone('error');
+          showToast('error', extractError(json, 'Member Card Not Recognized'));
+          return;
+        }
+        const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Player';
+        const targetFr = freerolls.find((f) => f.id === expandedId)
+          || freerolls.find((f) => ['active', 'qualifying', 'upcoming', 'running'].includes(String(f.status || '').toLowerCase()))
+          || freerolls[0];
+        if (!targetFr?.id) {
+          playScanTone('alert');
+          showToast('error', 'No Active Freeroll Found To Check In Player');
+          return;
+        }
+        setExpandedId(targetFr.id);
+        let qualRows = Array.isArray(qualifications[targetFr.id]) ? qualifications[targetFr.id] : [];
+        if (qualRows.length === 0) {
+          const qRes = await commanderFetch(`/api/commander/freerolls/${encodeURIComponent(targetFr.id)}/qualifications`);
+          const qJson = await readJson(qRes);
+          if (qRes.ok && qJson?.success) {
+            qualRows = Array.isArray(apiData(qJson).qualifications)
+              ? apiData(qJson).qualifications
+              : Array.isArray(qJson?.data)
+                ? qJson.data
+                : [];
+          }
+        }
+        const normName = fullName.toLowerCase();
+        const targetIds = new Set([member.id, member.user_id].filter(Boolean).map(String));
+        const matchedQual = qualRows.find((q) => (
+          (q?.player_id && targetIds.has(String(q.player_id)))
+          || (q?.member_id && targetIds.has(String(q.member_id)))
+          || (normName && String(q?.player_name || '').trim().toLowerCase() === normName)
+        ));
+        if (!matchedQual?.id) {
+          playScanTone('alert');
+          showToast('error', `${fullName} Is Not On The Roster For ${targetFr.name}`);
+          return;
+        }
+        const checkRes = await commanderFetch(`/api/commander/freerolls/${encodeURIComponent(targetFr.id)}/qualifications`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'kiosk_check_in',
+            qualification_id: matchedQual.id,
+          }),
+        });
+        const checkJson = await readJson(checkRes);
+        if (!checkRes.ok || !checkJson?.success) {
+          playScanTone('error');
+          showToast('error', extractError(checkJson, `${fullName} Could Not Be Checked Into ${targetFr.name}`));
+          return;
+        }
+        playScanTone('success');
+        recordScanTelemetry({
+          venueId: vid,
+          eventType: 'freeroll_qr_checkin',
+          message: `Freeroll QR Check-In: ${fullName} -> ${targetFr.name}`,
+          memberId: member.id,
+        });
+        broadcastChange('freeroll-attendance');
+        showToast('success', `Checked In ${fullName} For ${targetFr.name}`);
+        fetchQualifications(targetFr.id, true);
+      } catch {
+        playScanTone('error');
+        showToast('error', 'Network Error Checking In Freeroll Qualifier');
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [staff?.venue_id, freerolls, expandedId, qualifications, showToast]);
   const [qualsLoadingId, setQualsLoadingId] = useState(null);
   const [rosterErrors, setRosterErrors] = useState({});
+  const [offlineCacheBanner, setOfflineCacheBanner] = useState({});
   const rosterRequests = useRef({});
+  const freerollsRef = useRef([]);
+  freerollsRef.current = freerolls;
+
+  const [pinModalFreerollId, setPinModalFreerollId] = useState(null);
 
   const [showAddPlayer, setShowAddPlayer] = useState(null);
   const [addPlayerForm, setAddPlayerForm] = useState({
@@ -254,8 +369,8 @@ export default function FreerollsManagement() {
   }, [router]);
 
   /* ── Fetch Freerolls ── */
-  const fetchFreerolls = useCallback(async (signal = undefined) => {
-    setLoading(true);
+  const fetchFreerolls = useCallback(async (signal = undefined, { silent = false } = {}) => {
+    if (!silent) setLoading(true);
     try {
       const res = await commanderFetch('/api/commander/freerolls?limit=100', signal ? { signal } : {});
       const json = await readJson(res);
@@ -276,15 +391,28 @@ export default function FreerollsManagement() {
     }
   }, []);
 
-  /* ── Fetch Saved Venue Templates ── */
+  /* ── Fetch Saved Club Presets & Venue Templates ── */
   const fetchVenueTemplates = useCallback(async (signal = undefined) => {
     try {
-      const res = await commanderFetch('/api/commander/freerolls/templates', signal ? { signal } : {});
+      const opts = signal ? { signal } : {};
+      let res = await commanderFetch('/api/commander/freerolls/club-templates', opts).catch(() => null);
+      if (signal?.aborted) return;
+      if (!res || res.status === 404) {
+        res = await commanderFetch('/api/commander/freerolls/templates', opts);
+      }
       const json = await readJson(res);
       if (signal?.aborted) return;
       if (!apiFailed(res, json)) {
         const d = apiData(json);
-        setVenueTemplates(asArray(d.templates));
+        const list =
+          asArray(d.club_templates).length > 0
+            ? asArray(d.club_templates)
+            : asArray(d.templates).length > 0
+              ? asArray(d.templates)
+              : asArray(d.presets).length > 0
+                ? asArray(d.presets)
+                : asArray(json?.data);
+        setVenueTemplates(list);
       }
     } catch (err) {
       if (err?.name !== 'AbortError') {
@@ -312,14 +440,28 @@ export default function FreerollsManagement() {
       const json = await readJson(res);
       if (rosterRequests.current[freerollId] !== request) return;
       if (!apiFailed(res, json)) {
-        setQualifications((prev) => ({ ...prev, [freerollId]: asArray(apiData(json).qualifications) }));
+        const rows = asArray(apiData(json).qualifications);
+        setQualifications((prev) => ({ ...prev, [freerollId]: rows }));
+        setOfflineCacheBanner((prev) => ({ ...prev, [freerollId]: null }));
+        const targetFr = freerollsRef.current.find((f) => f.id === freerollId) || { id: freerollId };
+        saveOfflineFreerollRoster(freerollId, targetFr, rows);
       } else {
         setRosterErrors((prev) => ({ ...prev, [freerollId]: extractError(json, 'Could Not Load Qualifications') }));
       }
     } catch (err) {
       if (rosterRequests.current[freerollId] !== request) return;
       console.warn(err);
-      setRosterErrors((prev) => ({ ...prev, [freerollId]: 'Could Not Load Qualifications' }));
+      const cached = loadOfflineFreerollRoster(freerollId);
+      if (cached && Array.isArray(cached.rows)) {
+        setQualifications((prev) => ({ ...prev, [freerollId]: cached.rows }));
+        setOfflineCacheBanner((prev) => ({
+          ...prev,
+          [freerollId]: { savedAt: cached.savedAt, count: cached.rows.length },
+        }));
+        setRosterErrors((prev) => ({ ...prev, [freerollId]: null }));
+      } else {
+        setRosterErrors((prev) => ({ ...prev, [freerollId]: 'Could Not Load Qualifications' }));
+      }
     } finally {
       if (rosterRequests.current[freerollId] === request) {
         setQualsLoadingId((cur) => (cur === freerollId ? null : cur));
@@ -337,6 +479,115 @@ export default function FreerollsManagement() {
     },
     { entities: ['tournaments', 'settings', 'freeroll-attendance'] }
   );
+
+  /* ── Deep Link ?freeroll_id= Auto-Expand (Cmd+K / Direct URL) ── */
+  useEffect(() => {
+    if (!router.isReady) return;
+    const rawId = router.query.freeroll_id;
+    const targetId = Array.isArray(rawId) ? rawId[0] : rawId;
+    if (!targetId || deepLinkAppliedRef.current === String(targetId)) return;
+    const match = freerolls.find((f) => String(f.id) === String(targetId));
+    if (!match?.id) return;
+    deepLinkAppliedRef.current = String(match.id);
+    setExpandedId(match.id);
+    fetchQualifications(match.id);
+  }, [router.isReady, router.query.freeroll_id, freerolls, fetchQualifications]);
+
+  /* ── Direct Member QR Scan on Freerolls -> Resolve Qualification & PATCH Check-In ── */
+  useEffect(() => {
+    const vid = staff?.venue_id || null;
+    if (!vid) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!isMemberCardScan(parsed)) return;
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+      event.preventDefault();
+      try {
+        const res = await commanderFetch('/api/commander/members/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qr_code: code, venue_id: vid, record_visit: false }),
+        });
+        const json = await readJson(res);
+        const member = apiData(json).member;
+        if (!res.ok || !json?.success || !member?.id) {
+          playScanTone('error');
+          showToast('error', extractError(json, 'Member Card Not Recognized'));
+          return;
+        }
+        const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Player';
+        const targetFr = freerolls.find((f) => f.id === expandedId)
+          || freerolls.find((f) => ['active', 'qualifying', 'upcoming', 'running'].includes(String(f.status || '').toLowerCase()))
+          || freerolls[0];
+        if (!targetFr?.id) {
+          playScanTone('alert');
+          showToast('error', 'No Active Freeroll Found To Check In Player');
+          return;
+        }
+        setExpandedId(targetFr.id);
+
+        let roster = Array.isArray(qualifications[targetFr.id]) ? qualifications[targetFr.id] : null;
+        if (!roster) {
+          const qualsRes = await commanderFetch(
+            `/api/commander/freerolls/${encodeURIComponent(targetFr.id)}/qualifications`
+          );
+          const qualsJson = await readJson(qualsRes);
+          if (!apiFailed(qualsRes, qualsJson)) {
+            roster = asArray(apiData(qualsJson).qualifications);
+            setQualifications((prev) => ({ ...prev, [targetFr.id]: roster }));
+          } else {
+            roster = [];
+          }
+        }
+        const memberUserId = member.user_id != null ? String(member.user_id) : null;
+        const memberId = member.id != null ? String(member.id) : null;
+        const matchedQual = roster.find((q) => {
+          const pid = q?.player_id != null ? String(q.player_id) : null;
+          return Boolean(pid && ((memberUserId && pid === memberUserId) || (memberId && pid === memberId)));
+        });
+        if (!matchedQual?.id) {
+          playScanTone('error');
+          showToast('error', `${fullName} Is Not On The Roster For ${targetFr.name}`);
+          return;
+        }
+
+        const checkRes = await commanderFetch(
+          `/api/commander/freerolls/${encodeURIComponent(targetFr.id)}/qualifications`,
+          {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'kiosk_check_in',
+              qualification_id: matchedQual.id,
+            }),
+          }
+        );
+        const checkJson = await readJson(checkRes);
+        if (!checkRes.ok || !checkJson?.success) {
+          playScanTone('error');
+          showToast('error', extractError(checkJson, `${fullName} Could Not Be Checked Into ${targetFr.name}`));
+          return;
+        }
+        playScanTone('success');
+        recordScanTelemetry({
+          venueId: vid,
+          eventType: 'freeroll_qr_checkin',
+          message: `Freeroll QR Check-In: ${fullName} -> ${targetFr.name}`,
+          memberId: member.id,
+        });
+        broadcastChange('freerolls');
+        showToast('success', `Checked In ${fullName} For ${targetFr.name}`);
+        fetchQualifications(targetFr.id, true);
+      } catch {
+        playScanTone('error');
+        showToast('error', 'Network Error Checking In Freeroll Qualifier');
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [staff?.venue_id, freerolls, expandedId, qualifications, showToast, fetchQualifications]);
 
   /* ── Member Autocomplete for Add Player ── */
   useEffect(() => {
@@ -442,13 +693,19 @@ export default function FreerollsManagement() {
     setEditorOpen(true);
   };
 
-  /* ── Saved Venue Custom Templates: Launch, Customize, Save, Delete ── */
+  /* ── Saved Club Presets / Venue Custom Templates: Launch, Customize, Save, Delete ── */
   const buildDraftFromVenueTemplate = (tpl) => {
-    const d = tpl?.defaults && typeof tpl.defaults === 'object' ? tpl.defaults : {};
+    const d =
+      tpl?.defaults && typeof tpl.defaults === 'object'
+        ? tpl.defaults
+        : tpl?.config && typeof tpl.config === 'object'
+          ? tpl.config
+          : {};
+    const mergedSettings = d.settings || tpl?.settings || {};
     return {
       template_id: tpl.id || null,
-      name: d.name || tpl.name || '',
-      description: d.description || tpl.tagline || '',
+      name: d.name || tpl.name || tpl.template_name || '',
+      description: d.description || tpl.description || tpl.tagline || '',
       qualification_type: d.qualification_type || tpl.qualification_type || 'cash_hours',
       qualification_threshold:
         d.qualification_threshold !== undefined && d.qualification_threshold !== null
@@ -460,9 +717,11 @@ export default function FreerollsManagement() {
       qualification_game_types:
         Array.isArray(d.qualification_game_types) && d.qualification_game_types.length
           ? d.qualification_game_types
-          : ['nlhe'],
-      qualification_min_stakes: d.qualification_min_stakes || '',
-      qualification_rules_text: d.qualification_rules_text || '',
+          : Array.isArray(tpl?.qualification_game_types) && tpl.qualification_game_types.length
+            ? tpl.qualification_game_types
+            : ['nlhe'],
+      qualification_min_stakes: d.qualification_min_stakes || tpl?.qualification_min_stakes || '',
+      qualification_rules_text: d.qualification_rules_text || tpl?.qualification_rules_text || '',
       qualification_start: '',
       qualification_end: '',
       scheduled_date: '',
@@ -472,12 +731,12 @@ export default function FreerollsManagement() {
           : tpl.prize_pool !== undefined && tpl.prize_pool !== null
             ? String(tpl.prize_pool)
             : '',
-      prize_description: d.prize_description || '',
+      prize_description: d.prize_description || tpl?.prize_description || '',
       max_qualifiers:
         d.max_qualifiers ? String(d.max_qualifiers) : tpl.max_qualifiers ? String(tpl.max_qualifiers) : '',
-      is_public: Boolean(d.is_public),
+      is_public: Boolean(d.is_public ?? tpl?.is_public),
       status: 'qualifying',
-      settings: normalizeFreerollSettings({ ...(d.settings || {}), linked_tournament_id: null }),
+      settings: normalizeFreerollSettings({ ...mergedSettings, linked_tournament_id: null }),
     };
   };
 
@@ -543,65 +802,92 @@ export default function FreerollsManagement() {
 
   const handleSaveVenueTemplate = async (fr) => {
     try {
+      const presetName = (fr.name || '').trim() || 'Custom Club Preset';
       const cleanSettings = normalizeFreerollSettings({ ...(fr.settings || {}), linked_tournament_id: null });
-      const res = await commanderFetch('/api/commander/freerolls/templates', {
+      const defaultsPayload = {
+        name: presetName,
+        description: fr.description || '',
+        qualification_type: fr.qualification_type || 'cash_hours',
+        qualification_threshold: Number(fr.qualification_threshold) || 0,
+        qualification_period: fr.qualification_period || 'weekly',
+        qualification_game_types: Array.isArray(fr.qualification_game_types) ? fr.qualification_game_types : ['nlhe'],
+        qualification_min_stakes: fr.qualification_min_stakes || '',
+        qualification_rules_text: fr.qualification_rules_text || '',
+        prize_pool: Number(fr.prize_pool) || 0,
+        prize_description: fr.prize_description || '',
+        max_qualifiers: fr.max_qualifiers ? parseInt(fr.max_qualifiers, 10) : null,
+        is_public: Boolean(fr.is_public),
+        status: 'qualifying',
+        settings: cleanSettings,
+      };
+      const payload = {
+        name: presetName,
+        template_name: presetName,
+        badge: qualLabel(fr.qualification_type).toUpperCase(),
+        tagline: fr.description || `Custom Club Preset (${qualLabel(fr.qualification_type)})`,
+        description: fr.description || '',
+        qualification_type: fr.qualification_type || 'cash_hours',
+        qualification_period: fr.qualification_period || 'weekly',
+        qualification_threshold: Number(fr.qualification_threshold) || 0,
+        prize_pool: Number(fr.prize_pool) || 0,
+        max_qualifiers: fr.max_qualifiers ? parseInt(fr.max_qualifiers, 10) : null,
+        settings: cleanSettings,
+        config: defaultsPayload,
+        defaults: defaultsPayload,
+      };
+      let res = await commanderFetch('/api/commander/freerolls/club-templates', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: fr.name,
-          badge: qualLabel(fr.qualification_type).toUpperCase(),
-          tagline: fr.description || `Custom Venue Template (${qualLabel(fr.qualification_type)})`,
-          qualification_type: fr.qualification_type || 'cash_hours',
-          qualification_period: fr.qualification_period || 'weekly',
-          qualification_threshold: Number(fr.qualification_threshold) || 0,
-          prize_pool: Number(fr.prize_pool) || 0,
-          max_qualifiers: fr.max_qualifiers ? parseInt(fr.max_qualifiers, 10) : null,
-          defaults: {
-            name: fr.name,
-            description: fr.description || '',
-            qualification_type: fr.qualification_type || 'cash_hours',
-            qualification_threshold: Number(fr.qualification_threshold) || 0,
-            qualification_period: fr.qualification_period || 'weekly',
-            qualification_game_types: Array.isArray(fr.qualification_game_types) ? fr.qualification_game_types : ['nlhe'],
-            qualification_min_stakes: fr.qualification_min_stakes || '',
-            qualification_rules_text: fr.qualification_rules_text || '',
-            prize_pool: Number(fr.prize_pool) || 0,
-            prize_description: fr.prize_description || '',
-            max_qualifiers: fr.max_qualifiers ? parseInt(fr.max_qualifiers, 10) : null,
-            is_public: Boolean(fr.is_public),
-            status: 'qualifying',
-            settings: cleanSettings,
-          },
-        }),
+        body: JSON.stringify(payload),
       });
+      if (res?.status === 404) {
+        res = await commanderFetch('/api/commander/freerolls/templates', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+      }
       const json = await readJson(res);
       if (apiFailed(res, json)) {
-        showToast('error', extractError(json, 'Failed To Save Venue Template'));
-        return;
+        showToast('error', extractError(json, 'Failed To Save Club Preset'));
+        return false;
       }
-      showToast('success', `Saved "${fr.name}" As Venue Template`);
+      showToast('success', `Saved "${presetName}" As Club Preset`);
       await fetchVenueTemplates();
+      return true;
     } catch {
       showToast('error', 'Network Error');
+      return false;
     }
   };
 
   const handleDeleteVenueTemplate = (tpl) => {
+    const presetLabel = tpl.name || tpl.template_name || 'Club Preset';
     requestConfirm(
-      `Delete Saved Venue Template "${tpl.name}"? Existing Freerolls Created From It Will Not Be Affected.`,
+      `Delete Saved Club Preset "${presetLabel}"? Existing Freerolls Created From It Will Not Be Affected.`,
       async () => {
         if (deletingTemplateId) return;
         setDeletingTemplateId(tpl.id);
         try {
-          const res = await commanderFetch(`/api/commander/freerolls/templates?id=${encodeURIComponent(tpl.id)}`, {
-            method: 'DELETE',
-          });
+          let res = await commanderFetch(
+            `/api/commander/freerolls/club-templates?id=${encodeURIComponent(tpl.id)}`,
+            {
+              method: 'DELETE',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: tpl.id }),
+            }
+          );
+          if (res?.status === 404) {
+            res = await commanderFetch(`/api/commander/freerolls/templates?id=${encodeURIComponent(tpl.id)}`, {
+              method: 'DELETE',
+            });
+          }
           const json = await readJson(res);
           if (apiFailed(res, json)) {
-            showToast('error', extractError(json, 'Failed To Delete Venue Template'));
+            showToast('error', extractError(json, 'Failed To Delete Club Preset'));
             return;
           }
-          showToast('success', 'Venue Template Deleted');
+          showToast('success', 'Club Preset Deleted');
           await fetchVenueTemplates();
         } catch {
           showToast('error', 'Network Error');
@@ -609,7 +895,7 @@ export default function FreerollsManagement() {
           setDeletingTemplateId(null);
         }
       },
-      { confirmLabel: 'Delete Template', variant: 'danger' }
+      { confirmLabel: 'Delete Preset', variant: 'danger' }
     );
   };
 
@@ -807,6 +1093,16 @@ export default function FreerollsManagement() {
         'success',
         `Synced ${d.synced_count || 0} Players (${d.qualified_count || 0} Qualified, ${d.alternate_count || 0} Alternates)`
       );
+      try {
+        if (typeof BroadcastChannel !== 'undefined') {
+          const bc = new BroadcastChannel('commander_sync');
+          bc.postMessage({ type: 'freeroll_updated', freeroll_id: freerollId, ts: Date.now() });
+          bc.close();
+        }
+      } catch {
+        // Ignore BroadcastChannel errors
+      }
+      broadcastChange('freeroll-attendance');
       await fetchQualifications(freerollId, true);
       fetchFreerolls();
     } catch {
@@ -853,7 +1149,7 @@ export default function FreerollsManagement() {
   };
 
   /* ── Add Player Qualification ── */
-  const handleAddPlayer = async (freerollId) => {
+  const executeAddPlayer = async (freerollId, pinOverride = {}) => {
     if (addPlayerRef.current) return;
     if (!addPlayerForm.player_name.trim()) {
       showToast('error', 'Player Name Required');
@@ -872,6 +1168,7 @@ export default function FreerollsManagement() {
         is_alternate: Boolean(addPlayerForm.is_alternate),
         manually_added: addPlayerForm.manually_added,
         is_qualified: addPlayerForm.manually_added ? true : undefined,
+        ...(pinOverride.manager_pin ? { manager_pin: pinOverride.manager_pin } : {}),
       };
       const res = await commanderFetch(`/api/commander/freerolls/${freerollId}/qualifications`, {
         method: 'POST',
@@ -903,6 +1200,21 @@ export default function FreerollsManagement() {
     } finally {
       addPlayerRef.current = false;
     }
+  };
+
+  const handleAddPlayer = async (freerollId) => {
+    if (addPlayerRef.current) return;
+    if (!addPlayerForm.player_name.trim()) {
+      showToast('error', 'Player Name Required');
+      return;
+    }
+    const targetFr = freerolls.find((f) => f.id === freerollId);
+    const frSettings = normalizeFreerollSettings(targetFr?.settings);
+    if (frSettings.security_controls?.require_manager_pin_for_overrides) {
+      setPinModalFreerollId(freerollId);
+      return;
+    }
+    await executeAddPlayer(freerollId);
   };
 
   /* ── Remove Player Qualification ── */
@@ -1168,33 +1480,42 @@ export default function FreerollsManagement() {
                   <div className="pt-3 border-t border-[#1E3A5F] space-y-2.5" data-testid="venue-templates-section">
                     <div className="flex items-center justify-between gap-2">
                       <h3 className="text-xs font-bold uppercase tracking-wider text-[#A9BDD1]">
-                        Saved Venue Templates ({venueTemplates.length})
+                        Saved Club Presets ({venueTemplates.length})
                       </h3>
                     </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                       {venueTemplates.map((tpl) => {
-                        const d = tpl.defaults && typeof tpl.defaults === 'object' ? tpl.defaults : {};
-                        const s = normalizeFreerollSettings(d.settings);
+                        const d =
+                          tpl.defaults && typeof tpl.defaults === 'object'
+                            ? tpl.defaults
+                            : tpl.config && typeof tpl.config === 'object'
+                              ? tpl.config
+                              : {};
+                        const s = normalizeFreerollSettings(d.settings || tpl.settings);
                         const prizePool = Number(d.prize_pool ?? tpl.prize_pool) || 0;
+                        const presetTitle = tpl.name || tpl.template_name || 'Saved Club Preset';
                         const isBusy = launchingTemplateId === `venue:${tpl.id}`;
                         const isDeleting = deletingTemplateId === tpl.id;
                         return (
                           <div
-                            key={tpl.id}
+                            key={tpl.id || presetTitle}
+                            data-testid={`club-preset-card-${tpl.id || presetTitle}`}
                             className="rounded-xl bg-[#0D192E] border border-[#1054AE]/50 p-3.5 flex flex-col justify-between gap-3"
                           >
                             <div className="space-y-1.5">
                               <div className="flex items-center justify-between gap-2">
                                 <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#1054AE]/25 text-[#F2F7FF] border border-[#1054AE]/50">
-                                  {tpl.badge || 'VENUE TEMPLATE'}
+                                  {tpl.badge || 'CLUB PRESET'}
                                 </span>
                                 <span className="text-xs font-bold text-white">
                                   ${prizePool.toLocaleString()} GTD
                                 </span>
                               </div>
-                              <h4 className="text-sm font-bold text-white leading-snug">{tpl.name}</h4>
-                              {tpl.tagline && (
-                                <p className="text-xs text-[#A9BDD1] leading-relaxed line-clamp-2">{tpl.tagline}</p>
+                              <h4 className="text-sm font-bold text-white leading-snug">{presetTitle}</h4>
+                              {(tpl.tagline || tpl.description) && (
+                                <p className="text-xs text-[#A9BDD1] leading-relaxed line-clamp-2">
+                                  {tpl.tagline || tpl.description}
+                                </p>
                               )}
                               <div className="flex flex-wrap gap-1.5 pt-1 text-[11px] text-[#9FB3C8]">
                                 <span className="px-1.5 py-0.5 rounded bg-[#0D192E] border border-[#1E3A5F]">
@@ -1261,7 +1582,7 @@ export default function FreerollsManagement() {
                 aria-label="Search Free Rolls"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Search Free Rolls By Name Or Qualification Type..."
+                placeholder="Name Or Qualification"
                 className="w-full pl-9 pr-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm placeholder-[#8FA6BE] focus:border-[#2D53D3] focus:outline-none"
               />
             </div>
@@ -1284,15 +1605,20 @@ export default function FreerollsManagement() {
             </SatinButton>
           </div>
 
-          {/* Full 6-Section Freeroll Editor Modal / Drawer */}
+          {/* Full 7-Section Freeroll Editor Modal / Drawer */}
           {editorOpen && (
             <FreerollEditorModal
               mode={editingFreerollId ? 'edit' : 'create'}
+              editingId={editingFreerollId}
+              referenceFreerollId={editingFreerollId || freerolls[0]?.id || null}
               form={form}
               setForm={setForm}
               venueTz={venueTz}
               submitting={submitting}
               onSave={handleSaveEditor}
+              onSaveClubPreset={handleSaveVenueTemplate}
+              clubPresets={venueTemplates}
+              onApplyClubPreset={(tpl) => setForm(buildDraftFromVenueTemplate(tpl))}
               onClose={() => {
                 setEditorOpen(false);
                 setEditingFreerollId(null);
@@ -1488,7 +1814,7 @@ export default function FreerollsManagement() {
                           venueName={staff?.venue_name || 'Poker Room'}
                           onRefresh={async () => {
                             await fetchQualifications(fr.id, true);
-                            await fetchFreerolls();
+                            await fetchFreerolls(undefined, { silent: true });
                           }}
                           onToast={showToast}
                           onOpenTv={(event) =>
@@ -1575,8 +1901,43 @@ export default function FreerollsManagement() {
                           </div>
                         </div>
 
+                        {/* Podium Express Check-In & Hardware Card Wedge Scanner */}
+                        <FreerollPodiumScanner
+                          freeroll={fr}
+                          rows={frQuals}
+                          venueName={staff?.venue_name || 'Poker Room'}
+                          onRefresh={async (id) => {
+                            await fetchQualifications(id || fr.id, true);
+                            await fetchFreerolls(undefined, { silent: true });
+                          }}
+                          onToast={showToast}
+                        />
+
                         {/* Roster Section Header & Add Player */}
                         <div className="space-y-3 pt-1">
+                          {offlineCacheBanner[fr.id] && (
+                            <div
+                              role="status"
+                              data-testid="offline-roster-banner"
+                              className="p-3 rounded-xl bg-[#132240] border border-[#1054AE]/60 flex flex-wrap items-center justify-between gap-2 text-xs text-[#F2F7FF]"
+                            >
+                              <div className="flex items-center gap-2">
+                                <WifiOff className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                                <span>
+                                  <strong>Offline Roster Cache Active</strong> - Showing {offlineCacheBanner[fr.id].count} Cached Players Saved Locally ({formatFreerollDate(offlineCacheBanner[fr.id].savedAt, venueTz)}).
+                                </span>
+                              </div>
+                              <SatinButton
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => fetchQualifications(fr.id)}
+                                className="px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1"
+                              >
+                                <RefreshCw className="w-3 h-3" /> Retry Live Sync
+                              </SatinButton>
+                            </div>
+                          )}
+
                           <div className="flex items-center justify-between gap-2">
                             <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">
                               Qualification & Check-In Roster ({frQuals.length})
@@ -1727,6 +2088,7 @@ export default function FreerollsManagement() {
                               key={fr.id}
                               event={fr}
                               rows={frQuals}
+                              venueName={staff?.venue_name || 'Poker Room'}
                               onRefresh={(id) => fetchQualifications(id, true)}
                               onRemove={handleRemovePlayer}
                               onToast={showToast}
@@ -1746,6 +2108,25 @@ export default function FreerollsManagement() {
           )}
         </div>
       </div>
+
+      <StaffPinModal
+        open={Boolean(pinModalFreerollId)}
+        onClose={() => setPinModalFreerollId(null)}
+        venueId={staff?.venue_id}
+        title="Verify Manager PIN"
+        subtitle="Manager Override Required To Add Freeroll Qualifier"
+        purpose="override"
+        requiredRoles={MANAGER_PIN_ROLES}
+        roleErrorMessage="Manager PIN Required For Manual Freeroll Overrides"
+        cachePin={false}
+        onVerified={async (verifiedStaff, verifiedPin) => {
+          const targetId = pinModalFreerollId;
+          setPinModalFreerollId(null);
+          if (targetId) {
+            await executeAddPlayer(targetId, { manager_pin: verifiedPin || undefined });
+          }
+        }}
+      />
 
       <ConfirmDialog />
     </CommanderLayout>

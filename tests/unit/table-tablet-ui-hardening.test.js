@@ -178,9 +178,9 @@ describe('3. TabletQrSeatModal.jsx — Unified Cash & Tournament QR scan-in moda
         onClose: () => {},
       })
     );
-    expect(tournHtml).toContain('Scan Player QR - Register, Seat &amp; Verify');
+    expect(tournHtml).toContain('Verify Player');
     expect(tournHtml).toContain('Sunday Main Event');
-    expect(tournHtml).toContain('Register &amp; Seat');
+    expect(tournHtml).not.toContain('Register');
 
     expect(resolveScanInOutcomeLabel('tournament', {})).toBe('Registered & Verified');
     expect(resolveScanInOutcomeLabel('tournament', { already_registered: true })).toBe('Verified Active');
@@ -256,7 +256,7 @@ describe('4. Shared Tablet Components — TabletActionModals, TabletFloorToolsBa
         verifyPinAndSwitch: () => {},
       })
     );
-    expect(html).toContain('Verify Player Active');
+    expect(html).toContain('Receipt Or ID Checked');
     expect(html).toContain('cmd-satin-btn');
     expect(html).toContain('in progress now');
 
@@ -324,7 +324,9 @@ describe('5. pages/commander/tablet/[tableNumber].js — Verification UX, Lazy Q
   });
 
   it('implements cage-registered tournament verification UX and double-tap-safe verifyTournamentPlayer', () => {
-    expect(src).toContain('Awaiting Verification ({unverifiedCount})');
+    expect(src).toContain('<TabletTournamentPanels');
+    expect(src).toContain('unverifiedCount={unverifiedCount}');
+    expect(read('src/components/commander/tablets/TabletTournamentPanels.jsx')).toContain('Awaiting Verification ({unverifiedCount})');
     expect(src).toContain('Pending Verify');
     expect(src).toContain('/entries/${encodeURIComponent(entryId)}/verify');
     expect(src).toContain("method: 'dealer_tap'");
@@ -343,9 +345,10 @@ describe('5. pages/commander/tablet/[tableNumber].js — Verification UX, Lazy Q
     expect(pinBlock).toContain("window.localStorage.setItem('commander_staff'");
     expect(pinBlock).toContain("window.sessionStorage.setItem('commander_kiosk_pin_handoff', '1')");
     expect(pinBlock.indexOf("window.localStorage.setItem('commander_staff'"))
-      .toBeLessThan(pinBlock.indexOf('router.push(`/commander/dealer/${tableNumber}`)'));
+      .toBeLessThan(pinBlock.indexOf('router.push(`/commander/dealer/${tableNumber}${targetQuery}`)'));
     expect(pinBlock.indexOf("window.sessionStorage.setItem('commander_kiosk_pin_handoff', '1')"))
-      .toBeLessThan(pinBlock.indexOf('router.push(`/commander/dealer/${tableNumber}`)'));
+      .toBeLessThan(pinBlock.indexOf('router.push(`/commander/dealer/${tableNumber}${targetQuery}`)'));
+    expect(pinBlock).toContain("pinPurpose === 'dealer' && playerActionTarget");
     // Audit PIN holds session strictly in ephemeral React state and returns before touching localStorage
     expect(pinBlock.indexOf("if (pinPurpose === 'audit')")).toBeLessThan(
       pinBlock.indexOf("window.localStorage.setItem('commander_staff'")
@@ -380,8 +383,9 @@ describe('5. pages/commander/tablet/[tableNumber].js — Verification UX, Lazy Q
     expect(src).not.toContain("'#F2F7FF' : '#F2F7FF'");
     expect(src).toContain('useTabletOnlineStatus({\n        onReconnect:');
     expect(src).not.toContain("window.addEventListener('online', reconnect)");
-    expect(src).toContain("role={isPendingVerify ? 'group' : 'button'}");
-    expect(src).toContain('tabIndex={!isPendingVerify && (isOccupied || !preview) ? 0 : -1}');
+    expect(src).toContain("role={!isOccupied && isTournamentTable ? undefined : isPendingVerify ? 'group' : 'button'}");
+    expect(src).toContain('tabIndex={!isOccupied && isTournamentTable ? undefined : isOccupied || !preview ? 0 : -1}');
+    expect(src).toContain("e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)");
   });
 });
 
@@ -391,9 +395,9 @@ describe('6. pages/commander/dealer/[tableNumber].js — Verification UX, Tourna
   it('implements tournament verification badges, one-tap Verify, non-danger seat styling, and Tournament QR Scan-In', () => {
     expect(src).toContain('Awaiting Verification ({unverifiedCount})');
     expect(src).toContain('Pending Verify');
-    expect(src).toContain('Verify Player Active');
+    expect(src).toContain('Receipt Or ID Checked');
     expect(src).toContain('/entries/${encodeURIComponent(entryId)}/verify');
-    expect(src).toContain('Scan Player QR (Register &amp; Seat)');
+    expect(src).not.toContain('Register &amp; Seat');
     expect(src).toContain('/api/commander/dealer/player-scan-in');
     expect(src).toContain('tournamentPlayerScanMode');
     expect(src).toContain('submitScannedPayloadRef.current');
@@ -438,8 +442,9 @@ describe('6. pages/commander/dealer/[tableNumber].js — Verification UX, Tourna
     expect(src).toContain('setTournamentActionPlayer(player); }}');
     expect(src).toContain('{Number(player.current_chips) > 0 && (');
 
-    // 7. Non-Texas cash seating allowed when time_balance_minutes === 0
-    expect(src).toContain("venueType === 'texas' && (scannedMember.time_balance_minutes || 0) <= 0");
+    // 7. Only server-classified club cash seating requires a positive time balance.
+    expect(src).toContain("scannedMember.has_time_clock === true && (scannedMember.time_balance_minutes || 0) <= 0");
+    expect(src).toContain('scannedMember.membership_required === true && !scannedMember.membership_active');
 
     // 8. dealerPushMenu in useEscapeToClose + hand count rollback + high hand success check + no dead useWakeLock + subscribeTableSync + 10s poll
     expect(src).toContain('[dealerPushMenu, () => setDealerPushMenu(false)]');

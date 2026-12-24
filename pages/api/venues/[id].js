@@ -9,9 +9,12 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { publicVenueRow, publicGameRow } from '../../../src/lib/commander/publicVenue';
 import { lookupOutcome, sendLookupFailure } from '../../../src/lib/commander/publicLookup';
-import { businessDayStartISO, venueTimeZone } from '../../../src/lib/commander/businessDate';
+import { businessDayStartISO, businessDateKey, venueTimeZone } from '../../../src/lib/commander/businessDate';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { canVenueUseHardStop, maskHardStopFields } from '../../../src/lib/commander/hardStopAccess';
+import { validateVenueProfileHours } from '../../../vendor/commander-shared/src/lib/commander/pokerVenuesSchema';
+import { mirrorVenueProfileToSocialPage } from '../../../src/lib/commander/clubAccountLink';
+import { isPublicVenueRow, isPublicTournamentRow, stripTournamentInternalFields, liveFreshCutoffIso as buildLiveFreshCutoffIso } from '../../../src/lib/commander/publicVisibility';
 
 let _supabase = null;
 function getSupabase() {
@@ -28,6 +31,8 @@ export default async function handler(req, res) {
   try {
     if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
     }
 
     const { id } = req.query;
@@ -92,6 +97,7 @@ async function handleGet(req, res, venueId) {
     // midnight: UTC on Vercel, 6 PM the previous evening in Central).
     const coarseStart = new Date(Date.now() - 36 * 60 * 60 * 1000);
 
+    const liveFreshCutoffIso = buildLiveFreshCutoffIso();
     const [venueRead, gamesRead, waitlistRead, settingsRead, tournamentsRead, promotionsRead] = await Promise.all([
       supabase
         .from('poker_venues')
@@ -104,14 +110,18 @@ async function handleGet(req, res, venueId) {
         .select('*')
         .eq('venue_id', venueId)
         .in('status', ['waiting', 'running'])
+        .gte('created_at', liveFreshCutoffIso)
         .order('created_at', { ascending: false })
         .limit(100),
       // Waitlist entries, summarised by game type and stakes below
       supabase
         .from('commander_waitlist')
-        .select('game_type, stakes, id')
+        .select('game_type, stakes, id, created_at')
         .eq('venue_id', venueId)
-        .eq('status', 'waiting'),
+        .in('status', ['waiting', 'called'])
+        .gte('created_at', liveFreshCutoffIso)
+        .order('created_at', { ascending: false })
+        .limit(1000),
       // Public venue settings (comp rate, room open, house rules, display prefs).
       // commander_venue_settings SELECT is public.
       supabase
@@ -122,16 +132,18 @@ async function handleGet(req, res, venueId) {
       // Today's + upcoming tournaments (sanitized public fields only).
       supabase
         .from('commander_tournaments')
-        .select('id, name, description, tournament_type, variant, buyin_amount, buyin_fee, starting_chips, scheduled_start, registration_opens, late_registration_levels, guaranteed_pool, max_entries, current_entries, players_remaining, status')
+        .select('id, name, description, tournament_type, variant, buyin_amount, buyin_fee, starting_chips, scheduled_start, registration_opens, late_registration_levels, guaranteed_pool, max_entries, current_entries, players_remaining, status, settings')
         .eq('venue_id', venueId)
-        .in('status', ['scheduled', 'registration', 'running'])
+        .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
+        .is('settings->>test_batch', null)
+        .in('status', ['scheduled', 'registration', 'running', 'paused', 'final_table'])
         .gte('scheduled_start', coarseStart.toISOString())
         .order('scheduled_start', { ascending: true })
         .limit(50),
       // Active promotions (sanitized public fields only).
       supabase
         .from('commander_promotions')
-        .select('id, name, description, promotion_type, prize_type, prize_value, prize_description, start_date, end_date, days_of_week, start_time, end_time, is_recurring, image_url, is_featured, status')
+        .select('id, name, description, promotion_type, prize_type, prize_value, prize_description, start_date, end_date, days_of_week, start_time, end_time, is_recurring, image_url, is_featured, status, is_active')
         .eq('venue_id', venueId)
         .eq('status', 'active')
         .order('is_featured', { ascending: false })
@@ -146,18 +158,45 @@ async function handleGet(req, res, venueId) {
     const venue = venueRead.data;
     const outcome = lookupOutcome({ error: venueRead.error, record: venue, noun: 'Venue' });
     if (sendLookupFailure(res, outcome)) return;
+    if (!isPublicVenueRow(venue)) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Venue Not Found' }
+      });
+    }
 
-    const currentGames = gamesRead.data;
-    const waitlists = waitlistRead.data;
+    const freshCutoffMs = Date.now() - 24 * 60 * 60 * 1000;
+    const currentGames = (gamesRead.data || []).filter((g) => {
+      if (!g?.created_at) return true;
+      const ms = Date.parse(g.created_at);
+      return !Number.isFinite(ms) || ms >= freshCutoffMs;
+    });
+    const waitlists = (waitlistRead.data || []).filter((w) => {
+      if (!w?.created_at) return true;
+      const ms = Date.parse(w.created_at);
+      return !Number.isFinite(ms) || ms >= freshCutoffMs;
+    });
     const rawSettings = settingsRead.data;
     const hardStopAllowed = canVenueUseHardStop(venue?.commander_tier);
     const settings = rawSettings
       ? (hardStopAllowed ? rawSettings : maskHardStopFields(rawSettings))
       : null;
-    const venueDayStart = Date.parse(businessDayStartISO(new Date(), venueTimeZone(venue)));
+    const tz = venueTimeZone(venue);
+    const nowDate = new Date();
+    const venueDayStart = Date.parse(businessDayStartISO(nowDate, tz));
+    const venueTodayKey = businessDateKey(nowDate, tz);
     const todaysTournaments = (tournamentsRead.data || [])
-      .filter(t => !t.scheduled_start || Date.parse(t.scheduled_start) >= venueDayStart);
-    const activePromotions = promotionsRead.data;
+      .filter((t) => (
+        isPublicTournamentRow(t)
+        && (!t.scheduled_start || Date.parse(t.scheduled_start) >= venueDayStart)
+      ))
+      .map(stripTournamentInternalFields);
+    const activePromotions = (promotionsRead.data || []).filter((p) => {
+      if (p.is_active === false) return false;
+      if (p.start_date && String(p.start_date).slice(0, 10) > venueTodayKey) return false;
+      if (p.end_date && String(p.end_date).slice(0, 10) < venueTodayKey) return false;
+      return true;
+    });
 
     // Group waitlists by game type and stakes
     const waitlistSummary = {};
@@ -226,13 +265,73 @@ async function handlePatch(req, res, venueId, staff) {
       'waitlist_settings',
       'tournament_settings',
       'auto_text_enabled',
-      'staff_pin_required'
+      'staff_pin_required',
+      'hours',
+      'hours_weekday',
+      'hours_weekend',
+      'about',
+      'tagline',
+      'phone',
+      'website',
+      'games_offered',
+      'stakes_cash',
+      'poker_tables',
     ];
+
+    const hoursErr = validateVenueProfileHours(req.body);
+    if (hoursErr) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: hoursErr }
+      });
+    }
 
     const updates = {};
     for (const field of allowedFields) {
-      if (req.body[field] !== undefined) {
-        updates[field] = req.body[field];
+      if (req.body[field] === undefined) continue;
+      const val = req.body[field];
+      if (field === 'poker_tables') {
+        if (val === null || val === '') {
+          updates[field] = null;
+        } else {
+          const parsed = parseInt(String(val), 10);
+          if (!Number.isInteger(parsed) || parsed < 0 || parsed > 500) {
+            return res.status(400).json({
+              success: false,
+              error: { code: 'VALIDATION_ERROR', message: 'Poker Tables Must Be Between 0 And 500' }
+            });
+          }
+          updates[field] = parsed;
+        }
+      } else if (field === 'games_offered' || field === 'stakes_cash') {
+        if (Array.isArray(val)) {
+          updates[field] = val.map((item) => String(item || '').trim()).filter(Boolean).slice(0, 30);
+        } else if (typeof val === 'string') {
+          updates[field] = val.split(',').map((item) => item.trim()).filter(Boolean).slice(0, 30);
+        } else if (val === null) {
+          updates[field] = [];
+        }
+      } else if (field === 'tagline') {
+        updates[field] = typeof val === 'string' ? (val.trim().slice(0, 160) || null) : null;
+      } else if (field === 'about') {
+        updates[field] = typeof val === 'string' ? (val.trim().slice(0, 2000) || null) : null;
+      } else if (field === 'website') {
+        if (val === null || val === '') {
+          updates.website = '';
+        } else if (typeof val === 'string') {
+          const trimmedUrl = val.trim();
+          if (trimmedUrl && !/^https?:\/\//i.test(trimmedUrl)) {
+            return res.status(400).json({
+              success: false,
+              error: { code: 'VALIDATION_ERROR', message: 'Website Must Start With http:// Or https://' }
+            });
+          }
+          updates.website = trimmedUrl;
+        }
+      } else if (typeof val === 'string' && ['hours', 'hours_weekday', 'hours_weekend', 'phone'].includes(field)) {
+        updates[field] = val.trim();
+      } else {
+        updates[field] = val;
       }
     }
 
@@ -257,6 +356,13 @@ async function handlePatch(req, res, venueId, staff) {
         error: { code: 'DATABASE_ERROR', message: 'Failed To Update Venue' }
       });
     }
+
+    await mirrorVenueProfileToSocialPage(getSupabase(), venueId, {
+      ...updates,
+      ...(updates.about !== undefined || updates.tagline !== undefined
+        ? { about: data?.about ?? null, tagline: data?.tagline ?? null }
+        : {}),
+    }).catch(() => {});
 
     return res.status(200).json({
       success: true,

@@ -258,7 +258,7 @@ export default async function handler(req, res) {
     try {
       noteWrite(await supabase.from('commander_audit_logs').insert({
         venue_id: venueId,
-        actor_type: caller.access === 'device' ? 'device' : 'staff',
+        actor_type: caller.access === 'device' ? 'system' : 'staff',
         actor_name: entry.requested_by,
         action: entry.request_kind === 'seat_change' ? 'dealer_seat_change_requested' : 'dealer_table_change_requested',
         action_category: 'waitlist',
@@ -266,6 +266,7 @@ export default async function handler(req, res) {
         target_id: entry.id,
         target_name: entry.player_name,
         metadata: {
+          access: caller.access === 'device' ? 'device' : 'staff',
           from_table: entry.from_table,
           from_seat: entry.from_seat,
           target_table: entry.target_table,

@@ -49,12 +49,13 @@ import {
   VALID_FILL_STATUSES,
   FILL_STATUS_TRANSITIONS,
 } from '../../pages/api/cashier/fills.js';
-import { evaluateBlindCageCount } from '../../src/components/commander/cashier/CageComplianceDrawer.jsx';
+import { evaluateBlindCageCount } from '../../src/components/commander/cashier/cageComplianceRules.js';
 import {
   evaluateFiveCardHand,
   evaluateFiveCardHandDetails,
   normalizeCardCode,
 } from '../../src/components/commander/promotions/VisualFiveCardPicker.jsx';
+import { CASHIER_WINDOWS, readCashierWindow } from './helpers/cashierSource.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..', '..');
@@ -78,11 +79,11 @@ const WAVE_L_MODIFIED_FILES = [
   'pages/api/public/embed-feed.js',
   'pages/commander/displays/embed.js',
   'pages/commander/displays/tables.js',
-  'pages/commander/cashier.js',
+  ...CASHIER_WINDOWS.page,
   'pages/commander/floor-calls.js',
   'pages/commander/dealer/[tableNumber].js',
   'pages/commander/tablet/[tableNumber].js',
-  'src/components/commander/cashier/CageComplianceDrawer.jsx',
+  ...CASHIER_WINDOWS.compliance,
   'pages/commander/close-day.js',
   'pages/commander/high-hands.js',
   'pages/commander/kiosk.js',
@@ -522,7 +523,7 @@ describe('Wave L.4 — Casino Blind Cage Count & Manager PIN Co-Sign', () => {
   });
 
   it('wires Blind Count Mode and Manager PIN Co-Sign in CageComplianceDrawer.jsx and close-day.js', () => {
-    const drawerSrc = read('src/components/commander/cashier/CageComplianceDrawer.jsx');
+    const drawerSrc = readCashierWindow('compliance');
     expect(drawerSrc).toContain('Blind Count Mode');
     expect(drawerSrc).toContain('Submit Blind Count');
     expect(drawerSrc).toContain('/api/commander/staff/verify-pin');
@@ -656,7 +657,7 @@ describe('Wave L.6 — TMW / Meal-Lock Timers & Web NFC / ESC-POS Hardware Wirin
     const deviceSrc = read('src/components/commander/cashier/cashierDeviceActions.js');
     expect(deviceSrc).toContain('lib/commander/nfcReader');
     expect(deviceSrc).toContain('lib/commander/escposPrinter');
-    expect(cashierSrc).toContain('NFC Tap');
+    expect(read('src/components/commander/cashier/CashierToolsPanel.jsx')).toContain('NFC Tap');
     expect(cashierSrc).toContain('Thermal Print');
   });
 });

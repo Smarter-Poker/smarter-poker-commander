@@ -96,7 +96,8 @@ describe('weekly owner email section', () => {
   it('the route reads the fingerprint for every room it emails and records the head it sent', () => {
     const src = read('pages/api/internal/weekly-owner-report.js');
     expect(src).toMatch(/const fingerprint = await fetchAuditChainFingerprint\(sb, venue\.id\);/);
-    expect(src).toMatch(/buildWeeklyOwnerEmail\(\{ venueName: venue\.name, week, current: cur, prev, fingerprint \}\)/);
+    // The Memberships & Rewards block (2026-12-14) rides after the fingerprint.
+    expect(src).toMatch(/buildWeeklyOwnerEmail\(\{ venueName: venue\.name, week, current: cur, prev, fingerprint(, memberships)? \}\)/);
     expect(src).toMatch(/audit_head_hash: fingerprint\.anchor\?\.head_hash \?\? null/);
   });
 });

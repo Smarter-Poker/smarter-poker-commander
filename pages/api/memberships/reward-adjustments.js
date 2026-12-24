@@ -12,7 +12,10 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 import { ALL_REWARD_TIERS } from '../../../src/lib/commander/venueRewards';
-import { syncMemberTierMilestone } from '../../../src/lib/commander/rewardTierEvents';
+import { readMemberPlayRewards } from '../../../src/lib/commander/sisterClubs';
+import { syncTierAndAlert } from '../../../src/lib/commander/hostAlerts';
+import { emitMemberEvent } from '../../../src/lib/commander/memberEvents';
+import { isStaffSelfDealing } from '../../../src/lib/commander/selfDealingGuard';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VALID_SOURCES = new Set(['manager_bonus', 'status_match', 'promo_bonus', 'correction']);
@@ -141,16 +144,23 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'A Reason Is Required For Rewards Adjustments' });
     }
 
-    // Verify member belongs to this venue.
+    // Verify member belongs to this venue and block staff self-dealing.
     const { data: member, error: memberErr } = await db
       .from('commander_members')
-      .select('id, venue_id, first_name, last_name')
+      .select('id, venue_id, first_name, last_name, user_id, email, phone')
       .eq('id', memberId)
       .eq('venue_id', venueId)
       .maybeSingle();
     if (memberErr) throw memberErr;
     if (!member) {
       return res.status(404).json({ success: false, error: 'Member Not Found At This Venue' });
+    }
+    if (isStaffSelfDealing(actor, member)) {
+      return res.status(403).json({
+        success: false,
+        code: 'SELF_DEALING_FORBIDDEN',
+        error: 'Staff Cannot Award Bonus Points Or Status Matches To Their Own Member Card',
+      });
     }
 
     const actorName = actor.display_name || actor.name || 'Manager';
@@ -170,17 +180,25 @@ export default async function handler(req, res) {
       .select('*')
       .maybeSingle();
     if (insErr || !inserted) throw insErr || new Error('Insert returned no row');
+    await emitMemberEvent(db, {
+      venueId, type: 'reward.adjustment_created', memberId, subjectId: inserted.id,
+      dedupeKey: `reward.adjustment_created:${inserted.id}`,
+      payload: { source, points_delta: pointsDelta, floor_tier: floorTier, floor_expires_at: floorExpiresAt },
+    });
 
     // Recompute live play rewards & record milestone if upgraded.
-    const { data: updatedRewards, error: rewErr } = await db.rpc('commander_member_play_rewards', {
-      p_venue: venueId,
-      p_member: memberId,
-    });
+    try {
+      if (typeof db.rpc === 'function') {
+        const { error: snapErr } = await db.rpc('commander_refresh_member_earned_snapshot', { p_venue: venueId, p_member: memberId });
+        if (snapErr) console.warn('[reward-adjustments] snapshot refresh warning:', snapErr.message || snapErr);
+      }
+    } catch { /* non-fatal */ }
+    const { data: updatedRewards, error: rewErr } = await readMemberPlayRewards(db, venueId, memberId);
     if (rewErr) {
       console.warn('[reward-adjustments] recompute warning:', rewErr.message || rewErr);
     }
     const recentTierUp = updatedRewards
-      ? await syncMemberTierMilestone(db, { venueId, memberId, earned: updatedRewards })
+      ? await syncTierAndAlert(db, { venueId, memberId, earned: updatedRewards, member })
       : null;
 
     const memberFullName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Member';

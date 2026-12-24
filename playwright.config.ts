@@ -11,6 +11,13 @@ import { defineConfig, devices } from '@playwright/test';
 const PORT = 3001;
 const LOCAL = `http://127.0.0.1:${PORT}`;
 
+// A trace or a video of a signed-in run holds that account's session (every
+// request header, every value handed to the page), and these runs upload their
+// failures to a public repository. So a run that was given the probe's
+// credentials records neither; screenshots stay. Pinned by
+// tests/unit/probePasswordIsNeverRecorded.law.test.js.
+const SIGNED_IN = !!process.env.PLAYWRIGHT_TEST_PASSWORD;
+
 export default defineConfig({
   testDir: './tests/e2e',
   timeout: 30_000,
@@ -23,9 +30,9 @@ export default defineConfig({
 
   use: {
     baseURL: process.env.PLAYWRIGHT_BASE_URL || LOCAL,
-    trace: 'retain-on-failure',
+    trace: SIGNED_IN ? 'off' : 'retain-on-failure',
     screenshot: 'only-on-failure',
-    video: 'retain-on-failure',
+    video: SIGNED_IN ? 'off' : 'retain-on-failure',
   },
 
   // Three browsers on purpose (2026-09-04). The first report of the 2026-09-03

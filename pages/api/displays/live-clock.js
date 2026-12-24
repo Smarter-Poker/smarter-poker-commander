@@ -1,3 +1,4 @@
+import { isPublicTournamentRow, isPublicVenueRow } from '../../../src/lib/commander/publicVisibility';
 import { venueDisplayBrand, venueLogoUrl } from '../../../src/lib/commander/venueDisplayBrand';
 /**
  * Auto-Following Live Tournament Clock Resolver API
@@ -5,7 +6,7 @@ import { venueDisplayBrand, venueLogoUrl } from '../../../src/lib/commander/venu
  * GET /api/commander/displays/live-clock?venue_id=<id>
  *
  * Returns the venue's currently active tournament (priority: final_table >
- * running > break > registering) plus upcoming scheduled events so a wall TV
+ * running > paused > registration) plus upcoming scheduled events so a wall TV
  * set to "Live Tournament Clock (Auto-Follow)" automatically displays whatever
  * tournament is live without staff ever changing a TV URL.
  */
@@ -39,6 +40,43 @@ function getSupabase() {
   return _supabase;
 }
 
+const MAX_LIVE_CLOCK_INFLIGHT = 256;
+const _liveClockInFlight = new Map();
+
+function cloneLiveClockOutcome(val) {
+  if (!val || typeof val !== 'object') return val;
+  if (typeof structuredClone === 'function') {
+    try {
+      return structuredClone(val);
+    } catch {
+      // Fall through to JSON clone
+    }
+  }
+  return JSON.parse(JSON.stringify(val));
+}
+
+async function coalesceLiveClockRead(key, loader) {
+  const existing = _liveClockInFlight.get(key);
+  if (existing) {
+    return cloneLiveClockOutcome(await existing);
+  }
+  if (_liveClockInFlight.size >= MAX_LIVE_CLOCK_INFLIGHT) {
+    const oldestKey = _liveClockInFlight.keys().next().value;
+    if (oldestKey !== undefined) _liveClockInFlight.delete(oldestKey);
+  }
+  const promise = (async () => {
+    try {
+      return await loader();
+    } finally {
+      if (_liveClockInFlight.get(key) === promise) {
+        _liveClockInFlight.delete(key);
+      }
+    }
+  })();
+  _liveClockInFlight.set(key, promise);
+  return cloneLiveClockOutcome(await promise);
+}
+
 export function pickActiveLiveTournament(rows = []) {
   if (!Array.isArray(rows) || rows.length === 0) return null;
   const active = rows.filter((t) => LIVE_CLOCK_ACTIVE_STATUSES.includes(String(t?.status || '').toLowerCase()));
@@ -49,7 +87,7 @@ export function pickActiveLiveTournament(rows = []) {
     if (pa !== pb) return pa - pb;
     const ta = Date.parse(a?.scheduled_start || '') || 0;
     const tb = Date.parse(b?.scheduled_start || '') || 0;
-    return ta - tb;
+    return ta - tb || String(a.id).localeCompare(String(b.id));
   })[0];
 }
 
@@ -71,6 +109,7 @@ export default async function handler(req, res) {
     const rawQueryVenue = req.query.venue_id || req.query.venue || '';
     const hasExplicitQueryVenue = Boolean(String(rawQueryVenue || '').trim());
     let venueId = rawQueryVenue;
+    let callerScope = 'public_query';
     if (!hasExplicitQueryVenue) {
       const caller = await resolveFloorCaller(req, getSupabase);
       if (caller.kind === 'error') {
@@ -81,6 +120,7 @@ export default async function handler(req, res) {
       }
       if (caller.kind === 'staff' || caller.kind === 'device') {
         venueId = caller.venue_id;
+        callerScope = caller.kind === 'device' ? `device:${String(caller.device?.kind || 'tv')}` : 'staff';
       }
     }
     venueId = String(venueId || '').trim();
@@ -91,31 +131,70 @@ export default async function handler(req, res) {
       });
     }
 
-    const [{ data: tournaments, error: tErr }, { data: venue, error: venueErr }, { data: roomSettings, error: settingsErr }] = await Promise.all([
-      getSupabase()
+    const outcome = await coalesceLiveClockRead(`${venueId}:${callerScope}`, async () => {
+      // Never apply a mixed schedule limit before choosing the active clock.
+      // Old scheduled rows could otherwise hide every running event in the room.
+      const roomEvents = () => getSupabase()
         .from('commander_tournaments')
-        .select('id, venue_id, name, status, tournament_type, buyin_amount, buyin_fee, starting_chips, guaranteed_pool, scheduled_start, current_level')
+        .select('id, venue_id, name, status, tournament_type, buyin_amount, buyin_fee, starting_chips, guaranteed_pool, scheduled_start, current_level, broadcast_to_smarter, settings')
         .eq('venue_id', venueId)
-        .in('status', ['running', 'final_table', 'paused', 'registration', 'scheduled'])
-        .order('scheduled_start', { ascending: true })
-        .limit(20),
-      getSupabase()
-        .from('poker_venues')
-        .select('id, name, logo_url')
-        .eq('id', venueId)
-        .maybeSingle(),
-      getSupabase().from('commander_venue_settings').select('desk_customization').eq('venue_id', venueId).maybeSingle(),
-    ]);
+        .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
+        .is('settings->>test_batch', null)
+        .or('settings->>is_test_data.is.null,settings->>is_test_data.eq.false');
+      const [{ data: tournaments, error: tErr }, { data: schedule, error: scheduleErr }, { data: venue, error: venueErr }, { data: roomSettings, error: settingsErr }] = await Promise.all([
+        roomEvents().in('status', LIVE_CLOCK_ACTIVE_STATUSES).order('scheduled_start', { ascending: true }),
+        roomEvents().eq('status', 'scheduled').gte('scheduled_start', new Date().toISOString())
+          .order('scheduled_start', { ascending: true }).limit(6),
+        getSupabase()
+          .from('poker_venues')
+          .select('id, name, logo_url, is_active, is_suppressed, canonical_venue_id')
+          .eq('id', venueId)
+          .maybeSingle(),
+        getSupabase().from('commander_venue_settings').select('desk_logo_url:desk_customization->>logoUrl').eq('venue_id', venueId).maybeSingle(),
+      ]);
 
-    if (tErr) throw tErr;
-    if (venueErr) console.warn('[displays/live-clock] Venue lookup warning:', venueErr.message || venueErr);
-    if (settingsErr) console.warn('[displays/live-clock] Venue branding fallback read warning:', settingsErr.message || settingsErr);
+      if (tErr) throw tErr;
+      if (scheduleErr) throw scheduleErr;
+      if (venueErr) throw venueErr;
+      if (!isPublicVenueRow(venue)) {
+        return {
+          status: 404,
+          payload: { success: false, error: { code: 'NOT_FOUND', message: 'Venue Not Found' } },
+        };
+      }
+      if (settingsErr) console.warn('[displays/live-clock] Venue branding fallback read warning:', settingsErr.message || settingsErr);
 
-    const list = Array.isArray(tournaments) ? tournaments : [];
-    const activeTournament = pickActiveLiveTournament(list);
-    const upcomingTournaments = list
-      .filter((t) => t.id !== activeTournament?.id)
-      .slice(0, 6);
+      // The selector hands off to the public clock. Apply its visibility rule
+      // before ranking, and never put control fields in a cached response.
+      const visible = rows => (rows || []).filter(isPublicTournamentRow)
+        .map(({ settings, broadcast_to_smarter, ...event }) => event);
+      const list = visible(tournaments);
+      const activeTournament = pickActiveLiveTournament(list);
+      const activeIds = new Set(list.map(event => event.id));
+      const upcomingTournaments = visible(schedule).filter(event => !activeIds.has(event.id));
+
+      return {
+        status: 200,
+        payload: {
+          success: true,
+          data: {
+            venue_id: venueId,
+            venue_name: venueDisplayBrand(venue, venueId).name,
+            venue_logo_url: venueDisplayBrand(venue, venueId).logo_url,
+            venue_custom_logo_url: venueLogoUrl(
+              roomSettings?.desk_logo_url ?? roomSettings?.desk_customization?.logoUrl
+            ),
+            active_tournament: activeTournament,
+            upcoming_tournaments: upcomingTournaments,
+            server_now_ms: Date.now(),
+          },
+        },
+      };
+    });
+
+    if (outcome.status !== 200) {
+      return res.status(outcome.status).json(outcome.payload);
+    }
 
     // Only cache publicly when the response is 200 OK AND venue_id came strictly
     // from the URL query parameter (never from x-staff-session / x-device-credential).
@@ -125,18 +204,7 @@ export default async function handler(req, res) {
       res.setHeader('Cache-Control', 'private, no-store');
     }
 
-    return res.status(200).json({
-      success: true,
-      data: {
-        venue_id: venueId,
-        venue_name: venueDisplayBrand(venue, venueId).name,
-        venue_logo_url: venueDisplayBrand(venue, venueId).logo_url,
-        venue_custom_logo_url: venueLogoUrl(roomSettings?.desk_customization?.logoUrl),
-        active_tournament: activeTournament,
-        upcoming_tournaments: upcomingTournaments,
-        server_now_ms: Date.now(),
-      },
-    });
+    return res.status(200).json(outcome.payload);
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[displays/live-clock] Error:', err);

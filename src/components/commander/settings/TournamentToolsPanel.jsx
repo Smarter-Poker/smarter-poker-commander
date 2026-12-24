@@ -10,10 +10,13 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, extractErrorMessage, readJson } from '../../../lib/commander/apiShape';
 import { getStaffData } from '../../../lib/commander/clientAuth';
 import { hasRole, MANAGER_ROLES } from '../../../lib/commander/roleGuard';
-import { TOURNAMENT_TOOLS, isToolOn } from '../../../lib/commander/tournamentToolSwitches';
+import { TOURNAMENT_TOOLS, isToolOn, storedSwitch } from '../../../lib/commander/tournamentToolSwitches';
+import { toolUsageLabel } from '../../../lib/commander/toolUsage';
 import { primeTournamentToolSwitches } from '../../../hooks/useTournamentToolSwitches';
 import { SatinPanel } from '../shared/Satin';
 import s from './SettingsPage.module.css';
+
+const USAGE_DAYS = 30;
 
 export default function TournamentToolsPanel() {
   const [switches, setSwitches] = useState({});
@@ -22,6 +25,24 @@ export default function TournamentToolsPanel() {
   const [savingKey, setSavingKey] = useState(null);
   const [status, setStatus] = useState(null);
   const [canEdit, setCanEdit] = useState(false);
+  const [usage, setUsage] = useState(null);
+  const [openGuide, setOpenGuide] = useState(null);
+
+  // How often this room used each tool (owners and managers; best effort).
+  useEffect(() => {
+    if (!hasRole(getStaffData(), MANAGER_ROLES)) return undefined;
+    let alive = true;
+    (async () => {
+      try {
+        const res = await commanderFetch(`/api/commander/usage?days=${USAGE_DAYS}`);
+        const json = await readJson(res);
+        if (alive && res.ok && json?.success) setUsage(apiData(json)?.tools || null);
+      } catch {
+        // usage counts are a nice-to-have; the switches still work
+      }
+    })();
+    return () => { alive = false; };
+  }, []);
 
   useEffect(() => {
     setCanEdit(hasRole(getStaffData(), MANAGER_ROLES));
@@ -50,7 +71,8 @@ export default function TournamentToolsPanel() {
     const nextOn = !isToolOn(switches, key);
     const before = switches;
     const optimistic = { ...switches };
-    if (nextOn) delete optimistic[key]; else optimistic[key] = false;
+    const stored = storedSwitch(key, nextOn);
+    if (stored === null) delete optimistic[key]; else optimistic[key] = stored;
     setSwitches(optimistic);
     setSavingKey(key);
     setStatus(null);
@@ -94,11 +116,30 @@ export default function TournamentToolsPanel() {
       )}
       {!loading && !loadFailed && TOURNAMENT_TOOLS.map((tool) => {
         const on = isToolOn(switches, tool.key);
+        const used = Array.isArray(usage) ? usage.find((u) => u.tool === tool.key) : null;
+        const guideOpen = openGuide === tool.key;
+        const guideId = `tournament-tool-guide-${tool.key}`;
         return (
-          <div key={tool.key} className={s.row}>
+          <div key={tool.key}>
+          <div className={s.row}>
             <div className={s.rowText}>
               <p className={s.rowLabel}>{tool.label}</p>
               <p className={s.rowHint}>{tool.description}</p>
+              {used && (
+                <p className={s.rowHint} data-testid={`tournament-tool-usage-${tool.key}`}>{toolUsageLabel(used, USAGE_DAYS)}</p>
+              )}
+              {Array.isArray(tool.guide) && tool.guide.length > 0 && (
+                <button
+                  type="button"
+                  className="mt-1 min-h-[44px] text-xs font-semibold text-[#9CC3FF] underline underline-offset-2"
+                  aria-expanded={guideOpen}
+                  aria-controls={guideId}
+                  onClick={() => setOpenGuide(guideOpen ? null : tool.key)}
+                  data-testid={`tournament-tool-guide-toggle-${tool.key}`}
+                >
+                  {guideOpen ? 'Hide How To Use' : 'How To Use'}
+                </button>
+              )}
             </div>
             <button
               type="button"
@@ -114,6 +155,12 @@ export default function TournamentToolsPanel() {
                 <span className={s.switchThumb} />
               </span>
             </button>
+          </div>
+          {guideOpen && (
+            <ol id={guideId} className="list-decimal pl-6 pb-2 space-y-1 text-xs text-[#D7E3F1]" data-testid={guideId}>
+              {tool.guide.map((step) => <li key={step}>{step}</li>)}
+            </ol>
+          )}
           </div>
         );
       })}

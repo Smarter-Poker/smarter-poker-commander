@@ -153,11 +153,12 @@ test('a scheduled dim veils the board, a takeover still shows over it, and the n
   await expect(page.getByText('Ava Stone', { exact: true })).toBeVisible();
 });
 
-test('Silk keeps its document and fullscreen permission when a new release appears', async ({browser,baseURL})=>{
+test('Silk in fullscreen keeps its document and fullscreen permission when a new release appears', async ({browser,baseURL})=>{
   const context=await browser.newContext({userAgent:'Mozilla/5.0 (Linux; Android 9; AFTMA08C15) AppleWebKit/537.36 Silk/112.1',viewport:{width:960,height:540},serviceWorkers:'block'});
   try {
     const state=await installTvRoom(context,baseURL,{version:'build-a'});
     await context.addInitScript(()=>Object.defineProperty(navigator,'webdriver',{configurable:true,get:()=>false}));
+    await context.addInitScript(()=>Object.defineProperty(document,'fullscreenElement',{configurable:true,get:()=>document.documentElement}));
     const page=await context.newPage();
     await page.clock.install();
     let loads=0;page.on('load',()=>loads++);
@@ -175,4 +176,68 @@ test('Silk keeps its document and fullscreen permission when a new release appea
     expect(loads).toBe(1);
     expect(await page.evaluate(()=>localStorage.getItem('commander_tv_overnight_refresh_date'))).toBeNull();
   } finally {await context.close();}
+});
+
+// 2026-12-22: both room TVs kept the page they had loaded, so neither could receive its own repair.
+for (const kind of ['out of fullscreen','failing in fullscreen'] as const) test(`Silk ${kind} takes a new release by itself`, async ({browser,baseURL})=>{
+  const context=await browser.newContext({userAgent:'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Silk/130.4 Safari/537.36',viewport:{width:980,height:490},serviceWorkers:'block'});
+  try {
+    const state=await installTvRoom(context,baseURL,{version:'build-a'});
+    if (kind==='failing in fullscreen') await context.addInitScript(()=>Object.defineProperty(document,'fullscreenElement',{configurable:true,get:()=>document.documentElement}));
+    const page=await context.newPage();
+    await page.clock.install();
+    let loads=0;page.on('load',()=>loads++);
+    await page.goto(screenUrl('/commander/displays/waitlist'));
+    await expect(page.getByRole('heading',{name:'Waiting List',exact:true})).toBeVisible();
+    await page.clock.fastForward(5*60_000);
+    state.version='build-b';
+    if (kind==='failing in fullscreen') state.failing=true;
+    for (let i=0;i<5&&loads<2;i++) { await page.clock.runFor(4*60_000+5_000); await page.waitForTimeout(300); }
+    await expect.poll(()=>loads).toBe(2);
+    expect(await page.evaluate(()=>sessionStorage.getItem('commander_tv_reloaded_for_version'))).toBe('build-b');
+  } finally {await context.close();}
+});
+
+// The clock whose event cannot load moves between its two pages, and used to hold the TV there for good.
+for(const clock of ['a live','an unavailable'] as const) test(`a TV rotates exactly the picked displays, in order, and carries on past ${clock} tournament clock`, async ({page,context,baseURL})=>{
+  await installTvRoom(context,baseURL);
+  const event='a0000000-0000-4000-8000-000000000001';
+  await context.route('**/api/commander/displays/room-tv/config**',route=>route.fulfill({json:{success:true,data:{display:{device_id:'room-tv',venue_id:TV_VENUE_ID,device_type:'tv',display_mode:'rotation',rotation_screens:['high_hand','live_clock','promotions'],rotation_interval:30,clock_tournament_id:null,config:{}}}}}));
+  await context.route('**/api/commander/displays/live-clock**',route=>route.fulfill({json:{success:true,data:{venue_id:TV_VENUE_ID,venue_name:'Riverside Card Room',active_tournament:{id:event,name:'Night Flight',status:'running',venue_id:TV_VENUE_ID},upcoming_tournaments:[],server_now_ms:Date.now()}}}));
+  const level={small_blind:75,big_blind:150,ante:150,duration:20};
+  if(clock==='a live')await context.route(`**/api/commander/tournaments/${event}/floor-view**`,route=>route.fulfill({json:{success:true,data:{server_now_ms:Date.now(),tournament:{id:event,venue_id:TV_VENUE_ID,name:'Night Flight',status:'running',blind_structure:[level],settings:{}},clock:{current_level:0,current_blinds:level,next_blinds:null,clock_state:{status:'running',remaining_seconds:900}},alerts:{},stats:{}}}}));
+  const seen:string[]=[];
+  page.on('framenavigated',frame=>{
+    if(frame!==page.mainFrame())return;
+    const url=new URL(frame.url());
+    const name=url.pathname.includes('clock')?'clock':url.searchParams.get('screen')==='high_hand'?'high_hand':url.pathname.split('/').pop()!;
+    if(seen.at(-1)!==name)seen.push(name);
+  });
+  await page.clock.install();
+  await page.goto(screenUrl('/commander/displays/promotions')+'&screen=high_hand&device_id=room-tv',{timeout:90_000});
+  for(let i=0;i<60&&seen.length<7;i++){await page.clock.runFor(5_000);await page.waitForTimeout(60);}
+  expect(seen.slice(0,7)).toEqual(['high_hand','clock','promotions','high_hand','clock','promotions','high_hand']);
+});
+
+test('a paired TV fills its Leaderboard without the staff roster, in a room with no custom board or league', async ({page,context,baseURL})=>{
+  await installTvRoom(context,baseURL);
+  let rosterAsks=0;
+  const ok=(data:unknown)=>({json:{success:true,data}});
+  await context.route('**/api/commander/members?**',route=>{rosterAsks++;return route.fulfill({status:401,json:{success:false,error:{code:'AUTH_REQUIRED',message:'Staff Session Required'}}});});
+  await context.route('**/api/commander/leaderboards**',route=>route.fulfill(ok({leaderboards:[]})));
+  await context.route('**/api/commander/leagues**',route=>route.fulfill(ok({leagues:[]})));
+  const person={first_name:'Sophia',last_name:'Z',photo_url:null,membership_tier:'gold'};
+  await context.route('**/api/commander/members/hours**',route=>route.fulfill(ok({players:[{...person,rank:1,total_hours:31,visit_count:9,session_count:9}],total:1,period:'all',has_session_data:false,roster_total:101,roster:[{...person,total_visits:9,last_visit:new Date().toISOString(),membership_status:'active',created_at:'2026-01-01T00:00:00Z'}]})));
+  await page.clock.install();
+  await page.goto(screenUrl('/commander/displays/leaderboard'),{timeout:90_000});
+  await expect(page.getByText('Hours Played - All Time').first()).toBeVisible({timeout:30_000});
+  await expect(page.getByText('Leaderboard Setup')).toHaveCount(0);
+  const saved=()=>page.evaluate(()=>(window as unknown as {__commanderTvFeedHealth?:{last_good_at?:number}}).__commanderTvFeedHealth?.last_good_at||0);
+  await expect.poll(saved).toBeGreaterThan(0);
+  const asked=rosterAsks;
+  const titles=new Set<string>();
+  for(let i=0;i<12&&titles.size<3;i++){for(const t of ['Hours Played - All Time','Most Visits - All Time',"Today's Check-Ins"])if(await page.getByText(t).first().isVisible())titles.add(t);await page.clock.runFor(10_000);await page.waitForTimeout(80);}
+  expect(titles.size).toBe(3);
+  await page.clock.runFor(120_000);
+  expect(rosterAsks).toBe(asked); // refused on the first load, never asked again
 });

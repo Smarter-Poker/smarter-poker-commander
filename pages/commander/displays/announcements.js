@@ -10,11 +10,13 @@ import { useRouter } from 'next/router';
 import { supabase } from '../../../src/lib/supabase';
 import {
   Plus, Edit3, Trash2, X, Send, Loader2, ChevronDown, Settings, Megaphone,
-  RefreshCw, AlertTriangle, Sparkles, Calendar, Bell, Wrench, Info, Volume2, VolumeX, Clock
+  RefreshCw, AlertTriangle, Sparkles, Calendar, Bell, Wrench, Info, Volume2, VolumeX, Clock, TimerOff
 } from 'lucide-react';
 import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
+import CobaltDisplayPreviewTools from '../../../src/components/commander/displays/CobaltDisplayPreviewTools';
+import { BoardTicker, boardKitStyles as kit } from '../../../src/components/commander/displays/DisplayBoardKit';
+import ann from '../../../src/components/commander/displays/AnnouncementsBoard.module.css';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
-import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
 import { busEmit } from '../../../src/engine/EventBus';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { getStaffData, getVenueId } from '../../../src/lib/commander/clientAuth';
@@ -32,8 +34,11 @@ import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { playUrgentFloorCall } from '../../../src/lib/commander/soundEngine';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
-import { SatinButton } from '../../../src/components/commander/shared/Satin';
-import { announcementScheduleError, blankAnnouncementForm, rerunAnnouncementForm, announcementPhase, announcementCountLabel } from '../../../src/lib/commander/announcementForm';
+import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
+import {
+  announcementScheduleError, blankAnnouncementForm, rerunAnnouncementForm, announcementPhase, announcementCountLabel,
+  ANNOUNCEMENT_DURATIONS, scheduleChoiceFor, resolveAnnouncementSchedule,
+} from '../../../src/lib/commander/announcementForm';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
 import {
   saveTvBoardSnapshot,
@@ -75,6 +80,12 @@ const PRIORITY_CONFIG = {
   high: { color: '#F2F7FF', label: 'Important', bg: 'rgba(16, 84, 174,0.12)', border: 'rgba(16, 84, 174,0.4)', text: '#F2F7FF', pulse: false },
   normal: { color: '#F2F7FF', label: 'Normal', bg: 'rgba(16, 84, 174,0.08)', border: 'rgba(16, 84, 174,0.25)', text: '#F2F7FF', pulse: false },
   low: { color: '#93A9C0', label: 'Low', bg: 'rgba(255,255,255,0.04)', border: 'rgba(255,255,255,0.08)', text: '#93A9C0', pulse: false },
+};
+
+// Staff manager ink: the plain white priorities follow the light or dark theme.
+const staffInk = (priority) => {
+  const { color } = PRIORITY_CONFIG[priority] || PRIORITY_CONFIG.normal;
+  return color === '#EF4444' ? color : 'var(--sd-text, #F2F7FF)';
 };
 
 const ANNOUNCEMENT_TYPES = [
@@ -147,6 +158,9 @@ export default function AnnouncementsDisplay() {
   const [formData, setFormData] = useState({
     title: '', message: '', priority: 'normal', type: 'general', expires_at: '', starts_at: '',
   });
+  // Start and length are two one-tap choices; the date fields appear only
+  // for "Later" and "Pick A Time".
+  const [schedule, setSchedule] = useState({ start: 'now', show: 'none' });
   const [venueId, setVenueId] = useState(null);
   const [venueName, setVenueName] = useState('');
   const [toast, setToast] = useState(null);
@@ -376,6 +390,16 @@ export default function AnnouncementsDisplay() {
   // CRUD operations
   const openCreate = () => {
     setFormData(blankAnnouncementForm());
+    setSchedule(scheduleChoiceFor(null));
+    setEditingAnnouncement(null);
+    setShowTemplates(false);
+    setShowForm(true);
+  };
+
+  // A template starts a NEW announcement: the dates of whatever was edited
+  // last must not ride along.
+  const openTemplate = () => {
+    setSchedule(scheduleChoiceFor(null));
     setEditingAnnouncement(null);
     setShowTemplates(false);
     setShowForm(true);
@@ -390,6 +414,7 @@ export default function AnnouncementsDisplay() {
       expires_at: toDateTimeLocalValue(a.expires_at),
       starts_at: toDateTimeLocalValue(a.starts_at),
     });
+    setSchedule(scheduleChoiceFor(a));
     setEditingAnnouncement(a);
     setShowTemplates(false);
     setShowForm(true);
@@ -398,6 +423,7 @@ export default function AnnouncementsDisplay() {
   // An expired announcement starts a NEW one with its words and no dates.
   const openRunAgain = (a) => {
     setFormData(rerunAnnouncementForm(a));
+    setSchedule(scheduleChoiceFor(null));
     setEditingAnnouncement(null);
     setShowTemplates(false);
     setShowForm(true);
@@ -419,7 +445,10 @@ export default function AnnouncementsDisplay() {
     setShowTemplates(false);
   };
 
-  const saveAnnouncement = async () => {
+  const saveAnnouncement = () => submitAnnouncement(resolveAnnouncementSchedule(formData, schedule));
+
+  // `formData` here is the form with its schedule already resolved.
+  const submitAnnouncement = async (formData) => {
     if (!formData.message.trim()) {
       setToast({ type: 'error', text: 'Message Is Required' });
       return;
@@ -482,6 +511,29 @@ export default function AnnouncementsDisplay() {
     }, { confirmLabel: 'Delete', variant: 'danger' });
   };
 
+  // Takes a live announcement off the screens now. It stays in the Expired
+  // list, where Run Again starts it over.
+  const endAnnouncement = async (a) => {
+    try {
+      const res = await commanderFetch('/api/commander/announcements', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: a.id, expires_at: new Date().toISOString() }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || json?.success !== true) {
+        setToast({ type: 'error', text: extractError(json, `Could Not End It (${res.status})`) });
+        return;
+      }
+      setToast({ type: 'success', text: 'Announcement Taken Off The Screens' });
+      fetchData();
+      fetchAllAnnouncements();
+      broadcastChange('announcements');
+    } catch {
+      setToast({ type: 'error', text: 'Action Failed. Check Your Connection And Try Again.' });
+    }
+  };
+
   const formatExpiryCountdown = (expiresAt) => {
     if (!expiresAt || !now) return null;
     const diffMs = new Date(expiresAt).getTime() - now.getTime();
@@ -505,6 +557,25 @@ export default function AnnouncementsDisplay() {
   const showPreviewControls = isPreview || isManageQuery;
   const showManageControls = (isPreview || isManageQuery) && !isTvOnly;
 
+  const nowMs = now ? now.getTime() : 0;
+  const grouped = { live: [], scheduled: [], expired: [] };
+  for (const a of allAnnouncements) grouped[now ? announcementPhase(a, nowMs) : 'live'].push(a);
+  const shortDate = (value) => new Date(value).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const whenLabel = (a, phase) => {
+    if (phase === 'scheduled') return `Starts ${shortDate(a.starts_at)}`;
+    if (phase === 'expired') return `Ended ${shortDate(a.expires_at)}`;
+    return formatExpiryCountdown(a.expires_at) || 'No End Time';
+  };
+  const resolvedForm = showForm ? resolveAnnouncementSchedule(formData, schedule, nowMs || Date.now()) : null;
+  const scheduleSummary = (() => {
+    if (!resolvedForm) return '';
+    const end = resolvedForm.expires_at ? shortDate(resolvedForm.expires_at) : '';
+    const begin = resolvedForm.starts_at ? `Goes On The Screens ${shortDate(resolvedForm.starts_at)}` : 'Goes On The Screens Right Away';
+    if (schedule.show === 'custom' && !end) return `${begin}. Pick An End Time Below.`;
+    return end ? `${begin} And Comes Off ${end}.` : `${begin} And Stays Until You Remove It.`;
+  })();
+  const formInk = staffInk(formData.priority);
+
   return (
     <>
       <SEOHead
@@ -516,20 +587,9 @@ export default function AnnouncementsDisplay() {
         @keyframes pulse-urgent { 0%, 100% { opacity: 1; box-shadow: 0 0 20px rgba(239,68,68,0.3); } 50% { opacity: 0.85; box-shadow: 0 0 40px rgba(239,68,68,0.5); } }
         .urgent-pulse { animation: pulse-urgent 2s ease-in-out infinite; }
         @keyframes fadeIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
-        .announcement-card { animation: fadeIn 0.4s ease-out forwards; }
-        @keyframes slideIn { from { transform: translateX(100%); } to { transform: translateX(0); } }
-        .mgmt-panel { animation: slideIn 0.3s ease-out; }
-        .announcement-card { min-width: 0; overflow-wrap: anywhere; }
-        @media (max-width: 760px) {
-          [data-tv-stage-canvas="native"] .announcements-bar { padding: 12px 16px !important; flex-wrap: wrap; gap: 12px; }
-          [data-tv-stage-canvas="native"] .announcements-title { flex-wrap: wrap; }
-          [data-tv-stage-canvas="native"] .announcements-area { padding: 12px !important; }
-          [data-tv-stage-canvas="native"] .announcement-card { padding: 14px !important; flex-wrap: wrap; }
-          [data-tv-stage-canvas="native"] .announcements-body[data-managing="true"] .announcements-area { display: none !important; }
-          [data-tv-stage-canvas="native"] .announcements-body[data-managing="true"] .mgmt-panel { width: 100% !important; }
-        }
+        .announcement-card { animation: fadeIn 0.4s ease-out forwards; min-width: 0; overflow-wrap: anywhere; }
         @media (prefers-reduced-motion: reduce) {
-          .announcement-card, .urgent-pulse, .mgmt-panel { animation: none; }
+          .announcement-card, .urgent-pulse { animation: none; }
         }
       `} />
 
@@ -546,6 +606,7 @@ export default function AnnouncementsDisplay() {
       >
       <div
         onClick={goFullscreen}
+        data-ann-staff={showManageControls ? 'true' : undefined}
         style={{
           height: 'var(--commander-public-viewport, 100vh)',
           background: '#040D18',
@@ -557,14 +618,43 @@ export default function AnnouncementsDisplay() {
           flexDirection: 'column',
         }}
       >
+        {/* STAFF BAR: only a staff preview or manager shows it; a room TV never does. */}
+        <div className={kit.staffBar} data-display-staff-bar onClick={(e) => e.stopPropagation()}>
+          {showPreviewControls && (
+            <CobaltDisplayPreviewTools title="Announcements Display" manageHref="/commander/notifications" manageLabel="Notifications & Announcements">
+              <DisplayPreviewBackButton />
+            </CobaltDisplayPreviewTools>
+          )}
+          <span className={kit.staffSpacer} />
+          {showManageControls && (
+            <div className={kit.staffGroup} style={{ flex: '0 0 auto' }}>
+              <SatinButton variant="secondary" pressed={chimeEnabled}
+                onClick={() => setChimeEnabled(v => !v)}
+                aria-label={chimeEnabled ? 'Mute Urgent Chime' : 'Enable Urgent Chime'}
+                title={chimeEnabled ? 'Urgent Audio Chime On' : 'Urgent Audio Chime Off'}
+                style={{ gap: 8, fontWeight: 700 }}
+              >
+                {chimeEnabled ? <Volume2 size={18} aria-hidden="true" /> : <VolumeX size={18} aria-hidden="true" />}
+                <span>{chimeEnabled ? 'Chime On' : 'Chime Off'}</span>
+              </SatinButton>
+              <SatinButton variant="primary" pressed={showPanel}
+                onClick={() => setShowPanel(v => !v)}
+                aria-expanded={showPanel}
+                style={{ gap: 8, fontWeight: 800 }}
+              >
+                <Settings size={18} aria-hidden="true" /> {showPanel ? 'Hide Manager' : 'Manage'}
+              </SatinButton>
+            </div>
+          )}
+        </div>
+
         {/* HEADER BAR */}
-        <div className="cmd-device-band cmd-announcement-heading announcements-bar" style={{
-          padding: '12px clamp(12px, calc(var(--tv-stage-w, 100vw) * 0.03), 32px)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+        <div className={`cmd-device-band cmd-announcement-heading announcements-bar ${ann.band}`} style={{
+          padding: '12px clamp(12px, calc(var(--tv-stage-w, 100vw) * 0.03), 32px)',
           backgroundColor: '#0A1829', borderBottom: '1px solid #2A4560', flexShrink: 0,
         }}>
-          <div className="announcements-title" style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-            {showPreviewControls && <DisplayPreviewBackButton />}
-            <Megaphone size={26} style={{ color: '#F2F7FF' }} />
+          <div className={`announcements-title ${ann.title}`}>
+            <Megaphone size={26} style={{ color: '#F2F7FF', flexShrink: 0 }} aria-hidden="true" />
             <h1 style={{ fontSize: 26, fontWeight: 800, letterSpacing: 2, textTransform: 'uppercase', margin: 0, color: '#F2F7FF' }}>
               {tr('Announcements')}
             </h1>
@@ -574,7 +664,7 @@ export default function AnnouncementsDisplay() {
               </span>
             )}
             {roomOpen !== null && <span style={{
-              padding: '4px 14px', borderRadius: 20, fontSize: 18, fontWeight: 700, letterSpacing: 1,
+              padding: '4px 14px', borderRadius: 20, fontSize: 18, fontWeight: 700, letterSpacing: 1, whiteSpace: 'nowrap',
               background: roomOpen ? 'rgba(16, 84, 174,0.2)' : 'rgba(239,68,68,0.2)',
               color: roomOpen ? '#F2F7FF' : '#FF9C9C',
               border: `1px solid ${roomOpen ? 'rgba(16, 84, 174,0.35)' : 'rgba(239,68,68,0.35)'}`,
@@ -582,67 +672,46 @@ export default function AnnouncementsDisplay() {
               {tr(roomOpen ? 'ROOM OPEN' : 'ROOM CLOSED')}
             </span>}
             {announcements.length > 0 && (
-              <span style={{ padding: '4px 12px', borderRadius: 20, background: '#132A42', fontSize: 18, fontWeight: 700, color: '#F2F7FF' }}>
+              <span style={{ padding: '4px 12px', borderRadius: 20, background: '#132A42', fontSize: 18, fontWeight: 700, color: '#F2F7FF', whiteSpace: 'nowrap' }}>
                 {tr(`${announcements.length} Active`)}
               </span>
             )}
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-            <div style={{ textAlign: 'right' }}>
-              <p style={{ fontSize: 28, fontWeight: 700, fontFamily: 'monospace', margin: 0, fontVariantNumeric: 'tabular-nums', color: '#F2F7FF' }}>
-                {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
-              </p>
-              <p style={{ fontSize: 18, color: '#BDD0E2', margin: 0 }}>
-                {formatClientDate(now, { weekday: 'long', month: 'long', day: 'numeric' })}
-              </p>
-            </div>
-
-            {showManageControls && (
-              <>
-                <SatinButton variant={chimeEnabled ? 'primary' : 'secondary'}
-                  onClick={(e) => { e.stopPropagation(); setChimeEnabled(v => !v); }}
-                  aria-label={chimeEnabled ? 'Mute Urgent Chime' : 'Enable Urgent Chime'}
-                  title={chimeEnabled ? 'Urgent Audio Chime On' : 'Urgent Audio Chime Off'}
-                  style={{ padding: '10px', borderRadius: 10, border: '1px solid #2A4560', cursor: 'pointer', color: chimeEnabled ? '#fff' : '#BDD0E2', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                >
-                  {chimeEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
-                </SatinButton>
-                <SatinButton variant={showPanel ? 'primary' : 'secondary'}
-                  onClick={(e) => { e.stopPropagation(); setShowPanel(v => !v); }}
-                  aria-expanded={showPanel}
-                  style={{ padding: '10px 18px', borderRadius: 10, border: '1px solid #2A4560', cursor: 'pointer', color: showPanel ? '#fff' : '#BDD0E2', display: 'flex', alignItems: 'center', gap: 8, fontSize: 18, fontWeight: 600 }}
-                >
-                  <Settings size={16} /> Manage
-                </SatinButton>
-              </>
-            )}
+          <div className={ann.clock}>
+            <p style={{ fontSize: 28, fontWeight: 700, fontFamily: 'monospace', margin: 0, fontVariantNumeric: 'tabular-nums', color: '#F2F7FF', whiteSpace: 'nowrap' }}>
+              {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
+            </p>
+            <p style={{ fontSize: 18, color: '#BDD0E2', margin: 0, whiteSpace: 'nowrap' }}>
+              {formatClientDate(now, { weekday: 'long', month: 'long', day: 'numeric' })}
+            </p>
           </div>
         </div>
 
         {/* MAIN CONTENT */}
-        <div className="announcements-body" data-managing={showPanel && showManageControls} style={{ flex: 1, display: 'flex', overflow: 'hidden', minHeight: 0 }}>
-          {/* DISPLAY AREA */}
-          <div className="announcements-area" style={{ flex: 1, minWidth: 0, padding: 24, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className={`announcements-body ${ann.body}`} data-managing={showPanel && showManageControls}>
+          {/* TV STAGE: the cards, the dealer ticker and the footer, exactly as a room TV draws them */}
+          <div className={ann.stage}>
+          <div className={`announcements-area ${ann.area}`}>
             {/* After the first good feed a failed refresh keeps the cards and shows the freshness note instead. */}
             {feedState === 'error' && !boardLoaded && <p role="status" style={{ fontSize: 20, margin: 0 }}>Live Announcements Unavailable. Reconnecting.</p>}
             {announcements.length === 0 ? (
               <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                 <div style={{ textAlign: 'center' }}>
-                  <Megaphone size={64} style={{ color: '#2A4560', marginBottom: 16 }} />
+                  <Megaphone size={64} style={{ color: '#2A4560', marginBottom: 16 }} aria-hidden="true" />
                   <p style={{ fontSize: 30, fontWeight: 800, color: '#BDD0E2', margin: '0 0 8px' }}>
                     {tr(feedState === 'ready' ? 'No Active Announcements' : feedState === 'loading' ? 'Loading Announcements' : 'Waiting For The Live Feed')}
                   </p>
-                  {showManageControls && (
+                  {showManageControls && feedState === 'ready' && (
                     <>
                       <p style={{ fontSize: 18, color: '#7F97B0', margin: '0 0 24px' }}>
-                        Click Manage To Create Your First Announcement
+                        Nothing Is On The Screens Right Now
                       </p>
-                      <SatinButton variant="primary"
-                        onClick={(e) => { e.stopPropagation(); setShowPanel(true); }}
-                        style={{ padding: '12px 24px', borderRadius: 10, border: 'none', color: '#fff', cursor: 'pointer', fontSize: 18, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 8 }}
+                      <SatinButton variant="primary" size="lg"
+                        onClick={(e) => { e.stopPropagation(); setShowPanel(true); openCreate(); }}
+                        style={{ gap: 8, fontSize: 18, fontWeight: 700 }}
                       >
-                        <Plus size={16} /> Create Announcement
+                        <Plus size={18} aria-hidden="true" /> Create Announcement
                       </SatinButton>
                     </>
                   )}
@@ -650,7 +719,7 @@ export default function AnnouncementsDisplay() {
               </div>
             ) : (
               <>
-                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 16 }}>
+                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 16, minHeight: 0 }}>
                   {pageAnnouncements.map((a, i) => {
                     const pr = a.priority || 'normal';
                     const cfg = PRIORITY_CONFIG[pr] || PRIORITY_CONFIG.normal;
@@ -658,7 +727,7 @@ export default function AnnouncementsDisplay() {
                     return (
                       <div
                         key={a.id || i}
-                        className={`announcement-card ${cfg.pulse ? 'urgent-pulse' : ''}`}
+                        className={`announcement-card ${ann.card} ${cfg.pulse ? 'urgent-pulse' : ''}`}
                         style={{
                           background: '#0A1829',
                           border: '1px solid #2A4560',
@@ -679,7 +748,7 @@ export default function AnnouncementsDisplay() {
                         }}>
                           {renderTypeIcon(a.type || a.message_type || pr, cfg.color, 26)}
                         </div>
-                        <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ flex: '1 1 220px', minWidth: 0 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6, flexWrap: 'wrap' }}>
                             {cfg.label && cfg.label !== 'Normal' && cfg.label !== 'Low' && (
                               <span style={{
@@ -697,11 +766,11 @@ export default function AnnouncementsDisplay() {
                             )}
                             {expiryLabel && (
                               <span style={{
-                                display: 'inline-flex', alignItems: 'center', gap: 4,
+                                display: 'inline-flex', alignItems: 'center', gap: 4, whiteSpace: 'nowrap',
                                 fontSize: 18, fontWeight: 700, color: '#F2F7FF',
                                 background: 'rgba(16, 84, 174, 0.12)', padding: '2px 10px', borderRadius: 8,
                               }}>
-                                <Clock size={16} /> {tr(expiryLabel)}
+                                <Clock size={16} aria-hidden="true" /> {tr(expiryLabel)}
                               </span>
                             )}
                           </div>
@@ -733,201 +802,196 @@ export default function AnnouncementsDisplay() {
             )}
           </div>
 
+          {/* Dealer Ticker */}
+          <BoardTicker accentColor="#1054AE" bgColor="#0A1829" fontSize={22} borderColor="#2A4560" speed={60} showBorder={true} />
+
+          {/* Bottom bar */}
+          <div className={`cmd-device-band ${ann.footer}`} style={{ borderTop: '1px solid #2A4560', backgroundColor: '#0A1829' }}>
+            <p style={{ fontSize: 18, color: '#BDD0E2', margin: 0 }}>{tr('See The Front Desk For Assistance')}</p>
+            <p style={{ fontSize: 18, color: '#9FB3C8', letterSpacing: 1.5, margin: 0 }}>{tr('Powered By Smarter.Poker')}</p>
+          </div>
+          </div>
+
           {/* MANAGEMENT PANEL (closed by default on TV launch) */}
           {showPanel && showManageControls && (
             <div
-              className="mgmt-panel cmd-device-sheet"
+              className={`mgmt-panel cmd-device-sheet ${ann.panel}`}
               onClick={(e) => e.stopPropagation()}
-              style={{
-                width: 'min(400px, 100%)', borderLeft: '1px solid #2A4560',
-                display: 'flex', flexDirection: 'column', overflow: 'hidden',
-              }}
             >
-              <div style={{ padding: '16px 20px', borderBottom: '1px solid #2A4560', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                {manageError && <span role="status">Could Not Refresh</span>}
-                <h3 style={{ fontSize: 15, fontWeight: 700, color: '#F2F7FF', margin: 0 }}>
-                  Manage Announcements
-                </h3>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <SatinButton variant="secondary"
+              <div className={ann.panelHead}>
+                <h3>Manage Announcements</h3>
+                <p className={ann.panelCount} role="status">
+                  {now ? announcementCountLabel(allAnnouncements, now.getTime()) : ''}
+                </p>
+                <div className={ann.panelKeys}>
+                  <SatinButton variant="secondary" className={ann.iconKey}
                     onClick={() => { fetchAllAnnouncements(); fetchData(); }}
                     aria-label="Refresh Announcements"
-                    style={{ padding: 6, borderRadius: 8, border: 'none', color: '#BDD0E2', cursor: 'pointer' }}
+                    title="Refresh"
                   >
-                    <RefreshCw size={14} />
+                    <RefreshCw size={18} aria-hidden="true" />
                   </SatinButton>
-                  <SatinButton variant="primary"
-                    onClick={openCreate}
-                    style={{ padding: '6px 14px', borderRadius: 8, border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 600 }}
-                  >
-                    <Plus size={13} /> New
-                  </SatinButton>
-                  <SatinButton variant="secondary"
+                  <SatinButton variant="secondary" className={ann.iconKey}
                     onClick={() => setShowPanel(false)}
                     aria-label="Close Panel"
-                    style={{ padding: 6, borderRadius: 8, border: 'none', color: '#BDD0E2', cursor: 'pointer' }}
+                    title="Close"
                   >
-                    <X size={14} />
+                    <X size={18} aria-hidden="true" />
                   </SatinButton>
                 </div>
+                {manageError && <p className={ann.panelError} role="status">Could Not Refresh. Showing The Last List.</p>}
               </div>
 
-              {/* QUICK TEMPLATES */}
-              <div style={{ padding: '12px 16px', borderBottom: '1px solid #2A4560' }}>
-                <p style={{ fontSize: 12, fontWeight: 700, color: '#93A9C0', textTransform: 'uppercase', letterSpacing: 1, margin: '0 0 8px' }}>
-                  Quick Templates
-                </p>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
-                  {TEMPLATES.map((tpl, i) => (
-                    <SatinButton variant="secondary"
-                      key={i}
-                      onClick={() => {
-                        // A template starts a NEW announcement: the dates of
-                        // whatever was edited last must not ride along.
-                        setFormData(blankAnnouncementForm(tpl));
-                        setEditingAnnouncement(null);
-                        setShowTemplates(false);
-                        setShowForm(true);
-                      }}
-                      style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #2A4560', color: '#F2F7FF', cursor: 'pointer', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, fontWeight: 600 }}
-                    >
-                      {renderTypeIcon(tpl.type, (PRIORITY_CONFIG[tpl.priority] || PRIORITY_CONFIG.normal).color, 14)}
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tpl.name}</span>
-                    </SatinButton>
-                  ))}
+              <div className={ann.panelNew}>
+                <SatinButton variant="primary" className={ann.newKey} onClick={openCreate}>
+                  <Plus size={18} aria-hidden="true" /> New Announcement
+                </SatinButton>
+              </div>
+
+              <div className={ann.panelScroll}>
+                {/* QUICK TEMPLATES: open while the list is empty, folded once announcements are running */}
+                <details className={ann.templates} open={allAnnouncements.length === 0 ? true : undefined}>
+                  <summary>
+                    <span>Quick Templates</span>
+                    <ChevronDown size={18} aria-hidden="true" />
+                  </summary>
+                  <div className={ann.templateGrid}>
+                    {TEMPLATES.map((tpl) => (
+                      <SatinButton variant="secondary"
+                        key={tpl.name}
+                        className={ann.templateKey}
+                        onClick={() => {
+                          // A template starts a NEW announcement: the dates of
+                          // whatever was edited last must not ride along.
+                          setFormData(blankAnnouncementForm(tpl));
+                          openTemplate();
+                        }}
+                      >
+                        {renderTypeIcon(tpl.type, staffInk(tpl.priority), 16)}
+                        <span>{tpl.name}</span>
+                      </SatinButton>
+                    ))}
+                  </div>
+                </details>
+
+                {/* EXPIRED TOGGLE */}
+                <div className={ann.listBar}>
+                  <p className={ann.groupTitle}>Your Announcements</p>
+                  <SatinChip
+                    selected={showExpired}
+                    onClick={() => setShowExpired(v => !v)}
+                    className={ann.expiredKey}
+                    aria-label="Show Expired"
+                  >
+                    {showExpired ? 'Hide Expired' : 'Show Expired'}
+                  </SatinChip>
                 </div>
-              </div>
 
-              {/* COUNTS AND EXPIRED TOGGLE */}
-              <div style={{ padding: '10px 16px', borderBottom: '1px solid #2A4560', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                <span role="status" style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}>
-                  {now ? announcementCountLabel(allAnnouncements, now.getTime()) : ''}
-                </span>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, color: '#BDD0E2', cursor: 'pointer', minHeight: 32 }}>
-                  <input
-                    type="checkbox"
-                    checked={showExpired}
-                    onChange={(e) => setShowExpired(e.target.checked)}
-                    style={{ width: 16, height: 16, accentColor: '#1054AE' }}
-                  />
-                  Show Expired
-                </label>
-              </div>
-
-              {/* LIST OF ALL ANNOUNCEMENTS */}
-              <div style={{ flex: 1, overflow: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {/* LIST OF ALL ANNOUNCEMENTS, grouped by where they are */}
                 {allAnnouncements.length === 0 ? (
-                  <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 12 }}>
-                    <Megaphone size={36} style={{ color: '#2A4560' }} />
-                    <p style={{ fontSize: 13, color: '#93A9C0', margin: 0 }}>{showExpired ? 'No Announcements Yet' : 'No Live Or Scheduled Announcements'}</p>
-                    <SatinButton variant="primary"
-                      onClick={openCreate}
-                      style={{ padding: '10px 20px', borderRadius: 10, border: 'none', color: '#fff', cursor: 'pointer', fontSize: 13, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}
-                    >
-                      <Plus size={14} /> Create First Announcement
-                    </SatinButton>
+                  <div className={ann.empty}>
+                    <Megaphone size={40} style={{ color: '#2A4560' }} aria-hidden="true" />
+                    <p>{showExpired ? 'No Announcements Yet' : 'No Live Or Scheduled Announcements'}</p>
+                    <p style={{ fontSize: 13 }}>Tap New Announcement Or Pick A Quick Template Above.</p>
                   </div>
                 ) : (
-                  allAnnouncements.map(a => {
-                    const pcfg = PRIORITY_CONFIG[a.priority] || PRIORITY_CONFIG.normal;
-                    const phase = now ? announcementPhase(a, now.getTime()) : 'live';
-                    const isScheduled = phase === 'scheduled';
-                    const isExpired = phase === 'expired';
-                    return (
-                      <div key={a.id} style={{ backgroundColor: '#040D18', border: '1px solid #2A4560', borderRadius: 12, padding: 12, borderLeft: `3px solid ${pcfg.color}` }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
-                          <span style={{ fontSize: 12, fontWeight: 700, color: pcfg.color, textTransform: 'uppercase', letterSpacing: 0.5, padding: '2px 6px', borderRadius: 4, background: pcfg.bg }}>{pcfg.label}</span>
-                          {isScheduled && (
-                            <span style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF', textTransform: 'uppercase', padding: '2px 6px', borderRadius: 4, background: 'rgba(16, 84, 174,0.15)' }}>Scheduled</span>
-                          )}
-                          {isExpired && (
-                            <span style={{ fontSize: 12, fontWeight: 700, color: '#93A9C0', textTransform: 'uppercase', padding: '2px 6px', borderRadius: 4, background: 'rgba(147, 169, 192,0.15)' }}>Expired</span>
-                          )}
-                        </div>
-                        {a.title && <p style={{ fontSize: 13, fontWeight: 700, color: '#F2F7FF', margin: '0 0 2px' }}>{a.title}</p>}
-                        <p style={{ fontSize: 12, color: '#BDD0E2', margin: '0 0 8px', lineHeight: 1.4 }}>
-                          {a.message?.length > 100 ? `${a.message.slice(0, 100)}...` : a.message}
-                        </p>
-                        {a.expires_at && (
-                          <p style={{ fontSize: 12, color: '#93A9C0', margin: '0 0 8px' }}>
-                            {isExpired ? 'Expired' : 'Expires'}: {new Date(a.expires_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
-                          </p>
-                        )}
-                        <div style={{ display: 'flex', gap: 6 }}>
-                          {isExpired ? (
-                            <SatinButton variant="primary"
-                              onClick={() => openRunAgain(a)}
-                              style={{ flex: 1, padding: '8px', borderRadius: 6, border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, fontSize: 12, fontWeight: 600 }}
-                            >
-                              <RefreshCw size={12} /> Run Again
-                            </SatinButton>
-                          ) : (
-                            <SatinButton variant="secondary"
-                              onClick={() => openEdit(a)}
-                              style={{ flex: 1, padding: '8px', borderRadius: 6, border: 'none', color: '#BDD0E2', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, fontSize: 12, fontWeight: 600 }}
-                            >
-                              <Edit3 size={12} /> Edit
-                            </SatinButton>
-                          )}
-                          <SatinButton variant="danger"
-                            onClick={() => deleteAnnouncement(a.id)}
-                            style={{ flex: 1, padding: '8px', borderRadius: 6, border: 'none', color: '#EF4444', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, fontSize: 12, fontWeight: 600 }}
-                          >
-                            <Trash2 size={12} /> Delete
-                          </SatinButton>
-                        </div>
+                  [['live', 'On The Screens Now'], ['scheduled', 'Scheduled'], ['expired', 'Expired']].map(([phase, heading]) => (
+                    grouped[phase].length > 0 && (
+                      <div key={phase} className={ann.group}>
+                        <p className={ann.groupTitle}>{heading} ({grouped[phase].length})</p>
+                        {grouped[phase].map(a => {
+                          const pcfg = PRIORITY_CONFIG[a.priority] || PRIORITY_CONFIG.normal;
+                          const isScheduled = phase === 'scheduled';
+                          const isExpired = phase === 'expired';
+                          return (
+                            <div key={a.id} className={ann.item} style={{ '--item-ink': staffInk(a.priority) }} data-phase={phase}>
+                              <div className={ann.itemTop}>
+                                <span className={ann.tag} style={{ color: staffInk(a.priority), background: pcfg.bg }}>{pcfg.label}</span>
+                                {isScheduled && (
+                                  <span className={ann.tag} style={{ color: 'var(--sd-text, #F2F7FF)', background: 'rgba(16, 84, 174,0.25)' }}>Scheduled</span>
+                                )}
+                                {isExpired && (
+                                  <span className={ann.tag} style={{ color: 'var(--sd-silver, #BDD0E2)', background: 'rgba(147, 169, 192,0.15)' }}>Expired</span>
+                                )}
+                                <span className={ann.when}><Clock size={14} aria-hidden="true" /> {whenLabel(a, phase)}</span>
+                              </div>
+                              {a.title && <p className={ann.itemTitle}>{a.title}</p>}
+                              <p className={ann.itemText}>{a.message}</p>
+                              <div className={ann.itemKeys}>
+                                {isExpired ? (
+                                  <SatinButton variant="primary"
+                                    onClick={() => openRunAgain(a)}
+                                  >
+                                    <RefreshCw size={16} aria-hidden="true" /> Run Again
+                                  </SatinButton>
+                                ) : (
+                                  <SatinButton variant="secondary"
+                                    onClick={() => openEdit(a)}
+                                  >
+                                    <Edit3 size={16} aria-hidden="true" /> Edit
+                                  </SatinButton>
+                                )}
+                                {phase === 'live' && (
+                                  <SatinButton variant="secondary"
+                                    onClick={() => endAnnouncement(a)}
+                                    title="Take This Off The Screens Now. It Moves To Expired."
+                                  >
+                                    <TimerOff size={16} aria-hidden="true" /> End Now
+                                  </SatinButton>
+                                )}
+                                <SatinButton variant="danger"
+                                  onClick={() => deleteAnnouncement(a.id)}
+                                >
+                                  <Trash2 size={16} aria-hidden="true" /> Delete
+                                </SatinButton>
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
-                    );
-                  })
+                    )
+                  ))
                 )}
               </div>
             </div>
           )}
         </div>
-
-        {/* Dealer Ticker */}
-        <DealerTicker accentColor="#1054AE" bgColor="#0A1829" fontSize={22} borderColor="#2A4560" speed={60} showBorder={true} />
-
-        {/* Bottom bar */}
-        <div className="cmd-device-band" style={{ borderTop: '1px solid #2A4560', padding: '10px 32px', backgroundColor: '#0A1829', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
-          <p style={{ fontSize: 18, color: '#BDD0E2', margin: 0 }}>{tr('See The Front Desk For Assistance')}</p>
-          <p style={{ fontSize: 18, color: '#9FB3C8', letterSpacing: 1.5, margin: 0 }}>{tr('Powered By Smarter.Poker')}</p>
-        </div>
       </div>
       </TvDisplayShell>
 
-      {/* CREATE / EDIT MODAL */}
+      {/* CREATE / EDIT SHEET */}
       {showForm && (
-        <div onClick={(e) => e.stopPropagation()} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-          <div role="dialog" aria-modal="true" aria-labelledby="announcement-form-title" className="cmd-device-sheet cmd-device-form-sheet" style={{ borderRadius: 16, width: '100%', maxWidth: 480, border: '1px solid #445E77' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 20px', borderBottom: '1px solid #2A4560' }}>
-              <h2 id="announcement-form-title" style={{ fontSize: 16, fontWeight: 700, color: '#F2F7FF', margin: 0 }}>
+        <div onClick={(e) => e.stopPropagation()} className={ann.scrim}>
+          <div role="dialog" aria-modal="true" aria-labelledby="announcement-form-title" className={`cmd-device-sheet cmd-device-form-sheet ${ann.sheet}`}>
+            <div className={ann.sheetHead}>
+              <h2 id="announcement-form-title">
                 {editingAnnouncement ? 'Edit Announcement' : 'New Announcement'}
               </h2>
-              <button onClick={closeForm} aria-label="Close Modal" style={{ background: 'none', border: 'none', color: '#BDD0E2', cursor: 'pointer', padding: 4 }}>
-                <X size={20} />
-              </button>
+              <SatinButton variant="secondary" className={ann.iconKey} onClick={closeForm} aria-label="Close Modal">
+                <X size={18} aria-hidden="true" />
+              </SatinButton>
             </div>
 
-            <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div className={ann.sheetBody}>
               {!editingAnnouncement && (
-                <div>
-                  <SatinButton variant={showTemplates ? 'primary' : 'secondary'}
+                <div className={ann.field}>
+                  <SatinButton variant="secondary" pressed={showTemplates}
                     onClick={() => setShowTemplates(!showTemplates)}
-                    style={{ width: '100%', padding: '10px 14px', borderRadius: 10, border: 'none', color: showTemplates ? '#fff' : '#BDD0E2', fontSize: 13, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+                    aria-expanded={showTemplates}
+                    style={{ width: '100%', minHeight: 46, justifyContent: 'center', gap: 8, fontSize: 14, fontWeight: 700 }}
                   >
-                    {showTemplates ? 'Hide Templates' : 'Use A Template'}
-                    <ChevronDown size={14} style={{ transform: showTemplates ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }} />
+                    {showTemplates ? 'Hide Templates' : 'Start From A Template'}
+                    <ChevronDown size={16} aria-hidden="true" style={{ transform: showTemplates ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }} />
                   </SatinButton>
                   {showTemplates && (
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 10, maxHeight: 200, overflow: 'auto', padding: 2 }}>
-                      {TEMPLATES.map((tpl, i) => (
+                    <div className={ann.templateGrid} style={{ padding: 0 }}>
+                      {TEMPLATES.map((tpl) => (
                         <SatinButton variant="secondary"
-                          key={i}
+                          key={tpl.name}
+                          className={ann.templateKey}
                           onClick={() => applyTemplate(tpl)}
-                          style={{ padding: '10px 12px', borderRadius: 10, border: '1px solid #2A4560', color: '#F2F7FF', cursor: 'pointer', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, fontWeight: 600 }}
                         >
-                          {renderTypeIcon(tpl.type, (PRIORITY_CONFIG[tpl.priority] || PRIORITY_CONFIG.normal).color, 15)}
+                          {renderTypeIcon(tpl.type, staffInk(tpl.priority), 16)}
                           <span>{tpl.name}</span>
                         </SatinButton>
                       ))}
@@ -936,51 +1000,100 @@ export default function AnnouncementsDisplay() {
                 </div>
               )}
 
-              <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#BDD0E2', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 }}>
-                  Title (Optional)
-                </label>
-                <input
-                  type="text"
-                  placeholder="Happy Hour Starting Now"
-                  value={formData.title}
-                  onChange={e => setFormData(p => ({ ...p, title: e.target.value }))}
-                  style={{ width: '100%', padding: '10px 14px', borderRadius: 10, border: '1px solid #2A4560', background: '#040D18', color: '#F2F7FF', fontSize: 14, outline: 'none', boxSizing: 'border-box' }}
-                />
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#BDD0E2', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 }}>
-                  Message *
-                </label>
+              <div className={ann.field}>
+                <div className={ann.labelRow}>
+                  <label htmlFor="announcement-message" className={ann.label}>Message</label>
+                  <span className={ann.hint}>{formData.message.length} / 2000</span>
+                </div>
                 <textarea
-                  placeholder="Type Your Announcement Message..."
+                  id="announcement-message"
+                  className={ann.input}
+                  placeholder="What Should The Room Know?"
                   value={formData.message}
+                  maxLength={2000}
                   onChange={e => setFormData(p => ({ ...p, message: e.target.value }))}
                   rows={3}
-                  style={{ width: '100%', padding: '10px 14px', borderRadius: 10, border: '1px solid #2A4560', background: '#040D18', color: '#F2F7FF', fontSize: 14, outline: 'none', resize: 'vertical', fontFamily: 'Inter, sans-serif', boxSizing: 'border-box' }}
                 />
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#BDD0E2', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 }}>Priority</label>
-                  <select
-                    value={formData.priority}
-                    onChange={e => setFormData(p => ({ ...p, priority: e.target.value }))}
-                    style={{ width: '100%', padding: '10px 14px', borderRadius: 10, border: '1px solid #2A4560', background: '#040D18', color: '#F2F7FF', fontSize: 14, outline: 'none', cursor: 'pointer' }}
-                  >
-                    {Object.entries(PRIORITY_CONFIG).map(([val, cfg]) => (
-                      <option key={val} value={val}>{cfg.label}</option>
-                    ))}
-                  </select>
+              <div className={ann.field}>
+                <label htmlFor="announcement-title" className={ann.label}>Headline (Optional)</label>
+                <input
+                  id="announcement-title"
+                  type="text"
+                  className={ann.input}
+                  placeholder="Happy Hour Starting Now"
+                  value={formData.title}
+                  maxLength={200}
+                  onChange={e => setFormData(p => ({ ...p, title: e.target.value }))}
+                />
+              </div>
+
+              <div className={ann.field}>
+                <span className={ann.label} id="announcement-priority-label">Priority</span>
+                <div className={ann.choices} data-cols="4" role="group" aria-labelledby="announcement-priority-label">
+                  {['low', 'normal', 'high', 'urgent'].map((val) => (
+                    <SatinChip
+                      key={val}
+                      selected={formData.priority === val}
+                      tone={val === 'urgent' ? 'danger' : 'default'}
+                      onClick={() => setFormData(p => ({ ...p, priority: val }))}
+                    >
+                      {PRIORITY_CONFIG[val].label}
+                    </SatinChip>
+                  ))}
                 </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#BDD0E2', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 }}>Type</label>
+                {formData.priority === 'urgent' && <p className={ann.hint}>Urgent Goes To The Top, Pulses Red And Sounds The Floor Chime On The TVs.</p>}
+              </div>
+
+              <div className={ann.field}>
+                <span className={ann.label} id="announcement-show-label">Keep It On The Screens</span>
+                <div className={ann.choices} data-cols="3" role="group" aria-labelledby="announcement-show-label">
+                  {ANNOUNCEMENT_DURATIONS.map((opt) => (
+                    <SatinChip
+                      key={opt.value}
+                      selected={schedule.show === opt.value}
+                      onClick={() => setSchedule(sc => ({ ...sc, show: opt.value }))}
+                    >
+                      {opt.label}
+                    </SatinChip>
+                  ))}
+                </div>
+                {schedule.show === 'custom' && (
+                  <input
+                    type="datetime-local"
+                    aria-label="Expires At"
+                    className={ann.input}
+                    value={formData.expires_at}
+                    onChange={e => setFormData(p => ({ ...p, expires_at: e.target.value }))}
+                  />
+                )}
+              </div>
+
+              <div className={ann.pair}>
+                <div className={ann.field}>
+                  <span className={ann.label} id="announcement-start-label">Start</span>
+                  <div className={ann.choices} role="group" aria-labelledby="announcement-start-label">
+                    <SatinChip selected={schedule.start === 'now'} onClick={() => setSchedule(sc => ({ ...sc, start: 'now' }))}>Now</SatinChip>
+                    <SatinChip selected={schedule.start === 'later'} onClick={() => setSchedule(sc => ({ ...sc, start: 'later' }))}>Later</SatinChip>
+                  </div>
+                  {schedule.start === 'later' && (
+                    <input
+                      type="datetime-local"
+                      aria-label="Starts At"
+                      className={ann.input}
+                      value={formData.starts_at}
+                      onChange={e => setFormData(p => ({ ...p, starts_at: e.target.value }))}
+                    />
+                  )}
+                </div>
+                <div className={ann.field}>
+                  <label htmlFor="announcement-type" className={ann.label}>Icon</label>
                   <select
+                    id="announcement-type"
+                    className={ann.input}
                     value={formData.type}
                     onChange={e => setFormData(p => ({ ...p, type: e.target.value }))}
-                    style={{ width: '100%', padding: '10px 14px', borderRadius: 10, border: '1px solid #2A4560', background: '#040D18', color: '#F2F7FF', fontSize: 14, outline: 'none', cursor: 'pointer' }}
                   >
                     {ANNOUNCEMENT_TYPES.map(t => (
                       <option key={t.value} value={t.value}>{t.label}</option>
@@ -989,52 +1102,29 @@ export default function AnnouncementsDisplay() {
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#BDD0E2', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 }}>Starts At</label>
-                  <input
-                    type="datetime-local"
-                    value={formData.starts_at}
-                    onChange={e => setFormData(p => ({ ...p, starts_at: e.target.value }))}
-                    style={{ width: '100%', padding: '10px 14px', borderRadius: 10, border: '1px solid #2A4560', background: '#040D18', color: '#F2F7FF', fontSize: 14, outline: 'none', boxSizing: 'border-box' }}
-                  />
-                  <p style={{ fontSize: 12, color: '#93A9C0', marginTop: 4 }}>Blank = Publish Now</p>
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#BDD0E2', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 }}>Expires At</label>
-                  <input
-                    type="datetime-local"
-                    value={formData.expires_at}
-                    onChange={e => setFormData(p => ({ ...p, expires_at: e.target.value }))}
-                    style={{ width: '100%', padding: '10px 14px', borderRadius: 10, border: '1px solid #2A4560', background: '#040D18', color: '#F2F7FF', fontSize: 14, outline: 'none', boxSizing: 'border-box' }}
-                  />
-                  <p style={{ fontSize: 12, color: '#93A9C0', marginTop: 4 }}>Blank = No Expiration</p>
-                </div>
-              </div>
+              <p className={ann.summary} role="status">{scheduleSummary}</p>
 
               {formData.message && (
-                <div style={{ background: (PRIORITY_CONFIG[formData.priority] || PRIORITY_CONFIG.normal).bg, border: `1px solid ${(PRIORITY_CONFIG[formData.priority] || PRIORITY_CONFIG.normal).color}40`, borderRadius: 10, padding: 12 }}>
-                  <p style={{ fontSize: 12, fontWeight: 700, color: '#93A9C0', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 6 }}>Preview</p>
-                  {formData.title && <p style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF', margin: '0 0 2px' }}>{formData.title}</p>}
-                  <p style={{ fontSize: 13, color: '#BDD0E2', margin: 0 }}>{formData.message}</p>
+                <div className={ann.field}>
+                  <span className={ann.label}>On The TV</span>
+                  <div className={ann.previewCard} style={{ '--item-ink': formInk }}>
+                    {formData.title && <p style={{ fontSize: 15, fontWeight: 800, color: 'var(--sd-text, #F2F7FF)', margin: 0, textTransform: 'uppercase', letterSpacing: 0.5 }}>{formData.title}</p>}
+                    <p style={{ fontSize: 15, color: 'var(--sd-silver, #BDD0E2)', margin: 0, lineHeight: 1.45 }}>{formData.message}</p>
+                  </div>
                 </div>
               )}
             </div>
 
-            <div style={{ display: 'flex', gap: 10, padding: '16px 20px', borderTop: '1px solid #2A4560' }}>
-              <SatinButton variant="secondary"
-                onClick={closeForm}
-                style={{ flex: 1, padding: '12px', borderRadius: 10, border: 'none', color: '#BDD0E2', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}
-              >
+            <div className={ann.sheetFoot}>
+              <SatinButton variant="secondary" onClick={closeForm}>
                 Cancel
               </SatinButton>
               <SatinButton variant="primary"
                 onClick={saveAnnouncement}
                 disabled={saving}
-                style={{ flex: 1, padding: '12px', borderRadius: 10, border: 'none', color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, opacity: saving ? 0.6 : 1 }}
               >
-                {saving ? <Loader2 size={16} className="animate-spin" /> : <Send size={15} />}
-                {editingAnnouncement ? 'Save Changes' : (formData.starts_at ? 'Schedule' : 'Publish')}
+                {saving ? <Loader2 size={18} className="animate-spin" aria-hidden="true" /> : <Send size={17} aria-hidden="true" />}
+                {editingAnnouncement ? 'Save Changes' : (schedule.start === 'later' ? 'Schedule It' : 'Put It On The Screens')}
               </SatinButton>
             </div>
           </div>
@@ -1043,17 +1133,10 @@ export default function AnnouncementsDisplay() {
 
       {/* TOAST */}
       {toast && (
-        <div style={{
-          position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
-          padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#1054AE' : '#EF4444',
-          color: '#fff', fontSize: 13, fontWeight: 600,
-          boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
-          display: 'flex', alignItems: 'center', gap: 8, maxWidth: 360,
-        }}>
+        <div className={ann.toast} role="status" style={{ background: toast.type === 'success' ? '#1054AE' : '#B4232C' }}>
           <span>{toast.text}</span>
-          <button onClick={() => setToast(null)} aria-label="Dismiss Notification" style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer', padding: 0, marginLeft: 8, display: 'flex' }}>
-            <X size={16} />
+          <button onClick={() => setToast(null)} aria-label="Dismiss Notification">
+            <X size={16} aria-hidden="true" />
           </button>
         </div>
       )}

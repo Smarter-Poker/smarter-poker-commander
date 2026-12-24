@@ -124,7 +124,7 @@ test('Display Hub toggles Primary Audio TV and opt-in lazy Live Wall Previews cl
   });
 
   await page.setViewportSize({ width: 1440, height: 960 });
-  await page.goto('/commander/displays', { waitUntil: 'domcontentloaded', timeout: 60_000 });
+  await page.goto('/commander/displays?advanced=1', { waitUntil: 'domcontentloaded', timeout: 60_000 });
 
   await expect(page.getByRole('paragraph').filter({ hasText: 'Main Wall Left' }).first()).toBeVisible({ timeout: 25_000 });
   // Opt-in Live Wall Previews must be OFF by default (zero preview iframes)
@@ -137,6 +137,7 @@ test('Display Hub toggles Primary Audio TV and opt-in lazy Live Wall Previews cl
   expect(patchPayloads.some((p) => p.body.primary_audio === true)).toBe(true);
 
   // Opt-in to Live Wall Previews -> renders lazy muted read-only iframes without device_id
+  await page.getByTestId('tv-tools').locator('summary').click();
   const toggleBtn = page.getByTestId('toggle-live-wall-previews');
   await toggleBtn.click();
   await expect(page.getByTestId('live-wall-preview-grid')).toBeVisible({ timeout: 10_000 });

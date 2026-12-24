@@ -5,7 +5,8 @@ import { applyRateLimit, LIMITS } from '../../../../../../src/lib/apiRateLimit';
 import { denyNonDirector } from '../../../../../../src/lib/commander/tournamentRoles';
 import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
 import { ticketNumber } from '../../../../../../src/lib/commander/tournamentTicket';
-import { originalBuyIn } from '../../../../../../src/lib/commander/directorDesk';
+import { issueTournamentTicket } from '../../../../../../src/lib/commander/tournamentTicketToken';
+import { originalBuyIn, originalBuyIns } from '../../../../../../src/lib/commander/directorDesk';
 import { reportApiError } from '../../../../../../src/lib/apiErrorHandler';
 
 const drawerFields = 'type,amount,notes,created_at,voided_at,payment_method,player_name';
@@ -13,9 +14,14 @@ const drawerFields = 'type,amount,notes,created_at,voided_at,payment_method,play
 async function purchase(db, event, entry) {
   const drawer = () => db.from('commander_cash_transactions').select(drawerFields)
     .eq('venue_id', event.venue_id).eq('tournament_id', event.id).eq('type', 'buy_in');
-  const { data: linked, error } = await drawer().like('notes', '% (ID: ' + entry.id + ')').limit(2);
+  const { data: linked, error } = await drawer().like('notes', '% (ID: ' + entry.id + ')').limit(20);
   if (error) throw error;
-  if (linked?.length) return linked.length === 1 ? originalBuyIn(linked[0], entry.id) : null;
+  // Several rows are one buy-in only when the registration says so and wrote
+  // that many. Anything else is a duplicate the cage has to look at.
+  if (linked?.length) {
+    const legs = (entry.metadata?.buyin_settlement?.legs || []).filter(leg => leg.kind === 'entry').length || 1;
+    return linked.length === legs ? originalBuyIns(linked, entry.id) : null;
+  }
 
   // Older tickets had the entry ID on the registration audit only. Require a
   // single matching audit and drawer row, including voids in the ambiguity check.
@@ -64,6 +70,7 @@ export default async function handler(req, res) {
       ...receipt, isReprint: true, receipt_num: ticketNumber(entry.id), entry_number: ticketNumber(entry.id),
       player_name: entry.metadata?.ticket_name || receipt.player_name || entry.player_name,
       table_number: entry.table_number, seat_number: entry.seat_number, is_alternate: entry.status === 'alternate',
+      seat_ticket: issueTournamentTicket({ venueId: event.venue_id, tournamentId: event.id, entryId: entry.id }),
       tournament_name: event.name, scheduled_start: event.scheduled_start, flight_name: event.flight_label,
     } });
   } catch (err) {

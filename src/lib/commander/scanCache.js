@@ -55,6 +55,9 @@ export function sanitizeMemberForScanCache(member) {
     active_seat_number: member.active_seat_number ?? null,
     is_banned: Boolean(member.is_banned || String(member.membership_status || '').toLowerCase() === 'banned'),
     self_excluded: Boolean(member.self_excluded || String(member.membership_status || '').toLowerCase() === 'self_excluded'),
+    ...(member.title31_rolling_24h && typeof member.title31_rolling_24h === 'object'
+      ? { title31_rolling_24h: member.title31_rolling_24h }
+      : {}),
   };
 }
 

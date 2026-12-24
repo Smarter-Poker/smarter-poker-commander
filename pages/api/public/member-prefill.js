@@ -5,7 +5,8 @@
  *
  * v2 (2026-12-13): the GET also returns the club's current Club Rules & Waiver
  * (version + text, the same source Add Member uses) and the POST may carry a
- * pre-signed waiver: { waiver_accepted: true, waiver_version, waiver_signature }.
+ * pre-signed waiver: { waiver_accepted: true, waiver_version, waiver_signature }
+ * together with the signer's first and last name.
  * The signature is a PNG data URL bounded to the counter iPad's cap, stored only
  * on the pre-fill row (service-role only) and deleted with it. It is never
  * returned by this endpoint; only staff holding the code get it back.
@@ -17,6 +18,7 @@
 import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { trustedClientAddress } from '../../../src/lib/trustedClientAddress';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { validatePrefillSignature, publicWaiverFromSettings } from '../../../src/lib/commander/prefillWaiverServer';
@@ -73,9 +75,9 @@ export const PREFILL_GLOBAL_IP_LIMIT = Object.freeze({
 });
 
 function extractClientIp(req) {
-  const fwd = req?.headers?.['x-forwarded-for'];
-  const raw = Array.isArray(fwd) ? fwd[0] : (typeof fwd === 'string' ? fwd.split(',')[0] : '');
-  const ip = String(raw || req?.socket?.remoteAddress || 'unknown').trim().slice(0, 64);
+  // The limiter's rule: x-real-ip, else the rightmost forwarded hop. The
+  // leftmost X-Forwarded-For value is whatever the caller wrote.
+  const ip = String(trustedClientAddress(req) || 'unknown').trim().slice(0, 64);
   return ip || 'unknown';
 }
 
@@ -310,6 +312,15 @@ export default async function handler(req, res) {
       if (waiverInput.present && !waiverInput.ok) {
         return res.status(waiverInput.status).json({ success: false, code: waiverInput.code, error: waiverInput.error });
       }
+      // The desk compares this name with the member being added, so a signature
+      // without a name could be put on anybody's record.
+      if (waiverInput.present && (!firstNameCheck.value || !lastNameCheck.value)) {
+        return res.status(400).json({
+          success: false,
+          code: 'WAIVER_SIGNER_REQUIRED',
+          error: 'Enter Your First And Last Name To Sign The Waiver',
+        });
+      }
 
       const { data: venue, error: venueErr } = await sb
         .from('poker_venues')
@@ -352,8 +363,10 @@ export default async function handler(req, res) {
           });
         }
         waiverColumns = {
+          waiver_accepted: true,
           waiver_version: current.version,
-          waiver_signature: waiverInput.signature,
+          waiver_signer_name: `${firstNameCheck.value} ${lastNameCheck.value}`,
+          waiver_signature_data: waiverInput.signature,
           waiver_signed_at: new Date().toISOString(),
         };
       }
@@ -407,7 +420,7 @@ export default async function handler(req, res) {
           expires_at: created.expires_at || expiresAt,
           venue_name: venueName,
           qr_payload: `PREFILL:${venueId}:${created.code}`,
-          waiver_presigned: Boolean(waiverColumns.waiver_signature),
+          waiver_presigned: waiverColumns.waiver_accepted === true,
           ...(waiverColumns.waiver_version ? { waiver_version: waiverColumns.waiver_version } : {}),
         },
       });

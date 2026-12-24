@@ -164,6 +164,7 @@ const nextConfig = {
         destination: '/commander',
         permanent: false,
       },
+      { source: '/commander/cashier-practice', destination: '/commander/cashier/practice', permanent: false },
       // 2026-07-25 audit: /hub/* pages only exist on smarter.poker — staff
       // clicking "Back To Hub" (or any club-page link) on the commander
       // origin previously hit a 404. Send them to the real origin.
@@ -339,6 +340,14 @@ const nextConfig = {
         source: '/tesseract/:path*',
         headers: [
           { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
+        ],
+      },
+      {
+        source: '/audio/announcements/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
+          { key: 'Access-Control-Allow-Origin', value: 'https://smarter.poker' },
+          { key: 'Vary', value: 'Origin' },
         ],
       },
       {

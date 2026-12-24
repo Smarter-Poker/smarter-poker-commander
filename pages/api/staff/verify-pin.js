@@ -33,12 +33,15 @@ import {
 } from '../../../src/lib/commander/auth';
 import { OVERRIDE_TTL_MS } from '../../../src/lib/commander/staffOverride';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
+import { resolveStaffByQrScan } from '../../../src/lib/commander/staffQrResolver';
+import { isGuestDealerPassToken, verifyGuestDealerPass } from '../../../src/lib/commander/guestDealerPass';
 import {
   assertCardMatchesVenue,
   escapeIlikeExact,
   parseScanPayload,
 } from '../../../src/lib/commander/memberQrLookup';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { trustedClientAddress } from '../../../src/lib/trustedClientAddress';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { redactErrorForLog } from '../../../src/lib/commander/logRedaction';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -76,10 +79,10 @@ const KNOWN_IP_CEILING_LOCKOUT_MINUTES = 2;
 
 const VENUE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
-function getClientIp(req) {
-  const fwd = req.headers['x-forwarded-for'];
-  return fwd ? fwd.split(',')[0].trim() : req.socket?.remoteAddress || '0';
-}
+// The caller's address comes from trustedClientAddress (x-real-ip, else
+// the RIGHTMOST X-Forwarded-For hop). Until 2026-12-20 this file kept its own
+// copy that read the LEFTMOST value, which the caller writes, so a guesser
+// got a fresh per-address burst counter with every request.
 
 /** { ok: true } | { ok: false, retry, reason } | { unavailable: true } */
 async function checkRateBucket({ identifier, identifierType = 'ip', maxRequests, windowMinutes = WINDOW_MINUTES, lockoutMinutes }) {
@@ -107,7 +110,7 @@ async function checkRateBucket({ identifier, identifierType = 'ip', maxRequests,
 }
 
 async function checkCallerBurstRate(req, venueId, caller) {
-  const ip = getClientIp(req);
+  const ip = trustedClientAddress(req);
   const vid = String(venueId);
   if (caller && (caller.kind === 'device' || caller.kind === 'staff')) {
     const termKey = `term:${caller.kind}:${caller.id}:${vid}`;
@@ -233,7 +236,8 @@ export default async function handler(req, res) {
       // 'override': a manager PIN (or supervisor badge QR from an active staff session)
       // used at a lower-role terminal to authorize one action/page. The session it
       // returns is signed to expire OVERRIDE_TTL_MS from now.
-      const isOverride = body.purpose === 'override';
+      const isOverride = body.purpose === 'override' || body.purpose === 'unlock_tablet';
+      const isDeskTest = body.purpose === 'desk_test';
       const hasBadgeQr = Boolean(qr_code && typeof qr_code === 'string' && qr_code.trim());
       if (!venue_id || (!pin_code && !hasBadgeQr)) {
         return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Venue ID And PIN Code Are Required' } });
@@ -254,6 +258,113 @@ export default async function handler(req, res) {
       }
 
       const caller = await classifyCaller(req, String(venue_id));
+      // Desk Badge / Card Verifier (read-only, manager/staff session required, never mints a session)
+      if (isDeskTest && hasBadgeQr) {
+        if (caller.kind !== 'staff') {
+          return res.status(403).json({
+            success: false,
+            error: { code: 'STAFF_SESSION_REQUIRED', message: 'Staff Session Required To Test Badges' },
+          });
+        }
+        if (isGuestDealerPassToken(qr_code)) {
+          const verifiedGuest = verifyGuestDealerPass(qr_code, String(venue_id));
+          if (!verifiedGuest.ok) {
+            return res.status(200).json({
+              success: true,
+              data: {
+                valid: false,
+                ready_for_tablets: false,
+                code: verifiedGuest.code,
+                error: verifiedGuest.error,
+              },
+            });
+          }
+          return res.status(200).json({
+            success: true,
+            data: {
+              valid: true,
+              ready_for_tablets: true,
+              matched_via: 'guest_dealer_pass',
+              linked_member_number: null,
+              guest_series_pass: {
+                series_name: verifiedGuest.pass.seriesName,
+                expires_at: verifiedGuest.pass.expiresAt,
+              },
+              staff: {
+                id: null,
+                display_name: verifiedGuest.pass.dealerName,
+                role: 'dealer',
+                is_active: true,
+              },
+            },
+          });
+        }
+        const resolved = await resolveStaffByQrScan(getSupabase(), {
+          venueId: String(venue_id),
+          rawInput: qr_code,
+          allowLegacyEmployeeMember: true,
+        });
+        if (resolved.ok && resolved.staff) {
+          let linkedMemberNumber = resolved.member?.member_number || null;
+          if (!linkedMemberNumber && (resolved.staff.member_id || resolved.staff.linked_user_id || resolved.staff.user_id)) {
+            const { data: memRows, error: memErr } = await getSupabase()
+              .from('commander_members')
+              .select('id, user_id, member_number')
+              .eq('venue_id', String(venue_id))
+              .limit(250);
+            if (!memErr && Array.isArray(memRows)) {
+              const uid = resolved.staff.linked_user_id || resolved.staff.user_id || null;
+              const match = memRows.find((m) => (
+                (resolved.staff.member_id && String(m.id) === String(resolved.staff.member_id))
+                || (uid && m.user_id && String(m.user_id) === String(uid))
+              ));
+              linkedMemberNumber = match?.member_number || null;
+            }
+          }
+          return res.status(200).json({
+            success: true,
+            data: {
+              valid: true,
+              ready_for_tablets: resolved.staff.is_active !== false,
+              matched_via: resolved.matchedVia || 'staff_qr',
+              linked_member_number: linkedMemberNumber,
+              staff: {
+                id: resolved.staff.id,
+                display_name: resolved.staff.display_name,
+                role: resolved.staff.role,
+                is_active: resolved.staff.is_active !== false,
+              },
+            },
+          });
+        }
+        // Check if this STAFF- badge belongs to a different venue
+        const cleanBadge = parseScanPayload(qr_code);
+        let crossVenueName = null;
+        if (cleanBadge && /^STAFF-/i.test(cleanBadge)) {
+          const { data: otherRow, error: otherErr } = await getSupabase()
+            .from('commander_staff')
+            .select('venue_id, poker_venues ( name )')
+            .ilike('qr_code', escapeIlikeExact(cleanBadge))
+            .neq('venue_id', String(venue_id))
+            .limit(1)
+            .maybeSingle();
+          if (!otherErr && otherRow) {
+            crossVenueName = otherRow.poker_venues?.name || `Venue #${otherRow.venue_id}`;
+          }
+        }
+        return res.status(200).json({
+          success: true,
+          data: {
+            valid: false,
+            ready_for_tablets: false,
+            cross_venue_name: crossVenueName,
+            code: crossVenueName ? 'CROSS_VENUE_BADGE' : (resolved.code || 'NOT_RECOGNIZED'),
+            error: crossVenueName
+              ? `This Badge Is Registered To ${crossVenueName}, Not This Room`
+              : (resolved.error || 'Card Or Badge Not Recognized As Active Staff'),
+          },
+        });
+      }
       // Fail-closed: Supervisor Badge QR override is ONLY allowed from an already
       // authenticated staff terminal requesting a short-lived override session.
       if (hasBadgeQr && (!isOverride || caller.kind !== 'staff')) {
@@ -298,24 +409,39 @@ export default async function handler(req, res) {
 
       if (hasBadgeQr) {
         const cleanBadge = parseScanPayload(qr_code);
-        if (
-          !cleanBadge ||
-          cleanBadge.length > 128 ||
-          !/^STAFF-[A-Za-z0-9-]{2,}$/i.test(cleanBadge) ||
-          assertCardMatchesVenue(cleanBadge, venue_id)
-        ) {
+        if (!cleanBadge || cleanBadge.length > 128 || assertCardMatchesVenue(cleanBadge, venue_id)) {
           return res.status(200).json(INVALID_ANSWER);
         }
+        const badgeSelect = 'id, venue_id, role, is_active, display_name, permissions, member_id, user_id, linked_user_id, profiles ( id, display_name, avatar_url )';
         const badgePattern = escapeIlikeExact(cleanBadge);
         const { data: badgeStaff, error: badgeErr } = await getSupabase()
           .from('commander_staff')
-          .select('id, venue_id, role, is_active, display_name, permissions, profiles ( id, display_name, avatar_url )')
+          .select(badgeSelect)
           .eq('venue_id', String(venue_id))
           .ilike('qr_code', badgePattern)
           .eq('is_active', true)
           .maybeSingle();
         staff = badgeStaff || null;
         dbError = badgeErr || null;
+
+        if (!staff && !dbError) {
+          try {
+            const resolved = await resolveStaffByQrScan(getSupabase(), {
+              venueId: String(venue_id),
+              rawInput: qr_code,
+              select: badgeSelect,
+              allowLegacyEmployeeMember: false,
+              notStaffError: 'Invalid Badge Or Employee Card',
+            });
+            if (resolved.status === 503) {
+              dbError = new Error(resolved.error || 'Database lookup failed');
+            } else {
+              staff = resolved.ok ? (resolved.staff || null) : null;
+            }
+          } catch (resolverErr) {
+            dbError = resolverErr;
+          }
+        }
       } else {
         // 2026-08-07 security fix: this compared the PLAINTEXT `pin_code` column.
         // PINs are now bcrypt-hashed into commander_staff.pin_hash (a BEFORE

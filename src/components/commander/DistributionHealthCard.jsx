@@ -2,11 +2,12 @@
  * Self-Serve Distribution Health, Atomic Club Page Sync & Fill-This-Table Panel
  * Lazy-loaded inside /commander/system-info via next/dynamic({ ssr: false }).
  */
+import { copyText } from '../../lib/commander/copyText';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import {
   Globe, CheckCircle2, AlertTriangle, RefreshCw, Copy, Check, ExternalLink,
-  Megaphone, Loader2, Code, Users, Bell, Calendar, FlaskConical,
+  Megaphone, Loader2, Code, Users, Bell, Calendar, FlaskConical, QrCode,
 } from 'lucide-react';
 import { commanderFetch } from '../../lib/commander/commanderFetch';
 import { apiData, readJson } from '../../lib/commander/apiShape';
@@ -21,6 +22,14 @@ export default function DistributionHealthCard() {
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [copiedEmbed, setCopiedEmbed] = useState(false);
+  const [copiedCalendar, setCopiedCalendar] = useState(false);
+  const [copiedPnmPublic, setCopiedPnmPublic] = useState(false);
+  const [copiedWaitlistQr, setCopiedWaitlistQr] = useState(false);
+  const [embedTheme, setEmbedTheme] = useState('dark');
+  const [embedView, setEmbedView] = useState('both');
+  const [embedLimit, setEmbedLimit] = useState(6);
+  const [showEmbedPreview, setShowEmbedPreview] = useState(false);
+  const [copiedPnmWidget, setCopiedPnmWidget] = useState(false);
   const [notice, setNotice] = useState(null);
 
   // Fill-This-Table quick composer
@@ -182,12 +191,10 @@ export default function DistributionHealthCard() {
     const html = data?.embed?.html || '';
     if (!html) return;
     try {
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(html);
-        setCopiedEmbed(true);
-        setTimeout(() => setCopiedEmbed(false), 2500);
-        setNotice({ type: 'success', text: 'Embed Widget HTML Copied To Clipboard!' });
-      }
+      if (!await copyText(html)) throw new Error('Clipboard Unavailable');
+      setCopiedEmbed(true);
+      setTimeout(() => setCopiedEmbed(false), 2500);
+      setNotice({ type: 'success', text: 'Embed Widget HTML Copied To Clipboard!' });
     } catch {
       setNotice({ type: 'error', text: 'Unable To Copy Embed Code Automatically' });
     }
@@ -292,16 +299,80 @@ export default function DistributionHealthCard() {
                 {c.passed ? (
                   <CheckCircle2 className="w-4 h-4 text-[#F2F7FF] shrink-0" />
                 ) : (
-                  <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0" />
+                  <div className="flex items-center gap-2 shrink-0">
+                    {c.action_url ? (
+                      <a
+                        href={c.action_url}
+                        className="text-[11px] font-semibold text-[#F2F7FF] hover:underline"
+                      >
+                        {c.action_label || 'Fix'}
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleSync}
+                        disabled={syncing}
+                        className="text-[11px] font-semibold text-[#F2F7FF] hover:underline disabled:opacity-50"
+                      >
+                        {c.action_label || 'Sync Now'}
+                      </button>
+                    )}
+                    <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0" />
+                  </div>
                 )}
               </div>
             ))}
           </div>
         )}
 
+        {/* Poker Near Me Directory Completeness */}
+        {data?.health?.directory_completeness && (
+          <div
+            className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3 space-y-2.5"
+            data-testid="pnm-directory-completeness"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-white">
+                Directory Listing Completeness
+              </span>
+              <span className="text-xs font-semibold text-[#F2F7FF]">
+                {data.health.directory_completeness.score}% ({data.health.directory_completeness.filled}/{data.health.directory_completeness.total})
+              </span>
+            </div>
+            <div className="h-2 rounded-full bg-[#132A42] overflow-hidden">
+              <div
+                className="h-full rounded-full bg-[#0C55C0] transition-all"
+                style={{ width: `${Math.min(100, Math.max(0, Number(data.health.directory_completeness.score) || 0))}%` }}
+              />
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {(data.health.directory_completeness.items || []).map((item) => (
+                item.filled ? (
+                  <span
+                    key={item.key}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0C55C0]/15 border border-[#1054AE]/40 text-[11px] font-medium text-[#F2F7FF]"
+                  >
+                    <CheckCircle2 className="w-3 h-3 text-[#F2F7FF]" />
+                    {item.label}
+                  </span>
+                ) : (
+                  <a
+                    key={item.key}
+                    href={item.action_url || '/commander/settings#room-profile'}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#2A0A0A] border border-[#EF4444]/40 text-[11px] font-medium text-[#FCA5A5] hover:border-[#F2F7FF]"
+                  >
+                    <AlertTriangle className="w-3 h-3 text-[#EF4444]" />
+                    {item.label}
+                  </a>
+                )
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Canonical Links & Follower Stats */}
         {data && (
-          <div className="grid sm:grid-cols-3 gap-2.5">
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
             {data.venue?.poker_near_me_url ? (
               <a
                 href={data.venue.poker_near_me_url}
@@ -361,8 +432,151 @@ export default function DistributionHealthCard() {
               </div>
               <Users className="w-4 h-4 text-[#F2F7FF]" />
             </div>
+
+            <div className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560] flex items-center justify-between">
+              <div>
+                <p className="text-xs font-semibold text-white">Broadcast Tournaments</p>
+                <p className="text-sm font-bold text-[#F2F7FF]">
+                  {(data.floor?.tournaments_broadcast_count ?? 0).toLocaleString()}
+                </p>
+              </div>
+              <Calendar className="w-4 h-4 text-[#F2F7FF]" />
+            </div>
+
+            <div className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560] flex items-center justify-between">
+              <div>
+                <p className="text-xs font-semibold text-white">Active Promotions</p>
+                <p className="text-sm font-bold text-[#F2F7FF]">
+                  {(data.floor?.active_promotions_count ?? 0).toLocaleString()}
+                </p>
+              </div>
+              <Megaphone className="w-4 h-4 text-[#F2F7FF]" />
+            </div>
+
+            <div className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560] flex items-center justify-between">
+              <div>
+                <p className="text-xs font-semibold text-white">Active High Hands</p>
+                <p className="text-sm font-bold text-[#F2F7FF]">
+                  {(data.floor?.active_high_hands_count ?? 0).toLocaleString()}
+                </p>
+              </div>
+              <Globe className="w-4 h-4 text-[#F2F7FF]" />
+            </div>
+
+            <div className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560] flex items-center justify-between">
+              <div>
+                <p className="text-xs font-semibold text-white">Schedule Templates</p>
+                <p className="text-sm font-bold text-[#F2F7FF]">
+                  {(data.floor?.tournament_templates_count ?? 0).toLocaleString()}
+                </p>
+              </div>
+              <Calendar className="w-4 h-4 text-[#F2F7FF]" />
+            </div>
+
+            <a
+              href="/commander/register?existing=1"
+              className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560] hover:border-[#1054AE]/50 transition-colors flex items-center justify-between"
+            >
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-white">Add Another Room</p>
+                <p className="text-xs text-[#9FB3C8] truncate">Claim Or Register Venue</p>
+              </div>
+              <ExternalLink className="w-4 h-4 text-[#F2F7FF] shrink-0" />
+            </a>
           </div>
         )}
+
+        {/* Customizable Poker Near Me Embed Widget With Live Preview */}
+        {data?.embed?.pnm_widget_url && (() => {
+          const customSrc = `${data.embed.pnm_widget_url}?theme=${encodeURIComponent(embedTheme)}&view=${encodeURIComponent(embedView)}&limit=${encodeURIComponent(String(embedLimit))}`;
+          const safeTitle = String(data.venue?.name || 'Poker Room').replace(/["<>]/g, '');
+          const customHtml = `<iframe src="${customSrc}" title="${safeTitle} Live Games & Tournaments" width="100%" height="520" style="border:0;border-radius:12px;" loading="lazy"></iframe>`;
+          return (
+            <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3 space-y-2.5" data-testid="pnm-embed-customizer">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                  <Globe className="w-4 h-4 text-[#F2F7FF]" /> Poker Near Me Schedule Widget
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowEmbedPreview((v) => !v)}
+                    className="min-h-[44px] px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1054AE]/30 border border-[#445E77] text-xs font-semibold text-[#F2F7FF]"
+                  >
+                    {showEmbedPreview ? 'Hide Live Preview' : 'Preview Widget'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        if (!await copyText(customHtml)) throw new Error('Clipboard Unavailable');
+                        setCopiedPnmWidget(true);
+                        setTimeout(() => setCopiedPnmWidget(false), 2000);
+                      } catch { setNotice({ type: 'error', text: 'Could Not Copy To Clipboard' }); }
+                    }}
+                    className="min-h-[44px] px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#1054AE] text-xs font-semibold text-white flex items-center gap-1.5"
+                  >
+                    {copiedPnmWidget ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedPnmWidget ? 'Copied' : 'Copy Widget HTML'}
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label htmlFor="pnm-embed-theme" className="block text-xs text-[#9FB3C8] mb-1">Theme</label>
+                  <select
+                    id="pnm-embed-theme"
+                    value={embedTheme}
+                    onChange={(e) => setEmbedTheme(e.target.value)}
+                    className="w-full px-2.5 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs text-white"
+                  >
+                    <option value="dark">Dark</option>
+                    <option value="light">Light</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="pnm-embed-view" className="block text-xs text-[#9FB3C8] mb-1">Sections</label>
+                  <select
+                    id="pnm-embed-view"
+                    value={embedView}
+                    onChange={(e) => setEmbedView(e.target.value)}
+                    className="w-full px-2.5 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs text-white"
+                  >
+                    <option value="both">Cash &amp; Tournaments</option>
+                    <option value="cash">Cash Games Only</option>
+                    <option value="tournaments">Tournaments Only</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="pnm-embed-limit" className="block text-xs text-[#9FB3C8] mb-1">Rows</label>
+                  <select
+                    id="pnm-embed-limit"
+                    value={embedLimit}
+                    onChange={(e) => setEmbedLimit(Number(e.target.value))}
+                    className="w-full px-2.5 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs text-white"
+                  >
+                    <option value={6}>6 Rows</option>
+                    <option value={10}>10 Rows</option>
+                    <option value={15}>15 Rows</option>
+                  </select>
+                </div>
+              </div>
+              <pre className="text-xs font-mono text-[#BDD0E2] overflow-x-auto whitespace-pre-wrap break-all bg-[#0A1829] p-2.5 rounded-lg border border-[#2A4560]">
+                {customHtml}
+              </pre>
+              {showEmbedPreview && (
+                <div className="rounded-xl overflow-hidden border border-[#445E77] bg-[#0A1829]">
+                  <iframe
+                    src={customSrc}
+                    title={`${safeTitle} Live Preview`}
+                    className="w-full h-[420px] border-0"
+                    loading="lazy"
+                  />
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Ready-To-Copy Website Embed Widget */}
         {data?.embed?.html && (
@@ -382,6 +596,105 @@ export default function DistributionHealthCard() {
             </div>
             <pre className="text-[11px] font-mono text-[#BDD0E2] overflow-x-auto whitespace-pre-wrap break-all bg-[#0A1829] p-2.5 rounded-lg border border-[#2A4560]">
               {data.embed.html}
+            </pre>
+          </div>
+        )}
+
+        {/* Quick Share & QR Links (Phase 38/39) */}
+        {(data?.embed?.pnm_public_url || data?.embed?.waitlist_qr_url) && (
+          <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                <QrCode className="w-4 h-4 text-[#F2F7FF]" /> Quick Share &amp; QR Links
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href="/commander/qr-code?mode=pnm_listing"
+                  className="px-2.5 py-1 rounded-lg bg-[#132A42] hover:bg-[#1054AE]/30 border border-[#445E77] text-xs font-semibold text-[#F2F7FF]"
+                >
+                  Open Room QR Poster
+                </a>
+                <a
+                  href="/commander/qr-code?mode=waitlist"
+                  className="px-2.5 py-1 rounded-lg bg-[#132A42] hover:bg-[#1054AE]/30 border border-[#445E77] text-xs font-semibold text-[#F2F7FF]"
+                >
+                  Open Waitlist QR Poster
+                </a>
+              </div>
+            </div>
+            <div className="grid sm:grid-cols-2 gap-2">
+              {data.embed.pnm_public_url && (
+                <div className="p-2.5 rounded-lg bg-[#0A1829] border border-[#2A4560] space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-[#BDD0E2]">Poker Near Me QR URL</span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          if (!await copyText(data.embed.pnm_public_url)) throw new Error('Clipboard Unavailable');
+                          setCopiedPnmPublic(true);
+                          setTimeout(() => setCopiedPnmPublic(false), 2000);
+                        } catch { setNotice({ type: 'error', text: 'Could Not Copy To Clipboard' }); }
+                      }}
+                      className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#132A42] hover:bg-[#1054AE]/30 border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1"
+                    >
+                      {copiedPnmPublic ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedPnmPublic ? 'Copied' : 'Copy Link'}
+                    </button>
+                  </div>
+                  <p className="text-[11px] font-mono text-[#9FB3C8] truncate">{data.embed.pnm_public_url}</p>
+                </div>
+              )}
+              {data.embed.waitlist_qr_url && (
+                <div className="p-2.5 rounded-lg bg-[#0A1829] border border-[#2A4560] space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-[#BDD0E2]">Live Waitlist QR URL</span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          if (!await copyText(data.embed.waitlist_qr_url)) throw new Error('Clipboard Unavailable');
+                          setCopiedWaitlistQr(true);
+                          setTimeout(() => setCopiedWaitlistQr(false), 2000);
+                        } catch { setNotice({ type: 'error', text: 'Could Not Copy To Clipboard' }); }
+                      }}
+                      className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#132A42] hover:bg-[#1054AE]/30 border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1"
+                    >
+                      {copiedWaitlistQr ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedWaitlistQr ? 'Copied' : 'Copy Link'}
+                    </button>
+                  </div>
+                  <p className="text-[11px] font-mono text-[#9FB3C8] truncate">{data.embed.waitlist_qr_url}</p>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Subscribeable Tournament Calendar Feed */}
+        {data?.embed?.calendar_feed_url && (
+          <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                <Calendar className="w-4 h-4 text-[#F2F7FF]" /> Tournament Calendar Feed
+              </span>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    if (!await copyText(data.embed.calendar_feed_url)) throw new Error('Clipboard Unavailable');
+                    setCopiedCalendar(true);
+                    setTimeout(() => setCopiedCalendar(false), 2000);
+                  } catch { setNotice({ type: 'error', text: 'Could Not Copy To Clipboard' }); }
+                }}
+                className="min-h-[44px] px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1054AE]/30 border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5"
+              >
+                {copiedCalendar ? <Check className="w-3.5 h-3.5 text-[#F2F7FF]" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedCalendar ? 'Copied' : 'Copy Calendar URL'}
+              </button>
+            </div>
+            <pre className="text-xs font-mono text-[#BDD0E2] overflow-x-auto whitespace-pre-wrap break-all bg-[#0A1829] p-2.5 rounded-lg border border-[#2A4560]">
+              {data.embed.calendar_feed_url}
             </pre>
           </div>
         )}

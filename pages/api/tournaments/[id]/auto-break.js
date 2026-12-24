@@ -21,12 +21,16 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { enqueueSeatChangeReceipts } from '../../../../src/lib/commander/printQueue';
 import { rowConflict, countCollisions } from '../../../../src/lib/commander/dbErrors';
+import { issueTournamentTicket } from '../../../../src/lib/commander/tournamentTicketToken';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
 import { createSeatSlipReference } from '../../../../src/lib/commander/seatSlipReference';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
+import { matchEntrySnapshot } from '../../../../src/lib/commander/tournamentTicket';
+import { seatMovePatch } from '../../../../src/lib/commander/seatMovePatch';
+import { notifySeatTables, tablesOfMoves } from '../../../../src/lib/commander/seatTableSync';
 import { runInBatches } from '../../../../src/lib/commander/batchAsync';
 
 let _supabase = null;
@@ -476,7 +480,7 @@ async function handleExecute(req, res, tournament, staff) {
 
     const { data: currentEntry, error: entryMetaErr } = await getSupabase()
       .from('commander_tournament_entries')
-      .select('metadata')
+      .select('status, table_number, seat_number, metadata')
       .eq('id', a.entry_id)
       .eq('tournament_id', tournament.id)
       .maybeSingle();
@@ -486,25 +490,27 @@ async function handleExecute(req, res, tournament, staff) {
       return { ok: false, error: { entry_id: a.entry_id, error: 'Failed To Load Entry Metadata' } };
     }
 
-    const existingMetadata = currentEntry?.metadata || {};
+    // The plan was made for the chair read above. A player who busted, was moved
+    // or was verified since is reported, never carried along.
+    if (!currentEntry || currentEntry.table_number !== live.table_number || currentEntry.seat_number !== live.seat_number
+        || !LIVE_SEAT_STATUSES.includes(currentEntry.status)) {
+      return { ok: false, error: { entry_id: a.entry_id, error: 'Source Seat Changed' } };
+    }
     const movedAt = new Date().toISOString();
 
-    const { error } = await getSupabase()
+    const write = getSupabase()
       .from('commander_tournament_entries')
-      .update({
-        table_number: a.to_table,
-        seat_number: a.to_seat,
-        metadata: {
-          ...existingMetadata,
-          last_moved_at: movedAt,
-          last_moved_from: { table: live.table_number, seat: live.seat_number },
-          move_reason: 'table_break'
-        }
-      })
+      .update(seatMovePatch(currentEntry, { table: a.to_table, seat: a.to_seat }, {
+        actor: staff?.display_name || staff?.name || 'Staff',
+        at: movedAt,
+        metadata: { move_reason: 'table_break' },
+      }))
       .eq('id', a.entry_id)
       // 2026-07-25 audit fix: scope the update to this tournament so a stray
       // entry_id from another tournament cannot be moved.
       .eq('tournament_id', tournament.id);
+    const { data: saved, error } = await matchEntrySnapshot(write, currentEntry).select('id').maybeSingle();
+    if (!error && !saved) return { ok: false, error: { entry_id: a.entry_id, error: 'Entry Changed' } };
 
     if (error) {
       // One player's collision must not abort the break. The broken table is
@@ -588,6 +594,13 @@ async function handleExecute(req, res, tournament, staff) {
     }
   }
 
+  notifySeatTables({
+    venueId: tournament.venue_id,
+    tournamentId: tournament.id,
+    tables: [break_table, ...tablesOfMoves(moved)],
+    reason: 'table_break',
+  });
+
   // Build receipt data for printing (full venue-level identity)
   const receipts = moved.map(a => ({
     tournament_name: tournament.name,
@@ -603,6 +616,7 @@ async function handleExecute(req, res, tournament, staff) {
     to_seat: a.to_seat,
     chips: a.chips,
     timestamp: a.moved_at,
+    seat_ticket: issueTournamentTicket({ venueId: tournament.venue_id, tournamentId: tournament.id, entryId: a.entry_id }),
     seat_slip_reference: createSeatSlipReference({
       venueId: tournament.venue_id,
       tournamentId: tournament.id,

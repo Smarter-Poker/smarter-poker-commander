@@ -161,7 +161,7 @@ test('Chaos 2: Cashier Station QR Scan Mode selector switches default and displa
           success: true,
           data: {
             member: {
-              id: 'mem-preorder-1',
+              id: '22222222-2222-4222-8222-22222220de01',
               first_name: 'Devon',
               last_name: 'Brooks',
               member_number: 'cmd-1996-preord1',
@@ -185,7 +185,7 @@ test('Chaos 2: Cashier Station QR Scan Mode selector switches default and displa
               {
                 id: 'po-101',
                 venue_id: 990001,
-                member_id: 'mem-preorder-1',
+                member_id: '22222222-2222-4222-8222-22222220de01',
                 player_name: 'Devon Brooks',
                 total_amount: 500,
                 stage: 'racked',
@@ -223,6 +223,7 @@ test('Chaos 2: Cashier Station QR Scan Mode selector switches default and displa
   });
 
   await page.goto('/commander/cashier', { waitUntil: 'domcontentloaded' });
+  await page.getByRole('button', { name: 'More Cashier Tools', exact: true }).click();
   const modeSelect = page.getByTestId('cashier-station-scan-mode');
   await expect(modeSelect).toBeVisible({ timeout: 15000 });
   await expect(modeSelect).toHaveValue('register_tournament');

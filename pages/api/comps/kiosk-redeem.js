@@ -15,6 +15,7 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { trustedClientAddress } from '../../../src/lib/trustedClientAddress';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { cashTimeMinutes } from '../../../src/lib/commander/compRules';
@@ -24,6 +25,7 @@ import { enqueuePrintJob } from '../../../src/lib/commander/printQueue';
 import { createSignedReceiptVerification } from '../../../src/lib/commander/receiptVerification';
 import { canDo } from '../../../src/lib/commander/promotionRoles';
 import { lookupVenueMemberByScan } from '../../../src/lib/commander/memberQrLookup';
+import { emitBlockedScanSecurityAlert } from '../../../src/lib/commander/blockedScanAlert';
 
 const MAX_KIOSK_REDEEM_AMOUNT = 10000;
 
@@ -133,8 +135,7 @@ export default async function handler(req, res) {
     }
 
     // Rate limit per kiosk IP
-    const fwd = req.headers['x-forwarded-for'];
-    const ip = fwd ? fwd.split(',')[0].trim() : req.socket?.remoteAddress || '0';
+    const ip = trustedClientAddress(req);
     const rl = checkMemoryRateLimit(`kiosk-comp:${ip}`, 15, 60000);
     if (!rl.allowed) {
       return res.status(429).json({ success: false, error: 'Too Many Requests' });
@@ -151,6 +152,8 @@ export default async function handler(req, res) {
       qr_code,
       scan_input,
       venue_id: bodyVenueId,
+      table_number,
+      seat_number,
     } = body;
 
     if (!member_id || typeof member_id !== 'string' || !member_id.trim()) {
@@ -247,6 +250,17 @@ export default async function handler(req, res) {
       member,
     });
     if (!eligibility.allowed) {
+      if (eligibility.code === 'MEMBER_BANNED' || eligibility.code === 'SELF_EXCLUDED') {
+        const parsedTable = Number.isInteger(Number(table_number)) && Number(table_number) > 0 ? Number(table_number) : null;
+        await emitBlockedScanSecurityAlert(supabase, {
+          venueId: member.venue_id,
+          code: eligibility.code,
+          memberName: [member.first_name, member.last_name].filter(Boolean).join(' ').trim(),
+          memberId: member.id,
+          tableNumber: parsedTable,
+          doorLabel: parsedTable ? `Table ${parsedTable} Comp Spend` : 'Comp Kiosk Redeem',
+        });
+      }
       return res.status(eligibility.status).json({
         success: false,
         code: eligibility.code,

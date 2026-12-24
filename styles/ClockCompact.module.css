@@ -1,0 +1,35 @@
+/* Compact tournament clock: Split Clock halves and the Dealer And Floor View.
+   The frames come from TournamentClockBoard.module.css (.frame, .timeFrame,
+   .blindsFrame, .stat, .level, .status, .progress); this sheet lays them out. */
+section.pane { height: 100%; width: 100%; min-width: 0; min-height: 0; display: grid;
+  grid-template-rows: auto minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, .42fr);
+  gap: 1.4cqw; padding: 1.4cqw; container-type: size; font-family: var(--font-inter), 'Inter', 'Segoe UI', sans-serif; }
+.pane[data-compact-clock="dealer"] { grid-template-rows: auto minmax(0, 1.35fr) minmax(0, 1fr); }
+.pane:not(:has(.stats)) { grid-template-rows: auto minmax(0, 1.35fr) minmax(0, 1fr); }
+.head { display: flex; align-items: center; justify-content: space-between; gap: 2cqw; min-width: 0; padding: .6cqh 1cqw;
+  border-bottom: 1px solid #bdcbd9; background: linear-gradient(180deg, #03284c55, #00102088), var(--clock-header, transparent);
+  box-shadow: inset 0 1px 1px #ffffff38, 0 2px 4px #000b; border-radius: 9px; }
+.title { margin: 0; min-width: 0; font-size: min(4.6cqw, 5.4cqh); font-weight: 850; line-height: 1.12;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--clock-text); }
+.pane .level { font-size: min(3.4cqw, 4.4cqh); min-width: 0; flex: none; white-space: nowrap; }
+.pane .time { padding: 1cqh 4% 1.6cqh; gap: .8cqh; min-height: 0; }
+.pane .status { font-size: min(3.2cqw, 4cqh); border-radius: 999px; }
+.timerWindow { flex: 1; min-height: 0; width: 100%; display: grid; place-items: center; container-type: size; }
+.timer { font-weight: 850; line-height: .98; letter-spacing: -.04em; white-space: nowrap; font-variant-numeric: tabular-nums;
+  font-family: 'CommanderTvTabular', 'Inter', -apple-system, 'Segoe UI', sans-serif; text-shadow: 0 2px 2px #ffffff16, 0 4px 6px #0009; }
+.pane .time > [role="progressbar"] { height: max(6px, 1.2cqh); }
+.pane .blinds { font-size: min(2cqw, 2.6cqh); min-height: 0; }
+.stats { display: grid; gap: 1.4cqw; min-height: 0; }
+.pane .stat { font-size: min(1.6cqw, 1.7cqh); }
+.pane .stat strong { white-space: nowrap; }
+.pane[data-compact-clock="dealer"] .blinds { font-size: min(2.5cqw, 3.1cqh); }
+/* Split Clock: two halves side by side, stacked on a portrait screen. */
+.split { box-sizing: border-box; height: 100vh; height: 100dvh; width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.2vmin; padding: 1.2vmin; background: radial-gradient(ellipse at 50% 0%, #0c2a52 0%, #000 72%); overflow: hidden; }
+.split[data-split-clock="1"], .split[data-split-clock="0"] { grid-template-columns: minmax(0, 1fr); }
+.split[data-orientation="portrait"], :global(.cmd-tv-portrait) .split { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(2, minmax(0, 1fr)); }
+@media (orientation: portrait) { .split { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(2, minmax(0, 1fr)); } }
+.empty, .waiting { margin: 0; display: grid; place-items: center; color: #bdd0e2; font-size: 3.2vmin; font-weight: 800; }
+.waiting { border: 2px solid #445e77; border-radius: 18px; background: #050d18; box-shadow: inset 0 1px 1px #ffffff40, 0 2px 8px #000b; }
+/* Dealer And Floor View: one compact clock filling the screen or tablet frame. */
+.dealer { box-sizing: border-box; height: 100vh; height: 100dvh; width: 100%; padding: 1.2vmin; background: #000; overflow: hidden; }

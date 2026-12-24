@@ -3,6 +3,7 @@
  * Reference: IMPLEMENTATION_PHASES.md - Phase 5
  * PUT / PATCH /api/commander/promotions/[id]/awards/[awardId] - Update award (approve/pay/void)
  */
+import { awardPaysCageCash, refusePromoPayoutIfIdExpired } from '../../../../../src/lib/commander/promoPayoutIdStop';
 import { createClient } from '../../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../../src/lib/commander/venueScope';
@@ -168,6 +169,40 @@ async function updateAward(req, res, promotionId, awardId, staff) {
         await idem.fail();
         return res.status(400).json({ success: false, error: 'Can Only Pay Pending Or Approved Awards' });
       }
+      // Whether this payout writes cage cash: a promotion that cannot be read
+      // refuses (it used to pay with no cage row, so a cash award could leave
+      // the drawer and Title 31 without a ledger row).
+      let promotionReceiptName = 'Promotion Award';
+      let shouldRecordCage = awardPaysCageCash(award.award_type, null);
+      if (shouldRecordCage) {
+        const { data: promoRow, error: promoErr } = await getSupabase()
+          .from('commander_promotions')
+          .select('name, prize_type')
+          .eq('id', award.promotion_id || promotionId)
+          .maybeSingle();
+        if (promoErr) {
+          console.error('[awards] promotion lookup for cage payout failed:', promoErr.message || promoErr);
+          await idem.fail();
+          return res.status(503).json({ success: false, code: 'PROMOTION_UNAVAILABLE', error: 'Could Not Read The Promotion For This Payout, Try Again' });
+        }
+        if (promoRow) {
+          promotionReceiptName = promoRow.name || promotionReceiptName;
+          shouldRecordCage = awardPaysCageCash(award.award_type, promoRow.prize_type);
+        }
+      }
+
+      // Expired-ID stop on the cash prize (promoPayoutIdStop.js), before dual custody and any write.
+      const idStop = await refusePromoPayoutIfIdExpired(getSupabase(), req, res, {
+        venueId: award.venue_id, actorStaff: staff, route: 'promotion_award_payout',
+        winners: shouldRecordCage
+          ? [{ memberId: existingMeta.member_id || body.member_id || null, playerId: award.player_id || null, amount: Number(award.prize_value || 0) }] : [],
+        recordedKey: `promo-payout:award:${award.id}`,
+      });
+      if (!idStop.ok) {
+        await idem.fail();
+        return;
+      }
+
       const dual = await enforcePromoDualCustody(getSupabase(), req, res, {
         venueId: award.venue_id,
         amount: award.prize_value,
@@ -182,25 +217,6 @@ async function updateAward(req, res, promotionId, awardId, staff) {
       updates.metadata.receipt_paid_by_name = staff.display_name || staff.name || null;
       if (dualCustodyApprover) {
         updates.metadata = { ...updates.metadata, dual_custody: dualCustodyApprover };
-      }
-
-      // High hand and bad beat awards are recorded at their primary payout routes;
-      // non-cash promotions do not disburse cash from the cage.
-      let promotionReceiptName = 'Promotion Award';
-      let shouldRecordCage = !['high_hand', 'bad_beat'].includes(award.award_type);
-      if (shouldRecordCage) {
-        const { data: promoRow, error: promoErr } = await getSupabase()
-          .from('commander_promotions')
-          .select('name, prize_type')
-          .eq('id', award.promotion_id || promotionId)
-          .maybeSingle();
-        if (promoErr) {
-          console.error('[awards] promotion lookup for cage payout failed:', promoErr.message || promoErr);
-          shouldRecordCage = false;
-        } else if (promoRow) {
-          promotionReceiptName = promoRow.name || promotionReceiptName;
-          if (promoRow.prize_type && promoRow.prize_type !== 'cash') shouldRecordCage = false;
-        }
       }
 
       const resolvedPlayerId = eligibilityVerdict?.resolved_user_id

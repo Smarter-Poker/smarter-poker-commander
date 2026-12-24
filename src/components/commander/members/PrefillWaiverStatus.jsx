@@ -1,10 +1,17 @@
 /**
  * Add Member waiver step: shows a waiver the player pre-signed on their phone
  * at /commander/prefill (loaded with their pre-fill code), or asks for a fresh
- * signature when the club changed its waiver since they signed.
+ * signature when it cannot be used: the club changed its waiver, the member
+ * being added is not the person who signed, or it could not be checked.
  */
 import { CheckCircle2, AlertTriangle, RotateCcw } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
+
+const FRESH_SIGNATURE_REASONS = {
+  stale: 'The Club Waiver Changed Since The Player Pre-Signed It. A Fresh Signature Is Required.',
+  signer: 'The Waiver Was Signed Under A Different Name. A Fresh Signature Is Required.',
+  unverified: 'The Pre-Signed Waiver Could Not Be Checked. A Fresh Signature Is Required.',
+};
 
 function formatSignedAt(iso) {
   const ms = Date.parse(iso || '');
@@ -33,6 +40,7 @@ export default function PrefillWaiverStatus({ prefillWaiver, presigned, onResign
           Already Signed By The Player In The Lobby
         </p>
         <p className="text-[11px] text-[#BDD0E2]" data-testid="prefill-waiver-presigned-meta">
+          {prefillWaiver.signerName && (<><span>Signed By</span> {prefillWaiver.signerName} · </>)}
           <span>Version</span> {prefillWaiver.version}
           {when && (<> · <span>Signed</span> {when}</>)}
         </p>
@@ -60,17 +68,20 @@ export default function PrefillWaiverStatus({ prefillWaiver, presigned, onResign
     );
   }
 
-  if (prefillWaiver.status === 'stale') {
+  if (FRESH_SIGNATURE_REASONS[prefillWaiver.status]) {
     return (
       <div
         role="alert"
-        data-testid="prefill-waiver-stale"
+        data-testid={`prefill-waiver-${prefillWaiver.status}`}
         className="rounded-lg border border-[#EF4444]/60 bg-[#EF4444]/10 p-3 text-[11px] text-[#F2F7FF] flex items-start gap-2"
       >
         <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0 mt-0.5" aria-hidden="true" />
         <span className="space-y-0.5">
-          <span className="block">The Club Waiver Changed Since The Player Pre-Signed It. A Fresh Signature Is Required.</span>
-          {prefillWaiver.version && (
+          <span className="block">{FRESH_SIGNATURE_REASONS[prefillWaiver.status]}</span>
+          {prefillWaiver.status === 'signer' && prefillWaiver.signerName && (
+            <span className="block text-[#BDD0E2]"><span>Signed By</span> {prefillWaiver.signerName}</span>
+          )}
+          {prefillWaiver.status === 'stale' && prefillWaiver.version && (
             <span className="block text-[#BDD0E2]">
               <span>Signed Version</span> {prefillWaiver.version}
               {prefillWaiver.currentVersion && (<> · <span>Current Version</span> {prefillWaiver.currentVersion}</>)}

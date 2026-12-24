@@ -73,7 +73,7 @@ describe('Wave 5A - Dashboard (D-P0-1, D-P0-2, D-P0-3, D-P1)', () => {
 
     const src = read('pages/commander/dashboard.js');
     expect(src).toContain('if (!res.ok) return;');
-    expect(src).toContain('zonedParts(nowDate, tz)');
+    expect(readFileSync('src/lib/commander/hardStopCountdown.js', 'utf8')).toContain('zonedParts(nowDate, tz)');
     expect(src).toContain('useVenueTimeZone');
     expect(src).not.toContain('handleLogout');
   });

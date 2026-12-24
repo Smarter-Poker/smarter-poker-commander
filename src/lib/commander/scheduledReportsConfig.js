@@ -12,6 +12,7 @@ export const SCHEDULED_REPORTS = Object.freeze([
   { id: 'table_utilization', label: 'Table Utilization' },
   { id: 'waitlist_metrics', label: 'Waitlist Metrics' },
   { id: 'tax_compliance', label: 'Tax Compliance Summary' },
+  { id: 'rewards_memberships', label: 'Rewards & Memberships' },
 ]);
 export const SCHEDULED_REPORT_IDS = Object.freeze(SCHEDULED_REPORTS.map((r) => r.id));
 export const SCHEDULED_CADENCES = Object.freeze(['daily', 'weekly']);

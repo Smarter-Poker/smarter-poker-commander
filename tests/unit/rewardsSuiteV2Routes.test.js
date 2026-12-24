@@ -150,6 +150,8 @@ describe('Rewards Suite v2 — Live API Route Handlers', () => {
     state.tables.commander_members = { data: { id: MEMBER_ID, venue_id: 41, first_name: 'Alex', last_name: 'Rivera' }, error: null };
     state.tables.commander_reward_point_adjustments = (ctx) => ({ data: { id: 'adj-1', ...ctx.payload }, error: null });
     state.tables.commander_reward_tier_events = { data: [], error: null };
+    const emitted = [];
+    state.tables.commander_member_events = (ctx) => { emitted.push(...ctx.payload); return { data: [], error: null }; };
     state.rpcHandler = async (name) => {
       if (name === 'commander_member_play_rewards') {
         return { data: { configured: true, enabled: true, tier: 'VIP', tier_label: 'Black Card', points: 200, status_match_tier: 'VIP' }, error: null };
@@ -172,6 +174,11 @@ describe('Rewards Suite v2 — Live API Route Handlers', () => {
     expect(state.inserts.some((i) => i.table === 'commander_reward_point_adjustments' && i.payload.floor_tier === 'VIP')).toBe(true);
     expect(state.auditCalls).toHaveLength(1);
     expect(state.auditCalls[0].action).toBe('rewards_status_match');
+    // Phase 5: the adjustment is announced on the member event stream once.
+    expect(emitted).toEqual([expect.objectContaining({
+      venue_id: 41, event_type: 'reward.adjustment_created', subject_id: 'adj-1', dedupe_key: 'reward.adjustment_created:adj-1',
+      payload: expect.objectContaining({ source: 'status_match', points_delta: 200, floor_tier: 'VIP' }),
+    })]);
 
     // 'Standard' is never a valid status-match floor tier.
     const stdFloorRes = makeRes();

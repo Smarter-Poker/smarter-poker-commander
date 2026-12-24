@@ -67,6 +67,7 @@ export function publicWaiverFromSettings(settingsRow) {
     required: idSecurity.require_waiver_on_enroll !== false,
     version: idSecurity.waiver_version || 'v1',
     text: resolveWaiverText(idSecurity, settingsRow?.house_rules),
+    ownText: idSecurity.waiver_text,
   };
 }
 
@@ -75,19 +76,23 @@ export function publicWaiverFromSettings(settingsRow) {
  * - no pre-signed waiver on the row  -> null
  * - club no longer requires a waiver -> { status: 'not_required' } (signature dropped)
  * - version changed since signing    -> { status: 'stale', ... } (signature dropped)
+ * - signature unreadable           -> { status: 'unverified', ... } (signature dropped)
  * - otherwise                        -> { status: 'signed', version, signed_at, signature }
  */
 export function deskWaiverFromPrefillRow(row, settingsRow) {
-  if (!row || !row.waiver_signature || !row.waiver_version || !row.waiver_signed_at) return null;
+  if (!row || row.waiver_accepted !== true || !row.waiver_signature_data) return null;
+  if (!row.waiver_version || !row.waiver_signed_at || !row.waiver_signer_name) return null;
   const current = publicWaiverFromSettings(settingsRow);
   const base = {
     version: String(row.waiver_version),
+    signer_name: String(row.waiver_signer_name),
     signed_at: row.waiver_signed_at,
     current_version: current.version,
+    current_text: current.ownText,
   };
   if (!current.required) return { status: 'not_required', ...base };
   if (base.version !== current.version) return { status: 'stale', ...base };
-  const check = validatePrefillSignature(row.waiver_signature);
-  if (!check.ok) return { status: 'stale', ...base };
+  const check = validatePrefillSignature(row.waiver_signature_data);
+  if (!check.ok) return { status: 'unverified', ...base };
   return { status: 'signed', ...base, signature: check.value };
 }

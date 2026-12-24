@@ -267,7 +267,13 @@ describe('notifications', () => {
 });
 
 describe('POST /api/dealer/sessions/[id]/add-time: minutes are bounded', () => {
-  const add = (minutes) => post(R.addTime, S.dealer, { minutes }, { id: 'ts-1' });
+  const add = (minutes) => post(R.addTime, S.floor, { minutes }, { id: 'ts-1' });
+  it('restricted: a dealer never adds time', async () => {
+    const res = await post(R.addTime, S.dealer, { minutes: 60 }, { id: 'ts-1' });
+    expect(res.statusCode).toBe(403);
+    expect(res.body.error.code).toBe('TIME_AT_FRONT_DESK');
+    expect(harness.db.rpcCalls).toHaveLength(0);
+  });
   for (const bad of [100000, 721, 0.5, '90abc', true]) {
     it(`restricted: ${JSON.stringify(bad)} minutes are refused`, async () => {
       const res = await add(bad);
@@ -276,7 +282,9 @@ describe('POST /api/dealer/sessions/[id]/add-time: minutes are bounded', () => {
     });
   }
   for (const good of [30, 60, '120', 720]) {
-    it(`allowed: ${JSON.stringify(good)} minutes are added, as the tablet sends them`, async () => {
+    it(`allowed: ${JSON.stringify(good)} minutes are added from the floor`, async () => {
+      harness.db.tables.commander_table_sessions[0].member_id = 'member-bo';
+      harness.db.tables.commander_members = [{ id: 'member-bo', venue_id: 12, membership_status: 'active', membership_tier: 'standard', time_balance_minutes: 1000 }];
       const res = await add(good);
       expect(res.statusCode).toBe(200);
       expect(res.body.data.minutes_added).toBe(Number(good));

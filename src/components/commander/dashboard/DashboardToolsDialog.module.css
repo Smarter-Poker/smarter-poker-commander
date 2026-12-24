@@ -144,3 +144,297 @@
 @media (max-width: 759px) {
   .displayWall + .categoryPill { display: none; }
 }
+
+/* The approved tool panels use a horizontal artwork / title / action composition. */
+.dialog { width: min(1200px, calc(100% - 24px)); border: 2px solid #8eadc6; border-radius: 18px; background: #06131f; box-shadow: inset 0 0 0 2px #203f59, 0 0 20px #1054ae,0 30px 100px #000c; }
+.body { background: linear-gradient(145deg,#071a2a,#04111e); color: #f2f7ff; }
+.sectionHeading { border-bottom: 1px solid #2e658d; padding-bottom: 8px; }
+.sectionHeading h3 { color: #f2f7ff; border-left: 4px solid #1054AE; padding-left: 9px; }
+.sectionHeading > span { color: #dbe8f6; }
+.tools { gap: 10px; }
+.tool { display: grid; grid-template-columns: minmax(50px,34%) minmax(0,1fr); align-items: center; gap: 10px; min-height: 108px; padding: 10px; border: 1px solid #8aa9c5; border-radius: 13px; background: radial-gradient(ellipse at 16% 100%,#0a5184 0%,transparent 45%),linear-gradient(145deg,#183b58,#061827 50%,#051321); color: #fff; box-shadow: inset 0 0 2px 1px #477291,0 3px 7px #0009; }
+.tool::before { height: 2px; left: 15%; right: 15%; background: linear-gradient(90deg,transparent,#F2F7FF,transparent); box-shadow: 0 0 7px #1054AE; }
+.tool::after { content: ''; pointer-events: none; position: absolute; bottom: -1px; left: 16%; right: 18%; height: 2px; background: linear-gradient(90deg,transparent,#F2F7FF,transparent); box-shadow: 0 0 12px #1054AE; }
+.tool:hover { border-color: #e0f7ff; box-shadow: inset 0 0 0 1px #72a9d7,0 0 12px #1054ae; }
+.illustration { width: 100%; height: auto; aspect-ratio: 1; background: transparent; box-shadow: none; overflow: visible; }
+.toolArtwork { width: 100%; height: 100%; mix-blend-mode: screen; border-radius: 8px; }
+.toolCopy { display: flex; flex-direction: column; min-width: 0; gap: 8px; text-align: left; }
+.toolLabel { align-self: flex-start; max-width: 100%; font-size: 18px; color: #f3f8ff; white-space: normal; overflow-wrap: anywhere; text-align: left; text-shadow: 0 2px 3px #000; }
+.tool:hover .toolLabel { color: #fff; }
+.toolMeta { align-self: stretch; flex-wrap: wrap; min-height: 32px; padding: 5px; border: 1px solid #F2F7FF; border-radius: 7px; background: linear-gradient(#1054AE,#0c3c77 40%,#092040 70%,#146ab7); box-shadow: inset 0 1px 2px #F2F7FF,0 0 5px #1054AE; color: #fff; gap: 4px; }
+.openLabel,.lock { color: #fff; font-size: 12px; font-weight: 700; }
+.arrow { width: auto; height: auto; border: 0; border-radius: 0; background: transparent; color: #fff; }
+@media (min-width:600px) { .tool { min-height: 124px; }.toolLabel { font-size: 18px; } }
+@media (min-width:880px) {
+ .tools { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; }
+ .dialog[data-tools-category="tournaments"] .tools { grid-template-columns: repeat(2,minmax(0,1fr)); }
+ .dialog[data-tools-category="tournaments"] .tool:last-child:nth-child(odd) { grid-column: 1/-1; width: 60%; justify-self: center; grid-template-columns: minmax(75px,22%) minmax(0,1fr); }
+ .dialog[data-tools-category="displays"] .tools,.dialog[data-tools-category="reports"] .tools { grid-template-columns: repeat(4,minmax(0,1fr)); }
+ .dialog[data-tools-category="displays"] .toolLabel,.dialog[data-tools-category="reports"] .toolLabel { font-size: 15px; }
+}
+@media (max-width:599px) { .tools { grid-template-columns: 1fr; }.tool { min-height: 103px; grid-template-columns: 86px minmax(0,1fr); }.toolLabel { font-size: 18px; }.toolCopy { gap: 8px; } }
+.toolDescription { color: #d0deeb; font: 500 12px/1.25 system-ui,sans-serif; text-align: left; }
+@media(min-width:880px) { .dialog[data-tools-category="displays"] .toolLabel,.dialog[data-tools-category="reports"] .toolLabel { font-size: 16px; } }
+@media(max-width:400px) { .heroCopy h2 { white-space: normal; } }
+
+/* Desktop reference proportions: the artwork remains a fixed illustration,
+ * not a percentage of a very wide tournament card. Fit complete tool rows
+ * at ordinary laptop sizes without sacrificing individual hit targets. */
+@media (min-width: 880px) {
+  .dialog { width: min(1140px, calc(100% - 24px)); }
+  .dialog[data-tools-category="tournaments"],
+  .dialog[data-tools-category="staff"] { width: min(930px,calc(100% - 24px)); }
+  .tool { grid-template-columns: 92px minmax(0,1fr); min-height: 106px; padding: 8px; gap: 9px; border: 2px solid #a5bfd3; box-shadow: inset 0 0 0 1px #375d80,0 3px 8px #000b; }
+  .toolCopy { gap: 5px; }
+  .toolLabel { font-size: 19px; line-height: 1.1; }
+  .toolDescription { font-size: 11px; line-height: 1.2; }
+  .toolMeta { min-height: 30px; padding: 3px; }
+  .dialog[data-tools-category="tournaments"] .tool:last-child:nth-child(odd) { grid-template-columns: 92px minmax(0,1fr); width: 64%; }
+  .dialog[data-tools-category="displays"] .tool,.dialog[data-tools-category="reports"] .tool { grid-template-columns: 68px minmax(0,1fr); }
+  .dialog[data-tools-category="displays"] .toolLabel,.dialog[data-tools-category="reports"] .toolLabel { font-size: 16px; }
+}
+@media (min-width: 880px) and (max-height: 800px) {
+  .heading { min-height: 158px; }
+  .heroCopy { padding: 45px 20px 17px; }
+  .body { padding: 12px 16px 16px; }
+  .sectionHeading { margin-bottom: 9px; padding-bottom: 6px; }
+  .tools { gap: 9px; }
+  .tool { min-height: 99px; grid-template-columns: 84px minmax(0,1fr); }
+  .dialog[data-tools-category="tournaments"] .tool:last-child:nth-child(odd) { grid-template-columns: 84px minmax(0,1fr); }
+}
+/* The live 4-screen display wall must keep its original vertical separation
+ * from the title even on short laptop viewports. */
+@media (min-width: 880px) and (max-height: 800px) {
+  .heading:has(.displayWall) { min-height: 214px; }
+  .heading:has(.displayWall) .heroCopy { padding: 72px 24px 26px; }
+}
+
+/* Reports & System: the owner's approved sixth Cobalt reference.
+ * Separate real controls and copy from the reference artwork, so every route,
+ * permission state, focus target and responsive layout remains functional. */
+.dialog[data-tools-category="reports"] {
+  --dialog-height: calc(100dvh - 24px);
+  width: min(1440px, calc(100% - 32px));
+  border: 2px solid #d0e4f6;
+  border-radius: 22px;
+  background: #041422;
+  box-shadow: inset 0 0 0 2px #486981, 0 4px 12px #000b;
+}
+.dialog[data-tools-category="reports"] .heading {
+  min-height: 230px;
+  border-bottom-color: #91b1c9;
+  background: #041422;
+}
+.dialog[data-tools-category="reports"] .artwork { background: #041422; }
+.dialog[data-tools-category="reports"] .artwork img {
+  width: 100%;
+  height: 80%;
+  object-fit: contain;
+  mask-image: linear-gradient(90deg,transparent,#000 4%,#000 96%,transparent);
+}
+.dialog[data-tools-category="reports"] .artwork::after {
+  background: linear-gradient(180deg,transparent 51%,#041422cc 85%,#041422);
+}
+.dialog[data-tools-category="reports"] .heading::after {
+  height: 2px;
+  background: linear-gradient(90deg,transparent,#1054AE 44%,#e2faff 50%,#1054AE 56%,transparent);
+  box-shadow: 0 0 15px #1054AE;
+}
+.dialog[data-tools-category="reports"] .heroCopy { padding: 78px 14px 12px; }
+.dialog[data-tools-category="reports"] .heroCopy h2 {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  font-family: Arial,sans-serif;
+  font-size: clamp(23px,3vw,42px);
+  text-shadow: 0 2px 1px #9eb9cc,0 4px 5px #000;
+}
+.reportTitleArt { width: clamp(27px,4.4vw,60px); aspect-ratio: 66/52; background-position: center; background-size: contain; background-repeat: no-repeat; mix-blend-mode: screen; flex-shrink: 0; }
+.dialog[data-tools-category="reports"] .heroCopy p { font-size: 15px; margin-top: 4px; color: #eef5ff; }
+.dialog[data-tools-category="reports"] .categoryPill { font-size: 15px; min-height: 40px; padding: 8px 24px; border: 2px solid #91adc4; border-radius: 11px; }
+.dialog[data-tools-category="reports"] .close { border: 2px solid #91adc4; border-radius: 12px; }
+.dialog[data-tools-category="reports"] .body { padding: 9px 15px 24px; background: #031320; }
+.dialog[data-tools-category="reports"] .sectionHeading { border: 0; margin: 0 0 9px; padding: 0; }
+.dialog[data-tools-category="reports"] .sectionHeading h3 { font: 700 clamp(19px,2vw,28px)/1.15 Arial,sans-serif; border-left: 5px solid #1054AE; padding-left: 12px; }
+.dialog[data-tools-category="reports"] .sectionHeading > span { font: 500 16px/1.2 Arial,sans-serif; }
+.dialog[data-tools-category="reports"] .tool {
+  min-height: 115px;
+  border: 2px solid #a9c4da;
+  border-radius: 19px;
+  background: radial-gradient(ellipse at 26% 100%,#072e54,transparent 57%),linear-gradient(155deg,#071c2c,#03111e 75%,#071b30);
+  box-shadow: inset 0 0 0 1px #355c79,0 3px 5px #000b;
+}
+.dialog[data-tools-category="reports"] .tool::before,
+.dialog[data-tools-category="reports"] .tool::after {
+  background: linear-gradient(90deg,transparent,#1054AE,#ebfbff,#1054AE,transparent);
+  box-shadow: 0 0 9px #1054AE;
+}
+.dialog[data-tools-category="reports"] .toolArtwork { mix-blend-mode: normal; }
+.dialog[data-tools-category="reports"] .toolLabel { font-family: 'Arial Narrow',var(--font-rajdhani),Arial,sans-serif; font-size: 20px; font-weight: 700; line-height: 1.07; }
+.dialog[data-tools-category="reports"] .toolDescription { font-family: 'Arial Narrow',var(--font-rajdhani),Arial,sans-serif; font-size: 14px; line-height: 1.12; color: #fff; }
+.dialog[data-tools-category="reports"] .toolMeta { align-self: center; min-width: 72%; min-height: 29px; border-color: #F2F7FF; border-radius: 9px; background: linear-gradient(#1054AE,#004a92 24%,#05274e 52%,#0054a5 88%,#1054AE); box-shadow: inset 0 1px 2px #e1f8ff,0 0 5px #1054AE; }
+.dialog[data-tools-category="reports"] .openLabel { font-family: 'Arial Narrow',var(--font-rajdhani),Arial,sans-serif; font-size: 16px; line-height: 1; }
+@media(min-width: 1100px) {
+  .dialog[data-tools-category="reports"] .heading { min-height: clamp(180px,25vh,272px); }
+  .dialog[data-tools-category="reports"] .tools { gap: 9px; }
+  .dialog[data-tools-category="reports"] .tool { grid-template-columns: minmax(76px,41%) minmax(0,1fr); gap: 2px; padding: 7px 9px; min-height: 115px; }
+  .dialog[data-tools-category="reports"] .toolCopy { gap: 5px; }
+  .dialog[data-tools-category="reports"] .illustration { position: relative; height: 100px; aspect-ratio: auto; }
+  .dialog[data-tools-category="reports"] .toolArtwork { position: absolute; width: 100%; height: auto; aspect-ratio: 1; }
+
+}
+@media(min-width: 880px) and (max-width: 1099px) {
+  .dialog[data-tools-category="reports"] .tools { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .dialog[data-tools-category="reports"] .tool { grid-template-columns: 100px minmax(0,1fr); }
+}
+@media(max-width: 599px) {
+  .dialog[data-tools-category="reports"] { width: calc(100% - 16px); border-radius: 15px; }
+  .dialog[data-tools-category="reports"] .heading { min-height: 155px; }
+  .dialog[data-tools-category="reports"] .artwork img { height: 60%; }
+  .dialog[data-tools-category="reports"] .heroCopy { padding: 65px 8px 10px; }
+  .dialog[data-tools-category="reports"] .heroCopy h2 { gap: 7px; }
+  .dialog[data-tools-category="reports"] .heroCopy p { font-size: 12px; }
+  .dialog[data-tools-category="reports"] .categoryPill { font-size: 10px; min-height: 28px; padding: 5px 10px; }
+  .dialog[data-tools-category="reports"] .body { padding: 10px 9px 15px; }
+  .dialog[data-tools-category="reports"] .tool { min-height: 112px; grid-template-columns: 95px minmax(0,1fr); padding: 8px; gap: 5px; }
+  .dialog[data-tools-category="reports"] .toolLabel { font-size: 19px; }
+  .dialog[data-tools-category="reports"] .toolDescription { font-size: 13px; }
+}
+@media(max-height: 640px) {
+  .dialog[data-tools-category="reports"] .heading { min-height: 130px; }
+  .dialog[data-tools-category="reports"] .heroCopy { padding: 53px 8px 9px; }
+}
+/* Native modal focus/inert semantics are preserved; leave the independent
+ * Commander masthead visible above the approved desktop panel. */
+@media(min-width: 1100px) and (min-height: 850px) {
+  .dialog[data-tools-category="reports"] { --dialog-height: calc(100dvh - 86px); margin: 76px auto 10px; }
+  .dialog[data-tools-category="reports"]::backdrop { background: linear-gradient(to bottom,transparent 64px,#041422 64px); backdrop-filter: none; }
+}
+
+/* Five original approved category references. Keep their real card controls
+ * and responsive scrolling intact, with a wide scene and raised cobalt rim.
+ * Reports retains its separately approved reference geometry above. */
+.dialog:not([data-tools-category="reports"]) {
+  border-color: #c1d7e9;
+  background: #041422;
+  box-shadow: inset 0 1px 2px #d1e8ff, inset 0 0 0 2px #365a7b, 0 4px 12px #000b, 0 0 13px #1054ae;
+}
+.dialog:not([data-tools-category="reports"]) .heading { background: #041422; border-bottom-color: #83b1d8; }
+.dialog:not([data-tools-category="reports"]) .artwork { background: #041422; }
+.dialog:not([data-tools-category="reports"]) .artwork img {
+  width: 100%;
+  mask-image: linear-gradient(90deg,transparent,#000 4%,#000 96%,transparent);
+}
+.dialog:not([data-tools-category="reports"]) .artwork::after {
+  background: linear-gradient(180deg, #040a130d 0%, transparent 28%, #04142236 55%, #041422d9 85%, #041422);
+}
+.dialog:not([data-tools-category="reports"]) .heading::after {
+  left: 3%; right: 3%; height: 2px;
+  background: linear-gradient(90deg,transparent,#1054ae 38%,#ddfaff 50%,#1054ae 62%,transparent);
+  box-shadow: 0 0 10px #1054ae;
+}
+.dialog:not([data-tools-category="reports"]) .heroCopy h2 {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  white-space: normal;
+  font-family: Arial, sans-serif;
+  font-size: clamp(21px, 3.2vw, 40px);
+  text-shadow: 0 1px 0 #a5c5df, 0 3px 5px #010710;
+}
+.categoryTitleArt {
+  display: inline-block;
+  width: clamp(29px,3.9vw,51px);
+  aspect-ratio: 1;
+  flex: 0 0 auto;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: contain;
+  mix-blend-mode: screen;
+}
+.dialog:not([data-tools-category="reports"]) .heroCopy p { color: #eef5ff; }
+.dialog:not([data-tools-category="reports"]) .categoryPill,
+.dialog:not([data-tools-category="reports"]) .close { border-color: #a4bdd3; }
+.dialog:not([data-tools-category="reports"]) .body { background: #041422; }
+.dialog:not([data-tools-category="reports"]) .sectionHeading h3 { border-left-color: #1054AE; text-shadow: 0 1px 2px #000; }
+.dialog:not([data-tools-category="reports"]) .tool {
+  background: radial-gradient(ellipse at 26% 100%,#092c54,transparent 60%),linear-gradient(155deg,#0c2b43,#041422 52%,#06192b);
+  box-shadow: inset 0 1px 1px #c3d9ed9e, inset 0 0 0 1px #3a6082, 0 3px 7px #000b;
+}
+.dialog:not([data-tools-category="reports"]) .tool::before,
+.dialog:not([data-tools-category="reports"]) .tool::after {
+  background: linear-gradient(90deg,transparent,#1054ae,#e2faff,#1054ae,transparent);
+  box-shadow: 0 0 11px #1054ae;
+  left: 8%; right: 8%;
+}
+.dialog:not([data-tools-category="reports"]) .tool:hover,
+.dialog:not([data-tools-category="reports"]) .tool:focus-visible { border-color: #ecf9ff; box-shadow: inset 0 1px 2px #e1f8ff, 0 0 10px #1054ae, 0 3px 8px #000b; }
+.dialog:not([data-tools-category="reports"]) .toolMeta {
+  align-self: center;
+  min-width: 72%;
+  max-width: 100%;
+  padding-inline: 10px;
+  border-radius: 9px;
+  background: linear-gradient(#1054ae,#004a92 24%,#05274e 52%,#0054a5 88%,#1054ae);
+  box-shadow: inset 0 1px 2px #e1f8ff,0 0 6px #1054ae;
+}
+@media(min-width: 880px) {
+  .dialog:not([data-tools-category="reports"]) { width: min(1340px,calc(100% - 32px)); }
+  .dialog[data-tools-category="tournaments"],
+  .dialog[data-tools-category="staff"] { width: min(1080px,calc(100% - 32px)); }
+  .dialog:not([data-tools-category="reports"]) .artwork img {
+    position: absolute; top: 50%; height: auto; transform: translateY(-50%);
+  }
+  .dialog:not([data-tools-category="reports"]) .displayWall img,
+  .dialog:not([data-tools-category="reports"]) .displayWall svg {
+    height: auto;
+    aspect-ratio: 12/5;
+    top: clamp(-145px,-8vw,-65px);
+  }
+  .dialog:not([data-tools-category="reports"]) .heading:has(.displayWall)::before {
+    background: linear-gradient(180deg,transparent 54%,#04142288 72%,#041422);
+  }
+  .dialog:not([data-tools-category="reports"]) .categoryPill { font-size: 12px; padding: 7px 15px; min-height: 34px; }
+  .dialog:not([data-tools-category="reports"]) .tool { grid-template-columns: minmax(86px,min(32%,116px)) minmax(0,1fr); border-radius: 16px; }
+  .dialog[data-tools-category="tournaments"] .tool:last-child:nth-child(odd) { grid-template-columns: minmax(86px,min(24%,116px)) minmax(0,1fr); }
+  .dialog[data-tools-category="displays"] .tool { grid-template-columns: minmax(64px,min(32%,100px)) minmax(0,1fr); }
+}
+@media(max-width: 599px) {
+  .dialog:not([data-tools-category="reports"]) .heroCopy h2 { font-size: clamp(18px,5.4vw,28px); gap: 7px; }
+  .dialog:not([data-tools-category="reports"]) .toolMeta { min-width: 82%; }
+}
+/* Full-width display artwork needs extra room between the four screen labels
+ * and the title on desktop; avoid overlaying either as the image scales up. */
+@media(min-width: 1100px) {
+  .dialog:not([data-tools-category="reports"]) .heading:has(.displayWall) { min-height: 260px; }
+  .dialog:not([data-tools-category="reports"]) .displayWall img,
+  .dialog:not([data-tools-category="reports"]) .displayWall svg { top: clamp(-106px,-7.4vw,-65px); }
+}
+
+/* Keep short-desktop cards compact even when extra horizontal space exists. */
+@media(min-width: 880px) and (max-height: 800px) {
+  .dialog:not([data-tools-category="reports"]) .tool,
+  .dialog[data-tools-category="tournaments"] .tool:last-child:nth-child(odd) { grid-template-columns: minmax(64px,min(32%,84px)) minmax(0,1fr); }
+}
+
+/* Leave the artwork and fixed dismissal key clear of the scrolling list. */
+.findTool { position: relative; flex: 1; max-width: 24rem; min-width: 0; }
+.findTool svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--sd-silver); pointer-events: none; }
+.findTool input {
+  display: block; width: 100%; min-width: 0; min-height: 36px;
+  padding: 5px 10px 5px 38px; border-radius: 9px; border: 1px solid var(--sd-line);
+  background: var(--sd-ink); color: var(--sd-text); box-shadow: var(--sd-field-depth);
+  font-size: 16px;
+}
+.findTool input:focus-visible { outline: 2px solid var(--sd-ice); outline-offset: 1px; }
+.dialog .tool[hidden] { display: none; }
+.noMatches { padding: 1rem; text-align: center; color: var(--sd-silver); }
+@media (max-width: 639px) {
+  .dialog:not([data-tools-category="reports"]) .sectionHeading h3 { font-size: 20px; }
+  .dialog:not([data-tools-category="reports"]) .sectionHeading > span { font-size: 15px; }
+  .sectionHeading:has(.findTool) { flex-wrap: wrap; gap: 8px; }
+  .findTool { order: 1; flex-basis: 100%; max-width: none; }
+  .findTool input { min-height: 44px; }
+}

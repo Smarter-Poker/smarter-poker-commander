@@ -5,7 +5,7 @@
  * Rows live in db.tables[name]; filters are applied for real, so a handler
  * that forgets a filter changes rows a test can see. Supports the builder
  * calls the security handlers use: select / insert / update / delete / upsert,
- * eq / neq / ilike / in / is / or / gt / gte / lt / limit / order /
+ * eq / neq / like / ilike / in / is / or / gt / gte / lt / limit / order /
  * maybeSingle, rpc, and auth.getUser / auth.admin.*.
  *
  * fn_commander_desk_patch and fn_commander_record_tournament_payouts are
@@ -50,6 +50,24 @@ export function createMemoryDb(seed = {}) {
     row.total_visits = (row.total_visits || 0) + 1;
     if (!(last > next)) row.last_visit = p_visited_at;
     return { data: { recorded: true, total_visits: row.total_visits, last_visit: row.last_visit }, error: null };
+  };
+  // commander_member_cash_tag as migration 20261218024235 defines it: this
+  // venue's member by id, else the single member of this venue on the player
+  // account (only when no member id is given), else ''.
+  db.rpcHandlers.commander_member_cash_tag = ({ p_venue_id, p_member_id, p_player_id }) => {
+    if (db.failTables.commander_members) return { data: null, error: { message: 'commander_members unavailable' } };
+    const members = db.tables.commander_members || [];
+    const memberText = String(p_member_id ?? '').trim();
+    if (p_venue_id == null) return { data: '', error: null };
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(memberText)) {
+      const hit = members.find((m) => String(m.venue_id) === String(p_venue_id) && String(m.id).toLowerCase() === memberText.toLowerCase());
+      if (hit) return { data: `[MEMBER:${String(hit.id).toLowerCase()}]`, error: null };
+    }
+    if (memberText === '' && p_player_id) {
+      const linked = members.filter((m) => String(m.venue_id) === String(p_venue_id) && m.user_id != null && String(m.user_id) === String(p_player_id));
+      if (linked.length === 1) return { data: `[MEMBER:${String(linked[0].id).toLowerCase()}]`, error: null };
+    }
+    return { data: '', error: null };
   };
   installDeskPatch(db);
   installTournamentPayouts(db);
@@ -102,7 +120,15 @@ function evalPostgrestAtom(row, atom) {
   if (op === 'lt') return row[c] != null && row[c] < v;
   if (op === 'lte') return row[c] != null && row[c] <= v;
   if (op === 'is' && v === 'null') return row[c] === null || row[c] === undefined;
+  // `col.in.(a,b)` inside or(): PostgREST's list filter (2026-12-17, Home Games hub contract).
+  if (op === 'in') return row[c] != null && v.replace(/^\(|\)$/g, '').split(',').map((s) => s.trim().replace(/^"|"$/g, '')).includes(String(row[c]));
   return false;
+}
+
+function jsonContains(cell, want) {
+  if (Array.isArray(want)) return Array.isArray(cell) && want.every((w) => cell.some((c) => jsonContains(c, w)));
+  if (want && typeof want === 'object') return Boolean(cell) && typeof cell === 'object' && Object.entries(want).every(([k, v]) => jsonContains(cell[k], v));
+  return cell === want;
 }
 
 function evalPgImatch(cell, pattern) {
@@ -120,15 +146,31 @@ function evalPgImatch(cell, pattern) {
       ? row.metadata?.[col.slice(11)]
       : typeof col === 'string' && col.startsWith('config->>')
         ? row.config?.[col.slice(9)]
-        : row[col];
+        // Any other `column->>key` on a jsonb column (details->>device_id, ...).
+        : typeof col === 'string' && /^[a-z_]+->>[a-z_]+$/.test(col)
+          ? (row[col.split('->>')[0]] || {})[col.split('->>')[1]]
+          : row[col];
     // PostgREST accepts a JSON-encoded filter for equality on a jsonb column.
     if (kind === 'eq' && ['metadata', 'settings', 'totals'].includes(col) && cell && typeof cell === 'object' && typeof val === 'string') {
       try { return isDeepStrictEqual(cell, JSON.parse(val)); } catch { return false; }
     }
+    // jsonb @>: every key of an object, every element of a list, scalars equal.
+    if (kind === 'contains') return jsonContains(cell, val);
     if (kind === 'eq') return cell !== null && cell !== undefined && String(cell) === String(val);
     if (kind === 'neq') return String(cell) !== String(val);
-    if (kind === 'ilike') return typeof cell === 'string' && cell.toLowerCase() === String(val).toLowerCase();
+    if (kind === 'ilike') {
+      if (typeof cell !== 'string') return false;
+      // An unescaped % matches any run of characters, as in Postgres.
+      const parts = String(val).split(/(?<!\\)%/).map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+      return parts.length === 1 ? cell.toLowerCase() === String(val).toLowerCase() : new RegExp(`^${parts.join('.*')}$`, 'is').test(cell);
+    }
+    if (kind === 'like') return typeof cell === 'string' && new RegExp(`^${String(val).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*')}$`, 's').test(cell);
     if (kind === 'in') return val.map(String).includes(String(cell));
+    if (kind === 'not') {
+      if (val === 'is') return extra === null ? cell != null : cell !== extra;
+      if (val === 'in') return cell != null && !String(extra).replace(/^\(|\)$/g, '').split(',').map(v => v.replace(/^"|"$/g, '')).includes(String(cell));
+      throw new Error(`Unsupported memory DB negation: ${val}`);
+    }
     if (kind === 'is') return val === null ? (cell === null || cell === undefined) : cell === val;
     if (kind === 'gt') return cell > val;
     if (kind === 'gte') return cell >= val;
@@ -183,6 +225,15 @@ function evalPgImatch(cell, pattern) {
       }
       if (ctx.op === 'update') {
         const hit = rows.filter((r) => matches(r, ctx.filters));
+        // Opt-in: uq_commander_entries_live_seat, checked before anything changes.
+        if (db.liveSeatIndex && name === 'commander_tournament_entries') {
+          const live = (r) => ['registered', 'seated', 'active'].includes(r.status) && r.table_number != null && r.seat_number != null;
+          const after = rows.map((r) => (hit.includes(r) ? { ...r, ...ctx.payload } : r));
+          const keys = after.filter(live).map((r) => `${r.tournament_id}:${r.table_number}:${r.seat_number}`);
+          if (new Set(keys).size !== keys.length) {
+            return { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint "uq_commander_entries_live_seat"' } };
+          }
+        }
         hit.forEach((r) => Object.assign(r, ctx.payload));
         db.writes.push({ table: name, op: 'update', payload: ctx.payload, filters: ctx.filters, matched: hit.length });
         return { data: hit.map((r) => ({ ...r })), error: null };
@@ -223,9 +274,12 @@ function evalPgImatch(cell, pattern) {
       delete() { ctx.op = 'delete'; return b; },
       eq(c, v) { ctx.filters.push(['eq', c, v]); return b; },
       neq(c, v) { ctx.filters.push(['neq', c, v]); return b; },
+      like(c, v) { ctx.filters.push(['like', c, v]); return b; },
       ilike(c, v) { ctx.filters.push(['ilike', c, v]); return b; },
       filter(c, op, v) { ctx.filters.push(['filter', c, op, v]); return b; },
       in(c, v) { ctx.filters.push(['in', c, v]); return b; },
+      contains(c, v) { ctx.filters.push(['contains', c, v]); return b; },
+      not(c, op, v) { ctx.filters.push(['not', c, op, v]); return b; },
       is(c, v) { ctx.filters.push(['is', c, v]); return b; },
       or(v) { ctx.filters.push(['or', v]); return b; },
       gt(c, v) { ctx.filters.push(['gt', c, v]); return b; },

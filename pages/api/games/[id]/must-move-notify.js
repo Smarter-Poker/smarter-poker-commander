@@ -8,6 +8,15 @@
  * degrading if Twilio is unconfigured or the player has no verified phone),
  * and logs an entry to `commander_activity_log`.
  *
+ * `source: 'feeder_alert'` is the Text Player key of the feeder move alert
+ * (a main seat opened for this feeder player). It is refused unless the room
+ * switched on Settings > Waitlist & Floor > Text Feeder Players When A Main
+ * Seat Opens (OFF by default), always asks for the text, names the seat when
+ * `destination_seat` is sent, and answers `already_notified` instead of
+ * texting the same player twice for the same seat inside the grace window.
+ * No text is sent by any source while the room has Text Messages off.
+ * This route never moves a player.
+ *
  * Auth: STAFF (`guardStaff` + `denyCrossVenue` + waitlist/floor permission)
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
@@ -21,6 +30,7 @@ import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRole
 import { sendSMS, isTwilioConfigured } from '../../../../src/lib/commander/twilio';
 import { checkSmsDestination, globalSendAllowed } from '../../../../src/lib/commander/smsSendGuard';
 import { isSmsNumberSuppressed, smsStatusCallbackUrl } from '../../../../src/lib/commander/smsSafety';
+import { loadVenueSettings } from '../../../../src/lib/commander/venueSettings';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DEFAULT_GRACE_MINUTES = 5;
@@ -134,7 +144,19 @@ export default async function handler(req, res) {
       graceMinutes = parsedGrace;
     }
 
-    const sendSmsRequested = body.send_sms === true;
+    const fromFeederAlert = body.source === 'feeder_alert';
+    const sendSmsRequested = body.send_sms === true || fromFeederAlert;
+    const rawDestSeat = body.destination_seat;
+    let destinationSeat = null;
+    if (rawDestSeat !== undefined && rawDestSeat !== null && rawDestSeat !== '') {
+      destinationSeat = Number(rawDestSeat);
+      if (!Number.isInteger(destinationSeat) || destinationSeat < 1 || destinationSeat > 12) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Valid Destination Seat Number Is Required' },
+        });
+      }
+    }
 
     // 1. Load feeder game and verify venue ownership
     const { data: game, error: gameErr } = await supabase
@@ -306,12 +328,39 @@ export default async function handler(req, res) {
       });
     }
 
+    // 2b. The room's own switches. The feeder alert text is OFF unless the room turned it on, and no
+    // source sends a text while the room has Text Messages off (this route used to ignore that switch).
+    const roomSettings = await loadVenueSettings(game.venue_id, supabase);
+    if (fromFeederAlert && roomSettings.feeder_move_text_enabled !== true) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'FEEDER_TEXT_OFF', message: 'Feeder Move Texts Are Off For This Room' },
+      });
+    }
+    const priorNotice = game.settings && typeof game.settings === 'object' ? game.settings.must_move_notice : null;
+    if (fromFeederAlert && priorNotice && priorNotice.sms_sent === true
+      && String(priorNotice.seat_id || '') === String(resolvedSeatId || '')
+      && Number(priorNotice.destination_table) === resolvedDestTable
+      && (priorNotice.destination_seat ?? null) === destinationSeat
+      && Date.parse(priorNotice.expires_at) > Date.now()) {
+      return res.status(200).json({
+        success: true,
+        data: {
+          notified: true, already_notified: true, game_id: game.id, must_move_notice: priorNotice, sms_sent: false,
+          reason: 'Already Texted For This Seat',
+          message: `${resolvedPlayerName} Was Already Texted For This Seat`,
+        },
+      });
+    }
+
     // 3. Optional SMS delivery via Twilio + smsSendGuard + smsSafety (zero leaked PII)
     let smsSent = false;
     let smsReason = sendSmsRequested ? null : 'SMS Not Requested';
 
     if (sendSmsRequested) {
-      if (!isTwilioConfigured()) {
+      if (roomSettings.sms_notifications_enabled === false) {
+        smsReason = 'Text Messages Are Off In Settings';
+      } else if (!isTwilioConfigured()) {
         smsReason = 'Twilio SMS Is Not Configured';
       } else {
         const phone = await resolveVerifiedPlayerPhone(supabase, {
@@ -334,7 +383,7 @@ export default async function handler(req, res) {
                 ? 'SMS Rate Limit Reached'
                 : 'SMS Guard Temporarily Unavailable';
             } else {
-              const smsText = `Club Commander: ${resolvedPlayerName}, Your Must-Move Seat Is Open At Table ${resolvedDestTable}. Please Move Within ${graceMinutes} ${graceMinutes === 1 ? 'Minute' : 'Minutes'}.`;
+              const smsText = `Club Commander: ${resolvedPlayerName}, Your Must-Move Seat Is Open At Table ${resolvedDestTable}${destinationSeat ? ` Seat ${destinationSeat}` : ''}. Please Move Within ${graceMinutes} ${graceMinutes === 1 ? 'Minute' : 'Minutes'}.`;
               const smsRes = await sendSMS(phone, smsText, {
                 sb: supabase,
                 statusCallback: smsStatusCallbackUrl(),
@@ -368,6 +417,7 @@ export default async function handler(req, res) {
       seat_number: resolvedSeatNumber,
       seat_id: resolvedSeatId,
       destination_table: resolvedDestTable,
+      ...(destinationSeat ? { destination_seat: destinationSeat } : {}),
       notified_at: notifiedAtIso,
       grace_minutes: graceMinutes,
       expires_at: expiresAtIso,
@@ -414,6 +464,7 @@ export default async function handler(req, res) {
         notified_at: notifiedAtIso,
         expires_at: expiresAtIso,
         sms_requested: sendSmsRequested,
+        ...(fromFeederAlert ? { source: 'feeder_alert', destination_seat: destinationSeat } : {}),
         sms_sent: smsSent,
         sms_reason: smsReason,
       },

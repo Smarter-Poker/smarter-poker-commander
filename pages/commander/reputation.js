@@ -13,6 +13,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import CobaltWorkspace, { CobaltSection } from '../../src/components/commander/shared/CobaltWorkspace';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
@@ -24,6 +25,8 @@ import useDebounce from '../../src/hooks/useDebounce';
 import {
   apiData, asArray, asNumber, apiFailed, apiError, readJson
 } from '../../src/lib/commander/apiShape';
+import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../src/lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../src/lib/commander/scanFeedback';
 import styles from '../../styles/ReputationPage.module.css';
 
 export const RATING_FIELDS = [
@@ -447,6 +450,48 @@ export default function PlayerReputation() {
   const [loadError, setLoadError] = useState(null);
 
   const [searchQuery, setSearchQuery] = useState('');
+
+  // Scan Member Card QR -> Instant In-Place Reputation Filter
+  useEffect(() => {
+    const vid = getStaffData()?.venue_id || null;
+    if (!vid) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!isMemberCardScan(parsed)) return;
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+      event.preventDefault();
+      try {
+        const res = await commanderFetch('/api/commander/members/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qr_code: code, venue_id: vid, record_visit: false }),
+        });
+        const json = await readJson(res);
+        const member = apiData(json).member;
+        if (!res.ok || !json?.success || !member?.id) {
+          playScanTone('error');
+          return;
+        }
+        const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim();
+        if (fullName) {
+          playScanTone('success');
+          setSearchQuery(fullName);
+          recordScanTelemetry({
+            venueId: vid,
+            eventType: 'report_qr_filter',
+            message: `Reputation QR Filter: ${fullName}`,
+            memberId: member.id,
+          });
+        }
+      } catch {
+        playScanTone('error');
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, []);
   const [sortBy, setSortBy] = useState('highest');
   const [contextFilter, setContextFilter] = useState('all');
 
@@ -593,6 +638,7 @@ export default function PlayerReputation() {
 
   return (
     <CommanderLayout title="Player Reputation" backHref="/commander/dashboard?card=reports">
+      <CobaltWorkspace section="reports">
       <SEOHead
         title="Commander - Player Reputation"
         description="Club Commander Poker Room Management Tool."
@@ -676,7 +722,7 @@ export default function PlayerReputation() {
               )}
 
               {showFilters && (
-                <section aria-label="Find Reviewed Players" className="cmd-panel p-3">
+                <CobaltSection title="Find Reviewed Players">
                   <div className="flex flex-wrap gap-2.5">
                     <div className="relative flex-1 min-w-[14rem]">
                       <Search className="w-4 h-4 text-[#9FB3C8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
@@ -724,7 +770,7 @@ export default function PlayerReputation() {
                       </select>
                     )}
                   </div>
-                </section>
+                </CobaltSection>
               )}
 
               {pending ? (
@@ -903,6 +949,7 @@ export default function PlayerReputation() {
           </div>
         )}
       </main>
+    </CobaltWorkspace>
     </CommanderLayout>
   );
 }

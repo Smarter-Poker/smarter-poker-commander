@@ -10,6 +10,7 @@
  *  - Non-fatal, zero-PII Realtime table sync broadcasts (`broadcastTableSync`)
  */
 import { guardStaff } from './auth';
+import { afterResponse } from './afterResponse';
 import {
   DEVICE_CREDENTIAL_HEADER,
   resolveFloorCaller,
@@ -292,6 +293,21 @@ export async function resolveTableTabletCaller(req, res, supabase, options = {})
 }
 
 /**
+ * Time is sold at the front desk, never from a table tablet (owner ruling
+ * 2026-12-22). Refuses a dealer, and any request a paired tablet sends, whoever
+ * is signed in on it. Returns true if refused.
+ */
+export function denyTableAddTime(req, res, caller) {
+  const fromTablet = Boolean(readHeaderCaseInsensitive(req, DEVICE_CREDENTIAL_HEADER));
+  if (!fromTablet && String(caller?.role || '').toLowerCase() !== 'dealer') return false;
+  res.status(403).json({
+    success: false,
+    error: { code: 'TIME_AT_FRONT_DESK', message: 'Time Is Added At The Front Desk' },
+  });
+  return true;
+}
+
+/**
  * Hydrate active per-table house rules from
  * `commander_venue_settings.desk_customization.tc_config.table_house_rules[String(tableNumber)]`.
  * Accepts optional preloaded `desk_customization` to avoid redundant DB round-trips.
@@ -316,11 +332,15 @@ export async function hydrateTableHouseRules(
       if (!supabase) return fallback;
       const { data, error } = await supabase
         .from('commander_venue_settings')
-        .select('desk_customization')
+        .select('table_house_rules:desk_customization->tc_config->table_house_rules')
         .eq('venue_id', venueId)
         .maybeSingle();
       if (error) return fallback;
-      desk = data?.desk_customization || null;
+      const projectedRules =
+        data?.table_house_rules !== undefined
+          ? data.table_house_rules
+          : data?.desk_customization?.tc_config?.table_house_rules;
+      desk = projectedRules !== undefined ? { tc_config: { table_house_rules: projectedRules } } : null;
     }
 
     const tcConfig = desk && typeof desk === 'object' ? desk.tc_config : null;
@@ -421,7 +441,7 @@ export function broadcastTableSync({
       ],
     });
 
-    return Promise.resolve(
+    return afterResponse(Promise.resolve(
       fetch(`${supabaseUrl}/realtime/v1/api/broadcast`, {
         method: 'POST',
         headers: {
@@ -436,7 +456,7 @@ export function broadcastTableSync({
       .catch(() => {})
       .finally(() => {
         if (timer) clearTimeout(timer);
-      });
+      }));
   } catch {
     // Non-fatal by contract: never throw or block HTTP responses.
     return Promise.resolve();

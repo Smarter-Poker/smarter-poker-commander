@@ -7,6 +7,7 @@
  * Real handler, real auth.js, in-memory database.
  * Pre-fix run: W5C_VAULT=<path to the origin/main copy> npx vitest run <this file>
  */
+import { randomUUID } from 'node:crypto';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { harness, call, staffHeader, staffRow, installPinLimiter } from './helpers/w2cHarness';
 
@@ -41,7 +42,7 @@ function seed(existingMarkers = []) {
 }
 beforeEach(() => seed());
 
-const post = async (body) => call(vault, { method: 'POST', headers: await staffHeader(CASHIER), body: { venue_id: 12, ...body } });
+const post = async (body) => call(vault, { method: 'POST', headers: await staffHeader(CASHIER), body: { venue_id: 12, idempotency_key: randomUUID(), ...body } });
 const markers = () => harness.db.tables.commander_venue_settings[0].desk_customization.tc_config.player_markers || [];
 const drops = () => harness.db.tables.commander_venue_settings[0].desk_customization.tc_config.drop_reconciliations || [];
 

@@ -65,7 +65,13 @@ function WaiverSignaturePad({ padRef, onInkChange, disabled }) {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
   }, []);
 
-  useEffect(() => { paintBlank(); }, [paintBlank]);
+  // A pad that has just appeared is blank, whatever the page remembers: after a
+  // failed "Generate New Code" the form comes back with a new pad, and a stale
+  // "has ink" would send an empty white picture as the player's signature.
+  useEffect(() => {
+    paintBlank();
+    onInkChange(false);
+  }, [paintBlank, onInkChange]);
 
   const clear = useCallback(() => {
     paintBlank();
@@ -77,7 +83,7 @@ function WaiverSignaturePad({ padRef, onInkChange, disabled }) {
   useEffect(() => {
     if (!padRef) return undefined;
     padRef.current = {
-      encode: () => encodeSignatureCanvas(canvasRef.current),
+      encode: () => (strokeRef.current >= MIN_SIGNATURE_STROKE_PX ? encodeSignatureCanvas(canvasRef.current) : null),
       clear,
     };
     return () => { padRef.current = null; };
@@ -306,6 +312,11 @@ export default function LobbyMemberPrefillPage() {
       if (!waiverHasInk) {
         setResult(null);
         setFormError('Sign The Waiver, Or Untick I Agree To Sign At The Desk');
+        return;
+      }
+      if (!firstName.trim() || !lastName.trim()) {
+        setResult(null);
+        setFormError('Enter Your First And Last Name To Sign The Waiver');
         return;
       }
       const sig = padRef.current?.encode?.() || null;
@@ -601,7 +612,7 @@ export default function LobbyMemberPrefillPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label htmlFor="prefill-first-name" className="block text-xs text-[#BDD0E2] mb-1 flex items-center gap-1">
-                    <User className="w-3.5 h-3.5" aria-hidden="true" /> First Name (Optional)
+                    <User className="w-3.5 h-3.5" aria-hidden="true" /> First Name {waiverAgree ? '*' : '(Optional)'}
                   </label>
                   <input
                     id="prefill-first-name"
@@ -616,7 +627,7 @@ export default function LobbyMemberPrefillPage() {
                 </div>
                 <div>
                   <label htmlFor="prefill-last-name" className="block text-xs text-[#BDD0E2] mb-1">
-                    Last Name (Optional)
+                    Last Name {waiverAgree ? '*' : '(Optional)'}
                   </label>
                   <input
                     id="prefill-last-name"
@@ -668,7 +679,7 @@ export default function LobbyMemberPrefillPage() {
                     key={padNonce}
                     padRef={padRef}
                     disabled={submitting}
-                    onInkChange={(ink) => { setWaiverHasInk(ink); setFormError(''); }}
+                    onInkChange={setWaiverHasInk}
                   />
                 </div>
               )}

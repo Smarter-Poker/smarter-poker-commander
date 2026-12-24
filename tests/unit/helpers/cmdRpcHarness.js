@@ -1087,9 +1087,7 @@ export function displayHeartbeatTelemetry(db, a = {}) {
     : null;
   if (telemetryObj) {
     const candidate = { ...baseCfg, telemetry: telemetryObj };
-    if (JSON.stringify(candidate).length <= 4000) {
-      row.config = candidate;
-    }
+    row.config = candidate; // The installed RPC uses jsonb_set even after a photo capture.
   }
   row.is_online = true;
   row.last_heartbeat = nowIso;
@@ -1156,6 +1154,13 @@ export function installDisplayHeartbeatTelemetry(db) {
 }
 
 export function installPhase4AtomicRpcs(db) {
+  db.rpcHandlers.commander_update_tv_observations = ({ p_venue_id, p_device_id, p_expected, p_next }) => {
+    const row = db.tables.commander_table_displays?.find(d =>
+      String(d.venue_id) === String(p_venue_id) && d.device_id === p_device_id);
+    if (!row || JSON.stringify(row.config ?? null) !== JSON.stringify(p_expected)) return { data: false, error: null };
+    row.config = { ...row.config, ...p_next };
+    return { data: true, error: null };
+  };
   installCompLiabilityAging(db);
   installJackpotLedgerMutate(db);
   installPromoPayoutAtomic(db);

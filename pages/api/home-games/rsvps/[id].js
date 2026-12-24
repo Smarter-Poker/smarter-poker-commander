@@ -72,6 +72,8 @@ import {
   rsvpMembershipTransition,
 } from '../../../../src/lib/home-games/membershipBoundary';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { respondToHomeGamesDbError } from '../../../../src/lib/home-games/homeGamesDbError';
+import { noteHomeGameAddressViews } from '../../../../src/lib/commander/homeGameAddressViews';
 
 let _supabase = null;
 function getSupabase() {
@@ -250,13 +252,13 @@ export default async function handler(req, res) {
       // address. Approval is response 'yes' AND is_confirmed, as the approve
       // action writes them.
       const includeAddress = isGroupStaff || isEventHost || (isSelf && rsvp.is_confirmed === true && rsvp.response === 'yes');
+      const viewerEvent = includeAddress ? event : { ...event, address: null };
+      await noteHomeGameAddressViews(supabase, { viewerId: caller.id, games: viewerEvent, source: 'route' });
       return res.json({
         success: true,
         data: {
           rsvp,
-          event: includeAddress
-            ? { ...event }
-            : { ...event, address: null },
+          event: viewerEvent,
           group,
         },
       });
@@ -280,6 +282,7 @@ export default async function handler(req, res) {
         .delete()
         .eq('id', id);
       if (error) {
+        if (respondToHomeGamesDbError(res, error)) return;
         return res.status(500).json({ success: false, error: 'Internal Server Error' });
       }
       return res.json({ success: true });
@@ -301,6 +304,7 @@ export default async function handler(req, res) {
           .delete()
           .eq('id', id);
         if (error) {
+          if (respondToHomeGamesDbError(res, error)) return;
           return res.status(500).json({ success: false, error: 'Internal Server Error' });
         }
         return res.json({ success: true, data: { action, removed: true, rsvp_id: id } });
@@ -351,6 +355,7 @@ export default async function handler(req, res) {
         if (respondToMembershipRpcError(res, updErr)) return;
         try { reportApiError(updErr, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
         console.error('[rsvps/[id]] update failed:', updErr.message || updErr);
+        if (respondToHomeGamesDbError(res, respondToMembershipRpcError) || respondToHomeGamesDbError(res, updErr)) return;
         return res.status(500).json({ success: false, error: 'Database Error' });
       }
       if (!updated) {
@@ -394,6 +399,7 @@ export default async function handler(req, res) {
 
   } catch (err) {
     console.warn('[pages/api/commander/home-games/rsvps/[id].js]', err);
+    if (respondToHomeGamesDbError(res, err)) return;
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
@@ -577,12 +583,16 @@ async function dispatchRequesterNotification(supabase, ctx) {
     `\n\nGame page: ${slugUrl}`;
 
   try {
-    await sendDirectMessageBetweenUsers(supabase, {
+    const sent = await sendDirectMessageBetweenUsers(supabase, {
       fromUserId: host_user_id,
       toUserId: requester_user_id,
       content: dmContent,
       messageType: 'text',
     });
+    // The message carries the address to the guest, not to the host who sent it.
+    if (sent?.messageId) {
+      await noteHomeGameAddressViews(supabase, { viewerId: requester_user_id, games: event, source: 'route' });
+    }
   } catch (e) {
       try { reportApiError(e, null); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[rsvps/[id]] DM dispatch threw:', e?.message || e);

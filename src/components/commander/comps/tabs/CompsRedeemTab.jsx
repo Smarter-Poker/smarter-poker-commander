@@ -175,7 +175,7 @@ export default function CompsRedeemTab({ ctx }) {
                     selected={redeemAmount === String(amt)}
                     disabled={amt > memberCompBalance}
                     onClick={() => setRedeemAmount(String(amt))}
-                    className="py-2 text-sm font-semibold justify-center"
+                    className="px-1.5 py-2 text-sm font-semibold justify-center"
                   >
                     ${amt}
                   </SatinChip>

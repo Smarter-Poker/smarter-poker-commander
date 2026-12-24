@@ -75,7 +75,7 @@ for (const viewport of [{width:393,height:430},{width:768,height:620}]) {
     // Short visual viewport represents the space remaining above the keyboard.
     await page.setViewportSize(viewport);
     await page.goto(`${base}/players`);
-    await page.getByPlaceholder('Search Players Or Ticket Number').fill('AABBEE11');
+    await page.getByLabel('Search Players Or Ticket Number', { exact: true }).fill('AABBEE11');
     await page.getByRole('button',{name:/Sam Flooor/}).click();
     await page.getByRole('button',{name:'Correct Ticket Name'}).click();
     await page.getByLabel('Ticket Name', { exact:true }).fill('Sam Floor');

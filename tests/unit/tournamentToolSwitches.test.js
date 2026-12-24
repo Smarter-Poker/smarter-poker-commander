@@ -61,11 +61,21 @@ describe('tool registry', () => {
 describe('GET/PUT /api/commander/tournaments/tool-switches', () => {
   beforeEach(() => seed());
 
-  it('lists every tool as on for a room that never switched anything', async () => {
+  it('lists every tool as on for a room that never switched anything, except one that messages players', async () => {
     const res = await call(switchesApi, { method: 'GET', headers: await staffHeader(FLOOR) });
     expect(res.statusCode).toBe(200);
-    expect(res.body.data.tools.every((t) => t.enabled)).toBe(true);
+    expect(res.body.data.tools.filter((t) => !t.enabled).map((t) => t.key)).toEqual(['player_reminders']);
     expect(res.body.data.switches).toEqual({});
+  });
+
+  it('a tool that messages players is off until a manager turns it on', async () => {
+    expect(isToolOn({}, 'player_reminders')).toBe(false);
+    expect(isToolOn(null, 'player_reminders')).toBe(false);
+    const on = await call(switchesApi, { method: 'PUT', headers: await staffHeader(MANAGER), body: { key: 'player_reminders', enabled: true } });
+    expect(on.statusCode).toBe(200);
+    expect(harness.db.tables.commander_venue_settings[0].desk_customization.tournament_tools).toEqual({ player_reminders: true });
+    const off = await call(switchesApi, { method: 'PUT', headers: await staffHeader(MANAGER), body: { key: 'player_reminders', enabled: false } });
+    expect(off.body.data.tools.find((t) => t.key === 'player_reminders').enabled).toBe(false);
   });
 
   it('lets a manager switch one tool off and back on without touching other room settings', async () => {

@@ -19,7 +19,10 @@ import {
   makeIdempotencyKey,
   printPromoPayoutSlip,
 } from '../../../lib/commander/promoPayoutSlip';
+import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../../lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../../lib/commander/scanFeedback';
 import DrawingRecordModal from './DrawingRecordModal';
+import usePromoIdExpiredStop, { idOverridePayload } from './usePromoIdExpiredStop';
 
 const PromoDualCustodyModal = dynamic(
   () => import('./PromoDualCustodyModal'),
@@ -57,6 +60,7 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
   // View Drawing Record (2026-12-11): the draw whose record is open.
   const [recordDraw, setRecordDraw] = useState(null);
   const [dualCustodyChallenge, setDualCustodyChallenge] = useState(null);
+  const idStop = usePromoIdExpiredStop();
   const [dualCustodyError, setDualCustodyError] = useState('');
 
   // The rules form follows what the server last returned for this drawing.
@@ -92,6 +96,66 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
   }, [selectedId]);
 
   useEffect(() => { load(); }, [load]);
+
+  // Direct Member QR Scan -> Immediately Add Drawing Ticket Entry For Scanned Player
+  useEffect(() => {
+    if (!selectedId || !venueId) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!isMemberCardScan(parsed)) return;
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+      event.preventDefault();
+      try {
+        const res = await commanderFetch('/api/commander/members/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qr_code: code, venue_id: venueId, record_visit: false }),
+        });
+        const json = await readJson(res);
+        const member = apiData(json).member;
+        if (!res.ok || !json?.success || !member?.id) {
+          playScanTone('error');
+          setMsg({ ok: false, text: errText(json, 'Member Card Not Recognized') });
+          return;
+        }
+        const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Player';
+        const ticketCount = Math.max(1, parseInt(tickets, 10) || 1);
+        const addRes = await commanderFetch(`/api/commander/promotions/${selectedId}/drawing`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'add_entry',
+            member_id: member.id,
+            player_name: fullName,
+            tickets: ticketCount,
+          }),
+        });
+        const addJson = await readJson(addRes);
+        if (!addRes.ok || !addJson?.success) {
+          playScanTone('error');
+          setMsg({ ok: false, text: errText(addJson, 'Could Not Add Drawing Entry') });
+          return;
+        }
+        playScanTone('success');
+        setMsg({ ok: true, text: `Added ${ticketCount} Drawing Ticket${ticketCount === 1 ? '' : 's'} For ${fullName}` });
+        recordScanTelemetry({
+          venueId,
+          eventType: 'promo_voucher_claim',
+          message: `Drawing QR Entry: ${fullName} (+${ticketCount})`,
+          memberId: member.id,
+        });
+        load();
+        onChanged?.();
+      } catch {
+        playScanTone('error');
+        setMsg({ ok: false, text: 'Network Error Adding Drawing Entry' });
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [selectedId, venueId, tickets, load, onChanged]);
 
   useEffect(() => {
     const q = query.trim();
@@ -150,7 +214,7 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
     await act('set_rules', { hours_per_ticket: hours, exclude_previous_winners: rulesDraft.excludeWinners }, 'rules');
   };
 
-  const executePayAward = async (awardId, winnerName, prizeValue, { idempotencyKey, approverPin } = {}) => {
+  const executePayAward = async (awardId, winnerName, prizeValue, { idempotencyKey, approverPin, idOverride } = {}) => {
     const key = idempotencyKey || makeIdempotencyKey();
     setBusy(`pay-${awardId}`);
     setMsg(null);
@@ -158,6 +222,7 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
     try {
       const payload = { action: 'pay' };
       if (approverPin) payload.approver_pin = approverPin;
+      Object.assign(payload, idOverridePayload(idOverride));
       const res = await commanderFetch(`/api/commander/promotions/${selectedId}/awards/${awardId}`, {
         method: 'PATCH',
         headers: {
@@ -167,12 +232,14 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
         body: JSON.stringify(payload),
       });
       const json = await readJson(res);
+      if (idStop.ask(json, { detail: `Pay ${money(prizeValue)} To ${winnerName || 'Winner'}`, retry: (ov) => executePayAward(awardId, winnerName, prizeValue, { idempotencyKey: key, approverPin, idOverride: ov }) })) return;
       if (isDualCustodyRequired(res, json)) {
         setDualCustodyChallenge({
           awardId,
           winnerName,
           prizeValue,
           idempotencyKey: key,
+          idOverride,
           threshold: extractDualCustodyThreshold(json),
         });
         return;
@@ -183,10 +250,15 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
           setDualCustodyError(message);
           return;
         }
+        if (idOverride) {
+          idStop.fail(message);
+          return;
+        }
         throw new Error(message);
       }
       setDualCustodyChallenge(null);
       setDualCustodyError('');
+      idStop.close();
       setMsg({ ok: true, text: 'Winner Paid And Recorded In The Cage' });
       await load();
       onChanged?.();
@@ -488,6 +560,7 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
           onClose={() => setRecordDraw(null)}
         />
       )}
+      {idStop.modal}
       {dualCustodyChallenge && (
         <PromoDualCustodyModal
           open={Boolean(dualCustodyChallenge)}
@@ -501,7 +574,7 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
             dualCustodyChallenge.awardId,
             dualCustodyChallenge.winnerName,
             dualCustodyChallenge.prizeValue,
-            { idempotencyKey: dualCustodyChallenge.idempotencyKey, approverPin: pin }
+            { idempotencyKey: dualCustodyChallenge.idempotencyKey, approverPin: pin, idOverride: dualCustodyChallenge.idOverride }
           )}
           onCancel={() => { setDualCustodyChallenge(null); setDualCustodyError(''); }}
         />

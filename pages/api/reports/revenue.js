@@ -3,6 +3,7 @@
  * GET /api/commander/reports/revenue?venue_id=X&range=today|week|month|quarter|custom&start=&end=
  * Returns revenue breakdown: time charges, memberships, tournament fees/add-ons, payment split, comps
  */
+// Auth: STAFF (guardManager) - venue manager or owner revenue report
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -16,6 +17,7 @@ import { isCompAwardReversal } from '../../../src/lib/commander/compVoids';
 import { readVenueAdjustmentsDelta } from '../../../src/lib/commander/accountingPeriodLock';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { readSnapshotRows } from '../../../src/lib/commander/cageReport';
+import { computeLeagueEscrowReconciliation, loadVenueLeagueEscrowSummary } from '../../../src/lib/commander/leagueEscrow';
 
 let _supabase = null;
 function getSupabase() {
@@ -305,6 +307,15 @@ export default async function handler(req, res) {
     const adjustmentsNetDelta = adjustmentsSummary?.adjustments_net_delta || 0;
     const adjustedTotalRevenue = roundMoney(totalRevenue + adjustmentsNetDelta);
 
+    let leagueEscrow = null;
+    try {
+      leagueEscrow = await loadVenueLeagueEscrowSummary(getSupabase(), venueId, { sinceIso: start, untilIso: end });
+    } catch (escrowErr) {
+      console.warn('[reports/revenue] league escrow summary unavailable:', escrowErr?.message || escrowErr);
+      const fallback = computeLeagueEscrowReconciliation();
+      leagueEscrow = { ...fallback, period_filtered: true, cumulative: fallback };
+    }
+
     return res.status(200).json({
       success: true,
       data: {
@@ -361,6 +372,7 @@ export default async function handler(req, res) {
           by_category: compsByCategory,
         },
         daily_chart: dailyData,
+        league_escrow: leagueEscrow,
       },
     });
   } catch (err) {

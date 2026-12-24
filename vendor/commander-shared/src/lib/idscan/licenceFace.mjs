@@ -265,6 +265,9 @@ function buildDateTruncator(labels) {
 }
 
 function dateFor(lines, labels) {
+    // Recognize a number/letter field label joined to its printed value.
+    // Keep explicit labels so expiry never steals an issue or birth date.
+    lines = lines.map((line) => line.replace(/\b(4[ab])(?=(?:EXP(?:IRES|IRATION)?|ISS(?:UED)?|\d{1,2}\s*[/.-]\s*\d))/gi, '$1 '));
     const truncate = buildDateTruncator(labels);
     for (const label of labels) {
         const found = valueFor(lines, [label], (val, lineIdx, isNextLine) => {
@@ -528,6 +531,16 @@ function isPlausibleNameValue(value) {
 }
 
 function findNames(lines) {
+    // OCR may glue the printed numbered labels to their values or combine
+    // both name rows. Split only an explicitly numbered name line; do not
+    // turn arbitrary unlabelled text or an address into an identity.
+    lines = lines.flatMap((line) => {
+        const numbered = line.match(/^([12])\s*[:.]?\s*([A-Za-z][A-Za-z' -]*?)(?=\s+(?:[12]\s*[:.]?\s*[A-Za-z]|(?:[34]\b|4[abd]\b|DOB\b|EXP\b|ISS\b))|$)(.*)$/i);
+        if (!numbered) return [line];
+        const rest = numbered[3].trim();
+        const other = rest.match(/^([12])\s*[:.]?\s*([A-Za-z][A-Za-z' -]*?)\s*$/);
+        return [`${numbered[1]} ${numbered[2].trim()}`, ...(other ? [`${other[1]} ${other[2].trim()}`] : [])];
+    });
     let last = cleanName(valueFor(lines, ['1', 'LN', 'FAMILY NAME', 'LAST NAME', 'SURNAME'], isPlausibleNameValue)?.value);
     let first = cleanName(valueFor(lines, ['2', 'FN', 'GIVEN NAMES', 'FIRST NAME'], isPlausibleNameValue)?.value);
     let middle = '';

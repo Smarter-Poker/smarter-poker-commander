@@ -320,7 +320,7 @@ test('All major wall TV displays fit cleanly inside Fire TV 960x540 with zero sc
   }
 });
 
-test('Dealer Rotation stays in a locked bottom frame and Waiting List joins sit at the top right', async ({ page, context, baseURL }) => {
+test('Dealer Rotation stays in a locked bottom frame and the Waiting List QR sits beside the announcements', async ({ page, context, baseURL }) => {
   await installTournamentClockRoom(context, baseURL);
 
   for (const [vw, vh] of [[960, 540], [1920, 1080]] as const) {
@@ -335,8 +335,7 @@ test('Dealer Rotation stays in a locked bottom frame and Waiting List joins sit 
       await expect(bar, `${name} @ ${vw}x${vh}: bottom bar visible`).toBeVisible({ timeout: 30_000 });
       const dealerStrip = bar.getByRole('complementary', { name: 'Dealer Rotation And Table Breaks' });
       await expect(dealerStrip, `${name} @ ${vw}x${vh}: dealer rotation inside bottom bar`).toContainText('Dealer Rotation');
-      const attribution = name === 'waitlist' ? page.getByRole('group', { name: 'Mobile Waiting List' }) : bar;
-      await expect(attribution.locator('[data-tv-powered-by="1"]')).toHaveText(
+      await expect(bar.locator('[data-tv-powered-by="1"]')).toHaveText(
         name === 'waitlist' ? 'Powered By Smarter.Poker' : 'Powered By Smarter Poker'
       );
       if (name === 'clock-display') {
@@ -348,6 +347,14 @@ test('Dealer Rotation stays in a locked bottom frame and Waiting List joins sit 
           const style = getComputedStyle(panel);
           return style.getPropertyValue('--clock-qr-width').trim() === style.width;
         }), { message: 'Footer column tracks the fitted Live Updates panel' }).toBe(true);
+      } else {
+        const footer = page.getByLabel('Player Display Footer', { exact: true });
+        await expect(footer.locator('[data-tv-bottom-bar="1"]')).toBeVisible();
+        await expect(footer.getByLabel('Room Announcements', { exact: true })).toBeVisible();
+        const mobile = footer.getByRole('group', { name: 'Mobile Waiting List' });
+        await expect(mobile.getByRole('link').locator('svg')).toHaveAttribute('data-qr-grid-ready', 'true');
+        await expect(page.locator('header [aria-label="Mobile Waiting List"]')).toHaveCount(0);
+        await expect(page.locator('[data-tv-powered-by="1"]')).toHaveCount(1);
       }
 
       const geom = await page.evaluate(() => {
@@ -358,7 +365,10 @@ test('Dealer Rotation stays in a locked bottom frame and Waiting List joins sit 
         const frameStyle = getComputedStyle(frame);
         const scale = frameRect.width / (frame as HTMLElement).offsetWidth;
         const frameBottom = frameRect.bottom - (parseFloat(frameStyle.borderBottomWidth || '0') + parseFloat(frameStyle.paddingBottom || '0')) * scale;
-        const qr = frame.querySelector('header [aria-label="Mobile Waiting List"] a')?.getBoundingClientRect();
+        const footer = bar.closest('[aria-label="Player Display Footer"]');
+        const qr = footer?.querySelector('[aria-label="Mobile Waiting List"] a')?.getBoundingClientRect();
+        const ticker = footer?.querySelector('[aria-label="Room Announcements"]')?.getBoundingClientRect();
+        const queues = frame.querySelector('[aria-label="Game Queues"]')?.getBoundingClientRect();
         const d = document.querySelector('[data-tv-bottom-bar="1"] aside')!.getBoundingClientRect();
         const powered = document.createRange();
         powered.selectNodeContents(document.querySelector('[data-tv-powered-by="1"]')!);
@@ -368,7 +378,9 @@ test('Dealer Rotation stays in a locked bottom frame and Waiting List joins sit 
           .filter((el) => !el.contains(document.querySelector('[data-tv-bottom-bar="1"]')))
           .every((el) => el.getBoundingClientRect().top < b.bottom - 1);
         return {
-          frameBottom, frameTop: frameRect.top, qrRight: qr?.right, qrLeft: qr?.left, qrTop: qr?.top, qrBottom: qr?.bottom,
+          frameBottom, qrRight: qr?.right, qrLeft: qr?.left, qrTop: qr?.top, qrBottom: qr?.bottom,
+          queuesBottom: queues?.bottom, tickerRight: ticker?.right,
+          tickerCenterY: ticker ? (ticker.top + ticker.bottom) / 2 : null,
           vh: window.innerHeight,
           vw: window.innerWidth,
           barBottom: b.bottom,
@@ -390,18 +402,18 @@ test('Dealer Rotation stays in a locked bottom frame and Waiting List joins sit 
       // Locked to the very bottom edge of the viewport (nothing under it)
       expect(Math.abs(geom.barBottom - geom.frameBottom), `${name} @ ${vw}x${vh}: bottom bar flush with bottom edge`).toBeLessThanOrEqual(4);
       expect(geom.nothingBelow, `${name} @ ${vw}x${vh}: nothing appears under the bottom bar`).toBe(true);
+      expect(geom.poweredTop).toBeGreaterThanOrEqual(geom.barTop - 1);
+      expect(geom.poweredBottom).toBeLessThanOrEqual(geom.barBottom + 1);
+      expect(geom.poweredLeft).toBeGreaterThanOrEqual(geom.dealerRight - 1);
+      expect(Math.abs(geom.dealerCenterY - geom.poweredCenterY), `${name} @ ${vw}x${vh}: same row as Dealer Rotation`).toBeLessThanOrEqual(8);
       if (name === 'waitlist') {
-        await expect(bar.locator('[data-tv-powered-by="1"]')).toHaveCount(0);
-        expect(Math.abs(geom.poweredCenterY - (geom.qrTop! + geom.qrBottom!) / 2)).toBeLessThanOrEqual(4);
-        expect(geom.qrLeft).toBeGreaterThanOrEqual(geom.poweredRight - 1);
+        expect(Math.abs(geom.tickerCenterY! - (geom.qrTop! + geom.qrBottom!) / 2)).toBeLessThanOrEqual(4);
+        expect(geom.qrLeft).toBeGreaterThanOrEqual(geom.tickerRight! - 1);
         expect(geom.barRight - geom.qrRight!).toBeLessThanOrEqual(30);
-        expect(geom.qrTop).toBeGreaterThanOrEqual(geom.frameTop - 1);
+        expect(geom.qrRight).toBeLessThanOrEqual(geom.barRight + 1);
+        expect(geom.qrTop).toBeGreaterThanOrEqual(geom.queuesBottom! - 1);
         expect(geom.qrBottom).toBeLessThan(geom.barTop);
       } else {
-        expect(geom.poweredTop).toBeGreaterThanOrEqual(geom.barTop - 1);
-        expect(geom.poweredBottom).toBeLessThanOrEqual(geom.barBottom + 1);
-        expect(geom.poweredLeft).toBeGreaterThanOrEqual(geom.dealerRight - 1);
-        expect(Math.abs(geom.dealerCenterY - geom.poweredCenterY), `${name} @ ${vw}x${vh}: same row as Dealer Rotation`).toBeLessThanOrEqual(8);
         expect(geom.clockQrCenterX, 'The clock has a Live Updates panel').not.toBeNull();
         expect(geom.poweredTop).toBeGreaterThanOrEqual(geom.clockQrBottom!);
         expect(Math.abs((geom.poweredLeft + geom.poweredRight) / 2 - geom.clockQrCenterX!)).toBeLessThan(2);
@@ -624,7 +636,7 @@ test('clock conveyors retain motion across polls and fill short leader lists by 
   const seam = await leaders.evaluate(el => {
     const track = el.firstElementChild as HTMLElement;
     const groups = Array.from(track.children) as HTMLElement[];
-    const end = new DOMMatrix((track.getAnimations()[0].effect!.getKeyframes().at(-1) as Keyframe).transform as string);
+    const end = new DOMMatrix(((track.getAnimations()[0].effect as KeyframeEffect).getKeyframes().at(-1) as Keyframe).transform as string);
     return { first:groups[0].textContent, second:groups[1].textContent,
       distance:Math.abs(end.m41), length:parseFloat(getComputedStyle(groups[0]).width) };
   });
@@ -753,11 +765,12 @@ for (const dpr of [1, 2]) {
     await installTournamentClockRoom(context, origin, { tournamentId: id, remainingSeconds: 386, defaultTheme: true });
     const page = await context.newPage();
     await page.goto(`${origin}/commander/tournaments/${id}/clock-display?venue_id=${TV_VENUE_ID}`);
-    const qr = page.getByRole('img', { name: 'Live Tournament Public Page QR Code', exact: true });
+    const qr = page.getByRole('img', { name: 'Live Tournament Phone View QR Code', exact: true });
     await expect(qr).toBeVisible();
     await expect.poll(() => qr.evaluate(el => el instanceof HTMLImageElement ? el.complete && el.naturalWidth > 0 : el.getAttribute('data-qr-grid-ready') === 'true')).toBe(true);
-    const target = `${origin}/commander/tournaments/${id}/public`;
-    const svgGrid = page.locator('svg[aria-label="Live Tournament Public Page QR Code"]');
+    // Phase 5 (2026-12-13): the clock QR opens the phone view.
+    const target = `${origin}/commander/tournaments/${id}/phone`;
+    const svgGrid = page.locator('svg[aria-label="Live Tournament Phone View QR Code"]');
     await page.evaluate(async () => { await document.fonts.ready; window.dispatchEvent(new Event('resize')); });
     await expect.poll(() => svgGrid.evaluate(el => {
       const r=el.getBoundingClientRect();
@@ -774,7 +787,7 @@ for (const dpr of [1, 2]) {
     expect(Math.abs(shiftedSize.height-priorSize.height)).toBeLessThan(.1);
     for (const viewport of [{ width: 960, height: 540 }, { width: 959, height: 539 }, { width: 960, height: 484 }, { width: 1280, height: 720 }]) {
       await page.setViewportSize(viewport);
-      const svg = page.locator('svg[aria-label="Live Tournament Public Page QR Code"]');
+      const svg = page.locator('svg[aria-label="Live Tournament Phone View QR Code"]');
       await expect.poll(() => svg.evaluate(el => {
         const r = el.getBoundingClientRect(), modules = (el as SVGSVGElement).viewBox.baseVal.width;
         const canvas = document.querySelector('[data-tv-stage-canvas]')!.getBoundingClientRect();
@@ -837,7 +850,7 @@ for (const dpr of [1, 2]) {
     }
     for (const rotation of [90, 270]) {
       await page.goto(`${origin}/commander/tournaments/${id}/clock-display?venue_id=${TV_VENUE_ID}&rotation=${rotation}&orientation=portrait`);
-      const svg = page.locator('svg[aria-label="Live Tournament Public Page QR Code"]');
+      const svg = page.locator('svg[aria-label="Live Tournament Phone View QR Code"]');
       await expect.poll(() => svg.evaluate((el, expectedRotation) => {
         const r=el.getBoundingClientRect(), modules=(el as SVGSVGElement).viewBox.baseVal.width;
         return document.querySelector('[data-tv-stage-canvas]')?.getAttribute('data-tv-stage-rotation') === String(expectedRotation) && r.width*devicePixelRatio/modules >= 2.99 && Math.abs(r.left*devicePixelRatio-Math.round(r.left*devicePixelRatio)) < .02 && Math.abs(r.top*devicePixelRatio-Math.round(r.top*devicePixelRatio)) < .02;

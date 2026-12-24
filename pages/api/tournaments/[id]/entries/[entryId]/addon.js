@@ -4,6 +4,7 @@
  * Processes an add-on for a tournament player
  * Adds chips, sets addon_taken flag (one-time only)
  */
+import { isReplayedTournamentCharge } from '../../../../../../src/lib/commander/tournamentChargeReplay';
 import { createClient } from '../../../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../../../src/lib/apiRateLimit';
@@ -11,6 +12,7 @@ import { parseBlindStructure } from '../../../../../../src/lib/parseBlindStructu
 import { reportApiError } from '../../../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
 import { refuseIfDayClosed } from '../../../../../../src/lib/commander/closedDayGuard';
+import { refuseTournamentChargeIfIdExpired } from '../../../../../../src/lib/commander/expiredIdStop';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
 import { broadcastTableSync } from '../../../../../../src/lib/commander/tableTabletAuth';
 
@@ -163,14 +165,21 @@ export default async function handler(req, res) {
       }
       if (!entry) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Entry Not Found' } });
 
+      const idempotencyKey = typeof req.body?.idempotency_key === 'string' && req.body.idempotency_key.trim()
+        ? req.body.idempotency_key.trim().slice(0, 200)
+        : null;
+      // A resubmitted key that was already charged goes straight to the RPC's
+      // replay (original result, no second charge) instead of failing a pre-check.
+      const isReplay = await isReplayedTournamentCharge(getSupabase(), { tournamentId, entryId, kind: 'addon', idempotencyKey });
+
       // Only a player in a chair can take an add-on: add-ons are sold at the
       // break, chips are pushed to the seat, and the add-on window has always
       // closed before a multi-day day ends. 'bagged' excluded on purpose.
-      if (!['active', 'seated'].includes(entry.status)) {
+      if (!isReplay && !['active', 'seated'].includes(entry.status)) {
         return res.status(400).json({ success: false, error: { code: 'PLAYER_NOT_ACTIVE', message: 'Player Must Be Active To Take Add-On' } });
       }
 
-      if (entry.addon_taken) {
+      if (!isReplay && entry.addon_taken) {
         return res.status(400).json({ success: false, error: { code: 'ADDON_ALREADY_TAKEN', message: 'Player Has Already Taken Their Add-On' } });
       }
 
@@ -189,9 +198,12 @@ export default async function handler(req, res) {
       //
       // idempotency_key is optional; on a resubmission the ORIGINAL cash
       // transaction is returned with success and nothing moves again.
-      const idempotencyKey = typeof req.body?.idempotency_key === 'string' && req.body.idempotency_key.trim()
-        ? req.body.idempotency_key.trim().slice(0, 200)
-        : null;
+
+      // Expired-ID stop for Title 31 cash (2026-12-22, expiredIdStop.js), before the charge.
+      if (!isReplay && await refuseTournamentChargeIfIdExpired(getSupabase(), req, res, {
+        venueId: tournament.venue_id, entry, staff: _g, type: 'buy_in', amount: tournament.addon_amount || 0,
+        operationKey: idempotencyKey || null, route: 'tournament_addon',
+      })) return;
 
       const { data: result, error: uErr } = await getSupabase()
         .rpc('commander_txn_tournament_addon', {

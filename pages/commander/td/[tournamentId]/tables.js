@@ -13,23 +13,32 @@ import { useRef, useState, useEffect, useCallback, useMemo } from 'react';
 import { returnToPreviousPage } from '../../../../src/lib/commander/returnToPreviousPage';
 import { useRouter } from 'next/router';
 import dynamic from 'next/dynamic';
+const MysteryChestOverlay = dynamic(() => import('../../../../src/components/commander/MysteryChestOverlay'), { ssr: false });
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import ConnectionPill from '../../../../src/components/commander/shared/ConnectionPill';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
-import { Trophy, LayoutGrid, Users, Monitor, Loader2, RefreshCw, X, ArrowRightLeft, AlertTriangle, Printer, UserX, DollarSign, FileText, Shuffle, Coins, Scale, CheckCircle2, Wrench, Star, ListOrdered, GitMerge, Radar, UserPlus, Shield, Plus } from 'lucide-react';
+import { Trophy, LayoutGrid, Users, Monitor, Loader2, RefreshCw, X, ArrowRightLeft, AlertTriangle, Printer, UserX, DollarSign, FileText, Shuffle, Coins, Scale, CheckCircle2, Wrench, Star, ListOrdered, GitMerge, Radar, Shield, Plus } from 'lucide-react';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { buildThermalReceiptsForJob, printSeatChangeCards } from '../../../../src/lib/commander/receiptTemplates';
-import { getStaffData } from '../../../../src/lib/commander/clientAuth';
+import { getStaffData, getVenueId } from '../../../../src/lib/commander/clientAuth';
+import {
+  HARDWARE_SCAN_EVENT,
+  isMemberCardScan,
+  isStaffBadgeScan,
+} from '../../../../src/lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../../../src/lib/commander/scanFeedback';
 import { useConfirmAction } from "../../../../src/components/commander/shared/ConfirmModal";
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import { useDirectorFloorSafety } from '../../../../src/hooks/useDirectorFloorSafety';
 import DirectorSeatingRecovery from '../../../../src/components/commander/tournaments/DirectorSeatingRecovery';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../../../src/lib/commander/apiShape';
-import { calculateOverlayRadar, pickNextAlternateToSeat } from '../../../../src/lib/commander/tournamentMath';
+import { calculateOverlayRadar } from '../../../../src/lib/commander/tournamentMath';
+import { alternatesWaitingNotice } from '../../../../src/lib/commander/alternatesNotice';
+import AlternatesDesk from '../../../../src/components/commander/td/AlternatesDesk';
 import { computeTableBreakingOrder } from '../../../../src/lib/commander/tournamentAnalytics';
 import { buildKeepApartAvoidancePlan } from '../../../../src/lib/commander/tournamentOperationsWave3';
 import { floorOperationKey, finishFloorOperation } from '../../../../src/lib/commander/floorOperationKey';
@@ -38,6 +47,10 @@ const FloorDesk = dynamic(() => import('../../../../src/components/commander/td/
 
 const FlightMergeModal = dynamic(
   () => import('../../../../src/components/commander/td/FlightMergeModal'),
+  { ssr: false }
+);
+const Wave5TdOperationsPanels = dynamic(
+  () => import('../../../../src/components/commander/td/Wave5TdOperationsPanels'),
   { ssr: false }
 );
 
@@ -146,7 +159,6 @@ export default function TDTablesMap() {
   const [lastBreakReceipts, setLastBreakReceipts] = useState(null);
   const [flightModalOpen, setFlightModalOpen] = useState(false);
   const [floorFetchedAtMs, setFloorFetchedAtMs] = useState(0);
-  const [seatingAlternate, setSeatingAlternate] = useState(false);
   const [verifyingTableNum, setVerifyingTableNum] = useState(null);
 
   // ── Toast notification state ──
@@ -158,6 +170,109 @@ export default function TDTablesMap() {
     const t = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(t);
   }, [toast]);
+
+  // Direct Hardware QR / Dealer Badge Scanner on TD Tables Map
+  useEffect(() => {
+    if (!tournamentId) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!parsed) return;
+      const vid = floor?.tournament?.venue_id || getVenueId();
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+
+      if (isStaffBadgeScan(parsed)) {
+        if (!selectedTable?.table_number) return;
+        event.preventDefault();
+        try {
+          const res = await commanderFetch('/api/commander/tables/dealer-scan', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              qr_code: code,
+              table_number: Number(selectedTable.table_number),
+              ...(vid ? { venue_id: vid } : {}),
+            }),
+          });
+          const json = await readJson(res);
+          if (!res.ok || !json?.success) {
+            playScanTone('error');
+            setToast({ type: 'error', text: apiError(json, 'Could Not Scan Dealer Into Table') });
+            return;
+          }
+          const d = apiData(json);
+          const dName = d.dealer_name || d.dealer?.name || 'Dealer';
+          playScanTone('success');
+          broadcastChange('dealers');
+          broadcastChange('tables');
+          setToast({ type: 'success', text: `Dealer ${dName} Scanned Into Table ${selectedTable.table_number}` });
+        } catch {
+          playScanTone('error');
+          setToast({ type: 'error', text: 'Network Error Scanning Dealer Badge' });
+        }
+        return;
+      }
+
+      if (!isMemberCardScan(parsed) || !vid) return;
+      event.preventDefault();
+      try {
+        const res = await commanderFetch('/api/commander/members/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qr_code: code, venue_id: vid, record_visit: false }),
+        });
+        const json = await readJson(res);
+        const member = apiData(json).member;
+        if (!res.ok || !json?.success || !member?.id) {
+          playScanTone('error');
+          setToast({ type: 'error', text: apiError(json, 'Member Card Not Found') });
+          return;
+        }
+        const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim();
+        const normName = fullName.toLowerCase();
+        const targetIds = new Set([member.id, member.user_id].filter(Boolean).map(String));
+        let matchedTable = null;
+        let matchedSeat = null;
+        for (const t of asArray(floor?.tables)) {
+          const found = asArray(t?.players).find((p) => {
+            const pUid = p.user_id || p.player_id;
+            if (pUid && targetIds.has(String(pUid))) return true;
+            if (p.member_id && targetIds.has(String(p.member_id))) return true;
+            return normName && String(p.player_name || '').trim().toLowerCase() === normName;
+          });
+          if (found) {
+            matchedTable = t;
+            matchedSeat = found.seat_number || null;
+            break;
+          }
+        }
+        if (matchedTable) {
+          playScanTone('success');
+          setSelectedTable(matchedTable);
+          recordScanTelemetry({
+            venueId: vid,
+            eventType: 'td_qr_scan',
+            message: `TD Tables QR Jump: ${fullName} -> Table ${matchedTable.table_number}`,
+            memberId: member.id,
+            tableNumber: Number(matchedTable.table_number),
+          });
+          setToast({
+            type: 'success',
+            text: `${fullName} Seated At Table ${matchedTable.table_number}${matchedSeat ? ` Seat ${matchedSeat}` : ''}`,
+          });
+        } else {
+          playScanTone('alert');
+          setToast({ type: 'error', text: `${fullName} Does Not Hold An Active Table Seat In This Tournament` });
+        }
+      } catch {
+        playScanTone('error');
+        setToast({ type: 'error', text: 'Could Not Look Up Tournament Seat' });
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [tournamentId, floor, selectedTable]);
 
   const floorRead = useRef(0);
   const fetchFloor = useCallback(async (signal) => {
@@ -849,6 +964,10 @@ export default function TDTablesMap() {
   };
 
   const handleEliminate = async (entryId, playerName) => {
+    // The Players screen has the complete, verified roster for a chest pick.
+    if (floor?.tournament?.tournament_type === 'mystery_bounty') {
+      return router.push(`/commander/td/${encodeURIComponent(tournamentId)}/players?knockout=${encodeURIComponent(entryId)}`);
+    }
     setConfirmAction({
       type: 'eliminate',
       message: `Eliminate ${playerName || 'This Player'}?`,
@@ -868,10 +987,7 @@ export default function TDTablesMap() {
             if (elimData.auto_break?.executed) {
               printAutoBreakReceipts(elimData.auto_break);
             }
-            if (elimData.promoted_alternate) {
-              const pa = elimData.promoted_alternate;
-              setToast({ type: 'success', text: `Alternate ${pa.player_name || 'Player'} Seated At Table ${pa.table_number}, Seat ${pa.seat_number}` });
-            }
+            if (elimData.alternates_waiting) setToast({ type: 'success', text: alternatesWaitingNotice(elimData.alternates_waiting) });
           } else {
             setToast({ type: 'error', text: extractErrorMessage(elimJson?.error, 'Elimination Failed.') });
           }
@@ -982,62 +1098,6 @@ export default function TDTablesMap() {
       elapsedMinutes,
     });
   }, [floor, floorFetchedAtMs]);
-
-  const nextAlternate = useMemo(
-    () => pickNextAlternateToSeat(floor?.entries || []),
-    [floor?.entries]
-  );
-
-  const waitingAlternatesCount = useMemo(() => {
-    const statCount = Number(floor?.stats?.players_alternate) || 0;
-    if (statCount > 0) return statCount;
-    return (floor?.entries || []).filter(
-      (e) => e?.status === 'alternate' || e?.status === 'waitlist'
-    ).length;
-  }, [floor?.stats?.players_alternate, floor?.entries]);
-
-  const handleQuickSeatNextAlternate = async () => {
-    if (!nextAlternate?.id || seatingAlternate) return;
-    setSeatingAlternate(true);
-    try {
-      const isCashWaitlist = nextAlternate.status === 'waitlist';
-      const url = isCashWaitlist
-        ? `/api/commander/tournaments/${tournamentId}/convert-waitlist`
-        : `/api/commander/tournaments/${tournamentId}/entries/${nextAlternate.id}/promote`;
-      const body = isCashWaitlist
-        ? { waitlist_ids: [nextAlternate.id] }
-        : {};
-      const res = await safety.write(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      const json = await readJson(res);
-      if (res.ok && json?.success) {
-        const d = apiData(json);
-        const seatedEntry = d.entry || asArray(d.converted)[0] || null;
-        const seatText = seatedEntry?.table_number && seatedEntry?.seat_number
-          ? ` At Table ${seatedEntry.table_number}, Seat ${seatedEntry.seat_number}`
-          : '';
-        setToast({
-          type: 'success',
-          text: d.message || `${nextAlternate.player_name} Seated${seatText}.`,
-        });
-        await fetchFloor();
-        broadcastChange('tournaments');
-      } else {
-        setToast({
-          type: 'error',
-          text: extractErrorMessage(json?.error, 'Failed To Seat Next Alternate.'),
-        });
-      }
-    } catch (err) {
-      console.warn(err);
-      setToast({ type: 'error', text: 'Failed To Seat Next Alternate. Check Console.' });
-    } finally {
-      setSeatingAlternate(false);
-    }
-  };
 
   if (safety.offline || safety.uncertain || (loadError && safety.snapshot)) {
     return (
@@ -1215,6 +1275,7 @@ export default function TDTablesMap() {
 
   return (
     <CommanderLayout title="Commander - Tables" backHref={`/commander/td/${tournamentId}`}>
+      {floor?.tournament?.tournament_type === 'mystery_bounty' && <MysteryChestOverlay tournamentId={tournamentId} role="director" request={commanderFetch} />}
       <SEOHead
         title="Commander - Tables"
         description="Club Commander Poker Room Management Tool."
@@ -1256,8 +1317,8 @@ export default function TDTablesMap() {
           <PhotoKey art="commander-floor-calls" title="Release Tables" detail="Empty Tables Only" onClick={() => setTask({mode:'release'})} />
         </div>
         {room.failed && <p role="status">Room List Unavailable. Showing Active Tables Only.</p>}
-        {/* Live Guarantee Overlay Radar & Alternates Waiting Summary Bar */}
-        {(overlayRadar.status !== 'no_guarantee' || waitingAlternatesCount > 0) && (
+        {/* Live Guarantee Overlay Radar */}
+        {overlayRadar.status !== 'no_guarantee' && (
           <div className="mx-4 mt-3 flex flex-wrap items-center gap-2.5">
             {overlayRadar.status !== 'no_guarantee' && (() => {
               const pillTheme =
@@ -1301,30 +1362,22 @@ export default function TDTablesMap() {
                 </div>
               );
             })()}
+          </div>
+        )}
 
-            {waitingAlternatesCount > 0 && nextAlternate && (
-              <div className="flex-1 min-w-[240px] px-3.5 py-2 rounded-xl bg-[#0A1829] border border-[#1054AE]/50 flex items-center justify-between gap-2.5">
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider truncate">
-                    {waitingAlternatesCount} Alternate{waitingAlternatesCount === 1 ? '' : 's'} Waiting
-                  </p>
-                  <p className="text-xs text-[#F2F7FF] truncate">
-                    #{nextAlternate.position} Next: {nextAlternate.player_name}
-                  </p>
-                </div>
-                <SatinButton variant="primary"
-                  type="button"
-                  onClick={handleQuickSeatNextAlternate}
-                  disabled={seatingAlternate}
-                  className="min-h-[40px] px-3 rounded-lg text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 disabled:opacity-50 flex-shrink-0"
-                >
-                  {seatingAlternate
-                    ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    : <UserPlus className="w-3.5 h-3.5" />}
-                  Seat Next Alternate
-                </SatinButton>
-              </div>
-            )}
+        {floor?.tournament && (
+          <div className="mx-4 mt-3">
+            <AlternatesDesk
+              tournament={floor.tournament}
+              alternates={floor.alternates || []}
+              room={room}
+              write={safety.write}
+              onToast={setToast}
+              onSeated={async (entry) => {
+                if (entry) broadcastChange('tournaments');
+                await fetchFloor();
+              }}
+            />
           </div>
         )}
 
@@ -1766,6 +1819,16 @@ export default function TDTablesMap() {
               </div>
             </div>
           )}
+
+          {/* Wave 5: Multi-Room Zone Break Planner, Conflict Guard & Find My Seat */}
+          <Wave5TdOperationsPanels
+            mode="tables"
+            tournamentId={tournamentId}
+            tournament={floor?.tournament || {}}
+            tables={tables}
+            wave5TablesData={floor}
+            onToast={setToast}
+          />
         </div>
 
         {/* ===== TABLE DETAIL MODAL ===== */}

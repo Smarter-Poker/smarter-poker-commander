@@ -18,7 +18,7 @@ import {
   retryPendingAction,
 } from '../../../lib/commander/offlineActionQueue';
 
-export default function PendingSyncBanner({ venueId, onSynced, onNotify, onReauthorizeRetry }) {
+export default function PendingSyncBanner({ venueId, onSynced, onNotify, onReauthorizeRetry, fetchImpl = null }) {
   const [items, setItems] = useState([]);
   const [busyId, setBusyId] = useState(null);
 
@@ -52,7 +52,7 @@ export default function PendingSyncBanner({ venueId, onSynced, onNotify, onReaut
     }
     setBusyId(item.id);
     try {
-      const result = await retryPendingAction(venueId, item.id);
+      const result = await retryPendingAction(venueId, item.id, fetchImpl || undefined);
       reload();
       if (result.ok) {
         onNotify?.({

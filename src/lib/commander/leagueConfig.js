@@ -583,6 +583,11 @@ export const GUEST_RULES = Object.freeze([
   { value: 'hold_slot', label: 'Hold Slot (Members Keep Their Finish)' },
   { value: 'compress_up', label: 'Compress Up (Members Move Up Past Guests)' },
 ]);
+export const GUEST_POLICIES = Object.freeze([
+  { value: 'allow_all', label: 'All Entrants Earn Points' },
+  { value: 'count_field_skip_points', label: 'Guests Count For Field Size, Skip Points' },
+  { value: 'members_only', label: 'Enrolled League Members Only' },
+]);
 export const EVENT_MULTIPLIERS = Object.freeze([1, 1.5, 2, 3]);
 
 const PLAYER_KEY_RE = /^[pmn]:.{1,200}$/;
@@ -655,8 +660,37 @@ function readSeasonExtensions(obj) {
     team_counting_scores: clampNum(o.team_counting_scores, 0, 0, 10),
     awards_enabled: o.awards_enabled === undefined ? true : Boolean(o.awards_enabled),
     cash_points_per_hour: clampNum(o.cash_points_per_hour, 0, 0, 1000),
+    max_cash_hours_per_day: clampNum(o.max_cash_hours_per_day, 0, 0, 24),
     high_hand_points: clampNum(o.high_hand_points, 0, 0, 10000),
+    leader_bounty_bonus: clampNum(o.leader_bounty_bonus, 0, 0, 10000),
+    best_flight_per_day: Boolean(o.best_flight_per_day),
+    semi_final_enabled: Boolean(o.semi_final_enabled),
+    semi_final_qualify_count: clampNum(o.semi_final_qualify_count, 36, 2, 500),
+    parent_league_id: typeof o.parent_league_id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(o.parent_league_id.trim())
+      ? o.parent_league_id.trim()
+      : null,
     public_standings: o.public_standings === undefined ? true : Boolean(o.public_standings),
+    divisions_enabled: Boolean(o.divisions_enabled),
+    silver_qualify_count: clampNum(o.silver_qualify_count, 20, 0, 500),
+    wildcard_seats: clampNum(o.wildcard_seats, 0, 0, 50),
+    guest_policy: pick(GUEST_POLICIES, o.guest_policy, 'allow_all'),
+    automation: {
+      auto_reminders_hours: clampNum(o.automation?.auto_reminders_hours, 0, 0, 72),
+      auto_social_recap: Boolean(o.automation?.auto_social_recap),
+      auto_cutline_alerts: Boolean(o.automation?.auto_cutline_alerts),
+    },
+    defending_champion_key: typeof o.defending_champion_key === 'string' && PLAYER_KEY_RE.test(o.defending_champion_key.trim())
+      ? o.defending_champion_key.trim()
+      : null,
+    ...(o.sponsor_metrics && typeof o.sponsor_metrics === 'object' && !Array.isArray(o.sponsor_metrics)
+      ? { sponsor_metrics: o.sponsor_metrics }
+      : {}),
+    ...(Array.isArray(o.roster_requests)
+      ? { roster_requests: o.roster_requests.slice(0, 100) }
+      : {}),
+    ...(o.notification_prefs && typeof o.notification_prefs === 'object' && !Array.isArray(o.notification_prefs)
+      ? { notification_prefs: o.notification_prefs }
+      : {}),
   };
 }
 
@@ -793,6 +827,10 @@ export function calculateEventPoints(result, configInput, eventContext = {}) {
   if (cfg.freezeout_bonus > 0 && Number(result?.entries) === 1) {
     pts += cfg.freezeout_bonus;
   }
+  // Leader bounty ("Target On Their Back"): bonus points per elimination of a Top-3 league leader.
+  if (cfg.leader_bounty_bonus > 0 && Number(result?.leader_knockouts) > 0) {
+    pts += Number(result.leader_knockouts) * cfg.leader_bounty_bonus;
+  }
   // Major / double-points event multiplier applies to the whole score.
   const mult = Number(eventContext.multiplier);
   if (Number.isFinite(mult) && mult > 0 && mult !== 1) pts *= mult;
@@ -864,6 +902,18 @@ export function buildLeagueRulesSummary(league) {
   if (cfg.min_events_to_qualify > 0) {
     lines.push(`Minimum Attendance: ${cfg.min_events_to_qualify} Events Required To Qualify`);
   }
+  if (cfg.best_flight_per_day) {
+    lines.push('Double-Header Rule: Best Single Flight Score Per Business Day Counts');
+  }
+  if (cfg.leader_bounty_bonus > 0) {
+    lines.push(`Leader Bounty: +${cfg.leader_bounty_bonus} Bonus Pts For Eliminating A Top-3 League Leader`);
+  }
+  if (cfg.cash_points_per_hour > 0) {
+    lines.push(`Hybrid Cash Points: ${cfg.cash_points_per_hour} Pts/Hr${cfg.max_cash_hours_per_day > 0 ? ` (Max ${cfg.max_cash_hours_per_day} Hrs/Day)` : ''}`);
+  }
+  if (cfg.semi_final_enabled) {
+    lines.push(`Playoff Stage: Top ${cfg.semi_final_qualify_count} Advance To Semi-Final Flights Before Final Table`);
+  }
   if (Number(league?.prize_pool) > 0) {
     lines.push(`Projected Prize Pool: $${Number(league.prize_pool).toLocaleString()} (${FUNDING_SOURCES.find(f => f.value === cfg.funding_source)?.label || 'Season Pool'})`);
   }
@@ -909,6 +959,10 @@ export function buildLeagueRulesSummaryEs(league) {
   if (cfg.best_n_events > 0) lines.push(`Límite De Temporada: Cuentan Los Mejores ${cfg.best_n_events} Resultados`);
   else if (cfg.drop_lowest_n > 0) lines.push(`Semanas Descartadas: Se Descarta${cfg.drop_lowest_n === 1 ? '' : 'n'} ${cfg.drop_lowest_n === 1 ? 'El Peor Resultado' : `Los ${cfg.drop_lowest_n} Peores Resultados`}`);
   if (cfg.min_events_to_qualify > 0) lines.push(`Asistencia Mínima: ${cfg.min_events_to_qualify} Eventos Para Clasificar`);
+  if (cfg.best_flight_per_day) lines.push('Regla De Doble Turno: Cuenta El Mejor Resultado Por Día');
+  if (cfg.leader_bounty_bonus > 0) lines.push(`Recompensa Al Líder: +${cfg.leader_bounty_bonus} Ptos Por Eliminar A Un Top-3 De La Liga`);
+  if (cfg.cash_points_per_hour > 0) lines.push(`Puntos En Efectivo: ${cfg.cash_points_per_hour} Ptos/Hora${cfg.max_cash_hours_per_day > 0 ? ` (Máx ${cfg.max_cash_hours_per_day} Horas/Día)` : ''}`);
+  if (cfg.semi_final_enabled) lines.push(`Semifinales: Los Mejores ${cfg.semi_final_qualify_count} Avanzan A Las Semifinales`);
   if (Number(league?.prize_pool) > 0) lines.push(`Bolsa De Premios Proyectada: $${n(league.prize_pool)} (${ES.funding[cfg.funding_source] || 'Bolsa De Temporada'})`);
   if (cfg.championship_enabled) {
     const stack = cfg.championship_stack_mode === 'equal_stacks'
@@ -921,3 +975,154 @@ export function buildLeagueRulesSummaryEs(league) {
   lines.push(`Desempates: ${cfg.tiebreakers.map(t => ES.tiebreak[t] || t).join(' > ')}`);
   return lines.join('\n');
 }
+
+/**
+ * Season state that lives in scoring_system but is owned by the server, not
+ * by the rules editor: merges, division moves, cancelled weeks and the lock.
+ * The builder edits RULES. These keys are only ever written by their own
+ * season actions, so a stale builder copy can never undo a merge, bring a
+ * moved player back or un-cancel a week, and a copy of a league (duplicate,
+ * template, next season) never inherits them.
+ */
+export const SEASON_STATE_KEYS = Object.freeze([
+  'player_aliases',
+  'moved_out',
+  'cancelled_weeks',
+  'rules_locked',
+  'sponsor_metrics',
+  'roster_requests',
+  'notification_prefs',
+]);
+
+/** The rules alone, with every season-state key removed. */
+export function rulesOnly(scoring) {
+  const s = sanitizeScoringSystemInput(scoring);
+  if (!s || typeof s !== 'object') return s;
+  const out = { ...s };
+  for (const k of SEASON_STATE_KEYS) delete out[k];
+  return out;
+}
+
+/** Incoming rules with the league's CURRENT season state carried over untouched. */
+export function rulesWithSeasonState(incoming, existingScoring) {
+  const rules = rulesOnly(incoming);
+  if (!rules || typeof rules !== 'object') return rules;
+  const prev = parseLeagueConfig(existingScoring);
+  const keep = {};
+  for (const k of SEASON_STATE_KEYS) if (prev[k] !== undefined) keep[k] = prev[k];
+  return sanitizeScoringSystemInput({ ...rules, ...keep });
+}
+
+/**
+ * Deterministic verification digest of a league's locked scoring rules (safe in
+ * both browser and Node without crypto dependencies). Used on official printed
+ * rulebook disclosures and audit logs when rules_locked is active.
+ */
+export function computeLockedRulesDigest(league) {
+  const rules = rulesOnly(league?.scoring_system);
+  const canonical = JSON.stringify({
+    name: league?.name || '',
+    season: league?.season || '',
+    season_start: league?.season_start ? String(league.season_start).slice(0, 10) : '',
+    season_end: league?.season_end ? String(league.season_end).slice(0, 10) : '',
+    prize_pool: Number(league?.prize_pool) || 0,
+    rules,
+  });
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < canonical.length; i += 1) {
+    const ch = canonical.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + (i & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  const hex = `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`.toUpperCase();
+  return `LG-${hex.slice(0, 4)}-${hex.slice(4, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}`;
+}
+
+/**
+ * Pure filter checking whether a tournament qualifies for a league under its
+ * configured event_filter, min_players_for_points, buy-in band, and game variant.
+ * Lives in leagueConfig.js so client components (e.g. TdLeagueContextStrip)
+ * never pull server-only leagueStandings.js / leagueAlerts.js into the browser.
+ */
+export function matchesEventFilter(cfg, tournament, fieldSize, leagueId = null) {
+  if (cfg.is_legacy) return true;
+  if (cfg.event_filter === 'linked_events') {
+    const linked = tournament?.settings?.league_ids;
+    if (!Array.isArray(linked) || !linked.map(String).includes(String(leagueId))) return false;
+  }
+  if (cfg.min_players_for_points > 0 && fieldSize < cfg.min_players_for_points) return false;
+  const buyin = Number(tournament?.buyin_amount) || 0;
+  if (cfg.event_filter === 'min_buyin' && cfg.min_buyin_amount > 0 && buyin < cfg.min_buyin_amount) return false;
+  // Buy-in division ceiling (e.g. "Daily Grind" under $200).
+  if (cfg.max_buyin_amount > 0 && buyin >= cfg.max_buyin_amount) return false;
+  if (cfg.event_filter === 'matching_game_type' && cfg.game_variant && cfg.game_variant !== 'Any') {
+    const gt = String(tournament?.variant || tournament?.tournament_type || tournament?.name || '').toUpperCase();
+    if (gt) {
+      if (cfg.game_variant === 'NLH' && !gt.includes('NLH') && !gt.includes('HOLD') && !gt.includes('NO_LIMIT')) return false;
+      if (cfg.game_variant === 'PLO' && !gt.includes('PLO') && !gt.includes('OMAHA')) return false;
+      if (cfg.game_variant === 'Mixed' && !gt.includes('MIX') && !gt.includes('HORSE')) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Pure Scoring "What-If" Simulator for League Builders: compares 3 canonical
+ * 12-week player archetypes under the current scoring rules so owners can verify
+ * whether winning beats pure attendance before locking a rulebook.
+ */
+export function simulateWhatIfSeason(cfgInput, { fieldSize = 40, buyin = 100 } = {}) {
+  const cfg = parseLeagueConfig(cfgInput);
+  const field = Math.max(6, Number(fieldSize) || 40);
+  const bi = Math.max(0, Number(buyin) || 0);
+  const scoreRun = (events) => {
+    const raw = events.map((ev) => calculateEventPoints(ev, cfg, { fieldSize: field, buyin: bi, multiplier: 1 }));
+    let counted = [...raw].sort((a, b) => b - a);
+    if (cfg.best_n_events > 0) counted = counted.slice(0, cfg.best_n_events);
+    else if (cfg.drop_lowest_n > 0 && counted.length > cfg.drop_lowest_n) counted = counted.slice(0, counted.length - cfg.drop_lowest_n);
+    return counted.reduce((sum, p) => sum + p, 0);
+  };
+
+  const archetypes = [
+    {
+      id: 'winner_spike',
+      label: '1 Win + 2 Cashes (3 Events)',
+      points: scoreRun([
+        { finish_position: 1, knockouts: 4, cashed: true, early_bird: true },
+        { finish_position: 5, knockouts: 1, cashed: true, early_bird: true },
+        { finish_position: 8, knockouts: 0, cashed: true, early_bird: false },
+      ]),
+    },
+    {
+      id: 'consistent_grinder',
+      label: '8 Attendances, 0 Wins (Min-Cash Twice)',
+      points: scoreRun([
+        { finish_position: 9, knockouts: 0, cashed: true, early_bird: true },
+        { finish_position: 10, knockouts: 1, cashed: true, early_bird: true },
+        ...Array.from({ length: 6 }, () => ({ finish_position: Math.min(field, 22), knockouts: 0, cashed: false, early_bird: true })),
+      ]),
+    },
+    {
+      id: 'final_table_bounty',
+      label: '3 Final Tables + 6 Knockouts (5 Events)',
+      points: scoreRun([
+        { finish_position: 2, knockouts: 3, cashed: true, early_bird: true },
+        { finish_position: 4, knockouts: 2, cashed: true, early_bird: true },
+        { finish_position: 6, knockouts: 1, cashed: true, early_bird: false },
+        { finish_position: 16, knockouts: 0, cashed: false, early_bird: true },
+        { finish_position: 20, knockouts: 0, cashed: false, early_bird: true },
+      ]),
+    },
+  ].sort((a, b) => b.points - a.points);
+
+  return {
+    field_size: field,
+    buyin: bi,
+    archetypes,
+    leader_id: archetypes[0]?.id || null,
+  };
+}
+

@@ -32,9 +32,13 @@ import { normalizeTvZone, matchesTvZone } from '../../../src/lib/commander/tvZon
 import { isInternalPairingRow } from '../../../src/lib/commander/tvPairing';
 import { runInBatches } from '../../../src/lib/commander/batchAsync';
 import { normalizeTvAutomation } from '../../../src/lib/commander/tvAutoTakeover';
+import { isValidCustomPaClipUrl } from '../../../src/lib/commander/announcementVoices';
+import { isStaleWrite } from '../../../src/lib/commander/dbErrors';
 
 const PA_CALLOUT_TTL_SECONDS = 60;
 const MAX_SNAPSHOT_DEVICES = 100;
+const VALID_PA_VOICES = ['gideon', 'helena', 'fraser', 'mateo'];
+const VALID_PA_PRIORITIES = ['emergency', 'critical', 'normal'];
 
 const VALID_KINDS = ['high_hand', 'bbj', 'break', 'announcement'];
 const VALID_EMERGENCY_CATEGORIES = ['weather', 'evacuation', 'security', 'power', 'general'];
@@ -214,14 +218,26 @@ function getUnexpiredTakeover(raw) {
 
 function getUnexpiredPaCallout(raw) {
   if (!raw || typeof raw !== 'object') return null;
-  if (!raw.id || !raw.message || !raw.expires_at) return null;
+  const rawCustomUrl = typeof raw.custom_clip_url === 'string' && isValidCustomPaClipUrl(raw.custom_clip_url)
+    ? raw.custom_clip_url.trim()
+    : null;
+  if (!raw.id || (!raw.message && !rawCustomUrl) || !raw.expires_at) return null;
   const expiresMs = new Date(raw.expires_at).getTime();
   if (!Number.isFinite(expiresMs) || expiresMs <= Date.now()) return null;
+  const rawClipKey = typeof raw.clip_key === 'string' ? raw.clip_key.trim().slice(0, 64) : '';
+  const rawVoiceId = typeof raw.voice_id === 'string' ? raw.voice_id.trim().toLowerCase() : '';
+  const cleanVoiceId = VALID_PA_VOICES.includes(rawVoiceId) ? rawVoiceId : null;
+  const rawPriority = typeof raw.priority === 'string' ? raw.priority.trim().toLowerCase() : '';
+  const cleanPriority = VALID_PA_PRIORITIES.includes(rawPriority) ? rawPriority : null;
   return {
     id: String(raw.id),
-    message: String(raw.message).trim().slice(0, 180),
+    message: String(raw.message || 'Floor Announcement').trim().slice(0, 180),
     target_zone: raw.target_zone ? String(raw.target_zone) : null,
     chime: raw.chime !== false,
+    ...(rawClipKey ? { clip_key: rawClipKey } : {}),
+    ...(cleanVoiceId ? { voice_id: cleanVoiceId } : {}),
+    ...(rawCustomUrl ? { custom_clip_url: rawCustomUrl } : {}),
+    ...(cleanPriority ? { priority: cleanPriority } : {}),
     triggered_at: raw.triggered_at || null,
     expires_at: raw.expires_at,
     created_by: typeof raw.created_by === 'string' ? raw.created_by : '',
@@ -342,7 +358,7 @@ export default async function handler(req, res) {
 
     const { data: settingsRow, error: fetchErr } = await supabase
       .from('commander_venue_settings')
-      .select('desk_customization')
+      .select('room_open, desk_customization')
       .eq('venue_id', venue_id)
       .maybeSingle();
 
@@ -438,6 +454,7 @@ export default async function handler(req, res) {
           bilingual_tv_mode: bilingualTvMode,
           tv_automation: tvAutomation,
           rewards_ladder: rewardsLadder,
+          room_open: settingsRow?.room_open !== false,
         },
       });
     }
@@ -622,7 +639,15 @@ export default async function handler(req, res) {
     }
 
     if (action === 'announce_audio') {
-      const cleanMessage = typeof body.message === 'string' ? body.message.replace(/\s+/g, ' ').trim().slice(0, 180) : '';
+      let cleanCustomClipUrl = null;
+      if (body.custom_clip_url !== undefined && body.custom_clip_url !== null && String(body.custom_clip_url).trim() !== '') {
+        if (!isValidCustomPaClipUrl(body.custom_clip_url)) {
+          return res.status(400).json({ success: false, error: 'Invalid Custom Audio Clip URL' });
+        }
+        cleanCustomClipUrl = String(body.custom_clip_url).trim();
+      }
+      const rawMessage = typeof body.message === 'string' ? body.message.replace(/\s+/g, ' ').trim().slice(0, 180) : '';
+      const cleanMessage = rawMessage || (cleanCustomClipUrl ? 'Floor Announcement' : '');
       if (!cleanMessage) {
         return res.status(400).json({ success: false, error: 'PA Announcement Message Is Required' });
       }
@@ -633,9 +658,17 @@ export default async function handler(req, res) {
       if (cleanZone === null) {
         return res.status(400).json({ success: false, error: 'Invalid Target TV Zone' });
       }
+      let cleanPaPriority = null;
+      if (body.priority !== undefined && body.priority !== null && String(body.priority).trim() !== '') {
+        const candidatePriority = String(body.priority).trim().toLowerCase();
+        if (!VALID_PA_PRIORITIES.includes(candidatePriority)) {
+          return res.status(400).json({ success: false, error: 'PA Priority Must Be Emergency, Critical, Or Normal' });
+        }
+        cleanPaPriority = candidatePriority;
+      }
       const rawClipKey = typeof body.clip_key === 'string' ? body.clip_key.trim().slice(0, 64) : '';
       const rawVoiceId = typeof body.voice_id === 'string' ? body.voice_id.trim().toLowerCase() : '';
-      const cleanVoiceId = ['gideon', 'helena', 'fraser'].includes(rawVoiceId) ? rawVoiceId : null;
+      const cleanVoiceId = VALID_PA_VOICES.includes(rawVoiceId) ? rawVoiceId : null;
       const paCallout = {
         id: crypto.randomUUID(),
         message: cleanMessage,
@@ -643,6 +676,8 @@ export default async function handler(req, res) {
         chime: body.chime !== false,
         ...(rawClipKey ? { clip_key: rawClipKey } : {}),
         ...(cleanVoiceId ? { voice_id: cleanVoiceId } : {}),
+        ...(cleanCustomClipUrl ? { custom_clip_url: cleanCustomClipUrl } : {}),
+        ...(cleanPaPriority ? { priority: cleanPaPriority } : {}),
         triggered_at: nowIso,
         expires_at: new Date(nowMs + PA_CALLOUT_TTL_SECONDS * 1000).toISOString(),
         created_by: actor,
@@ -710,7 +745,14 @@ export default async function handler(req, res) {
       const results = await runInBatches(rawFleetSnapshot.devices, 10, async (entry) => {
         const existing = byId.get(String(entry.device_id));
         if (!existing) {
-          return { device_id: entry.device_id, device_name: entry.device_name || entry.device_id, ok: false, error: 'Device Removed' };
+          return {
+            device_id: entry.device_id,
+            device_name: entry.device_name || entry.device_id,
+            ok: true,
+            skipped: true,
+            reason: 'Device Removed',
+            error: null,
+          };
         }
         const cfg = existing.config && typeof existing.config === 'object' && !Array.isArray(existing.config)
           ? { ...existing.config }
@@ -739,12 +781,14 @@ export default async function handler(req, res) {
           device_id: entry.device_id,
           device_name: existing.device_name || entry.device_name || entry.device_id,
           ok: !upErr && Boolean(updated),
+          skipped: false,
           error: upErr || !updated ? 'Could Not Restore' : null,
         };
       });
 
-      const restoredCount = results.filter((r) => r.ok).length;
-      const failed = results.length - restoredCount;
+      const skippedRemoved = results.filter((r) => r.skipped).length;
+      const restoredCount = results.filter((r) => r.ok && !r.skipped).length;
+      const failed = results.filter((r) => !r.ok).length;
       const { error: clearSnapErr } = await setDeskKey(supabase, {
         venueId: venue_id,
         path: ['tc_config', 'tv_last_fleet_snapshot'],
@@ -759,10 +803,10 @@ export default async function handler(req, res) {
           venue_id,
           event_type: 'tv_fleet_undo',
           message: `Undid Fleet Action: ${rawFleetSnapshot.label || 'Fleet Action'}`,
-          detail: `Restored ${restoredCount} Of ${results.length} TVs`,
+          detail: `Restored ${restoredCount} Of ${results.length - skippedRemoved} Active TVs${skippedRemoved > 0 ? ` (${skippedRemoved} Removed Skipped)` : ''}`,
           actor_id: staff.id || null,
           actor_name: actor,
-          metadata: { snapshot_id: rawFleetSnapshot.id, restored_count: restoredCount, failed },
+          metadata: { snapshot_id: rawFleetSnapshot.id, restored_count: restoredCount, skipped_removed: skippedRemoved, failed },
         });
         if (logErr) console.warn('TV undo log warning:', logErr.message || logErr);
       } catch { /* non-fatal */ }
@@ -771,10 +815,87 @@ export default async function handler(req, res) {
         success: true,
         data: {
           restored_count: restoredCount,
+          skipped_removed: skippedRemoved,
           failed,
           label: rawFleetSnapshot.label || 'Fleet Action',
           devices: results,
           last_fleet_snapshot: null,
+        },
+      });
+    }
+
+    if (action === 'identify_all') {
+      const { data: rows, error: listErr } = await supabase
+        .from('commander_table_displays')
+        .select('id, device_id, device_name, device_type, config')
+        .eq('venue_id', venue_id)
+        .limit(200);
+      if (listErr) {
+        console.warn('TV identify_all list error:', listErr);
+        return res.status(500).json({ success: false, error: 'Failed To Load Room TVs' });
+      }
+      const roomTvs = (Array.isArray(rows) ? rows : []).filter(
+        (r) => r && ['tv', 'monitor', 'projector'].includes(String(r.device_type || '').toLowerCase())
+      );
+      const identifyUntil = nowMs + 10000;
+      const updated = await runInBatches(roomTvs, 10, async (dev) => {
+        const cfg = dev.config && typeof dev.config === 'object' && !Array.isArray(dev.config)
+          ? { ...dev.config }
+          : {};
+        cfg.identify_until = identifyUntil;
+        const { error: upErr } = await supabase
+          .from('commander_table_displays')
+          .update({ config: cfg })
+          .eq('id', dev.id)
+          .eq('venue_id', venue_id);
+        return !upErr;
+      });
+      const updatedCount = updated.filter(Boolean).length;
+      return res.status(200).json({
+        success: true,
+        data: {
+          targeted: roomTvs.length,
+          updated: updatedCount,
+          identify_until: identifyUntil,
+        },
+      });
+    }
+
+    if (action === 'capture_all_proof') {
+      const { data: rows, error: listErr } = await supabase
+        .from('commander_table_displays')
+        .select('id, device_id, device_name, device_type, is_online, last_heartbeat, config')
+        .eq('venue_id', venue_id)
+        .limit(200);
+      if (listErr) {
+        console.warn('TV capture_all_proof list error:', listErr);
+        return res.status(500).json({ success: false, error: 'Failed To Load Room TVs' });
+      }
+      const TWO_MINUTES = 2 * 60 * 1000;
+      const onlineTvs = (Array.isArray(rows) ? rows : []).filter((r) => {
+        if (!r || !['tv', 'monitor', 'projector'].includes(String(r.device_type || '').toLowerCase())) return false;
+        const hbMs = r.last_heartbeat ? Date.parse(r.last_heartbeat) : NaN;
+        return Boolean(r.is_online && Number.isFinite(hbMs) && (nowMs - hbMs) < TWO_MINUTES);
+      });
+      const updated = await runInBatches(onlineTvs, 10, async (dev) => {
+        const cfg = dev.config && typeof dev.config === 'object' && !Array.isArray(dev.config)
+          ? { ...dev.config }
+          : {};
+        cfg.proof_requested_at = nowIso;
+        const { error: upErr } = await supabase
+          .from('commander_table_displays')
+          .update({ config: cfg })
+          .eq('id', dev.id)
+          .eq('venue_id', venue_id);
+        return !upErr;
+      });
+      const updatedCount = updated.filter(Boolean).length;
+      return res.status(200).json({
+        success: true,
+        data: {
+          targeted: onlineTvs.length,
+          updated: updatedCount,
+          proof_requested_at: nowIso,
         },
       });
     }
@@ -927,7 +1048,7 @@ export default async function handler(req, res) {
             const rpcPayload = buildEmergencyPausePayload(ev);
             if (!rpcPayload) continue;
             let { error: pauseErr } = await supabase.rpc('commander_record_clock_correction', rpcPayload);
-            if (pauseErr?.code === '40001') {
+            if (isStaleWrite(pauseErr)) {
               const { data: freshEv, error: freshErr } = await supabase
                 .from('commander_tournaments')
                 .select('id, status, current_level, settings')

@@ -519,7 +519,7 @@ export default function ObsBridgePanel({
               {loadingDisplays ? (
                 <option value="">Loading Paired Room TVs...</option>
               ) : displays.length === 0 ? (
-                <option value="">No Paired Room TVs Available</option>
+                <option value="">No Paired TVs</option>
               ) : (
                 displays.map((d) => (
                   <option key={d.device_id} value={d.device_id}>
@@ -535,7 +535,7 @@ export default function ObsBridgePanel({
               variant="primary"
               disabled={!selectedDeviceId || pushingTv || restoringTv}
               onClick={handlePushOverlayToTv}
-              className="flex-1 min-h-[44px] flex items-center justify-center gap-2 text-xs font-semibold"
+              className="px-2 flex-1 min-h-[44px] flex items-center justify-center gap-2 text-xs font-semibold"
             >
               {pushingTv ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
               Push Feature Table Overlay To TV
@@ -698,7 +698,7 @@ export default function ObsBridgePanel({
               <SatinButton
                 variant="primary"
                 onClick={handleTestObsConnection}
-                className="flex-1 min-h-[44px] flex items-center justify-center gap-2 text-xs font-semibold"
+                className="px-2 flex-1 min-h-[44px] flex items-center justify-center gap-2 text-xs font-semibold"
               >
                 <Plug className="w-4 h-4" />
                 Test OBS Connection

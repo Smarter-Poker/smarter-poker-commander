@@ -12,7 +12,7 @@ import { harness, call, staffHeader, staffRow } from './helpers/w2cHarness';
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
 vi.mock('@supabase/auth-helpers-nextjs', () => ({ createPagesServerClient: () => ({ auth: { getUser: async () => ({ data: { user: null } }) } }) }));
-vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { read: {}, write: {} } }));
+vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, rateLimit: () => ({ ok: true }), provenCallerKey: () => null, LIMITS: { read: {}, write: {} } }));
 vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: vi.fn() }));
 vi.mock('../../src/lib/commander/audit', () => ({ logAction: vi.fn(async () => {}), AuditActions: {} }));
 vi.mock('../../src/lib/commander/waitEstimate', async (orig) => ({ ...(await orig()), estimateWaitMinutes: () => 10, venueMinutesPerPosition: async () => 10 }));
@@ -89,7 +89,8 @@ describe('GET /api/waitlist/venue/[venueId]', () => {
     const full = await info();
     expect(full.mobile_waitlist_mode).toBe('view');
     expect(full.mobile_waitlist_reason).toBe('full');
-    expect(full.mobile_games).toContainEqual({ game_type: 'PLO', stakes: '2/2', kind: 'interest' });
+    // The join picker also carries the room's name for each game (the desk's rule; the code and stakes when unnamed).
+    expect(full.mobile_games).toContainEqual({ game_type: 'PLO', stakes: '2/2', kind: 'interest', title: 'PLO 2/2' });
     const stale = harness.db.tables.commander_waitlist[0];
     stale.hold_expires_at = minutesAgo(1);
     harness.db.tables.commander_waitlist.push({ ...stale, status: 'called', hold_expires_at: null, call_expires_at: minutesAgo(1) });
@@ -156,7 +157,8 @@ describe('GET /api/waitlist/venue/[venueId]', () => {
     ]));
     expect(res.body.data.mobile_games).toHaveLength(2);
     const postAccess = await mobileWaitlistAccess(harness.client(), venue, 60);
-    expect(postAccess.mobile_games).toEqual(expect.arrayContaining(res.body.data.mobile_games));
+    expect(postAccess.mobile_games).toEqual(expect.arrayContaining(res.body.data.mobile_games.map(({ title, ...game }) => game)));
+    expect(res.body.data.mobile_games.every(game => game.title === `${game.game_type} ${game.stakes}`)).toBe(true);
     expect(postAccess.mobile_games).toHaveLength(2);
     expect(waitlistWrites()).toEqual([]);
   });

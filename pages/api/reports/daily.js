@@ -4,6 +4,7 @@
  * Returns full venue-timezone daily floor operations report:
  * games by stakes, active/peak tables, player/table sessions, tournaments, waitlist, comps, hourly breakdown.
  */
+// Auth: STAFF (guardManager) - venue manager or owner daily floor report
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardManager } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
@@ -16,6 +17,7 @@ import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { isCompAwardReversal } from '../../../src/lib/commander/compVoids';
 import { readVenueAdjustmentsDelta } from '../../../src/lib/commander/accountingPeriodLock';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { computeLeagueEscrowReconciliation, loadVenueLeagueEscrowSummary } from '../../../src/lib/commander/leagueEscrow';
 
 let _supabase = null;
 function getSupabase() {
@@ -240,10 +242,23 @@ export default async function handler(req, res) {
       tournamentFeesEstimate + (Number(adjustmentsSummary?.by_category?.tournament_fee_adjustment) || 0)
     );
 
+    let leagueEscrow = null;
+    try {
+      leagueEscrow = await loadVenueLeagueEscrowSummary(getSupabase(), venueId, {
+        sinceIso: day.start,
+        untilIso: day.end,
+      });
+    } catch (escrowErr) {
+      console.warn('[reports/daily] league escrow summary unavailable:', escrowErr?.message || escrowErr);
+      const fallback = computeLeagueEscrowReconciliation();
+      leagueEscrow = { ...fallback, period_filtered: true, cumulative: fallback };
+    }
+
     const report = {
       date: reportDate,
       venue_id: venueId,
       timezone: timeZone,
+      league_escrow: leagueEscrow,
       summary: {
         total_players: playerKeys.size,
         total_sessions: Math.max(playerSessions.length, tableSessions.length),

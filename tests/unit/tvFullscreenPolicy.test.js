@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { shouldPreserveTvDocument, markTvUpdatePending } from '../../src/lib/commander/tvFullscreenPolicy';
+import { shouldPreserveTvDocument, markTvUpdatePending, silkMayRefresh, SILK_FAILING_AFTER_MS, SILK_WINDOWED_AFTER_MS } from '../../src/lib/commander/tvFullscreenPolicy';
 import { measureTvVisibleViewport } from '../../src/lib/commander/tvViewportFit';
 
 describe('TV document lifetime preserves browser fullscreen', () => {
-  const stage = { querySelector: () => ({}) };
+  const stage = { querySelector: (q) => (q.includes('pairing') ? null : {}) };
   it('retains Silk across software updates, even after browser fullscreen was lost', () => {
     const win = {navigator:{userAgent:'Mozilla/5.0 Silk/112.1 AFTMA08C15'}};
     expect(shouldPreserveTvDocument(stage,win)).toBe(true);
@@ -24,6 +24,54 @@ describe('TV document lifetime preserves browser fullscreen', () => {
     const win={__commanderTvTelemetry:{viewport_w:960,is_fullscreen:true}};
     markTvUpdatePending(win);
     expect(win.__commanderTvTelemetry).toEqual({viewport_w:960,is_fullscreen:true,update_pending:true});
+  });
+});
+
+describe('a Silk TV with nothing to lose takes the release that repairs it', () => {
+  const t0 = Date.UTC(2026, 11, 22, 18);
+  const good = (at) => ({ last_good_at: at });
+  it('a healthy fullscreen TV keeps its page for as long as it stays healthy', () => {
+    const win = { __commanderTvTelemetry: { is_fullscreen: true, audio_unlocked: true }, __commanderTvFeedHealth: good(t0) };
+    expect(silkMayRefresh(win, t0 + 60_000)).toBe(false);
+    win.__commanderTvFeedHealth = good(t0 + 9 * 3_600_000);
+    expect(silkMayRefresh(win, t0 + 9 * 3_600_000)).toBe(false);
+  });
+  it('a board with no good data for five minutes, or that only ever failed, may refresh even in fullscreen', () => {
+    const win = { __commanderTvTelemetry: { is_fullscreen: true }, __commanderTvFeedHealth: good(t0) };
+    expect(silkMayRefresh(win, t0 + SILK_FAILING_AFTER_MS - 1)).toBe(false);
+    expect(silkMayRefresh(win, t0 + SILK_FAILING_AFTER_MS)).toBe(false);
+    expect(silkMayRefresh(win, t0 + SILK_FAILING_AFTER_MS + 240_000)).toBe(true);
+    const never = { __commanderTvTelemetry: { is_fullscreen: true }, __commanderTvFeedHealth: { last_error_at: new Date(t0).toISOString() } };
+    expect(silkMayRefresh(never, t0)).toBe(false);
+    expect(silkMayRefresh(never, t0 + 240_000)).toBe(true);
+  });
+  it('a stick waking from sleep is not failing: its next refresh clears the first look', () => {
+    const win = { __commanderTvTelemetry: { is_fullscreen: true }, __commanderTvFeedHealth: good(t0) };
+    const woke = t0 + 8 * 3_600_000;
+    expect(silkMayRefresh(win, woke)).toBe(false);
+    win.__commanderTvFeedHealth = good(woke + 5_000);
+    expect(silkMayRefresh(win, woke + 240_000)).toBe(false);
+    expect(silkMayRefresh(win, woke + 2 * 3_600_000)).toBe(false);
+  });
+  it('a TV out of fullscreen for ten minutes may refresh; a passing toolbar or allowed sound keeps it', () => {
+    const win = { __commanderTvTelemetry: { is_fullscreen: false }, __commanderTvFeedHealth: good(t0) };
+    expect(silkMayRefresh(win, t0)).toBe(false);
+    win.__commanderTvFeedHealth = good(t0 + SILK_WINDOWED_AFTER_MS);
+    win.__commanderTvTelemetry.is_fullscreen = true;
+    expect(silkMayRefresh(win, t0 + 60_000)).toBe(false);
+    win.__commanderTvTelemetry.is_fullscreen = false;
+    expect(silkMayRefresh(win, t0 + SILK_WINDOWED_AFTER_MS)).toBe(false);
+    const later = t0 + 2 * SILK_WINDOWED_AFTER_MS;
+    win.__commanderTvFeedHealth = good(later);
+    expect(silkMayRefresh(win, later)).toBe(true);
+    win.__commanderTvTelemetry.audio_unlocked = true;
+    expect(silkMayRefresh(win, later)).toBe(false);
+  });
+  it('the pairing screen always takes a release unless it is in browser fullscreen', () => {
+    const win = { navigator: { userAgent: 'Mozilla/5.0 Silk/112.1' } };
+    expect(shouldPreserveTvDocument({ querySelector: () => ({}) }, win)).toBe(false);
+    expect(shouldPreserveTvDocument({ querySelector: (q) => (q.includes('pairing') ? null : {}) }, win)).toBe(true);
+    expect(shouldPreserveTvDocument({ fullscreenElement: {}, querySelector: () => ({}) }, win)).toBe(true);
   });
 });
 

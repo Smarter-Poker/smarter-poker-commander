@@ -8,6 +8,7 @@
  *  - Software Paper-Roll Fuel Gauge & Desktop Disk Spool queue count
  *  - 1-Click Firewall / LAN Diagnostic check & PII-Free Support Bundle copy
  */
+import { copyText } from '../../../lib/commander/copyText';
 import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import {
@@ -59,11 +60,12 @@ export default function SystemPrintFleetCard() {
       const p = getConnectedPrinterInfo();
       setBridge(b);
       setPrinter(p);
-      setRoll(getPaperRollStatus(p?.host));
+      const targetKey = p?.host || p?.queueName;
+      setRoll(getPaperRollStatus(targetKey));
       setOfflineAuditCount(getOfflinePrintAuditQueue().length);
 
       const [st, sp, rel] = await Promise.all([
-        p?.host ? getLanPrinterStatus(p.host, p.port || 9100).catch(() => null) : Promise.resolve(null),
+        targetKey ? getLanPrinterStatus(p?.host, p?.port || 9100).catch(() => null) : Promise.resolve(null),
         getDesktopPrintSpool().catch(() => null),
         fetch('/api/commander/desktop-release').then((r) => (r.ok ? r.json() : null)).catch(() => null),
       ]);
@@ -98,12 +100,10 @@ export default function SystemPrintFleetCard() {
     try {
       const report = await buildSanitizedPrintDiagnostics({ includeLiveProbe: true, includeNetworkDiag: true });
       const text = JSON.stringify(report, null, 2);
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        setCopied(true);
-        setNotice('Sanitized Printer Diagnostic Report Copied (Zero PII).');
-        setTimeout(() => setCopied(false), 2500);
-      }
+      if (!await copyText(text)) throw new Error('Clipboard Unavailable');
+      setCopied(true);
+      setNotice('Sanitized Printer Diagnostic Report Copied (Zero PII).');
+      setTimeout(() => setCopied(false), 2500);
     } catch {
       setNotice('Could Not Copy Printer Diagnostic Report.');
     }

@@ -7,12 +7,13 @@ import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardWriteStaff, guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
-import { rowConflict, countCollisions } from '../../../../src/lib/commander/dbErrors';
+import { countCollisions, isStaleWrite } from '../../../../src/lib/commander/dbErrors';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
-import { runInBatches } from '../../../../src/lib/commander/batchAsync';
+import { executeSeatMoves } from '../../../../src/lib/commander/executeSeatMoves';
+import { notifySeatTables, tablesOfMoves } from '../../../../src/lib/commander/seatTableSync';
 import { maybeTriggerAutomatedTvTakeover } from '../../../../src/lib/commander/tvAutoTakeover';
 
 let _supabase = null;
@@ -136,100 +137,23 @@ export default async function handler(req, res) {
       }
 
       // Assign seats 1-N, sorted by chip count (chip leader gets seat 1)
-      const moves = [];
-      const moveErrors = [];
       const timestamp = new Date().toISOString();
-
-      // Which entries actually change chair.
       const plan = activeEntries
-        .map((entry, i) => ({ entry, newSeat: i + 1 }))
-        .filter(({ entry, newSeat }) => !(entry.table_number === targetTable && entry.seat_number === newSeat));
+        .map((entry, i) => ({ entry, table: targetTable, seat: i + 1, metadata: { move_reason: 'final_table' } }))
+        .filter(({ entry, seat }) => !(entry.table_number === targetTable && entry.seat_number === seat && entry.status !== 'bagged'));
 
-      // RELEASE FIRST. Seats are written one row at a time, and the final table
-      // re-orders players who are ALREADY on the target table (chip leader takes
-      // seat 1, and seat 1 is usually occupied by somebody who is about to move
-      // to another seat). uq_commander_entries_live_seat now rejects that
-      // transient overlap with 23505, so every player being re-seated on the
-      // target table gives up their chair before anyone takes a new one.
-      // A NULL seat is outside the partial index, so parking here is safe.
-      const toRelease = plan
-        .filter(({ entry }) => entry.table_number === targetTable)
-        .map(({ entry }) => entry.id);
-
-      if (toRelease.length > 0) {
-        const { error: releaseErr } = await getSupabase()
-          .from('commander_tournament_entries')
-          .update({ table_number: null, seat_number: null })
-          .eq('tournament_id', tournamentId)
-          .in('id', toRelease);
-
-        // Every one of these players is re-seated immediately below, so a failed
-        // release only means the assignment that follows may collide. Log it
-        // rather than aborting a final table that is half formed.
-        if (releaseErr) {
-          console.error('[tournaments/final-table] pre-release of target table seats failed', {
-            tournamentId, targetTable,
-            code: releaseErr.code, message: releaseErr.message, details: releaseErr.details,
-          });
-        }
-      }
-
-      const planOutcomes = await runInBatches(plan, 10, async ({ entry, newSeat }) => {
-        const { error: uErr } = await getSupabase()
-          .from('commander_tournament_entries')
-          .update({
-            table_number: targetTable,
-            seat_number: newSeat,
-            // A bagged player who is given a final-table seat is sitting in
-            // it. Leaving them 'bagged' would hide them from every occupancy
-            // check while they physically hold the chair.
-            ...(entry.status === 'bagged' ? { status: 'seated' } : {}),
-            metadata: {
-              ...(entry.metadata || {}),
-              last_moved_at: timestamp,
-              last_moved_from: { table: entry.table_number, seat: entry.seat_number },
-              move_reason: 'final_table'
-            }
-          })
-          .eq('id', entry.id)
-          .eq('tournament_id', tournamentId);
-
-        // A failed seat write used to be dropped on the floor: the player kept
-        // their old table/seat, the response reported the final table as set,
-        // and nobody was told.
-        // A single collision must not abort the final table: the rest of the
-        // players still take their chairs and the failures are listed so the
-        // floor can place those players by hand.
-        if (uErr) {
-          return {
-            ok: false,
-            errorRow: rowConflict(uErr, {
-              entryId: entry.id,
-              playerName: entry.player_name,
-              tableNumber: targetTable,
-              seatNumber: newSeat,
-              action: 'Final Table Seating'
-            })
-          };
-        }
-        return {
-          ok: true,
-          move: {
-            entry_id: entry.id,
-            player_name: entry.player_name,
-            from_table: entry.table_number,
-            from_seat: entry.seat_number,
-            to_table: targetTable,
-            to_seat: newSeat,
-            chips: entry.current_chips
-          }
-        };
+      // Chairs are taken in the order they open up, so the redraw of players
+      // already on this table never empties a chair it cannot fill. One failure
+      // does not stop the others: it is named so the floor can place that player.
+      const { moved, errors: moveErrors, unseated } = await executeSeatMoves(getSupabase(), {
+        tournamentId,
+        plan,
+        actor: _g.display_name || _g.name || 'Staff',
+        at: timestamp,
+        action: 'Final Table Seating',
       });
-
-      for (const outcome of planOutcomes) {
-        if (outcome.ok) moves.push(outcome.move);
-        else moveErrors.push(outcome.errorRow);
-      }
+      const chipsById = new Map(activeEntries.map((e) => [e.id, e.current_chips]));
+      const moves = moved.map((m) => ({ ...m, chips: chipsById.get(m.entry_id) }));
 
       // Update tournament status + clock state atomically via the
       // commander_clock_write RPC (jsonb_set on settings.clock_state) so a
@@ -296,6 +220,13 @@ export default async function handler(req, res) {
               })
       };
 
+      notifySeatTables({
+        venueId: tournament.venue_id,
+        tournamentId,
+        tables: [targetTable, ...tablesOfMoves(moves)],
+        reason: 'final_table',
+      });
+
       // DO NOT declare a final table that was not actually formed.
       if (moves.length === 0 && moveErrors.length > 0) {
         return res.status(409).json({
@@ -336,6 +267,12 @@ export default async function handler(req, res) {
         uErr = rpcRes.error;
       }
 
+      if (isStaleWrite(uErr)) {
+        return res.status(409).json({
+          success: false,
+          error: { code: 'CLOCK_CONFLICT', message: 'Clock Changed On Another Device. Review The Current Clock Before Retrying.' }
+        });
+      }
       if (uErr) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Set Final Table Status' } });
 
       // Release all other assigned tournament tables back to available once
@@ -371,6 +308,9 @@ export default async function handler(req, res) {
         }
       }
 
+      // The tables given back to the room clear their tablets too.
+      notifySeatTables({ venueId: tournament.venue_id, tournamentId, tables: tablesReleased, reason: 'table_released' });
+
       if (moveErrors.length === 0) {
         await maybeTriggerAutomatedTvTakeover(getSupabase(), {
           venueId: tournament.venue_id,
@@ -396,13 +336,8 @@ export default async function handler(req, res) {
           players_seated: moves.length,
           players_failed: moveErrors.length,
           seat_collisions: countCollisions(moveErrors),
-          // A player whose pre-release succeeded and whose re-seat failed is
-          // now live with NO table and NO seat. That is a floor emergency, not
-          // a line item, so it is named explicitly rather than left for
-          // somebody to infer from the errors array.
-          players_left_unseated: moveErrors.length > 0
-            ? moveErrors.map(e => e.player_name || e.entry_id).filter(Boolean)
-            : undefined,
+          // Live players with no chair at all. A floor emergency, so it is named.
+          players_left_unseated: unseated.length > 0 ? unseated.map((p) => p.player_name || p.entry_id) : undefined,
           moves,
           errors: moveErrors.length > 0 ? moveErrors : undefined,
           message: moveErrors.length === 0

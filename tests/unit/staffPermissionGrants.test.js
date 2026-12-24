@@ -14,6 +14,7 @@ vi.mock('../../src/lib/commander/auth', () => ({
   verifyManagerSession: vi.fn(async () => ({ staff: state.caller })),
   // The policy rows are installed OFF; staffSecondFactor.test.js covers ON.
   guardStaffSecondFactor: vi.fn(async () => true),
+  invalidateCommanderStaffCache: vi.fn(),
 }));
 vi.mock('../../src/lib/commander/audit', () => ({ logAction: async () => {}, AuditActions: { STAFF_UPDATE: 'u', STAFF_REMOVE: 'r' } }));
 vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { write: {} } }));

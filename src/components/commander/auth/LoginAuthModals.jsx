@@ -14,6 +14,7 @@ import { storeCommanderSession, consumeReturnUrl } from '../../../lib/commander/
 import { clearAdminPinSession, purgeSensitiveOperatorState } from '../../../lib/commanderLogout';
 import { safeRedirectPath } from '../../../lib/commander/safeRedirectPath';
 import { apiData } from '../../../lib/commander/apiShape';
+import { submitOnPadEnter } from '../../../lib/commander/usePinPadKeys';
 import { isEnterableStaffPin, STAFF_PIN_ENTRY_MESSAGE } from '../../../lib/commander/staffPinRules';
 
 const KEYPAD_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'clear', '0', 'back'];
@@ -340,7 +341,7 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
               </div>
 
               {/* Touch-Friendly Numeric Keypad */}
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-3 gap-2" onKeyDown={submitOnPadEnter}>
                 {KEYPAD_DIGITS.map((digit) => (
                   <button
                     key={digit}

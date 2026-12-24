@@ -63,6 +63,9 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
+.segment.moments { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+@container (max-width: 560px) { .segment.moments { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.frame .segment.moments button[data-variant] { overflow-wrap: normal; font-size: calc(var(--label) * .84); padding-inline: 6px; }
 .segment {
   padding: 2px;
   border-radius: 12px;
@@ -80,7 +83,7 @@
   font-weight: 700;
   color: white;
   text-shadow: 0 2px 4px #0009;
-  padding: 7px 4px;
+  padding: 7px 8px;
   border-radius: 9px;
   min-height: clamp(43px, 9cqw, 53px);
   overflow-wrap: anywhere;
@@ -301,8 +304,14 @@
 .zoneHead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 0; font-size: clamp(15px, 3.65cqw, 18px); font-weight: 700; }
 .zoneHead span { font-size: 13px; font-weight: 600; color: #bdd0e2; font-variant-numeric: tabular-nums; }
 .tiles { display: grid; gap: 6px; grid-template-columns: minmax(0,1fr); margin: 0; padding: 0; list-style: none; }
-.tile { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 6px 6px 6px 12px; font-size: clamp(14px, 3.4cqw, 16px); font-weight: 650; }
+.tile { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; padding: 6px 6px 6px 12px; font-size: clamp(14px, 3.4cqw, 16px); font-weight: 650; }
 .tile > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.tileSettings { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: end; gap: 8px; min-width: 0; padding: 2px 0 4px; }
+.tileField { display: grid; gap: 3px; flex: 1 1 150px; min-width: 0; font-size: 12px; font-weight: 700; color: #bdd0e2; }
+.tileField select, .tileField input { width: 100%; min-width: 0; min-height: 34px; padding: 5px 9px; border-radius: 7px; border: 1px solid #5f7186;
+  background: #06101d; color: #fff; font: 600 14px var(--font-inter), 'Segoe UI', sans-serif; box-shadow: var(--sd-field-depth, inset 0 2px 4px #000c, 0 1px 0 #ffffff26); }
+.tileField select:focus-visible, .tileField input:focus-visible { outline: 0; box-shadow: var(--sd-field-depth, inset 0 2px 4px #000c), 0 0 0 2px #86daff88; }
+.tileError { flex: 1 0 100%; font-size: 13px; font-weight: 700; color: #fff; }
 .elementPicker { display: grid; gap: 10px; grid-template-columns: minmax(0,1fr); }
 .elementPicker h4 { margin: 0 0 6px; font-size: 13px; font-weight: 700; color: #bdd0e2; }
 .elementPicker > div > div { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -327,3 +336,84 @@
   .card[aria-pressed="true"] .check { animation: confirm .2s ease-out; }
   @keyframes confirm { from { transform: scale(.65); } to { transform: scale(1); } }
 }
+/* Clock Builder Phase 3: edit history, layout mode, snap grid, tile styling and readability. */
+.builderBar { display: flex; flex-wrap: wrap; gap: 8px; }
+.builderBar > button, .gridControls > button { padding-inline: 12px; min-width: 44px; }
+.segment.layoutMode { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.gridCanvas { display: grid; gap: 3px; aspect-ratio: 16 / 9; width: 100%; padding: 4px; border-radius: 9px; border: 1px solid #5f7186;
+  background: linear-gradient(#06101d, #020a13); box-shadow: var(--sd-field-depth, inset 0 2px 4px #000c, 0 1px 0 #ffffff26); }
+.gridCanvas > .gridItem { min-width: 0; min-height: 0; padding: 2px 4px; font-size: clamp(10px, 2.2cqw, 13px); font-weight: 700; line-height: 1.1;
+  overflow: hidden; overflow-wrap: anywhere; justify-content: center; text-align: center; }
+.gridCanvas > .gridItem[data-readability-flag] { outline: 2px solid #f2f7ff; outline-offset: -3px; }
+.gridControls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.gridControls > strong { flex: 1 0 100%; font-size: 14px; }
+.gridNote { min-height: 1.2em; margin: 0; font-size: 13px; font-weight: 700; color: #f2f7ff; }
+.tileCheck { flex: 1 0 100%; display: flex; align-items: center; gap: 6px; min-height: 34px; font-size: 13px; font-weight: 700; color: #f2f7ff; }
+.tileCheck input { width: 18px; height: 18px; accent-color: #1054ae; }
+.tileWarning { flex: 1 0 100%; margin: 0; padding: 4px 8px; border-radius: 7px; border: 1px solid #bdd0e2; background: #06203a;
+  font-size: 13px; font-weight: 700; color: #fff; box-shadow: inset 0 1px 1px #ffffff26, 0 2px 4px #000a; }
+.chipRow { display: flex; flex-wrap: wrap; gap: 6px; }
+.readabilityAlert { display: grid; gap: 8px; padding: 10px; }
+.readabilityAlert > div { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Preset locking, sharing and usage (2026-12-13). */
+.locked {
+  position: absolute; bottom: 6%; left: 4%;
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 6px; border-radius: 6px; font-size: 12px; font-weight: 700;
+  color: #f2f7ff; background: #071420;
+  box-shadow: inset 0 1px 0 #bdd0e240, 0 2px 5px #000b;
+}
+.lastUsed { display: block; font-size: 11px; font-weight: 600; color: #bdd0e2; letter-spacing: 0; margin-top: 2px; }
+.share { display: flex; gap: 8px; flex-wrap: wrap; align-items: stretch; margin-top: 10px; }
+.share select {
+  flex: 1 1 180px; min-width: 0; min-height: 40px; padding: 8px 10px; border-radius: 8px;
+  color: #fff; background: #040d18; border: 1px solid #1e3a5f;
+  box-shadow: inset 0 2px 4px #000c, 0 1px 0 #bdd0e230;
+}
+.usage { margin-top: 14px; padding: 12px; }
+.usage table { width: 100%; border-collapse: separate; border-spacing: 0 4px; font-size: 13px; }
+.usage th { text-align: left; color: #bdd0e2; font-weight: 600; padding: 2px 8px; }
+.usage td { padding: 6px 8px; color: #f2f7ff; }
+.usage td:not(:first-child), .usage th:not(:first-child) { text-align: right; }
+.usage h3 { font-size: 14px; font-weight: 700; margin: 4px 0 6px; }
+/* Clock Schedule (Scheduled Layouts, 2026-12-13) */
+.schedule { display: flex; flex-direction: column; gap: 12px; }
+.scheduleActive { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0; font-size: .92rem; color: var(--sd-text, #f2f7ff); }
+.scheduleActive strong { color: inherit; font-weight: 800; }
+.scheduleActive > span + span { color: var(--sd-silver, #bdd0e2); }
+.scheduleList { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.scheduleList li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; align-items: center; gap: 10px; padding: 8px 10px;
+  border-radius: 9px; color: var(--sd-text, #f2f7ff); background: color-mix(in srgb, var(--sd-text, #f2f7ff) 7%, transparent); box-shadow: var(--sd-row-depth, inset 0 1px 0 #ffffff1f, 0 2px 4px #000a); }
+.scheduleList li span { color: var(--sd-silver, #bdd0e2); }
+.scheduleForm { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); align-items: end; gap: 10px 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.scheduleForm label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 700; color: var(--sd-silver, #bdd0e2); }
+.scheduleField { width: 100%; min-height: 40px; padding: 8px 10px; border-radius: 8px; border: 1px solid #1e3a5f; background: #050d18; color: #fff;
+  box-shadow: var(--sd-field-depth, inset 0 2px 4px #000c, 0 1px 0 #ffffff1a); color-scheme: dark; }
+.scheduleDays { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+.scheduleDays > button { padding: 6px 12px; min-height: 38px; min-width: 52px; font-weight: 700; }
+.scheduleForm > button { min-height: 40px; }
+.scheduleList li > button { min-width: 40px; min-height: 36px; }
+/* Clock Builder Phase 4: the Screens strip and the tournament types a preset is used for. */
+.screens { margin-bottom: 12px; }
+.screenStrip { display: flex; flex-wrap: wrap; gap: 6px; }
+.screenStrip > button { flex: 1 1 140px; min-width: 0; flex-direction: column; align-items: flex-start; gap: 1px; padding: 6px 10px; text-align: left; }
+.screenStrip > button small { font-size: 11px; font-weight: 600; color: #bdd0e2; }
+.screenStrip > button[aria-pressed="true"] small { color: #f2f7ff; }
+.screenName { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 700; }
+.types { display: grid; gap: 6px; padding: 6px 0 10px; }
+.typesHead { margin: 0; font-size: 13px; font-weight: 700; color: #bdd0e2; }
+.templateBadge { position: absolute; top: 6%; left: 4%; display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px;
+  background: #06101d; border: 1px solid #5f7186; color: #f2f7ff; font-size: 12px; font-weight: 700; box-shadow: inset 0 1px 1px #ffffff26, 0 2px 4px #000a; }
+/* Clock Builder Phase 6: shape cues beside states shown by colour, Build It For Me. */
+.cue { display: inline-block; width: 1.05em; height: 1.05em; flex: none; vertical-align: -.17em; margin-inline-end: .3em; }
+.headIcon { display: inline-flex; align-items: center; gap: 4px; }
+.zoneHead .headIcon { color: #f2f7ff; }
+/* A flagged frame on the grid map: a dashed edge and a warning shape, not a colour alone. */
+.gridCanvas > .gridItem[data-readability-flag] { outline-style: dashed; outline-width: 3px; }
+.ruleCue { display: inline-flex; align-items: center; margin-inline-start: 8px; padding: 1px 7px; border-radius: 999px; border: 1px solid #bdd0e2;
+  font-style: normal; font-size: 12px; font-weight: 700; color: #f2f7ff; background: #06101d; box-shadow: inset 0 1px 1px #ffffff26, 0 1px 2px #000a; vertical-align: 1px; }
+.assistText { width: 100%; min-width: 0; padding: 8px 10px; border-radius: 7px; border: 1px solid #5f7186; resize: vertical;
+  background: #06101d; color: #fff; font: 600 14px var(--font-inter), 'Segoe UI', sans-serif; box-shadow: var(--sd-field-depth, inset 0 2px 4px #000c, 0 1px 0 #ffffff26); }
+.assistText:focus-visible { outline: 0; box-shadow: var(--sd-field-depth, inset 0 2px 4px #000c), 0 0 0 2px #f2f7ff; }
+.assistPreview { display: grid; gap: 8px; min-width: 0; }
+.assistSource { font-size: 13px; font-weight: 700; color: #f2f7ff; }

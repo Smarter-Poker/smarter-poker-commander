@@ -66,6 +66,7 @@ import { playUrgentFloorCall } from '../../../lib/commander/soundEngine';
 
 const DIAGNOSTICS_INIT_DELAY_MS = 1500;
 
+import { sampleFrames, tvGpuName, tvMotionIsLite } from '../../../lib/commander/tvFrameRate';
 import { shouldPreserveTvDocument } from '../../../lib/commander/tvFullscreenPolicy';
 
 const PROMPT_AUTO_HIDE_MS = 12000;
@@ -117,6 +118,18 @@ export default function TvViewportFitController({ query = {}, pathname = '', isP
   const queryLowPower = readQueryString(query?.low_power);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showPrompt, setShowPrompt] = useState(false);
+  // A refused TV shows its Reconnect button (TvDisplayShell); this prompt must not cover it or take OK.
+  const [needsPairing, setNeedsPairing] = useState(false);
+  useEffect(() => {
+    const need = () => setNeedsPairing(true);
+    const recovered = () => setNeedsPairing(false);
+    window.addEventListener('commander:tv-needs-pairing', need);
+    window.addEventListener('commander:tv-credential-stored', recovered);
+    return () => {
+      window.removeEventListener('commander:tv-needs-pairing', need);
+      window.removeEventListener('commander:tv-credential-stored', recovered);
+    };
+  }, []);
   const [fullscreenLost, setFullscreenLost] = useState(false);
   const [blockedHint, setBlockedHint] = useState(false);
   const [audioUnlocked, setAudioUnlocked] = useState(false);
@@ -1097,21 +1110,18 @@ export default function TvViewportFitController({ query = {}, pathname = '', isP
 
     let wsReconnects = 0;
     let cancelled = false;
-    let fpsRafId = 0;
+    let sampling = false;
     let initTimer = null;
 
     const sampleDiagnostics = () => {
       if (cancelled || document.visibilityState === 'hidden') return;
-      if (fpsRafId) {
-        cancelAnimationFrame(fpsRafId);
-        fpsRafId = 0;
-      }
+      if (sampling) return;
+      sampling = true;
 
-      const started = performance.now();
-      let frames = 0;
-
-      const finishSample = (fpsVal) => {
+      const finishSample = (sample) => {
+        sampling = false;
         if (cancelled) return;
+        const fpsVal = sample ? sample.fps : null;
         let heapMb = null;
         try {
           const usedBytes = performance?.memory?.usedJSHeapSize;
@@ -1130,7 +1140,9 @@ export default function TvViewportFitController({ query = {}, pathname = '', isP
         });
 
         publishTelemetry({
-          ...(fpsVal !== null ? { fps: fpsVal } : {}),
+          ...(fpsVal !== null ? { fps: fpsVal, frame_gap_ms: sample.gap } : {}),
+          motion: tvMotionIsLite() ? 'lite' : 'full',
+          gpu: tvGpuName(),
           ...(heapMb !== null ? { heap_mb: heapMb } : {}),
           ws_reconnects: wsReconnects,
           ...(apiP95Ms !== null ? { api_p95_ms: apiP95Ms } : {}),
@@ -1139,24 +1151,8 @@ export default function TvViewportFitController({ query = {}, pathname = '', isP
         });
       };
 
-      const step = () => {
-        if (cancelled) return;
-        frames += 1;
-        const elapsed = performance.now() - started;
-        if (frames >= 10 || elapsed >= 450) {
-          fpsRafId = 0;
-          const fpsVal = elapsed > 0 ? Number(Math.min(240, (frames * 1000) / elapsed).toFixed(1)) : null;
-          finishSample(fpsVal);
-          return;
-        }
-        fpsRafId = requestAnimationFrame(step);
-      };
-
-      if (typeof requestAnimationFrame === 'function') {
-        fpsRafId = requestAnimationFrame(step);
-      } else {
-        finishSample(null);
-      }
+      // A settled two-second window: the first frame after a config update measures that update, not the screen.
+      sampleFrames().then(finishSample);
     };
 
     const onWsReconnect = () => {
@@ -1181,7 +1177,6 @@ export default function TvViewportFitController({ query = {}, pathname = '', isP
     return () => {
       cancelled = true;
       if (initTimer) clearTimeout(initTimer);
-      if (fpsRafId) cancelAnimationFrame(fpsRafId);
       window.removeEventListener('commander-tv-ws-reconnect', onWsReconnect);
       window.removeEventListener('commander-tv-config', onHeartbeatConfig);
       document.removeEventListener('visibilitychange', onVisibility);
@@ -1190,14 +1185,14 @@ export default function TvViewportFitController({ query = {}, pathname = '', isP
 
   // Auto-focus the fullscreen trigger pill on Fire TV so a single remote OK press activates fullscreen + unlocks audio.
   useEffect(() => {
-    if (showPrompt && !isFullscreen && promptBtnRef.current) {
+    if (showPrompt && !needsPairing && !isFullscreen && promptBtnRef.current) {
       try {
         promptBtnRef.current.focus({ preventScroll: true });
       } catch {
         // ignore focus errors on restricted devices
       }
     }
-  }, [showPrompt, isFullscreen]);
+  }, [showPrompt, needsPairing, isFullscreen]);
 
   if (isPreview) return null;
 
@@ -1234,7 +1229,7 @@ export default function TvViewportFitController({ query = {}, pathname = '', isP
       </video>
 
       {/* Non-blocking bottom-center fullscreen + audio unlock pill (never covers Next Break or top metrics). */}
-      {!isFullscreen && showPrompt && (
+      {!isFullscreen && showPrompt && !needsPairing && (
         <div
           className="no-print"
           data-tv-fullscreen-prompt="1"

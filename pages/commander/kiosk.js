@@ -25,17 +25,22 @@ const PlayerFreerollProgressPanel = dynamic(
   () => import('../../src/components/commander/player/PlayerFreerollProgressPanel'),
   { ssr: false }
 );
+const MemberLeagueBadges = dynamic(
+  () => import('../../src/components/commander/leagues/MemberLeagueBadges'),
+  { ssr: false }
+);
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Search, Phone, ChevronRight, Loader2, CheckCircle2,
   AlertTriangle, Plus, X, Timer, QrCode, Camera, ArrowLeft, Delete, MessageSquare, CreditCard,
   Nfc
 } from 'lucide-react';
-import { SatinButton } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinBadge } from '../../src/components/commander/shared/Satin';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import useWakeLock from '../../src/hooks/useWakeLock';
 import { KioskAction, KioskIcon } from '../../src/components/commander/kiosk/KioskChrome';
 const KioskAccountPanel = dynamic(() => import('../../src/components/commander/kiosk/KioskAccountPanel'), { ssr: false });
+const KioskRewardsPanel = dynamic(() => import('../../src/components/commander/kiosk/KioskRewardsPanel'), { ssr: false });
 const GlobalFloorCallOverlay = dynamic(() => import('../../src/components/commander/shared/GlobalFloorCallOverlay'), { ssr: false });
 import useClubBranding from '../../src/lib/commander/useClubBranding';
 import { busEmit } from '../../src/engine/EventBus';
@@ -55,6 +60,46 @@ import RoomAnnouncementBanner from '../../src/components/commander/shared/RoomAn
 
 const IDLE_RESET_MS = 60 * 1000; // 60s PII auto-reset on interactive screens
 const SUCCESS_RESET_MS = 12 * 1000; // 12s auto-reset on success screen
+
+function isKioskTournamentLateRegOpen(tourney) {
+  if (!tourney || typeof tourney !== 'object') return false;
+  if (typeof tourney.late_reg_open === 'boolean') return tourney.late_reg_open;
+  if (typeof tourney.late_registration_open === 'boolean') return tourney.late_registration_open;
+  const cs = tourney.clock_state || tourney.settings?.clock_state || {};
+  if (typeof cs.late_reg_open === 'boolean') return cs.late_reg_open;
+  const lateLevels = Number(tourney.late_registration_levels) || 0;
+  if (lateLevels <= 0) return false;
+  const currentIdx = Math.max(0, Number(tourney.current_level) || 0);
+  const structure = Array.isArray(tourney.blind_structure) ? tourney.blind_structure : [];
+  if (structure.length > 0) {
+    let playCount = 0;
+    for (let i = 0; i <= currentIdx && i < structure.length; i += 1) {
+      if (!structure[i]?.is_break && !structure[i]?.isBreak) playCount += 1;
+    }
+    return playCount <= lateLevels;
+  }
+  return currentIdx < lateLevels;
+}
+
+function resolveKioskTournamentBadge(tourney) {
+  const status = String(tourney?.status || '').trim().toLowerCase();
+  const cs = (tourney?.clock_state && typeof tourney.clock_state === 'object')
+    ? tourney.clock_state
+    : ((tourney?.settings?.clock_state && typeof tourney.settings.clock_state === 'object') ? tourney.settings.clock_state : {});
+  const onBreak = status === 'break' || Boolean(cs.on_break || tourney?.on_break);
+  const isPaused = status === 'paused' || Boolean(cs.status === 'paused' || cs.isPaused || tourney?.is_paused);
+  const pauseReason = cs.pause_reason || cs.pauseReason || tourney?.pause_reason || tourney?.pauseReason || null;
+  if (onBreak) return { label: 'On Break', tone: 'default' };
+  if (isPaused) return { label: pauseReason ? `Paused · ${pauseReason}` : 'Paused', tone: 'danger' };
+  if (status === 'final_table') return { label: 'Final Table', tone: 'default' };
+  if (status === 'registering' || status === 'registration') return { label: 'Reg Open', tone: 'default' };
+  if (status === 'running' || status === 'hand_for_hand') {
+    if (isKioskTournamentLateRegOpen(tourney)) return { label: 'Late Reg Open', tone: 'default' };
+    if (status === 'hand_for_hand' || cs.hand_for_hand) return { label: 'Hand For Hand', tone: 'danger' };
+    return { label: 'In Progress', tone: 'default' };
+  }
+  return { label: 'Upcoming', tone: 'default' };
+}
 
 function liveFormatPhone(value) {
   const digits = String(value || '').replace(/\D/g, '').slice(0, 10);
@@ -228,7 +273,7 @@ export default function MembershipKiosk() {
   const { clubName, logoUrl } = useClubBranding();
 
   // Modes: home | checkin_pick | checkin_scan | checkin_name | checkin_phone
-  // | scan_join | join_name | join_game | account_scan | account | signup | comps | success
+  // | scan_join | join_name | join_game | account_scan | account | signup | comps | rewards | success
   const [mode, setMode] = useState('home');
   const [submitting, setSubmitting] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
@@ -278,6 +323,7 @@ export default function MembershipKiosk() {
   const [accountTab, setAccountTab] = useState('Overview');
   const retryCamera = useRef(null);
   const [compScannedCode, setCompScannedCode] = useState(null);
+  const [rewardsScannedCode, setRewardsScannedCode] = useState(null);
   const operation = useRef(0);
   const catalogRequest = useRef(0);
   const signupRequests = useRef(new Map());
@@ -294,6 +340,40 @@ export default function MembershipKiosk() {
   const [idQuickFillOpen, setIdQuickFillOpen] = useState(false);
   const [idRawInput, setIdRawInput] = useState('');
   const [idDob, setIdDob] = useState('');
+  const [homeTournaments, setHomeTournaments] = useState([]);
+
+  useEffect(() => {
+    if (!venueId || mode !== 'home') return undefined;
+    let cancelled = false;
+    const controller = new AbortController();
+    const loadHomeTournaments = async () => {
+      try {
+        const headers = staffHeader ? { 'x-staff-session': staffHeader } : {};
+        const res = await Promise.resolve(
+          commanderFetch(`/api/commander/tournaments?venue_id=${encodeURIComponent(venueId)}`, {
+            headers,
+            signal: controller.signal,
+          })
+        ).catch(() => null);
+        if (!res || !res.ok || typeof res.json !== 'function' || cancelled) return;
+        const json = await res.json().catch(() => null);
+        if (!json?.success || cancelled) return;
+        const payload = apiData(json);
+        const list = Array.isArray(json.data) ? json.data : asArray(payload.tournaments);
+        const active = list.filter((item) =>
+          ['scheduled', 'registering', 'registration', 'running', 'paused', 'break', 'final_table', 'hand_for_hand'].includes(item?.status)
+        ).slice(0, 4);
+        setHomeTournaments(active);
+      } catch { /* non-fatal on attract screen */ }
+    };
+    loadHomeTournaments();
+    const timer = setInterval(loadHomeTournaments, 30000);
+    return () => {
+      cancelled = true;
+      controller.abort();
+      clearInterval(timer);
+    };
+  }, [venueId, staffHeader, mode]);
 
   useEffect(() => {
     if (typeof window !== 'undefined') setOrigin(window.location.origin);
@@ -340,6 +420,7 @@ export default function MembershipKiosk() {
 
   useWakeLock();
   const [kioskLocked, setKioskLocked] = useState(false);
+  const [lobbyCheckInMode, setLobbyCheckInMode] = useState(false);
   // ?lock=0 on a locked kiosk asks for the Kiosk Exit PIN (Settings) before it
   // unlocks; it used to unlock for anyone who edited the address (D-8).
   const [unlockPrompt, setUnlockPrompt] = useState(false);
@@ -377,6 +458,10 @@ export default function MembershipKiosk() {
     try {
       const params = new URLSearchParams(window.location.search);
       if (params.get('lock') === '1') window.localStorage.setItem('commander_kiosk_locked', '1');
+      if (params.get('mode') === 'lobby_checkin') {
+        setLobbyCheckInMode(true);
+        setMode('checkin_scan');
+      }
       const locked = window.localStorage.getItem('commander_kiosk_locked') === '1';
       setKioskLocked(locked);
       if (params.get('lock') === '0' && locked) tryUnlock('');
@@ -898,6 +983,9 @@ export default function MembershipKiosk() {
       setSuccessMeta({
         receiptTitle: 'Member Check-In Receipt',
         playerName: titleCase(member.first_name || fullName || 'Player'),
+        fullName: fullName || '',
+        memberId: member.id || null,
+        userId: member.user_id || null,
         playerId: member.user_id || member.id || null,
         gamesLabel: checkedGames.join(', '),
         milestonesAwarded: asArray(checkinResult.data?.milestones_awarded),
@@ -1012,6 +1100,9 @@ export default function MembershipKiosk() {
         setSuccessMeta({
           receiptTitle: 'Member Check-In Receipt',
           playerName: titleCase(displayName),
+          fullName: displayName || '',
+          memberId: matchedMember?.id || null,
+          userId: matchedMember?.user_id || wlMatches[0]?.player_id || null,
           playerId: matchedMember?.user_id || matchedMember?.id || wlMatches[0]?.player_id || null,
           gamesLabel: wlCheckedGames.join(', '),
           milestonesAwarded: asArray(checkinPayload?.milestones_awarded),
@@ -1125,6 +1216,9 @@ export default function MembershipKiosk() {
         setSuccessMeta({
           receiptTitle: 'Member Check-In Receipt',
           playerName: titleCase(displayName),
+          fullName: displayName || '',
+          memberId: matchedMember?.id || null,
+          userId: matchedMember?.user_id || wlMatches[0]?.player_id || null,
           playerId: matchedMember?.user_id || matchedMember?.id || wlMatches[0]?.player_id || null,
           gamesLabel: wlCheckedGames.join(', '),
           milestonesAwarded: asArray(phoneCheckinPayload?.milestones_awarded),
@@ -1265,6 +1359,14 @@ export default function MembershipKiosk() {
     }
   };
 
+  // Kiosk rewards view (Phase 4): from Redeem Points, or from Check Balances
+  // with the card already scanned there so the player does not scan twice.
+  const openRewardsView = (cardCode) => {
+    stopCamera();
+    setRewardsScannedCode(cardCode ? { code: cardCode, nonce: Date.now() } : null);
+    setMode('rewards');
+  };
+
   const handleAccountCard = (code) => {
     stopCamera();
     setAccountTab('Overview');
@@ -1278,6 +1380,7 @@ export default function MembershipKiosk() {
     setScanQR(code);
     if (mode === 'account_scan' || mode === 'account') handleAccountCard(code);
     else if (mode === 'comps') { stopCamera(); setCompScannedCode({ code, nonce: Date.now() }); }
+    else if (mode === 'rewards') { stopCamera(); setRewardsScannedCode({ code, nonce: Date.now() }); }
     else if (mode === 'scan_join' || mode === 'join_name') { stopCamera(); handleScanJoinWaitlist(code); }
     else if (['checkin_scan', 'checkin_pick', 'home'].includes(mode)) {
       stopCamera(); setMode('checkin_scan'); handleScanCheckIn(code);
@@ -1484,7 +1587,7 @@ export default function MembershipKiosk() {
               setScanError('');
               if (mode === 'checkin_scan') setMode('checkin_name');
               else if (mode === 'scan_join') setMode('join_name');
-              else requestAnimationFrame(() => document.getElementById(mode === 'comps' ? 'reward-member' : 'account-card')?.focus());
+              else requestAnimationFrame(() => document.getElementById(mode === 'comps' ? 'reward-member' : mode === 'rewards' ? 'kiosk-rewards-card' : 'account-card')?.focus());
             }}>Enter Player Details</SatinButton>
           </div>
         </section>}
@@ -1504,6 +1607,24 @@ export default function MembershipKiosk() {
                 <KioskAction icon="member" title={t(lang, 'newMember', 'New Member')} detail="Create Your Player Account" onClick={() => { haptic(); setMode('signup'); }} />
                 <KioskAction icon="points" title={lang === 'es' ? 'Canjear Puntos' : 'Redeem Points'} detail="Explore Your Available Rewards" className="kiosk-rewards" onClick={() => { haptic(); setMode('comps'); }} />
               </div>
+              {homeTournaments.length > 0 && (
+                <div className="mt-4 space-y-2 text-left" data-testid="kiosk-home-tournaments">
+                  {homeTournaments.map((item) => {
+                    const badge = resolveKioskTournamentBadge(item);
+                    return (
+                      <div
+                        key={item.id}
+                        className="px-3.5 py-2.5 rounded-xl bg-[#0A1829] border border-[#445E77]/60 flex items-center justify-between gap-2 flex-wrap"
+                      >
+                        <span className="text-sm font-bold text-[#F2F7FF] truncate">{item.name}</span>
+                        <SatinBadge tone={badge.tone} className="min-h-[28px] px-2.5 py-0.5 text-xs font-bold pointer-events-none">
+                          {badge.label}
+                        </SatinBadge>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
               {nfcSupported && (
                 <div className="mt-4">
                   <SatinButton variant="primary"
@@ -1540,6 +1661,29 @@ export default function MembershipKiosk() {
               venueName={displayVenueName}
               venueLogoUrl={logoUrl}
               scannedCode={compScannedCode}
+              onOpenRewards={() => openRewardsView(null)}
+              lang={lang}
+              onBack={reset}
+              onStartCamera={startCameraScan}
+              cameraActive={cameraActive}
+              cameraError={scanError}
+              videoRef={videoRef}
+              onStopCamera={stopCamera}
+            />
+          </div>
+        )}
+
+        {/* ===== KIOSK REWARDS: ladder, points activity, rewards store vouchers ===== */}
+        {mode === 'rewards' && (
+          <div className="kiosk-flow">
+            <KioskRewardsPanel
+              venueId={venueId}
+              staffHeader={staffHeader}
+              venueName={displayVenueName}
+              venueLogoUrl={logoUrl}
+              lang={lang}
+              onLangChange={handleLangChange}
+              scannedCode={rewardsScannedCode}
               onBack={reset}
               onStartCamera={startCameraScan}
               cameraActive={cameraActive}
@@ -1556,10 +1700,10 @@ export default function MembershipKiosk() {
             <KioskSelfSignup venueId={venueId} staffHeader={staffHeader} venueName={displayVenueName} onClose={reset} />
           </section>
         )}
-        {mode === 'account' && <section className="kiosk-flow kiosk-account"><KioskAccountPanel venueId={venueId} staffHeader={staffHeader} cardToken={accountCard} tab={accountTab} setTab={setAccountTab} onFinish={reset} onRescan={() => { setAccountCard(''); setMode('account_scan'); }} /></section>}
+        {mode === 'account' && <section className="kiosk-flow kiosk-account"><KioskAccountPanel venueId={venueId} staffHeader={staffHeader} cardToken={accountCard} tab={accountTab} setTab={setAccountTab} onOpenRewards={() => openRewardsView(accountCard)} lang={lang} onFinish={reset} onRescan={() => { setAccountCard(''); setMode('account_scan'); }} /></section>}
 
         {/* ===== INTERACTIVE MODES ===== */}
-        {!['home', 'signup', 'comps', 'account'].includes(mode) && (
+        {!['home', 'signup', 'comps', 'rewards', 'account'].includes(mode) && (
           <section className="kiosk-flow">
 
             {/* ===== CHECK-IN: 3-Option Picker ===== */}
@@ -1606,6 +1750,16 @@ export default function MembershipKiosk() {
               </details>
                 {checkInComplete && <div className="kiosk-checkin-result kiosk-readout">
                   <h2 className="kiosk-result-name">{successMsg}</h2>
+                  {Boolean(staffHeader) && (successMeta?.memberId || successMeta?.userId || successMeta?.fullName || successMeta?.playerName) && (
+                    <div className="my-2.5 flex justify-center" data-testid="kiosk-checkin-league-badges">
+                      <MemberLeagueBadges
+                        memberId={successMeta?.memberId || undefined}
+                        userId={successMeta?.userId || undefined}
+                        name={successMeta?.fullName || successMeta?.playerName || undefined}
+                        className="justify-center"
+                      />
+                    </div>
+                  )}
                   {(successMeta?.winbackRedeemed?.banner || asArray(successMeta?.milestonesAwarded).length > 0) && (
                     <div
                       role="status"
@@ -1624,6 +1778,29 @@ export default function MembershipKiosk() {
                         </p>
                       ))}
                     </div>
+                  )}
+                  {successMeta?.activeTable == null && (
+                    <div className="my-3 flex justify-center">
+                      <SatinButton
+                        type="button"
+                        variant="primary"
+                        size="md"
+                        data-testid="kiosk-checkin-join-game-cta"
+                        onClick={() => {
+                          if (successMeta?.fullName || successMeta?.playerName) {
+                            setJoinName(successMeta.fullName || successMeta.playerName);
+                          }
+                          setMode('join_game');
+                        }}
+                      >
+                        Join A Cash Game Waitlist
+                      </SatinButton>
+                    </div>
+                  )}
+                  {lobbyCheckInMode && (
+                    <p className="text-xs text-[#9FB3C8] mt-1">
+                      Unattended Lobby Check-In Mode Active - Ready For Next Player Scan
+                    </p>
                   )}
                   {successMeta?.activeTable != null && (
                     <div

@@ -30,7 +30,13 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
+import { notifySeatTables } from '../../../../src/lib/commander/seatTableSync';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
+import {
+  planZoneAwareTableBreakOrder,
+  auditAndResolveSeatingConflicts,
+  buildSeatMoveNotifications,
+} from '../../../../src/lib/commander/tournamentOperationsWave5';
 
 let _supabase = null;
 function getSupabase() {
@@ -115,7 +121,7 @@ export default async function handler(req, res) {
 
     const { data: tournament, error: tournamentErr } = await getSupabase()
       .from('commander_tournaments')
-      .select('id, venue_id, name, status')
+      .select('id, venue_id, name, status, settings')
       .eq('id', tournamentId)
       .maybeSingle();
 
@@ -192,7 +198,7 @@ async function loadRoom(tournamentId, venueId) {
     ({ rows: entries } = await readAllPages(
       () => getSupabase()
         .from('commander_tournament_entries')
-        .select('id, player_name, table_number, seat_number, status')
+        .select('id, player_id, player_name, table_number, seat_number, status')
         .eq('tournament_id', tournamentId)
         .in('status', SEATED_STATUSES),
       { maxRows: 50000 }
@@ -211,7 +217,7 @@ async function loadRoom(tournamentId, venueId) {
     seatedByTable.get(e.table_number).push(e);
   }
 
-  return { tables: tables || [], seatedByTable };
+  return { tables: tables || [], seatedByTable, entries: entries || [] };
 }
 
 // ── GET: what this tournament holds, and what it could take ──────────────
@@ -234,6 +240,56 @@ async function handleGet(req, res, tournament, venueId) {
     }
   }
 
+  const tSettings = (tournament.settings && typeof tournament.settings === 'object') ? tournament.settings : {};
+  const configuredZones = Array.isArray(tSettings.wave5_zones)
+    ? tSettings.wave5_zones
+    : (Array.isArray(tSettings.zones) ? tSettings.zones : []);
+  const tableZoneMap = (tSettings.table_zones && typeof tSettings.table_zones === 'object') ? tSettings.table_zones : {};
+  const zoneLookup = new Map(configuredZones.map((z) => [String(z.id), z.name || String(z.id)]));
+  const wave5ZoneBreakPlan = planZoneAwareTableBreakOrder(
+    configuredZones,
+    assigned.map((t) => ({
+      table_number: t.table_number,
+      zone_id: tableZoneMap[String(t.table_number)] || 'main',
+      active_players: t.player_count,
+      max_seats: t.max_seats,
+    }))
+  );
+
+  const seatAssignments = (room.entries || [])
+    .filter((e) => Number(e.table_number) > 0)
+    .map((e) => {
+      const zoneId = tableZoneMap[String(e.table_number)] || 'main';
+      return {
+        player_id: String(e.player_id || e.id),
+        player_name: e.player_name || 'Player',
+        table_number: Number(e.table_number),
+        seat_number: Number(e.seat_number) || 0,
+        zone_name: zoneLookup.get(String(zoneId)) || 'Main Room',
+      };
+    });
+
+  const conflictPairs = Array.isArray(tSettings.wave5_seating_conflicts)
+    ? tSettings.wave5_seating_conflicts
+    : (Array.isArray(tSettings.seating_conflicts) ? tSettings.seating_conflicts : []);
+  const wave5SeatingConflicts = auditAndResolveSeatingConflicts(
+    seatAssignments,
+    conflictPairs,
+    { totalOpenTables: Math.max(1, assigned.length) }
+  );
+
+  const wave5SeatMoveNotifications = wave5SeatingConflicts.resolved_swaps.length > 0
+    ? buildSeatMoveNotifications(seatAssignments, wave5SeatingConflicts.updated_seats, {
+        eventLabel: tournament.name || 'Tournament',
+      })
+    : (Array.isArray(tSettings.wave5_prior_seats) && tSettings.wave5_prior_seats.length > 0
+      ? buildSeatMoveNotifications(tSettings.wave5_prior_seats, seatAssignments, {
+          eventLabel: tournament.name || 'Tournament',
+        })
+      : buildSeatMoveNotifications(seatAssignments, seatAssignments, {
+          eventLabel: tournament.name || 'Tournament',
+        }));
+
   return res.status(200).json({
     success: true,
     data: {
@@ -243,7 +299,10 @@ async function handleGet(req, res, tournament, venueId) {
       assigned_count: assigned.length,
       available_count: available.length,
       // Auto-break needs at least two assigned tables before it will ever fire.
-      auto_break_ready: assigned.length >= 2
+      auto_break_ready: assigned.length >= 2,
+      wave5_zone_break_plan: wave5ZoneBreakPlan,
+      wave5_seating_conflicts: wave5SeatingConflicts,
+      wave5_seat_move_notifications: wave5SeatMoveNotifications,
     }
   });
 }
@@ -403,6 +462,8 @@ async function handleAssign(req, res, tournament, venueId, staff) {
     req
   });
 
+  notifySeatTables({ venueId, tournamentId: tournament.id, tables: updated.map(t => t.table_number), reason: 'table_assigned' });
+
   const shortfall = requested > 0 && totalAssigned < requested;
   return res.status(200).json({
     success: errors.length === 0,
@@ -536,6 +597,8 @@ async function handleRelease(req, res, tournament, venueId, staff) {
       console.warn(`[tournaments/tables] Seat cleanup for table ${tableNumber} failed:`, seatErr.message);
     }
   }
+
+  notifySeatTables({ venueId, tournamentId: tournament.id, tables: released, reason: 'table_released' });
 
   const remaining = mine.length - released.length;
 

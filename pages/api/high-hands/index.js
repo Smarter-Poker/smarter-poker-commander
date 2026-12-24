@@ -24,6 +24,7 @@ import {
   validateFeltPhotoProof,
 } from '../../../src/lib/commander/promotionCompliance';
 import { createSignedReceiptVerification } from '../../../src/lib/commander/receiptVerification';
+import { publishVenueSocialEvent } from '../../../src/lib/commander/socialAutoPost';
 
 export { normalizeHandRank, comparableHandScore };
 
@@ -443,6 +444,23 @@ async function createHighHand(req, res, staff) {
     if (error) throw error;
 
     const enriched = enrichHighHandRow(highHand);
+    if (auto_verify && highHand?.id && highHand?.venue_id) {
+      try {
+        await publishVenueSocialEvent(getSupabase(), {
+          venueId: highHand.venue_id,
+          eventType: 'high_hand_winner',
+          data: {
+            high_hand_id: highHand.id,
+            player_name: enriched.player_name || highHand.player_name || 'Player',
+            prize_amount: Number.isFinite(Number(highHand.prize_amount)) ? Number(highHand.prize_amount) : 0,
+            hand_description: enriched.hand_description || enriched.hand_rank || 'High Hand',
+            table_number: enriched.table_number || highHand.table_number || null,
+          },
+        });
+      } catch (spErr) {
+        console.warn('[high-hands/index] social auto-post warning:', spErr?.message || spErr);
+      }
+    }
     let verification = null;
     try {
       if (highHand?.id && highHand?.venue_id) {

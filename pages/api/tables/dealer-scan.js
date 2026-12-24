@@ -14,11 +14,13 @@ import { businessDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { LIVE_SEAT_STATUSES } from '../../../src/lib/commander/tournamentSeating';
 import {
-  parseScanPayload,
-  assertCardMatchesVenue,
-  escapeIlikeExact,
-  lookupVenueMemberByScan,
-} from '../../../src/lib/commander/memberQrLookup';
+  resolveStaffByQrScan,
+  isDealerEligibleRole,
+} from '../../../src/lib/commander/staffQrResolver';
+import { dealerScanRefusalMessage, finishDealerScan, runAuditedDealerScan } from '../../../src/lib/commander/dealerScan';
+import { ensureDealerRosterEntryForScan } from '../../../src/lib/commander/dealerRosterSync';
+import { dealerPortraitUrl } from '../../../src/lib/commander/dealerPortrait';
+import { isGuestDealerPassToken, verifyGuestDealerPass } from '../../../src/lib/commander/guestDealerPass';
 import {
   resolveTableTabletCaller,
   denyWrongDeviceTable,
@@ -26,6 +28,16 @@ import {
   isTournamentTableRow,
   extractEntryVerificationFields,
 } from '../../../src/lib/commander/tableTabletAuth';
+import { broadcastTvDealerRotation } from '../../../src/lib/commander/dealerRotationSync';
+import { computePushStringMismatch } from '../../../src/lib/commander/dealerString';
+import { breakTableAssignment, isBreakTable, sendRelievedDealerToBreak } from '../../../src/lib/commander/dealerBreakTable';
+import {
+  isFloorRequestId,
+  floorStepKey,
+  claimFloorReceipt,
+  settleFloorReceipt,
+  receiptConflict,
+} from '../../../src/lib/commander/floorOperationServer';
 
 const SEAT_HOLD_TAG_RE = /\[SEAT_HOLD:T(\d+)(?::S(\d+))?\]/i;
 
@@ -41,6 +53,10 @@ function getSupabase() {
 
 // Auth: a staff session or a paired device credential; the room is the caller's room.
 export default async function handler(req, res) {
+  return runAuditedDealerScan(req, res, scanDealerToTable);
+}
+
+async function scanDealerToTable(req, res, scan) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
   if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
@@ -58,7 +74,11 @@ export default async function handler(req, res) {
       if (!caller.ok) return;
 
       try {
-          const { venue_id: bodyVenueId, qr_code, game_id } = req.body || {};
+          const { venue_id: bodyVenueId, qr_code, game_id, confirm_replace, guard_recent_swap, scan_source: rawScanSource } = req.body || {};
+          const VALID_SCAN_SOURCES = new Set(['camera_native', 'camera_zxing', 'hardware_wedge', 'nfc', 'manual_code', 'offline_replay']);
+          const scanSource = VALID_SCAN_SOURCES.has(String(rawScanSource || '').trim().toLowerCase())
+              ? String(rawScanSource).trim().toLowerCase()
+              : null;
           let { table_number } = req.body || {};
           const venue_id = caller.venueId;
           // A request that names another room is refused, not silently re-pointed.
@@ -67,15 +87,6 @@ export default async function handler(req, res) {
           if (!qr_code || typeof qr_code !== 'string') {
               return res.status(400).json({ success: false, error: 'QR Code Is Required' });
           }
-          const lookupCode = parseScanPayload(qr_code);
-          if (!lookupCode || lookupCode.length > 128) {
-              return res.status(400).json({ success: false, error: 'Invalid QR Code Format' });
-          }
-          const otherClub = assertCardMatchesVenue(lookupCode, venue_id);
-          if (otherClub) {
-              return res.status(403).json({ success: false, code: otherClub.code, error: otherClub.error });
-          }
-          const exactPattern = escapeIlikeExact(lookupCode);
           if (caller.access === 'device') {
               if (game_id) {
                   return res.status(403).json({
@@ -88,73 +99,85 @@ export default async function handler(req, res) {
               }
               table_number = caller.tableNumber;
           }
+          Object.assign(scan, { caller, supabase: getSupabase(), venueId: venue_id, tableNumber: table_number ?? null, scanSource });
 
-          // Look up dealer by QR code (exact index hit first, then case-insensitive fallback, strictly scoped to venue_id)
-          let { data: staffList, error: staffListErr } = await getSupabase()
-              .from('commander_staff')
-              .select('id, user_id, display_name, role, venue_id')
-              .eq('qr_code', lookupCode)
-              .eq('venue_id', venue_id)
-              .eq('is_active', true)
-              .limit(1);
-          if (staffListErr) throw staffListErr;
-
-          let staff = staffList?.[0];
-
-          if (!staff) {
-              const { data: staffCi, error: staffCiErr } = await getSupabase()
-                  .from('commander_staff')
-                  .select('id, user_id, display_name, role, venue_id')
-                  .ilike('qr_code', exactPattern)
-                  .eq('venue_id', venue_id)
-                  .eq('is_active', true)
-                  .limit(1);
-              if (staffCiErr) throw staffCiErr;
-              staff = staffCi?.[0];
-          }
-
-          // Fallback: authoritative member lookup (handles static CMD-, rotating CMDV2.,
-          // member_number, CARD_REVOKED, and CARD_OTHER_VENUE cleanly)
-          if (!staff) {
-              const memberLookup = await lookupVenueMemberByScan(getSupabase(), {
-                  venueId: venue_id,
-                  rawInput: qr_code,
-                  detectOtherClubQr: true,
-              });
-              if (!memberLookup.ok && (memberLookup.status === 403 || memberLookup.status === 503 || (memberLookup.status === 409 && memberLookup.code === 'CARD_REPLACED'))) {
-                  return res.status(memberLookup.status).json({
+          // Support signed, time-boxed Guest / Tournament Series Dealer Passes
+          let staff = null;
+          let matchedMember = null;
+          let guestPass = null;
+          let staffMatchSource = null;
+          if (isGuestDealerPassToken(qr_code)) {
+              const verifiedGuest = verifyGuestDealerPass(qr_code, venue_id);
+              if (!verifiedGuest.ok) {
+                  return res.status(verifiedGuest.status).json({
                       success: false,
-                      ...(memberLookup.code ? { code: memberLookup.code } : {}),
-                      error: memberLookup.error,
+                      code: verifiedGuest.code,
+                      error: verifiedGuest.error,
                   });
               }
-              const matchedMember = memberLookup.ok ? memberLookup.member : null;
-              if (matchedMember) {
-                  if (matchedMember.membership_status === 'banned' || matchedMember.membership_status === 'suspended') {
-                      return res.status(403).json({
+              guestPass = verifiedGuest.pass;
+              staff = {
+                  id: null,
+                  display_name: guestPass.dealerName,
+                  role: 'dealer',
+                  venue_id,
+                  is_active: true,
+                  _is_guest_pass: true,
+              };
+          } else {
+              // Resolve scanned QR / club number to an active staff member at this venue
+              // (supports STAFF- badges AND employee player cards linked by member_id, user_id, email, phone, or unique full name)
+              const resolvedStaff = await resolveStaffByQrScan(getSupabase(), {
+                  venueId: venue_id,
+                  rawInput: qr_code,
+                  allowLegacyEmployeeMember: true,
+              });
+              if (!resolvedStaff.ok) {
+                  scan.member = resolvedStaff.member || null;
+                  const refusal = dealerScanRefusalMessage(resolvedStaff, { mayNamePerson: caller.access === 'staff' });
+                  if (resolvedStaff.status === 400 || resolvedStaff.status === 403 || resolvedStaff.status === 503 || (resolvedStaff.status === 409 && (resolvedStaff.code === 'CARD_REPLACED' || resolvedStaff.code === 'AMBIGUOUS_CARD'))) {
+                      return res.status(resolvedStaff.status).json({
                           success: false,
-                          code: matchedMember.membership_status === 'banned' ? 'MEMBER_BANNED' : 'MEMBER_SUSPENDED',
-                          error: 'Employee Account Is Suspended Or Banned',
+                          ...(resolvedStaff.code ? { code: resolvedStaff.code } : {}),
+                          error: refusal,
                       });
                   }
-                  const { data: linkedStaff, error: linkedStaffErr } = await getSupabase()
-                      .from('commander_staff')
-                      .select('id, user_id, display_name, role, venue_id')
-                      .eq('member_id', matchedMember.id)
-                      .eq('venue_id', venue_id)
-                      .eq('is_active', true)
-                      .limit(1);
-                  if (linkedStaffErr) throw linkedStaffErr;
-                  staff = linkedStaff?.[0];
+                  return res.status(404).json({
+                      success: false,
+                      code: resolvedStaff.code || 'STAFF_NOT_FOUND',
+                      error: refusal,
+                  });
               }
+              staff = resolvedStaff.staff;
+              matchedMember = resolvedStaff.member;
+              staffMatchSource = resolvedStaff.matchSource || null;
+          }
+
+          if (!staff && matchedMember) {
+              const memberDisplayName = `${matchedMember.first_name || ''} ${matchedMember.last_name || ''}`.trim() || 'Dealer';
+              staff = {
+                  id: null,
+                  venue_id: matchedMember.venue_id,
+                  user_id: matchedMember.user_id || null,
+                  member_id: matchedMember.id || null,
+                  display_name: memberDisplayName,
+                  role: String(matchedMember.member_type || 'dealer').toLowerCase() === 'admin' ? 'manager' : 'dealer',
+                  is_active: true,
+              };
           }
 
           if (!staff) {
-              return res.status(404).json({ success: false, error: 'Staff Member Not Found For This QR Code' });
+              return res.status(404).json({ success: false, code: 'STAFF_NOT_FOUND', error: dealerScanRefusalMessage({ status: 404 }) });
           }
+          scan.staff = staff;
+          scan.member = matchedMember;
 
-          if (!['dealer', 'dualrate', 'floor', 'manager', 'owner', 'admin'].includes(staff.role)) {
-              return res.status(400).json({ success: false, error: `${staff.display_name} Is A ${staff.role}, Not A Dealer` });
+          // A reissued or revoked STAFF- badge is refused by resolveStaffByQrScan
+          // (403 BADGE_REVOKED above). Do not compare the scanned text with the
+          // staff badge code here: an employee who scans a club card or types a
+          // club number that starts with STAFF- is the same verified employee.
+          if (!isDealerEligibleRole(staff.role)) {
+              return res.status(400).json({ success: false, code: 'NON_DEALER_ROLE', error: `${staff.display_name} Is A ${staff.role}, Not A Dealer` });
           }
 
           const sb = getSupabase();
@@ -178,7 +201,7 @@ export default async function handler(req, res) {
               }
               const { data: fetchedTable, error: tableRowErr } = await sb
                   .from('commander_tables')
-                  .select('id, table_number, game_type, stakes, mode, table_purpose, tournament_id')
+                  .select('id, table_number, game_type, stakes, mode, table_purpose, tournament_id, features')
                   .eq('venue_id', venue_id)
                   .eq('table_number', parsedTableNum)
                   .maybeSingle();
@@ -197,7 +220,7 @@ export default async function handler(req, res) {
           const game = games?.[0] || null;
           const isTournamentTable = isTournamentTableRow(tableRow);
 
-          if (!game && !isTournamentTable) {
+          if (!game && !isTournamentTable && !tableRow) {
               return res.status(404).json({ success: false, error: 'No Active Game Found At This Table' });
           }
 
@@ -206,49 +229,104 @@ export default async function handler(req, res) {
           if (!tableRow && game?.table_id) {
               const { data: gameTable, error: gameTableErr } = await sb
                   .from('commander_tables')
-                  .select('id, table_number, game_type, stakes, mode, table_purpose, tournament_id')
+                  .select('id, table_number, game_type, stakes, mode, table_purpose, tournament_id, features')
                   .eq('id', game.table_id)
+                  .eq('venue_id', venue_id)
                   .maybeSingle();
               if (gameTableErr) console.error('[tables/dealer-scan] table number lookup failed:', gameTableErr.message || gameTableErr);
               tableRow = gameTable || null;
               if (resolvedTableNumber == null) resolvedTableNumber = gameTable?.table_number ?? null;
+          }
+          if (resolvedTableNumber == null) {
+              return res.status(404).json({ success: false, error: 'Table Not Found For This Game' });
           }
 
           // Resolve incoming dealer record in commander_dealers BEFORE closing any outgoing rotation
           // or updating commander_games. Never fall back to staff.id (violates FK / corrupts roster).
           const nowMs = Date.now();
           const nowIso = new Date(nowMs).toISOString();
-          const { data: dealerRows, error: dealerRowsErr } = await sb
-              .from('commander_dealers')
-              .select('id, user_id, name')
-              .eq('venue_id', venue_id)
-              .eq('is_active', true)
-              .limit(200);
-          if (dealerRowsErr) {
-              console.warn('[tables/dealer-scan] commander_dealers query error:', dealerRowsErr.message || dealerRowsErr);
-              return res.status(500).json({ success: false, error: 'Failed To Verify Active Dealer Roster' });
-          }
-          const dealerList = Array.isArray(dealerRows) ? dealerRows : [];
-          const targetName = String(staff.display_name || '').trim().toLowerCase();
-          const matchedDealer = dealerList.find((d) => String(d.id) === String(staff.id))
-              || (staff.user_id ? dealerList.find((d) => d.user_id && String(d.user_id) === String(staff.user_id)) : null)
-              || (targetName ? dealerList.find((d) => String(d.name || '').trim().toLowerCase() === targetName) : null)
-              || null;
-          if (!matchedDealer?.id) {
-              return res.status(422).json({
+          // The staff list is the authority: a verified, dealer-eligible employee
+          // who has no roster row yet is enrolled here by the one shared helper.
+          const roster = await ensureDealerRosterEntryForScan(sb, {
+              venueId: venue_id,
+              staff: staff?._is_guest_pass ? null : staff,
+              member: matchedMember,
+              dealerName: staff.display_name,
+          });
+          if (!roster.ok) {
+              const readFailed = roster.reason === 'read_failed';
+              return res.status(readFailed ? 503 : 422).json({
                   success: false,
-                  code: 'DEALER_RECORD_NOT_FOUND',
-                  error: 'Dealer Record Not Found In Active Roster For This Staff Badge',
+                  code: readFailed ? 'ROSTER_CHECK_FAILED' : 'DEALER_RECORD_NOT_FOUND',
+                  error: readFailed
+                      ? 'Unable To Read The Dealer Roster. Please Try Again.'
+                      : 'Could Not Add This Employee To The Dealer Roster. Please Try Again.',
               });
           }
+          const resolvedDealerId = roster.dealerId;
+          scan.dealerId = resolvedDealerId;
+          scan.tableNumber = resolvedTableNumber;
+          if (!resolvedDealerId) {
+              return res.status(500).json({ success: false, error: 'Could Not Resolve Dealer Record' });
+          }
 
-          const resolvedDealerId = matchedDealer.id;
+          // Optional Idempotency-Key deduplication for >60s offline Wi-Fi replay safety.
+          // Claim is deferred until AFTER already_active (60s) and RECENT_DEALER_SWAP (409)
+          // checks so an early 200/409 never leaves a receipt stuck pending for 60s.
+          const rawIdemHeader = req.headers?.['idempotency-key'] || req.headers?.['x-idempotency-key'] || '';
+          const rawIdem = String(Array.isArray(rawIdemHeader) ? rawIdemHeader[0] : rawIdemHeader || '').trim();
+          const receiptKey = rawIdem
+              ? (isFloorRequestId(rawIdem) ? rawIdem : floorStepKey(rawIdem, 'tables_dealer_scan'))
+              : null;
+          let receiptClaimed = false;
+          const claimIdempotencyReceipt = async () => {
+              if (!receiptKey || receiptClaimed) return null;
+              try {
+                  const claim = await claimFloorReceipt(
+                      sb,
+                      venue_id,
+                      receiptKey,
+                      'tables_dealer_scan',
+                      { qr_code: String(qr_code || '').trim(), table_number: resolvedTableNumber },
+                  );
+                  if (claim.state === 'replay' && claim.result) {
+                      return res.status(200).json({ success: true, data: { ...claim.result, replayed: true } });
+                  }
+                  if (claim.state === 'pending' || claim.state === 'changed') {
+                      return receiptConflict(res, claim);
+                  }
+                  receiptClaimed = true;
+              } catch (receiptErr) {
+                  console.warn('[tables/dealer-scan] idempotency receipt warning (non-fatal):', receiptErr?.message || receiptErr);
+              }
+              return null;
+          };
+
+          // Live push-string mismatch check before closing incoming dealer's prior rotation
+          let pushStringWarning = null;
+          try {
+              const [inUseRes, dealerRotRes] = await Promise.all([
+                  sb.from('commander_tables').select('table_number').eq('venue_id', venue_id).eq('status', 'in_use').limit(100),
+                  sb.from('commander_dealer_rotations').select('dealer_id, table_number, ended_at').eq('venue_id', venue_id).eq('dealer_id', resolvedDealerId).is('ended_at', null).limit(5),
+              ]);
+              pushStringWarning = computePushStringMismatch({
+                  dealerId: resolvedDealerId,
+                  dealerName: staff.display_name,
+                  targetTableNumber: resolvedTableNumber,
+                  inUseTables: Array.isArray(inUseRes?.data) ? inUseRes.data : [],
+                  activeRotations: Array.isArray(dealerRotRes?.data) ? dealerRotRes.data : [],
+              });
+          } catch (psErr) {
+              console.warn('[tables/dealer-scan] live push-string check warning:', psErr?.message || psErr);
+          }
+
           let outgoingDealerName = null;
           let outgoingDurationMinutes = null;
           let newRotationId = null;
           let downNumber = 1;
           const closedOutgoingRows = [];
           const closedIncomingRows = [];
+          let outgoingNextAssignment = null;
 
           const compensateClosedRotations = async () => {
               for (const rot of [...closedOutgoingRows, ...closedIncomingRows]) {
@@ -292,6 +370,51 @@ export default async function handler(req, res) {
               }
 
               const outgoingRows = Array.isArray(activeOnTable) ? activeOnTable : [];
+              // Guard against accidental same-dealer double-scan within 60 seconds
+              if (outgoingRows.length > 0) {
+                  const latestActive = outgoingRows[0];
+                  const activeStartMs = latestActive?.started_at ? Date.parse(latestActive.started_at) : NaN;
+                  const sameDealerActive = latestActive?.dealer_id && String(latestActive.dealer_id) === String(resolvedDealerId);
+                  if (
+                      sameDealerActive &&
+                      Number.isFinite(activeStartMs) &&
+                      (nowMs - activeStartMs) < 60_000
+                  ) {
+                      return res.status(200).json({
+                          success: true,
+                          data: {
+                              dealer_name: staff.display_name,
+                              dealer_role: staff.role,
+                              table_number: resolvedTableNumber,
+                              game_type: game?.game_type || tableRow?.game_type || null,
+                              stakes: game?.stakes || tableRow?.stakes || null,
+                              rotation_id: latestActive.id,
+                              started_at: latestActive.started_at,
+                              already_active: true,
+                              ...(scanSource ? { scan_source: scanSource } : {}),
+                              outgoing_down_minutes: null,
+                          },
+                      });
+                  }
+                  if (
+                      guard_recent_swap === true &&
+                      !sameDealerActive &&
+                      confirm_replace !== true &&
+                      Number.isFinite(activeStartMs) &&
+                      (nowMs - activeStartMs) < 15_000
+                  ) {
+                      const secondsAgo = Math.max(1, Math.round((nowMs - activeStartMs) / 1000));
+                      const currentName = latestActive?.dealer_name || 'Current Dealer';
+                      return res.status(409).json({
+                          success: false,
+                          code: 'RECENT_DEALER_SWAP',
+                          current_dealer_name: currentName,
+                          seconds_ago: secondsAgo,
+                          error: `${currentName} Just Scanned In ${secondsAgo}s Ago. Tap Replace To Confirm.`,
+                      });
+                  }
+              }
+              if (await claimIdempotencyReceipt()) return;
               if (outgoingRows.length > 0) {
                   const primaryOutgoing = outgoingRows[0];
                   outgoingDealerName = primaryOutgoing.dealer_name || null;
@@ -399,6 +522,17 @@ export default async function handler(req, res) {
                       .filter((id) => id && String(id) !== String(resolvedDealerId))
               )];
               for (const outId of outgoingDealerIds) {
+                  // A break table sends the relieved dealer on a timed break
+                  // (src/lib/commander/dealerBreakTable.js); otherwise, or if that
+                  // could not be recorded, they go back to available.
+                  if (isBreakTable(tableRow)) {
+                      const relieved = closedOutgoingRows.find((r) => r.dealer_id && String(r.dealer_id) === String(outId));
+                      const rest = await sendRelievedDealerToBreak(sb, { venueId: venue_id, dealerId: outId, rotationId: relieved?.id });
+                      if (rest.onBreak) {
+                          if (!outgoingNextAssignment) outgoingNextAssignment = breakTableAssignment(rest.break_ends_at);
+                          continue;
+                      }
+                  }
                   try {
                       const { data: stillActive, error: stillErr } = await sb
                           .from('commander_dealer_rotations')
@@ -424,7 +558,8 @@ export default async function handler(req, res) {
               try {
                   const { error: dealingErr } = await sb
                       .from('commander_dealers')
-                      .update({ current_status: 'dealing' })
+                      // Signing into a table ends a break, timed or not.
+                      .update({ current_status: 'dealing', break_started_at: null })
                       .eq('id', resolvedDealerId)
                       .eq('venue_id', venue_id);
                   if (dealingErr) {
@@ -453,14 +588,18 @@ export default async function handler(req, res) {
               }
           }
 
-          // Assign dealer to cash game if one is active
-          if (game) {
+          // Assign dealer to cash game if one is active (only when we have a real staff.id)
+          if (game && staff?.id) {
               const { error: updateError } = await sb
                   .from('commander_games')
                   .update({ dealer_staff_id: staff.id })
-                  .eq('id', game.id);
+                  .eq('id', game.id)
+                  .eq('venue_id', venue_id);
 
-              if (updateError) throw updateError;
+              if (updateError) {
+                  await compensateClosedRotations();
+                  throw updateError;
+              }
           }
 
           // Compute zero-PII table handoff summary (counts only + outgoing dealer name)
@@ -564,27 +703,65 @@ export default async function handler(req, res) {
               reason: 'dealer_push_in',
               event_type: 'dealer_push_in',
           });
+          // Wall TVs: the same change, on the channel they listen to. Awaited (2 s cap):
+          // a serverless function can stop as soon as its handler returns.
+          await broadcastTvDealerRotation({ venueId: venue_id, reason: 'dealer_push_in' });
+
+          const dealerPhotoUrl = await dealerPortraitUrl(sb, {
+              venueId: venue_id,
+              dealerId: resolvedDealerId,
+              staff: staff?._is_guest_pass ? null : staff,
+              member: matchedMember,
+          });
+
+          const { clockedIn, autoClockedIn, linkedMember } = await finishDealerScan(sb, {
+              venueId: venue_id,
+              staff,
+              member: matchedMember,
+              matchSource: staffMatchSource,
+              scanSource,
+              nowIso,
+          });
+          scan.previousDealer = outgoingDealerName;
+          scan.linkedMember = linkedMember;
+
+          const responseData = {
+              ...(staff?.id ? { staff_id: staff.id } : {}),
+              clocked_in: clockedIn,
+              auto_clocked_in: autoClockedIn,
+              dealer_name: staff.display_name,
+              dealer_photo_url: dealerPhotoUrl,
+              dealer_role: staff.role,
+              table_number: resolvedTableNumber,
+              game_type: game?.game_type || tableRow?.game_type || null,
+              stakes: game?.stakes || tableRow?.stakes || null,
+              rotation_id: newRotationId,
+              started_at: nowIso,
+              outgoing_down_minutes: outgoingDurationMinutes,
+              ...(scanSource ? { scan_source: scanSource } : {}),
+              ...(pushStringWarning ? { push_string_warning: pushStringWarning } : {}),
+              ...(outgoingNextAssignment ? { outgoing_next_assignment: outgoingNextAssignment } : {}),
+              handoff_summary: {
+                  outgoing_dealer_name: outgoingDealerName,
+                  down_number: downNumber,
+                  meal_breaks: mealBreaksCount,
+                  pending_verify_count: pendingVerifyCount,
+                  open_floor_calls: openFloorCallsCount,
+                  incoming_holds: incomingHoldsCount,
+              },
+          };
+
+          if (receiptClaimed && receiptKey) {
+              try {
+                  await settleFloorReceipt(sb, venue_id, receiptKey, responseData);
+              } catch (settleErr) {
+                  console.warn('[tables/dealer-scan] idempotency settle warning:', settleErr?.message || settleErr);
+              }
+          }
 
           return res.status(200).json({
               success: true,
-              data: {
-                  dealer_name: staff.display_name,
-                  dealer_role: staff.role,
-                  table_number: resolvedTableNumber,
-                  game_type: game?.game_type || tableRow?.game_type || null,
-                  stakes: game?.stakes || tableRow?.stakes || null,
-                  rotation_id: newRotationId,
-                  started_at: nowIso,
-                  outgoing_down_minutes: outgoingDurationMinutes,
-                  handoff_summary: {
-                      outgoing_dealer_name: outgoingDealerName,
-                      down_number: downNumber,
-                      meal_breaks: mealBreaksCount,
-                      pending_verify_count: pendingVerifyCount,
-                      open_floor_calls: openFloorCallsCount,
-                      incoming_holds: incomingHoldsCount,
-                  },
-              },
+              data: responseData,
           });
       } catch (err) {
           console.warn('Dealer scan error:', err);

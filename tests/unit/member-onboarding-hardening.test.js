@@ -685,6 +685,41 @@ describe('5. Commander API Route Hardening (enroll, index, [id], profiles-search
     expect(res.body.requiresMfa).toBe(true);
   });
 
+  it('enroll.js takes a waiver signed on the phone only from the same person and only for the current waiver', async () => {
+    const seed = {
+      commander_venue_settings: [{ venue_id: VENUE_ID, room_open: true, desk_customization: { id_security: { waiver_version: 'v3', waiver_text: 'New Terms', require_front_and_back: false } } }],
+    };
+    const enroll = async (db, extra) => {
+      db.rpcHandlers.commander_enroll_member_with_payment = vi.fn(() => ({ data: null, error: { code: 'P0001', message: 'reached the sale' } }));
+      const res = await call(enrollHandler, {
+        method: 'POST',
+        headers: await staffHeader(CASHIER),
+        body: {
+          venue_id: VENUE_ID, first_name: 'Jane', last_name: 'Doe', date_of_birth: '1983-02-13', id_number: 'D123-4567-8901',
+          email: 'jane@example.com', phone: '7085550199', plan_id: PLAN_MONTHLY_ID, payment_method: 'cash', amount_collected: 25,
+          staff_pin: '4321', operation_id: OP_ID, waiver_accepted: true, waiver_version: 'v3', waiver_signer_name: 'Jane Doe', ...extra,
+        },
+      });
+      return { res, sold: db.rpcHandlers.commander_enroll_member_with_payment.mock.calls.length };
+    };
+
+    const old = await enroll(setupBaseDb(seed), { waiver_presigned: true, waiver_version: 'v2' });
+    expect(old.res.statusCode).toBe(409);
+    expect(old.res.body).toMatchObject({ success: false, code: 'WAIVER_VERSION_CHANGED', waiver: { current_version: 'v3', current_text: 'New Terms' } });
+    expect(old.sold).toBe(0);
+
+    const other = await enroll(setupBaseDb(seed), { waiver_presigned: true, waiver_signer_name: 'John Doe' });
+    expect(other.res.statusCode).toBe(409);
+    expect(other.res.body.code).toBe('WAIVER_SIGNER_MISMATCH');
+    expect(other.sold).toBe(0);
+
+    expect((await enroll(setupBaseDb(seed), { waiver_presigned: true })).sold).toBe(1);
+
+    // A retry of a sale that already went through is a replay, never a refusal.
+    const paid = { ...seed, commander_cash_transactions: [{ id: 'tx-1', venue_id: VENUE_ID, idempotency_key: `cashier:${VENUE_ID}:enroll_${OP_ID}` }] };
+    expect((await enroll(setupBaseDb(paid), { waiver_presigned: true, waiver_version: 'v2' })).sold).toBe(1);
+  });
+
   it('enroll.js forces change_due = 0 on non-cash payments, retries qr_code 23505, and returns display_full_name + effective_photo_url', async () => {
     const db = setupBaseDb();
     let attempts = 0;
@@ -1059,7 +1094,8 @@ describe('6. AddMemberModal.jsx & pages/commander/members.js Hardening Contracts
     expect(modalSrc).not.toMatch(/meta\?\.via\s*!==\s*'face'/);
     expect(modalSrc).toMatch(/AUTHORITATIVE_BARCODE_FIELDS/);
     expect(modalSrc).toMatch(/Front ID Photo Captured\. Using Verified Back Barcode Details\./);
-    expect(modalSrc).toMatch(/decoded\.orientation\s*===\s*'rotated180'\s*&&\s*rendered\.rotated180Canvas/);
+    expect(modalSrc).toContain('readFlatbedId(flatbed');
+    expect(readRepo('src/lib/commander/flatbedIdScan.js')).toMatch(/rotated && rendered\.rotated180Canvas/);
     expect(modalSrc).toMatch(/if\s*\(enrollmentCompleteRef\.current\s*\|\|\s*stepRef\.current\s*!==\s*1\)\s*return;/);
     expect(modalSrc).toMatch(/useDebounce\(profileQuery,\s*250\)/);
     expect(modalSrc).toMatch(/Phone Number Must Be 15 Digits Or Fewer/);
@@ -1069,7 +1105,7 @@ describe('6. AddMemberModal.jsx & pages/commander/members.js Hardening Contracts
   });
 
   it('pages/commander/members.js uses rotated180Canvas on flatbed, wires onPrepareIdCapture/onReleaseFaceReader to MemberDetailPanel, and syncs enrolled members immediately', () => {
-    expect(membersPageSrc).toMatch(/decoded\.orientation\s*===\s*'rotated180'\s*&&\s*rendered\.rotated180Canvas/);
+    expect(membersPageSrc).toContain('readFlatbedId(flatbed');
     expect(membersPageSrc).toMatch(/onPrepareIdCapture=\{handlePrepareIdCapture\}/);
     expect(membersPageSrc).toMatch(/onReleaseFaceReader=\{handleReleaseFaceReader\}/);
     expect(membersPageSrc).toMatch(/onMemberSynced=\{handleMemberSynced\}/);

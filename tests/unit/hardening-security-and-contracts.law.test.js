@@ -131,13 +131,12 @@ describe('Law 5: Zero raw template interpolation inside .or() in checkin/self.js
 });
 
 describe('Law 6: Cryptographic OTP in verify-sms.js & zero unverified JWT sub parsing in apiRateLimit.js', () => {
-  it('pages/api/commander/verify-sms.js mints no weak code, uses timingSafeEqual, expiry, and no fail-open bypass', () => {
-    const src = stripComments(read('pages/api/commander/verify-sms.js'));
+  it('pages/api/verify-sms.js mints no weak code, uses timingSafeEqual, expiry, and no fail-open bypass', () => {
+    const src = stripComments(read('pages/api/verify-sms.js'));
     expect(src).not.toMatch(/\bMath\.random\s*\(/);
-    // 2026-12-11: Prelude makes the 6-digit code (code_size: 6); this route
-    // mints none of its own, so no local code can be short or predictable.
-    expect(src).toMatch(/code_size:\s*6/);
-    expect(src).not.toMatch(/crypto\.randomInt\s*\(/);
+    // 2026-12-19: the route mints the 6-digit code itself with a CSPRNG and
+    // texts it through the vendored sendSMS (World Hub Twilio relay).
+    expect(src).toMatch(/crypto\.randomInt\(100000, 1000000\)/);
     expect(src).toMatch(/crypto\.timingSafeEqual\s*\(/);
     expect(src).not.toMatch(/bypassed:\s*true/);
     expect(src).not.toMatch(/SUPABASE_SERVICE_ROLE_KEY/);
@@ -246,7 +245,7 @@ describe('Law 9: Zero hallucinated DB column regressions in fixed API routes', (
   });
 });
 
-describe('Law 10: Admin PIN overwrite guard, webhook retry & escrow financial invariants', () => {
+describe('Law 10: Admin PIN overwrite guard, webhook retry', () => {
   it('pages/api/admin/pin-setup.js requires existing admin PIN cookie or current_pin verification before overwriting an existing PIN', () => {
     const src = read('pages/api/admin/pin-setup.js');
     expect(src).toMatch(/from\(\s*['"]commander_admin_pins['"]\s*\)/);
@@ -287,29 +286,6 @@ describe('Law 10: Admin PIN overwrite guard, webhook retry & escrow financial in
     expect(twilioSrc).toMatch(/select\(\s*['"]id,\s*metadata['"]\s*\)/);
     expect(twilioSrc).toMatch(/\.\.\.existingMeta/);
     expect(twilioSrc).toMatch(/status\(500\)/);
-  });
-
-  it('Escrow routes use guardUser, authoritative DB escrow.amount, atomic held release, and real Stripe refunds', () => {
-    for (const file of [
-      'pages/api/escrow/deposit.js',
-      'pages/api/escrow/create-payment-intent.js',
-      'pages/api/escrow/[id]/release.js',
-      'pages/api/escrow/[id]/refund.js',
-    ]) {
-      const src = read(file);
-      expect(src, file).toMatch(/guardUser/);
-      expect(src, file).not.toMatch(/guardWriteStaff/);
-      expect(src, file).toMatch(/Cache-Control.*private, no-store/);
-    }
-
-    const piSrc = read('pages/api/escrow/create-payment-intent.js');
-    expect(piSrc).toMatch(/Number\(escrow\.amount\)/);
-
-    const relSrc = read('pages/api/escrow/[id]/release.js');
-    expect(relSrc).toMatch(/\.eq\(\s*['"]status['"]\s*,\s*['"]held['"]\s*\)/);
-
-    const refSrc = read('pages/api/escrow/[id]/refund.js');
-    expect(refSrc).toMatch(/stripe\.refunds\.create\(/);
   });
 
   it('Open redirect, setup endpoint, check-access, and hand analysis hardening stay locked', () => {

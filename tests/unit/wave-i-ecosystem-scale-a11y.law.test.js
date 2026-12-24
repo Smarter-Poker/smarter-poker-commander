@@ -347,7 +347,8 @@ describe('Wave I.1 — Zero-PII Public Embed Feed & World Hub Live Snapshot', ()
     for (const route of WAVE_I_PUBLIC_API_FILES) {
       const src = read(route);
       expect(src, `${route} missing // Auth: PUBLIC comment`).toMatch(/\/\/\s*Auth:\s*PUBLIC/);
-      expect(src, `${route} missing applyRateLimit`).toContain('applyRateLimit(req, res, LIMITS.read)');
+      // embed-feed applies its card-room cap (src/lib/requestPace/publicRoomBudget.mjs, LOAD-MODEL-CARD-ROOM-1).
+      expect(src, `${route} missing applyRateLimit`).toMatch(/applyRateLimit\(req, res, LIMITS\.read\)|applyRateLimit\(counted\.request, res, counted\.limit\)/);
       expect(src, `${route} missing public SWR Cache-Control`).toContain(
         "res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30')"
       );

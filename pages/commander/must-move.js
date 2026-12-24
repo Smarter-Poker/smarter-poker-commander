@@ -890,7 +890,7 @@ export default function MustMoveManager() {
             type="button"
             onClick={() => fetchData(undefined, false)}
             aria-label="Refresh Must-Move Games"
-            style={{ width: 44, height: 44, borderRadius: 8, border: '1px solid #3A5873', cursor: 'pointer', color: '#BDD0E2', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+            style={{ width: 44, height: 44, padding: 0, borderRadius: 8, border: '1px solid #3A5873', cursor: 'pointer', color: '#BDD0E2', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
           >
             <RefreshCw size={16} />
           </SatinButton>
@@ -996,7 +996,7 @@ export default function MustMoveManager() {
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                   {moveAlerts.map((alert) => (
                     <div
-                      key={`${alert.must_move_game_id}-${alert.target_game_id}`}
+                      key={`${alert.must_move_game_id}-${alert.target_game_id}-${alert.seat?.id ?? alert.from_seat}`}
                       style={{
                         display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px',
                         borderRadius: 10, background: '#0A1829', border: '1px solid #2A4560',

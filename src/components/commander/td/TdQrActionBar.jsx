@@ -15,8 +15,13 @@ import {
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getVenueId } from '../../../lib/commander/clientAuth';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
-import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../../lib/commander/hardwareWedge';
+import {
+  HARDWARE_SCAN_EVENT,
+  isMemberCardScan,
+  isSatelliteVoucherScan,
+} from '../../../lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../../lib/commander/scanFeedback';
+import { ticketRefusal, ticketSummary } from '../../../lib/commander/ticketScan';
 import { SatinButton, SatinChip } from '../shared/Satin';
 
 function makeIdemKey(prefix, id) {
@@ -56,9 +61,57 @@ export default function TdQrActionBar({
     const onHardwareScan = async (event) => {
       if (event?.defaultPrevented) return;
       const parsed = event?.detail;
+      const resolvedVenueId = venueId || getVenueId();
+      if (isSatelliteVoucherScan(parsed)) {
+        const vTok = parsed.token || parsed.code || parsed.raw;
+        if (!vTok || !resolvedVenueId) return;
+        event.preventDefault();
+        setBusy(true);
+        setErrorMsg('');
+        setStatusMsg('');
+        try {
+          const res = await commanderFetch('/api/commander/tournaments/satellite-voucher', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              token: vTok,
+              venue_id: resolvedVenueId,
+              target_tournament_id: String(tournamentId),
+              ...(scannedMember?.user_id ? { player_id: scannedMember.user_id } : {}),
+              ...(scannedMember?.id ? { member_id: scannedMember.id } : {}),
+            }),
+          });
+          const json = await readJson(res);
+          if (!mountedRef.current) return;
+          if (!res.ok || !json?.success) {
+            playScanTone('error');
+            setErrorMsg((typeof json?.error === 'string' && json.error) || json?.error?.message || 'Could Not Redeem Satellite Voucher');
+            return;
+          }
+          const d = apiData(json);
+          const holder = d?.entry?.player_name || d?.ticket?.player_name || 'Player';
+          const vCode = d?.ticket?.voucher_code || 'SAT Voucher';
+          playScanTone('success');
+          setStatusMsg(`Redeemed ${vCode} - Registered ${holder}`);
+          recordScanTelemetry({
+            venueId: resolvedVenueId,
+            eventType: 'satellite_voucher_qr_redeem',
+            message: `TD Desk Voucher Redeemed: ${vCode} (${holder})`,
+            metadata: { tournament_id: tournamentId, voucher_code: vCode },
+          });
+          onRefresh?.();
+        } catch {
+          if (mountedRef.current) {
+            playScanTone('error');
+            setErrorMsg('Network Error Redeeming Satellite Voucher');
+          }
+        } finally {
+          if (mountedRef.current) setBusy(false);
+        }
+        return;
+      }
       if (!isMemberCardScan(parsed)) return;
       const code = parsed.code || parsed.raw;
-      const resolvedVenueId = venueId || getVenueId();
       if (!code || !resolvedVenueId) return;
       event.preventDefault();
       try { scanCtrlRef.current?.abort(); } catch { /* ignore */ }
@@ -73,7 +126,7 @@ export default function TdQrActionBar({
           commanderFetch('/api/commander/members/scan', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ qr_code: code, venue_id: resolvedVenueId, record_visit: false }),
+            body: JSON.stringify({ qr_code: code, venue_id: resolvedVenueId, record_visit: false, accept_ticket: true }),
             ...(signal ? { signal } : {}),
           }),
           commanderFetch(
@@ -83,7 +136,16 @@ export default function TdQrActionBar({
         ]);
         const [scanJson, floorJson] = await Promise.all([readJson(scanRes), readJson(floorRes)]);
         if (signal?.aborted || !mountedRef.current) return;
-        const member = apiData(scanJson).member;
+        const { member, ticket } = apiData(scanJson);
+        const ticketNote = ticketRefusal(ticket, tournamentId) || (ticket && !member ? ticketSummary(ticket) : '');
+        if (ticketNote) {
+          playScanTone(ticketRefusal(ticket, tournamentId) ? 'error' : 'success');
+          if (ticketRefusal(ticket, tournamentId)) setErrorMsg(ticketNote);
+          else setStatusMsg(ticketNote);
+          setScannedMember(null);
+          setEntry(null);
+          return;
+        }
         if (!scanRes.ok || !scanJson?.success || !member?.id) {
           playScanTone('error');
           setErrorMsg((typeof scanJson?.error === 'string' && scanJson.error) || scanJson?.error?.message || 'Member Card Not Found');
@@ -98,6 +160,7 @@ export default function TdQrActionBar({
         const fd = apiData(floorJson);
         const entries = asArray(fd.entries).length > 0 ? asArray(fd.entries) : asArray(fd.players);
         const matches = entries.filter((e) => {
+          if (ticket) return String(e.entry_id || e.id) === String(ticket.entry_id);
           const entUserId = e.user_id || e.player_id;
           if (entUserId && targetIds.has(String(entUserId))) return true;
           if (e.member_id && targetIds.has(String(e.member_id))) return true;
@@ -132,9 +195,9 @@ export default function TdQrActionBar({
       try { scanCtrlRef.current?.abort(); } catch { /* ignore */ }
       scanCtrlRef.current = null;
     };
-  }, [tournamentId, venueId]);
+  }, [tournamentId, venueId, scannedMember, onRefresh]);
 
-  if (!scannedMember && !errorMsg && !busy && !rapidReg) return null;
+  if (!scannedMember && !errorMsg && !statusMsg && !busy && !rapidReg) return null;
 
   const fullName = scannedMember
     ? `${scannedMember.first_name || ''} ${scannedMember.last_name || ''}`.trim() || 'Member'
@@ -176,6 +239,12 @@ export default function TdQrActionBar({
         url = `/api/commander/tournaments/${encodeURIComponent(tournamentId)}/entries/${encodeURIComponent(entryId)}/addon`;
         body = { idempotency_key: makeIdemKey('td_addon', entryId) };
       } else if (kind === 'eliminate' && entryId) {
+        // A scan identifies the busted entry only. Confirm the same-table
+        // winner against the full roster before submitting a mystery bust.
+        if (tournament?.tournament_type === 'mystery_bounty') {
+          await router.push(`/commander/td/${encodeURIComponent(tournamentId)}/players?knockout=${encodeURIComponent(entryId)}`);
+          return;
+        }
         url = `/api/commander/tournaments/${encodeURIComponent(tournamentId)}/eliminate`;
         body = { entry_id: entryId };
       }
@@ -234,7 +303,21 @@ export default function TdQrActionBar({
       let venueMeta = {};
       try { staffMeta = JSON.parse(localStorage.getItem('commander_staff') || '{}') || {}; } catch { /* ignore */ }
       try { venueMeta = JSON.parse(localStorage.getItem('commander_venue') || '{}') || {}; } catch { /* ignore */ }
+      // The signed code that seats this entry at its table. The card still
+      // prints without it.
+      let seatTicket = '';
+      const seatEntryId = entry?.entry_id || entry?.id;
+      if (seatEntryId && tournament?.id) {
+        try {
+          const ticketRes = await commanderFetch(`/api/commander/tournaments/${tournament.id}/entries/${seatEntryId}/seat-ticket`);
+          const ticketJson = await ticketRes.json();
+          if (ticketRes.ok && ticketJson?.success) seatTicket = ticketJson.data?.seat_ticket || '';
+        } catch (ticketErr) {
+          console.warn('[TdQrActionBar] seat ticket code unavailable:', ticketErr?.message || ticketErr);
+        }
+      }
       const receiptData = {
+        seatTicket,
         venueName: receiptClubName,
         venueLogoUrl: receiptClubLogo || venueMeta.logo_url || staffMeta.venue_logo_url || '',
         venueCity: staffMeta.venue_city || venueMeta.city || '',
@@ -250,7 +333,7 @@ export default function TdQrActionBar({
         buyinAmount: Number(tournament?.buyin_amount) || 0,
         buyinFee: Number(tournament?.buyin_fee) || 0,
         dealerAddon: Number(tournament?.dealer_addon || tournament?.staff_bonus) || 0,
-        entryNumber: entry?.id ? String(entry.id).slice(-5).toUpperCase() : '',
+        entryNumber: (entry?.entry_id || entry?.id) ? String(entry.entry_id || entry.id).slice(-5).toUpperCase() : '',
         staffName: staffMeta.name || staffMeta.display_name || '',
         timestamp: new Date().toISOString(),
       };
@@ -371,6 +454,7 @@ export default function TdQrActionBar({
             setEntry(null);
             setErrorMsg('');
             setStatusMsg('');
+            setRapidReg(false);
           }}
           aria-label="Close Tournament QR Bar"
           className="w-8 h-8 p-0 flex items-center justify-center shrink-0"

@@ -42,6 +42,9 @@ import {
   QUALIFY_MODES,
   CADENCE_OPTIONS,
 } from '../../src/lib/commander/leagueConfig';
+import { payoutLadderError, rulesEditPayload, noLeaguesFoundText } from '../../src/lib/commander/seasonUi';
+import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../src/lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../src/lib/commander/scanFeedback';
 
 const STATUS_COLORS = {
   active: { bg: 'bg-[#1054AE]/15', text: 'text-[#F2F7FF]' },
@@ -153,6 +156,78 @@ export default function LeaguesManagementPage() {
   const closeLeagueRef = useRef(false);
   const [leagueForm, setLeagueForm] = useState(() => createBlankLeagueForm());
 
+  // Direct Member QR Scan on Leagues -> Instant Season Standings Spotlight
+  useEffect(() => {
+    if (!staff?.venue_id) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!isMemberCardScan(parsed)) return;
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+      event.preventDefault();
+      try {
+        const res = await commanderFetch('/api/commander/members/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qr_code: code, venue_id: staff.venue_id, record_visit: false }),
+        });
+        const json = await readJson(res);
+        const member = apiData(json).member;
+        if (!res.ok || !json?.success || !member?.id) {
+          playScanTone('error');
+          showToast('error', extractError(json, 'Member Card Not Recognized'));
+          return;
+        }
+        const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Player';
+        const normName = fullName.toLowerCase();
+        const targetIds = new Set([member.id, member.user_id].filter(Boolean).map(String));
+        const activeLeague = leagues.find((l) => String(l.status || '').toLowerCase() === 'active') || leagues[0];
+        if (!activeLeague?.id) {
+          playScanTone('alert');
+          showToast('error', 'No Active Poker League Found');
+          return;
+        }
+        let rows = asArray(standings[activeLeague.id]);
+        if (rows.length === 0) {
+          try {
+            const sRes = await commanderFetch(`/api/commander/leagues/${encodeURIComponent(activeLeague.id)}/standings`);
+            const sJson = await readJson(sRes);
+            if (!apiFailed(sRes, sJson)) {
+              rows = asArray(apiData(sJson).standings);
+              setStandings((prev) => ({ ...prev, [activeLeague.id]: rows }));
+            }
+          } catch { /* fallback */ }
+        }
+        const matched = rows.find((r) => (
+          (r.player_id && targetIds.has(String(r.player_id))) ||
+          (r.member_id && targetIds.has(String(r.member_id))) ||
+          (normName && String(r.player_name || '').trim().toLowerCase() === normName)
+        ));
+        playScanTone('success');
+        recordScanTelemetry({
+          venueId: staff.venue_id,
+          eventType: 'league_qr_scan',
+          message: `League QR Lookup: ${fullName} (${activeLeague.name})`,
+          memberId: member.id,
+        });
+        if (matched) {
+          showToast(
+            'success',
+            `${fullName}: Rank #${matched.rank || '-'} · ${Number(matched.total_points || matched.points || 0).toLocaleString()} Pts In ${activeLeague.name}`
+          );
+        } else {
+          showToast('success', `${fullName} Verified - Not Yet Ranked In ${activeLeague.name}`);
+        }
+      } catch {
+        playScanTone('error');
+        showToast('error', 'Could Not Look Up League Standings');
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [staff?.venue_id, leagues, standings, showToast]);
+
   /* ── Auth ── */
   useEffect(() => {
     const stored = getStaffSession();
@@ -195,6 +270,57 @@ export default function LeaguesManagementPage() {
     return () => c.abort();
   }, [staff, fetchLeagues]);
 
+  /* ── This room's saved league templates (Season Console "Save As Template") ── */
+  const [savedTemplates, setSavedTemplates] = useState([]);
+  const [savedTemplatesError, setSavedTemplatesError] = useState(null);
+  const fetchSavedTemplates = useCallback(async () => {
+    try {
+      const res = await commanderFetch('/api/commander/leagues/templates');
+      const json = await readJson(res);
+      if (apiFailed(res, json)) { setSavedTemplatesError(extractError(json, 'Could Not Load Saved Templates')); return; }
+      setSavedTemplatesError(null);
+      setSavedTemplates(asArray(apiData(json).templates));
+    } catch {
+      setSavedTemplatesError('Could Not Load Saved Templates');
+    }
+  }, []);
+  useEffect(() => { if (staff) fetchSavedTemplates(); }, [staff, fetchSavedTemplates]);
+
+  const applySavedTemplate = (tpl) => {
+    const today = new Date();
+    setEditingLeagueId(null);
+    setActiveTemplateBadge(tpl.name || 'Saved Template');
+    setLeagueForm({
+      name: tpl.name || '',
+      season: '',
+      description: tpl.description || '',
+      season_start: formatIsoDate(today),
+      season_end: addDaysIso(today, 90),
+      prize_pool: tpl.prize_pool != null ? String(tpl.prize_pool) : '',
+      status: 'active',
+      config: parseLeagueConfig(tpl.scoring_system),
+    });
+    setShowCreateLeague(true);
+  };
+
+  const deleteSavedTemplate = (tpl) => {
+    requestConfirm(
+      `Delete The Saved Template "${tpl.name || 'Template'}"? Leagues Already Created From It Are Not Changed.`,
+      async () => {
+        try {
+          const res = await commanderFetch(`/api/commander/leagues/templates?id=${encodeURIComponent(tpl.id)}`, { method: 'DELETE' });
+          const json = await readJson(res);
+          if (apiFailed(res, json)) { showToast('error', extractError(json, 'Could Not Delete The Template')); return; }
+          showToast('success', 'Saved Template Deleted');
+          fetchSavedTemplates();
+        } catch {
+          showToast('error', 'Network Error');
+        }
+      },
+      { confirmLabel: 'Delete Template', variant: 'danger' }
+    );
+  };
+
   /* ── League standings ── */
   const fetchStandings = useCallback(async (leagueId, { recalculate = false } = {}) => {
     standingsRequest.current?.abort();
@@ -236,6 +362,33 @@ export default function LeaguesManagementPage() {
     fetchStandings(leagueExpandedId);
     return () => standingsRequest.current?.abort();
   }, [leagueExpandedId, fetchStandings]);
+
+  // A link that names a league (?league_id=<id>, e.g. the cashier's League
+  // Escrow panel) opens that league: the status filter is cleared so the row
+  // is listed, the row is expanded through the same state a click sets, and
+  // it is scrolled into view. Applied once per linked id, after the list has
+  // loaded, so later clicks are never overridden.
+  const linkedLeagueId = router.isReady
+    ? String((Array.isArray(router.query.league_id) ? router.query.league_id[0] : router.query.league_id) || '').trim()
+    : '';
+  const appliedLeagueLink = useRef(null);
+  useEffect(() => {
+    if (!linkedLeagueId || leaguesLoading || leaguesError) return;
+    if (appliedLeagueLink.current === linkedLeagueId) return;
+    appliedLeagueLink.current = linkedLeagueId;
+    const linked = leagues.find((l) => String(l.id) === linkedLeagueId);
+    if (!linked) {
+      showToast('error', 'The Linked League Was Not Found In This Room');
+      return;
+    }
+    setLeagueStatusFilter('all');
+    setLeagueExpandedId(linked.id);
+  }, [linkedLeagueId, leagues, leaguesLoading, leaguesError, showToast]);
+  useEffect(() => {
+    if (!linkedLeagueId || String(leagueExpandedId || '') !== linkedLeagueId) return;
+    if (typeof document === 'undefined') return;
+    document.getElementById(`league-row-${linkedLeagueId}`)?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+  }, [linkedLeagueId, leagueExpandedId]);
 
   useCommanderSync(staff?.venue_id || '', () => {
     fetchLeagues();
@@ -351,16 +504,23 @@ export default function LeaguesManagementPage() {
       showToast('error', 'Season End Must Not Be Before Season Start');
       return;
     }
+    const ladderError = payoutLadderError(leagueForm.config?.payout_structure);
+    if (ladderError) { showToast('error', ladderError); return; }
     leagueSubmitRef.current = true;
     setLeagueSubmitting(true);
     try {
       const isEdit = Boolean(editingLeagueId);
-      const { is_legacy: _l, legacy_mode: _m, ...cleanConfig } = leagueForm.config || {};
+      const { is_legacy: _l, legacy_mode: _m, ...formConfig } = leagueForm.config || {};
+      // Edit: season-owned keys come from the stored league and an unchanged
+      // formula is not sent, using the server's own comparison (seasonUi.rulesEditPayload).
+      const existingLeague = isEdit ? leagues.find(l => l.id === editingLeagueId) : null;
+      const rulesEdit = existingLeague ? rulesEditPayload(existingLeague.scoring_system, formConfig) : { changed: true, scoring_system: formConfig };
+      const cleanConfig = rulesEdit.scoring_system;
       const body = {
         name: leagueForm.name.trim(),
         season: leagueForm.season?.trim() || null,
         description: leagueForm.description.trim() || null,
-        scoring_system: cleanConfig,
+        ...(rulesEdit.changed ? { scoring_system: cleanConfig } : {}),
         season_start: leagueForm.season_start || null,
         season_end: leagueForm.season_end || null,
         prize_pool: leagueForm.prize_pool !== '' ? parseFloat(leagueForm.prize_pool) : null,
@@ -369,8 +529,7 @@ export default function LeaguesManagementPage() {
       };
       const url = isEdit ? `/api/commander/leagues/${editingLeagueId}` : '/api/commander/leagues';
       // Mid-season rule change: show what a recalculation would do before saving.
-      const existingLeague = isEdit ? leagues.find(l => l.id === editingLeagueId) : null;
-      if (existingLeague && JSON.stringify(parseLeagueConfig(existingLeague.scoring_system)) !== JSON.stringify(parseLeagueConfig(cleanConfig))) {
+      if (existingLeague && rulesEdit.changed) {
         const pre = await commanderFetch(`/api/commander/leagues/${editingLeagueId}/season`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -555,13 +714,14 @@ export default function LeaguesManagementPage() {
             steps={LEAGUE_TOUR_STEPS}
           />
 
-          {/* Toast */}
+          {/* Toast: a fixed layer above the Satin dialog scrim (z-index 99999), so
+              Season Console feedback is visible while the console is open. */}
           {toast && (
-            <div className={`p-3 rounded-lg text-sm font-medium flex items-center justify-between gap-2 ${toast.type === 'success'
-              ? 'bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF]'
+            <div role={toast.type === 'error' ? 'alert' : 'status'} className={`fixed top-[calc(var(--app-header-height,0px)+12px)] left-4 right-4 sm:left-auto sm:right-4 sm:w-[420px] z-[100000] shadow-lg p-3 rounded-lg text-sm font-medium flex items-center justify-between gap-2 ${toast.type === 'success'
+              ? 'bg-[#0D192E] border border-[#1054AE] text-[#F2F7FF]'
               : toast.type === 'info'
-                ? 'bg-[#1054AE]/10 border border-[#1054AE]/30 text-[#F2F7FF]'
-                : 'bg-[#EF4444]/10 border border-[#EF4444]/30 text-[#EF4444]'
+                ? 'bg-[#0D192E] border border-[#1054AE]/60 text-[#F2F7FF]'
+                : 'bg-[#0D192E] border border-[#EF4444]/60 text-[#EF4444]'
               }`}>
               <span>{toast.msg}</span>
               <button onClick={() => setToast(null)} aria-label="Dismiss Notification" className="opacity-70 hover:opacity-100">
@@ -615,7 +775,7 @@ export default function LeaguesManagementPage() {
                 className="px-3 py-2 rounded-lg text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5"
               >
                 <Layers className="w-3.5 h-3.5" />
-                {showTemplates ? 'Hide Templates' : 'Show Templates (3)'}
+                {showTemplates ? 'Hide Templates' : `Show Templates (${3 + savedTemplates.length})`}
               </SatinButton>
               <SatinButton
                 variant="primary"
@@ -636,6 +796,10 @@ export default function LeaguesManagementPage() {
               launchingId={launchingTemplateId}
               onOneClickLaunch={handleOneClickTemplateLaunch}
               onCustomize={openCustomizeTemplateForm}
+              savedTemplates={savedTemplates}
+              savedTemplatesError={savedTemplatesError}
+              onUseSaved={applySavedTemplate}
+              onDeleteSaved={deleteSavedTemplate}
             />
           )}
 
@@ -669,7 +833,7 @@ export default function LeaguesManagementPage() {
               <p className="text-[#9FB3C8] mb-2">
                 {leagueStatusFilter === 'all'
                   ? 'No Poker Leagues Created Yet. Launch One Of The 3 Templates Above In One Click Or Build A Custom League.'
-                  : `No ${leagueStatusFilter} Leagues Found.`}
+                  : noLeaguesFoundText(leagueStatusFilter)}
               </p>
               {leagueStatusFilter !== 'all' && (
                 <button onClick={() => setLeagueStatusFilter('all')} className="text-xs text-[#F2F7FF] hover:underline">
@@ -692,7 +856,7 @@ export default function LeaguesManagementPage() {
                 const eventsScored = summary?.total_events ?? league.events_count ?? 0;
 
                 return (
-                  <div key={league.id} className="cmd-panel overflow-hidden">
+                  <div key={league.id} id={`league-row-${league.id}`} className="cmd-panel overflow-hidden">
                     <button
                       aria-expanded={isExpanded}
                       onClick={() => handleLeagueExpand(league.id)}
@@ -982,6 +1146,7 @@ export default function LeaguesManagementPage() {
           timeZone={timeZone}
           onClose={() => setConsoleLeagueId(null)}
           onChanged={() => { fetchLeagues(); if (leagueExpandedId) fetchStandings(leagueExpandedId); broadcastChange('settings'); }}
+          onTemplateSaved={() => { fetchSavedTemplates(); setShowTemplates(true); }}
           showToast={showToast}
           confirm={(message) => requestConfirm(message)}
         />

@@ -7,6 +7,23 @@
 import { cashierReceiptReference } from '../../../lib/commander/cashierReceiptDetails';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, readJson } from '../../../lib/commander/apiShape';
+import { playScanTone } from '../../../lib/commander/scanFeedback';
+import { tabletHapticsEnabled } from '../../../lib/commander/tabletFeedback';
+import { browserVibrator, signalScanOutcome } from '../../../lib/commander/scanFeedbackTone';
+
+/**
+ * Tone and vibration for a scan read on the cashier page (hardware wedge or the
+ * page camera). The tone follows the global mute and the scan sound
+ * preference (inside playScanTone); vibration follows the device haptics
+ * preference and is skipped where navigator.vibrate does not exist.
+ */
+export function signalCashierScan(outcome) {
+  return signalScanOutcome(outcome, {
+    playTone: playScanTone,
+    vibrate: browserVibrator(),
+    hapticsEnabled: tabletHapticsEnabled,
+  });
+}
 
 export function extractQrCodeValue(raw) {
   const trimmed = String(raw || '').trim();

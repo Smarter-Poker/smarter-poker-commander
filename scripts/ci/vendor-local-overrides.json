@@ -2,6 +2,7 @@
   "$comment": "src/ files allowed to be REAL local copies of a vendor/commander-shared twin (they carry a fix or app-only logic). Every other src/ twin must stay a pure re-export shim. check-vendor-drift.mjs CHECK D fails on a non-shim twin missing from this list and on a listed file that is a shim again (remove it). Add a file here only when it truly needs to differ from commander-shared, and say why in its header comment.",
   "overrides": [
     "src/components/commander/members/AddMemberModal.jsx",
+    "src/components/commander/members/ScanMemberModal.jsx",
     "src/components/commander/shared/CommanderLayout.jsx",
     "src/components/commander/shared/ConfirmModal.jsx",
     "src/lib/apiErrorHandler.js",
@@ -10,6 +11,7 @@
     "src/lib/commander/auth.js",
     "src/lib/commander/commanderFetch.js",
     "src/lib/commander/icm-utils.js",
+    "src/lib/commander/rateLimit.js",
     "src/lib/commander/tournamentAutoBreak.js",
     "src/lib/commander/useClubBranding.js",
     "src/lib/commander/versionSkew.js",

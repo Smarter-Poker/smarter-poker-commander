@@ -6,6 +6,25 @@
    classes win; the material itself is owned here and is not overridable by
    a page's bg-* class. */
 
+/* ── Key padding ─────────────────────────────────────────────────────────
+   Tailwind's base reset is `button { padding: 0 }` (0,0,1). A padding written
+   inside :where() is (0,0,0) and always loses to it, which left every bare key
+   flush against its own edge until 2026-12-18. So the sizes below only name
+   their padding, and this one rule applies it: `button:where(...)` is (0,0,1),
+   level with the reset and later in the bundle, so it wins; any one class
+   (px-3, p-0, a CSS module) or inline style is stronger, so the caller wins.
+   Two kinds of key get none: a card, whose content owns its spacing, and a
+   key with its own fixed width (w-11, size-8, w-[52px]), which centres its
+   icon in the box. A fixed width from a module or a style says padding: 0.
+   The vertical half is small on purpose: the minimum height spaces a one-line
+   key (so no row changes height), and this only keeps a wrapped label off the rim.
+   tests/unit/satinButtonPadding.law.test.js pins all of this. */
+:where(.cmd-satin-btn, .cmd-satin-chip) { padding: var(--cmd-satin-pad); }
+button:where(.cmd-satin-btn, .cmd-satin-chip) { padding: var(--cmd-satin-pad); }
+button:where(.cmd-satin-btn, .cmd-satin-chip):where([class*=" w-"], [class*=" size-"]):where(:not([class*=" w-full"], [class*=" w-auto"], [class*=" w-fit"], [class*=" w-1/"], [class*=" w-2/"], [class*=" w-3/"])) { padding: 0; }
+/* An icon beside the words keeps its size; the words give way. */
+:where(.cmd-satin-btn, .cmd-satin-chip) > svg { flex-shrink: 0; }
+
 /* Faces come only from the shared key tokens in commander-smarterdesign.css
    (--sd-cobalt, --sd-control, --sd-danger-key, --sd-key-light, --sd-blue,
    --sd-navy, --sd-field-depth). A primitive never defines its own gradient or baby blue. */
@@ -17,7 +36,7 @@
   justify-content: center;
   gap: .375rem;
   min-height: 40px;
-  padding: .5rem 1rem;
+  --cmd-satin-pad: .25rem 1rem;
   font-size: .875rem;
   font-weight: 600;
   line-height: 1.2;
@@ -26,9 +45,15 @@
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
-:where(.cmd-satin-btn[data-size="sm"]) { min-height: 32px; padding: .3rem .75rem; font-size: .8125rem; }
-:where(.cmd-satin-btn[data-size="lg"]) { min-height: 44px; padding: .65rem 1.25rem; font-size: 1rem; }
-:where(.cmd-satin-btn[data-variant="card"]) { display: block; min-height: 0; padding: 14px; text-align: left; font-weight: 400; }
+:where(.cmd-satin-btn[data-size="sm"]) { min-height: 32px; --cmd-satin-pad: .1875rem .75rem; font-size: .8125rem; }
+:where(.cmd-satin-btn[data-size="lg"]) { min-height: 44px; --cmd-satin-pad: .25rem 1.25rem; font-size: 1rem; }
+/* A phone keeps the same heights with narrower sides, so a row of keys still fits 390px. */
+@media (max-width: 639px) {
+  :where(.cmd-satin-btn) { min-height: 44px; --cmd-satin-pad: .25rem .75rem; }
+  :where(.cmd-satin-btn[data-size="sm"]) { --cmd-satin-pad: .1875rem .625rem; }
+  :where(.cmd-satin-btn[data-size="lg"]) { --cmd-satin-pad: .25rem 1rem; }
+}
+:where(.cmd-satin-btn[data-variant="card"]) { display: block; min-height: 0; --cmd-satin-pad: 0; text-align: left; font-weight: 400; }
 :where(.cmd-satin-btn[data-variant="primary"]) { color: #fff; }
 :where(.cmd-satin-btn[data-variant="danger"]) { color: #fff4f5; }
 :where(.cmd-satin-btn[data-variant="ghost"]) { color: var(--sd-text, #f2f7ff); }
@@ -98,13 +123,16 @@
   align-items: center;
   gap: .375rem;
   min-height: 32px;
-  padding: .3rem .85rem;
+  --cmd-satin-pad: .1875rem .85rem;
   font-size: .8125rem;
   font-weight: 600;
   color: var(--sd-silver, #bdd0e2);
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
+}
+@media (max-width: 639px) {
+  :where(.cmd-satin-chip) { min-height: 44px; --cmd-satin-pad: .1875rem .625rem; }
 }
 .cmd-satin-chip.cmd-satin-chip {
   border: 1px solid #46627d;
@@ -113,12 +141,15 @@
   background-image: var(--sd-control);
   box-shadow: var(--sd-row-depth);
 }
+.cmd-satin-chip.cmd-satin-badge { cursor: default; }
+.cmd-satin-chip.cmd-satin-badge,
 .cmd-satin-chip.cmd-satin-chip[aria-pressed="true"] {
   /* Outranks the shared selected-control rule, which squares the corners. */
   border-radius: 999px;
   background-image: var(--sd-cobalt);
   color: #fff;
 }
+.cmd-satin-chip.cmd-satin-badge[data-tone="danger"],
 .cmd-satin-chip.cmd-satin-chip[aria-pressed="true"][data-tone="danger"] {
   border-color: #a26370;
   background-image: var(--sd-danger-key);

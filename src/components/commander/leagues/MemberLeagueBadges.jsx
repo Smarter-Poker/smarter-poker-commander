@@ -14,7 +14,8 @@ export default function MemberLeagueBadges({ memberId, userId, name, className =
     const qs = new URLSearchParams();
     if (memberId) qs.set('member_id', memberId);
     if (userId) qs.set('user_id', userId);
-    if (name) qs.set('name', name);
+    // A member is identified by id; the server reads the name it needs.
+    if (!memberId && name) qs.set('name', name);
     if (![...qs.keys()].length) return undefined;
     commanderFetch(`/api/commander/leagues/player-badges?${qs.toString()}`)
       .then(async (res) => { const json = await readJson(res); if (alive && !apiFailed(res, json)) setData(apiData(json)); })

@@ -9,7 +9,9 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 import { DEFAULT_REWARD_RULES, parseRewardRules } from '../../../src/lib/commander/venueRewards';
-import { syncMemberTierMilestone } from '../../../src/lib/commander/rewardTierEvents';
+import { ruleChangeAuthor } from '../../../src/lib/commander/rewardRuleHistory';
+import { readMemberPlayRewards } from '../../../src/lib/commander/sisterClubs';
+import { syncTierAndAlert } from '../../../src/lib/commander/hostAlerts';
 
 const RULES_TABLE = 'commander_venue_reward_rules';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -68,12 +70,12 @@ export default async function handler(req, res) {
       if (typeof member_id !== 'string' || !UUID.test(member_id)) {
         return res.status(400).json({ success: false, error: 'A Valid Member ID Is Required' });
       }
-      const { data, error } = await db.rpc('commander_member_play_rewards', { p_venue: Number(venue_id), p_member: member_id });
+      const { data, error } = await readMemberPlayRewards(db, Number(venue_id), member_id);
       if (error) throw error;
       if (!data) return res.status(404).json({ success: false, error: 'Member Not Found At This Venue' });
 
       // Non-blocking: sync deduplicated tier-up milestone and recent adjustments.
-      const recentTierUp = await syncMemberTierMilestone(db, {
+      const recentTierUp = await syncTierAndAlert(db, {
         venueId: Number(venue_id),
         memberId: member_id,
         earned: data,
@@ -113,10 +115,24 @@ export default async function handler(req, res) {
         }
       } catch { /* non-fatal if mock omits rule lookup */ }
 
+      let seasonArchives = [];
+      try {
+        const archQuery = db
+          .from('commander_reward_season_archives')
+          .select('cadence_bucket, final_points, final_tier, final_tier_label, carryover_points, soft_landing_tier, archived_at')
+          .eq('venue_id', Number(venue_id))
+          .eq('member_id', member_id);
+        if (typeof archQuery.order === 'function') {
+          const { data: archRows, error: archErr } = await archQuery.order('archived_at', { ascending: false }).limit(12);
+          if (!archErr && Array.isArray(archRows)) seasonArchives = archRows;
+        }
+      } catch { /* non-fatal if mock omits archives */ }
+
       return sendSuccess(res, {
         ...data,
         ...(recentTierUp ? { recent_tier_up: recentTierUp } : {}),
         ...(recentAdjustments.length > 0 ? { recent_adjustments: recentAdjustments } : {}),
+        ...(seasonArchives.length > 0 ? { season_archives: seasonArchives } : {}),
         ...(tierLabels ? { tier_labels: tierLabels } : {}),
         can_adjust: hasRole(staff, CASHIER_VIEW_ROLES),
         requires_manager_pin: !hasRole(staff, MANAGER_ROLES),
@@ -141,9 +157,11 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'Enter A Valid Hourly Rate, Tier Names, And Increasing Tier Thresholds' });
     }
     const changes = { ...rules, revision: randomUUID() };
+    // Who made the change travels with the update; the version-history trigger
+    // records it with the replaced row and clears it (20261214184912).
     const write = revision === null
       ? db.from(RULES_TABLE).insert({ venue_id: Number(venue_id), ...changes })
-      : db.from(RULES_TABLE).update(changes).eq('venue_id', venue_id).eq('revision', revision);
+      : db.from(RULES_TABLE).update({ ...changes, ...ruleChangeAuthor(staff, 'rules') }).eq('venue_id', venue_id).eq('revision', revision);
     const { data, error } = await write.select('*').maybeSingle();
     if (error?.code !== '23505' && error) throw error;
     if (!data) return res.status(409).json({ success: false, error: 'Rewards Rules Changed. Reload Before Saving.' });
@@ -176,6 +194,14 @@ export default async function handler(req, res) {
         detail: `${data.program_name || 'Earned Venue Rewards'} (${rules.enabled ? 'Enabled' : 'Disabled'})`,
       });
     } catch { /* audit is best-effort and never blocks saved rules */ }
+
+    // Best-effort refresh of cached earned_* snapshots after rule changes.
+    try {
+      if (typeof db.rpc === 'function') {
+        const { error: bfErr } = await db.rpc('commander_backfill_venue_earned_snapshots', { p_venue: Number(venue_id) });
+        if (bfErr) console.warn('[memberships/rewards] snapshot backfill warning:', bfErr.message || bfErr);
+      }
+    } catch { /* non-fatal */ }
 
     return sendSuccess(res, { configured: true, rules: { ...DEFAULT_REWARD_RULES, ...data }, can_edit: true });
   } catch (error) {

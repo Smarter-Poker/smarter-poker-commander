@@ -17,7 +17,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { parseLeagueConfig } from '../../../src/lib/commander/leagueConfig';
-import { readAllPages } from '../../../src/lib/commander/pagedRead';
+import { loadLeagueBoard } from '../../../src/lib/commander/leagueBoard';
 import { PUBLIC_LEAGUE_STATUSES } from '../leagues/active';
 import { shortName } from './league-standings';
 
@@ -48,7 +48,10 @@ export function crossRoomRankings(leagues, rows, { minEvents = 1 } = {}) {
   const names = new Map((leagues || []).map(l => [l.id, l.name]));
   const players = new Map();
   for (const [leagueId, list] of byLeague) {
-    list.sort((a, b) => (Number(b.points) || 0) - (Number(a.points) || 0));
+    // A board's own rank (tiebreakers applied) wins; raw rows fall back to points.
+    list.sort((a, b) => (Number.isFinite(Number(a.rank)) && Number.isFinite(Number(b.rank)))
+      ? Number(a.rank) - Number(b.rank)
+      : (Number(b.points) || 0) - (Number(a.points) || 0));
     const field = list.length;
     const weight = Math.min(2, Math.max(0.5, Math.sqrt(field / 10)));
     list.forEach((r, i) => {
@@ -97,15 +100,17 @@ export default async function handler(req, res) {
       const cfg = parseLeagueConfig(l.scoring_system);
       return cfg.public_standings && !cfg.practice;
     });
+    // Each league's own ranked board: self-excluded, banned and moved players
+    // are already off it, merges are applied and ties broken the league's
+    // way. Raw standings rows would rank all of those.
     let rows = [];
-    if (leagues.length) {
-      const ids = leagues.map(l => l.id);
-      for (let i = 0; i < ids.length; i += 100) {
-        const slice = ids.slice(i, i + 100);
-        const { rows: part } = await readAllPages(() => sb.from('commander_league_standings')
-          .select('id, league_id, player_id, player_name, points, wins, events_played')
-          .in('league_id', slice), { maxRows: 50000 });
-        rows = rows.concat(part);
+    for (const lg of leagues.slice(0, 200)) {
+      try {
+        const board = await loadLeagueBoard(sb, lg.id, { sync: false, limit: 5000, includeIntegrity: false });
+        if (!board || board.summary.exclusion_check_failed) continue;
+        rows = rows.concat(board.standings.map(st => ({ ...st, league_id: lg.id })));
+      } catch (boardErr) {
+        console.error('[public/league-rankings] board read failed', lg.id, boardErr?.message || boardErr);
       }
     }
     const limit = Math.min(200, Math.max(10, Number(req.query.limit) || 50));

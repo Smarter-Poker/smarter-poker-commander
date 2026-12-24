@@ -1,4 +1,5 @@
 import dynamic from 'next/dynamic';
+import { useState } from 'react';
 import SharedCommanderLayout from '@smarter-poker/commander-shared/components/commander/shared/CommanderLayout';
 import GlobalHeader from './GlobalHeader';
 
@@ -6,15 +7,25 @@ import GlobalHeader from './GlobalHeader';
 // prompt (2026-12-11). Client only, and loaded after the page.
 const StaffTwoFactorPrompt = dynamic(() => import('../security/StaffTwoFactorPrompt'), { ssr: false });
 const GlobalFloorCallOverlay = dynamic(() => import('./GlobalFloorCallOverlay'), { ssr: false });
+// VIP arrival and tier-up alerts for Floor, Brush and Host staff (2026-12-14).
+const HostAlertsBar = dynamic(() => import('./HostAlertsBar'), { ssr: false });
+const CommanderAccountMenu = dynamic(() => import('./CommanderAccountMenu'), { ssr: false });
 
-const renderGlobalHeader = (props) => <GlobalHeader {...props} />;
-
-export default function CommanderLayout({ dashboardCardIds: _unusedIds, dashboardOpenTools: _unusedOpen, ...props }) {
+export default function CommanderLayout({ dashboardCardIds: _unusedIds, dashboardOpenTools: _unusedOpen, dashboardVenueName, dashboardHelp, homeHost = false, ...props }) {
+  const [openRequest, setOpenRequest] = useState(0);
+  const renderAccountMenu = ({ closeMenu }) => (
+    <CommanderAccountMenu
+      closeMenu={closeMenu}
+      dashboardVenueName={dashboardVenueName}
+      onTwoFactor={() => setOpenRequest((request) => request + 1)}
+    />
+  );
   return (
     <>
-      <GlobalFloorCallOverlay positionMode="sticky" />
-      <SharedCommanderLayout {...props} renderGlobalHeader={renderGlobalHeader} />
-      <StaffTwoFactorPrompt />
+      {!homeHost && <GlobalFloorCallOverlay positionMode="sticky" />}
+      {!homeHost && <HostAlertsBar />}
+      <SharedCommanderLayout {...props} renderGlobalHeader={headerProps => <GlobalHeader {...headerProps} dashboardVenueName={dashboardVenueName} dashboardHelp={dashboardHelp} />} renderAccountMenu={renderAccountMenu} />
+      <StaffTwoFactorPrompt openRequest={openRequest} />
     </>
   );
 }

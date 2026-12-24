@@ -13,6 +13,7 @@
  * signed-in player.
  */
 // Auth: optional USER (getUser) - signed-in players see their own row in full; see header.
+import { createHash } from 'crypto';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { getUser } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
@@ -20,6 +21,9 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { loadLeagueBoard } from '../../../../src/lib/commander/leagueBoard';
 import { PUBLIC_LEAGUE_STATUSES } from '../active';
+import { shortName } from '../../public/league-standings';
+import { payoutPlan } from '../../../../src/lib/commander/leagueIntegrity';
+import { buildBiggestMoversAndBubbleWatch, etagMatches } from '../../../../src/lib/commander/leaguePhase7';
 
 let _supabase = null;
 function getSupabase() {
@@ -55,6 +59,11 @@ export function publicStandingRow(s, viewerId) {
     championship_chips: s.championship_chips ?? null,
     team_name: s.team_name || null,
     titles: Number(s.titles) || 0,
+    division: s.division || 'open',
+    wildcard_seat: Boolean(s.wildcard_seat),
+    streak_weeks: Number(s.streak_weeks) || 0,
+    defending_champion: Boolean(s.defending_champion),
+    badges: Array.isArray(s.badges) ? s.badges : [],
   };
 }
 
@@ -67,6 +76,26 @@ function hashKey(key) {
     h = Math.imul(h, 16777619);
   }
   return (h >>> 0).toString(36);
+}
+
+const PERSON_NAME_KEYS = new Set(['player_name', 'champion_name', 'winner_name']);
+const KEY_FIELDS = new Set(['player_key', 'champion_key', 'player_id', 'member_id']);
+
+/**
+ * The one exit filter for this route. Raw player keys and ids never leave
+ * (they are account and member ids), wherever they sit in the payload, and a
+ * signed-out visitor sees names as first name and last initial. Pure.
+ */
+export function publicPayload(value, { anonymous }) {
+  if (Array.isArray(value)) return value.map(v => publicPayload(v, { anonymous }));
+  if (!value || typeof value !== 'object') return value;
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (KEY_FIELDS.has(k)) continue;
+    if (anonymous && PERSON_NAME_KEYS.has(k) && typeof v === 'string') { out[k] = shortName(v); continue; }
+    out[k] = publicPayload(v, { anonymous });
+  }
+  return out;
 }
 
 function publicAward(a) {
@@ -90,9 +119,12 @@ export default async function handler(req, res) {
 
     // No sync here: an anonymous read never writes. Finished events reach the
     // league through the tournament-completion hooks and every staff read.
-    const board = await loadLeagueBoard(getSupabase(), String(id), { sync: false, limit: 1000, includeIntegrity: false });
+    const board = await loadLeagueBoard(getSupabase(), String(id), { sync: false, limit: 1000, includeIntegrity: true });
     if (!board || board.config.practice || !PUBLIC_LEAGUE_STATUSES.includes(String(board.league.status || '').toLowerCase())) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'League Not Found' } });
+    }
+    if (board.summary?.exclusion_check_failed) {
+      return res.status(503).json({ success: false, error: { code: 'RG_CHECK_UNAVAILABLE', message: 'Standings Temporarily Unavailable' } });
     }
 
     const user = await getUser(req, res);
@@ -104,31 +136,108 @@ export default async function handler(req, res) {
       ? Object.fromEntries(Object.entries(board.secondary_awards).map(([k, v]) => [k, publicAward(v)]))
       : null;
 
-    return res.status(200).json({
-      success: true,
-      data: {
-        standings: board.standings.map(s => publicStandingRow(s, viewerId)),
-        summary: {
-          total_events: board.summary.total_events,
-          planned_events: board.summary.planned_events,
-          events_remaining: board.summary.events_remaining,
-          total_players: board.summary.total_players,
-          qualified_count: board.summary.qualified_count,
-          clinched_count: board.summary.clinched_count,
-          cut_line_rank: board.summary.cut_line_rank,
-          cut_line_points: board.summary.cut_line_points,
-          scoring_label: board.summary.scoring_label,
-          accrued_prize_pool: board.summary.accrued_prize_pool,
-          prize_pool: board.summary.prize_pool,
-        },
-        secondary_awards: awards,
-        team_standings: board.team_standings,
-        hall_of_fame: board.hall_of_fame.map(({ champion_key: _c, ...h }) => h),
-        events: board.events.map(({ winner_name, ...e }) => ({ ...e, winner_name })),
-        payout_ladder: board.payout_ladder.map(({ player_key: _p, ...r }) => r),
+    const anonymous = !viewerId;
+    // Rows keep their own (already safe) shape; the viewer's own row keeps
+    // their full name and id so the page can say "you".
+    const allPublicStandings = board.standings.map(s => {
+      const row = publicStandingRow(s, viewerId);
+      return anonymous ? { ...row, player_name: shortName(row.player_name) } : row;
+    });
+    const searchQ = String(req.query.q || '').trim().toLowerCase();
+    const filteredStandings = searchQ
+      ? allPublicStandings.filter(r =>
+          String(r.player_name || '').toLowerCase().includes(searchQ)
+          || String(r.team_name || '').toLowerCase().includes(searchQ)
+        )
+      : allPublicStandings;
+    const reqPage = Number(req.query.page);
+    const reqLimit = Number(req.query.limit);
+    const hasPagination = (Number.isFinite(reqPage) && reqPage >= 1) || (Number.isFinite(reqLimit) && reqLimit >= 1);
+    const pageNum = hasPagination ? Math.max(1, Math.floor(reqPage || 1)) : 1;
+    const pageLimit = hasPagination ? Math.max(1, Math.min(200, Math.floor(reqLimit || 50))) : filteredStandings.length || 50;
+    const standings = hasPagination
+      ? filteredStandings.slice((pageNum - 1) * pageLimit, pageNum * pageLimit)
+      : filteredStandings;
+    const pagination = {
+      page: pageNum,
+      limit: pageLimit,
+      total: filteredStandings.length,
+      total_pages: Math.max(1, Math.ceil(filteredStandings.length / Math.max(1, pageLimit))),
+    };
+    const resolvedVenueId = board.league.venue_id
+      ?? (Array.isArray(board.league.venues) ? board.league.venues.map(Number).find((n) => Number.isFinite(n) && n > 0) : null)
+      ?? null;
+    let venueName = null;
+    if (resolvedVenueId) {
+      const { data: vRow, error: vErr } = await getSupabase()
+        .from('poker_venues')
+        .select('name')
+        .eq('id', resolvedVenueId)
+        .maybeSingle();
+      if (vErr) console.warn('[leagues/public-standings] venue name lookup warning:', vErr.message || vErr);
+      if (vRow?.name) venueName = vRow.name;
+    }
+    const bubbleWatch = buildBiggestMoversAndBubbleWatch(
+      board.standings,
+      board.summary.cut_line_rank,
+      { limit: 5, shortNameFn: anonymous ? shortName : null }
+    );
+    const rest = publicPayload({
+      league: {
+        id: board.league.id,
+        venue_id: resolvedVenueId,
+        venues: Array.isArray(board.league.venues) ? board.league.venues : (resolvedVenueId ? [resolvedVenueId] : []),
+        venue_name: venueName,
+        status: board.league.status || 'active',
+        name: board.league.name,
+        season: board.league.season || '',
         sponsor: board.config.sponsor,
       },
-    });
+      bubble_watch: bubbleWatch,
+      summary: {
+        total_events: board.summary.total_events,
+        planned_events: board.summary.planned_events,
+        events_remaining: board.summary.events_remaining,
+        total_players: board.summary.total_players,
+        qualified_count: board.summary.qualified_count,
+        clinched_count: board.summary.clinched_count,
+        cut_line_rank: board.summary.cut_line_rank,
+        cut_line_points: board.summary.cut_line_points,
+        scoring_label: board.summary.scoring_label,
+        accrued_prize_pool: board.summary.accrued_prize_pool,
+        prize_pool: board.summary.prize_pool,
+        finalized: Boolean(board.finalization.finalized),
+        review_until: board.finalization.finalized ? board.finalization.review_until : null,
+        divisions_enabled: Boolean(board.summary.divisions_enabled),
+        silver_qualify_count: Number(board.summary.silver_qualify_count) || 0,
+        wildcard_seats: Number(board.summary.wildcard_seats) || 0,
+        guest_policy: board.summary.guest_policy || 'allow_all',
+      },
+      pagination,
+      secondary_awards: awards,
+      team_standings: board.team_standings,
+      hall_of_fame: board.hall_of_fame,
+      events: board.events,
+      // What each place will be paid: after finalization exactly what the
+      // cage pays (names and amounts players reviewed).
+      payout_ladder: payoutPlan(board).map(({ withheld: _w, ...r }) => r),
+      sponsor: board.config.sponsor,
+    }, { anonymous });
+
+    const payloadData = { standings, ...rest };
+    const viewerScope = viewerId ? `u:${hashKey(viewerId)}` : 'anon';
+    const etagDigest = createHash('sha1')
+      .update(`${viewerScope}|${JSON.stringify(payloadData)}`)
+      .digest('hex')
+      .slice(0, 20);
+    const etag = `W/"lg-pub-${etagDigest}"`;
+    res.setHeader('ETag', etag);
+    res.setHeader('Vary', 'Authorization, Cookie');
+    if (etagMatches(req.headers?.['if-none-match'], etag)) {
+      return res.status(304).end();
+    }
+
+    return res.status(200).json({ success: true, data: payloadData });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.error('[leagues/public-standings]', err?.message || err);

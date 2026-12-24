@@ -502,6 +502,19 @@
   }
 }
 
+@media screen and (max-width: 480px) {
+  .intro { padding-top: 18px; }
+  .shell .intro .headline, .shell .panel .panelHeading { text-wrap: balance; }
+  .shell .panel .panelHeading {
+    padding-bottom: 12px;
+    margin-bottom: 14px;
+    border-bottom: 1px solid var(--sd-line);
+  }
+  .shell .textLink { display: inline-flex; min-height: 44px; align-items: center; }
+  .shell .panel { padding: 16px; }
+  .content { margin-top: 16px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .shell .loadingIcon,
   .shell .inlineSpinner {
