@@ -5,8 +5,7 @@
 # signal has contents:read only and never receives a credential. This consumer
 # validates the repository and branch metadata, mints a short-lived GitHub App
 # token, and performs one idempotent operation: open the missing pull request.
-# Native pull_request_target then invokes Agent Autopilot. No sweep or fallback
-# token is needed.
+# Nothing merges it: the agent that owns the pull request does (PUBLISHING.md).
 # ─────────────────────────────────────────────────────────────────────────────
 name: Agent Open PR
 
@@ -84,4 +83,4 @@ jobs:
           [ -n "$TITLE" ] || TITLE="Propose $BRANCH"
           gh pr create --repo "$REPO" --head "$BRANCH" --base "$DEFAULT_BRANCH" \
             --title "$TITLE" \
-            --body "Opened by the reviewed Agent Open PR workflow from branch proposal signal $SIGNAL_SHA. Required checks and protected squash auto-merge remain authoritative."
+            --body "Opened by the reviewed Agent Open PR workflow from branch proposal signal $SIGNAL_SHA. The agent that owns this work merges it once the required check passes (PUBLISHING.md)."
