@@ -82,7 +82,7 @@ describe('phone clock alert button', () => {
   it('the page uses that answer', () => {
     // A page file with JSX in .js cannot be rendered here, so its wiring is read.
     const page = readFileSync(join(__dirname, '../../pages/commander/tournaments/[id]/phone.js'), 'utf8');
-    expect(page).toContain('setRegisterFailed(!(await registerBreakAlert(');
+    expect(page).toMatch(/registered = await registerBreakAlert\([\s\S]{0,120}setRegisterFailed\(!registered\)/);
     expect(page).toContain('registerFailed ?');
     expect(page).not.toMatch(/fetch\([^)]*break-alert/);
   });

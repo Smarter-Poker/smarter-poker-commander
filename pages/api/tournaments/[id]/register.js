@@ -27,6 +27,7 @@ import { denyCrossVenue, isSameVenue } from '../../../../src/lib/commander/venue
 import { businessDayStartISO } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../../src/lib/commander/venueTimeZone';
 import { displayPlayLevelNumber } from '../../../../src/lib/parseBlindStructure';
+import { dayIsBagged, isInProgress, registrationRefusal } from '../../../../src/lib/commander/registrationWindow';
 import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../../src/lib/commander/selfExclusionGuard';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
@@ -649,37 +650,8 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     const earlyReplay = await replayKeyedRegistration(replayContext);
     if (earlyReplay) return earlyReplay;
 
-    // Check if registration is open.
-    // 2026-08-20 fix: 'registration' is the value
-    // commander_tournaments_status_check actually allows; 'registering' is not
-    // and never matched a row. A tournament whose registration had been OPENED
-    // was therefore the one state in which nobody could register. Both are
-    // listed so an older caller sending the wrong value still resolves.
-    if (!['scheduled', 'registration', 'registering', 'running'].includes(tournament.status)) {
-      return _result(400, {
-        success: false,
-        error: { code: 'REGISTRATION_CLOSED', message: 'Registration Is Closed' }
-      });
-    }
-
-    // Enforce late-registration flag and cutoff using display playing level (skipping is_break rows)
-    if (tournament.status === 'running') {
-      if (tournament.late_reg_open === false) {
-        return _result(400, {
-          success: false,
-          error: { code: 'LATE_REG_CLOSED', message: 'Late Registration Is Closed' }
-        });
-      }
-      if (tournament.late_registration_levels != null) {
-        const playLevel = displayPlayLevelNumber(tournament.blind_structure, tournament.current_level);
-        if (playLevel > Number(tournament.late_registration_levels)) {
-          return _result(400, {
-            success: false,
-            error: { code: 'LATE_REG_CLOSED', message: 'Late Registration Is Closed' }
-          });
-        }
-      }
-    }
+    const refusal = registrationRefusal(tournament);
+    if (refusal) return _result(400, { success: false, error: refusal });
 
     // Optional direct member QR scan resolution (strictly scoped to tournament.venue_id)
     let qrMatchedMember = null;
@@ -1143,7 +1115,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       : 0;
 
     const earlyBirdCfg = tournament.settings?.early_bird_bonus;
-    const currentPlayLevelForBonus = tournament.status === 'running'
+    const currentPlayLevelForBonus = isInProgress(tournament)
       ? displayPlayLevelNumber(tournament.blind_structure, tournament.current_level || 0)
       : 1;
     const earlyBirdCutoff = Number(earlyBirdCfg?.cutoff_level ?? 1);
@@ -1599,11 +1571,11 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     let seatAssignment = null;
     if (
       !registerAsAlternate &&
-      ['scheduled', 'registration', 'registering', 'running'].includes(tournament.status) &&
+      !dayIsBagged(tournament) &&
       body?.auto_seat !== false &&
       entry
     ) {
-      let shouldAutoSeat = tournament.status === 'running';
+      let shouldAutoSeat = isInProgress(tournament);
       if (!shouldAutoSeat) {
         try {
           const { data: assignedTables, error: assignedTablesErr } = await getSupabase()
@@ -1729,7 +1701,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
               entry.seat_number = seatedEntry.seat_number;
               entry.current_chips = seatedEntry.current_chips;
             }
-          } else if (tournament.status === 'running' && await joinAlternatesIfFloorFull(getSupabase(), tournament, entry)) {
+          } else if (isInProgress(tournament) && await joinAlternatesIfFloorFull(getSupabase(), tournament, entry)) {
             registerAsAlternate = true;
             entry.status = 'alternate';
           }
@@ -1988,7 +1960,7 @@ async function handleUnregister(req, res, tournamentId, staff) {
     // Venue scope: unregistering is a write on another room's field.
     if (denyCrossVenue(res, staff, tournament)) return;
 
-    if (tournament.status === 'running' || tournament.status === 'completed') {
+    if (isInProgress(tournament) || ['final_table', 'completed'].includes(tournament.status)) {
       return res.status(400).json({
         success: false,
         error: { code: 'TOURNAMENT_STARTED', message: 'Cannot Unregister After Tournament Starts' }

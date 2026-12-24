@@ -5,7 +5,7 @@ import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
 import { HARDWARE_SCAN_EVENT } from '../../../lib/commander/hardwareWedge';
 import { splitTournamentsByStaleness, playerEntryIdBatches } from '../../../lib/commander/cashierDialogRules';
 import {
-  OPEN_REG_STATUSES,
+  takesEntries,
   OPEN_REG_QUERY,
   sortOpenTournaments,
   NAME_SEARCH_DEBOUNCE_MS,
@@ -96,7 +96,7 @@ export function useRegistrationCatalogAndSearch({
         const list = asArray(apiData(json).tournaments).length > 0
           ? asArray(apiData(json).tournaments)
           : asArray(json?.data);
-        const openList = list.filter((t) => t && OPEN_REG_STATUSES.has(String(t.status || '').toLowerCase()));
+        const openList = list.filter(takesEntries);
         const split = splitTournamentsByStaleness(sortOpenTournaments(openList));
         setTournaments([...split.open, ...split.stale]);
         setListTruncated(apiData(json).truncated === true);

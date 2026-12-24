@@ -43,6 +43,7 @@ export const QUALIFICATION_COLUMNS = [
   'player_id',
   'player_name',
   'hours_logged',
+  'rollover_hours',
   'points_earned',
   'custom_value',
   'tier_label',

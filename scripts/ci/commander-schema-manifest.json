@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
-  "generatedAt": "2026-12-23",
+  "generatedAt": "2026-12-24",
   "tableCount": 172,
   "rpcCount": 152,
   "tables": {
@@ -615,7 +615,8 @@
       "referral_bonus_chips": "number",
       "streak_weeks": "number",
       "ironman_bonus_chips": "number",
-      "advanced_to_freeroll_id": "string | null"
+      "advanced_to_freeroll_id": "string | null",
+      "rollover_hours": "number"
     },
     "commander_freeroll_rsvp_nonces": {
       "jti": "string",

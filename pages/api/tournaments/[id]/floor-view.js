@@ -1,3 +1,4 @@
+import { lateRegistrationIsOpen } from '../../../../src/lib/commander/registrationWindow';
 import { clockMysteryInventory } from '../../../../src/lib/commander/clockMysteryInventory';
 import { venueDisplayBrand } from '../../../../src/lib/commander/venueDisplayBrand';
 /**
@@ -569,9 +570,8 @@ export default async function handler(req, res) {
 
       // Use the same playing level as registration, including during breaks.
       const lateRegLevels = tournament.late_registration_levels || 0;
+      const lateRegOpen = lateRegistrationIsOpen(tournament);
       const currentLevelNumber = displayPlayLevelNumber(tournament.blind_structure, tournament.current_level);
-      const lateRegOpen = tournament.status === 'running' &&
-        currentLevelNumber <= lateRegLevels;
 
       // Seat conflicts: two live players holding the same table + seat. The
       // floor has to know, otherwise the first the room hears about it is two
