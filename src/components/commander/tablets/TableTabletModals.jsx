@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { apiData, apiError } from '../../../lib/commander/apiShape';
 import { SatinButton, SatinDialog } from '../shared/Satin';
+import CashOrChips from '../shared/CashOrChips';
 import CashChipCountEditor from './CashChipCountEditor';
 import MysteryKnockoutPicker, { isMysteryBounty } from './MysteryKnockoutPicker';
 import SeatPortrait from './SeatPortrait';
@@ -124,6 +125,9 @@ export default function TableTabletModals({
     pinLoading,
     handleUnlockAttempt,
 }) {
+    const [paidWith, setPaidWith] = React.useState('cash');
+    const menuEntryId = showPlayerMenu?.taken?.entry_id || '';
+    useEffect(() => { setPaidWith('cash'); }, [menuEntryId]);
     const closePlayerMenu = React.useCallback(() => {
         haptic('light');
         setChipCountInput(null);
@@ -331,8 +335,8 @@ export default function TableTabletModals({
                                         },
                                     },
                                     { label: 'Update Chip Count', icon: React.createElement(Coins, { size: iconSize }), color: '#F2F7FF', action: () => { setChipCountInput(''); } },
-                                    { label: 'Rebuy', icon: React.createElement(Coins, { size: iconSize }), color: '#F2F7FF', action: async () => { if (entryId && tournId) { await rebuyTournamentPlayer(tournId, entryId, pName); } else { setToast({ type: 'error', text: 'Missing Entry Data - Try Refreshing' }); } } },
-                                    { label: 'Add-On', icon: React.createElement(Coins, { size: iconSize }), color: '#F2F7FF', action: async () => { if (entryId && tournId) { await addonTournamentPlayer(tournId, entryId, pName); } else { setToast({ type: 'error', text: 'Missing Entry Data - Try Refreshing' }); } } },
+                                    { label: 'Rebuy', icon: React.createElement(Coins, { size: iconSize }), color: '#F2F7FF', action: async () => { if (entryId && tournId) { await rebuyTournamentPlayer(tournId, taken, pName, paidWith); } else { setToast({ type: 'error', text: 'Missing Entry Data - Try Refreshing' }); } } },
+                                    { label: 'Add-On', icon: React.createElement(Coins, { size: iconSize }), color: '#F2F7FF', action: async () => { if (entryId && tournId) { await addonTournamentPlayer(tournId, taken, pName, paidWith); } else { setToast({ type: 'error', text: 'Missing Entry Data - Try Refreshing' }); } } },
                                     ...(lastBustedEntry && lastBustedEntry.tournament_id === tournId
                                         ? [{ label: `Undo Bust, ${lastBustedEntry.player_name}`, icon: React.createElement(Clock, { size: iconSize }), color: '#9FB3C8', action: async () => { await restoreTournamentEntry(lastBustedEntry.tournament_id, lastBustedEntry.entry_id, lastBustedEntry.player_name); } }]
                                         : []),
@@ -468,17 +472,21 @@ export default function TableTabletModals({
                                             </SatinButton>
                                         )}
                                         {actions.map((btn, i) => (
-                                            <button
-                                                key={i}
-                                                type="button"
-                                                onClick={() => { haptic(); btn.action(); }}
-                                                disabled={playerActionLoading}
-                                                className="tt-player-menu__action"
-                                                style={{ borderLeftColor: btn.color }}
-                                            >
-                                                <span style={{ color: btn.color, display: 'inline-flex', alignItems: 'center' }}>{btn.icon}</span>
-                                                <span>{btn.label}</span>
-                                            </button>
+                                            <React.Fragment key={i}>
+                                                {isTournMenu && btn.label === 'Rebuy' && (
+                                                    <CashOrChips value={paidWith} onChange={setPaidWith} disabled={playerActionLoading} className="col-span-full" />
+                                                )}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => { haptic(); btn.action(); }}
+                                                    disabled={playerActionLoading}
+                                                    className="tt-player-menu__action"
+                                                    style={{ borderLeftColor: btn.color }}
+                                                >
+                                                    <span style={{ color: btn.color, display: 'inline-flex', alignItems: 'center' }}>{btn.icon}</span>
+                                                    <span>{btn.label}</span>
+                                                </button>
+                                            </React.Fragment>
                                         ))}
                                     </>
                                 );

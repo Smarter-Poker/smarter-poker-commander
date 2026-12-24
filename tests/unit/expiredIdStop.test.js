@@ -209,8 +209,8 @@ describe('cashier POST: refused before any write, override once, cleared by an u
     expect(rows()).toHaveLength(0);
   });
 
-  it('everything else stays a warning: card buy-in, current member, walk-up', async () => {
-    expect((await post({ member_id: EXPIRED, payment_method: 'card' })).statusCode).toBe(201);
+  it('everything else stays a warning: chips buy-in, current member, walk-up', async () => {
+    expect((await post({ member_id: EXPIRED, payment_method: 'chips' })).statusCode).toBe(201);
     expect((await post({ member_id: CURRENT, player_name: 'Cara Current' })).statusCode).toBe(201);
     expect((await post({ player_name: 'Walk Up Wally' })).statusCode).toBe(201);
     expect(rows()).toHaveLength(3);

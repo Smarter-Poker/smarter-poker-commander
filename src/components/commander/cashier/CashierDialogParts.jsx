@@ -35,10 +35,7 @@ export function DialogHead({ title, closeLabel, onClose, Icon, art }) {
   );
 }
 
-export function PaymentMethodGrid({ value, onChange, withIcons = false, excludeMethod = null }) {
-  const options = excludeMethod
-    ? CASH_TX_PAYMENT_METHOD_OPTIONS.filter((opt) => opt.value !== excludeMethod)
-    : CASH_TX_PAYMENT_METHOD_OPTIONS;
+export function PaymentMethodGrid({ value, onChange, withIcons = false, methods: options = CASH_TX_PAYMENT_METHOD_OPTIONS }) {
   return (
     <div className={dlg.methods}>
       {options.map((opt) => (

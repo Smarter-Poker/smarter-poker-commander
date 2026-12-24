@@ -1,5 +1,5 @@
 import dynamic from 'next/dynamic';
-import { Lock, Loader2, Delete, QrCode, Search, CheckCircle2, ChevronRight } from 'lucide-react';
+import { Lock, Loader2, Delete, Search, CheckCircle2, ChevronRight } from 'lucide-react';
 import { useConfirmationClub } from '../../../lib/commander/clubConfirmation';
 import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
 import { SatinInput } from '../shared/SatinForms';
@@ -157,7 +157,6 @@ export function CashierPlayerSearchModal({
   searchError = false,
   onRetrySearch,
   onClose,
-  onStartScan,
   onScanResult,
   onSelectMember,
 }) {
@@ -172,16 +171,6 @@ export function CashierPlayerSearchModal({
     >
       <DialogHead title="Find Player" closeLabel="Close Find Player" onClose={onClose} Icon={Search} art="scan-player-card.webp" />
       <div className={dlg.body}>
-        <SatinButton variant="primary" size="lg" onClick={onStartScan} className={dlg.submit}>
-          <QrCode className="w-5 h-5" aria-hidden="true" /> Scan Player Card (QR Code)
-        </SatinButton>
-
-        <div className={dlg.orRule}>
-          <div />
-          <span>OR SEARCH MANUALLY</span>
-          <div />
-        </div>
-
         <div className={dlg.fieldIcon}>
           <Search className="w-5 h-5" aria-hidden="true" />
           <SatinInput
@@ -312,7 +301,7 @@ export default function CashierSecondaryModals(props) {
           searchResults={props.searchResults} searchLoading={props.searchLoading}
           searchLoadedOnce={props.searchLoadedOnce} searchError={props.searchError}
           onRetrySearch={props.onRetrySearch} onClose={props.onClosePlayerSearch}
-          onStartScan={props.onStartScan} onScanResult={props.onScanResult}
+          onScanResult={props.onScanResult}
           onSelectMember={props.onSelectMember}
         />
       )}

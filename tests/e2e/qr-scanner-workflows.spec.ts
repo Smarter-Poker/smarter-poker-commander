@@ -145,7 +145,7 @@ test('Socket S740 Bluetooth HID QR scan on Waitlist Desk opens 1-Tap Check-In Ba
   expect(patchedWaitlist[0].checked_in_at).toBeTruthy();
 });
 
-test('Cashier S740 QR scan displays Title 31 MTL alert and 1-Tap Tournament Registration', async ({ page, context, baseURL }) => {
+test('Cashier S740 QR scan offers the live event on the player card, then the Title 31 MTL alert and one-press registration', async ({ page, context, baseURL }) => {
   const origin = await setupStaffSession(context, baseURL);
   const regPayloads: Array<Record<string, unknown>> = [];
 
@@ -207,7 +207,7 @@ test('Cashier S740 QR scan displays Title 31 MTL alert and 1-Tap Tournament Regi
           },
         });
       }
-      if (path === '/tournaments') {
+      if (path === '/tournaments/live-today') {
         return route.fulfill({
           headers,
           json: {
@@ -220,14 +220,15 @@ test('Cashier S740 QR scan displays Title 31 MTL alert and 1-Tap Tournament Regi
                   status: 'registration',
                   buyin_amount: 150,
                   buyin_fee: 25,
+                  registration_open: true,
                 },
               ],
             },
           },
         });
       }
-      if (path === '/tournaments/tourn-nightly-1/floor-view') {
-        return route.fulfill({ headers, json: { success: true, data: { entries: [] } } });
+      if (path === '/tournaments/player-entries') {
+        return route.fulfill({ headers, json: { success: true, data: { entries: {}, tournaments: {} } } });
       }
       if (path === '/tournaments/tourn-nightly-1/register' && route.request().method() === 'POST') {
         regPayloads.push((route.request().postDataJSON?.() || {}) as Record<string, unknown>);
@@ -258,10 +259,15 @@ test('Cashier S740 QR scan displays Title 31 MTL alert and 1-Tap Tournament Regi
 
   await sendHardwareBurst(page, 'CMD-1996-MARCUS');
 
+  // The scan shows the player with a Register key for the live event; nothing opens by itself.
+  await expect(page.getByRole('region', { name: 'Selected Player Status' })).toContainText('Marcus Vance');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Register For Saturday Night Deepstack · $175', exact: true }).click();
+
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   await expect(dialog.getByTestId('cashier-title31-scan-alert')).toContainText('Title 31 MTL Threshold Reached');
-  const regBtn = dialog.getByRole('button', { name: /Confirm & Register \(1-Tap\)/i });
+  const regBtn = dialog.getByRole('button', { name: 'Register Player · $175' });
   await expect(regBtn).toBeVisible();
   await regBtn.click();
 

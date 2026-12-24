@@ -136,8 +136,8 @@ describe('tournaments/player-entries', () => {
     const res = await get({ venue_id: 12, member_id: M1, tournament_ids: ALL });
     expect(res.statusCode).toBe(200);
     expect(res.body).toEqual({ success: true, data: { entries: {
-      [T1]: { entry_id: 'e1', status: 'active', table_number: 4, seat_number: 7, addon_taken: true },
-      [T2]: { entry_id: 'e2', status: 'registered', table_number: null, seat_number: null, addon_taken: false },
+      [T1]: { entry_id: 'e1', status: 'active', table_number: 4, seat_number: 7, addon_taken: true, rebuy_count: 0 },
+      [T2]: { entry_id: 'e2', status: 'registered', table_number: null, seat_number: null, addon_taken: false, rebuy_count: 0 },
     } } });
   });
 
@@ -183,7 +183,7 @@ describe('tournaments/player-entries', () => {
 
   it('an entry found both ways is one entry', () => {
     const row = entry('e1', T1, { status: 'active' });
-    expect(pickEntryPerTournament([row, { ...row }])).toEqual({ [T1]: { entry_id: 'e1', status: 'active', table_number: null, seat_number: null, addon_taken: false } });
+    expect(pickEntryPerTournament([row, { ...row }])).toEqual({ [T1]: { entry_id: 'e1', status: 'active', table_number: null, seat_number: null, addon_taken: false, rebuy_count: 0 } });
     expect(pickEntryPerTournament([])).toEqual({});
   });
 });

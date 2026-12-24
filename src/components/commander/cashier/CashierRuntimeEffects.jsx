@@ -45,7 +45,6 @@ export default function CashierRuntimeEffects({
   setSeatOrTournMode,
   // Shortcuts
   voidDraft,
-  scanning,
   showPlayerSearch,
   showBuyIn,
   setShowBuyIn,
@@ -83,7 +82,6 @@ export default function CashierRuntimeEffects({
   onLockPin,
   openPlayerSearchRef,
   closePlayerSearchRef,
-  cancelScanRef,
   // Selected player & bridges
   selectedPlayer,
   mirrorEmitRef,
@@ -177,7 +175,6 @@ export default function CashierRuntimeEffects({
   useCashierShortcuts({
     showClubFeatures,
     voidDraft,
-    scanning,
     showPlayerSearch,
     showBuyIn,
     setShowBuyIn,
@@ -215,7 +212,6 @@ export default function CashierRuntimeEffects({
     onLockPin,
     openPlayerSearchRef,
     closePlayerSearchRef,
-    cancelScanRef,
   });
 
   useEffect(() => {

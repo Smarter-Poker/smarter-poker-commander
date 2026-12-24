@@ -226,10 +226,12 @@ test('Chaos 2: Cashier Station QR Scan Mode selector switches default and displa
   await page.getByRole('button', { name: 'More Cashier Tools', exact: true }).click();
   const modeSelect = page.getByTestId('cashier-station-scan-mode');
   await expect(modeSelect).toBeVisible({ timeout: 15000 });
-  await expect(modeSelect).toHaveValue('register_tournament');
+  await expect(modeSelect).toHaveValue('profile_only');
   await expect(page.getByTestId('commander-scanner-armed-pill')).toBeVisible({ timeout: 15000 });
 
-  // Switch station default to profile_only and verify persistence
+  // The station preference can be changed and changed back
+  await modeSelect.selectOption('buy_in');
+  await expect(modeSelect).toHaveValue('buy_in');
   await modeSelect.selectOption('profile_only');
   await expect(modeSelect).toHaveValue('profile_only');
 

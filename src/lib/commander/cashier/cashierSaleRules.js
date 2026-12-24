@@ -4,7 +4,7 @@
  * room's settings for the real route; the practice cashier (practice/) decides
  * with the same rules.
  */
-import { isCashTxPaymentMethod, normalizeCashTxPaymentMethod } from '../paymentMethods';
+import { BUY_IN_PAYMENT_TEXT, buyInPaymentMethod, isCashTxPaymentMethod, normalizeCashTxPaymentMethod } from '../paymentMethods';
 import { memberTagFor, placeMemberTag, stripMemberTags } from '../cashMemberTag';
 import { evaluateMemberSelfExclusionNotes } from '../selfExclusionGuard';
 
@@ -19,6 +19,17 @@ export function refusal(status, code, error) {
     status,
     body: { success: false, ...(code ? { code } : {}), error },
   };
+}
+
+/**
+ * A buy-in is cash or chips, never a card (owner, 2026-12-24). Null when it may go
+ * on. A comp is not a payment method a screen offers: it draws down the member's
+ * own balance, which redeemMemberComp checks and deducts.
+ */
+export function buyInPaymentRefusal(type, methods) {
+  if (type !== 'buy_in' && type !== 'add_on') return null;
+  const ok = methods.every((method) => String(method ?? '').toLowerCase() === 'comp' || buyInPaymentMethod(method));
+  return ok ? null : refusal(400, 'INVALID_PAYMENT_METHOD', BUY_IN_PAYMENT_TEXT);
 }
 
 export function roundMoney(value) {

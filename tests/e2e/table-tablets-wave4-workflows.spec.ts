@@ -1617,6 +1617,8 @@ test('tablet player actions keep Cancel reachable and the header clear on a shor
     await page.mouse.up();
   }
   await expect(menu.getByRole('button', { name: 'Add-On', exact: true })).toBeVisible();
+  await expect(menu.getByTestId('cash-or-chips').getByRole('button')).toHaveText(['Cash', 'Chips']);
+  await page.screenshot({ path: test.info().outputPath('cash-or-chips-tablet.png') });
   await expect(menu.locator('..')).toHaveCSS('backdrop-filter', 'none');
   await expect(fullscreen.locator('.tt-header')).toHaveCSS('backdrop-filter', 'none');
   const cancel = menu.getByRole('button', { name: 'Cancel', exact: true });

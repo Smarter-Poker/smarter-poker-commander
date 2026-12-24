@@ -10,8 +10,6 @@ import { Clock, Trophy, CreditCard, Loader2, RefreshCw } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, extractErrorMessage } from '../../../lib/commander/apiShape';
 import { bundleSeatTimeOptions, bundleOpenTournaments, tournamentBuyInTotal } from '../../../lib/commander/memberBundle';
-import { OPEN_REG_QUERY, sortOpenTournaments } from '../cashier/cashierRegistrationRules';
-import { splitTournamentsByStaleness } from '../../../lib/commander/cashierDialogRules';
 import { SatinButton } from '../shared/Satin';
 
 function money(n) {
@@ -52,7 +50,7 @@ export default function MemberBundleAddon({ venueId, value, onChange, disabled =
     setLoadError('');
     const url = pendingMode === 'seat_time'
       ? '/api/commander/settings'
-      : `/api/commander/tournaments?venue_id=${encodeURIComponent(venueId)}&${OPEN_REG_QUERY}`;
+      : `/api/commander/tournaments/live-today?venue_id=${encodeURIComponent(venueId)}`;
     commanderFetch(url, {})
       .then(async (res) => {
         const json = await res.json().catch(() => null);
@@ -65,9 +63,7 @@ export default function MemberBundleAddon({ venueId, value, onChange, disabled =
         if (pendingMode === 'seat_time') {
           setSeatOptions(bundleSeatTimeOptions({ rate: data.time_billing_rate, packages: data.bulk_time_packages }));
         } else {
-          const list = asArray(data.tournaments).length > 0 ? asArray(data.tournaments) : asArray(json.data);
-          const split = splitTournamentsByStaleness(sortOpenTournaments(bundleOpenTournaments(list)));
-          setTournaments([...split.open, ...split.stale]);
+          setTournaments(bundleOpenTournaments(asArray(data.tournaments)));
         }
       })
       .catch(() => { if (active) setLoadError('Could Not Reach The Server'); })

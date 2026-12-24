@@ -115,7 +115,7 @@ export function createPracticeRoom({ now = Date.now, onChange = () => {} } = {})
   const [nightly, turbo] = tournaments;
   write({ player_name: nameOf(winnie), type: 'buy_in', amount: 50, notes: room.tagged(room.buyInNote(turbo, entries[1]), winnie.id), created_at: at(-190 * 60000), tournament_id: turbo.id });
   write({ player_name: nameOf(rita), type: 'buy_in', amount: 100, notes: room.tagged(room.buyInNote(nightly, entries[0]), rita.id), created_at: at(-50 * 60000), tournament_id: nightly.id });
-  write({ player_name: 'Walk-Up', type: 'buy_in', amount: 100, payment_method: 'card', created_at: at(-45 * 60000) });
+  write({ player_name: 'Walk-Up', type: 'buy_in', amount: 100, payment_method: 'chips', created_at: at(-45 * 60000) });
   write({ player_name: nameOf(penny), type: 'buy_in', amount: 200, notes: room.tagged('', penny.id), created_at: at(-40 * 60000) });
 
   /** Everything the room answers, by exact method and path. */

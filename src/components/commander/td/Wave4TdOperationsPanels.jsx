@@ -58,7 +58,7 @@ import {
   evaluateBubbleProtectionAndVipAlerts,
 } from '../../../lib/commander/tournamentAnalytics';
 import { cashGamesForBustOffer, liveCashGamesUrl } from '../../../lib/commander/bustCashGames';
-import { CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
+import { BUY_IN_PAYMENT_METHOD_OPTIONS, CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
 
 const TENDER_OPTIONS = CASH_TX_PAYMENT_METHOD_OPTIONS;
 
@@ -1689,7 +1689,7 @@ export function TdRegisterWave4Panel({
                   aria-label={`Buy-In Tender Method ${idx + 1}`}
                   className="col-span-6 px-2.5 py-1.5 rounded-lg bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
                 >
-                  {TENDER_OPTIONS.map((opt) => (
+                  {BUY_IN_PAYMENT_METHOD_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>{opt.label}</option>
                   ))}
                 </select>

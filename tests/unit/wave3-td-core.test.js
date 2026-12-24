@@ -412,7 +412,7 @@ describe('P0-03, P0-13/14/15/17 & P1 UI contracts across TD Pages 8-12', () => {
 
   it('TD Register exposes P1 automatic re-entry detection, Late-Reg countdown, paymentMethods, and thermal ticket print', () => {
     const src = read('pages/commander/td/[tournamentId]/register.js');
-    expect(src).toContain('CASH_TX_PAYMENT_METHOD_OPTIONS');
+    expect(src).toContain('BUY_IN_PAYMENT_METHOD_OPTIONS');
     expect(src).toContain('Late-Reg Open');
     expect(src).toContain('Process Re-Entry #');
     expect(src).toContain('/api/commander/print-jobs');

@@ -434,7 +434,7 @@ describe('4. the registration dialog never chooses its own job', () => {
     const values = [...page.matchAll(/\bsetSeatOrTournMode\(\s*([^)]*)\)/g)].map((m) => m[1].trim());
     expect(values.length).toBeGreaterThan(0);
     for (const value of values) {
-      expect(["'register_tournament'", "'seat_cash'", 'null', 'target.value'], `setSeatOrTournMode(${value})`).toContain(value);
+      expect(["'register_tournament'", 'null', 'target.value'], `setSeatOrTournMode(${value})`).toContain(value);
     }
   });
 });

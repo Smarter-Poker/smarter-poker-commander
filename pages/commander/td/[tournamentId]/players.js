@@ -32,6 +32,8 @@ import {
 } from '../../../../src/lib/commander/receiptTemplates';
 import { resolveConfiguredReceiptCopies } from '../../../../src/lib/commander/receiptCopyPolicy';
 import { alternatesWaitingNotice } from '../../../../src/lib/commander/alternatesNotice';
+import { tournamentChargeBody } from '../../../../src/lib/commander/tournamentChargeKey';
+import CashOrChips from '../../../../src/components/commander/shared/CashOrChips';
 import AlternatesDesk from '../../../../src/components/commander/td/AlternatesDesk';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import { useDirectorFloorSafety } from '../../../../src/hooks/useDirectorFloorSafety';
@@ -575,7 +577,9 @@ export default function TDPlayers() {
     router.replace(`/commander/td/${encodeURIComponent(tournamentId)}/players`, undefined, { shallow: true });
   }, [knockoutId, floor, loadError, tournamentId, mysteryEvent, confirmEliminate, router]);
 
+  const [chargePaidWith, setChargePaidWith] = useState('cash');
   const confirmRebuy = (player) => {
+    setChargePaidWith('cash');
     setConfirmAction({
       type: 'rebuy', player,
       message: `Rebuy For ${player.player_name}?`,
@@ -994,9 +998,7 @@ export default function TDPlayers() {
           }
         }
       } else if (type === 'rebuy') {
-        const res = await apiCall(`/api/commander/tournaments/${tournamentId}/entries/${player.entry_id}/rebuy`, {
-          idempotency_key: `rebuy-${player.entry_id}-${player.rebuy_count || 0}`
-        });
+        const res = await apiCall(`/api/commander/tournaments/${tournamentId}/entries/${player.entry_id}/rebuy`, tournamentChargeBody('rebuy', player, chargePaidWith));
         if (res.success) {
           success = true;
           const printed = await printBluetoothReceipt(player, 'Rebuy', floor?.tournament?.rebuy_cost, floor?.tournament?.rebuy_chips || floor?.tournament?.starting_chips);
@@ -1007,9 +1009,7 @@ export default function TDPlayers() {
           setToast({ type: 'error', text: extractErrorMessage(res.error, 'Rebuy Failed.') });
         }
       } else if (type === 'addon') {
-        const res = await apiCall(`/api/commander/tournaments/${tournamentId}/entries/${player.entry_id}/addon`, {
-          idempotency_key: `addon-${player.entry_id}`
-        });
+        const res = await apiCall(`/api/commander/tournaments/${tournamentId}/entries/${player.entry_id}/addon`, tournamentChargeBody('addon', player, chargePaidWith));
         if (res.success) {
           success = true;
           const printed = await printBluetoothReceipt(player, 'Add-On', floor?.tournament?.addon_cost, floor?.tournament?.addon_chips || floor?.tournament?.starting_chips);
@@ -1043,6 +1043,7 @@ export default function TDPlayers() {
   const handleRebuy = (player) => confirmRebuy(player);
 
   const handleAddon = (player) => {
+    setChargePaidWith('cash');
     setConfirmAction({
       type: 'addon', player,
       message: `Add-On For ${player.player_name}?`,
@@ -1961,6 +1962,9 @@ export default function TDPlayers() {
                 <h3 className="text-lg font-bold text-white">{confirmAction.message}</h3><p className="normal-case">{club.name}</p>
                 <p className="text-sm text-[#BDD0E2] mt-1">{confirmAction.detail}</p>
               </div>
+              {['rebuy', 'addon'].includes(confirmAction.type) && (
+                <CashOrChips value={chargePaidWith} onChange={setChargePaidWith} disabled={Boolean(actionLoading)} className="justify-center mb-4" />
+              )}
               {confirmAction.type === 'eliminate' && (mysteryEvent || floor?.stats?.bounty_per_entry > 0) && (
                 <div className="mb-4 text-left">
                   {/* PKO: the head is worth whatever the busted player has

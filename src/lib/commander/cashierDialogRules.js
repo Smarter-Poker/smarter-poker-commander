@@ -96,21 +96,6 @@ export function playerEntryIdBatches(tournaments, { perRequest = PLAYER_ENTRY_ID
 }
 
 /**
- * Tournament list rows split by `is_stale_schedule` (the list marks a row left
- * in scheduled or registration more than a day after its start). Stale rows
- * are never the 1-tap target and do not count as an open tournament.
- */
-export function splitTournamentsByStaleness(list) {
-  const open = [];
-  const stale = [];
-  for (const row of Array.isArray(list) ? list : []) {
-    if (!row) continue;
-    (row.is_stale_schedule === true ? stale : open).push(row);
-  }
-  return { open, stale };
-}
-
-/**
  * How the dialog answers a refused tournament registration
  * (POST /tournaments/[id]/register). `resetKey` says whether the retry key is
  * finished: a key the server will never accept again must be dropped, while a

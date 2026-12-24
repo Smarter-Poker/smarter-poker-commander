@@ -80,16 +80,13 @@ describe('15. the Title 31 drawer does not refetch on every page render', () => 
 });
 
 describe('17. hardware reads are routed with the current state, not the state when the reader was armed', () => {
-  it('the NFC reader and the camera call the scan handler through its ref', () => {
+  it('the NFC reader calls the scan handler through its ref', () => {
     const page = stripComments(readCashierWindow('page'));
     expect(page).toContain('handleScanResultRef.current = handleScanResult;');
     const nfc = page.slice(page.indexOf('m.toggleNfcTap('), page.indexOf('m.toggleNfcTap(') + 400);
     expect(nfc).toMatch(/handleScanResult: \(value\) => handleScanResultRef\.current\?\.\(value\)/);
-    const camera = page.slice(page.indexOf('startCardCamera({'), page.indexOf('startCardCamera({') + 300);
-    expect(camera).toMatch(/handleScanResult: \(val\) => handleScanResultRef\.current\?\.\(val\)/);
     // A long-lived callback must never capture the handler itself.
     expect(page).not.toMatch(/toggleNfcTap\(\{[^}]*\bhandleScanResult \}/);
-    expect(page).not.toMatch(/startCardCamera\(\{[^}]*\bhandleScanResult,/);
   });
 });
 
@@ -99,18 +96,16 @@ describe('12. Cash-Out keeps what was typed while a player is looked up', () => 
     expect(page).toContain('onFindPlayer={() => openPlayerSearch(cageOpMode)}');
     const block = page.slice(page.indexOf('<CageOperationModal'), page.indexOf('<CageOperationModal') + 900);
     expect(block).not.toMatch(/onFindPlayer=\{\(\) => \{[^}]*setCageOpMode\(null\)/);
-    // It is hidden, not removed, while the camera is up.
-    expect(page).toMatch(/<div hidden=\{scanning \|\| undefined\}>\s*<CageOperationModal/);
   });
 });
 
 describe('20. letter shortcuts never open a dialog beneath something already in front', () => {
-  it('the shortcut handler stands down for the camera, a void, the drawers and any satin dialog', () => {
+  it('the shortcut handler stands down for a void, the drawers and any satin dialog', () => {
     const page = stripComments(readCashierWindow('page'));
     const start = page.indexOf('const anyOpen =');
     const anyOpen = page.slice(start, page.indexOf(';', start));
     for (const surface of ['pinStep', 'showPlayerSearch', 'cageOpMode', 'showBuyIn', 'showAddTime', 'showMembership', 'seatOrTournMode',
-      'showTournamentCashOut', 'scanning', 'voidDraft', 'showChipFillsDrawer', 'showVaultMarkersDrawer', 'showComplianceDrawer',
+      'showTournamentCashOut', 'voidDraft', 'showChipFillsDrawer', 'showVaultMarkersDrawer', 'showComplianceDrawer',
       'receiptPreviewTx', 'showPrintCard', 'showPlayerHistory', "document.querySelector('[data-satin-scrim]')"]) {
       expect(anyOpen, surface).toContain(surface);
     }

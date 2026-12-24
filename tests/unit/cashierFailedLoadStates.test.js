@@ -45,7 +45,7 @@ afterEach(() => { cleanup(); fetchMock.mockReset(); localStorage.clear(); });
 describe('1. Find Player: a failed search is an error with a retry', () => {
   const open = (props) => render(h(CashierPlayerSearchModal, {
     searchQuery: 'smith', setSearchQuery: vi.fn(), searchResults: [], searchLoading: false, searchLoadedOnce: true,
-    onClose: vi.fn(), onStartScan: vi.fn(), onScanResult: vi.fn(), onSelectMember: vi.fn(), ...props,
+    onClose: vi.fn(), onScanResult: vi.fn(), onSelectMember: vi.fn(), ...props,
   }));
 
   it('shows the error and Retry, and never the empty line', () => {

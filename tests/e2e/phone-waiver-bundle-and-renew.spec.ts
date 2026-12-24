@@ -80,8 +80,8 @@ async function open(context: BrowserContext, baseURL: string | undefined, desk: 
     if (path === '/settings') {
       return answer({ venue_profile: { id: VENUE_ID, name: 'Fixture Poker Room' }, desk_customization: { id_security: SECURITY }, time_billing_rate: 10, bulk_time_packages: [{ name: '5 Hour Package', hours: 5, price: 45 }] });
     }
-    if (path === '/tournaments' && req.method() === 'GET') {
-      return answer({ tournaments: [{ id: EVENT, venue_id: VENUE_ID, name: 'Friday Freezeout', status: 'registration', buyin_amount: 100, buyin_fee: 20, late_reg_open: true, scheduled_start: new Date(Date.now() + 36e5).toISOString() }] });
+    if (path === '/tournaments/live-today' && req.method() === 'GET') {
+      return answer({ tournaments: [{ id: EVENT, venue_id: VENUE_ID, name: 'Friday Freezeout', status: 'registration', buyin_amount: 100, buyin_fee: 20, registration_open: true, scheduled_start: new Date(Date.now() + 36e5).toISOString() }] });
     }
     if (path === '/members/enroll') {
       if (desk.versionChanged) {
@@ -259,6 +259,9 @@ test('membership plus a tournament entry, and a waiver the club just changed is 
   await dialog.getByTestId('bundle-mode-tournament').click();
   await dialog.getByTestId(`bundle-tournament-${EVENT}`).click();
   await expect(dialog.getByTestId('enrollment-amount-due')).toHaveText('$160.00');
+  // A tournament entry is paid in cash or chips, never a card.
+  await expect(dialog.getByRole('button', { name: 'Chips', exact: true })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Card', exact: true })).toHaveCount(0);
   await dialog.getByLabel('Employee PIN').fill('1234');
   await dialog.getByRole('button', { name: /Confirm Payment/ }).click();
 

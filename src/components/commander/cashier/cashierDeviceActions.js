@@ -12,8 +12,7 @@ import { tabletHapticsEnabled } from '../../../lib/commander/tabletFeedback';
 import { browserVibrator, signalScanOutcome } from '../../../lib/commander/scanFeedbackTone';
 
 /**
- * Tone and vibration for a scan read on the cashier page (hardware wedge or the
- * page camera). The tone follows the global mute and the scan sound
+ * Tone and vibration for a scan read on the cashier page (hardware wedge). The tone follows the global mute and the scan sound
  * preference (inside playScanTone); vibration follows the device haptics
  * preference and is skipped where navigator.vibrate does not exist.
  */
@@ -163,88 +162,10 @@ export async function runThermalToolbarPrint({ transactions, selectedPlayer, ven
   }
 }
 
-let activeCardCameraSessionId = 0;
-
-export async function startCardCamera({ streamRef, videoRef, handleScanResult }) {
-  const sessionId = ++activeCardCameraSessionId;
-  // Release any previous stream before requesting a new one
-  if (streamRef.current) {
-    streamRef.current.getTracks().forEach((t) => t.stop());
-    streamRef.current = null;
-  }
-  let stream;
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 640 }, height: { ideal: 480 } },
-    });
-  } catch {
-    stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
-    });
-  }
-  // If another startCardCamera or stop happened while getUserMedia was pending, release tracks immediately
-  if (sessionId !== activeCardCameraSessionId) {
-    stream.getTracks().forEach((t) => t.stop());
-    return;
-  }
-  streamRef.current = stream;
-
-  const isSessionAlive = () => sessionId === activeCardCameraSessionId && streamRef.current === stream;
-
-  // Wait briefly for the conditionally-rendered <video> element to mount if needed
-  const attachVideo = async () => {
-    for (let attempt = 0; attempt < 20; attempt += 1) {
-      if (!isSessionAlive()) return false;
-      if (videoRef.current) {
-        if (videoRef.current.srcObject !== stream) {
-          videoRef.current.srcObject = stream;
-        }
-        await videoRef.current.play().catch(() => {});
-        return true;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-    return false;
-  };
-
-  // Install lazy zxing-wasm fallback so camera QR scanning works on iPad/iPhone Safari & Firefox too
-  const [[, { ensureQrFallbackInstalled }, { decodeQrFromSource }]] = await Promise.all([
-    Promise.all([
-      attachVideo(),
-      import('../../../lib/commander/registerQrFallback'),
-      import('../../../lib/commander/qrDecode'),
-    ]),
-  ]);
-  if (!isSessionAlive()) return;
-  await ensureQrFallbackInstalled();
-  if (!isSessionAlive()) return;
-
-  let timerId = null;
-  const scanLoop = async () => {
-    timerId = null;
-    if (!isSessionAlive()) return;
-    if (videoRef.current && videoRef.current.srcObject !== stream) {
-      videoRef.current.srcObject = stream;
-      videoRef.current.play().catch(() => {});
-    }
-    if (videoRef.current && videoRef.current.readyState >= 2) {
-      try {
-        const decoded = await decodeQrFromSource(videoRef.current);
-        if (!isSessionAlive()) return;
-        if (decoded?.ok && decoded.value) {
-          activeCardCameraSessionId += 1;
-          handleScanResult(decoded.value);
-          return;
-        }
-      } catch { /* keep scanning */ }
-    }
-    if (isSessionAlive()) {
-      timerId = setTimeout(scanLoop, 140);
-    }
-  };
-  timerId = setTimeout(scanLoop, 180);
-  return () => {
-    if (timerId !== null) clearTimeout(timerId);
-    if (sessionId === activeCardCameraSessionId) activeCardCameraSessionId += 1;
-  };
+/** Reprint the receipt that did not print by itself, marked as a reprint. The page reports a throw. */
+export async function reprintFailedReceipt(transaction, { receiptOptions, setFailedPrintTx, setMessage }) {
+  const { autoPrintThermalReceipt } = await import('./cashierUtils');
+  const ok = await autoPrintThermalReceipt(transaction, { ...receiptOptions, isReprint: true, dedupeKey: '' });
+  if (ok) { setFailedPrintTx(null); setMessage({ type: 'success', text: 'Receipt Reprinted Successfully' }); }
+  else setMessage({ type: 'warning', text: 'Printer Still Unavailable - Check Print Station Connection' });
 }

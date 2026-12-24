@@ -7,8 +7,13 @@ const CASHIER_HELP_SUMMARY =
 
 const CASHIER_HELP_STEPS = [
   {
+    title: 'Live Tournaments',
+    body: 'Every Tournament In Play Or Starting Today Is Listed At The Top. Register, Rebuy Or Cash Out Players From There.',
+    target: '[data-cashier-part="live-tournaments"]',
+  },
+  {
     title: '01 Scan Player Card',
-    body: 'Scan A Member Card Or Mobile Pass With Your USB Scanner Or Camera, Or Tap Open Scanner To Search By Name Or Card Number.',
+    body: 'Scan A Member Card Or Mobile Pass With The Card Reader At Any Time, Or Press Find Player To Search By Name Or Card Number.',
     target: '[data-cashier-part="scan-card"]',
   },
   {

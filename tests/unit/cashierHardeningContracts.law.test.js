@@ -410,14 +410,14 @@ describe('7. contract fields are the same word on both sides', () => {
     expect(registrationRefusal({ error: { code: 'SOMETHING_ELSE', message: 'Day Closed' } })).toMatchObject({ resetKey: false, message: 'Day Closed' });
   });
 
-  it('list flags: the dialog reads the flags the list handler sends', () => {
-    const list = stripComments(read('pages/api/tournaments/index.js'));
+  it('list flags: the dialog reads the flags the live-today handler sends', () => {
+    const list = stripComments(read('src/lib/commander/liveTournaments.js'));
     const dialog = stripComments(readCashierWindow('registration'));
     const flow = stripComments(`${read('src/lib/commander/cashierFlow.js')}\n${read('src/lib/commander/cashierDialogRules.js')}`);
-    expect(list).toMatch(/\btruncated:/);
-    expect(dialog).toMatch(/\.truncated\b/);
-    expect(list).toMatch(/\bis_stale_schedule:/);
-    expect(`${dialog}\n${flow}`).toMatch(/\bis_stale_schedule\b/);
+    for (const flag of ['registration_open', 'registration_message', 'rebuy_open', 'addon_open']) {
+      expect(list, flag).toMatch(new RegExp(`\\b${flag}:`));
+      expect(dialog, flag).toMatch(new RegExp(`\\.${flag}\\b`));
+    }
     // Title 31 by member: the three row names the client reads are the three the route writes.
     const title31 = stripComments(read('pages/api/cashier/title31.js'));
     expect(title31).toMatch(/const data = \{ \.\.\.base, member_id: memberId, member,/);

@@ -654,7 +654,6 @@ describe('4. Source Contracts — Zero Tiny Popups, Cross-Browser Camera QR & Ca
 
   it('wires cross-browser zxing-wasm camera QR fallback and removes CMD-only scanner blocks', () => {
     for (const file of [
-      'src/components/commander/cashier/cashierDeviceActions.js',
       'pages/commander/dealer/[tableNumber].js',
       'pages/commander/table-tablets.js',
       'pages/commander/displays/tables.js',
@@ -671,7 +670,7 @@ describe('4. Source Contracts — Zero Tiny Popups, Cross-Browser Camera QR & Ca
     expect(read('vendor/commander-shared/src/components/commander/members/ScanMemberModal.jsx')).not.toContain('/^CMD-/i');
   });
 
-  it('wires HARDWARE_SCAN_EVENT across Desk, Cashier, Dealer Tablet, and Tournament Registration + Cashier cash-seating & tournament modal', () => {
+  it('wires HARDWARE_SCAN_EVENT across Desk, Cashier, Dealer Tablet, and Tournament Registration + Cashier tournament modal', () => {
     for (const file of [
       'pages/commander/members.js',
       'pages/commander/cashier.js',
@@ -681,7 +680,7 @@ describe('4. Source Contracts — Zero Tiny Popups, Cross-Browser Camera QR & Ca
       expect(read(file), `${file} must listen for HARDWARE_SCAN_EVENT`).toContain('HARDWARE_SCAN_EVENT');
     }
     const cashier = read('pages/commander/cashier.js');
-    expect(read('src/components/commander/cashier/CashierToolsPanel.jsx')).toContain('Seat In Cash Game');
+    expect(read('src/components/commander/cashier/CashierToolsPanel.jsx')).not.toContain('Seat In Cash Game');
     expect(cashier).toContain('CashierSeatAndTournamentModal');
   });
 });

@@ -120,34 +120,10 @@ describe('Phase 3 Cashier Station Frontend Hardening & Money-Integrity Guards', 
     expect(amountInput.value).toBe('402.5');
   });
 
-  it('5 & 11. CashierBuyInModal enforces Comp member/balance guards and computes balanced two-leg Split Tender', async () => {
+  it('5 & 11. CashierBuyInModal takes cash, chips, or some of each, and never a card', async () => {
     commanderFetchMock.mockResolvedValue(jsonResponse({ success: true, data: { member_id: 'm-1', cash_in: 0, cash_out: 0 } }));
     const onSplitTenderChange = vi.fn();
-
-    const { rerender } = render(h(CashierBuyInModal, {
-      venueId: 'v1',
-      businessDate: '2026-12-19',
-      selectedPlayer: null,
-      quickAmounts: [50, 100, 200],
-      buyInAmount: '100',
-      setBuyInAmount: vi.fn(),
-      payMethod: 'comp',
-      setPayMethod: vi.fn(),
-      onSplitTenderChange,
-      formatCurrency: (n) => `$${Number(n).toFixed(0)}`,
-      onClose: vi.fn(),
-      onFindPlayer: vi.fn(),
-      pinCached: true,
-      verifiedStaff: { display_name: 'Alice' },
-      actionLoading: false,
-      onLockPin: vi.fn(),
-      onRequestPin: vi.fn(),
-    }));
-
-    expect(screen.getByTestId('cashier-comp-member-required')).toBeTruthy();
-
-    // Select a member with $35 comp balance -> $100 pure comp is refused, Split Tender ($35 Comp + $65 Cash) succeeds
-    rerender(h(CashierBuyInModal, {
+    render(h(CashierBuyInModal, {
       venueId: 'v1',
       businessDate: '2026-12-19',
       selectedPlayer: {
@@ -160,7 +136,7 @@ describe('Phase 3 Cashier Station Frontend Hardening & Money-Integrity Guards', 
       quickAmounts: [50, 100, 200],
       buyInAmount: '100',
       setBuyInAmount: vi.fn(),
-      payMethod: 'comp',
+      payMethod: 'cash',
       setPayMethod: vi.fn(),
       onSplitTenderChange,
       formatCurrency: (n) => `$${Number(n).toFixed(0)}`,
@@ -172,15 +148,15 @@ describe('Phase 3 Cashier Station Frontend Hardening & Money-Integrity Guards', 
       onLockPin: vi.fn(),
       onRequestPin: vi.fn(),
     }));
-
     expect(screen.getByTestId('cashier-buyin-active-seat').textContent).toContain('Table #4 · Seat #7');
-    expect(screen.getByTestId('cashier-comp-insufficient')).toBeTruthy();
+    for (const other of ['Card', 'Comp', 'Credit', 'Transfer', 'Marker', 'Other']) expect(screen.queryByText(other)).toBeNull();
+    expect([screen.getByText('Cash'), screen.getByText('Chips')]).toHaveLength(2);
 
-    // Enable Split Tender -> auto-prefills $35 Comp + $65 Cash!
     fireEvent.click(screen.getByTestId('cashier-split-tender-toggle'));
+    fireEvent.change(screen.getByLabelText('Chips Amount'), { target: { value: '35' } });
     await waitFor(() => {
       expect(onSplitTenderChange).toHaveBeenLastCalledWith([
-        { method: 'comp', amount: 35 },
+        { method: 'chips', amount: 35 },
         { method: 'cash', amount: 65 },
       ]);
     });

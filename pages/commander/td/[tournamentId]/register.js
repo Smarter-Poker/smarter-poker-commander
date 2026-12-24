@@ -53,7 +53,7 @@ import InlineStyle from '../../../../src/components/commander/shared/InlineStyle
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, asArray, apiError, apiFailed, readJson } from '../../../../src/lib/commander/apiShape';
 import { ticketIsLive, ticketSummary } from '../../../../src/lib/commander/ticketScan';
-import { CASH_TX_PAYMENT_METHOD_OPTIONS, DEFAULT_PAYMENT_METHOD } from '../../../../src/lib/commander/paymentMethods';
+import { BUY_IN_PAYMENT_METHOD_OPTIONS, DEFAULT_PAYMENT_METHOD } from '../../../../src/lib/commander/paymentMethods';
 
 import { ticketNumber, registrationAttempt } from '../../../../src/lib/commander/tournamentTicket';
 import {
@@ -1876,7 +1876,7 @@ export default function TDRegisterPlayer() {
                         Payment Method
                     </p>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
-                        {CASH_TX_PAYMENT_METHOD_OPTIONS.map(opt => {
+                        {BUY_IN_PAYMENT_METHOD_OPTIONS.map(opt => {
                             const active = paymentMethod === opt.value;
                             return (
                                 <SatinButton variant={active ? 'primary' : 'secondary'}

@@ -38,7 +38,8 @@ Codes are returned as `error.code` (tournament routes) or top-level `code`
 | `MEMBER_LOOKUP_FAILED`, `GATE_CHECK_FAILED`, `EXCLUSION_CHECK_UNAVAILABLE` (503) | A registration check could not be evaluated. Nothing was written. | Retry; the same attempt is safe to repeat. |
 | `SELF_EXCLUDED`, `MEMBER_BANNED`, `MEMBER_SUSPENDED`, `LIMIT_EXCEEDED` | The player may not register (exclusion, status, or daily spend limit). | Do not register. |
 | `REENTRY_NOT_ELIGIBLE`, `REENTRY_PLAYER_MISMATCH`, `ORIGINAL_ENTRY_NOT_FOUND` | Re-entry is for a busted entry of the same player. | Use Rebuy for a live player. |
-| `INVALID_PAYMENT_METHOD`, `INVALID_IDEMPOTENCY_KEY`, `INVALID_TICKET`, `MISSING_FIELDS` | A malformed request (a client bug, not a cashier error). | Report it. |
+| `INVALID_PAYMENT_METHOD` | A buy-in, entry, rebuy or add-on was sent with something other than cash or chips. Players never buy in with a card. | Take it in cash or chips. |
+| `INVALID_IDEMPOTENCY_KEY`, `INVALID_TICKET`, `MISSING_FIELDS` | A malformed request (a client bug, not a cashier error). | Report it. |
 | `CROSS_EVENT_CONFLICT`, `FREEROLL_HOURS_SHORTFALL`, `UNBALANCED_SPLIT_TENDER`, voucher codes | Event rules refused the entry. | Floor decision. |
 | `SERVER_ERROR` (500) | Unexpected. Server log line `[tournaments/register]` has the cause. | Retry the SAME attempt (the screen keeps its key, so it cannot double-charge), then check the roster. |
 
@@ -304,9 +305,9 @@ void it on the Transaction Log if money goes back.
 
 ## Cashier drawers (2026-12-18)
 
-- A cashier opens their own drawer under More Cashier Tools, Cashier Drawers.
+- A cashier opens their own drawer with the Drawers key on the Daily Cage Drawer.
   Rows join it by the PIN that took the money. No drawer: the main bank.
-- **Close Day says a drawer is not closed:** open Cashier Drawers and press Count
+- **Close Day says a drawer is not closed:** press Drawers on the Daily Cage Drawer, then Count
   And Close. A manager's PIN can close anyone's drawer.
 - **A drawer says Being Counted:** a close was started and not finished. Count And
   Close finishes it; Keep Open puts it back to work. Sales meanwhile go to the

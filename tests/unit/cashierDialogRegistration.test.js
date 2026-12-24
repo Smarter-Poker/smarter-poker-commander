@@ -40,6 +40,8 @@ const json = (body, status = 200) => ({
   headers: { get: () => 'application/json' },
 });
 
+// The live-today endpoint's flags; a fixture row is open for entries unless it says otherwise.
+const live = (rows) => rows.map((t) => ({ registration_open: true, rebuy_open: Boolean(t.allows_rebuys), addon_open: Boolean(t.allows_addon), ...t }));
 const NIGHTLY = { id: 'tr-1', name: 'Nightly', status: 'registration', buyin_amount: 100 };
 const ADA = { id: 'm-1', first_name: 'Ada', last_name: 'Lovelace', member_number: '1001', qr_code: 'CMD-1001' };
 
@@ -49,21 +51,20 @@ function routeFetch(routes = {}) {
     for (const [prefix, reply] of Object.entries(routes)) {
       if (path.includes(prefix)) return typeof reply === 'function' ? reply(path, init) : reply;
     }
-    if (path.startsWith('/api/commander/tournaments?')) return json({ success: true, data: { tournaments: [NIGHTLY] } });
+    if (path.startsWith('/api/commander/tournaments/live-today')) return json({ success: true, data: { tournaments: live([NIGHTLY]) } });
     return json({ success: true, data: {} });
   });
 }
 
 function renderModal(props = {}) {
   const handlers = {
-    onChangeMode: vi.fn(),
     onSelectPlayer: vi.fn(),
     onClearPlayer: vi.fn(),
     onNotify: vi.fn(),
     onClose: vi.fn(),
     onNoOpenTournaments: vi.fn(),
   };
-  const utils = render(h(CashierSeatAndTournamentModal, { mode: 'register_tournament', venueId: 'venue-1', ...handlers, ...props }));
+  const utils = render(h(CashierSeatAndTournamentModal, { venueId: 'venue-1', ...handlers, ...props }));
   return { ...utils, ...handlers };
 }
 
@@ -215,17 +216,12 @@ describe('Walk-up tournament registration', () => {
     expect(screen.getByTestId('cashier-walk-up-name').value).toBe('Grace Hopper');
   });
 
-  it('is offered only when no member is selected, and only for tournaments', async () => {
+  it('is offered only when no member is selected', async () => {
     routeFetch();
-    const first = renderModal({ selectedPlayer: { ...ADA, player_name: 'Ada Lovelace' } });
+    renderModal({ selectedPlayer: { ...ADA, player_name: 'Ada Lovelace' } });
     await screen.findByText('Nightly');
     expect(screen.queryByTestId('cashier-walk-up-panel')).toBeNull();
-    expect(screen.getByTestId('cashier-seat-tourn-register').textContent).toContain('Confirm & Register (1-Tap)');
-    first.unmount();
-    routeFetch({ '/api/commander/tables?': json({ success: true, data: { tables: [{ id: 't1', table_number: 1, status: 'open' }] } }) });
-    renderModal({ mode: 'seat_cash' });
-    await screen.findByText('Select Cash Table');
-    expect(screen.queryByTestId('cashier-walk-up-panel')).toBeNull();
+    expect(screen.getByTestId('cashier-seat-tourn-register').textContent).toContain('Register Player · $100');
   });
 
   it('a member registration still sends the member identity', async () => {
@@ -272,6 +268,9 @@ describe('Double-submit protection (idempotency_key)', () => {
     expect(first).toMatch(UUID);
     expect(second).toBe(first);
     // Same player again (a deliberate second entry after the confirmed one): a new attempt.
+    // The window shows the result and nothing to press twice until Next Player.
+    expect(screen.queryByTestId('cashier-seat-tourn-register')).toBeNull();
+    fireEvent.click(screen.getByTestId('cashier-next-player'));
     await waitFor(() => expect(screen.getByTestId('cashier-seat-tourn-register').disabled).toBe(false));
     fireEvent.click(screen.getByTestId('cashier-seat-tourn-register'));
     await waitFor(() => expect(keys()).toHaveLength(3));
@@ -300,13 +299,13 @@ describe('Double-submit protection (idempotency_key)', () => {
     await screen.findByText('Nightly');
     fireEvent.click(screen.getByTestId('cashier-seat-tourn-register'));
     await screen.findByRole('alert');
-    fireEvent.click(screen.getByText('Card'));
+    fireEvent.click(screen.getByText('Chips'));
     fireEvent.click(screen.getByTestId('cashier-seat-tourn-register'));
     await waitFor(() => expect(keys()).toHaveLength(2));
     expect(keys()[1]).toBe(keys()[0]);
-    expect(JSON.parse(callsTo('/register')[1][1].body).payment_method).toBe('card');
+    expect(JSON.parse(callsTo('/register')[1][1].body).payment_method).toBe('chips');
     view.rerender(h(CashierSeatAndTournamentModal, {
-      mode: 'register_tournament', venueId: 'venue-1', onNotify: vi.fn(), onClose: vi.fn(), onSelectPlayer: vi.fn(),
+      venueId: 'venue-1', onNotify: vi.fn(), onClose: vi.fn(), onSelectPlayer: vi.fn(),
       selectedPlayer: { id: 'm-2', member_id: 'm-2', player_name: 'Grace Hopper', member_number: '1002', qr_code: 'CMD-1002' },
     }));
     fireEvent.click(screen.getByTestId('cashier-seat-tourn-register'));
@@ -441,7 +440,7 @@ describe('Existing entries: one lookup, by id only', () => {
     { id: 'tr-3', name: 'Deepstack', status: 'scheduled', buyin_amount: 200 },
   ];
   const withEntries = (entries, extra = {}) => ({
-    '/api/commander/tournaments?': json({ success: true, data: { tournaments: THREE } }),
+    '/api/commander/tournaments/live-today': json({ success: true, data: { tournaments: live(THREE) } }),
     '/tournaments/player-entries': json({ success: true, data: { entries } }),
     ...extra,
   });
@@ -469,10 +468,10 @@ describe('Existing entries: one lookup, by id only', () => {
     }, { '/tr-2/register': json({ success: true, data: { entry: { id: 'e-3' } } }, 201) }));
     renderModal({ selectedPlayer: { ...ADA, member_id: 'm-1', player_name: 'Ada Lovelace' } });
     await screen.findByText('Already Entered (Table 4 Seat 7)');
-    expect(screen.getByText('Record Rebuy')).toBeTruthy();
-    expect(screen.getByText('Record Add-On')).toBeTruthy();
-    expect(screen.getByText('Prior Entry Eliminated - Eligible For Re-Entry')).toBeTruthy();
-    fireEvent.click(screen.getByText('Confirm Re-Entry'));
+    expect(screen.getByText(/^Record Rebuy/)).toBeTruthy();
+    expect(screen.getByText(/^Record Add-On/)).toBeTruthy();
+    expect(screen.getByText('Out Of This Tournament. Can Re-Enter')).toBeTruthy();
+    fireEvent.click(screen.getByText(/^Confirm Re-Entry/));
     await waitFor(() => expect(callsTo('/tr-2/register')).toHaveLength(1));
     expect(JSON.parse(callsTo('/tr-2/register')[0][1].body)).toMatchObject({ reentry_of: 'e-2', is_reentry: true });
     // The entry state is read again after the registration.
@@ -487,7 +486,7 @@ describe('Existing entries: one lookup, by id only', () => {
     await screen.findByText('Deepstack');
     await waitFor(() => expect(callsTo('/tournaments/player-entries')).toHaveLength(1));
     expect(screen.queryByText(/Already Entered/)).toBeNull();
-    expect(screen.queryByText(/Eligible For Re-Entry/)).toBeNull();
+    expect(screen.queryByText(/Can Re-Enter/)).toBeNull();
     const modal = readCashierWindow('registration');
     expect(modal).not.toContain('/floor-view');
     expect(modal).not.toMatch(/ent\.player_name/);
@@ -505,7 +504,7 @@ describe('Existing entries: one lookup, by id only', () => {
 
   it('says so when the check fails and still lets the cashier register (the server refuses duplicates)', async () => {
     routeFetch({
-      '/api/commander/tournaments?': json({ success: true, data: { tournaments: THREE } }),
+      '/api/commander/tournaments/live-today': json({ success: true, data: { tournaments: live(THREE) } }),
       '/tournaments/player-entries': json({ success: false, error: { message: 'Database Error' } }, 500),
     });
     renderModal({ selectedPlayer: { ...ADA, member_id: 'm-1', player_name: 'Ada Lovelace' } });
@@ -515,7 +514,7 @@ describe('Existing entries: one lookup, by id only', () => {
 });
 
 describe('Unprompted scan with no open tournament', () => {
-  const none = { '/api/commander/tournaments?': json({ success: true, data: { tournaments: [] } }) };
+  const none = { '/api/commander/tournaments/live-today': json({ success: true, data: { tournaments: [] } }) };
   const adaSelected = { ...ADA, member_id: 'm-1', player_name: 'Ada Lovelace' };
 
   it('hands the player back to the page once, after a successful load that found none', async () => {
@@ -533,7 +532,7 @@ describe('Unprompted scan with no open tournament', () => {
   });
 
   it('a failed load never triggers it: the dialog keeps its error and retry', async () => {
-    routeFetch({ '/api/commander/tournaments?': json({ success: false, error: { message: 'Not Allowed' } }, 403) });
+    routeFetch({ '/api/commander/tournaments/live-today': json({ success: false, error: { message: 'Not Allowed' } }, 403) });
     const { onNoOpenTournaments } = renderModal({ selectedPlayer: adaSelected, openedByUnpromptedScan: true });
     await screen.findByTestId('cashier-seat-tourn-retry');
     expect(onNoOpenTournaments).not.toHaveBeenCalled();
@@ -548,7 +547,7 @@ describe('Unprompted scan with no open tournament', () => {
     routeFetch();
     const { onNoOpenTournaments } = renderModal({ selectedPlayer: adaSelected, openedByUnpromptedScan: true });
     await screen.findByText('Nightly');
-    expect(screen.getByTestId('cashier-seat-tourn-register').textContent).toContain('Confirm & Register (1-Tap)');
+    expect(screen.getByTestId('cashier-seat-tourn-register').textContent).toContain('Register Player · $100');
     expect(onNoOpenTournaments).not.toHaveBeenCalled();
   });
 

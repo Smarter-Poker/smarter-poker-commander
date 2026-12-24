@@ -21,7 +21,8 @@ import { joinAlternatesIfFloorFull, readAlternates } from '../../../../src/lib/c
 import { isUniqueViolation, conflictError } from '../../../../src/lib/commander/dbErrors';
 import { isLiveEntryIdentityConflict } from '../../../../src/lib/commander/liveEntryIdentity';
 import {
-  CASH_TX_PAYMENT_METHODS
+  BUY_IN_PAYMENT_METHODS,
+  BUY_IN_PAYMENT_TEXT
 } from '../../../../src/lib/commander/paymentMethods';
 import { denyCrossVenue, isSameVenue } from '../../../../src/lib/commander/venueScope';
 import { businessDayStartISO } from '../../../../src/lib/commander/businessDate';
@@ -134,7 +135,8 @@ export default async function handler(req, res) {
 // match what the cage actually did. Nothing errored.
 //
 // Both now come from the single shared vocabulary.
-const ENTRY_PAYMENT_METHODS = CASH_TX_PAYMENT_METHODS;
+// 2026-12-24 (owner): a player pays an entry in cash or chips, nothing else.
+const ENTRY_PAYMENT_METHODS = BUY_IN_PAYMENT_METHODS;
 
 // registerPlayerForTournament returns a { status, body } pair instead of
 // writing to `res`, so the same code path serves the HTTP route AND the
@@ -590,7 +592,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         success: false,
         error: {
           code: 'INVALID_PAYMENT_METHOD',
-          message: `payment_method Must Be One Of: ${ENTRY_PAYMENT_METHODS.join(', ')}`,
+          message: BUY_IN_PAYMENT_TEXT,
         },
       });
     }

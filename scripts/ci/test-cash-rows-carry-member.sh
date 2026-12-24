@@ -21,6 +21,11 @@ migration='supabase/migrations/20261218024235_commander_cash_rows_carry_member.s
 "${psql[@]}" -f "$migration"
 proof="$(sed -n '1s/^-- @live-proof: //p' "$migration")"
 [[ "$("${psql[@]}" -c "select $proof")" = t ]]
+# The rebuy and add-on as they are now installed: cash or chips (2026-12-24).
+paid='supabase/migrations/20261224200813_commander_rebuy_paid_in_chips.sql'
+"${psql[@]}" -f "$paid"
+paid_proof="$(sed -n '1s/^-- @live-proof: //p' "$paid")"
+[[ "$("${psql[@]}" -c "select $paid_proof")" = t ]]
 
 A=aaaaaaaa-0000-4000-8000-000000000001
 B=aaaaaaaa-0000-4000-8000-000000000002
@@ -53,6 +58,19 @@ addon 33333333-0000-4000-8000-000000000004 'Walk Up' a4
 # A replay returns the first row and writes nothing new.
 rebuy 33333333-0000-4000-8000-000000000001 Ann r1
 [[ "$("${psql[@]}" -c "select count(*) from commander_cash_transactions")" = 4 ]]
+
+# Chips are recorded as chips, cash stays the default, and a card moves nothing.
+E3=33333333-0000-4000-8000-000000000003
+"${psql[@]}" -c "select public.commander_txn_tournament_rebuy('$E3','$T',1000,5,1,1,50,'Cy',NULL,'chips1','chips')" >/dev/null
+"${psql[@]}" -c "select public.commander_txn_tournament_addon('$E3','$T',2000,1,25,'Cy',NULL,'chips2','chips')" >/dev/null
+[[ "$("${psql[@]}" -c "select string_agg(idempotency_key || '=' || payment_method, ',' order by idempotency_key) from commander_cash_transactions where idempotency_key in ('r1','a2','chips1','chips2')")" = 'a2=cash,chips1=chips,chips2=chips,r1=cash' ]]
+before="$("${psql[@]}" -c "select count(*) from commander_cash_transactions")"
+for bad in "'card'" "NULL"; do
+  if "${psql[@]}" -c "select public.commander_txn_tournament_rebuy('$E3','$T',1000,5,1,1,50,'Cy',NULL,'bad1',$bad)" >/dev/null 2>&1; then echo "rebuy accepted $bad" >&2; exit 1; fi
+  if "${psql[@]}" -c "select public.commander_txn_tournament_addon('33333333-0000-4000-8000-000000000001','$T',2000,1,25,'Ann',NULL,'bad2',$bad)" >/dev/null 2>&1; then echo "add-on accepted $bad" >&2; exit 1; fi
+done
+[[ "$("${psql[@]}" -c "select count(*) from commander_cash_transactions")" = "$before" ]]
+[[ "$("${psql[@]}" -c "select count(*) from pg_proc where proname in ('commander_txn_tournament_rebuy','commander_txn_tournament_addon')")" = 2 ]]
 
 # Pre-registration conversion: the paid buy-in carries the entry's member.
 "${psql[@]}" -c "insert into commander_tournament_entries (id,tournament_id,player_id,player_name,status,metadata) values ('44444444-0000-4000-8000-000000000001','$T','11111111-0000-4000-8000-000000000001','Bob','registered','{\"self_registered_at\":\"2026-12-18T00:00:00Z\"}')"

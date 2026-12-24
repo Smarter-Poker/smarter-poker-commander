@@ -127,6 +127,10 @@ const nextConfig = {
   // pushed unrelated pages over their first-load limit. A second merge after the
   // split leaves one. scripts/check-first-load-budget.mjs fails if copies return.
   webpack(config, { dev, isServer, webpack }) {
+    // Importing a name a file does not export is `undefined` at run time and was
+    // only a warning: the Add Member tournament list would have crashed on three of
+    // them (2026-12-24). It now fails the build.
+    config.module.rules.push({ test: /\.jsx?$/, exclude: /node_modules/, parser: { exportsPresence: 'error' } });
     if (!dev && !isServer) {
       const AFTER_SPLIT_CHUNKS = 20; // splitChunks runs at stage 10
       config.plugins.push(new webpack.optimize.MergeDuplicateChunksPlugin({ stage: AFTER_SPLIT_CHUNKS }));

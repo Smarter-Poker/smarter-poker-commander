@@ -8,6 +8,7 @@ import crypto from 'crypto';
 import { createClient } from '../../src/lib/supabaseServerClient';
 import * as commanderAuth from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
+import { buyInPaymentRefusal } from '../../src/lib/commander/cashier/cashierSaleRules';
 import { isCashTxPaymentMethod, normalizeCashTxPaymentMethod } from '../../src/lib/commander/paymentMethods';
 import { logAction } from '../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
@@ -585,6 +586,8 @@ export async function handlePost(req, res, staff, operation) {
 
     const defaultMethod = isTableChipOp ? 'chips' : 'cash';
     const normalizedMethod = normalizeCashTxPaymentMethod(payment_method, defaultMethod);
+    const payRefusal = buyInPaymentRefusal(type, Array.isArray(req.body?.split_tender) ? req.body.split_tender.map((leg) => leg?.method) : [payment_method]);
+    if (payRefusal) return res.status(payRefusal.status).json(payRefusal.body);
 
     // Only the slip path writes a [CAGE DOWN ...] marker.
     let notes = cageDown ? cageDownNote(cageDownEntry, stripForgedCompTags(rawNotes)) : stripCageDownMarkers(stripForgedCompTags(rawNotes));

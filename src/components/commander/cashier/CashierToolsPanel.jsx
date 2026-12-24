@@ -5,7 +5,7 @@
  */
 import { useState } from 'react';
 import dynamic from 'next/dynamic';
-import { ArrowDownLeft, Armchair, Banknote, ClipboardList, Coins, GraduationCap, Layers, ListOrdered, MonitorCheck, Nfc, Printer, ShieldAlert, TicketX, Trophy, Vault } from 'lucide-react';
+import { ArrowDownLeft, ClipboardList, Coins, GraduationCap, Layers, ListOrdered, MonitorCheck, Nfc, Printer, ShieldAlert, TicketX, Trophy, Vault } from 'lucide-react';
 import { SatinButton, SatinPanel } from '../shared/Satin';
 import styles from './CobaltCashier.module.css';
 
@@ -42,13 +42,11 @@ export default function CashierToolsPanel({
         { label: 'Chip Fills', Icon: Coins, onClick: on.fills, pressed: open.fills },
       ]} />
       <ToolGroup title="Players And Tournaments" tools={[
-        { label: 'Seat In Cash Game', Icon: Armchair, onClick: on.seatCash },
         { label: 'Cancel A Registration', Icon: TicketX, onClick: on.cancelRegistration },
         { label: 'League Escrow & Dues', Icon: Trophy, onClick: on.leagues, pressed: open.leagues },
       ]} />
       {open.leagues && <CageLeagueEscrowPanel venueId={venueId} onClose={on.leagues} />}
       <ToolGroup title="Cage And Compliance" tools={[
-        { label: 'Cashier Drawers', Icon: Banknote, onClick: on.drawers, pressed: open.drawers },
         { label: 'Vault & Markers', Icon: Vault, onClick: on.vault, pressed: open.vault },
         { label: 'Cage Tools & Title 31', Icon: ShieldAlert, onClick: on.compliance, pressed: open.compliance, badge: alertCount },
         { label: 'Open Drawer (No Sale)', Icon: Vault, onClick: onOpenDrawer, disabled: actionLoading, 'data-testid': 'cashier-open-drawer-no-sale-btn' },
@@ -60,7 +58,8 @@ export default function CashierToolsPanel({
       ]} />
       <ToolGroup title="Cards And Printing" tools={[
         { label: 'Print New Card', Icon: Printer, onClick: on.printCard },
-        { label: nfcListening ? 'Listening NFC...' : 'NFC Tap', Icon: Nfc, onClick: onNfcTap, pressed: nfcListening },
+        // Only an Android phone or tablet can read a tapped card; a cashier computer never can.
+        ...('NDEFReader' in window ? [{ label: nfcListening ? 'Listening NFC...' : 'NFC Tap', Icon: Nfc, onClick: onNfcTap, pressed: nfcListening }] : []),
         { label: thermalConnected ? 'Thermal Print Ready' : 'Thermal Print', Icon: Printer, onClick: onThermalPrint, pressed: thermalConnected },
         // The practice room has no real station to check.
         ...(window.__cashierPractice ? [] : [{ label: 'Station Check', Icon: MonitorCheck, onClick: () => setChecking(true), pressed: checking }]),
@@ -70,11 +69,10 @@ export default function CashierToolsPanel({
         <label htmlFor="cashier-station-scan-mode">Station QR Scan Default</label>
         <select id="cashier-station-scan-mode" data-testid="cashier-station-scan-mode" value={scanMode}
           onChange={event => onScanMode(event.target.value)} className="px-3 py-2 text-sm">
+          <option value="profile_only">Show The Player</option>
           <option value="register_tournament">Tournament Registration</option>
-          <option value="seat_cash">Cash Game Seating</option>
           <option value="buy_in">Cash Game Buy-In</option>
           <option value="cash_out">Chip Cash-Out</option>
-          <option value="profile_only">Pull Account Only</option>
         </select>
       </SatinPanel>
     </>

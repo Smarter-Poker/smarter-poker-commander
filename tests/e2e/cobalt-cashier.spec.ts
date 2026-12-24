@@ -33,8 +33,8 @@ const tournament = {
   id: TOURNAMENT_ID, venue_id: VENUE_ID, name: 'Monday Open', status: 'completed',
   scheduled_start: '2026-12-14T18:00:00Z', buyin_amount: 80, buyin_fee: 20,
 };
-const clubLabels = ['Scan Player Card', 'Add Time', 'Tournament Registration', 'Update Membership', 'Cash Game Buy In', 'Cash Out Chips', 'Tournament Cash Out'];
-const standardLabels = ['Scan Player Card', 'Tournament Registration', 'Cash Game Buy In', 'Cash Out Chips', 'Tournament Cash Out'];
+const clubLabels = ['Find Player', 'Add Time', 'Tournament Registration', 'Update Membership', 'Cash Game Buy In', 'Cash Out Chips', 'Tournament Cash Out'];
+const standardLabels = ['Find Player', 'Tournament Registration', 'Cash Game Buy In', 'Cash Out Chips', 'Tournament Cash Out'];
 
 async function cashierRoom(context: BrowserContext, baseURL: string | undefined, mode: { type: string }) {
   await fakeRoom(context, baseURL, (path) => {
@@ -48,6 +48,7 @@ async function cashierRoom(context: BrowserContext, baseURL: string | undefined,
     if (path === '/membership-plans') return { plans: [{ id: 'gold-plan', name: 'Gold', tier: 'gold', price: 25, is_active: true, duration_days: 30 }] };
     if (path === '/cashier/chip-preorder') return { orders: [], summary: { requested_count: 0, racked_count: 0, total_value: 0 } };
     if (path === '/tournaments') return { tournaments: [tournament], next_cursor: null };
+    if (path === '/tournaments/live-today') return { tournaments: [] };
     if (path === `/tournaments/${TOURNAMENT_ID}`) return { tournament };
     if (path === `/tournaments/${TOURNAMENT_ID}/entries`) return { entries: [{
       id: 'cashier-fixture-entry', member_id: MEMBER_ID, player_name: 'Alex Rivera', status: 'eliminated', payout_amount: 400, finish_position: 1,
@@ -77,7 +78,6 @@ test('cashier station landing matches the approved 522x864 reference layout, dec
   await expect(station.getByText('Cage Operations, Player Accounts & Transactions', { exact: true })).toBeVisible();
   await expect(station.getByText('Walk-Up Mode')).toBeVisible();
   await expect(station.getByText('Choose A Tool', { exact: true })).toBeVisible();
-  await expect(station.getByText('6 Tools', { exact: true })).toBeVisible();
 
   // Every Cashier Station WebP illustration (hero + scan + 6 tools + drawer = 9) must decode cleanly.
   const images = station.locator('img');
@@ -196,7 +196,7 @@ for (const width of [1440, 390]) {
     await expect(page.getByLabel('Station QR Scan Default')).toHaveValue('profile_only');
     await page.getByRole('button', { name: 'More Cashier Tools', exact: true }).click();
 
-    await page.getByRole('button', { name: 'Scan Player Card', exact: true }).click();
+    await page.getByRole('button', { name: 'Find Player', exact: true }).click();
     const search = page.getByRole('textbox', { name: 'Search By Name Or Phone' });
     await search.fill('MBR-1010');
     await search.press('Enter');
@@ -250,7 +250,7 @@ for (const type of ['charity', 'casino', 'home_game']) {
     const actions = page.locator('[data-cashier-action]');
     await expect(page.locator('[data-cashier-mode="standard"]')).toBeVisible();
     expect(await actions.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')))).toEqual(standardLabels);
-    await page.getByRole('button', { name: 'Scan Player Card', exact: true }).click();
+    await page.getByRole('button', { name: 'Find Player', exact: true }).click();
     await expect(page.getByRole('button', { name: /Alex Rivera/ })).not.toContainText('Gold Member');
     await page.getByRole('button', { name: /Alex Rivera/ }).click();
     const selected = page.getByRole('region', { name: 'Selected Player Status' });
@@ -338,94 +338,31 @@ for (const width of [1440, 390]) {
   });
 }
 
-test('the camera scans inside Tournament Registration: the player is selected, the dialog stays, the camera is released', async ({ page, context, baseURL }) => {
+test('no cashier window offers a camera, and none is ever asked for', async ({ page, context, baseURL }) => {
   await cashierRoom(context, baseURL, { type: 'club' });
-  // A deterministic camera and decoder: a painted canvas stands in for the
-  // lens, and the native detector answers with the fixture member's card only
-  // once the test says the card is in front of it.
   await context.addInitScript(() => {
-    const state = { requests: 0, stops: 0, tracks: [] as MediaStreamTrack[], cardInView: false };
-    (window as unknown as Record<string, unknown>).__cashierCamera = state;
-    (window as unknown as Record<string, unknown>).BarcodeDetector = class FixtureBarcodeDetector {
-      static async getSupportedFormats() { return ['qr_code']; }
-      async detect() { return state.cardInView ? [{ rawValue: 'MBR-1010' }] : []; }
-    };
-    const getUserMedia = async () => {
-      state.requests += 1;
-      const canvas = document.createElement('canvas');
-      canvas.width = 640;
-      canvas.height = 480;
-      const ctx = canvas.getContext('2d')!;
-      let tick = 0;
-      const paint = () => {
-        ctx.fillStyle = tick % 2 === 0 ? '#101820' : '#111921';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        tick += 1;
-      };
-      paint();
-      // Repaint so the headless capture stream keeps producing frames.
-      const repaint = window.setInterval(paint, 100);
-      const stream = canvas.captureStream(15);
-      for (const track of stream.getTracks()) {
-        const stop = track.stop.bind(track);
-        track.stop = () => {
-          state.stops += 1;
-          window.clearInterval(repaint);
-          stop();
-        };
-        state.tracks.push(track);
-      }
-      return stream;
-    };
-    const mediaDevices = { getUserMedia, enumerateDevices: async () => [{ kind: 'videoinput', deviceId: 'fixture-camera', label: 'Fixture Camera' }] };
-    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, get: () => mediaDevices });
+    const seen = window as unknown as { __cameraAsked: number };
+    seen.__cameraAsked = 0;
+    const getUserMedia = async () => { seen.__cameraAsked += 1; throw new DOMException('No Camera', 'NotFoundError'); };
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, get: () => ({ getUserMedia, enumerateDevices: async () => [] }) });
   });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  const errors: string[] = [];
-  page.on('pageerror', error => errors.push(error.message));
   await page.goto('/commander/cashier', { waitUntil: 'domcontentloaded' });
   await settle(page);
   await unlockIfGated(page);
+  const camera = page.getByRole('button', { name: /camera|open scanner|QR code\)/i });
   await expect(page.locator('[data-cashier-action]')).toHaveCount(7, { timeout: 30_000 });
-
+  await expect(camera).toHaveCount(0);
+  await page.getByRole('button', { name: 'Find Player', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Search By Name Or Phone' })).toBeFocused();
+  await expect(camera).toHaveCount(0);
+  await page.getByRole('button', { name: 'Close Find Player' }).click();
   await page.getByRole('button', { name: 'Tournament Registration', exact: true }).click();
   const dialog = page.locator('[data-satin-dialog="cashier-seat-and-tournament"]');
-  await expect(dialog).toBeVisible();
-  const toggle = dialog.getByTestId('cashier-seat-tourn-camera-toggle');
-  await expect(toggle).toHaveText('Scan With Camera');
-  await toggle.click();
-
-  // The video area is inside the dialog, and the camera is live.
-  const camera = dialog.getByTestId('cashier-seat-tourn-camera');
-  await expect(camera).toBeVisible();
-  await expect(camera.locator('video')).toBeVisible();
-  await expect(toggle).toHaveText('Stop Camera');
-  await expect.poll(() => page.evaluate(() => {
-    const cam = (window as unknown as { __cashierCamera: { tracks: MediaStreamTrack[] } }).__cashierCamera;
-    return cam.tracks.length > 0 && cam.tracks.every(track => track.readyState === 'live');
-  })).toBe(true);
-  await expect(dialog.getByText('Alex Rivera')).toHaveCount(0);
-
-  // The card comes into view.
-  await page.evaluate(() => { (window as unknown as { __cashierCamera: { cardInView: boolean } }).__cashierCamera.cardInView = true; });
-  await expect(dialog.getByText('Alex Rivera')).toBeVisible({ timeout: 15_000 });
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole('heading', { name: 'Tournament Registration' })).toBeVisible();
+  await expect(dialog.getByPlaceholder('Scan QR Code Or Card Number...')).toBeVisible();
   await expect(camera).toHaveCount(0);
-
-  // Every track that was opened has been stopped.
-  const released = await page.evaluate(() => {
-    const cam = (window as unknown as { __cashierCamera: { requests: number; stops: number; tracks: MediaStreamTrack[] } }).__cashierCamera;
-    return { requests: cam.requests, stops: cam.stops, tracks: cam.tracks.length, ended: cam.tracks.every(track => track.readyState === 'ended') };
-  });
-  expect(released.requests).toBeGreaterThanOrEqual(1);
-  expect(released.tracks).toBeGreaterThanOrEqual(1);
-  expect(released.stops).toBeGreaterThanOrEqual(released.tracks);
-  expect(released.ended).toBe(true);
-  // The read did not leave for another flow.
-  await expect(page.getByRole('heading', { name: 'Add Time', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'Find Player', exact: true })).toHaveCount(0);
-  expect(errors).toEqual([]);
+  await expect(page.locator('video')).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { __cameraAsked: number }).__cameraAsked)).toBe(0);
 });
 
 for (const width of [1440, 390]) {
@@ -572,3 +509,51 @@ test('station hero wires live station/shift/drawer badges, embedded PageHelp, op
   await pinBanner.getByRole('button', { name: 'Lock Cached Staff PIN' }).click();
   await expect(pinBanner).toHaveCount(0);
 });
+
+for (const width of [1280, 390]) {
+  test(`a buy-in and a rebuy are paid in cash or chips, never a card, at ${width}px`, async ({ page, context, baseURL }, info) => {
+    await cashierRoom(context, baseURL, { type: 'club' });
+    const live = { id: TOURNAMENT_ID, name: 'Turbo', status: 'running', buyin_amount: 100, buyin_fee: 20, rebuy_amount: 40, addon_amount: 0,
+      scheduled_start: new Date().toISOString(), play_level: 3, registration_open: false, registration_message: 'Late Registration Is Closed',
+      rebuy_open: true, addon_open: false, current_entries: 1, unpaid_prizes: 0 };
+    let rebuys = 0;
+    const sent: Array<Record<string, unknown>> = [];
+    await page.route(/\/tournaments\/live-today/, route => route.fulfill({ json: { success: true, data: { tournaments: [live] } } }));
+    await page.route(new RegExp(`/tournaments/${TOURNAMENT_ID}/entries\\?`), route => route.fulfill({ json: { success: true, data: { entries: [
+      { id: 'entry-1', tournament_id: TOURNAMENT_ID, player_name: 'Walk Up Wally', status: 'active', table_number: 3, seat_number: 5, addon_taken: true, rebuy_count: rebuys, metadata: {} },
+    ] } } }));
+    await page.route(/\/entries\/entry-1\/rebuy/, async route => {
+      sent.push(route.request().postDataJSON());
+      rebuys += 1;
+      await route.fulfill({ json: { success: true, data: { entry_id: 'entry-1', rebuy_number: rebuys, replayed: false } } });
+    });
+    await page.setViewportSize({ width, height: 1000 });
+    await page.goto('/commander/cashier', { waitUntil: 'domcontentloaded' });
+    await settle(page);
+    await unlockIfGated(page);
+
+    await page.getByRole('button', { name: 'Cash Game Buy In', exact: true }).click();
+    const buyIn = page.locator('[data-satin-dialog="cashier-buy-in"]');
+    await expect(buyIn.getByRole('button', { name: 'Chips', exact: true })).toBeVisible();
+    await expect(buyIn.getByRole('button', { name: /^(Card|Credit|Comp|Transfer|Marker|Other)$/ })).toHaveCount(0);
+    await buyIn.getByRole('button', { name: '$100', exact: true }).click();
+    await buyIn.getByTestId('cashier-split-tender-toggle').click();
+    await buyIn.getByLabel('Chips Amount').fill('35');
+    await expect(buyIn.getByTestId('cashier-split-tender-summary')).toContainText('Chips');
+    await page.screenshot({ path: info.outputPath(`cash-or-chips-buy-in-${width}.png`) });
+    await buyIn.getByRole('button', { name: 'Close Buy-In Modal' }).click();
+
+    await page.getByRole('button', { name: 'Rebuy For Turbo', exact: true }).click();
+    const dialog = page.locator('[data-satin-dialog="cashier-seat-and-tournament"]');
+    for (const [method, key] of [['Chips', 'rebuy-entry-1-0'], ['Cash', 'rebuy-entry-1-1']]) {
+      await dialog.getByRole('button', { name: /Walk Up Wally/ }).click();
+      await expect(dialog.getByRole('button', { name: 'Card', exact: true })).toHaveCount(0);
+      await dialog.getByRole('button', { name: method, exact: true }).click();
+      await page.screenshot({ path: info.outputPath(`cash-or-chips-rebuy-${method}-${width}.png`) });
+      await dialog.getByRole('button', { name: /Record Rebuy/ }).click();
+      await expect(dialog.getByText('Rebuy Recorded For Walk Up Wally In Turbo')).toBeVisible();
+      expect(sent.at(-1)).toMatchObject({ idempotency_key: key, payment_method: method.toLowerCase() });
+      await dialog.getByTestId('cashier-next-player').click();
+    }
+  });
+}

@@ -47,12 +47,12 @@ describe('Cashier venue capabilities', () => {
 describe('Cobalt cashier action deck', () => {
   it('has the exact club order, wires every tile, ships 256w Retina srcSets & hotkey hints, and reflows with consecutive numbers when the venue mode changes', () => {
     const onAction = vi.fn();
-    const onScan = vi.fn();
-    const props = { showClubFeatures: true, onAction, onScan };
+    const onFindPlayer = vi.fn();
+    const props = { showClubFeatures: true, onAction, onFindPlayer };
     const { container, rerender } = render(h(CobaltCashierActions, props));
     const controls = () => [...container.querySelectorAll('[data-cashier-action]')];
     expect(controls().map(button => button.getAttribute('aria-label'))).toEqual([
-      'Scan Player Card', 'Add Time', 'Tournament Registration', 'Update Membership', 'Cash Game Buy In', 'Cash Out Chips', 'Tournament Cash Out',
+      'Find Player', 'Add Time', 'Tournament Registration', 'Update Membership', 'Cash Game Buy In', 'Cash Out Chips', 'Tournament Cash Out',
     ]);
     expect(controls().map(button => button.dataset.priority)).toEqual(['1', '2', '3', '4', '5', '6', '7']);
     const hotkeys = [...container.querySelectorAll('kbd')].map((node) => node.textContent);
@@ -60,7 +60,7 @@ describe('Cobalt cashier action deck', () => {
     const imgs = [...container.querySelectorAll('img')];
     expect(imgs.every((img) => (img.getAttribute('srcset') || '').includes('256w'))).toBe(true);
     controls().forEach(button => fireEvent.click(button));
-    expect(onScan).toHaveBeenCalledOnce();
+    expect(onFindPlayer).toHaveBeenCalledOnce();
     expect(onAction.mock.calls.map(([action]) => action)).toEqual(['addtime', 'register_tournament', 'membership', 'buyin', 'cash_out', 'tournament_cash_out']);
     rerender(h(CobaltCashierActions, { ...props, showClubFeatures: false }));
     expect(controls().map(button => button.dataset.cashierAction)).toEqual(['scan', 'register_tournament', 'buyin', 'cash_out', 'tournament_cash_out']);
@@ -69,11 +69,15 @@ describe('Cobalt cashier action deck', () => {
     expect(screen.queryByRole('button', { name: 'Update Membership' })).toBeNull();
   });
 
-  it('stops the active scanner from the same primary control', () => {
-    const onScan = vi.fn();
-    render(h(CobaltCashierActions, { scanning: true, onScan, onAction: vi.fn() }));
-    fireEvent.click(screen.getByRole('button', { name: 'Stop Scanning' }));
-    expect(onScan).toHaveBeenCalledOnce();
+  it('offers a player search, never a camera: the cashier is a computer (owner, 2026-12-24)', () => {
+    const { rerender } = render(h(CobaltCashierActions, { onFindPlayer: vi.fn(), onAction: vi.fn() }));
+    expect(screen.getByRole('button', { name: 'Find Player' })).toBeTruthy();
+    rerender(h(CobaltCashierActions, { hasPlayer: true, onFindPlayer: vi.fn(), onAction: vi.fn() }));
+    expect(screen.getByRole('button', { name: 'Switch Player' })).toBeTruthy();
+    const files = ['pages/commander/cashier.js', ...readdirSync('src/components/commander/cashier').filter((f) => /\.(jsx?|css)$/.test(f)).map((f) => `src/components/commander/cashier/${f}`)];
+    for (const file of files) {
+      expect(readFileSync(file, 'utf8'), file).not.toMatch(/getUserMedia|startCardCamera|<video|Scan With Camera|Open Scanner|BarcodeDetector/);
+    }
   });
 
   it('surfaces above-the-fold operational alert pills only while More Cashier Tools is collapsed and counts are positive', () => {

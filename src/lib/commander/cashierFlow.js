@@ -28,7 +28,6 @@ export const CASHIER_FLOWS = Object.freeze([
   'addtime',
   'membership',
   'register_tournament',
-  'seat_cash',
 ]);
 
 /** Flows that exist only at a venue running club features (time and memberships). */
@@ -74,7 +73,7 @@ export const IDLE_LOOKUP = Object.freeze({ returnTo: null });
 /**
  * How a lookup can end.
  *  - selected:        a player was chosen (search result or a card that resolved)
- *  - cancelled:       the search was closed, Escape, Stop Scanning, an empty read
+ *  - cancelled:       the search was closed, Escape, an empty read
  *  - failed:          the card was refused or could not be verified
  *  - voucher:         the read was a satellite voucher, which is a tournament entry
  *  - card_not_found:  NOT an end. The search stays open so staff can pick by hand,
@@ -115,11 +114,12 @@ export function withoutClubOnlyTarget(state) {
 /* (c) Unprompted card read                                            */
 /* ------------------------------------------------------------------ */
 
-export const DEFAULT_SCAN_MODE = 'register_tournament';
-export const SCAN_MODES = Object.freeze(['register_tournament', 'seat_cash', 'buy_in', 'cash_out', 'profile_only']);
+// A card read shows the player first (2026-12-24): their card carries a Register
+// key per live tournament, so no window is forced open over a cash game buy-in.
+export const DEFAULT_SCAN_MODE = 'profile_only';
+export const SCAN_MODES = Object.freeze(['profile_only', 'register_tournament', 'buy_in', 'cash_out']);
 const SCAN_MODE_FLOW = Object.freeze({
   register_tournament: 'register_tournament',
-  seat_cash: 'seat_cash',
   buy_in: 'buyin',
   cash_out: 'cash_out',
   profile_only: null,
