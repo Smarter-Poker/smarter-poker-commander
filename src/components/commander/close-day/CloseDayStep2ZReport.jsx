@@ -183,7 +183,8 @@ export default function CloseDayStep2ZReport({ ctx }) {
                   type="number"
                   step="0.01"
                   min="0"
-                  value={startingBankInput}
+                  readOnly={Boolean(cageStats.opening_bank_recorded)}
+                  value={cageStats.opening_bank_recorded ? String(cageStats.opening_bank ?? 0) : startingBankInput}
                   onChange={(e) => setStartingBankInput(e.target.value)}
                   placeholder="0.00"
                   className="w-full min-h-[44px] px-3.5 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-sm placeholder-[#93A9C0] focus:outline-none focus:border-[#1054AE]"

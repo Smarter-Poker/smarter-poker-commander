@@ -6,7 +6,7 @@ import { DollarSign, Printer } from 'lucide-react';
 import { asArray } from '../../../lib/commander/apiShape';
 import { SatinButton, SatinPanel } from '../shared/Satin';
 import { SatinInput } from '../shared/SatinForms';
-import { formatMoney } from './shiftHandoffUtils';
+import { drawerLine, formatMoney } from './shiftHandoffUtils';
 
 const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
 const CAGE_DRAWER_ART = `${ASSET_PREFIX}/images/commander/cashier-station/daily-cage-drawer.webp`;
@@ -85,19 +85,17 @@ export default function ShiftHandoffCageSummary({
           </p>
           {asArray(liveCage.drawers).map((d, i) => (
             <p key={`${d.staff_name}-${i}`} data-testid="handoff-drawer">
-              {d.staff_name}: {d.status === 'closed'
-                ? `Drawer Closed, ${formatMoney(d.counted_cash)} Counted, ${formatMoney(d.variance)} Difference`
-                : `Drawer Open, ${formatMoney(d.opening_cash)} Opening Cash`}
+              {d.staff_name}: {drawerLine(d)}
             </p>
           ))}
           <p>
             {liveCage.outstanding_card_minutes} Outstanding Card Minutes · {livePreview.tables_count} Open Tables · {devicePending ?? 'Unknown'} Pending Actions On This Device
           </p>
           <nav aria-label="Review Handoff Details" className="flex flex-wrap gap-4 underline text-[#F2F7FF] font-semibold">
-            <a href="/commander/cashier">Cash Transactions</a>
-            <a href="/commander/members">Member Cards</a>
-            <a href="/commander/tables">Tables</a>
-            <a href="/commander/system-info#offline-actions">This Device’s Offline Actions</a>
+            <a href="/commander/cashier" className="min-h-[44px] inline-flex items-center">Cash Transactions</a>
+            <a href="/commander/members" className="min-h-[44px] inline-flex items-center">Member Cards</a>
+            <a href="/commander/tables" className="min-h-[44px] inline-flex items-center">Tables</a>
+            <a href="/commander/system-info#offline-actions" className="min-h-[44px] inline-flex items-center">This Device’s Offline Actions</a>
           </nav>
         </SatinPanel>
       )}

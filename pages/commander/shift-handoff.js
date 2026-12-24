@@ -34,6 +34,8 @@ import FloorAttention from '../../src/components/commander/floor/FloorAttention'
 import { currentClubOfflineActions, OFFLINE_QUEUE_EVENT } from '../../src/lib/commander/offlineQueue';
 import { useConfirmationClub, CLUB_CHANGED } from '../../src/lib/commander/clubConfirmation';
 import { SUBSCRIPTION_UPDATED_EVENT } from '../../src/lib/commander/routeGate';
+import LostAnswerNotice, { useLostAnswer } from '../../src/components/commander/shared/LostAnswer';
+import { createMoneyAttempts } from '../../src/lib/commander/moneyAttempt';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinDialog, SatinPanel } from '../../src/components/commander/shared/Satin';
 import ShiftHandoffCageSummary from '../../src/components/commander/shift-handoff/ShiftHandoffCageSummary';
@@ -108,6 +110,16 @@ export default function ShiftHandoff() {
   const [ackModalHandoff, setAckModalHandoff] = useState(null);
   const [ackPin, setAckPin] = useState('');
   const [ackPinError, setAckPinError] = useState('');
+
+  // The key of a press is the id of the handoff it files, kept until its answer is known.
+  // On a clock 24 times slower: four hours, not ten minutes, so a slow retry is still the
+  // same handoff and the same words on the next shift are a new one.
+  const attempts = useRef(null);
+  if (!attempts.current) attempts.current = createMoneyAttempts(() => crypto.randomUUID(), () => Date.now() / 24);
+  const lostFiling = useLostAnswer();
+  const lostSigning = useLostAnswer();
+  const { ask: askSigning, clear: clearSigning } = lostSigning;
+  const attemptUrl = (id) => `/api/commander/shift-handoff?venue_id=${encodeURIComponent(staff.venue_id)}&attempt_key=${encodeURIComponent(id)}`;
 
   useEffect(() => {
     if (!toast) return undefined;
@@ -246,6 +258,26 @@ export default function ShiftHandoff() {
       return;
     }
     setSubmitting(true);
+    lostFiling.clear();
+    let key = null;
+    const filed = () => {
+      setToast({ type: 'success', msg: 'Shift Handoff Submitted' });
+      setNotes('');
+      setIssues('');
+      setVipAlerts('');
+      setPendingActions('');
+      setSelectedIncomingId('');
+      setCustomIncomingName('');
+      setCashDrawerCount('');
+      setChipRackCount('');
+      setMode('history');
+      fetchHandoffs();
+      broadcastChange('staff');
+    };
+    const answerLost = () => lostFiling.ask({
+      label: 'Submit Handoff', url: attemptUrl(key),
+      onRecorded: () => { attempts.current.confirm(key); filed(); },
+    });
     try {
       const selectedStaff = staffRoster.find((s) => String(s.id) === String(selectedIncomingId));
       const resolvedIncomingName = selectedIncomingId === '__custom__'
@@ -253,9 +285,13 @@ export default function ShiftHandoff() {
         : (selectedStaff?.display_name || customIncomingName.trim() || null);
       const resolvedIncomingId = selectedStaff?.id || null;
 
+      key = attempts.current.key([
+        staff.venue_id, notes.trim(), issues.trim(), vipAlerts.trim(), pendingActions.trim(),
+        resolvedIncomingId, resolvedIncomingName, cashDrawerCount.trim(), chipRackCount.trim(),
+      ]);
       const res = await commanderFetch('/api/commander/shift-handoff', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': key },
         body: JSON.stringify({
           venue_id: staff.venue_id,
           staff_name: staff.name || staff.display_name || 'Floor Staff',
@@ -273,26 +309,18 @@ export default function ShiftHandoff() {
         }),
       });
       const json = await readJson(res);
-      if (apiFailed(res, json)) {
+      const refused = apiFailed(res, json);
+      if (!attempts.current.settle(res.status, !refused, key)) { answerLost(); return; }
+      if (refused) {
         setToast({ type: 'error', msg: extractErrorMessage(json, `Failed To Submit Handoff (${res.status})`) });
         return;
       }
 
-      setToast({ type: 'success', msg: 'Shift Handoff Submitted' });
-      setNotes('');
-      setIssues('');
-      setVipAlerts('');
-      setPendingActions('');
-      setSelectedIncomingId('');
-      setCustomIncomingName('');
-      setCashDrawerCount('');
-      setChipRackCount('');
-      setMode('history');
-      fetchHandoffs();
-      broadcastChange('staff');
+      filed();
     } catch (err) {
       console.warn('[ShiftHandoff] Submit error:', err);
-      setToast({ type: 'error', msg: 'Network Error. Please Try Again.' });
+      if (key) { attempts.current.unanswered(key); answerLost(); }
+      else setToast({ type: 'error', msg: 'Could Not Submit The Handoff. Please Try Again.' });
     } finally {
       setSubmitting(false);
     }
@@ -302,6 +330,19 @@ export default function ShiftHandoff() {
     if (!ackModalHandoff || ackPin.length !== 4 || acknowledgingId) return;
     setAcknowledgingId(ackModalHandoff.id);
     setAckPinError('');
+    clearSigning();
+    const signed = (handoff) => {
+      setAckModalHandoff(null);
+      setAckPin('');
+      setToast({ type: 'success', msg: `Handoff Acknowledged By ${handoff?.incoming_staff_name || 'Incoming Floor'}` });
+      fetchHandoffs();
+      broadcastChange('staff');
+    };
+    const answerLost = () => askSigning({
+      label: 'Acknowledge Handoff', url: attemptUrl(ackModalHandoff.id),
+      recorded: (found) => found.handoff?.status === 'acknowledged',
+      onRecorded: (found) => signed(found.handoff),
+    });
     try {
       const res = await commanderFetch('/api/commander/shift-handoff', {
         method: 'PATCH',
@@ -313,6 +354,7 @@ export default function ShiftHandoff() {
         }),
       });
       const json = await readJson(res);
+      if (res.status >= 500 || res.status === 408 || (res.ok && apiFailed(res, json))) { answerLost(); return; }
       if (apiFailed(res, json)) {
         const msg = extractErrorMessage(json, res.status === 409 ? 'Handoff Already Acknowledged' : 'Could Not Acknowledge Handoff');
         setAckPinError(msg);
@@ -325,19 +367,14 @@ export default function ShiftHandoff() {
         return;
       }
 
-      const verifiedName = apiData(json)?.handoff?.incoming_staff_name || 'Incoming Floor';
-      setAckModalHandoff(null);
-      setAckPin('');
-      setToast({ type: 'success', msg: `Handoff Acknowledged By ${verifiedName}` });
-      fetchHandoffs();
-      broadcastChange('staff');
+      signed(apiData(json).handoff);
     } catch (err) {
       console.warn('[ShiftHandoff] Acknowledge error:', err);
-      setAckPinError('Connection Error. Please Try Again.');
+      answerLost();
     } finally {
       setAcknowledgingId(null);
     }
-  }, [ackModalHandoff, ackPin, acknowledgingId, staff, fetchHandoffs]);
+  }, [ackModalHandoff, ackPin, acknowledgingId, staff, fetchHandoffs, askSigning, clearSigning]);
 
   usePinPadKeys({
     active: Boolean(ackModalHandoff),
@@ -347,10 +384,12 @@ export default function ShiftHandoff() {
     onSubmit: () => submitAcknowledgeWithPin(),
   });
 
+  const closeAck = () => { clearSigning(); setAckModalHandoff(null); setAckPin(''); setAckPinError(''); };
+
   const handlePrintHandoff = (h) => {
     const html = buildShiftHandoffPrintHtml(h);
     const win = window.open('', '_blank', 'width=800,height=900');
-    if (!win) return;
+    if (!win) { setToast({ type: 'error', msg: 'Pop-Up Blocked. Allow Pop-Ups To Print The Handoff.' }); return; }
     win.document.write(html);
     win.document.close();
     win.focus();
@@ -375,6 +414,7 @@ export default function ShiftHandoff() {
         chipBuyIns: asNumber(cage.total_buy_ins, 0),
         chipCashOuts: asNumber(cage.total_cash_outs, 0),
         expectedDrawer: expected,
+        counted: h ? cage.cash_drawer_count != null : hasCashCount,
         actualDrawer: actual,
         variance,
         notes: h?.notes || notes || '',
@@ -467,6 +507,8 @@ export default function ShiftHandoff() {
             {loadError && (
               <LoadError message={loadError} onRetry={() => fetchHandoffs()} />
             )}
+
+            {mode !== 'create' && <LostAnswerNotice lost={lostFiling} />}
 
             {mode !== 'menu' && (
               <SatinButton
@@ -611,7 +653,7 @@ export default function ShiftHandoff() {
                       </div>
                       <Link
                         href="/commander/reports/daily-summary?section=card-time"
-                        className="text-xs font-semibold text-[#F2F7FF] underline decoration-[#445E77] hover:decoration-[#F2F7FF]"
+                        className="min-h-[44px] inline-flex items-center text-xs font-semibold text-[#F2F7FF] underline decoration-[#445E77] hover:decoration-[#F2F7FF]"
                       >
                         Inspect Full Report
                       </Link>
@@ -698,6 +740,7 @@ export default function ShiftHandoff() {
                   setVipAlerts={setVipAlerts}
                   pendingActions={pendingActions}
                   setPendingActions={setPendingActions}
+                  lostFiling={lostFiling}
                   submitting={submitting}
                   onSubmit={handleSubmit}
                 />
@@ -733,7 +776,7 @@ export default function ShiftHandoff() {
           <SatinDialog
             id="shift-handoff-pin"
             open
-            onDismiss={() => { if (!acknowledgingId) { setAckModalHandoff(null); setAckPin(''); setAckPinError(''); } }}
+            onDismiss={() => { if (!acknowledgingId) closeAck(); }}
             disableEscape={Boolean(acknowledgingId)}
             focusSheet
             labelledBy="shift-handoff-pin-title"
@@ -744,6 +787,7 @@ export default function ShiftHandoff() {
               Enter Incoming Staff 4-Digit PIN To Counter-Sign Custody Transfer From {ackModalHandoff.outgoing_staff_name}
             </p>
 
+            <LostAnswerNotice lost={lostSigning} />
             {ackPinError && (
               <div className="p-2.5 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 text-xs text-[#EF4444] font-semibold">
                 {ackPinError}
@@ -789,7 +833,7 @@ export default function ShiftHandoff() {
               <SatinButton
                 variant="secondary"
                 disabled={Boolean(acknowledgingId)}
-                onClick={() => { setAckModalHandoff(null); setAckPin(''); setAckPinError(''); }}
+                onClick={closeAck}
                 className="flex-1 py-2.5 text-sm font-semibold justify-center"
               >
                 Cancel

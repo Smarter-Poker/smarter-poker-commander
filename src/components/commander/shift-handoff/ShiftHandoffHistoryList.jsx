@@ -24,6 +24,7 @@ import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
 import { SatinInput } from '../shared/SatinForms';
 import {
   describePausedTournamentStatus,
+  drawerLine,
   formatHandoffTime,
   formatMoney,
   formatSignedMinutes,
@@ -178,6 +179,9 @@ export default function ShiftHandoffHistoryList({
                         {cage.chip_rack_count != null && (
                           <div className="text-[#BDD0E2]">Chip Rack: <strong className="text-white">{formatMoney(cage.chip_rack_count)}</strong></div>
                         )}
+                        {asArray(cage.drawers).map((d, i) => (
+                          <div key={`${d.staff_name}-${i}`} data-testid="saved-handoff-drawer" className="text-[#BDD0E2] col-span-full">{d.staff_name}: {drawerLine(d)}</div>
+                        ))}
                         {cage.cash_variance != null && (
                           <div className={Number(cage.cash_variance) < 0 ? 'text-[#EF4444]' : 'text-[#F2F7FF]'}>
                             Variance: <strong>{Number(cage.cash_variance) > 0 ? '+' : ''}{formatMoney(cage.cash_variance)}</strong>
@@ -199,7 +203,7 @@ export default function ShiftHandoffHistoryList({
                         </div>
                         <Link
                           href="/commander/reports/daily-summary?section=card-time"
-                          className="underline text-[#F2F7FF] font-semibold"
+                          className="min-h-[44px] inline-flex items-center underline text-[#F2F7FF] font-semibold"
                         >
                           Inspect Full Report
                         </Link>

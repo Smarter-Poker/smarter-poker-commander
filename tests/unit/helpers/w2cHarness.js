@@ -32,6 +32,20 @@ export const harness = {
       const baseUpsert = builder.upsert;
       builder.upsert = (payload, options) => {
         const cols = options && typeof options.onConflict === 'string' ? options.onConflict.split(',').map((c) => c.trim()) : null;
+        if (cols && options.ignoreDuplicates) {
+          // ON CONFLICT DO NOTHING, decided when the row is written, as the
+          // database does: the row that is there stays and nothing comes back.
+          db.uniqueKeys = { ...(db.uniqueKeys || {}), [name]: cols };
+          const written = builder.insert(payload).select();
+          const single = written.maybeSingle.bind(written);
+          const nothing = (res) => (String(res?.error?.code) === '23505' ? { data: null, error: null } : res);
+          const settled = {
+            select: () => settled,
+            maybeSingle: () => ({ then: (ok, bad) => single().then(nothing).then(ok, bad) }),
+            then: (ok, bad) => written.then(nothing).then(ok, bad),
+          };
+          return settled;
+        }
         if (cols && !Array.isArray(payload)) {
           const rows = (db.tables[name] = db.tables[name] || []);
           const hit = rows.find((r) => cols.every((c) => String(r[c]) === String(payload[c])));
