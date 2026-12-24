@@ -29,4 +29,18 @@ stats="select total_visits || '/' || total_hours from public.commander_player_st
 # A later note on the finished visit does not count it again.
 "${psql[@]}" -c "update public.commander_player_sessions set notes='left early'"
 [[ "$("${psql[@]}" -c "$stats")" = '1/3.00' ]]
+# A visit left open for days (273 hours) must not block the visits after it.
+next_visit="insert into public.commander_player_sessions (venue_id, player_id, status, check_in_at) select venue_id, player_id, 'active', now() from public.commander_player_sessions limit 1"
+long_close="update public.commander_player_sessions set status='completed', check_out_at=now(), check_in_at=now()-interval '273 hours', total_time_minutes=16380 where check_out_at is null"
+"${psql[@]}" -c "$next_visit"
+if "${psql[@]}" -c "$long_close" 2>"$data/long.log"; then echo 'Expected the narrow columns to refuse a 273 hour visit' >&2; exit 1; fi
+grep -q 'numeric field overflow' "$data/long.log"
+migration='supabase/migrations/20261224050000_commander_long_visit_can_close.sql'
+"${psql[@]}" -f "$migration"
+proof="$(sed -n '1s/^-- @live-proof: //p' "$migration")"
+[[ "$("${psql[@]}" -c "select $proof")" = t ]]
+"${psql[@]}" -c "$long_close"
+"${psql[@]}" -c "$next_visit"
+"${psql[@]}" -c "$close"
+[[ "$("${psql[@]}" -c "select total_visits || '/' || total_hours || '/' || longest_session_hours from public.commander_player_stats")" = '3/276.00/273.00' ]]
 echo 'player visit close: ok'
