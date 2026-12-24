@@ -12,7 +12,6 @@ import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { releaseTableSeatsForGameSeats } from '../../../../src/lib/commander/tableSeatMirror';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
-import { visitHasRunningClock, STOP_CLOCK_FIRST } from '../../../../src/lib/commander/visitCheckout';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
@@ -84,12 +83,6 @@ export default async function handler(req, res) {
         });
       }
 
-      // Checking out does not stop the seat clock, which is what charges the
-      // player and pays their comps. It is stopped first, never skipped.
-      if (await visitHasRunningClock(getSupabase(), session)) {
-        return res.status(409).json({ success: false, error: STOP_CLOCK_FIRST });
-      }
-
       // Calculate total time
       const checkInTime = new Date(session.check_in_at);
       const checkOutTime = new Date();
@@ -104,7 +97,6 @@ export default async function handler(req, res) {
           total_time_minutes: totalMinutes
         })
         .eq('id', id)
-        .eq('status', 'active')
         .select()
         .maybeSingle();
 
@@ -113,14 +105,6 @@ export default async function handler(req, res) {
         return res.status(500).json({
           success: false,
           error: { code: 'DATABASE_ERROR', message: 'Failed To Checkout Session' }
-        });
-      }
-
-      // Somebody else checked this visit out between the read and the write.
-      if (!updatedSession) {
-        return res.status(400).json({
-          success: false,
-          error: { code: 'VALIDATION_ERROR', message: 'Session Is Not Active' }
         });
       }
 

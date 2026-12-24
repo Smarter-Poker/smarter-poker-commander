@@ -10,6 +10,7 @@ import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError, withApiErrorHandler } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { pushDeviceToken } from '../../../../src/lib/commander/pushDeviceToken';
 
 const ACTIVE_TOURNAMENT_STATUSES = new Set([
   'scheduled',
@@ -159,6 +160,7 @@ async function handler(req, res) {
           .insert({
             venue_id: tournament.venue_id,
             endpoint: cleanEndpoint,
+            device_token: pushDeviceToken(cleanEndpoint),
             subscription_data: subscriptionData,
             device_type: 'web',
             device_name: 'Tournament Break Alert',

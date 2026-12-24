@@ -24,7 +24,7 @@ vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMIT
 useRelayEnv();
 process.env.COMMANDER_SMS_HMAC_SECRET = 'sms-test-secret';
 
-const { default: handler } = await import('../../pages/api/commander/verify-sms.js');
+const { default: handler } = await import('../../pages/api/verify-sms.js');
 
 let limiter;
 beforeEach(() => {

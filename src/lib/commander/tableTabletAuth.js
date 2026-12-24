@@ -10,6 +10,7 @@
  *  - Non-fatal, zero-PII Realtime table sync broadcasts (`broadcastTableSync`)
  */
 import { guardStaff } from './auth';
+import { afterResponse } from './afterResponse';
 import {
   DEVICE_CREDENTIAL_HEADER,
   resolveFloorCaller,
@@ -440,7 +441,7 @@ export function broadcastTableSync({
       ],
     });
 
-    return Promise.resolve(
+    return afterResponse(Promise.resolve(
       fetch(`${supabaseUrl}/realtime/v1/api/broadcast`, {
         method: 'POST',
         headers: {
@@ -455,7 +456,7 @@ export function broadcastTableSync({
       .catch(() => {})
       .finally(() => {
         if (timer) clearTimeout(timer);
-      });
+      }));
   } catch {
     // Non-fatal by contract: never throw or block HTTP responses.
     return Promise.resolve();

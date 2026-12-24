@@ -18,7 +18,8 @@ import { createSeatSlipReference } from '../../../../src/lib/commander/seatSlipR
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
 import { seatHasChanged, matchEntrySnapshot, rejectChangedEntry } from '../../../../src/lib/commander/tournamentTicket';
-import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
+import { seatMovePatch } from '../../../../src/lib/commander/seatMovePatch';
+import { notifySeatTables } from '../../../../src/lib/commander/seatTableSync';
 
 let _supabase = null;
 function getSupabase() {
@@ -105,6 +106,12 @@ export default async function handler(req, res) {
       if (seatHasChanged(entry, req.body?.expected_seat)) return rejectChangedEntry(res, entry);
       if (await rejectChangedDestination(getSupabase(), res, tournament, req.body?.expected_table_id, to_table, to_seat)) return;
 
+      // Alternates are seated by the Director from the ordered list, one way
+      // only: entries/[entryId]/promote checks payment and held seats.
+      if (entry.status === 'alternate') {
+        return res.status(409).json({ success: false, error: { code: 'USE_ALTERNATES_LIST', message: 'Seat Alternates From The Alternates List On The Tournament Director Screen' } });
+      }
+
       // Only live players hold seats. 'eliminated' was the only status blocked,
       // so a cancelled, cashed, bagged or winner entry could still be parked on
       // a live seat that the floor then could not fill.
@@ -151,68 +158,19 @@ export default async function handler(req, res) {
       const nowIso = new Date().toISOString();
       const actor = _g.display_name || _g.name || 'Staff';
       const autoVerify = req.body?.auto_verify === true;
-      const isCrossTableLiveMove =
-        fromTable != null &&
-        Number(fromTable) !== to_table &&
-        ['seated', 'active'].includes(entry.status);
-
-      // This route accepts an 'alternate' (line 79) but used to write NO status
-      // at all, so the player ended up in a chair still marked 'alternate'.
-      // uq_commander_entries_live_seat only covers
-      // ('registered','seated','active'), so that row is invisible to the one
-      // constraint that stops two people sharing a seat - and to every
-      // occupancy probe. Moving someone into a chair means they are sitting in
-      // it; say so. Matches seat.js and promote.js.
-      // On a cross-table live move, keep/set status='seated' so the destination
-      // dealer taps Verify upon arrival (unless staff explicitly passes auto_verify: true).
-      const movedStatus = isCrossTableLiveMove
-        ? (autoVerify ? 'active' : 'seated')
-        : ['registered', 'bagged', 'alternate'].includes(entry.status)
-          ? 'seated'
-          : entry.status;
-
-      // Execute move
       const moveId = randomUUID();
-      const baseMeta = entry.metadata && typeof entry.metadata === 'object' ? { ...entry.metadata } : {};
-      if (isCrossTableLiveMove) {
-        delete baseMeta.absent_marked_at;
-        delete baseMeta.absent_marked_by;
-        delete baseMeta.blinded_off;
-        if (autoVerify) {
-          baseMeta.verified_at = nowIso;
-          baseMeta.verified_by = actor;
-          baseMeta.verified_by_staff_id = _g.id || null;
-          baseMeta.verified_method = 'staff_move_auto_verify';
-        } else {
-          delete baseMeta.verified_at;
-          delete baseMeta.verified_by;
-          delete baseMeta.verified_by_staff_id;
-          delete baseMeta.verified_method;
-        }
-        baseMeta.incoming_move = {
-          from_table: Number(fromTable),
-          from_seat: fromSeat != null ? Number(fromSeat) : null,
-          to_table: to_table,
-          to_seat: to_seat,
-          moved_at: nowIso,
-          moved_by: actor,
-          verified_at: autoVerify ? nowIso : null,
-        };
-      }
+      // A chair at another table waits for that table's dealer, unless staff
+      // vouch for the player with auto_verify.
+      const patch = seatMovePatch(entry, { table: to_table, seat: to_seat }, {
+        actor,
+        at: nowIso,
+        verifiedBy: autoVerify ? { name: actor, staffId: _g.id } : null,
+        metadata: { correction_audit: { action: 'seat_correction', id: moveId, staff_id: _g.id, staff_name: _g.display_name || _g.name || null } },
+      });
 
       const write = getSupabase()
         .from('commander_tournament_entries')
-        .update({
-          table_number: to_table,
-          seat_number: to_seat,
-          status: movedStatus,
-          metadata: {
-            ...baseMeta,
-            last_moved_at: nowIso,
-            correction_audit: { action: 'seat_correction', id: moveId, staff_id: _g.id, staff_name: _g.display_name || _g.name || null },
-            last_moved_from: { table: fromTable, seat: fromSeat }
-          }
-        })
+        .update(patch)
         .eq('id', entry_id)
         .eq('tournament_id', tournamentId);
       const { data: updated, error: uErr } = await matchEntrySnapshot(write, entry).select().maybeSingle();
@@ -232,21 +190,13 @@ export default async function handler(req, res) {
 
       if (!updated) return rejectChangedEntry(res);
 
-      const syncReason = isCrossTableLiveMove ? 'move_order' : 'move_player';
-      broadcastTableSync({
+      const changedTable = fromTable != null && Number(fromTable) !== to_table;
+      notifySeatTables({
         venueId: tournament.venue_id,
         tournamentId,
-        tableNumber: to_table,
-        reason: syncReason,
+        tables: [to_table, fromTable],
+        reason: changedTable ? 'move_order' : 'move_player',
       });
-      if (fromTable != null && Number(fromTable) !== to_table) {
-        broadcastTableSync({
-          venueId: tournament.venue_id,
-          tournamentId,
-          tableNumber: Number(fromTable),
-          reason: syncReason,
-        });
-      }
 
       return res.status(200).json({
         success: true,

@@ -26,7 +26,7 @@ describe('Club Commander Tournament Suite — Waves 6 & 7 Law & Integration Cont
     expect(clockApi).toContain('record_bsf_forfeiture');
     expect(clockApi).toContain('ingest_rfid_snapshot');
     expect(clockApi).toContain('dispatch_lifecycle_cadence');
-    expect(clockApi).toContain('record_comp_accrual');
+    expect(clockApi).not.toContain('record_comp_accrual');
 
     const indexApi = read('pages/api/tournaments/index.js');
     expect(indexApi).toContain('buildTournamentSeriesIcsFeed');

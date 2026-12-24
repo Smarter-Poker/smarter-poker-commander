@@ -5,7 +5,6 @@
  * POST   /api/commander/leaderboards/[id]/entries - Add/update/adjust/calculate/finalize entries
  * DELETE /api/commander/leaderboards/[id]/entries - Remove an entry
  */
-import { visitsWithoutSeatClock } from '../../../../src/lib/commander/visitsWithoutSeatClock';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { guardStaffOrTvRead } from '../../../../src/lib/commander/deviceCredential';
@@ -675,17 +674,19 @@ async function calculateAllEntries(req, res, leaderboard) {
         [...tableSessions.map(s => s.member_id), ...playerSessions.map(s => s.player_id)],
         leaderboard.venue_id
       );
+      const tablePlayersSeen = new Set();
       tableSessions.forEach(s => {
         const inferredGame = s.table_number != null ? tableGameTypeMap[s.table_number] : '';
         if (!s.member_id || !matchesGame(s, inferredGame)) return;
+        tablePlayersSeen.add(String(s.member_id));
         const p = ensureIdentity(identityForId(String(s.member_id), sessionMembers));
         p.hours_played += sessionDurationMinutes(s) / 60;
         p.sessions_count += 1;
       });
 
-      const unclocked = await visitsWithoutSeatClock(getSupabase(), leaderboard.venue_id, playerSessions, tableSessions);
-      unclocked.forEach(s => {
+      playerSessions.forEach(s => {
         if (!s.player_id || !matchesGame(s)) return;
+        if (tablePlayersSeen.has(String(s.player_id))) return;
         const p = ensureIdentity(identityForId(String(s.player_id), sessionMembers));
         p.hours_played += sessionDurationMinutes(s) / 60;
         p.sessions_count += 1;

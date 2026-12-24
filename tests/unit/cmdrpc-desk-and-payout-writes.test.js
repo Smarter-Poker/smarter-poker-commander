@@ -23,7 +23,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { harness, call, staffHeader, staffRow } from './helpers/w2cHarness';
 import { resetWithExtras } from './helpers/cmdbHarness';
-import { promoteNextAlternate } from '../../src/lib/commander/tournamentSeating';
 import { raceOnRead } from './helpers/cmdcHarness';
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
@@ -45,7 +44,6 @@ vi.mock('../../src/lib/commander/socialAutoPost', () => ({ publishVenueSocialEve
 vi.mock('../../src/lib/commander/leagueStandings', () => ({ applyTournamentToLeagues: vi.fn() }));
 vi.mock('../../src/lib/commander/taxEvents', () => ({ recordTournamentTaxEvent: vi.fn(async () => null) }));
 vi.mock('../../src/lib/commander/tournamentAutoBreak', () => ({ checkAndExecuteAutoBreak: vi.fn(async () => null) }));
-vi.mock('../../src/lib/commander/tournamentSeating', () => ({ promoteNextAlternate: vi.fn(async () => null) }));
 vi.mock('../../src/lib/commander/alternateNotifications', () => ({ notifyNextAlternates: vi.fn() }));
 vi.mock('../../src/lib/commander/releaseEventTables', () => ({ releaseEventTables: vi.fn(async () => null) }));
 vi.mock('../../src/lib/commander/tournamentBounty', () => ({ applyKnockoutBounty: vi.fn(async () => ({ awarded: false })) }));
@@ -296,25 +294,6 @@ function installClaim(db) {
 
 const bust = async (entryId) => call(eliminate, {
   method: 'POST', query: { id: 't-1' }, headers: await staffHeader(FLOOR), body: { entry_id: entryId },
-});
-
-describe('alternate promotion during late registration', () => {
-  it.each([
-    [2, 2, true],
-    [3, 2, false],
-    [2, null, false],
-  ])('uses the playing level at structure row %i with cutoff %s', async (current_level, late_registration_levels, promotes) => {
-    const db = seedTournament({
-      current_level, late_registration_levels,
-      blind_structure: [{ level: 1 }, { is_break: true }, { level: 2 }, { level: 3 }],
-    });
-    installClaim(db);
-    promoteNextAlternate.mockClear();
-    const response = await bust('e-2');
-    expect(response.statusCode).toBe(200);
-    expect(entry('e-2').status).toBe('eliminated');
-    expect(promoteNextAlternate).toHaveBeenCalledTimes(promotes ? 1 : 0);
-  });
 });
 
 describe('a bust records its payout under the same lock', () => {

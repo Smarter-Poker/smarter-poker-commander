@@ -31,6 +31,8 @@ import {
   Bell, Coffee, Hand, Megaphone, Send, CheckCircle2, TrendingUp
 } from 'lucide-react';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
+import { useDirectorTables } from '../../../../src/hooks/useDirectorTables';
+import AlternatesDesk from '../../../../src/components/commander/td/AlternatesDesk';
 import { resilientWrite } from '../../../../src/lib/commander/resilientWrite';
 import PageHelp from '../../../../src/components/commander/shared/PageHelp';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
@@ -245,6 +247,7 @@ export default function TDControlCenter() {
   const toolSwitches = useTournamentToolSwitches();
   // Tool usage for Tournament Settings (once per device per day while the tool is on).
   useToolShown('exception_radar', toolSwitches.isOn('exception_radar'));
+  const seatRoom = useDirectorTables(tournamentId, floor);
   const [floorConfirmedAt, setFloorConfirmedAt] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -1464,26 +1467,14 @@ export default function TDControlCenter() {
           </div>
         )}
 
-        {/* ===== ALTERNATES WAITING ===== */}
-        {stats.players_alternate > 0 && (
-          <div className="min-w-0">
-            <SatinButton variant="primary" onClick={() => router.push(`/commander/td/${tournamentId}/players?tab=alternate`)}
-              className="w-full flex items-center gap-3 px-4 py-3 border border-[#1054AE]/30 rounded-xl active:bg-[#1054AE]/20">
-              <UserPlus className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
-              <div className="flex-1 min-w-0 text-left">
-                <span className="block text-[#F2F7FF] text-sm font-medium">
-                  {stats.players_alternate} Alternate{stats.players_alternate !== 1 ? 's' : ''} Waiting
-                </span>
-                {alternates?.[0] && (
-                  <span className="block text-[#BDD0E2] text-xs truncate">
-                    Next Up: {alternates[0].player_name}
-                  </span>
-                )}
-              </div>
-              <ChevronRight className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
-            </SatinButton>
-          </div>
-        )}
+        <AlternatesDesk
+          tournament={tournament}
+          alternates={alternates}
+          room={seatRoom}
+          write={commanderFetch}
+          onToast={setToast}
+          onSeated={() => fetchFloor()}
+        />
 
         {/* ===== SYNCHRONIZED HAND-FOR-HAND TABLE TRACKER ===== */}
         {h4hActive && (

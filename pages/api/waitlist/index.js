@@ -21,7 +21,7 @@ import { deadlineElapsed } from '../../../src/lib/commander/waitlistDeadline';
 import { expireRemoteHolds, withHoldExpiry } from '../../../src/lib/commander/remoteHold';
 import { cashWaitlistProjection } from '../../../src/lib/commander/cashWaitlist';
 import { readCashWaitlistContext, cashGameAdmission } from '../../../src/lib/commander/cashWaitlistAdmission';
-import { resolveMemberUserId, ensureActivePlayerSession } from '../../../src/lib/commander/resolveMemberUserId';
+import { resolveMemberUserId } from '../../../src/lib/commander/resolveMemberUserId';
 
 let _supabase = null;
 function getSupabase() {
@@ -539,15 +539,36 @@ export default async function handler(req, res) {
         }
       }
 
-      // Award XP for joining waitlist (5 XP) - non-blocking
+      // Award XP for joining waitlist (5 XP) - non-blocking. Only a visit that is
+      // already open earns it: joining a list, often from home, is not arriving,
+      // and the session it used to open was read as play and never closed.
       if (effectivePlayerId) {
-        const XP_FOR_WAITLIST_JOIN = 5;
-        await ensureActivePlayerSession(getSupabase(), {
-          venueId: venue_id,
-          playerId: effectivePlayerId,
-          playerName: effectivePlayerName,
-          xpDelta: XP_FOR_WAITLIST_JOIN,
-        });
+        try {
+          const XP_FOR_WAITLIST_JOIN = 5;
+          const { data: existingSession, error: sessErr } = await getSupabase()
+            .from('commander_player_sessions')
+            .select('id, metadata')
+            .eq('venue_id', venue_id)
+            .eq('player_id', effectivePlayerId)
+            .is('check_out_at', null)
+            .maybeSingle();
+
+          if (sessErr) {
+            console.warn('Waitlist XP session lookup warning:', sessErr?.message || sessErr);
+          } else if (existingSession) {
+            const currentMetadata = existingSession.metadata || {};
+            const { error: updSessErr } = await getSupabase()
+              .from('commander_player_sessions')
+              .update({
+                metadata: {
+                  ...currentMetadata,
+                  xp_earned: (currentMetadata.xp_earned || 0) + XP_FOR_WAITLIST_JOIN
+                }
+              })
+              .eq('id', existingSession.id);
+            if (updSessErr) console.warn('Waitlist XP session update warning:', updSessErr?.message || updSessErr);
+          }
+        } catch { /* XP tracking non-critical */ }
       }
 
       // Audit log if staff added them

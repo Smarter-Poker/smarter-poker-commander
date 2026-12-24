@@ -56,7 +56,9 @@ test('a manager switches a tournament tool off and back on, and a failed save is
     const panel = page.getByTestId('tournament-tools-panel');
     await panel.scrollIntoViewIfNeeded();
     await expect(panel.getByRole('heading', { name: 'Tournament Tools' })).toBeVisible();
-    await expect(panel.getByRole('switch')).toHaveCount(9);
+    await expect(panel.getByRole('switch')).toHaveCount(10);
+    // Messages to players never start by themselves.
+    await expect(panel.getByRole('switch', { name: 'Automatic Player Reminders' })).toHaveAttribute('aria-checked', 'false');
 
     const gate = panel.getByRole('switch', { name: 'All-Tables-Ready Restart Gate' });
     await expect(gate).toHaveAttribute('aria-checked', 'true');

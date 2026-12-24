@@ -12,7 +12,7 @@ import { logAction, AuditActions } from '../../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
-import { resolveMemberUserId, ensureActivePlayerSession } from '../../../../src/lib/commander/resolveMemberUserId';
+import { resolveMemberUserId } from '../../../../src/lib/commander/resolveMemberUserId';
 
 let _supabase = null;
 function getSupabase() {
@@ -215,17 +215,49 @@ export default async function handler(req, res) {
 
       // Award XP to player (non-blocking)
       if (entry.player_id) {
-        const XP_FOR_SEATED = 25;
-        const DIAMOND_FOR_SEATED = 1;
-        await ensureActivePlayerSession(getSupabase(), {
-          venueId: entry.venue_id,
-          playerId: entry.player_id,
-          playerName: entry.player_name,
-          nowIso: now,
-          incrementGames: true,
-          xpDelta: XP_FOR_SEATED,
-          diamondsDelta: DIAMOND_FOR_SEATED,
-        });
+        try {
+          const XP_FOR_SEATED = 25;
+          const DIAMOND_FOR_SEATED = 1;
+          const { data: existingSession, error: sessErr } = await getSupabase()
+            .from('commander_player_sessions')
+            .select('id, metadata, games_played')
+            .eq('venue_id', entry.venue_id)
+            .eq('player_id', entry.player_id)
+            .is('check_out_at', null)
+            .maybeSingle();
+
+          if (sessErr) {
+            console.warn('Waitlist seat XP lookup warning:', sessErr?.message || sessErr);
+          } else if (existingSession) {
+            const currentMetadata = existingSession.metadata || {};
+            const { error: updSessErr } = await getSupabase()
+              .from('commander_player_sessions')
+              .update({
+                games_played: (existingSession.games_played || 0) + 1,
+                metadata: {
+                  ...currentMetadata,
+                  xp_earned: (currentMetadata.xp_earned || 0) + XP_FOR_SEATED,
+                  diamonds_earned: (currentMetadata.diamonds_earned || 0) + DIAMOND_FOR_SEATED
+                }
+              })
+              .eq('id', existingSession.id);
+            if (updSessErr) console.warn('Waitlist seat XP update warning:', updSessErr?.message || updSessErr);
+          } else {
+            const { error: insSessErr } = await getSupabase()
+              .from('commander_player_sessions')
+              .insert({
+                venue_id: entry.venue_id,
+                player_id: entry.player_id,
+                check_in_at: now,
+                games_played: 1,
+                metadata: {
+                  xp_earned: XP_FOR_SEATED,
+                  diamonds_earned: DIAMOND_FOR_SEATED
+                }
+              });
+            if (insSessErr) console.warn('Waitlist seat XP insert warning:', insSessErr?.message || insSessErr);
+          }
+        } catch { /* XP non-critical */ }
       }
 
       // Audit log

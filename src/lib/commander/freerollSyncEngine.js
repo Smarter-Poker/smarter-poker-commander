@@ -6,8 +6,8 @@
  *  - clampSessionInterval: credits open seated sessions up to min(asOf, windowEnd)
  *    and clamps [check_in_at, rawEnd] to [qualification_start, qualification_end],
  *    scaling closed sessions proportionally when total_time_minutes < rawSpanMinutes.
- *  - computeOffPeakOverlapMinutes: exact interval intersection against daily/weekday
- *    or custom HH:MM-HH:MM off-peak schedules rather than instant check_in_at checks.
+ *  - computeOffPeakOverlapMinutes (freerollOffPeak.js): exact interval intersection
+ *    against the room's off-peak schedule, on the venue's own clock.
  *  - computeNetQualifyingMinutes: meal-break grace allowance + excess pause deduction.
  *  - computeSessionIntegrity: ghost-clock cross-check against occupied table tablets,
  *    auto-closed timeout sessions, excess away ratios, and micro-session patterns.
@@ -40,20 +40,19 @@ import {
 import { verifySameOperatorSisterVenues } from './freerollSecurity';
 import { PLAYER_STATS_COLUMNS, QUALIFICATION_COLUMNS } from './rewardPointsRetirement';
 import { computeReferralAndIronmanBonuses } from './freerollPhase5Engine';
+import { computeOffPeakOverlapMinutes } from './freerollOffPeak';
+import { fetchVenueBusinessContext } from './venueTimeZone';
+import { readAllPages } from './pagedRead';
+
+export { computeOffPeakOverlapMinutes };
 
 const CANCELLED_SESSION_STATUSES = new Set(['cancelled', 'void', 'rejected']);
 const CLOSED_SESSION_STATUSES = new Set(['completed', 'closed', 'ended', 'checked_out']);
+// Qualification types whose whole candidate list is read from play each sync.
+// 'open' and 'new_player' admit everyone they ever listed; 'custom' is by hand.
+const RECOMPUTED_TYPES = new Set(['cash_hours', 'tournament_points', 'hybrid', 'vip_tier', 'high_hand']);
+const ROLLOVER_NOTE = 'Excess Hour Rollover From';
 const AUTO_CLOSE_REASONS = new Set(['auto_timeout', 'stale_cleanup', 'abandoned']);
-const DAY_NAME_MAP = {
-  sun: 0,
-  mon: 1,
-  tue: 2,
-  wed: 3,
-  thu: 4,
-  fri: 5,
-  sat: 6,
-};
-
 function round2(n) {
   return Math.round((Number(n) || 0) * 100) / 100;
 }
@@ -204,126 +203,6 @@ export function clampSessionInterval(
     isOpenSession,
     autoClosed: isAutoClosedSession(session),
   };
-}
-
-function parseClockMinutes(hourStr, minStr, meridiemStr) {
-  let h = parseInt(hourStr, 10);
-  const m = minStr ? parseInt(minStr, 10) : 0;
-  if (!Number.isFinite(h) || !Number.isFinite(m) || m < 0 || m >= 60) return null;
-  const mer = String(meridiemStr || '').trim().toLowerCase();
-  if (mer === 'pm' && h < 12) h += 12;
-  if (mer === 'am' && h === 12) h = 0;
-  if (h < 0 || h > 24 || (h === 24 && m > 0)) return null;
-  return h * 60 + m;
-}
-
-function parseOffPeakScheduleSpec(scheduleText = '') {
-  const normalized = String(scheduleText || '')
-    .replace(/[\u2012\u2013\u2014\u2212]/g, '-')
-    .toLowerCase();
-
-  let allowedDays = null;
-  const dayRangeMatch = normalized.match(
-    /\b(sun|mon|tue|wed|thu|fri|sat)[a-z]*\s*-\s*(sun|mon|tue|wed|thu|fri|sat)[a-z]*\b/
-  );
-  if (dayRangeMatch) {
-    const startDay = DAY_NAME_MAP[dayRangeMatch[1]];
-    const endDay = DAY_NAME_MAP[dayRangeMatch[2]];
-    const set = new Set();
-    let cur = startDay;
-    for (let step = 0; step < 7; step += 1) {
-      set.add(cur);
-      if (cur === endDay) break;
-      cur = (cur + 1) % 7;
-    }
-    allowedDays = set;
-  } else if (/\b(daily|every\s*day|all\s*days|all\s*week)\b/.test(normalized)) {
-    allowedDays = new Set([0, 1, 2, 3, 4, 5, 6]);
-  } else {
-    const explicitDays = new Set();
-    for (const [token, dayIdx] of Object.entries(DAY_NAME_MAP)) {
-      const re = new RegExp(`\\b${token}[a-z]*\\b`);
-      if (re.test(normalized)) explicitDays.add(dayIdx);
-    }
-    if (explicitDays.size > 0) {
-      allowedDays = explicitDays;
-    }
-  }
-
-  let startMin = null;
-  let endMin = null;
-  const timeMatch = normalized.match(
-    /\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*-\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/
-  );
-  if (timeMatch) {
-    const hasColonOrMeridiem =
-      Boolean(timeMatch[2] || timeMatch[3] || timeMatch[5] || timeMatch[6]);
-    if (hasColonOrMeridiem) {
-      const s = parseClockMinutes(timeMatch[1], timeMatch[2], timeMatch[3]);
-      const e = parseClockMinutes(timeMatch[4], timeMatch[5], timeMatch[6]);
-      if (s !== null && e !== null && s !== e) {
-        startMin = s;
-        endMin = e;
-      }
-    }
-  }
-
-  const isLateKeyword = normalized.includes('late');
-  if (startMin === null || endMin === null) {
-    if (isLateKeyword) {
-      startMin = 60; // 01:00 UTC
-      endMin = 360; // 06:00 UTC
-    } else {
-      startMin = 600; // 10:00 UTC
-      endMin = 960; // 16:00 UTC
-    }
-  }
-
-  if (!allowedDays) {
-    allowedDays = isLateKeyword ? new Set([0, 1, 2, 3, 4, 5, 6]) : new Set([1, 2, 3, 4]);
-  }
-
-  return { allowedDays, startMin, endMin };
-}
-
-/**
- * Computes exact interval overlap in minutes between [startIso, endIso] and
- * the configured off-peak window (default Mon-Thu 10:00-16:00 UTC, late 01:00-06:00 UTC,
- * or custom HH:MM-HH:MM / AM-PM ranges in scheduleText).
- */
-export function computeOffPeakOverlapMinutes(startIso, endIso, scheduleText = '') {
-  const startMs = parseOptionalMs(startIso);
-  const endMs = parseOptionalMs(endIso);
-  if (startMs === null || endMs === null || endMs <= startMs) return 0;
-
-  const { allowedDays, startMin, endMin } = parseOffPeakScheduleSpec(scheduleText);
-  const wrapsMidnight = endMin < startMin;
-  const effectiveEndMin = wrapsMidnight ? 1440 + endMin : endMin;
-
-  const dayMs = 86400000;
-  const firstUtcDayMs = Math.floor(startMs / dayMs) * dayMs - (wrapsMidnight ? dayMs : 0);
-  const lastUtcDayMs = Math.floor(endMs / dayMs) * dayMs;
-  const maxDays = 366;
-
-  let overlapMs = 0;
-  let cursorDayMs = firstUtcDayMs;
-  let guard = 0;
-  while (cursorDayMs <= lastUtcDayMs && guard < maxDays) {
-    guard += 1;
-    const dow = new Date(cursorDayMs).getUTCDay();
-    if (allowedDays.has(dow)) {
-      const winStartMs = cursorDayMs + startMin * 60000;
-      const winEndMs = cursorDayMs + effectiveEndMin * 60000;
-      const segStart = Math.max(startMs, winStartMs);
-      const segEnd = Math.min(endMs, winEndMs);
-      if (segEnd > segStart) {
-        overlapMs += segEnd - segStart;
-      }
-    }
-    cursorDayMs += dayMs;
-  }
-
-  return round2(overlapMs / 60000);
 }
 
 /**
@@ -482,37 +361,24 @@ async function fetchProfileNames(supabase, playerIds) {
 
 async function loadExistingQualificationsForSync(supabase, freerollId) {
   const existingByPlayer = new Map();
-  const pageSize = 500;
   const fullCols =
-    'id, player_id, player_name, manually_added, is_qualified, qualified_at, bonus_chips, dealer_addon_paid, early_bird_awarded, points_redeemed, points_refunded, dispute_adjusted_minutes, referred_by_player_id';
+    'id, player_id, player_name, notes, manually_added, is_qualified, qualified_at, bonus_chips, dealer_addon_paid, early_bird_awarded, points_redeemed, points_refunded, dispute_adjusted_minutes, referred_by_player_id';
   const legacyCols =
-    'id, player_id, player_name, manually_added, is_qualified, qualified_at, bonus_chips, dealer_addon_paid, early_bird_awarded, points_redeemed, points_refunded';
+    'id, player_id, player_name, notes, manually_added, is_qualified, qualified_at, bonus_chips, dealer_addon_paid, early_bird_awarded, points_redeemed, points_refunded';
+  const read = (cols) => readAllPages(() => supabase
+    .from('commander_freeroll_qualifications')
+    .select(cols)
+    .eq('freeroll_id', freerollId));
 
-  let selectCols = fullCols;
-  for (let from = 0; ; from += pageSize) {
-    let { data: rows, error } = await supabase
-      .from('commander_freeroll_qualifications')
-      .select(selectCols)
-      .eq('freeroll_id', freerollId)
-      .range(from, from + pageSize - 1);
-
-    if (error && selectCols === fullCols && isUnknownColumnOrSchemaError(error)) {
-      selectCols = legacyCols;
-      const retry = await supabase
-        .from('commander_freeroll_qualifications')
-        .select(selectCols)
-        .eq('freeroll_id', freerollId)
-        .range(from, from + pageSize - 1);
-      rows = retry.data;
-      error = retry.error;
-    }
-    if (error) throw error;
-
-    const list = rows || [];
-    for (const r of list) {
-      if (r.player_id) existingByPlayer.set(r.player_id, r);
-    }
-    if (list.length < pageSize) break;
+  let result;
+  try {
+    result = await read(fullCols);
+  } catch (error) {
+    if (!isUnknownColumnOrSchemaError(error)) throw error;
+    result = await read(legacyCols);
+  }
+  for (const r of result.rows) {
+    if (r.player_id) existingByPlayer.set(r.player_id, r);
   }
   return existingByPlayer;
 }
@@ -654,14 +520,15 @@ async function loadWindowedCashSessions(supabase, freeroll, targetVenueIds, asOf
   // 1. Attempt set-based Postgres RPC first (eliminates 5,000-row JS cap).
   if (supabase && typeof supabase.rpc === 'function') {
     try {
-      const rpcRes = await supabase.rpc('commander_freeroll_aggregate_sessions', {
+      // PostgREST cuts a function's rows at its page limit without saying so.
+      const { rows, truncated } = await readAllPages(() => supabase.rpc('commander_freeroll_aggregate_sessions', {
         p_venue_ids: targetVenueIds,
         p_window_start: windowStartIso,
         p_window_end: windowEndIso,
         p_as_of: asOfIso,
-      });
-      if (rpcRes && !rpcRes.error && Array.isArray(rpcRes.data) && rpcRes.data.length > 0) {
-        return rpcRes.data.map((r) => ({
+      }), { keyColumn: 'session_id' });
+      if (!truncated) {
+        return rows.map((r) => ({
           player_id: r.player_id,
           player_name: r.player_name || null,
           check_in_at: r.check_in_at || null,
@@ -678,44 +545,25 @@ async function loadWindowedCashSessions(supabase, freeroll, targetVenueIds, asOf
           stakes: r.stakes || '',
         }));
       }
-    } catch {
-      // Fall back cleanly to paginated commander_player_sessions query
+    } catch (rpcErr) {
+      console.warn('[freerollSyncEngine] session RPC unavailable, reading the table:', rpcErr?.message || rpcErr);
     }
   }
 
   // 2. Paginated commander_player_sessions fallback (with clampSessionInterval).
-  const rawSessions = [];
-  const sessPageSize = 500;
-  const maxFallbackRows = 100000;
-  for (let from = 0; from < maxFallbackRows; from += sessPageSize) {
+  const { rows: rawSessions } = await readAllPages(() => {
     let sessQuery = supabase
       .from('commander_player_sessions')
       .select('id, venue_id, player_id, player_name, status, check_in_at, check_out_at, total_time_minutes, metadata')
-      .in('venue_id', targetVenueIds)
-      .range(from, from + sessPageSize - 1);
-
-    if (windowEndIso && typeof sessQuery.lte === 'function') {
-      sessQuery = sessQuery.lte('check_in_at', windowEndIso);
-    }
+      .in('venue_id', targetVenueIds);
+    if (windowEndIso) sessQuery = sessQuery.lte('check_in_at', windowEndIso);
     if (windowStartIso) {
-      if (typeof sessQuery.or === 'function') {
-        sessQuery = sessQuery.or(
-          `check_out_at.is.null,check_out_at.gte.${windowStartIso},check_in_at.gte.${windowStartIso}`
-        );
-      } else if (typeof sessQuery.gte === 'function') {
-        const startMs = parseOptionalMs(windowStartIso);
-        const lookbackIso =
-          startMs !== null ? new Date(startMs - 24 * 3600 * 1000).toISOString() : windowStartIso;
-        sessQuery = sessQuery.gte('check_in_at', lookbackIso);
-      }
+      sessQuery = sessQuery.or(
+        `check_out_at.is.null,check_out_at.gte.${windowStartIso},check_in_at.gte.${windowStartIso}`
+      );
     }
-
-    const { data: sessPage, error: sessErr } = await sessQuery;
-    if (sessErr) throw sessErr;
-    const list = sessPage || [];
-    rawSessions.push(...list);
-    if (list.length < sessPageSize) break;
-  }
+    return sessQuery;
+  });
 
   const normalized = [];
   for (const s of rawSessions) {
@@ -791,6 +639,7 @@ export async function runFreerollQualificationSync(
   }
 
   const existingByPlayer = await loadExistingQualificationsForSync(supabase, freerollId);
+  const { timeZone: venueTimeZone } = await fetchVenueBusinessContext(supabase, venueId);
 
   const [tabletInfo, disputesInfo, priorSeriesInfo] = await Promise.all([
     queryBestEffortOccupiedTabletSeats(
@@ -811,12 +660,10 @@ export async function runFreerollQualificationSync(
 
   if (['cash_hours', 'tournament_points', 'hybrid', 'vip_tier', 'open'].includes(qType)) {
     const hasWindow = Boolean(freeroll.qualification_start || freeroll.qualification_end);
-    let usedWindowSessions = false;
 
     if (hasWindow) {
       const sessions = await loadWindowedCashSessions(supabase, freeroll, targetVenueIds, asOfIso);
       if (sessions.length > 0) {
-        usedWindowSessions = true;
         const excludedTables = new Set(
           (settings.table_eligibility?.excluded_table_numbers || [])
             .map((n) => Number(n))
@@ -850,7 +697,8 @@ export async function runFreerollQualificationSync(
           const rawOffPeak = computeOffPeakOverlapMinutes(
             s.effective_start,
             s.effective_end,
-            settings.off_peak_schedule
+            settings.off_peak_schedule,
+            venueTimeZone
           );
           const offPeakMins = round2(Math.min(netMinutes, rawOffPeak));
 
@@ -969,23 +817,32 @@ export async function runFreerollQualificationSync(
       }
     }
 
-    if (!usedWindowSessions) {
-      const { data: statsRows, error: statsErr } = await supabase
+    // The running stats are month and year to date. They stand in for hours only
+    // when the event has no window: a window nobody has played in yet is zero
+    // hours, not last month's. VIP status is not an hours figure, so the VIP
+    // list is read either way.
+    if (!hasWindow || qType === 'vip_tier') {
+      const { rows: statsRows } = await readAllPages(() => supabase
         .from('commander_player_stats')
         .select(PLAYER_STATS_COLUMNS)
-        .in('venue_id', targetVenueIds)
-        .limit(500);
-      if (statsErr) throw statsErr;
+        .in('venue_id', targetVenueIds));
 
-      const playerIds = (statsRows || []).map((s) => s.player_id).filter(Boolean);
+      const playerIds = statsRows.map((s) => s.player_id).filter(Boolean);
       const nameById = await fetchProfileNames(supabase, playerIds);
 
-      for (const s of statsRows || []) {
+      for (const s of statsRows) {
         if (!s.player_id) continue;
         if (qType === 'vip_tier' && !s.is_vip) continue;
+        const windowed = hasWindow ? candidates.get(s.player_id) : null;
+        if (windowed) {
+          windowed.is_vip = true;
+          windowed.custom_value = 'VIP Member';
+          continue;
+        }
 
-        const baseHrs =
-          freeroll.qualification_period === 'monthly'
+        const baseHrs = hasWindow
+          ? 0
+          : freeroll.qualification_period === 'monthly'
             ? Number(s.hours_this_month ?? s.total_hours ?? 0)
             : freeroll.qualification_period === 'season' || freeroll.qualification_period === 'quarterly'
               ? Number(s.hours_this_year ?? s.total_hours ?? 0)
@@ -1002,7 +859,7 @@ export async function runFreerollQualificationSync(
           offPeakMultiplier: settings.off_peak_multiplier || 1,
           config: settings.points_config,
         });
-        const mttPts =
+        const mttPts = hasWindow ? 0 :
           (Number(s.tournaments_played) || 0) * Number(settings.points_config?.attendance_points ?? 10) +
           (Number(s.tournament_cashes) || 0) * Number(settings.points_config?.itm_bonus_points ?? 15) +
           (Number(s.tournament_wins) || 0) * Number(settings.points_config?.podium_bonus?.[0] ?? 50);
@@ -1031,6 +888,9 @@ export async function runFreerollQualificationSync(
             is_vip: Boolean(s.is_vip),
           });
         }
+      }
+      if (qType === 'vip_tier') {
+        for (const [pid, c] of candidates) if (!c.is_vip) candidates.delete(pid);
       }
     }
   }
@@ -1074,41 +934,35 @@ export async function runFreerollQualificationSync(
   }
 
   if (qType === 'tournament_points' || qType === 'hybrid') {
-    let tourneyQuery = supabase
-      .from('commander_tournaments')
-      .select('id, venue_id, buyin_amount, scheduled_start, status')
-      .in('venue_id', targetVenueIds)
-      .limit(500);
-
-    if (freeroll.qualification_start) {
-      tourneyQuery = tourneyQuery.gte('scheduled_start', freeroll.qualification_start);
-    }
-    if (freeroll.qualification_end) {
-      tourneyQuery = tourneyQuery.lte('scheduled_start', freeroll.qualification_end);
-    }
-
-    const { data: tournaments, error: tErr } = await tourneyQuery;
-    if (tErr) throw tErr;
+    const { rows: tournaments } = await readAllPages(() => {
+      let tourneyQuery = supabase
+        .from('commander_tournaments')
+        .select('id, venue_id, buyin_amount, scheduled_start, status')
+        .in('venue_id', targetVenueIds);
+      if (freeroll.qualification_start) {
+        tourneyQuery = tourneyQuery.gte('scheduled_start', freeroll.qualification_start);
+      }
+      if (freeroll.qualification_end) {
+        tourneyQuery = tourneyQuery.lte('scheduled_start', freeroll.qualification_end);
+      }
+      return tourneyQuery;
+    });
 
     const tourneyById = new Map();
-    for (const t of tournaments || []) {
+    for (const t of tournaments) {
       tourneyById.set(t.id, t);
     }
     const tourneyIds = Array.from(tourneyById.keys());
 
     if (tourneyIds.length > 0) {
       const entries = [];
-      const entryPageSize = 500;
-      for (let from = 0; from < 50000; from += entryPageSize) {
-        const { data: ePage, error: eErr } = await supabase
+      for (let i = 0; i < tourneyIds.length; i += 100) {
+        const chunk = tourneyIds.slice(i, i + 100);
+        const { rows: page } = await readAllPages(() => supabase
           .from('commander_tournament_entries')
           .select('id, tournament_id, player_id, player_name, finish_position, payout_amount, bounties_collected, status')
-          .in('tournament_id', tourneyIds)
-          .range(from, from + entryPageSize - 1);
-        if (eErr) throw eErr;
-        const list = ePage || [];
-        entries.push(...list);
-        if (list.length < entryPageSize) break;
+          .in('tournament_id', chunk));
+        entries.push(...page);
       }
 
       const fieldSizeByTourney = new Map();
@@ -1201,25 +1055,20 @@ export async function runFreerollQualificationSync(
   }
 
   if (qType === 'high_hand') {
-    let handsQuery = supabase
-      .from('commander_high_hands')
-      .select('player_id, player_name, hand_rank, created_at')
-      .in('venue_id', targetVenueIds)
-      .order('created_at', { ascending: false })
-      .limit(500);
-
-    if (freeroll.qualification_start) {
-      handsQuery = handsQuery.gte('created_at', freeroll.qualification_start);
-    }
-    if (freeroll.qualification_end) {
-      handsQuery = handsQuery.lte('created_at', freeroll.qualification_end);
-    }
-
-    const { data: hands, error: handsErr } = await handsQuery;
-    if (handsErr) throw handsErr;
+    const { rows: hands } = await readAllPages(() => {
+      let handsQuery = supabase
+        .from('commander_high_hands')
+        .select('id, player_id, player_name, hand_rank, created_at')
+        .in('venue_id', targetVenueIds);
+      if (freeroll.qualification_start) handsQuery = handsQuery.gte('created_at', freeroll.qualification_start);
+      if (freeroll.qualification_end) handsQuery = handsQuery.lte('created_at', freeroll.qualification_end);
+      return handsQuery;
+    });
+    // Newest first: the row names the player's latest high hand.
+    hands.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
 
     const hitMap = new Map();
-    for (const h of hands || []) {
+    for (const h of hands) {
       if (!h.player_id) continue;
       const prev = hitMap.get(h.player_id) || {
         player_id: h.player_id,
@@ -1242,6 +1091,29 @@ export async function runFreerollQualificationSync(
         integrity_score: 100,
         integrity_flags: [],
         dispute_adjusted_minutes: 0,
+      });
+    }
+  }
+
+  // A player on the list whom this read no longer finds has nothing in the
+  // window (hours corrected, window moved, or credited from the running stats
+  // before 2026-12-23). They are worked out again at zero, not left qualified.
+  // Rows staff added stay, and so do hours carried over from the last event.
+  if (RECOMPUTED_TYPES.has(qType)) {
+    for (const [pid, row] of existingByPlayer) {
+      if (candidates.has(pid) || row.manually_added || String(row.notes || '').startsWith(ROLLOVER_NOTE)) continue;
+      candidates.set(pid, {
+        player_id: pid,
+        player_name: row.player_name || 'Club Player',
+        hours_logged: 0,
+        points_earned: 0,
+        custom_value: null,
+        audit_flag: null,
+        session_breakdown: [],
+        integrity_score: 100,
+        integrity_flags: [],
+        dispute_adjusted_minutes: 0,
+        is_vip: false,
       });
     }
   }
@@ -1810,7 +1682,7 @@ export async function spawnNextRecurringFreeroll(
         bonus_chips: evalRes.bonusChips || 0,
         is_qualified: evalRes.isQualified,
         qualified_at: evalRes.isQualified ? nowIso : null,
-        notes: `Excess Hour Rollover From ${freeroll.name}`,
+        notes: `${ROLLOVER_NOTE} ${freeroll.name}`,
         updated_at: nowIso,
       });
     }

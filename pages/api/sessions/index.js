@@ -12,7 +12,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { resolveMemberUserId, closeLeftOverVisit } from '../../../src/lib/commander/resolveMemberUserId';
+import { resolveMemberUserId } from '../../../src/lib/commander/resolveMemberUserId';
 
 let _supabase = null;
 function getSupabase() {
@@ -182,18 +182,14 @@ async function handlePost(req, res, staff, user) {
     if (player_id) {
       const { data: existing, error: existingErr } = await getSupabase()
         .from('commander_player_sessions')
-        .select('id, check_in_at')
+        .select('id')
         .eq('venue_id', venue_id)
         .eq('player_id', player_id)
         .eq('status', 'active')
         .maybeSingle();
       if (existingErr) throw existingErr;
 
-      // A visit left open on an earlier business day is closed, not a reason to
-      // refuse today's check-in.
-      if (existing && !(await closeLeftOverVisit(getSupabase(), {
-        venueId: venue_id, playerId: player_id, checkInAt: existing.check_in_at,
-      }))) {
+      if (existing) {
         return res.status(400).json({
           success: false,
           error: { code: 'VALIDATION_ERROR', message: 'Player Already Has An Active Session' }
@@ -219,13 +215,6 @@ async function handlePost(req, res, staff, user) {
       .select()
       .maybeSingle();
 
-    // Two check-ins at once: one open visit per player per room.
-    if (error?.code === '23505') {
-      return res.status(400).json({
-        success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Player Already Has An Active Session' }
-      });
-    }
     if (error) {
       console.warn('Commander session create error:', error);
       return res.status(500).json({

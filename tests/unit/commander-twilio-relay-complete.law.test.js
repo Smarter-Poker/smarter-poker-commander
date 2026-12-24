@@ -212,7 +212,7 @@ describe('LAW: all Club Commander SMS paths work via World Hub signed Twilio rel
     expect(preludeHits).toEqual([]);
     expect(directOnlyBypassHits).toEqual([]);
 
-    const verifySrc = fs.readFileSync(path.join(root, 'pages/api/commander/verify-sms.js'), 'utf8');
+    const verifySrc = fs.readFileSync(path.join(root, 'pages/api/verify-sms.js'), 'utf8');
     expect(verifySrc).toContain("'twilio_account_unavailable'");
 
     const promoteSrc = fs.readFileSync(path.join(root, 'pages/api/tournaments/[id]/entries/[entryId]/promote.js'), 'utf8');

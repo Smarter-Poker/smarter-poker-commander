@@ -31,6 +31,7 @@ import useClientNow from '../../../src/hooks/useClientNow';
 import { tabletBackground, tabletRoomStyle } from '../../../src/lib/commander/tabletBackground';
 import { tabletTheme } from '../../../src/lib/commander/tabletTheme';
 import { tabletControlFeedback } from '../../../src/lib/commander/tabletFeedback';
+import { seatOccupantKey, timersForSeated } from '../../../src/lib/commander/seatAwayTimer';
 import { cashClockUrgent } from '../../../src/lib/commander/cashClockUrgent';
 const SeatPortrait = dynamic(
     () => import('../../../src/components/commander/tablets/SeatPortrait'),
@@ -453,7 +454,7 @@ export default function TabletDisplay() {
     const [playerActionTarget, setPlayerActionTarget] = useState(null);
 
     // Away / TMW (15m), Meal Lock (45m / 60m) Seat Timers & Table House Rules
-    const [seatTimers, setSeatTimers] = useState({});
+    const [storedSeatTimers, setSeatTimers] = useState({});
     const [activeSeatModal, setActiveSeatModal] = useState(null);
     const [activeDirectives, setActiveDirectives] = useState([]);
     const [ackedDirectiveIds, setAckedDirectiveIds] = useState({});
@@ -1534,7 +1535,7 @@ export default function TabletDisplay() {
         }
     };
 
-    const startSeatTimer = (seatNum, preset, playerName) => {
+    const startSeatTimer = (seatNum, preset, player) => {
         if (preview) return;
         const key = String(seatNum);
         const nowMs = Date.now();
@@ -1545,7 +1546,8 @@ export default function TabletDisplay() {
             durationSec: preset.durationSec,
             startedAt: nowMs,
             expiresAt: nowMs + preset.durationSec * 1000,
-            playerName: playerName || `Seat ${seatNum}`,
+            playerName: player?.player_name || `Seat ${seatNum}`,
+            occupant: seatOccupantKey(player),
         };
         setSeatTimers((prev) => {
             const next = { ...prev, [key]: entry };
@@ -1635,6 +1637,12 @@ export default function TabletDisplay() {
                 return;
             }
             const json = await res.json().catch(() => ({}));
+            if (res.status === 403 && [json?.code, json?.error?.code].some((c) => c === 'WRONG_TABLE' || c === 'TABLE_MISMATCH')) {
+                // The tablet is paired; the player was moved to another table.
+                setToastMsg({ type: 'error', text: extractErr(json, 'This Player Is No Longer At This Table') });
+                await fetchData();
+                return;
+            }
             if (res.status === 401 || res.status === 403) {
                 setToastMsg({ type: 'error', text: 'Pair Tablet Or Enter Staff PIN To Verify Player' });
                 setPinValue('');
@@ -1964,6 +1972,7 @@ export default function TabletDisplay() {
     const toolScope = JSON.stringify([venueId, tableNumber, tournamentId, data?.access, preview]);
     const canUseDealerTools = !preview && (data?.access === 'device' || data?.access === 'staff');
     const players = asArray(data?.players);
+    const seatTimers = timersForSeated(storedSeatTimers, players);
     const dealer = data?.dealer;
     const maxSeats = table?.max_seats || 9;
     const { dealerPos, seatPositions } = computeSeatPositions(maxSeats);

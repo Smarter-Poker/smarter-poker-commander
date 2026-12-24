@@ -10,10 +10,6 @@
  * - Never return a `commander_members.id` as `player_id` (respects `profiles(id)` FK).
  * - Only match by name/phone when the venue lookup returns an unambiguous single member.
  */
-import { businessDateKey, businessDayRange } from './businessDate';
-import { fetchVenueBusinessContext } from './venueTimeZone';
-import { noteWrite } from './writeGuard';
-
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MEMBER_SELECT = 'id, venue_id, user_id, first_name, last_name, phone, membership_tier, membership_status, membership_active, membership_expires, notes';
 
@@ -175,29 +171,6 @@ export async function resolveMemberUserId(supabase, {
 }
 
 /**
- * Close a room visit left open on an earlier business day, so today's play
- * starts its own visit. A player still in the same seat overnight keeps theirs:
- * the database decides (commander_close_finished_visit). True when it closed.
- */
-export async function closeLeftOverVisit(supabase, { venueId, playerId, checkInAt, nowIso = new Date().toISOString() }) {
-  const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
-  const day = businessDayRange(businessDateKey(new Date(nowIso), timeZone, rolloverHour), timeZone, rolloverHour);
-  if (!day || !checkInAt || Date.parse(checkInAt) >= Date.parse(day.start)) return false;
-  const { data, error } = await supabase.rpc('commander_close_finished_visit', {
-    p_venue: Number(venueId), p_player: playerId, p_reason: 'next_visit', p_day_start: day.start,
-  });
-  if (error) console.warn('[closeLeftOverVisit] warning:', error.message || error);
-  return Boolean(data);
-}
-
-/** Close every visit nothing keeps open, as the room closes its day. Never blocks the close. */
-export async function closeFinishedVisits(supabase, venueId) {
-  const { data, error } = await supabase.rpc('commander_close_finished_visits', { p_venue: Number(venueId) });
-  if (error) noteWrite({ error }, 'close-day:commander_close_finished_visits', { venueId });
-  return Number(data) || 0;
-}
-
-/**
  * Non-blocking helper to ensure an active `commander_player_sessions` row exists
  * for a linked Smarter.Poker user when seated at a venue table.
  */
@@ -216,7 +189,7 @@ export async function ensureActivePlayerSession(supabase, {
   try {
     const { data: existingSession, error: sessErr } = await supabase
       .from('commander_player_sessions')
-      .select('id, metadata, games_played, check_in_at')
+      .select('id, metadata, games_played')
       .eq('venue_id', venueId)
       .eq('player_id', validPlayerId)
       .is('check_out_at', null)
@@ -227,9 +200,7 @@ export async function ensureActivePlayerSession(supabase, {
       return { ok: false, error: sessErr };
     }
 
-    if (existingSession && !(await closeLeftOverVisit(supabase, {
-      venueId, playerId: validPlayerId, checkInAt: existingSession.check_in_at, nowIso,
-    }))) {
+    if (existingSession) {
       if (!incrementGames && !xpDelta && !diamondsDelta) {
         return { ok: true, sessionId: existingSession.id, created: false };
       }
@@ -283,4 +254,4 @@ export async function ensureActivePlayerSession(supabase, {
   }
 }
 
-export default { resolveMemberUserId, ensureActivePlayerSession, closeLeftOverVisit, closeFinishedVisits };
+export default { resolveMemberUserId, ensureActivePlayerSession };

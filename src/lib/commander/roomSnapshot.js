@@ -15,6 +15,7 @@
  * `close_day_snapshot`), so it needs no table of its own.
  */
 
+import { ensureActivePlayerSession } from './resolveMemberUserId';
 import { readAllPages, readAllOffsetPages } from './pagedRead';
 
 export const SNAPSHOT_ACTION = 'close_day_snapshot';
@@ -171,6 +172,10 @@ export async function restoreRoomSnapshot(supabase, venueId, row, nowIso = new D
       .eq('id', seat.id).eq('status', 'empty').select('id');
     if (error) throw fail('restore seat', error);
     counts.seats_restored += (data || []).length;
+    // Close Day ended this visit; the player is seated again, so a new one starts.
+    if ((data || []).length > 0) {
+      await ensureActivePlayerSession(supabase, { venueId, playerId: seat.player_id, playerName: seat.player_name, nowIso });
+    }
   }
 
   for (const ts of s.table_seats || []) {

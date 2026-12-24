@@ -2,8 +2,8 @@
  * Wave 6 TD Console Operations Panels:
  *  1. Wave6ClockLiveTelemetryBar (td/[tournamentId]/clock.js):
  *     - Live Seat Availability & Alternate Wait-Time Meter
- *     - Real-Time Integrity & Anti-Collusion Anomaly Detector Alert Strip
- *     - Sub-250ms Realtime Floor Channel Status Indicator
+ *     - Seating Check (Two Players In One Seat, One Player In Two Seats)
+ *     - Realtime Floor Channel Status Indicator
  *     - Auto-Sync IndexedDB Offline Queue & Conflict Resolver (Keep Server / Force Client)
  *  2. Wave6ReportsIntegrityAndPulsePanel (td/[tournamentId]/reports.js):
  *     - Best-Stack-Forward Forfeiture Audit Card & Record Action
@@ -23,7 +23,6 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
-  Coins,
   Cpu,
   Database,
   Download,
@@ -40,11 +39,10 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
+import { buildSeatMeter, buildSeatingCheck } from '../../../lib/commander/tdClockPanels';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiFailed, asArray, asObject, readJson } from '../../../lib/commander/apiShape';
 import {
-  computeLiveSeatAvailabilityMeter,
-  detectTournamentIntegrityAnomalies,
   evaluateIndexedDbSyncBatch,
   evaluateBestStackForwardForfeiture,
   summarizePlayerSatisfactionPulse,
@@ -54,9 +52,7 @@ import {
 import {
   LIFECYCLE_CADENCE_TEMPLATES,
   buildFloorWalkQuickQueue,
-  buildTournamentLifecycleCadencePlan,
   normalizeRfidFeatureTableSnapshot,
-  computeTournamentCompAccrual,
 } from '../../../lib/commander/tournamentOperationsWave7';
 
 const IDB_NAME = 'commander_wave6_offline_db';
@@ -183,10 +179,6 @@ export function Wave6ClockLiveTelemetryBar({
   const [rfidHandNumber, setRfidHandNumber] = useState(1);
   const [rfidPotSize, setRfidPotSize] = useState(0);
   const [rfidBoardText, setRfidBoardText] = useState('');
-  const [compPlayerName, setCompPlayerName] = useState('');
-  const [compPctOfFee, setCompPctOfFee] = useState(10);
-  const [compEarlyBird, setCompEarlyBird] = useState(false);
-  const [compFinishedItm, setCompFinishedItm] = useState(false);
 
   const loadPendingQueue = useCallback(async () => {
     const rows = await readPendingMutationsForTournament(tournamentId);
@@ -197,67 +189,19 @@ export function Wave6ClockLiveTelemetryBar({
     loadPendingQueue();
   }, [loadPendingQueue]);
 
-  // 1. Live Seat Availability & Alternate Wait-Time Meter
-  const seatMeter = useMemo(() => {
-    const serverMeter = safeTelemetry.seat_availability_meter;
-    if (serverMeter && typeof serverMeter === 'object' && typeof serverMeter.label === 'string') {
-      return computeLiveSeatAvailabilityMeter({
-        totalSeatsConfigured: serverMeter.total_seats_configured,
-        seatedPlayers: serverMeter.seated_players,
-        alternatesWaiting: serverMeter.alternates_waiting,
-        avgBustsPerHour: serverMeter.avg_busts_per_hour || 12,
-      });
-    }
-    const tables = asArray(safeFloor.tables);
-    const totalSeatsFromTables = tables.reduce((sum, t) => sum + (Number(t.max_seats || t.seats || 9) || 0), 0);
-    const seatedFromTables = tables.reduce((sum, t) => sum + (Number(t.player_count ?? t.occupied_seats ?? asArray(t.players).length) || 0), 0);
-    const totalSeatsConfigured = totalSeatsFromTables || Number(safeTournament.max_players) || 0;
-    const seatedPlayers = seatedFromTables || Number(safeTournament.players_remaining ?? safeFloor.stats?.players_remaining) || 0;
-    const alternatesWaiting = Number(safeFloor.stats?.alternates_waiting ?? safeTournament.alternates_count) || 0;
-    const avgBustsPerHour = Number(safeFloor.stats?.busts_per_hour) || 12;
-    return computeLiveSeatAvailabilityMeter({
-      totalSeatsConfigured,
-      seatedPlayers,
-      alternatesWaiting,
-      avgBustsPerHour,
-    });
-  }, [safeTelemetry.seat_availability_meter, safeFloor.tables, safeFloor.stats, safeTournament.max_players, safeTournament.players_remaining, safeTournament.alternates_count]);
+  // 1. Live Seat Availability & Alternate Wait-Time Meter, from the floor view
+  const seatMeter = useMemo(() => buildSeatMeter(safeFloor, Date.now()), [safeFloor]);
 
-  // 2. Real-Time Integrity & Anti-Collusion Anomaly Detector
-  const integrityAudit = useMemo(() => {
-    const serverAnomalies = safeTelemetry.integrity_anomalies;
-    if (serverAnomalies && typeof serverAnomalies === 'object' && Array.isArray(serverAnomalies.alerts)) {
-      return {
-        anomaly_count: Number(serverAnomalies.anomaly_count ?? serverAnomalies.alerts.length) || 0,
-        high_severity_count: Number(serverAnomalies.high_severity_count) || serverAnomalies.alerts.filter((a) => a?.severity === 'high').length,
-        clean: serverAnomalies.alerts.length === 0,
-        alerts: serverAnomalies.alerts,
-      };
-    }
-    return detectTournamentIntegrityAnomalies({
-      entries: asArray(safeTelemetry.entries || safeFloor.entries),
-      eliminations: asArray(safeTelemetry.eliminations || safeFloor.eliminations),
-      manualEdits: asArray(safeTelemetry.manual_edits || safeFloor.manual_edits),
-      bountyClaims: asArray(safeTelemetry.bounty_claims || safeFloor.bounty_claims),
-    });
-  }, [safeTelemetry, safeFloor]);
+  // 2. Seating check, from the floor view
+  const seatingAlerts = useMemo(() => buildSeatingCheck(safeFloor), [safeFloor]);
 
-  // 3. Sub-250ms Realtime Floor Channel Status
-  const realtimeChannel = useMemo(() => {
-    const serverChannel = asObject(safeTelemetry.realtime_channel);
-    const envelope = buildRealtimeFloorBroadcastPayload({
-      tournamentId,
-      eventType: 'floor_heartbeat',
-    });
-    const latencyMs = serverChannel.latency_ms != null ? Number(serverChannel.latency_ms) : null;
-    const connected = isOnline && serverChannel.connected !== false;
-    return {
-      channel: String(serverChannel.channel || envelope.channel),
-      connected,
-      latency_ms: Number.isFinite(latencyMs) ? Math.max(0, Math.round(latencyMs)) : null,
-      sub_250ms: Number.isFinite(latencyMs) ? latencyMs <= 250 : connected,
-    };
-  }, [safeTelemetry.realtime_channel, tournamentId, isOnline]);
+  // 3. Realtime floor channel
+  const realtimeChannel = {
+    channel: String(asObject(safeTelemetry.realtime_channel).channel
+      || safeTelemetry.realtime_channel
+      || buildRealtimeFloorBroadcastPayload({ tournamentId }).channel),
+    connected: isOnline,
+  };
 
   // 4. Auto-Sync IndexedDB Offline Queue & Conflict Resolver
   const serverVersionMap = useMemo(
@@ -364,15 +308,13 @@ export function Wave6ClockLiveTelemetryBar({
     });
   }, [safeWave7]);
 
-  const cadencePlan = useMemo(() => {
-    const liveRecipients = asArray(safeWave7.lifecycle_recipients || safeFloor.entries);
-    return buildTournamentLifecycleCadencePlan({
-      tournamentName: safeTournament.name || 'Tournament',
-      stageId: cadenceStageId,
-      localHour: 12,
-      recipients: liveRecipients,
-    });
-  }, [safeWave7.lifecycle_recipients, safeFloor.entries, safeTournament.name, cadenceStageId]);
+  // Players with an app account, the ones a lifecycle message can reach.
+  const appPlayerCount = useMemo(
+    () => new Set(asArray(safeFloor.entries).filter((e) => e?.status !== 'cancelled').map((e) => e?.user_id).filter(Boolean)).size,
+    [safeFloor.entries]
+  );
+  const sentCadence = asArray(safeWave7.lifecycle_cadence_history)
+    .find((r) => r?.stage_id === cadenceStageId && Number(r?.delivered_count) > 0) || null;
 
   const rfidPreview = useMemo(() => {
     const liveTables = asArray(safeFloor.tables);
@@ -392,17 +334,6 @@ export function Wave6ClockLiveTelemetryBar({
       seats: tableSeats,
     });
   }, [safeFloor.tables, rfidSource, rfidTableNumber, rfidHandNumber, rfidPotSize, rfidBoardText, safeTournament.total_chips_in_play]);
-
-  const compPreview = useMemo(
-    () => computeTournamentCompAccrual({
-      buyinAmount: Number(safeTournament.buyin_amount) || 0,
-      houseFee: Number(safeTournament.buyin_fee) || 0,
-      compPctOfFee,
-      earlyBirdCheckedIn: compEarlyBird,
-      finishedItm: compFinishedItm,
-    }),
-    [safeTournament.buyin_amount, safeTournament.buyin_fee, compPctOfFee, compEarlyBird, compFinishedItm]
-  );
 
   const handleFloorWalkAction = async (item) => {
     if (!tournamentId || !item || wave7Busy) return;
@@ -441,26 +372,24 @@ export function Wave6ClockLiveTelemetryBar({
     if (!tournamentId || wave7Busy) return;
     setWave7Busy('cadence');
     try {
-      const localHour = new Date().getHours();
       const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/clock`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'dispatch_lifecycle_cadence',
           stage_id: cadenceStageId,
-          local_hour: localHour,
-          recipients: asArray(safeWave7.lifecycle_recipients || safeFloor.entries),
         }),
       });
       const json = await readJson(res);
       if (apiFailed(res, json)) {
-        onToast?.({ type: 'error', text: extractErr(json, 'Failed To Dispatch Lifecycle Cadence.') });
+        onToast?.({ type: 'error', text: extractErr(json, 'The Message Was Not Sent.') });
         return;
       }
-      onToast?.({ type: 'success', text: `Dispatched ${cadencePlan.stage_label} To ${cadencePlan.eligible_count} Eligible Player(s).` });
+      const reached = Number(asObject(apiData(json).cadence).delivered_count) || 0;
+      onToast?.({ type: 'success', text: `Message Sent To ${reached} Player${reached === 1 ? '' : 's'}.` });
       onRefresh?.();
     } catch {
-      onToast?.({ type: 'error', text: 'Network Error Dispatching Lifecycle Cadence.' });
+      onToast?.({ type: 'error', text: 'Connection Lost. Refresh Before Sending Again.' });
     } finally {
       setWave7Busy('');
     }
@@ -500,52 +429,12 @@ export function Wave6ClockLiveTelemetryBar({
     }
   };
 
-  const handleRecordCompAccrual = async () => {
-    if (!tournamentId || wave7Busy) return;
-    const trimmedName = String(compPlayerName || '').trim();
-    if (!trimmedName) {
-      onToast?.({ type: 'error', text: 'Enter A Player Name Before Recording Comp Accrual.' });
-      return;
-    }
-    setWave7Busy('comp');
-    try {
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/clock`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'record_comp_accrual',
-          player_name: trimmedName,
-          buyin_amount: Number(safeTournament.buyin_amount) || 0,
-          house_fee: Number(safeTournament.buyin_fee) || 0,
-          comp_pct_of_fee: compPctOfFee,
-          early_bird_checked_in: compEarlyBird,
-          finished_itm: compFinishedItm,
-        }),
-      });
-      const json = await readJson(res);
-      if (apiFailed(res, json)) {
-        onToast?.({ type: 'error', text: extractErr(json, 'Failed To Record Comp Accrual.') });
-        return;
-      }
-      onToast?.({
-        type: 'success',
-        text: `Credited ${formatMoney(compPreview.total_comp_dollars)} Comps & ${compPreview.total_tier_points} Tier Points To ${trimmedName}.`,
-      });
-      setCompPlayerName('');
-      onRefresh?.();
-    } catch {
-      onToast?.({ type: 'error', text: 'Network Error Recording Comp Accrual.' });
-    } finally {
-      setWave7Busy('');
-    }
-  };
-
   return (
     <section
       aria-label="Wave 6 Live Floor Telemetry And Integrity Controls"
       className="w-full max-w-4xl mb-4 space-y-2.5"
     >
-      {/* Top Row: Live Seat Availability Meter + Sub-250ms Realtime Channel + Offline Queue Pill */}
+      {/* Top Row: Live Seat Availability Meter + Realtime Channel + Offline Queue Pill */}
       <div
         className="rounded-xl p-3.5 grid grid-cols-1 md:grid-cols-3 gap-3"
         style={{ background: '#0D192E', border: '1px solid #445E77' }}
@@ -576,11 +465,11 @@ export function Wave6ClockLiveTelemetryBar({
           </div>
           <p className="text-xs font-bold text-[#F2F7FF]">{seatMeter.label}</p>
           <p className="text-[11px] text-[#BDD0E2]">
-            Seated {seatMeter.seated_players} / {seatMeter.total_seats_configured} · Est. Wait {seatMeter.est_wait_minutes}m
+            Seated {seatMeter.seated_players} / {seatMeter.total_seats_configured} {seatMeter.est_wait_minutes !== null ? `· Est. Wait ${seatMeter.est_wait_minutes}m` : ''}
           </p>
         </div>
 
-        {/* Sub-250ms Realtime Floor Channel */}
+        {/* Realtime Floor Channel */}
         <div
           className="rounded-lg p-2.5 space-y-1"
           style={{ background: '#0A1829', border: '1px solid #445E77' }}
@@ -598,9 +487,7 @@ export function Wave6ClockLiveTelemetryBar({
               }}
             >
               {realtimeChannel.connected ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
-              {realtimeChannel.connected
-                ? (realtimeChannel.latency_ms != null ? `${realtimeChannel.latency_ms}ms` : 'Sub-250ms')
-                : 'Offline'}
+              {realtimeChannel.connected ? 'Online' : 'Offline'}
             </span>
           </div>
           <p className="text-xs font-bold text-[#F2F7FF] truncate" title={realtimeChannel.channel}>
@@ -641,65 +528,35 @@ export function Wave6ClockLiveTelemetryBar({
         </div>
       </div>
 
-      {/* Real-Time Integrity & Anti-Collusion Anomaly Detector Strip */}
+      {/* Seating Check */}
       <div
         className="rounded-xl p-3 space-y-2"
-        style={{
-          background: '#0D192E',
-          border: `1px solid ${integrityAudit.clean ? '#445E77' : '#EF4444'}`,
-        }}
-        data-testid="wave6-integrity-anomaly-strip"
+        style={{ background: '#0D192E', border: `1px solid ${seatingAlerts.length === 0 ? '#445E77' : '#EF4444'}` }}
+        data-testid="wave6-seating-check"
       >
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2">
-            {integrityAudit.clean
+            {seatingAlerts.length === 0
               ? <ShieldCheck className="w-4 h-4 text-[#F2F7FF]" />
               : <ShieldAlert className="w-4 h-4 text-[#EF4444]" />}
-            <strong className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
-              Real-Time Integrity &amp; Anti-Collusion Monitor
-            </strong>
+            <strong className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">Seating Check</strong>
           </div>
           <span
             className="px-2 py-0.5 rounded text-[11px] font-bold"
-            style={{
-              background: integrityAudit.clean ? '#1054AE' : '#EF4444',
-              color: '#F2F7FF',
-            }}
+            style={{ background: seatingAlerts.length === 0 ? '#1054AE' : '#EF4444', color: '#F2F7FF' }}
           >
-            {integrityAudit.clean
-              ? 'Clean · 0 Anomalies'
-              : `${integrityAudit.anomaly_count} Alert${integrityAudit.anomaly_count === 1 ? '' : 's'} (${integrityAudit.high_severity_count} High)`}
+            {seatingAlerts.length === 0 ? 'No Double Seats' : `${seatingAlerts.length} To Fix`}
           </span>
         </div>
-
-        {!integrityAudit.clean && (
-          <div className="space-y-1.5">
-            {integrityAudit.alerts.map((alert, idx) => (
-              <div
-                key={`${alert.code || 'alert'}-${alert.player_id || idx}`}
-                className="rounded-lg px-3 py-2 flex items-start justify-between gap-2 flex-wrap"
-                style={{ background: '#0A1829', border: '1px solid #EF4444' }}
-              >
-                <div className="space-y-0.5">
-                  <p className="text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5">
-                    <AlertTriangle className="w-3.5 h-3.5 text-[#EF4444] shrink-0" />
-                    {alert.title || 'Integrity Alert'}
-                  </p>
-                  <p className="text-xs text-[#BDD0E2]">{alert.detail}</p>
-                </div>
-                <span
-                  className="px-2 py-0.5 rounded text-[10px] font-bold uppercase"
-                  style={{
-                    background: alert.severity === 'high' ? '#EF4444' : '#1054AE',
-                    color: '#F2F7FF',
-                  }}
-                >
-                  {alert.severity === 'high' ? 'High Severity' : 'Medium Severity'}
-                </span>
-              </div>
-            ))}
+        {seatingAlerts.map((alert) => (
+          <div key={`${alert.code}-${alert.detail}`} className="rounded-lg px-3 py-2 space-y-0.5" style={{ background: '#0A1829', border: '1px solid #EF4444' }}>
+            <p className="text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 text-[#EF4444] shrink-0" />
+              {alert.title}
+            </p>
+            <p className="text-xs text-[#BDD0E2]">{alert.detail}</p>
           </div>
-        )}
+        ))}
       </div>
 
       {/* IndexedDB Conflict Resolver Strip (Shown Only When Conflicts Exist) */}
@@ -835,7 +692,7 @@ export function Wave6ClockLiveTelemetryBar({
               )}
             </div>
 
-            {/* 2. Lifecycle SMS/Push Cadence */}
+            {/* 2. Lifecycle push messages, the same send the scheduled job uses */}
             <div
               className="rounded-lg p-3 space-y-2"
               style={{ background: '#0A1829', border: '1px solid #445E77' }}
@@ -843,10 +700,10 @@ export function Wave6ClockLiveTelemetryBar({
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-[#F2F7FF] flex items-center gap-1.5">
-                  <Bell className="w-3.5 h-3.5" /> Lifecycle SMS/Push Cadence
+                  <Bell className="w-3.5 h-3.5" /> Player Messages
                 </span>
                 <span className="text-[11px] text-[#BDD0E2]">
-                  {cadencePlan.eligible_count} Eligible · {cadencePlan.suppressed_count} Suppressed
+                  {appPlayerCount} With The App
                 </span>
               </div>
               <select
@@ -863,11 +720,11 @@ export function Wave6ClockLiveTelemetryBar({
               <SatinButton
                 size="sm"
                 variant="primary"
-                disabled={wave7Busy === 'cadence' || !isOnline}
+                disabled={wave7Busy === 'cadence' || !isOnline || Boolean(sentCadence)}
                 onClick={handleDispatchLifecycleCadence}
                 className="w-full"
               >
-                {wave7Busy === 'cadence' ? 'Dispatching...' : 'Dispatch Lifecycle Cadence'}
+                {wave7Busy === 'cadence' ? 'Sending...' : sentCadence ? `Sent To ${sentCadence.delivered_count}` : 'Send Message'}
               </SatinButton>
             </div>
 
@@ -951,71 +808,6 @@ export function Wave6ClockLiveTelemetryBar({
                 {wave7Busy === 'rfid' ? 'Ingesting...' : `Ingest Table ${rfidPreview.table_number} Snapshot`}
               </SatinButton>
             </div>
-
-            {/* 4. Tournament-To-Comp Wallet Accrual */}
-            <div
-              className="rounded-lg p-3 space-y-2"
-              style={{ background: '#0A1829', border: '1px solid #445E77' }}
-              data-testid="wave7-comp-accrual"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[#F2F7FF] flex items-center gap-1.5">
-                  <Coins className="w-3.5 h-3.5" /> Tournament-To-Comp Accrual
-                </span>
-                <span className="text-[11px] font-bold text-[#F2F7FF]">
-                  {formatMoney(compPreview.total_comp_dollars)} · {compPreview.total_tier_points} Pts
-                </span>
-              </div>
-              <div className="grid grid-cols-3 gap-1.5">
-                <input
-                  type="text"
-                  aria-label="Player Name For Comp Accrual"
-                  value={compPlayerName}
-                  onChange={(e) => setCompPlayerName(e.target.value)}
-                  placeholder="Player Name"
-                  className="col-span-2 px-2 py-1 rounded-lg text-xs font-bold text-[#F2F7FF]"
-                  style={{ background: '#0D192E', border: '1px solid #445E77' }}
-                />
-                <input
-                  type="number"
-                  min="0"
-                  max="100"
-                  aria-label="Comp Percent Of Fee"
-                  value={compPctOfFee}
-                  onChange={(e) => setCompPctOfFee(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
-                  placeholder="Fee %"
-                  className="px-2 py-1 rounded-lg text-xs font-bold text-[#F2F7FF]"
-                  style={{ background: '#0D192E', border: '1px solid #445E77' }}
-                />
-              </div>
-              <div className="flex items-center gap-3 text-[11px] text-[#BDD0E2]">
-                <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={compEarlyBird}
-                    onChange={(e) => setCompEarlyBird(e.target.checked)}
-                  />
-                  <span>Early Bird</span>
-                </label>
-                <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={compFinishedItm}
-                    onChange={(e) => setCompFinishedItm(e.target.checked)}
-                  />
-                  <span>ITM Bonus</span>
-                </label>
-              </div>
-              <SatinButton
-                size="sm"
-                variant="primary"
-                disabled={wave7Busy === 'comp' || !isOnline}
-                onClick={handleRecordCompAccrual}
-                className="w-full"
-              >
-                {wave7Busy === 'comp' ? 'Recording...' : 'Record Comp Accrual'}
-              </SatinButton>
-            </div>
           </div>
         )}
       </div>
@@ -1033,9 +825,7 @@ export function Wave6ReportsIntegrityAndPulsePanel({
   onToast,
 }) {
   const safeReport = asObject(reportData);
-  const safeSummary = asObject(safeReport.summary);
   const safeTournament = asObject(safeReport.tournament);
-  const safeOwnerPnl = asObject(safeReport.owner_pnl);
 
   const [minCashBonusDollars, setMinCashBonusDollars] = useState(
     () => Number(safeTournament.min_cash_bonus || safeReport.min_cash_bonus || 0) || 0
@@ -1065,47 +855,19 @@ export function Wave6ReportsIntegrityAndPulsePanel({
     [liveBags, minCashBonusDollars]
   );
 
-  const satisfactionPulse = useMemo(() => {
-    const rawResponses = asArray(
-      safeReport.satisfaction_responses || safeReport.player_satisfaction_pulse?.responses
-    );
-    if (rawResponses.length > 0) {
-      return summarizePlayerSatisfactionPulse({ responses: rawResponses });
-    }
-    const pre = asObject(safeReport.player_satisfaction_pulse);
-    if (Number(pre.response_count) > 0) {
-      return {
-        response_count: Number(pre.response_count) || 0,
-        avg_overall: Number(pre.avg_overall) || 0,
-        avg_structure: Number(pre.avg_structure) || 0,
-        avg_dealers: Number(pre.avg_dealers) || 0,
-        avg_room: Number(pre.avg_room) || 0,
-        nps_score: Number(pre.nps_score) || 0,
-      };
-    }
-    return summarizePlayerSatisfactionPulse({ responses: [] });
-  }, [safeReport.satisfaction_responses, safeReport.player_satisfaction_pulse]);
-
-  const ownerPnlSnapshot = useMemo(() => {
-    const grossFees = Number(
-      safeOwnerPnl.gross_fees ?? safeSummary.total_fees ?? safeSummary.house_fees ?? safeTournament.total_fees ?? 0
-    ) || 0;
-    const overlayCost = Number(
-      safeOwnerPnl.overlay_cost ?? safeSummary.overlay ?? safeSummary.guarantee_overlay ?? 0
-    ) || 0;
-    const operatingCost = Number(
-      safeOwnerPnl.operating_cost ?? safeSummary.operating_cost ?? 0
-    ) || 0;
-    const netPnl = safeOwnerPnl.net_pnl != null
-      ? Number(safeOwnerPnl.net_pnl) || 0
-      : grossFees - overlayCost - operatingCost;
-    return {
-      gross_fees: grossFees,
-      overlay_cost: overlayCost,
-      operating_cost: operatingCost,
-      net_pnl: netPnl,
-    };
-  }, [safeOwnerPnl, safeSummary, safeTournament]);
+  // The names the reconciliation report sends.
+  const satisfactionPulse = {
+    ...summarizePlayerSatisfactionPulse({ responses: [] }),
+    ...asObject(safeReport.wave6_satisfaction_pulse),
+  };
+  const ownerPnl = asObject(safeReport.wave5_owner_pnl);
+  const overlayCost = Number(asObject(safeReport.derivation).overlay) || 0;
+  const ownerPnlSnapshot = {
+    gross_revenue: Number(ownerPnl.gross_revenue) || 0,
+    overlay_cost: overlayCost,
+    operating_cost: Math.max(0, (Number(ownerPnl.total_costs) || 0) - overlayCost),
+    net_pnl: Number(ownerPnl.net_margin) || 0,
+  };
 
   const handleRecordForfeiture = async (bag) => {
     if (!tournamentId || !bag || recordingBagId) return;
@@ -1293,8 +1055,8 @@ export function Wave6ReportsIntegrityAndPulsePanel({
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div className="rounded-lg p-2" style={{ background: '#0A1829', border: '1px solid #445E77' }}>
-              <p className="text-[11px] text-[#BDD0E2]">Gross House Fees</p>
-              <p className="text-sm font-bold text-[#F2F7FF]">{formatMoney(ownerPnlSnapshot.gross_fees)}</p>
+              <p className="text-[11px] text-[#BDD0E2]">Fees And Cash Rake</p>
+              <p className="text-sm font-bold text-[#F2F7FF]">{formatMoney(ownerPnlSnapshot.gross_revenue)}</p>
             </div>
             <div className="rounded-lg p-2" style={{ background: '#0A1829', border: '1px solid #445E77' }}>
               <p className="text-[11px] text-[#BDD0E2]">Guarantee Overlay</p>

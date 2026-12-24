@@ -84,11 +84,12 @@ describe('Commander Free Rolls Phase 2 — Operations Math & Exports', () => {
   });
 
   it('evaluates off-peak weekday and late-night multiplier windows', () => {
-    // Mon 2026-12-14 11:30 UTC -> weekday off-peak
-    expect(isWithinOffPeakWindow('2026-12-14T11:30:00Z', 'Mon-Thu 10AM-4PM')).toBe(true);
-    expect(isWithinOffPeakWindow('2026-12-14T18:30:00Z', 'Mon-Thu 10AM-4PM')).toBe(false);
-    // Late night 02:30 UTC
-    expect(isWithinOffPeakWindow('2026-12-14T02:30:00Z', 'Late Night 1AM-6AM')).toBe(true);
+    // The schedule is read on the venue's clock (New York is UTC-5 in December).
+    const NY = 'America/New_York';
+    expect(isWithinOffPeakWindow('2026-12-14T16:30:00Z', 'Mon-Thu 10AM-4PM', NY)).toBe(true); // 11:30 AM
+    expect(isWithinOffPeakWindow('2026-12-14T11:30:00Z', 'Mon-Thu 10AM-4PM', NY)).toBe(false); // 6:30 AM
+    expect(isWithinOffPeakWindow('2026-12-14T23:30:00Z', 'Mon-Thu 10AM-4PM', NY)).toBe(false); // 6:30 PM
+    expect(isWithinOffPeakWindow('2026-12-14T07:30:00Z', 'Late Night 1AM-6AM', NY)).toBe(true); // 2:30 AM
     expect(isWithinOffPeakWindow('invalid', 'Mon-Thu')).toBe(false);
   });
 

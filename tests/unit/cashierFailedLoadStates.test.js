@@ -173,7 +173,8 @@ describe('3. Membership: no quote, no price to collect', () => {
     expect(sale.length).toBeGreaterThan(1000);
     const guard = sale.indexOf('if (!quoteUsable) {');
     expect(guard).toBeGreaterThan(-1);
-    expect(guard).toBeLessThan(sale.indexOf("commanderFetch('/api/commander/cashier/membership'"));
+    expect(sale.indexOf("url: '/api/commander/cashier/membership'")).toBeGreaterThan(guard);
+    expect(guard).toBeLessThan(sale.indexOf('commanderFetch(request.url'));
     expect(sale).toMatch(/membershipQuote\.plan_id === tierInfo\.planId/);
     expect(sale).toMatch(/\(membershipQuote\.promo_code \|\| ''\) === \(membershipPromo \|\| ''\)/);
     expect(sale).toContain('priceAtConfirmation = pending?.price ?? Number(membershipQuote.final_price);');

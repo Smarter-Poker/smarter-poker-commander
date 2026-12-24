@@ -4,15 +4,16 @@
  *
  * Actions:
  *  - `checkin`: Validates either GPS Haversine distance against venue lat/lng
- *    (default radius 400m) OR a valid venue floor QR token, promoting
- *    `signup_method: 'web'` -> `'checked_in'` and stamping `checked_in_at`.
+ *    (default radius 400m) OR a valid venue floor QR token, and stamps
+ *    `checked_in_at` (signup_method keeps how the player joined).
  *  - `extend`: One-tap "On My Way (+15m)" extension, strictly capped at 1
  *    extension per waitlist entry (`[Extended +15m]` marker in `notes`).
  *  - Returns player arrival reliability metrics from historical waitlist rows.
  *
  * Auth: PUBLIC (player self-service scoped strictly by unguessable waitlist UUID + venue_id)
  */
-import { waitlistDeadline, deadlineElapsed, matchWaitlistVersion, waitlistChanged } from '../../../src/lib/commander/waitlistDeadline';
+import { deadlineElapsed, matchWaitlistVersion, waitlistChanged } from '../../../src/lib/commander/waitlistDeadline';
+import { checkInUpdate, EXTENSION_MINUTES, extensionUpdate, extensionUsed, venueCoordinates } from '../../../src/lib/commander/waitlistArrival';
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -24,8 +25,6 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DEFAULT_GEOFENCE_METERS = 400;
-const EXTENSION_MINUTES = 15;
-const EXTENDED_MARKER = '[Extended +15m]';
 const TERMINAL_STATUSES = new Set(['seated', 'passed', 'cancelled', 'removed', 'no_show', 'expired']);
 
 let _supabase = null;
@@ -117,6 +116,10 @@ export function verifyFloorQrToken(qrToken, venueId, settings = {}) {
   return false;
 }
 
+// commander_waitlist stores a no-show and an expired call or hold as 'passed'
+// (WAITLIST_STATUS_STORAGE in ./[id].js); the other names never reach the table.
+const NO_SHOW_STATUSES = new Set(['passed', 'no_show', 'expired']);
+
 /**
  * Computes player arrival reliability metrics from historical waitlist records.
  */
@@ -132,7 +135,7 @@ export function computeArrivalReliability(rows = []) {
     if (st === 'seated' || r?.was_seated === true) {
       seated += 1;
       totalResolved += 1;
-    } else if (st === 'no_show' || st === 'expired' || r?.was_seated === false) {
+    } else if (NO_SHOW_STATUSES.has(st) || r?.was_seated === false) {
       noShows += 1;
       totalResolved += 1;
     } else if (st === 'cancelled' || st === 'removed') {
@@ -318,12 +321,10 @@ export default async function handler(req, res, { writeLimitApplied = false } = 
       console.warn('[waitlist/checkin] Reliability computation warning:', histEx?.message || histEx);
     }
 
-    const existingNotes = typeof entry.notes === 'string' ? entry.notes.trim() : '';
-    const nowMs = Date.now();
-    const nowIso = new Date(nowMs).toISOString();
+    const nowIso = new Date().toISOString();
 
     if (action === 'extend') {
-      if (entry.arrival_extension_used || existingNotes.includes(EXTENDED_MARKER)) {
+      if (extensionUsed(entry)) {
         timer.flush();
         return res.status(409).json({
           success: false,
@@ -338,21 +339,12 @@ export default async function handler(req, res, { writeLimitApplied = false } = 
         });
       }
 
-      const deadline = waitlistDeadline(entry);
-      if (!deadline || entry.checked_in_at) return waitlistChanged(res);
-      const deadlineColumn = entry.status === 'called' ? 'call_expires_at' : 'hold_expires_at';
-      const holdExpiresAt = new Date(Date.parse(deadline) + EXTENSION_MINUTES * 60000).toISOString();
-      const nextNotes = existingNotes
-        ? `${existingNotes} [On My Way +15m] ${EXTENDED_MARKER}`
-        : `[On My Way +15m] ${EXTENDED_MARKER}`;
+      const extension = extensionUpdate(entry);
+      if (!extension) return waitlistChanged(res);
 
       const { data: updated, error: extErr } = await matchWaitlistVersion(supabase
         .from('commander_waitlist')
-        .update({
-          notes: nextNotes,
-          [deadlineColumn]: holdExpiresAt,
-          arrival_extension_used: true,
-        })
+        .update(extension)
         .eq('id', entry.id)
         .eq('venue_id', venueId).eq('arrival_extension_used', false).is('checked_in_at', null), entry)
         .select('id, venue_id, status, signup_method, checked_in_at, estimated_wait_minutes, notes, hold_expires_at, call_expires_at, arrival_extension_used, last_called_at, call_count')
@@ -440,19 +432,18 @@ export default async function handler(req, res, { writeLimitApplied = false } = 
       }
       verifiedMethod = 'qr';
     } else if (hasGpsInput) {
-      const venueLat = venue.latitude ?? venue.lat;
-      const venueLng = venue.longitude ?? venue.lng;
-      if (venueLat == null || venueLng == null) {
+      const room = venueCoordinates(venue);
+      if (!room) {
         timer.flush();
         return res.status(400).json({
           success: false,
           error: {
             code: 'VENUE_COORDS_UNAVAILABLE',
-            message: 'Venue GPS Coordinates Not Configured — Please Scan Floor QR Code',
+            message: 'This Room Has No Location On File - Check In At The Front Desk',
           },
         });
       }
-      distanceMeters = haversineDistanceMeters(body.latitude, body.longitude, venueLat, venueLng);
+      distanceMeters = haversineDistanceMeters(body.latitude, body.longitude, room.latitude, room.longitude);
       if (!Number.isFinite(distanceMeters) || distanceMeters > maxRadiusMeters) {
         timer.flush();
         return res.status(403).json({
@@ -480,24 +471,9 @@ export default async function handler(req, res, { writeLimitApplied = false } = 
       });
     }
 
-    const methodTag = verifiedMethod === 'qr' ? '[Checked In: QR]' : `[Checked In: GPS ${distanceMeters}m]`;
-    const nextNotes = existingNotes.includes('[Checked In:')
-      ? existingNotes
-      : (existingNotes ? `${existingNotes} ${methodTag}` : methodTag);
-
-    // Promote web/online/app signup_method -> checked_in
-    const currentMethod = String(entry.signup_method || 'web').toLowerCase();
-    const nextSignupMethod = ['web', 'online', 'app', 'remote', ''].includes(currentMethod)
-      ? 'checked_in'
-      : entry.signup_method;
-
     const { data: checkedInEntry, error: updErr } = await matchWaitlistVersion(supabase
       .from('commander_waitlist')
-      .update({
-        checked_in_at: entry.checked_in_at || nowIso,
-        signup_method: nextSignupMethod,
-        notes: nextNotes,
-      })
+      .update(checkInUpdate(entry, verifiedMethod === 'qr' ? 'QR' : `GPS ${distanceMeters}m`, nowIso))
       .eq('id', entry.id)
       .eq('venue_id', venueId), entry)
       .select('id, venue_id, status, signup_method, checked_in_at, notes')
@@ -521,7 +497,7 @@ export default async function handler(req, res, { writeLimitApplied = false } = 
         checked_in: true,
         method: verifiedMethod,
         distance_meters: distanceMeters,
-        signup_method: checkedInEntry?.signup_method || nextSignupMethod,
+        signup_method: checkedInEntry.signup_method,
         checked_in_at: checkedInEntry?.checked_in_at || nowIso,
         entry: checkedInEntry || entry,
         reliability,

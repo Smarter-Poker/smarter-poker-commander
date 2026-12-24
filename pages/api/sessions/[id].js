@@ -10,7 +10,6 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { visitHasRunningClock, STOP_CLOCK_FIRST } from '../../../src/lib/commander/visitCheckout';
 import { denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 
 const SESSION_FINANCIAL_OVERRIDE_ROLES = ['owner', 'manager', 'floor', 'gm', 'admin', 'dualrate'];
@@ -164,11 +163,6 @@ async function handlePatch(req, res, sessionId, staff) {
 
     const updates = {};
 
-    const closing = action === 'checkout' || action === 'abandon';
-    if (closing && !session.check_out_at && await visitHasRunningClock(getSupabase(), session)) {
-      return res.status(409).json({ success: false, error: STOP_CLOCK_FIRST });
-    }
-
     // Handle checkout action
     if (action === 'checkout') {
       if (session.check_out_at) {
@@ -203,12 +197,6 @@ async function handlePatch(req, res, sessionId, staff) {
 
     // Handle abandon action
     if (action === 'abandon') {
-      if (session.check_out_at) {
-        return res.status(400).json({
-          success: false,
-          error: { code: 'VALIDATION_ERROR', message: 'Session Already Checked Out' }
-        });
-      }
       updates.status = 'abandoned';
       updates.check_out_at = new Date().toISOString();
     }
@@ -227,26 +215,18 @@ async function handlePatch(req, res, sessionId, staff) {
       });
     }
 
-    let updateQuery = getSupabase()
+    const { data: updated, error: updateError } = await getSupabase()
       .from('commander_player_sessions')
       .update(updates)
-      .eq('id', sessionId);
-    // A visit closes once: two checkouts at once leave one time and one count.
-    if (closing) updateQuery = updateQuery.is('check_out_at', null);
-    const { data: updated, error: updateError } = await updateQuery.select().maybeSingle();
+      .eq('id', sessionId)
+      .select()
+      .maybeSingle();
 
     if (updateError) {
       console.warn('Commander session PATCH error:', updateError);
       return res.status(500).json({
         success: false,
         error: { code: 'DATABASE_ERROR', message: 'Failed To Update Session' }
-      });
-    }
-
-    if (!updated) {
-      return res.status(400).json({
-        success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Session Already Checked Out' }
       });
     }
 

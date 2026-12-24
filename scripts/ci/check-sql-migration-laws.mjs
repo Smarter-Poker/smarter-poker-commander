@@ -28,6 +28,11 @@ import { fileURLToPath } from 'node:url';
 
 export const DEFAULT_CUTOFF_VERSION = '20261219040000';
 
+// Installed by 20261224033943 before law 6 existed. It was a trigger function, which no body can
+// call, and its only trigger is dropped in the same file; the live catalog named no caller on
+// 2026-12-24. Do not add a name here for a new migration: make the migration ask.
+const DROPS_ALREADY_PROVED = new Set(['public.auto_calculate_session_comps']);
+
 export const UNION_OVERSIGHT_TABLES = new Set([
   'club_members',
   'club_wallets',
@@ -421,11 +426,11 @@ export function checkMigrationLaws(sql) {
       const rel = new RegExp(RELATION).exec(part);
       if (!rel) continue;
       const fn = fqFunctionName(rel[0]);
-      if (defined.has(fn) || new RegExp(String.raw`(?<![\w$])${fn.split('.')[1].replace(/\$/g, '\\$')}(?![\w$])`).test(asks)) continue;
+      if (defined.has(fn) || DROPS_ALREADY_PROVED.has(fn) || new RegExp(String.raw`(?<![\w$])${fn.split('.')[1].replace(/\$/g, '\\$')}(?![\w$])`).test(asks)) continue;
       findings.push({
         rule: 'dropped-function-callers-unchecked',
         line: lineOf(sql, m.index ?? 0),
-        detail: `DROP FUNCTION ${fn}: after the drop, a DO block must search pg_proc.prosrc for ${fn.split('.')[1]} and RAISE EXCEPTION if any body still calls it (see 20261223143000)`,
+        detail: `DROP FUNCTION ${fn}: after the drop, a DO block must search pg_proc.prosrc for ${fn.split('.')[1]} and RAISE EXCEPTION if any body still calls it (docs/changelog/2026-12-24-a-dropped-function-has-no-caller-left.md)`,
       });
     }
   }

@@ -13,7 +13,8 @@
  *
  * Unlike static AST/regex scans, this harness validates dynamically constructed
  * column lists, spread write payloads, and computed `.eq()` / `.order()` calls
- * at test runtime.
+ * at test runtime. Since 2026-12-23 writes are also held to the live NOT NULL
+ * columns (23502) and CHECK values (23514), from commander-check-constraints.json.
  */
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -21,6 +22,8 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const MANIFEST_PATH = join(__dirname, '..', '..', 'scripts', 'ci', 'commander-schema-manifest.json');
+
+const CONSTRAINTS = JSON.parse(readFileSync(join(__dirname, '..', '..', 'scripts', 'ci', 'commander-check-constraints.json'), 'utf8'));
 
 let _cachedManifest = null;
 export function loadCommanderSchemaManifest() {
@@ -90,6 +93,17 @@ export function validateWritePayload(manifest, table, payload, op = 'write') {
     for (const key of Object.keys(row)) {
       if (!Object.prototype.hasOwnProperty.call(cols, key)) {
         throw makePgError('42703', `column ${table}.${key} does not exist (${op})`);
+      }
+      const allowed = CONSTRAINTS.tables[table]?.[key];
+      const value = row[key];
+      if (allowed && value !== null && value !== undefined && !allowed.includes(value)) {
+        throw makePgError('23514', `new row for relation "${table}" violates check constraint on "${key}" (${value})`);
+      }
+    }
+    if (op === 'update') continue;
+    for (const column of CONSTRAINTS.required[table] || []) {
+      if (row[column] === null || row[column] === undefined) {
+        throw makePgError('23502', `null value in column "${column}" of relation "${table}" violates not-null constraint`);
       }
     }
   }

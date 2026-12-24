@@ -154,7 +154,7 @@ export default function TabletActionModals({
                     aria-pressed={modalTimer?.kind === preset.kind}
                     type="button"
                     disabled={preview}
-                    onClick={() => startSeatTimer(activeSeatModal.number, preset, activeSeatModal.player?.player_name)}
+                    onClick={() => startSeatTimer(activeSeatModal.number, preset, activeSeatModal.player)}
                     style={{
                       minHeight: 44, padding: '12px 8px', borderRadius: 12, cursor: 'pointer',
                       border: `2px solid ${modalTimer?.kind === preset.kind ? '#1054AE' : '#445E77'}`,

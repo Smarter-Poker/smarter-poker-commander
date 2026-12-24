@@ -36,6 +36,8 @@
  *       STAFF or table-locked DEVICE (`resolveTableTabletCaller({ allowDevice: true })`) for hold_arrived/hold_release_expired.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
+import { closeDepartedPlayerSessions } from '../../../src/lib/commander/playerSessionClose';
+import { ensureActivePlayerSession } from '../../../src/lib/commander/resolveMemberUserId';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { enforceVenueFloorPermission } from '../../../src/lib/commander/floorPermissions';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -863,6 +865,10 @@ export default async function handler(req, res) {
           }
         }
 
+        await ensureActivePlayerSession(supabase, {
+          venueId, playerId: waitlistRow?.player_id, playerName: holdPlayerName, incrementGames: true,
+        });
+
         await logSeatHoldAudit(supabase, {
           venueId,
           staff,
@@ -1461,6 +1467,14 @@ export default async function handler(req, res) {
         });
       }
     }
+
+    // The seat is empty: the player's visit ends unless they sit elsewhere here.
+    await closeDepartedPlayerSessions(supabase, {
+      venueId,
+      playerIds: [gameSeat?.player_id],
+      memberIds: [session?.member_id, tableSeat?.member_id],
+      nowIso,
+    });
 
     // Look up the top waiting player on commander_waitlist for this game/stakes.
     let nextWaitlistPlayer = null;

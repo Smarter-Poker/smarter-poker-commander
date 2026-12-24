@@ -207,7 +207,7 @@ describe('1. Authoritative DB replayed flag, user_id allowlist & bounded table s
 
     // tableTabletAuth.broadcastTableSync returns a Promise
     const authSrc = readRepo('src/lib/commander/tableTabletAuth.js');
-    expect(authSrc).toContain('return Promise.resolve(\n      fetch(');
+    expect(authSrc).toContain('return afterResponse(Promise.resolve(\n      fetch(');
   });
 });
 
