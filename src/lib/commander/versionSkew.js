@@ -33,7 +33,9 @@ function shouldDeferBrowserFullscreenReload(doc, win) {
     const installedMode = '(display-mode: standalone)' + (browserFullscreen ? '' : ', (display-mode: fullscreen)');
     if (win.navigator?.standalone || win.matchMedia?.(installedMode)?.matches) return false;
   } catch { /* Restricted display-mode API: retain browser checks. */ }
-  return Boolean(browserFullscreen || doc.querySelector?.('[data-tv-stage-viewport]') && /Silk\/|\bAFT[A-Z0-9]+\b|Fire ?TV/i.test(ua));
+  // The pairing screen has no board to protect, and must never run an old release.
+  return Boolean(browserFullscreen || doc.querySelector?.('[data-tv-stage-viewport]')
+    && !doc.querySelector?.('[data-tv-pairing-screen]') && /Silk\/|\bAFT[A-Z0-9]+\b|Fire ?TV/i.test(ua));
 }
 
 export { shouldDeferBrowserFullscreenReload as shouldPreserveTvDocument };

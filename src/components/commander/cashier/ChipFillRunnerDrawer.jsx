@@ -13,7 +13,7 @@ import {
   Coins, ArrowRight, CheckCircle2, X, Plus, RefreshCw, Printer,
   Lock, ShieldCheck, AlertTriangle, Loader2, Ban, ArrowDownLeft, Layers,
 } from 'lucide-react';
-import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { cageFetch as commanderFetch } from '../../../lib/commander/cageFetch';
 import { apiData, asArray, apiFailed, readJson } from '../../../lib/commander/apiShape';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import useClubBranding from '../../../lib/commander/useClubBranding';
@@ -24,8 +24,16 @@ import {
   isDirectPrintSupported,
 } from '../../../lib/commander/escposPrinter';
 import { extractErrorMessage, formatCurrency } from './cashierUtils';
+import {
+  HARDWARE_SCAN_EVENT,
+  isCustodyTicketScan,
+  isStaffBadgeScan,
+} from '../../../lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../../lib/commander/scanFeedback';
 
 import { buildFillReceiptConfig, DUAL_SIGNOFF_THRESHOLD } from './chipFillReceipt';
+import { SatinDialog } from '../shared/Satin';
+import dlg from './CashierDialogs.module.css';
 
 const TICKET_TYPES = [
   { key: 'table_fill', label: 'Table Fill', Icon: Layers },
@@ -109,6 +117,76 @@ export default function ChipFillRunnerDrawer({
   const [printerConnected, setPrinterConnected] = useState(false);
   const [directPrintAvailable, setDirectPrintAvailable] = useState(false);
   const [localToast, setLocalToast] = useState(null);
+  const [armedCustodyToken, setArmedCustodyToken] = useState('');
+
+  const notify = useCallback(
+    (type, text) => {
+      setLocalToast({ type, text });
+      if (typeof onNotify === 'function') {
+        onNotify({ type, text });
+      }
+    },
+    [onNotify]
+  );
+
+  // 2-Scan Table Fill / Credit / Drop-Box Custody Handoff Listener
+  // Scan #1: Custody ticket QR (CUST1. / FILL- / CRED- / DROP-) -> arms ticket
+  // Scan #2: Runner / Dealer / Floor STAFF- / DLR- badge -> verifies custody via /api/commander/custody/sign-ticket
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const onCustodyScan = async (ev) => {
+      if (ev?.defaultPrevented) return;
+      const parsed = ev?.detail;
+      if (!parsed) return;
+      if (isCustodyTicketScan(parsed)) {
+        const tok = parsed.token || parsed.code || parsed.raw;
+        if (!tok) return;
+        ev.preventDefault();
+        setArmedCustodyToken(tok);
+        playScanTone('alert');
+        notify('info', 'Custody Ticket Armed - Now Scan Runner Or Dealer Staff Badge QR To Confirm Handoff');
+        return;
+      }
+      if (armedCustodyToken && isStaffBadgeScan(parsed)) {
+        const badgeCode = parsed.code || parsed.raw;
+        if (!badgeCode) return;
+        ev.preventDefault();
+        try {
+          const res = await commanderFetch('/api/commander/custody/sign-ticket', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'verify_handoff',
+              venue_id: venueId,
+              token: armedCustodyToken,
+              badge_code: badgeCode,
+              stage: 'runner_custody_scan',
+            }),
+          });
+          const json = await readJson(res);
+          if (!res.ok || !json?.success) {
+            playScanTone('error');
+            notify('error', extractErrorMessage(json, 'Custody Ticket Verification Failed'));
+            return;
+          }
+          playScanTone('success');
+          recordScanTelemetry({
+            venueId,
+            eventType: 'custody_scan_handoff',
+            message: `2-Scan Custody Confirmed By ${badgeCode}`,
+          });
+          setArmedCustodyToken('');
+          notify('success', `2-Scan Custody Handoff Verified (${badgeCode})`);
+          broadcastChange('cashier');
+        } catch {
+          playScanTone('error');
+          notify('error', 'Network Error Verifying Custody Handoff');
+        }
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onCustodyScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onCustodyScan);
+  }, [venueId, armedCustodyToken, notify]);
 
   useEffect(() => {
     setDirectPrintAvailable(isDirectPrintSupported());
@@ -120,16 +198,6 @@ export default function ChipFillRunnerDrawer({
     const t = setTimeout(() => setLocalToast(null), 4000);
     return () => clearTimeout(t);
   }, [localToast]);
-
-  const notify = useCallback(
-    (type, text) => {
-      setLocalToast({ type, text });
-      if (typeof onNotify === 'function') {
-        onNotify({ type, text });
-      }
-    },
-    [onNotify]
-  );
 
   const loadTickets = useCallback(
     async (silent = false) => {
@@ -319,17 +387,13 @@ export default function ChipFillRunnerDrawer({
   const parsedFormAmount = Number(amount) || 0;
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/75 flex justify-end"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-label="Chip Fills And Runner Dispatch"
+    <SatinDialog
+      id="cashier-chip-fill-runner-drawer"
+      onDismiss={onClose}
+      label="Chip Fills And Runner Dispatch"
+      className={`fixed inset-0 ${dlg.scrim} ${dlg.scrimDrawer}`}
+      sheetClassName={`${dlg.sheetDrawer} ${dlg.sheetDrawerNarrow}`}
     >
-      <div
-        className="w-full max-w-xl h-full bg-[#040D18] border-l border-[#445E77] flex flex-col overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
         {/* Header */}
         <div className="px-4 py-3.5 bg-[#0A1829] border-b border-[#445E77] flex items-center justify-between gap-2">
           <div className="min-w-0">
@@ -385,12 +449,12 @@ export default function ChipFillRunnerDrawer({
           <div
             role="status"
             className={`mx-4 mt-3 px-3 py-2 rounded-lg text-xs font-bold flex items-center gap-2 ${
-              localToast.type === 'success'
+              localToast.type === 'success' || localToast.type === 'info'
                 ? 'bg-[#0C55C0]/15 text-[#F2F7FF] border border-[#1054AE]/40'
                 : 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/40'
             }`}
           >
-            {localToast.type === 'success' ? (
+            {localToast.type === 'success' || localToast.type === 'info' ? (
               <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
             ) : (
               <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -787,7 +851,6 @@ export default function ChipFillRunnerDrawer({
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }

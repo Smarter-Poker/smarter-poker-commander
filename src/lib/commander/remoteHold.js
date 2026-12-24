@@ -25,7 +25,11 @@ export function entrySource(entry) {
 }
 
 export function remoteHoldMinutes(settingsRow) {
-  const raw = Number(settingsRow?.desk_customization?.tc_config?.call_in_hold_minutes);
+  const raw = Number(
+    settingsRow?.call_in_hold_minutes ??
+      settingsRow?.tc_config?.call_in_hold_minutes ??
+      settingsRow?.desk_customization?.tc_config?.call_in_hold_minutes
+  );
   return Number.isFinite(raw) && raw >= 5 && raw <= 240 ? Math.round(raw) : DEFAULT_REMOTE_HOLD_MINUTES;
 }
 
@@ -55,7 +59,7 @@ export function isRemoteHoldOverdue(entry, holdMinutes, nowMs = Date.now()) {
 export async function loadRemoteHoldMinutes(supabase, venueId) {
   const { data, error } = await supabase
     .from('commander_venue_settings')
-    .select('desk_customization')
+    .select('call_in_hold_minutes:desk_customization->tc_config->call_in_hold_minutes')
     .eq('venue_id', venueId)
     .maybeSingle();
   if (error) {

@@ -41,10 +41,12 @@ describe('Commander SMS suppression and delivery-receipt callback law', () => {
     expect(sender).toContain('await isSmsNumberSuppressed(');
     expect(sender).toContain('StatusCallback: smsStatusCallbackUrl()');
 
-    const verifySms = readFileSync(resolve(ROOT, 'pages/api/commander/verify-sms.js'), 'utf8');
-    // 2026-12-11: verification codes go through Prelude only (no Twilio
-    // send left to attach a callback to), after the SMS pumping guard.
+    const verifySms = readFileSync(resolve(ROOT, 'pages/api/verify-sms.js'), 'utf8');
+    // 2026-12-19: verification codes go through the vendored sendSMS (the
+    // World Hub relay attaches the canonical callback and checks suppression
+    // and STOP), after the SMS pumping guard; no direct Twilio client here.
     expect(verifySms).not.toMatch(/from 'twilio'|messages\.create\(/);
+    expect(verifySms).toContain("from '../../src/lib/commander/twilio'");
     expect(verifySms).toContain('checkSmsDestination(formattedPhone)');
   });
 });

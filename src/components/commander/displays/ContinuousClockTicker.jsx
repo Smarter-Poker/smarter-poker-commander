@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { createClockTickerMotion } from '../../../lib/commander/clockTickerMotion';
+import { watchTvMotion } from '../../../lib/commander/tvFrameRate';
 import styles from '../../../../styles/TournamentClockBoard.module.css';
 
 export default function ContinuousClockTicker({ axis, count, manual = false, viewportClass, label, children }) {
@@ -9,7 +10,7 @@ export default function ContinuousClockTicker({ axis, count, manual = false, vie
   const [repeat, setRepeat] = useState(1), [scrolling, setScrolling] = useState(false);
   useLayoutEffect(() => {
     const media = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const motion = createClockTickerMotion(track.current, axis, axis === 'x' ? 24 : 12);
+    const motion = createClockTickerMotion(track.current, axis, axis === 'x' ? 80 : 12);
     const measure = () => {
       // Computed layout pixels retain subpixels without the TV stage's scale.
       // Rounded offsetWidth can leave a visible seam after repeated short lists.
@@ -29,11 +30,13 @@ export default function ContinuousClockTicker({ axis, count, manual = false, vie
     observer.observe(viewport.current);
     observer.observe(unit.current);
     media.addEventListener('change', measure);
+    const unwatch = watchTvMotion();
     measure();
-    return () => { measureRef.current = null; observer.disconnect(); media.removeEventListener('change', measure); motion.destroy(); };
+    return () => { measureRef.current = null; observer.disconnect(); unwatch(); media.removeEventListener('change', measure); motion.destroy(); };
   }, [axis]);
-  // React data polls can alter content but do not recreate the animation.
-  useLayoutEffect(() => { measureRef.current?.(); });
+  // The observers above see every size change. Measuring on each render (the countdown renders every
+  // second) forced a full layout of the board twice a second on the TV.
+  useLayoutEffect(() => { measureRef.current?.(); }, [count, manual]);
   useLayoutEffect(() => {
     if (axis === 'y' && viewport.current) {
       viewport.current.scrollTop = Number(manual || 0) * 6 * (unit.current?.firstElementChild?.offsetHeight || 0);

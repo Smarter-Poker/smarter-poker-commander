@@ -595,6 +595,77 @@ function sameStaffIdentity(a, b) {
  * meeting or exceeding `desk_customization.dual_custody_promo_threshold`
  * (default $600; 0 disables).
  */
+/**
+ * Verifies a staff PIN or staff badge QR for a promotion payout approval, with
+ * the PIN guess budget. Answers the request and returns null on any refusal;
+ * returns { staff, method } otherwise. Shared by the dual-custody second staff
+ * and the expired-ID manager override (promoPayoutIdStop.js): one verifier.
+ */
+export async function verifyPromoStaffPin(supabase, res, {
+  pin, venueId, actorStaff, tag = 'promo-dual-custody', verifyPinFn = verifyPin,
+  codes = { invalid: 'INVALID_APPROVER_PIN', wrongVenue: 'DUAL_CUSTODY_WRONG_VENUE' }, extra = {}, who = 'Second Staff',
+} = {}) {
+  const pinGate = await openPinGate(supabase, { staff: actorStaff, venueId, tag });
+  if (pinGate.refusal) {
+    sendPinRefusal(res, pinGate.refusal);
+    return null;
+  }
+
+  let approver = null;
+  const parsedBadge = parseScanPayload(pin);
+  const isBadgeScan = /^STAFF-[A-Za-z0-9-]{2,}$/i.test(parsedBadge);
+  if (isBadgeScan) {
+    const otherClub = assertCardMatchesVenue(parsedBadge, venueId);
+    if (otherClub) {
+      res.status(403).json({
+        success: false,
+        code: codes.wrongVenue,
+        ...extra,
+        error: otherClub.error,
+      });
+      return null;
+    }
+    if (supabase && typeof supabase.from === 'function') {
+      const { data: badgeStaff, error: badgeErr } = await supabase
+        .from('commander_staff')
+        .select('id, venue_id, user_id, linked_user_id, role, is_active, display_name')
+        .eq('venue_id', venueId)
+        .ilike('qr_code', escapeIlikeExact(parsedBadge))
+        .eq('is_active', true)
+        .maybeSingle();
+      if (!badgeErr && badgeStaff) approver = badgeStaff;
+    }
+  } else {
+    approver = await verifyPinFn(venueId, pin);
+  }
+  if (!approver || approver.is_active === false) {
+    const locked = await pinGate.fail();
+    if (locked) {
+      sendPinRefusal(res, locked);
+      return null;
+    }
+    res.status(403).json({
+      success: false,
+      code: codes.invalid,
+      ...extra,
+      error: isBadgeScan ? `Invalid ${who} PIN Or Badge QR` : `Invalid ${who} PIN`,
+    });
+    return null;
+  }
+
+  if (approver.venue_id !== undefined && approver.venue_id !== null && String(approver.venue_id) !== String(venueId)) {
+    res.status(403).json({
+      success: false,
+      code: codes.wrongVenue,
+      ...extra,
+      error: 'Approving Staff Is Not Authorized For This Venue',
+    });
+    return null;
+  }
+
+  return { staff: approver, method: isBadgeScan ? 'staff_badge' : 'pin' };
+}
+
 export async function enforcePromoDualCustody(supabase, req, res, {
   venueId,
   amount,
@@ -650,63 +721,10 @@ export async function enforcePromoDualCustody(supabase, req, res, {
     return { ok: false, responded: true };
   }
 
-  const pinGate = await openPinGate(supabase, { staff: actorStaff, venueId, tag: 'promo-dual-custody' });
-  if (pinGate.refusal) {
-    sendPinRefusal(res, pinGate.refusal);
-    return { ok: false, responded: true };
-  }
-
-  let approver = null;
-  const parsedBadge = parseScanPayload(pin);
-  const isBadgeScan = /^STAFF-[A-Za-z0-9-]{2,}$/i.test(parsedBadge);
-  if (isBadgeScan) {
-    const otherClub = assertCardMatchesVenue(parsedBadge, venueId);
-    if (otherClub) {
-      res.status(403).json({
-        success: false,
-        code: 'DUAL_CUSTODY_WRONG_VENUE',
-        threshold,
-        error: otherClub.error,
-      });
-      return { ok: false, responded: true };
-    }
-    if (supabase && typeof supabase.from === 'function') {
-      const { data: badgeStaff, error: badgeErr } = await supabase
-        .from('commander_staff')
-        .select('id, venue_id, user_id, linked_user_id, role, is_active, display_name')
-        .eq('venue_id', venueId)
-        .ilike('qr_code', escapeIlikeExact(parsedBadge))
-        .eq('is_active', true)
-        .maybeSingle();
-      if (!badgeErr && badgeStaff) approver = badgeStaff;
-    }
-  } else {
-    approver = await verifyPinFn(venueId, pin);
-  }
-  if (!approver || approver.is_active === false) {
-    const locked = await pinGate.fail();
-    if (locked) {
-      sendPinRefusal(res, locked);
-      return { ok: false, responded: true };
-    }
-    res.status(403).json({
-      success: false,
-      code: 'INVALID_APPROVER_PIN',
-      threshold,
-      error: isBadgeScan ? 'Invalid Second Staff PIN Or Badge QR' : 'Invalid Second Staff PIN',
-    });
-    return { ok: false, responded: true };
-  }
-
-  if (approver.venue_id !== undefined && approver.venue_id !== null && String(approver.venue_id) !== String(venueId)) {
-    res.status(403).json({
-      success: false,
-      code: 'DUAL_CUSTODY_WRONG_VENUE',
-      threshold,
-      error: 'Approving Staff Is Not Authorized For This Venue',
-    });
-    return { ok: false, responded: true };
-  }
+  const verified = await verifyPromoStaffPin(supabase, res, { pin, venueId, actorStaff, verifyPinFn, extra: { threshold } });
+  if (!verified) return { ok: false, responded: true };
+  const approver = verified.staff;
+  const isBadgeScan = verified.method === 'staff_badge';
 
   if (!canDo(approver, 'promo.dual_custody_approve')) {
     res.status(403).json({

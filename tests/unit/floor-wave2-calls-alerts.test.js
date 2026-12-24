@@ -823,9 +823,10 @@ describe('4. Settings floor alerts, role permissions matrix & FloorPhoneAlerts',
 
   it('renders required Wave 2 controls in pages/commander/settings.js and FloorPhoneAlerts.jsx', () => {
     const settingsSrc = read('pages/commander/settings.js');
-    expect(settingsSrc).toContain('SMS Fallback On Escalation');
-    expect(settingsSrc).toContain('Delegate Escalations To On-Duty Managers First');
-    expect(settingsSrc).toContain('Floor Role Permissions');
+    const settingsSections = read('src/components/commander/settings/SettingsSecondarySections.jsx');
+    expect(settingsSections).toContain('SMS Fallback On Escalation');
+    expect(settingsSections).toContain('Delegate Escalations To On-Duty Managers First');
+    expect(settingsSections).toContain('Floor Role Permissions');
     expect(settingsSrc).toContain('Brush / Runner');
     expect(settingsSrc).toContain('Floor Lead');
     expect(settingsSrc).toContain('floorPermissions');

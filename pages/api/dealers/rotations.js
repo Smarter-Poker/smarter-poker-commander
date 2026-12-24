@@ -1,5 +1,5 @@
 import { floorTransaction } from '../../../src/lib/commander/floorOperationServer';
-import { advanceDealerString } from './push-string';
+import { advanceDealerString, loadRoomDownMinutes } from './push-string';
 /**
  * Dealer Rotations API
  * POST /api/commander/dealers/rotations - Assign, push, push_string, break, return, clock_off
@@ -13,9 +13,12 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDayStartISO } from '../../../src/lib/commander/businessDate';
+import { dealerPortraits } from '../../../src/lib/commander/dealerPortrait';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
+import { broadcastTvDealerRotation } from '../../../src/lib/commander/dealerRotationSync';
+import { BREAK_TABLE_BREAK_MINUTES, isBreakTable, sendRelievedDealerToBreak } from '../../../src/lib/commander/dealerBreakTable';
 
 let _supabase = null;
 function getSupabase() {
@@ -55,6 +58,29 @@ export default async function handler(req, res) {
   }
 }
 
+/**
+ * Put each rotation's roster row on it as `commander_dealers`. The rotation
+ * already carries the dealer's name, so a failed read costs only the details.
+ */
+async function attachDealerDetails(db, venueId, rotations) {
+  const ids = [...new Set(rotations.map((r) => r.dealer_id).filter(Boolean).map(String))];
+  if (ids.length === 0) return rotations;
+  const { data, error } = await db
+    .from('commander_dealers')
+    .select('id, name, employee_id, certified_games, current_status')
+    .eq('venue_id', venueId)
+    .in('id', ids);
+  if (error) {
+    console.warn('[Rotations] Dealer details read failed:', error.message || error);
+    return rotations;
+  }
+  const byId = new Map((Array.isArray(data) ? data : []).map((d) => [String(d.id), d]));
+  return rotations.map((r) => {
+    const dealer = r.dealer_id ? byId.get(String(r.dealer_id)) : null;
+    return dealer ? { ...r, commander_dealers: dealer } : r;
+  });
+}
+
 async function getRotations(req, res) {
   const { venue_id } = req.query;
 
@@ -79,65 +105,30 @@ async function getRotations(req, res) {
   const todayStart = businessDayStartISO(new Date(), timeZone, rolloverHour);
 
   try {
-    let rotations = [];
-    try {
-      let query = getSupabase()
-        .from('commander_dealer_rotations')
-        .select(`
-          id,
-          started_at,
-          ended_at,
-          dealer_name,
-          table_id,
-          table_number,
-          dealer_id,
-          commander_dealers:dealer_id (id, name, employee_id, certified_games, current_status),
-          commander_tables:table_id (id, table_number, game_type, stakes, status)
-        `)
-        .eq('venue_id', venue_id);
+    // dealer_id has no foreign key (60 old rows point at deleted dealers), so the
+    // database cannot embed the dealer: asking it to failed on every request, cost
+    // two extra reads and dropped the dealer's details. They are attached below.
+    const readRotations = async (columns) => {
+      let query = getSupabase().from('commander_dealer_rotations').select(columns).eq('venue_id', venue_id);
       query = includeEnded
         ? query.or(`ended_at.is.null,started_at.gte.${todayStart}`)
         : query.is('ended_at', null);
-      const result = await query.order('started_at', { ascending: false });
-
-      if (result.error) throw result.error;
-      rotations = Array.isArray(result.data) ? result.data : [];
+      const { data, error } = await query.order('started_at', { ascending: false });
+      if (error) throw error;
+      return Array.isArray(data) ? data : [];
+    };
+    const ROTATION_COLUMNS = 'id, started_at, ended_at, dealer_name, table_id, table_number, dealer_id';
+    let rotations;
+    try {
+      rotations = await readRotations(
+        `${ROTATION_COLUMNS}, commander_tables:table_id (id, table_number, game_type, stakes, status)`
+      );
     } catch (joinErr) {
-      console.warn('[Rotations] Full FK join failed, falling back:', joinErr?.message || joinErr);
-      try {
-        let query = getSupabase()
-          .from('commander_dealer_rotations')
-          .select(`
-            id,
-            started_at,
-            ended_at,
-            dealer_name,
-            table_id,
-            table_number,
-            dealer_id,
-            commander_dealers:dealer_id (id, name, employee_id)
-          `)
-          .eq('venue_id', venue_id);
-        query = includeEnded
-          ? query.or(`ended_at.is.null,started_at.gte.${todayStart}`)
-          : query.is('ended_at', null);
-        const result = await query.order('started_at', { ascending: false });
-        if (result.error) throw result.error;
-        rotations = Array.isArray(result.data) ? result.data : [];
-      } catch (fallbackErr) {
-        console.warn('[Rotations] Secondary join failed, using bare select:', fallbackErr?.message || fallbackErr);
-        let query = getSupabase()
-          .from('commander_dealer_rotations')
-          .select('id, started_at, ended_at, dealer_name, table_id, table_number, dealer_id')
-          .eq('venue_id', venue_id);
-        query = includeEnded
-          ? query.or(`ended_at.is.null,started_at.gte.${todayStart}`)
-          : query.is('ended_at', null);
-        const result = await query.order('started_at', { ascending: false });
-        if (result.error) throw result.error;
-        rotations = Array.isArray(result.data) ? result.data : [];
-      }
+      console.warn('[Rotations] Table join failed, using bare select:', joinErr?.message || joinErr);
+      rotations = await readRotations(ROTATION_COLUMNS);
     }
+
+    rotations = await attachDealerDetails(getSupabase(), venue_id, rotations);
 
     // Ensure every rotation carries commander_tables & table_id when matching venue table exists
     const needsTableEnrichment = rotations.some(r => !r.commander_tables || !r.table_id);
@@ -168,6 +159,19 @@ async function getRotations(req, res) {
       }
     }
 
+    // Table Tablets draws the dealer from this feed, so an open down carries the
+    // dealer's picture (2026-12-22: it asked for a photo column that does not
+    // exist and always showed the placeholder). Not sent to a TV, which draws none.
+    if (!staff.isTvDevice) {
+      const pictures = await dealerPortraits(getSupabase(), {
+        venueId: venue_id,
+        dealerIds: rotations.filter((r) => !r.ended_at).map((r) => r.dealer_id),
+      });
+      rotations = rotations.map((r) => (
+        !r.ended_at && r.dealer_id ? { ...r, dealer_photo_url: pictures.get(String(r.dealer_id)) || null } : r
+      ));
+    }
+
     const sanitizedRotations = staff.isTvDevice
       ? rotations.map((r) => {
           if (!r?.commander_dealers || typeof r.commander_dealers !== 'object') return r;
@@ -178,7 +182,9 @@ async function getRotations(req, res) {
 
     return res.status(200).json({
       success: true,
-      data: { rotations: sanitizedRotations },
+      data: { rotations: sanitizedRotations,
+        // The room's saved down length, for the pit wallboard.
+        down_minutes: await loadRoomDownMinutes(getSupabase(), venue_id), },
     });
   } catch (error) {
     console.warn('Get rotations error:', error);
@@ -243,6 +249,36 @@ async function createRotation(req, res) {
     for (const field of ['expected_rotation', 'expected_status', 'expected_target_rotation']) {
       if (Object.hasOwn(body, field)) change[field] = body[field];
     }
+    // Seating a dealer at a break table relieves whoever is there: remember
+    // who that is, so they can be sent on their timed break once the move is
+    // written (src/lib/commander/dealerBreakTable.js). A failed read relieves nobody.
+    let relievedAtBreakTable = null;
+    if (table_id && ['assign', 'push'].includes(change.action)) {
+      try {
+        const { data: target, error: targetErr } = await getSupabase()
+          .from('commander_tables')
+          .select('id, table_number, features')
+          .eq('id', table_id)
+          .eq('venue_id', effectiveVenueId)
+          .maybeSingle();
+        if (targetErr) throw targetErr;
+        if (target && isBreakTable(target)) {
+          const { data: seated, error: seatedErr } = await getSupabase()
+            .from('commander_dealer_rotations')
+            .select('id, dealer_id, dealer_name, table_id, table_number')
+            .eq('venue_id', effectiveVenueId)
+            .is('ended_at', null)
+            .or(`table_id.eq.${target.id},table_number.eq.${Number(target.table_number)}`)
+            .order('started_at', { ascending: false })
+            .limit(1);
+          if (seatedErr) throw seatedErr;
+          const current = Array.isArray(seated) ? seated[0] : null;
+          if (current?.dealer_id && String(current.dealer_id) !== String(dealer_id)) relievedAtBreakTable = current;
+        }
+      } catch (readErr) {
+        console.warn('[dealers/rotations] break table read warning:', readErr?.message || readErr);
+      }
+    }
     let committed = false;
     let syncedTableNumber = null;
     const result = await floorTransaction(
@@ -261,7 +297,23 @@ async function createRotation(req, res) {
         }
         return rpcRes;
       },
-      table_id && ['assign', 'push'].includes(change.action) ? 201 : 200
+      table_id && ['assign', 'push'].includes(change.action) ? 201 : 200,
+      async (data) => {
+        if (!relievedAtBreakTable) return;
+        const rest = await sendRelievedDealerToBreak(getSupabase(), {
+          venueId: effectiveVenueId,
+          dealerId: relievedAtBreakTable.dealer_id,
+          rotationId: relievedAtBreakTable.id,
+        });
+        if (rest.onBreak && data && typeof data === 'object') {
+          data.sent_to_break = {
+            id: relievedAtBreakTable.dealer_id,
+            name: relievedAtBreakTable.dealer_name || 'Dealer',
+            break_minutes: BREAK_TABLE_BREAK_MINUTES,
+            break_ends_at: rest.break_ends_at,
+          };
+        }
+      }
     );
     if (committed) {
       broadcastTableSync({
@@ -270,6 +322,9 @@ async function createRotation(req, res) {
         reason: `dealer_rotation_${change.action}`,
         event_type: 'dealer_rotation',
       });
+      // Wall TVs: the same change, on the channel they listen to. Awaited (2 s cap):
+      // a serverless function can stop as soon as its handler returns.
+      await broadcastTvDealerRotation({ venueId: effectiveVenueId, reason: `dealer_rotation_${change.action}` });
     }
     return result;
   } catch (error) {

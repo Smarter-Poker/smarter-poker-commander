@@ -28,6 +28,9 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { denyNonDirector } from '../../../src/lib/commander/tournamentRoles';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { calculateDynamicPoyPoints } from '../../../src/lib/commander/tournamentAnalytics';
+import { computeSeriesLeaderboardPoints } from '../../../src/lib/commander/tournamentOperationsWave5';
+
+const VALID_WAVE5_FORMULAS = new Set(['wsop_weighted', 'flat_finish', 'bounty_bonus']);
 
 const VALID_POINTS_FORMULAS = new Set(['fixed_rank', 'wsop_gpi', 'cardplayer']);
 
@@ -35,12 +38,6 @@ function normalizePointsFormula(raw, fallback = 'fixed_rank') {
     if (raw === undefined || raw === null || raw === '') return fallback;
     const normalized = String(raw).trim().toLowerCase();
     return VALID_POINTS_FORMULAS.has(normalized) ? normalized : null;
-}
-
-function isMissingFormulaColumnError(err) {
-    if (!err) return false;
-    const msg = String(err.message || '');
-    return (err.code === 'PGRST204' || err.code === '42703') && /points_formula/i.test(msg);
 }
 
 let _supabase = null;
@@ -156,9 +153,18 @@ async function listLeaderboards(req, res, staff) {
         const { data, error } = await query;
         if (error) throw error;
 
+        const rawWave5Formula = req.query.formula ? String(req.query.formula).trim().toLowerCase() : 'wsop_weighted';
+        const wave5Formula = VALID_WAVE5_FORMULAS.has(rawWave5Formula) ? rawWave5Formula : 'wsop_weighted';
+
         const boards = data || [];
         if (boards.length === 0) {
-            return res.status(200).json({ success: true, data: { leaderboards: [] } });
+            return res.status(200).json({
+                success: true,
+                data: {
+                    leaderboards: [],
+                    wave5_pots_standings: computeSeriesLeaderboardPoints([], { formula: wave5Formula }),
+                }
+            });
         }
 
         // Paged query for every board's points (chunked by 100 leaderboard ids).
@@ -176,13 +182,10 @@ async function listLeaderboards(req, res, staff) {
             allPoints.push(...chunkPoints);
         }
 
-        const needsDynamicMeta = boards.some((lb) => {
-            const f = requestedFormula || normalizePointsFormula(lb.points_formula, 'fixed_rank') || 'fixed_rank';
-            return f !== 'fixed_rank';
-        });
+        const needsDynamicMeta = Boolean(requestedFormula && requestedFormula !== 'fixed_rank');
 
         const tournamentMap = new Map();
-        if (needsDynamicMeta) {
+        if (needsDynamicMeta || allPoints.length > 0) {
             const tournamentIds = [...new Set(allPoints.map((p) => p.tournament_id).filter(Boolean))];
             for (let i = 0; i < tournamentIds.length; i += 100) {
                 const chunk = tournamentIds.slice(i, i + 100);
@@ -208,20 +211,52 @@ async function listLeaderboards(req, res, staff) {
             byBoard[p.leaderboard_id].push(p);
         });
 
-        const leaderboards = boards.map(lb => {
-            const formula = requestedFormula || normalizePointsFormula(lb.points_formula, 'fixed_rank') || 'fixed_rank';
+        const toWave5Results = (pts) => (pts || []).map((p) => {
+            const meta = p.tournament_id ? tournamentMap.get(String(p.tournament_id)) : null;
             return {
-                ...lb,
-                points_formula: formula,
-                standings: aggregateStandings(byBoard[lb.id] || [], {
-                    formula,
-                    tournamentMap,
-                    customTable: lb.point_structure,
-                })
+                player_id: p.player_id || p.player_name,
+                player_name: p.player_name || 'Player',
+                finish_position: Number(p.finish_position) || 999,
+                field_size: Number(meta?.current_entries) || 20,
+                buyin_amount: Number(meta?.buyin_amount) || 100,
+                bounties_won: Number(p.bounties_won) || 0,
+                bagged_day2: Boolean(p.bagged_day2),
+                payout_amount: Number(p.payout_amount) || 0,
             };
         });
 
-        const responseBody = { success: true, data: { leaderboards } };
+        const leaderboards = boards.map(lb => {
+            // Seasons store no formula; the other two are ways to read a board
+            // (?points_formula=), not something a season is saved with.
+            const formula = requestedFormula || 'fixed_rank';
+            const boardPoints = byBoard[lb.id] || [];
+            return {
+                ...lb,
+                points_formula: formula,
+                standings: aggregateStandings(boardPoints, {
+                    formula,
+                    tournamentMap,
+                    customTable: lb.point_structure,
+                }),
+                wave5_pots_standings: computeSeriesLeaderboardPoints(toWave5Results(boardPoints), {
+                    formula: wave5Formula,
+                }),
+            };
+        });
+
+        const activeBoard = boards.find((b) => b.is_active) || boards[0];
+        const primaryPoints = activeBoard ? (byBoard[activeBoard.id] || []) : allPoints;
+        const wave5PotsStandings = computeSeriesLeaderboardPoints(toWave5Results(primaryPoints), {
+            formula: wave5Formula,
+        });
+
+        const responseBody = {
+            success: true,
+            data: {
+                leaderboards,
+                wave5_pots_standings: wave5PotsStandings,
+            }
+        };
         return res.status(200).json(responseBody);
     } catch (error) {
         try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
@@ -295,6 +330,14 @@ async function createLeaderboard(req, res, staff) {
                 error: { code: 'VALIDATION_ERROR', message: 'points_formula Must Be One Of: fixed_rank, wsop_gpi, cardplayer' }
             });
         }
+        // commander_tournament_leaderboards has nowhere to keep a formula. This
+        // used to drop it and answer that it was saved (2026-12-23).
+        if (resolvedFormula !== 'fixed_rank') {
+            return res.status(400).json({
+                success: false,
+                error: { code: 'FORMULA_NOT_SAVED', message: 'A Season Is Saved With Fixed Points. Choose Another Formula When You View The Leaderboard' }
+            });
+        }
 
         const structure = normalizePointStructure(point_structure);
         if (point_structure !== undefined && structure === null) {
@@ -324,19 +367,11 @@ async function createLeaderboard(req, res, staff) {
             is_active: active
         };
 
-        let insertResult = await getSupabase()
+        const insertResult = await getSupabase()
             .from('commander_tournament_leaderboards')
-            .insert(points_formula !== undefined ? { ...baseRow, points_formula: resolvedFormula } : baseRow)
+            .insert(baseRow)
             .select()
             .maybeSingle();
-
-        if (insertResult.error && points_formula !== undefined && isMissingFormulaColumnError(insertResult.error)) {
-            insertResult = await getSupabase()
-                .from('commander_tournament_leaderboards')
-                .insert(baseRow)
-                .select()
-                .maybeSingle();
-        }
 
         if (insertResult.error) throw insertResult.error;
 
@@ -344,7 +379,7 @@ async function createLeaderboard(req, res, staff) {
             success: true,
             data: {
                 leaderboard: insertResult.data
-                    ? { ...insertResult.data, points_formula: insertResult.data.points_formula || resolvedFormula }
+                    ? { ...insertResult.data, points_formula: 'fixed_rank' }
                     : insertResult.data
             }
         });

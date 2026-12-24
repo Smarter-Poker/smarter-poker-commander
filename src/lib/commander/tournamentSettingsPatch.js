@@ -11,6 +11,9 @@
  * fresh row. settings.clock_state is never accepted here.
  */
 
+import { tournamentShotClockSettingsPatch, tournamentShotClockTransitionError, validateTournamentShotClockSettings } from './tournamentShotClock';
+import { normalizeChestTheme } from './mysteryChestThemes';
+
 export const SETTINGS_PATCH_MAX_KEYS = 10;
 export const SETTINGS_PATCH_MAX_ATTEMPTS = 4;
 const KEY_RE = /^[a-z][a-z0-9_]{0,63}$/;
@@ -28,6 +31,11 @@ export function validateSettingsPatch(raw) {
   }
   const size = JSON.stringify(raw).length;
   if (size > 64 * 1024) return { error: 'Settings Patch Is Too Large' };
+  const shotClockError = validateTournamentShotClockSettings(raw, { allowRemoval: true });
+  if (shotClockError) return { error: shotClockError };
+  if (raw.mystery_chest_theme != null && normalizeChestTheme(raw.mystery_chest_theme) !== raw.mystery_chest_theme) {
+    return { error: 'Invalid Mystery Bounty Theme' };
+  }
   return { patch: { ...raw } };
 }
 
@@ -49,7 +57,7 @@ export async function applyTournamentSettingsPatch(supabase, { tournamentId, ven
   for (let attempt = 0; attempt < SETTINGS_PATCH_MAX_ATTEMPTS; attempt += 1) {
     const { data: row, error: readErr } = await supabase
       .from('commander_tournaments')
-      .select('id, settings, updated_at')
+      .select('id, settings, status, actual_start, updated_at')
       .eq('id', tournamentId)
       .eq('venue_id', venueId)
       .maybeSingle();
@@ -62,16 +70,22 @@ export async function applyTournamentSettingsPatch(supabase, { tournamentId, ven
     let thisPatch = patch;
     if (typeof computePatch === 'function') {
       const fresh = row.settings && typeof row.settings === 'object' && !Array.isArray(row.settings) ? row.settings : {};
-      const checked = validateSettingsPatch(computePatch(fresh));
+      let computed;
+      try { computed = computePatch(fresh); } catch (error) { return { error }; }
+      const checked = validateSettingsPatch(computed);
       if (checked.error) return { error: new Error(checked.error) };
       thisPatch = checked.patch;
     }
-    const next = mergeSettingsPatch(row.settings, thisPatch);
+    const shotClockError = tournamentShotClockTransitionError(row, thisPatch);
+    if (shotClockError) return { error: shotClockError };
+    const next = mergeSettingsPatch(row.settings, tournamentShotClockSettingsPatch(row.settings, thisPatch));
     // Belt and braces: the stored clock state always survives.
     if (row.settings && typeof row.settings === 'object' && row.settings.clock_state !== undefined) {
       next.clock_state = row.settings.clock_state;
     }
-    const stamp = new Date().toISOString();
+    // Always later than the stamp just read. Two saves in the same millisecond
+    // would otherwise carry one stamp, and the second would erase the first.
+    const stamp = new Date(Math.max(Date.now(), (Date.parse(row.updated_at) || 0) + 1)).toISOString();
     let q = supabase
       .from('commander_tournaments')
       .update({ settings: next, updated_at: stamp })

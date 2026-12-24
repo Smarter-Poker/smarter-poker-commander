@@ -189,7 +189,7 @@ export default async function handler(req, res) {
 
     let { data: member, error: memberErr } = await supabase
       .from('commander_members')
-      .select('id, venue_id, member_number, first_name, last_name, email, phone, address, date_of_birth, id_type, id_number, id_state, id_expiry, id_front_storage_path, id_back_storage_path, id_images_captured_at, waiver_signed_at, waiver_version, waiver_signer_name, waiver_signature_storage_path, id_exception_reason, id_exception_approved_by, id_exception_approved_at, photo_url, qr_code, previous_qr_codes, notes, membership_status, membership_active')
+      .select('id, venue_id, user_id, member_number, first_name, last_name, email, phone, address, date_of_birth, id_type, id_number, id_state, id_expiry, id_front_storage_path, id_back_storage_path, id_images_captured_at, waiver_signed_at, waiver_version, waiver_signer_name, waiver_signature_storage_path, id_exception_reason, id_exception_approved_by, id_exception_approved_at, photo_url, qr_code, previous_qr_codes, notes, membership_status, membership_active')
       .eq('id', memberId)
       .maybeSingle();
 
@@ -413,6 +413,99 @@ export default async function handler(req, res) {
         }
       }
       purgedInviteCount = inviteRows.length;
+    }
+
+    // Anonymize PII across all 5 commander_league_* tables for this venue's leagues
+    // while preserving numeric points, event counts, and financial escrow integrity.
+    const memberFullName = [member.first_name, member.last_name].map(s => String(s || '').trim()).filter(Boolean).join(' ');
+    if (typeof supabase.rpc === 'function') {
+      try {
+        const { error: lgRpcErr } = await supabase.rpc('commander_anonymize_league_member', {
+          p_venue_id: venueId,
+          p_member_id: String(member.id),
+          p_user_id: member.user_id ? String(member.user_id) : null,
+          p_full_name: memberFullName || null,
+        });
+        if (lgRpcErr) {
+          console.warn('[compliance/lawful-erasure] league anonymize RPC warning:', lgRpcErr.message || lgRpcErr);
+        }
+      } catch (lgCatch) {
+        console.warn('[compliance/lawful-erasure] league anonymize RPC fallback:', lgCatch?.message || lgCatch);
+      }
+    }
+
+    // Phase 6 GDPR/CCPA secondary-table redaction & suppression BEFORE member
+    // redaction and signed tombstone write (fail-closed on DB errors).
+    const secondaryRedactions = [
+      {
+        code: 'HOST_ALERT_ERASURE_FAILED',
+        message: 'Could Not Redact Host Alert Records; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_host_alerts')
+          .update({ member_name: 'REDACTED ERASURE' })
+          .eq('venue_id', venueId)
+          .eq('member_id', member.id),
+      },
+      {
+        code: 'HOLD_ERASURE_FAILED',
+        message: 'Could Not End Active Membership Holds; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_membership_holds')
+          .update({ ended_early_at: nowIso, reason: 'Lawful Erasure' })
+          .eq('venue_id', venueId)
+          .eq('member_id', member.id)
+          .is('ended_early_at', null),
+      },
+      {
+        code: 'GUEST_PASS_ERASURE_FAILED',
+        message: 'Could Not Redact Guest Pass Records; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_guest_pass_uses')
+          .update({ guest_name: 'REDACTED ERASURE' })
+          .eq('venue_id', venueId)
+          .eq('member_id', member.id),
+      },
+      {
+        code: 'MESSAGE_LOG_ERASURE_FAILED',
+        message: 'Could Not Purge Member Message Logs; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_member_message_log')
+          .delete()
+          .eq('venue_id', venueId)
+          .eq('member_id', member.id),
+      },
+      {
+        code: 'GIFT_PASS_ERASURE_FAILED',
+        message: 'Could Not Redact Gift Pass Purchaser Records; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_membership_gift_passes')
+          .update({ purchaser_name: 'REDACTED ERASURE' })
+          .eq('venue_id', venueId)
+          .eq('purchaser_member_id', member.id),
+      },
+      {
+        code: 'GIFT_PASS_RECIPIENT_ERASURE_FAILED',
+        message: 'Could Not Redact Gift Pass Recipient Records; No Tombstone Was Written',
+        run: () => supabase
+          .from('commander_membership_gift_passes')
+          .update({ recipient_name: 'REDACTED ERASURE' })
+          .eq('venue_id', venueId)
+          .eq('redeemed_by_member_id', member.id),
+      },
+    ];
+    for (const step of secondaryRedactions) {
+      const stepRes = await step.run();
+      if (stepRes?.error) {
+        console.error(`[compliance/lawful-erasure] ${step.code}:`, {
+          venue_id: venueId,
+          member_id: member.id,
+          error: stepRes.error.message || stepRes.error,
+        });
+        return res.status(500).json({
+          success: false,
+          error: { code: step.code, message: step.message },
+        });
+      }
     }
 
     const memberRedactionPatch = {

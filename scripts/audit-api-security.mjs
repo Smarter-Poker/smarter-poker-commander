@@ -76,12 +76,17 @@ const AUTH_GUARD_PATTERNS = [
 // Documented rate-limit exemptions (Law 10: Stripe/Twilio webhooks verify
 // cryptographic signatures first and must not reject burst retries with
 // LIMITS.write; /api/health is polled by watchdogs with a 30s DB cache;
-// /api/internal/login-bridge-probe is gated by CRON_SECRET / HMAC ticket).
+// /api/internal/login-bridge-probe is gated by CRON_SECRET / HMAC ticket;
+// the cashier probe and cage reconciliation (2026-12-18) use the same gate
+// through src/lib/probe/internalJobAuth.js and are fired once an hour / once a
+// night by the hub dispatcher).
 const RATE_LIMIT_EXEMPT_ROUTES = new Set([
   'pages/api/webhooks/stripe/events.js',
   'pages/api/webhooks/twilio/status.js',
   'pages/api/health.js',
   'pages/api/internal/login-bridge-probe.js',
+  'pages/api/internal/cashier-probe.js',
+  'pages/api/internal/cage-reconciliation.js',
 ]);
 
 // Paths explicitly exempted from middleware PIN gate in middleware.ts

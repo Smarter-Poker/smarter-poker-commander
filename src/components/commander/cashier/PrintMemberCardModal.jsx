@@ -15,9 +15,11 @@ import useDebounce from '../../../hooks/useDebounce';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getStaffData } from '../../../lib/commander/clientAuth';
 import { hasRole, PRINT_QUEUE_ROLES, MANAGER_ROLES } from '../../../lib/commander/roleGuard';
-import { apiData, apiError, asArray, readJson } from '../../../lib/commander/apiShape';
+import { apiData, apiError, apiFailed, asArray, readJson } from '../../../lib/commander/apiShape';
 import { qrImageUrl } from '../../../lib/commander/qrSymbol';
 import { resolveEffectiveCardTheme, hydrateMemberCardPrefsFromSettings } from '../../../lib/commander/memberCardPrint';
+import { invalidateMemberScanCache } from '../../../lib/commander/scanCache';
+import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import {
   getMemberCardQrPayload,
   autoPrintMemberCard,
@@ -27,6 +29,8 @@ import {
   setCardCr80PhotoPref,
   resolvePrintableCardPhotoUrl,
 } from './cashierUtils';
+import { SatinDialog } from '../shared/Satin';
+import dlg from './CashierDialogs.module.css';
 
 function splitClubLines(venueName) {
   const words = String(venueName || 'Club Commander').trim().split(/\s+/).filter(Boolean);
@@ -38,6 +42,7 @@ function splitClubLines(venueName) {
 export default function PrintMemberCardModal({
   venueId,
   venueName = '',
+  showClubFeatures = true,
   staffRole = null,
   initialPlayer = null,
   onClose,
@@ -45,6 +50,8 @@ export default function PrintMemberCardModal({
 }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
+  const [searchError, setSearchError] = useState(false);
+  const [searchAttempt, setSearchAttempt] = useState(0);
   const [searchLoading, setSearchLoading] = useState(false);
   const [selectedMember, setSelectedMember] = useState(initialPlayer);
   const [hydrating, setHydrating] = useState(false);
@@ -57,6 +64,36 @@ export default function PrintMemberCardModal({
   const [verifyScanInput, setVerifyScanInput] = useState('');
   const [verifyScanStatus, setVerifyScanStatus] = useState(null); // null | 'ok' | 'mismatch'
   const [copyingPass, setCopyingPass] = useState(false);
+  const [reissuingCard, setReissuingCard] = useState(false);
+
+  const handleRevokeAndReissueCard = async () => {
+    if (!selectedMember?.id || String(selectedMember.id).startsWith('wl-') || reissuingCard) return;
+    setReissuingCard(true);
+    try {
+      const oldQr = selectedMember.qr_code || '';
+      const res = await commanderFetch(`/api/commander/members/${encodeURIComponent(selectedMember.id)}/rotate-qr`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: 'lost_card_reissue' }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        onNotify?.({ type: 'error', text: apiError(json, 'Could Not Revoke And Reissue Card') });
+        return;
+      }
+      const d = apiData(json);
+      const updatedMember = d.member || { ...selectedMember, qr_code: d.qr_code || selectedMember.qr_code, card_version: d.card_version ?? ((selectedMember.card_version || 1) + 1) };
+      if (oldQr) invalidateMemberScanCache(venueId, oldQr);
+      invalidateMemberScanCache(venueId, updatedMember.qr_code);
+      setSelectedMember(updatedMember);
+      broadcastChange('members');
+      onNotify?.({ type: 'success', text: 'Old Card Revoked Instantly - Ready To Print New Card' });
+    } catch {
+      onNotify?.({ type: 'error', text: 'Network Error Revoking Card' });
+    } finally {
+      setReissuingCard(false);
+    }
+  };
   const hydratedMembersRef = useRef(new Map());
   const debouncedQuery = useDebounce(searchQuery, 300);
 
@@ -176,6 +213,7 @@ export default function PrintMemberCardModal({
     if (!venueId) return;
     if (debouncedQuery.trim().length < 2) {
       setSearchResults([]);
+      setSearchError(false);
       return;
     }
     let cancelled = false;
@@ -187,15 +225,23 @@ export default function PrintMemberCardModal({
           {}
         );
         const json = await readJson(res);
-        if (!cancelled) setSearchResults(asArray(json?.data));
+        if (cancelled) return;
+        // A refused or failed search is an error with a retry, never "No Players Found".
+        if (apiFailed(res, json)) {
+          setSearchResults([]);
+          setSearchError(true);
+          return;
+        }
+        setSearchResults(asArray(json?.data));
+        setSearchError(false);
       } catch {
-        if (!cancelled) setSearchResults([]);
+        if (!cancelled) { setSearchResults([]); setSearchError(true); }
       } finally {
         if (!cancelled) setSearchLoading(false);
       }
     })();
     return () => { cancelled = true; };
-  }, [debouncedQuery, venueId]);
+  }, [debouncedQuery, venueId, searchAttempt]);
 
   const qrPayload = getMemberCardQrPayload(selectedMember);
   const resolvedPreviewTheme = useMemo(
@@ -308,6 +354,7 @@ export default function PrintMemberCardModal({
     }
     setPrinting(true);
     try {
+      const earnedBadge = String(selectedMember.earned_tier_label || '').trim().replace(/_/g, ' ');
       const res = await autoPrintMemberCard(selectedMember, {
         venueName: venueName || 'Smarter.Poker',
         format: printPrefs.format,
@@ -316,6 +363,9 @@ export default function PrintMemberCardModal({
         density: printPrefs.density,
         copies: printPrefs.copies,
         includePhoto: includeCr80Photo,
+        // The shared dispatcher forwards this badge to HTML, thermal, native
+        // Brother and queued cards, keeping each output aligned with the preview.
+        ...(!showClubFeatures ? { badgeLabel: earnedBadge || 'PLAYER', earnedTierLabel: earnedBadge } : {}),
         queueFn: canQueuePrintStation && venueId ? async (receipt) => {
           const qRes = await commanderFetch('/api/commander/print-jobs', {
             method: 'POST',
@@ -372,8 +422,15 @@ export default function PrintMemberCardModal({
     : '';
 
   return (
-    <div className="fixed inset-0 bg-black/90 z-50 flex flex-col" onClick={onClose}>
-      <div className="bg-[#0A1829] w-full h-full overflow-y-auto p-5" onClick={e => e.stopPropagation()}>
+    <SatinDialog
+      id="cashier-print-member-card"
+      onDismiss={onClose}
+      disableEscape
+      label="Reprint Or Print Member Card"
+      className={`fixed inset-0 ${dlg.scrim} ${dlg.scrimCover}`}
+      sheetClassName={`${dlg.sheet} ${dlg.sheetMedium}`}
+    >
+      <div className="p-5">
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-lg font-bold text-[#F2F7FF] flex items-center gap-2">
             <Printer className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" /> Reprint / Print Member Card
@@ -541,7 +598,7 @@ export default function PrintMemberCardModal({
                         <p className="text-sm font-bold text-[#F2F7FF] truncate">{name || 'Unknown'}</p>
                         <p className="text-[10px] text-[#BDD0E2]">
                           {m.phone || 'No Phone'}
-                          {m.membership_tier && ` • ${m.membership_tier.charAt(0).toUpperCase() + m.membership_tier.slice(1)} Member`}
+                          {showClubFeatures && m.membership_tier && ` • ${m.membership_tier.charAt(0).toUpperCase() + m.membership_tier.slice(1)} Member`}
                         </p>
                       </div>
                       <Printer className="w-4 h-4 text-[#F2F7FF] shrink-0" aria-hidden="true" />
@@ -551,7 +608,20 @@ export default function PrintMemberCardModal({
               </div>
             )}
 
-            {searchQuery.length >= 2 && searchResults.length === 0 && !searchLoading && (
+            {searchError && searchQuery.length >= 2 && !searchLoading && (
+              <div role="alert" data-testid="print-card-search-error" className="text-center py-6">
+                <p className="text-sm font-semibold text-[#EF4444] mb-3">Could Not Search Players</p>
+                <button
+                  type="button"
+                  onClick={() => setSearchAttempt((n) => n + 1)}
+                  className="min-h-[44px] px-4 rounded-lg bg-[#0C55C0] text-white text-xs font-bold"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+
+            {!searchError && searchQuery.length >= 2 && searchResults.length === 0 && !searchLoading && (
               <div className="text-center py-6">
                 <p className="text-sm text-[#BDD0E2]">No Players Found For &quot;{searchQuery}&quot;</p>
               </div>
@@ -570,12 +640,11 @@ export default function PrintMemberCardModal({
           const stickerBg = isDarkSticker ? '#000000' : '#FFFFFF';
           const stickerFg = isDarkSticker ? '#FFFFFF' : '#000000';
           const clubLines = splitClubLines(venueName || 'Club Commander');
-          const baseTier = String(selectedMember.membership_tier || 'Member').replace(/_/g, ' ').toUpperCase();
-          const earnedUpper = selectedMember.earned_tier_label
-            ? String(selectedMember.earned_tier_label).trim().toUpperCase()
-            : '';
+          const baseTier = showClubFeatures ? String(selectedMember.membership_tier || 'Member').replace(/_/g, ' ').toUpperCase() : 'PLAYER';
+          const earnedLabel = String(selectedMember.earned_tier_label || '').trim();
+          const earnedUpper = (showClubFeatures ? earnedLabel : earnedLabel.replace(/_/g, ' ')).toUpperCase();
           const tierText = earnedUpper
-            ? (selectedMember.membership_tier && String(selectedMember.membership_tier).toLowerCase() !== 'standard' && baseTier !== earnedUpper
+            ? (showClubFeatures && selectedMember.membership_tier && String(selectedMember.membership_tier).toLowerCase() !== 'standard' && baseTier !== earnedUpper
               ? `${baseTier} · ${earnedUpper}`
               : earnedUpper)
             : baseTier;
@@ -693,15 +762,26 @@ export default function PrintMemberCardModal({
                   Change Player
                 </button>
                 {selectedMember?.id && !String(selectedMember.id).startsWith('wl-') && (
-                  <button
-                    type="button"
-                    onClick={handleCopyDigitalPass}
-                    disabled={copyingPass}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#F2F7FF] bg-[#132A42] border border-[#445E77] px-3 py-1 rounded-lg"
-                  >
-                    <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
-                    {copyingPass ? 'Copying...' : 'Copy Digital Pass'}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleCopyDigitalPass}
+                      disabled={copyingPass}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#F2F7FF] bg-[#132A42] border border-[#445E77] px-3 py-1 rounded-lg"
+                    >
+                      <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
+                      {copyingPass ? 'Copying...' : 'Copy Digital Pass'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleRevokeAndReissueCard}
+                      disabled={reissuingCard}
+                      data-testid="revoke-reissue-lost-card-btn"
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#F2F7FF] bg-[#EF4444]/15 border border-[#EF4444]/40 px-3 py-1 rounded-lg"
+                    >
+                      {reissuingCard ? 'Revoking...' : 'Revoke Lost & Reissue'}
+                    </button>
+                  </>
                 )}
               </div>
             </div>
@@ -732,6 +812,6 @@ export default function PrintMemberCardModal({
           );
         })()}
       </div>
-    </div>
+    </SatinDialog>
   );
 }

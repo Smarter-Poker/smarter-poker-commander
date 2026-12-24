@@ -1,3 +1,5 @@
+import { updateTvObservations } from '../../../../src/lib/commander/tvHeartbeatImpressions';
+import { fitsTvConfig } from '../../../../src/lib/commander/tvConfigBudget';
 /**
  * Display Config API
  * GET /api/commander/displays/:deviceId/config - Get display config
@@ -12,7 +14,7 @@ import {
   revokeSingleDeviceCredential,
 } from '../../../../src/lib/commander/deviceCredential';
 import { isInternalPairingRow } from '../../../../src/lib/commander/tvPairing';
-import { denyUnlessRole, DISPLAY_ROLES } from '../../../../src/lib/commander/roleGuard';
+import { denyUnlessRole, DISPLAY_ROLES, MANAGER_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { cleanDeviceType, cleanDisplayMode, cleanRotationScreens, cleanDeviceName } from '../../../../src/lib/commander/displayRegistration';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
@@ -30,8 +32,15 @@ import { TV_ROTATIONS, TV_TEXT_SCALE_PCTS, normalizeOverscanPct, normalizeTvText
 import { sanitizeDisplaySlides } from '../../../../src/lib/commander/tvSlides';
 import { sanitizeWallZoneName, normalizeStaggerIndex } from '../../../../src/lib/commander/tvWallZones';
 import { normalizeTvZone } from '../../../../src/lib/commander/tvZones';
+import { TV_AMBIENT_MODES } from '../../../../src/lib/commander/tvAmbientTheme';
 import { logAction } from '../../../../src/lib/commander/audit';
 import { cleanTvClockView } from '../../../../src/lib/commander/clockTvView';
+import {
+  CLONEABLE_TV_CONFIG_KEYS,
+  sanitizeLocationNote,
+  normalizeSortOrder,
+  pruneRemovedDevicesFromFleetSnapshot,
+} from '../../../../src/lib/commander/tvFleetCleanup';
 import {
   readExpectedUpdatedAt,
   timestampsMatch,
@@ -141,6 +150,40 @@ async function handleGet(req, res, deviceId, staff) {
           error: { code: 'WRONG_DEVICE', message: 'This TV Can Only Read Its Own Configuration' }
         });
       }
+
+      // Paired TV read-only PA telemetry heartbeat persistence (?audio_blocked=1|0&drift_ms=...&last_pa_played_at=...)
+      const q = req.query || {};
+      const hasTelemetryQuery = q.audio_blocked !== undefined || q.drift_ms !== undefined || q.last_pa_played_at !== undefined;
+      if (hasTelemetryQuery) {
+        const curCfg = display.config && typeof display.config === 'object' && !Array.isArray(display.config)
+          ? display.config
+          : {};
+        const telemetryPatch = {};
+        if (q.audio_blocked !== undefined) {
+          const rawAb = String(q.audio_blocked).trim().toLowerCase();
+          if (rawAb === '1' || rawAb === 'true') telemetryPatch.audio_blocked = true;
+          else if (rawAb === '0' || rawAb === 'false') telemetryPatch.audio_blocked = false;
+        }
+        if (q.drift_ms !== undefined && q.drift_ms !== '') {
+          const rawDrift = Number(q.drift_ms);
+          if (Number.isFinite(rawDrift)) {
+            telemetryPatch.drift_ms = Math.max(-300000, Math.min(300000, Math.round(rawDrift)));
+          }
+        }
+        if (q.last_pa_played_at !== undefined && q.last_pa_played_at !== '') {
+          const parsedMs = Date.parse(String(q.last_pa_played_at));
+          if (Number.isFinite(parsedMs)) {
+            telemetryPatch.last_pa_played_at = new Date(parsedMs).toISOString();
+          }
+        }
+        const changed = Object.entries(telemetryPatch).some(([k, v]) => curCfg[k] !== v);
+        if (changed) {
+          // Reading PA settings cannot mark a TV online or overwrite a newer room edit.
+          if (await updateTvObservations(getSupabase(), display, telemetryPatch)) {
+            display.config = { ...curCfg, ...telemetryPatch };
+          }
+        }
+      }
     }
 
     // 2026-12-11 (lane 2): the TV's time-of-day schedule is evaluated here,
@@ -157,13 +200,16 @@ async function handleGet(req, res, deviceId, staff) {
     evaluated.low_bandwidth_mode = false;
     const { data: vSettings, error: vSetErr } = await getSupabase()
       .from('commander_venue_settings')
-      .select('room_open, desk_customization')
+      .select('room_open, tv_automation:desk_customization->tc_config->tv_automation')
       .eq('venue_id', display.venue_id)
       .maybeSingle();
     if (vSetErr) {
       console.warn('[displays/config] venue settings lookup warning:', vSetErr.message || vSetErr);
     } else if (vSettings) {
-      const tvAuto = vSettings?.desk_customization?.tc_config?.tv_automation;
+      const tvAuto =
+        vSettings?.tv_automation !== undefined
+          ? vSettings.tv_automation
+          : vSettings?.desk_customization?.tc_config?.tv_automation;
       if (!evaluated.dimmed && vSettings.room_open === false && tvAuto?.auto_dim_when_room_closed === true) {
         evaluated.dimmed = true;
         evaluated.auto_dimmed_by_room_close = true;
@@ -173,11 +219,59 @@ async function handleGet(req, res, deviceId, staff) {
       }
     }
 
+    // Automatic Primary Audio Failover Leader Election: when a room locks PA audio
+    // to a designated Primary Audio TV (`primary_audio_only === true`) and every
+    // configured Primary TV has been offline for >180s, deterministically elect
+    // one online room TV (`telemetry.audio_unlocked === true` first, then
+    // `String(device_id)` ascending) so the room never goes silent and never echoes.
+    evaluated.failover_primary_audio = false;
+    if (evaluated.config?.primary_audio_only === true && evaluated.config?.primary_audio !== true) {
+      const { data: venueDisplays, error: failoverErr } = await getSupabase()
+        .from('commander_table_displays')
+        .select('device_id, device_type, last_heartbeat, config')
+        .eq('venue_id', display.venue_id);
+      if (failoverErr) {
+        console.warn('[displays/config] primary audio failover lookup warning:', failoverErr.message || failoverErr);
+      } else if (Array.isArray(venueDisplays)) {
+        const nowMs = Date.now();
+        const FAILOVER_ONLINE_WINDOW_MS = 180_000;
+        const isRoomTvRow = (row) => (
+          Boolean(row)
+          && !isInternalPairingRow(row)
+          && ['tv', 'monitor', 'projector'].includes(String(row.device_type || '').toLowerCase())
+        );
+        const isOnlineRoomTv = (row) => {
+          if (!isRoomTvRow(row)) return false;
+          const hbMs = row.last_heartbeat ? new Date(row.last_heartbeat).getTime() : NaN;
+          return Number.isFinite(hbMs) && (nowMs - hbMs) <= FAILOVER_ONLINE_WINDOW_MS;
+        };
+        const venueTvs = venueDisplays.filter(isRoomTvRow);
+        const primaryTvs = venueTvs.filter((row) => row.config?.primary_audio === true);
+        if (primaryTvs.length > 0 && !primaryTvs.some(isOnlineRoomTv)) {
+          const onlineCandidates = venueTvs
+            .filter(isOnlineRoomTv)
+            .sort((a, b) => {
+              const aUnlocked = a.config?.telemetry?.audio_unlocked === true ? 1 : 0;
+              const bUnlocked = b.config?.telemetry?.audio_unlocked === true ? 1 : 0;
+              if (bUnlocked !== aUnlocked) return bUnlocked - aUnlocked;
+              const idA = String(a.device_id || '');
+              const idB = String(b.device_id || '');
+              return idA < idB ? -1 : (idA > idB ? 1 : 0);
+            });
+          const leader = onlineCandidates[0] || null;
+          if (leader && String(leader.device_id) === String(display.device_id)) {
+            evaluated.failover_primary_audio = true;
+          }
+        }
+      }
+    }
+
     return res.status(200).json({
       success: true,
       data: {
         display: {
           ...evaluated,
+          failover_primary_audio: Boolean(evaluated.failover_primary_audio),
           time_zone: timeZone,
         },
       },
@@ -209,7 +303,7 @@ async function handlePatch(req, res, deviceId, staff) {
     // venue - a valid session at any venue could previously edit any display.
     const { data: existing, error: loadError } = await getSupabase()
       .from('commander_table_displays')
-      .select('id, venue_id, device_id, device_type, config, display_mode, rotation_screens, rotation_interval, clock_tournament_id, updated_at')
+      .select('id, venue_id, device_id, device_name, device_type, config, display_mode, rotation_screens, rotation_interval, clock_tournament_id, assignment_locked, assignment_version, updated_at')
       .eq('device_id', deviceId)
       .maybeSingle();
 
@@ -230,7 +324,9 @@ async function handlePatch(req, res, deviceId, staff) {
     if (denyCrossVenue(res, staff, existing, 'Display')) return;
 
     const expectedUpdatedAt = readExpectedUpdatedAt(body, req.headers);
-    if (expectedUpdatedAt && !timestampsMatch(existing.updated_at, expectedUpdatedAt)) {
+    const expectedVersion = body.expected_assignment_version;
+    if ((expectedVersion !== undefined && expectedVersion !== existing.assignment_version)
+      || (expectedUpdatedAt && !timestampsMatch(existing.updated_at, expectedUpdatedAt))) {
       return sendConcurrentModification(res, existing.updated_at || null);
     }
 
@@ -266,6 +362,11 @@ async function handlePatch(req, res, deviceId, staff) {
     // display_mode, so only the known device types, modes and screens are
     // stored (the same lists POST /api/displays applies).
     const bad = (message) => res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message } });
+    if (body.assignment_locked !== undefined) {
+      if (denyUnlessRole(res, staff, MANAGER_ROLES, 'Locking TV Assignments')) return;
+      if (typeof body.assignment_locked !== 'boolean') return bad('Invalid Assignment Lock');
+      updates.assignment_locked = body.assignment_locked;
+    }
     if (body.clock_tournament_id !== undefined) {
       const eventId = body.clock_tournament_id;
       if (eventId !== null) {
@@ -313,6 +414,22 @@ async function handlePatch(req, res, deviceId, staff) {
       ? (updates.config || {})
       : (existing.config && typeof existing.config === 'object' && !Array.isArray(existing.config) ? existing.config : {});
     let nextConfig = null;
+    if (body.floor_table_id !== undefined) {
+      nextConfig = { ...baseConfig };
+      if (body.floor_table_id === null) delete nextConfig.floor_table_id;
+      else {
+        if (typeof body.floor_table_id !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(body.floor_table_id)) return bad('Invalid Table');
+        const { data: table, error } = await getSupabase().from('commander_tables')
+          .select('id').eq('id', body.floor_table_id).eq('venue_id', existing.venue_id).maybeSingle();
+        if (error) throw error;
+        if (!table) return bad('Table Unavailable In This Venue');
+        nextConfig.floor_table_id = table.id;
+      }
+    }
+    if (body.ambient_mode !== undefined) {
+      if (!TV_AMBIENT_MODES.includes(body.ambient_mode)) return bad('Invalid Ambient Mode');
+      nextConfig = { ...(nextConfig || baseConfig), ambient_mode: body.ambient_mode };
+    }
     if (body.tv_schedule !== undefined) {
       const cleaned = cleanTvSchedule(body.tv_schedule);
       if (cleaned.error) return bad(cleaned.error);
@@ -529,6 +646,36 @@ async function handlePatch(req, res, deviceId, staff) {
     if (body.test_audio === true || body.action === 'test_audio') {
       nextConfig = { ...(nextConfig || baseConfig), audio_test_nonce: Date.now() };
     }
+    if (body.pa_volume !== undefined) {
+      const rawVol = Number(body.pa_volume);
+      if (typeof body.pa_volume === 'boolean' || !Number.isFinite(rawVol) || rawVol < 0 || rawVol > 100) {
+        return bad('PA Volume Must Be An Integer Between 0 And 100');
+      }
+      nextConfig = { ...(nextConfig || baseConfig), pa_volume: Math.round(rawVol) };
+    }
+    if (body.pa_muted !== undefined) {
+      if (typeof body.pa_muted !== 'boolean') {
+        return bad('PA Muted Must Be True Or False');
+      }
+      nextConfig = { ...(nextConfig || baseConfig), pa_muted: body.pa_muted };
+    }
+    if (body.pa_eq_preset !== undefined) {
+      const eq = String(body.pa_eq_preset || '').trim().toLowerCase();
+      if (!['standard', 'crowded_room', 'large_hall'].includes(eq)) {
+        return bad('PA EQ Preset Must Be Standard, Crowded Room, Or Large Hall');
+      }
+      nextConfig = { ...(nextConfig || baseConfig), pa_eq_preset: eq };
+    }
+    if (body.pa_chime_preset !== undefined) {
+      const chime = String(body.pa_chime_preset || '').trim().toLowerCase();
+      if (!['none', 'classic_chime', 'wsop_bell', 'soft_gong'].includes(chime)) {
+        return bad('PA Chime Preset Must Be None, Classic Chime, WSOP Bell, Or Soft Gong');
+      }
+      nextConfig = { ...(nextConfig || baseConfig), pa_chime_preset: chime };
+    }
+    if (body.trigger_test_chime === true) {
+      nextConfig = { ...(nextConfig || baseConfig), remote_chime_nonce: String(Date.now()) };
+    }
     const isHardRepair = body.hard_repair === true || body.action === 'hard_repair';
     if (isHardRepair) {
       nextConfig = { ...(nextConfig || baseConfig), hard_repair_nonce: Date.now() };
@@ -562,12 +709,7 @@ async function handlePatch(req, res, deviceId, staff) {
       const srcCfg = srcRow.config && typeof srcRow.config === 'object' && !Array.isArray(srcRow.config)
         ? srcRow.config
         : {};
-      const CLONEABLE_KEYS = [
-        'orientation', 'rotation_deg', 'overscan_pct', 'text_scale', 'zone', 'dim_mode',
-        'wall_slice', 'fallback_screen', 'theme_override', 'tv_schedule', 'standard',
-        'audio_chimes', 'voice_callouts', 'audio_profile', 'sync_playlist',
-        'playlist_offset', 'stream_overlay', 'custom_slides', 'clock_view',
-      ];
+      const CLONEABLE_KEYS = CLONEABLE_TV_CONFIG_KEYS;
       const merged = { ...(nextConfig || baseConfig) };
       for (const k of CLONEABLE_KEYS) {
         if (srcCfg[k] !== undefined) merged[k] = srcCfg[k];
@@ -585,6 +727,18 @@ async function handlePatch(req, res, deviceId, staff) {
     }
     if (body.voice_callouts !== undefined) {
       nextConfig = { ...(nextConfig || baseConfig), voice_callouts: Boolean(body.voice_callouts) };
+    }
+    if (body.zone_voice !== undefined) {
+      nextConfig = { ...(nextConfig || baseConfig) };
+      if (body.zone_voice === null || body.zone_voice === '') {
+        delete nextConfig.zone_voice;
+      } else {
+        const cleanZoneVoice = String(body.zone_voice || '').trim().toLowerCase();
+        if (!['gideon', 'helena', 'fraser', 'mateo'].includes(cleanZoneVoice)) {
+          return bad('Zone Voice Must Be Gideon, Helena, Fraser, Or Mateo');
+        }
+        nextConfig.zone_voice = cleanZoneVoice;
+      }
     }
     const primaryAudioRequested = body.primary_audio !== undefined;
     const primaryAudioValue = Boolean(body.primary_audio);
@@ -654,6 +808,22 @@ async function handlePatch(req, res, deviceId, staff) {
       if (view) nextConfig.clock_view = view;
       else delete nextConfig.clock_view;
     }
+    if (body.location_note !== undefined) {
+      nextConfig = { ...(nextConfig || baseConfig) };
+      const cleanedNote = sanitizeLocationNote(body.location_note);
+      if (cleanedNote) nextConfig.location_note = cleanedNote;
+      else delete nextConfig.location_note;
+    }
+    if (body.sort_order !== undefined) {
+      if (body.sort_order === null || body.sort_order === '') {
+        nextConfig = { ...(nextConfig || baseConfig) };
+        delete nextConfig.sort_order;
+      } else {
+        const ord = normalizeSortOrder(body.sort_order);
+        if (ord === null) return bad('Sort Order Must Be A Valid Number');
+        nextConfig = { ...(nextConfig || baseConfig), sort_order: ord };
+      }
+    }
     if (body.custom_slides !== undefined) {
       if (body.custom_slides === null) {
         nextConfig = { ...(nextConfig || baseConfig) };
@@ -670,7 +840,7 @@ async function handlePatch(req, res, deviceId, staff) {
       nextConfig = { ...(nextConfig || baseConfig), schedule_hold_at: new Date().toISOString() };
     }
     if (nextConfig) {
-      if (JSON.stringify(nextConfig).length > 8000) return bad('Invalid Display Config');
+      if (!fitsTvConfig(nextConfig)) return bad('Invalid Display Config');
       updates.config = nextConfig;
     }
 
@@ -681,6 +851,12 @@ async function handlePatch(req, res, deviceId, staff) {
       });
     }
 
+    const assignmentChanged = ['display_mode', 'clock_tournament_id', 'rotation_interval', 'rotation_screens']
+      .some(key => key in updates && JSON.stringify(updates[key]) !== JSON.stringify(existing[key]))
+      || (updates.config && JSON.stringify(updates.config.tv_schedule) !== JSON.stringify(existing.config?.tv_schedule));
+    const locked = () => res.status(409).json({ success: false, error: {
+      code: 'TV_LOCKED', message: 'A Manager Must Unlock This TV Before Changing Its Screen' } });
+    if (assignmentChanged && existing.assignment_locked) return locked();
     updates.updated_at = nextUpdatedAt(existing.updated_at);
 
     let updateQuery = getSupabase()
@@ -688,6 +864,7 @@ async function handlePatch(req, res, deviceId, staff) {
       .update(updates)
       .eq('device_id', deviceId)
       .eq('venue_id', existing.venue_id);
+    if (expectedVersion !== undefined) updateQuery = updateQuery.eq('assignment_version', expectedVersion);
     if (expectedUpdatedAt) {
       updateQuery = updateQuery.eq('updated_at', existing.updated_at);
     }
@@ -696,6 +873,7 @@ async function handlePatch(req, res, deviceId, staff) {
       .maybeSingle();
 
     if (error) {
+      if (error.code === 'PT409') return locked();
       console.warn('Update config DB error:', error.message || error);
       return res.status(500).json({
         success: false,
@@ -704,7 +882,7 @@ async function handlePatch(req, res, deviceId, staff) {
     }
 
     if (!display) {
-      if (expectedUpdatedAt) {
+      if (expectedUpdatedAt || expectedVersion !== undefined) {
         const { data: freshRow, error: freshErr } = await getSupabase()
           .from('commander_table_displays')
           .select('updated_at')
@@ -860,6 +1038,33 @@ async function handlePatch(req, res, deviceId, staff) {
         );
       } catch { /* non-fatal audit warning */ }
     }
+    if (assignmentChanged || (updates.assignment_locked !== undefined && updates.assignment_locked !== existing.assignment_locked)) {
+      const action = updates.assignment_locked === undefined ? 'tv_assignment_changed'
+        : updates.assignment_locked ? 'tv_assignment_locked' : 'tv_assignment_unlocked';
+      try {
+        await logAction({ action, category: 'settings' }, {
+          venueId: existing.venue_id, staffId: staff?.id || null, targetType: 'commander_device',
+          targetId: display.device_id, targetName: display.device_name || display.device_id, req,
+          metadata: { previous_mode: existing.display_mode, display_mode: display.display_mode, tournament_id: display.clock_tournament_id },
+        });
+      } catch (err) { console.warn('[displays/config] assignment audit failed', err?.message); }
+    }
+    if (updates.device_name !== undefined && updates.device_name !== existing.device_name) {
+      try {
+        await logAction(
+          { action: 'tv_renamed', category: 'settings' },
+          {
+            venueId: existing.venue_id,
+            staffId: staff?.id || null,
+            targetType: 'commander_device',
+            targetId: display.device_id,
+            targetName: display.device_name || display.device_id,
+            metadata: { previous_name: existing.device_name || '', new_name: display.device_name || '' },
+            req,
+          }
+        );
+      } catch { /* non-fatal audit warning */ }
+    }
 
     return res.status(200).json({
       success: true,
@@ -903,13 +1108,20 @@ async function handleDelete(req, res, deviceId, staff) {
     }
     if (denyCrossVenue(res, staff, existing, 'Display')) return;
 
-    const { error } = await getSupabase()
+    const { data: deletedRows, error } = await getSupabase()
       .from('commander_table_displays')
       .delete()
       .eq('device_id', deviceId)
-      .eq('venue_id', existing.venue_id);
+      .eq('venue_id', existing.venue_id)
+      .select('id, device_id');
 
     if (error) throw error;
+    if (!Array.isArray(deletedRows) || deletedRows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Display Not Found' }
+      });
+    }
 
     // Immediately revoke any pairing credential issued for this wall TV (both /commander/displays/pair
     // config.pairing_id and /tv deviceId-based pairing_id) so an unpaired screen loses API access.
@@ -958,6 +1170,10 @@ async function handleDelete(req, res, deviceId, staff) {
       }
     }
 
+    await pruneRemovedDevicesFromFleetSnapshot(getSupabase(), existing.venue_id, [existing.device_id], {
+      updatedBy: staff?.id || null,
+    });
+
     try {
       await logAction(
         { action: 'tv_deleted', category: 'settings' },
@@ -975,7 +1191,7 @@ async function handleDelete(req, res, deviceId, staff) {
 
     return res.status(200).json({
       success: true,
-      data: { message: 'Display Removed' }
+      data: { message: 'Display Removed', device_id: existing.device_id }
     });
   } catch (error) {
       try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }

@@ -8,6 +8,8 @@
  * payment, or one Stripe gave up retrying, needs payment (past_due); one that
  * never got started is canceled.
  */
+import { invalidateCommanderStaffCache } from './auth';
+
 const STATUS = {
   active: 'active',
   trialing: 'trialing',
@@ -102,6 +104,7 @@ export async function applySubscription(sb, venueId, sub, extra = {}) {
   if (rows && rows.length) {
     const { error: upErr } = await sb.from('commander_subscriptions').update(patch).eq('venue_id', id);
     if (upErr) return { ok: false, error: upErr.message };
+    invalidateCommanderStaffCache({ venueId: id });
     return { ok: true, status: patch.status };
   }
   const { owner, error: ownerErr } = await ownerFor(sb, id);
@@ -109,6 +112,7 @@ export async function applySubscription(sb, venueId, sub, extra = {}) {
   if (!owner) return { ok: false, error: 'Room Has No Owner Account' };
   const { error: insErr } = await sb.from('commander_subscriptions').insert({ venue_id: id, owner_id: owner, ...patch });
   if (insErr) return { ok: false, error: insErr.message };
+  invalidateCommanderStaffCache({ userId: owner, venueId: id });
   return { ok: true, status: patch.status };
 }
 
@@ -133,5 +137,6 @@ export async function applyInvoice(sb, venueId, invoice, type) {
   if (invoice.subscription_id) q = q.eq('stripe_subscription_id', invoice.subscription_id);
   const { error } = await q;
   if (error) return { ok: false, error: error.message };
+  invalidateCommanderStaffCache({ venueId: id });
   return { ok: true, status: patch.status };
 }

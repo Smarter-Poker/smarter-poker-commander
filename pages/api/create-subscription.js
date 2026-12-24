@@ -4,6 +4,7 @@ import { createClient } from '../../src/lib/supabaseServerClient';
 import Stripe from 'stripe';
 import { checkMemoryRateLimit } from '../../src/lib/commander/rateLimit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
+import { trustedClientAddress } from '../../src/lib/trustedClientAddress';
 import { normalizeThemeChoice, normalizeVenueThemeConfig } from '@smarter-poker/commander-shared/lib/commander/themeMode';
 import {
   parseRewardRules,
@@ -23,6 +24,8 @@ import { callBilling } from '../../src/lib/commander/billingRelay';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { verifyPhoneProof } from '../../src/lib/commander/phoneProof';
 import { ensureVenueSocialPage } from '../../src/lib/commander/clubAccountLink';
+import { invalidateCommanderStaffCache } from '../../src/lib/commander/auth';
+import { clearVenueTimeZoneCache } from '../../src/lib/commander/venueTimeZone';
 // Note: No auth guard - this route is called during REGISTRATION before any session exists.
 // It creates the user account itself, so no pre-existing auth is possible.
 // What it may NOT do is attach a room that already has an owner to the caller:
@@ -97,24 +100,73 @@ const VENUE_TAKEN_MESSAGE = 'This Venue Is Already Registered On Club Commander.
  *
  * Returns { venue: null } | { venue, owned: boolean } | { refuse: { status, body } }.
  */
-export async function resolveVenueClaim(sb, { name, address, callerId }) {
+export async function resolveVenueClaim(sb, { name, address, callerId, venueId = null }) {
   const dbError = { refuse: { status: 500, body: { error: 'Database Error' } } };
   const taken = { refuse: { status: 409, body: { error: VENUE_TAKEN_MESSAGE, code: 'VENUE_ALREADY_CLAIMED' } } };
-  if (!address) return { venue: null };
+  const hasExplicitVenueId = venueId !== null && venueId !== undefined && String(venueId).trim() !== '';
+  const parsedVenueId = hasExplicitVenueId && /^\d+$/.test(String(venueId).trim())
+    ? Number.parseInt(String(venueId).trim(), 10)
+    : null;
 
-  const { data: rows, error } = await sb
-    .from('poker_venues')
-    .select('id, claimed_by, is_claimed')
-    .eq('name', name)
-    .eq('address', address)
-    .limit(5);
+  if (hasExplicitVenueId && (parsedVenueId == null || parsedVenueId <= 0)) {
+    return {
+      refuse: {
+        status: 400,
+        body: { error: 'Invalid Venue ID', code: 'INVALID_VENUE_ID' },
+      },
+    };
+  }
+
+  let rows = null;
+  let error = null;
+  if (parsedVenueId != null && parsedVenueId > 0) {
+    const byId = await sb
+      .from('poker_venues')
+      .select('id, claimed_by, is_claimed, is_active, is_suppressed, canonical_venue_id, commander_activated_at, email, phone, website, poker_tables, games_offered, address, city, state, zip')
+      .eq('id', parsedVenueId)
+      .limit(2);
+    rows = byId.data;
+    error = byId.error;
+  } else {
+    if (!address) return { venue: null };
+    const byNameAddr = await sb
+      .from('poker_venues')
+      .select('id, claimed_by, is_claimed, is_active, is_suppressed, canonical_venue_id, commander_activated_at, email, phone, website, poker_tables, games_offered, address, city, state, zip')
+      .eq('name', name)
+      .eq('address', address)
+      .limit(5);
+    rows = byNameAddr.data;
+    error = byNameAddr.error;
+  }
   if (error) {
     console.error('[create-subscription] Venue lookup error:', error.message || error);
     return dbError;
   }
-  if (!rows || rows.length === 0) return { venue: null };
+  if (!rows || rows.length === 0) {
+    if (hasExplicitVenueId) {
+      return {
+        refuse: {
+          status: 404,
+          body: { error: 'Poker Near Me Listing Not Found', code: 'VENUE_NOT_FOUND' },
+        },
+      };
+    }
+    return { venue: null };
+  }
   if (rows.length > 1) return taken;
   const venue = rows[0];
+
+  if (venue.is_suppressed === true || venue.is_active === false || venue.canonical_venue_id != null) {
+    return {
+      refuse: {
+        status: 409,
+        body: {
+          error: 'This Poker Near Me Listing Is Inactive Or Merged And Cannot Be Claimed.',
+          code: 'VENUE_INELIGIBLE',
+        },
+      },
+    };
+  }
 
   const [subsRes, staffRes] = await Promise.all([
     sb.from('commander_subscriptions').select('id, owner_id').eq('venue_id', venue.id).limit(20),
@@ -208,8 +260,7 @@ export default async function handler(req, res) {
     }
 
     // Rate limit: 3 subscription attempts per minute per IP
-    const fwd = req.headers['x-forwarded-for'];
-    const ip = fwd ? fwd.split(',')[0].trim() : req.socket?.remoteAddress || '0';
+    const ip = trustedClientAddress(req);
     const rl = checkMemoryRateLimit(`sub:${ip}`, 3, 60000);
     if (!rl.allowed) { return res.status(429).json({ error: 'Too Many Requests. Please Try Again Shortly.' }); }
 
@@ -264,12 +315,39 @@ export default async function handler(req, res) {
     let venueId = null;
     let createdUser = false;
     let createdVenue = false;
+    let claimedExistingVenue = false;
+    let existingVenueRollbackSnapshot = null;
 
     const doRollback = async () => {
       try {
         if (createdVenue && venueId) {
           console.warn('[Rollback] Deleting orphaned venue:', venueId);
           noteWrite(await getSupabase().from('poker_venues').delete().eq('id', venueId), 'create-subscription:poker_venues.delete');
+          clearVenueTimeZoneCache(venueId);
+        } else if (claimedExistingVenue && venueId && userId) {
+          console.warn('[Rollback] Reverting claimed existing venue:', venueId);
+          noteWrite(await getSupabase().from('poker_venues').update({
+            claimed_by: null,
+            claimed_at: null,
+            is_claimed: false,
+            commander_enabled: false,
+            commander_tier: null,
+            commander_activated_at: existingVenueRollbackSnapshot?.commander_activated_at ?? null,
+            registration_completed_at: null,
+            onboarding_step: null,
+            ...(existingVenueRollbackSnapshot ? {
+              email: existingVenueRollbackSnapshot.email ?? null,
+              phone: existingVenueRollbackSnapshot.phone ?? null,
+              website: existingVenueRollbackSnapshot.website ?? null,
+              poker_tables: existingVenueRollbackSnapshot.poker_tables ?? null,
+              games_offered: existingVenueRollbackSnapshot.games_offered ?? null,
+              address: existingVenueRollbackSnapshot.address ?? null,
+              city: existingVenueRollbackSnapshot.city ?? null,
+              state: existingVenueRollbackSnapshot.state ?? null,
+              zip: existingVenueRollbackSnapshot.zip ?? null,
+            } : {}),
+          }).eq('id', venueId).eq('claimed_by', userId), 'create-subscription:poker_venues.unclaim');
+          clearVenueTimeZoneCache(venueId);
         }
         if (createdUser && userId) {
           console.warn('[Rollback] Deleting orphaned user:', userId);
@@ -332,8 +410,13 @@ export default async function handler(req, res) {
           addrQuery = addrQuery.ilike('state', clubInfo.state.trim());
         }
         const { data: existingAddrVenue } = await addrQuery.limit(1);
+        const requestedVenueIdEarly = req.body?.venue_id ?? req.body?.venueId ?? clubInfo?.venue_id ?? null;
+        const isOwnerReclaimingSameVenue = existingAccount
+          && requestedVenueIdEarly != null
+          && existingAddrVenue?.[0]?.id != null
+          && String(existingAddrVenue[0].id) === String(requestedVenueIdEarly).trim();
 
-        if (existingAddrVenue && existingAddrVenue.length > 0) {
+        if (existingAddrVenue && existingAddrVenue.length > 0 && !isOwnerReclaimingSameVenue) {
           return res.status(400).json({
             error: `A Club Commander Venue Already Exists At This Address (${existingAddrVenue[0].name}). Please Sign In Instead.`
           });
@@ -377,10 +460,12 @@ export default async function handler(req, res) {
       const venueCity = clubInfo.city?.trim() || null;
       const venueState = clubInfo.state?.trim() || null;
       const venueZip = clubInfo.zip?.trim() || null;
+      const requestedVenueId = req.body?.venue_id ?? req.body?.venueId ?? clubInfo?.venue_id ?? null;
       const claim = await resolveVenueClaim(getSupabase(), {
         name: clubInfo.name,
         address: venueAddress,
         callerId: existingAccount ? userId : null,
+        venueId: requestedVenueId,
       });
       if (claim.refuse) return res.status(claim.refuse.status).json(claim.refuse.body);
       const existingVenue = claim.venue;
@@ -446,19 +531,38 @@ export default async function handler(req, res) {
       // existingVenue was resolved, and its ownership decided, above.
       if (existingVenue) {
         venueId = existingVenue.id;
+        existingVenueRollbackSnapshot = {
+          commander_activated_at: existingVenue.commander_activated_at ?? null,
+          email: existingVenue.email ?? null,
+          phone: existingVenue.phone ?? null,
+          website: existingVenue.website ?? null,
+          poker_tables: existingVenue.poker_tables ?? null,
+          games_offered: existingVenue.games_offered ?? null,
+          address: existingVenue.address ?? null,
+          city: existingVenue.city ?? null,
+          state: existingVenue.state ?? null,
+          zip: existingVenue.zip ?? null,
+        };
         const nowIso = new Date().toISOString();
+        const parsedTables = Number.parseInt(clubInfo.tables, 10);
+        // Never overwrite existing PNM directory metadata with empty/null form values.
         const venuePatch = {
           is_claimed: true,
           commander_enabled: true,
           commander_tier: tier,
-          commander_activated_at: nowIso,
-          phone: clubInfo.phone,
-          email: clubInfo.email || email,
-          website: clubInfo.website || null,
-          poker_tables: parseInt(clubInfo.tables) || null,
-          games_offered: clubInfo.gamesOffered,
+          ...(!existingVenue.commander_activated_at ? { commander_activated_at: nowIso } : {}),
+          ...(clubInfo.email && String(clubInfo.email).trim()
+            ? { email: String(clubInfo.email).trim() }
+            : (!existingVenue.email && email ? { email } : {})),
           registration_completed_at: nowIso,
           onboarding_step: 5,
+          ...(clubInfo.phone && String(clubInfo.phone).trim() ? { phone: String(clubInfo.phone).trim() } : {}),
+          ...(clubInfo.website && String(clubInfo.website).trim() ? { website: String(clubInfo.website).trim() } : {}),
+          ...(Number.isInteger(parsedTables) && parsedTables > 0 ? { poker_tables: parsedTables } : {}),
+          ...(Array.isArray(clubInfo.gamesOffered) && clubInfo.gamesOffered.length > 0 ? { games_offered: clubInfo.gamesOffered } : {}),
+          ...(venueAddress ? { address: venueAddress } : {}),
+          ...(venueCity ? { city: venueCity } : {}),
+          ...(venueState ? { state: venueState.toUpperCase() } : {}),
           ...(venueZip ? { zip: venueZip } : {}),
         };
         if (claim.owned) {
@@ -482,8 +586,14 @@ export default async function handler(req, res) {
             await doRollback();
             return res.status(409).json({ error: VENUE_TAKEN_MESSAGE, code: 'VENUE_ALREADY_CLAIMED' });
           }
+          claimedExistingVenue = true;
         }
       } else {
+        const resolvedVenueType = tier === 'charity'
+          ? 'charity'
+          : tier === 'home_game'
+            ? 'home_game'
+            : 'poker_room';
         const venueInsert = {
           name: clubInfo.name,
           phone: clubInfo.phone || ownerInfo.phone,
@@ -491,7 +601,7 @@ export default async function handler(req, res) {
           website: clubInfo.website || null,
           poker_tables: parseInt(clubInfo.tables) || null,
           games_offered: clubInfo.gamesOffered,
-          venue_type: 'poker_room',
+          venue_type: resolvedVenueType,
           is_active: true,
           is_claimed: true,
           claimed_by: userId,
@@ -529,6 +639,10 @@ export default async function handler(req, res) {
 
         venueId = newVenue.id;
         createdVenue = true;
+      }
+
+      if (venueId) {
+        clearVenueTimeZoneCache(venueId);
       }
 
       // ─── Free Trial Eligibility Check (Anti-Fraud) ───────────────────
@@ -727,6 +841,12 @@ export default async function handler(req, res) {
           .eq('id', existingStaff.id), 'create-subscription:commander_staff.update');
       }
 
+      invalidateCommanderStaffCache({
+        staffId: existingStaff?.id,
+        userId,
+        venueId,
+      });
+
       // ─── 5.5 Auto-provision tables ─────────────────────────────────
       const tableCount = parseInt(clubInfo.tables) || 0;
       if (tableCount > 0) {
@@ -867,7 +987,9 @@ export default async function handler(req, res) {
           city: venueCity || null,
           state: venueState || null,
           country: 'US',
-          phone: clubInfo.phone || ownerInfo.phone || null,
+          phone: (clubInfo.phone && String(clubInfo.phone).trim())
+            ? String(clubInfo.phone).trim()
+            : (existingVenue ? null : (ownerInfo.phone || null)),
           website: clubInfo.website || null,
         });
         if (socialRes?.socialPage?.id) {

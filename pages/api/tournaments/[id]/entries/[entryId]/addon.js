@@ -12,6 +12,7 @@ import { parseBlindStructure } from '../../../../../../src/lib/parseBlindStructu
 import { reportApiError } from '../../../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
 import { refuseIfDayClosed } from '../../../../../../src/lib/commander/closedDayGuard';
+import { refuseTournamentChargeIfIdExpired } from '../../../../../../src/lib/commander/expiredIdStop';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
 import { broadcastTableSync } from '../../../../../../src/lib/commander/tableTabletAuth';
 
@@ -197,6 +198,12 @@ export default async function handler(req, res) {
       //
       // idempotency_key is optional; on a resubmission the ORIGINAL cash
       // transaction is returned with success and nothing moves again.
+
+      // Expired-ID stop for Title 31 cash (2026-12-22, expiredIdStop.js), before the charge.
+      if (!isReplay && await refuseTournamentChargeIfIdExpired(getSupabase(), req, res, {
+        venueId: tournament.venue_id, entry, staff: _g, type: 'buy_in', amount: tournament.addon_amount || 0,
+        operationKey: idempotencyKey || null, route: 'tournament_addon',
+      })) return;
 
       const { data: result, error: uErr } = await getSupabase()
         .rpc('commander_txn_tournament_addon', {

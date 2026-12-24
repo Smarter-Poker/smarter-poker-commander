@@ -8,6 +8,7 @@ import ts from 'typescript';
 import { readFileSync } from 'node:fs';
 import * as credentialClient from '../../src/lib/commander/deviceCredentialClient';
 import * as apiShape from '../../src/lib/commander/apiShape';
+import * as publicRoomBudget from '../../src/lib/requestPace/publicRoomBudget.mjs';
 const router = vi.hoisted(() => ({ isReady: true, query: { device_id: 'tv-lobby' }, asPath: '/commander/displays/waitlist', replace: vi.fn().mockResolvedValue(true) }));
 vi.mock('next/router', () => ({ useRouter: () => router }));
 const staffSession = vi.hoisted(() => ({ value: null }));
@@ -21,7 +22,7 @@ import useDisplayHeartbeat, { buildScreenUrl } from '../../src/hooks/useDisplayH
 // The Pages Router keeps JSX in .js files; transpile the actual page with the
 // locked compiler so its effects run here without changing global test config.
 const pageModule = { exports: {} };
-const pageDependencies = { react: React, 'react/jsx-runtime': jsxRuntime, 'next/router': { useRouter: () => router }, 'lucide-react': new Proxy({}, { get: () => () => null }), '../src/components/seo/SEOHead': { default: () => null }, '../src/lib/commander/useQrImage': { useQrImage: () => '' }, '../src/lib/commander/deviceCredentialClient': credentialClient, '../src/lib/commander/tvPairing': { detectTvBrandFromUA: () => 'Fire TV', tvPairChannelName: () => 'test-pair' }, '../src/lib/supabase': { supabase: { channel: () => ({ on() { return this; }, subscribe() { return this; } }), removeChannel: () => {} } }, '../src/hooks/useDisplayHeartbeat': { buildScreenUrl }, '../src/lib/commander/apiShape': apiShape, '../src/hooks/useWakeLock': { default: () => {} } };
+const pageDependencies = { react: React, 'react/jsx-runtime': jsxRuntime, 'next/router': { useRouter: () => router }, 'lucide-react': new Proxy({}, { get: () => () => null }), '../src/components/seo/SEOHead': { default: () => null }, '../src/lib/commander/useQrImage': { useQrImage: () => '' }, '../src/lib/commander/deviceCredentialClient': credentialClient, '../src/lib/commander/tvPairing': { detectTvBrandFromUA: () => 'Fire TV', tvPairChannelName: () => 'test-pair' }, '../src/lib/supabase': { supabase: { channel: () => ({ on() { return this; }, subscribe() { return this; } }), removeChannel: () => {} } }, '../src/hooks/useDisplayHeartbeat': { buildScreenUrl }, '../src/lib/commander/apiShape': apiShape, '../src/hooks/useWakeLock': { default: () => {} }, '../src/lib/requestPace/publicRoomBudget.mjs': publicRoomBudget };
 const compiledPage = ts.transpileModule(readFileSync('pages/tv.js', 'utf8'), { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS }, fileName: 'tv.jsx' }).outputText;
 new Function('require', 'module', 'exports', compiledPage)(name => { if (!(name in pageDependencies)) throw new Error(`Unmocked Page Dependency: ${name}`); return pageDependencies[name]; }, pageModule, pageModule.exports);
 const TvPairingPage = pageModule.exports.default;
@@ -49,6 +50,8 @@ it('migrates short-code room storage into canonical TV storage without accepting
 });
 it.each(['staff', 'empty'])('the real heartbeat still reads device configuration with %s storage and no TV token', async session => {
   staffSession.value = session === 'staff' ? { venue_id: '12', role: 'owner' } : null;
+  // The screen is a Fire Stick: only a TV receiver checks in without its own credential.
+  const ua = vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Linux; Android 11; AFTMA08C15) Silk/130.4.1 like Chrome/130.0 Safari/537.36');
   const calls = [];
   const display = { device_id: 'tv-lobby', venue_id: '12', display_mode: 'waitlist', is_dimmed: true };
   vi.stubGlobal('fetch', vi.fn(async (url, init) => {
@@ -64,6 +67,7 @@ it.each(['staff', 'empty'])('the real heartbeat still reads device configuration
   expect(calls.filter(([url]) => !String(url).includes('health')).every(([, init]) => !init.headers['x-device-credential'])).toBe(true);
   expect(getTvCredential('tv-lobby')).toBeNull();
   expect(router.replace).not.toHaveBeenCalled();
+  ua.mockRestore();
 });
 it('the real heartbeat hook persists renewal before its config request', async () => {
   pair('old');
@@ -149,7 +153,7 @@ it.each(['canonical', 'legacy', 'renewed-legacy'])('real heartbeat refusal prese
   }
   vi.stubGlobal('fetch', vi.fn(async url => String(url).includes('health') ? Response.json({ success: true }) : Response.json({ error: { code: 'DEVICE_CREDENTIAL_REVOKED' } }, { status: 401 })));
   renderHook(() => useDisplayHeartbeat({ venueId: '12', currentScreen: 'waitlist' }));
-  await waitFor(() => expect(router.replace).toHaveBeenCalledWith(origin === 'canonical' ? '/commander/displays/pair?unpaired=1&venue=12' : '/tv?reset=1'));
+  await waitFor(() => expect(router.replace).toHaveBeenCalledWith(origin === 'canonical' ? '/commander/displays/pair?unpaired=1&venue=12' : '/commander/tv?reset=1'));
 });
 it('the wrapper preserves legacy origin after renewal migrates its token to canonical storage', async () => {
   window.history.replaceState({}, '', '/commander/displays/waitlist?device_id=tv-lobby&venue_id=12');
@@ -192,7 +196,7 @@ it.each(['heartbeat', 'wrapper', 'renewal'])('recovers exact live #516 legacy pr
   } else if (consumer === 'heartbeat') {
     vi.stubGlobal('fetch', vi.fn(async url => String(url).includes('health') ? Response.json({ success: true }) : Response.json({ error: { code: 'DEVICE_CREDENTIAL_REVOKED' } }, { status: 401 })));
     renderHook(() => useDisplayHeartbeat({ venueId: '12', currentScreen: 'waitlist' }));
-    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/tv?reset=1'));
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/commander/tv?reset=1'));
   } else {
     window.history.replaceState({}, '', '/commander/displays/waitlist?device_id=tv-lobby&venue_id=12');
     const revoked = vi.fn();
@@ -220,4 +224,42 @@ it.each(['canonical-only', 'foreign-device', 'foreign-venue', 'different-token',
   const before = localStorage.getItem('commander_tv_credential_v1');
   expect(getTvCredential('tv-lobby').source).toBe(variation === 'explicit-short' ? 'tv_short' : 'tv_pair');
   expect(localStorage.getItem('commander_tv_credential_v1')).toBe(before);
+});
+
+it('keeps a loading clock connected, withholds screen proof and checks in before offline expiry in low bandwidth mode', async () => {
+  pair('active');
+  const beats = [];
+  const intervals = vi.spyOn(globalThis, 'setInterval');
+  vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+    if (String(url).endsWith('/heartbeat')) beats.push(JSON.parse(init.body));
+    return Response.json({ success: true, data: { display: {
+      device_id: 'tv-lobby', venue_id: '12', display_mode: 'clock', config: { low_bandwidth_mode: true },
+    } } });
+  }));
+  try {
+    const { rerender, result } = renderHook(({ screenReady }) => useDisplayHeartbeat({
+      venueId: '12', currentScreen: 'clock', tournamentId: 'test-event', screenReady,
+    }), { initialProps: { screenReady: false } });
+    await waitFor(() => expect(result.current.deviceConfig?.config?.low_bandwidth_mode).toBe(true));
+    expect(intervals.mock.calls.map(([, delay]) => delay)).toContain(90000);
+    expect(beats[0]?.screen_ready).toBe(false);
+    expect(beats[0]).not.toHaveProperty('screen');
+    expect(beats[0]).not.toHaveProperty('tournament_id');
+    rerender({ screenReady: true });
+    await waitFor(() => expect(beats.at(-1)).toMatchObject({ screen: 'clock', tournament_id: 'test-event' }));
+  } finally {
+    intervals.mockRestore();
+  }
+});
+
+it.each([503, 200])('keeps the saved pairing after an unavailable or mismatched boot response (%s)', async status => {
+  pair('active');
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: { display: {
+    venue_id: '34', device_id: 'tv-elsewhere', display_mode: 'waitlist',
+  } } }, { status })));
+  const screen = render(React.createElement(TvPairingPage));
+  expect(await screen.findByText('Retry Connection')).toBeTruthy();
+  expect(screen.container.querySelector('[data-tv-pair-code]')).toBeNull();
+  expect(getTvCredential('tv-lobby')?.token).toBe('active');
+  expect(router.replace).not.toHaveBeenCalled();
 });

@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 432 204" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="chrome" x2="1" y2="0">
+      <stop offset="0.000" stop-color="#3d4451"/>
+      <stop offset="0.125" stop-color="#919fac"/>
+      <stop offset="0.250" stop-color="#fafcff"/>
+      <stop offset="0.375" stop-color="#b4b8ba"/>
+      <stop offset="0.500" stop-color="#596070"/>
+      <stop offset="0.625" stop-color="#c2c4c6"/>
+      <stop offset="0.750" stop-color="#fff"/>
+      <stop offset="0.875" stop-color="#79818b"/>
+      <stop offset="1.000" stop-color="#2b2e32"/>
+    </linearGradient>
+    <linearGradient id="lip" x2="0" y2="1">
+      <stop offset="0.000" stop-color="#fff"/>
+      <stop offset="0.250" stop-color="#73777b"/>
+      <stop offset="0.500" stop-color="#2d2e30"/>
+      <stop offset="0.750" stop-color="#a2a6aa"/>
+      <stop offset="1.000" stop-color="#303234"/>
+    </linearGradient>
+    <linearGradient id="side" x2="0" y2="1">
+      <stop offset="0.000" stop-color="#73777d"/>
+      <stop offset="0.250" stop-color="#292c31"/>
+      <stop offset="0.500" stop-color="#101218"/>
+      <stop offset="0.750" stop-color="#404447"/>
+      <stop offset="1.000" stop-color="#101113"/>
+    </linearGradient>
+    <linearGradient id="panel" x2="0" y2="1">
+      <stop offset="0.000" stop-color="#2c333d"/>
+      <stop offset="0.500" stop-color="#15181f"/>
+      <stop offset="1.000" stop-color="#0c0d12"/>
+    </linearGradient>
+    <path id="outer" d="M49 13H383L430 62V165L405 198H27L2 165V62Z"/>
+  </defs>
+  <use href="#outer" y="4" fill="#060708"/>
+  <use href="#outer" fill="url(#side)" stroke="url(#lip)" stroke-width="2"/>
+  <path d="M49 13H383L430 62 413 72H19L2 62Z" fill="url(#chrome)"/>
+  <path d="M52 19H380L372 41H60Z" fill="url(#side)" stroke="url(#lip)" stroke-width="2"/>
+  <path d="M49 13L60 41 21 75 2 62Z" fill="url(#lip)"/>
+  <path d="M383 13L372 41 411 75 430 62Z" fill="url(#lip)"/>
+  <path d="M2 165L22 152H410L430 165 405 198H27Z" fill="url(#chrome)" opacity=".4"/>
+  <path d="M22 152H410L405 198H27Z" fill="url(#side)"/>
+  <path d="M54 41H378L413 76V151L394 177H38L19 151V76Z" fill="url(#panel)" stroke="#090a0e" stroke-width="5"/>
+  <path d="M54 41H378L413 76V151L394 177H38L19 151V76Z" fill="none" stroke="url(#lip)" stroke-width="2"/>
+  <path d="M25 154L40 177 27 198 2 165ZM407 154L392 177 405 198 430 165Z" fill="#181b1e" stroke="#ffffff" stroke-opacity=".28"/>
+</svg>

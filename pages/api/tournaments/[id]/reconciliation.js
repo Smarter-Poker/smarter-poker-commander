@@ -34,6 +34,7 @@
  *
  * Auth: STAFF, venue-scoped.
  */
+import { noteBody } from '../../../../src/lib/commander/cashMemberTag';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
@@ -54,6 +55,31 @@ import { isSameVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { readTournamentRows } from '../../../../src/lib/commander/readTournamentRows';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
+import {
+  computeMultiDayEscrowLedger,
+  reconcilePhysicalBountyTokens,
+} from '../../../../src/lib/commander/tournamentAnalytics';
+import {
+  reconcileCageShiftHandoff,
+  auditPhysicalChipInventory,
+  forecastGuaranteeOverlayAndFeeders,
+  computeOwnerEventPnlScorecard,
+} from '../../../../src/lib/commander/tournamentOperationsWave5';
+import {
+  buildFestivalAuditBinderManifest,
+  detectTournamentIntegrityAnomalies,
+  summarizePlayerSatisfactionPulse,
+} from '../../../../src/lib/commander/tournamentOperationsWave6';
+import {
+  buildHendonMobResultsExport,
+  computeForm5754StakingSplit,
+  computeTournamentStaffTokePool,
+  formatTournamentCurrencyAndFx,
+} from '../../../../src/lib/commander/tournamentOperationsWave8';
+import { DEALER_BONUS_NOTE, dealerBonusFiled, entryMoneyDue } from '../../../../src/lib/commander/tournamentBuyInSettlement';
+import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
+import { prizePoolCounts } from '../../../../src/lib/commander/prizePoolCounts';
+import { isReportable } from '../../../../src/lib/commander/w2gRules';
 
 let _supabase = null;
 function getSupabase() {
@@ -174,7 +200,7 @@ export function closeoutStandings(entries) {
     .filter(entry => Number(entry.finish_position) > 0 || Number(entry.payout_amount) > 0)
     .map(entry => ({
       entry_id: entry.id,
-      player_name: entry.profiles?.display_name || entry.player_name || 'Player',
+      player_name: entryPlayerName(entry),
       finish_position: Number(entry.finish_position) || null,
       payout_amount: money(entry.payout_amount),
       paid: isPaidOut(entry)
@@ -185,7 +211,7 @@ export function closeoutStandings(entries) {
 export async function buildReconciliation(tournamentId, staff, { includeStandings = false } = {}) {
   const { data: tournament, error: tErr } = await getSupabase()
     .from('commander_tournaments')
-    .select('*')
+    .select('*, poker_venues:venue_id (id, name)')
     .eq('id', tournamentId)
     .maybeSingle();
 
@@ -212,7 +238,7 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
     cashier_staff_id, rebuy_count, addon_taken, total_invested,
     finish_position, payout_amount, payout_position, payout_status, paid_at,
     bounties_collected, registered_at, eliminated_at, metadata,
-    profiles (id, display_name)`;
+    profiles (id, display_name, city, state, country)`;
 
   const entriesQuery = (columns) => readTournamentRows(options => getSupabase()
     .from('commander_tournament_entries')
@@ -238,7 +264,7 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
   const live = allEntries.filter(e => !CANCELLED_STATUSES.includes(e.status));
   const cancelled = allEntries.filter(e => CANCELLED_STATUSES.includes(e.status));
   const entryById = new Map(allEntries.map(e => [String(e.id), e]));
-  const nameOf = (e) => e?.profiles?.display_name || e?.player_name || 'Player';
+  const nameOf = (e) => entryPlayerName(e);
 
   const totalEntries = live.length;
   const totalRebuys = live.reduce((s, e) => s + (Number(e.rebuy_count) || 0), 0);
@@ -266,19 +292,26 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
   const rebuyAmount = Math.max(0, Number(tournament.rebuy_amount) || 0);
   const addonAmount = Math.max(0, Number(tournament.addon_amount) || 0);
 
-  const expectedBuyins = money(totalEntries * (buyinAmount + buyinFee));
+  // What the field would pay at the listed price, and what each entry actually
+  // owed the cage after its discount or seat voucher (tournamentBuyInSettlement.js).
+  const listedBuyins = money(totalEntries * (buyinAmount + buyinFee));
+  const expectedBuyins = money(live.reduce((s, e) => s + entryMoneyDue(e, tournament), 0));
+  const paidEntryCount = live.filter(e => entryMoneyDue(e, tournament) > 0).length;
+  const expectedDealerBonus = money(live.reduce((s, e) => s + dealerBonusFiled(e), 0));
   const expectedRebuys = money(totalRebuys * rebuyAmount);
   const expectedAddons = money(totalAddons * addonAmount);
-  const expectedInTotal = money(expectedBuyins + expectedRebuys + expectedAddons);
+  const expectedInTotal = money(expectedBuyins + expectedRebuys + expectedAddons + expectedDealerBonus);
+  const listedInTotal = money(listedBuyins + expectedRebuys + expectedAddons);
 
-  const counts = { entries: totalEntries, rebuys: totalRebuys, addons: totalAddons };
+  // The cash above includes an alternate's money while they wait; the pool does not.
+  const counts = prizePoolCounts(live);
   const collectedPool = money(collectedPrizePool(tournament, counts));
   const bountyPool = money(collectedBountyPool(tournament, counts));
   const houseFees = money(totalEntries * buyinFee);
   const prizePool = money(effectivePrizePool(tournament, collectedPool));
   const overlay = money(Math.max(0, (Number(tournament.guaranteed_pool) || 0) - collectedPool));
 
-  const payoutTable = buildPayoutTable(tournament, prizePool, totalEntries);
+  const payoutTable = buildPayoutTable(tournament, prizePool, counts.entries);
   const paidPlaces = payoutTable.rows.filter(r => Number(r.amount) > 0).length;
 
   // ── Cash transactions ────────────────────────────────────────────────────
@@ -297,7 +330,8 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
   // ── Expected out ─────────────────────────────────────────────────────────
   const expectedPayouts = money(live.reduce((s, e) => s + (Number(e.payout_amount) || 0), 0));
   const expectedBountyWinnings = money(
-    hasBounties(tournament) ? live.reduce((s, e) => s + entryBountyWinnings(e), 0) : 0
+    hasBounties(tournament) || tournament.tournament_type === 'mystery_bounty'
+      ? live.reduce((s, e) => s + entryBountyWinnings(e), 0) : 0
   );
   // 2026-08-22: bounty money is handed over AT THE TABLE from the dealer's
   // rack the moment a knockout happens, not from the cage drawer at the end,
@@ -340,18 +374,27 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
   // a price is configured so the bounty exceeds the buy-in and the shared
   // helper is clamping it, which would silently hide money.
   const sliceSum = money(collectedPool + bountyPool + houseFees);
-  if (Math.abs(sliceSum - expectedInTotal) > VARIANCE_EPSILON) {
+  if (Math.abs(sliceSum - listedInTotal) > VARIANCE_EPSILON) {
     add('PRIZE_SLICE_MISMATCH', 'error',
-      `Prize Pool Plus Bounty Pool Plus House Fees Is ${sliceSum.toLocaleString()} But The Gross Charge Is ${expectedInTotal.toLocaleString()}. Check The Bounty Amount Against The Buy-In.`,
-      { expected: expectedInTotal, actual: sliceSum, difference: money(sliceSum - expectedInTotal) });
+      `Prize Pool Plus Bounty Pool Plus House Fees Is ${sliceSum.toLocaleString()} But The Gross Charge Is ${listedInTotal.toLocaleString()}. Check The Bounty Amount Against The Buy-In.`,
+      { expected: listedInTotal, actual: sliceSum, difference: money(sliceSum - listedInTotal) });
   }
 
   // Buy-in row count against the field.
+  // An entry paid in several ways has a row for each, all naming that entry: the
+  // rows its own settlement wrote are one buy-in. A row beyond those is extra.
   const buyinRows = inRows.filter(t => t.kind === 'buyin');
-  if (buyinRows.length !== totalEntries) {
-    add('BUYIN_COUNT_MISMATCH', buyinRows.length < totalEntries ? 'error' : 'warning',
-      `${totalEntries} Entr${totalEntries === 1 ? 'y' : 'ies'} Recorded But ${buyinRows.length} Buy-In Cash Transaction${buyinRows.length === 1 ? '' : 's'} Found.`,
-      { expected: totalEntries, actual: buyinRows.length });
+  const rowsByEntry = new Map();
+  for (const t of buyinRows) if (t.entry_id) rowsByEntry.set(t.entry_id, (rowsByEntry.get(t.entry_id) || 0) + 1);
+  let buyinCount = buyinRows.length;
+  for (const [entryId, rows] of rowsByEntry) {
+    const legs = (entryById.get(entryId)?.metadata?.buyin_settlement?.legs || []).filter(leg => leg.kind === 'entry').length || 1;
+    buyinCount -= Math.min(rows, legs) - 1;
+  }
+  if (buyinCount !== paidEntryCount) {
+    add('BUYIN_COUNT_MISMATCH', buyinCount < paidEntryCount ? 'error' : 'warning',
+      `${paidEntryCount} Entr${paidEntryCount === 1 ? 'y' : 'ies'} Recorded But ${buyinCount} Buy-In Cash Transaction${buyinCount === 1 ? '' : 's'} Found.`,
+      { expected: paidEntryCount, actual: buyinCount });
   }
 
   const rebuyRows = inRows.filter(t => t.kind === 'rebuy');
@@ -500,11 +543,11 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
 
   if (w2gCandidates.length > 0) {
     add('W2G_REQUIRED', 'warning',
-      `${w2gCandidates.length} Finisher${w2gCandidates.length === 1 ? '' : 's'} Net More Than ${(5000).toLocaleString()} And Require A W-2G. Collect The Taxpayer Identification Number Before They Leave.`,
+      `${w2gCandidates.length} Finisher${w2gCandidates.length === 1 ? '' : 's'} Net ${(5000).toLocaleString()} Or More And Require A W-2G. Collect The Taxpayer Identification Number Before They Leave.`,
       { count: w2gCandidates.length });
   }
 
-  // Flagged W-2G payouts using IRS net profit > $5,000 rule (payout_amount - buyin_cost > 5000)
+  // Flagged W-2G payouts using the one W-2G rule (w2gRules.js)
   const w2gFlaggedPayouts = live
     .filter(e => Number(e.payout_amount) > 0)
     .map(e => {
@@ -522,7 +565,7 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
         payout_amount: gross,
         buyin_cost: buyinCost,
         net_profit: netProfit,
-        w2g_required: netProfit > 5000
+        w2g_required: isReportable('tournament_win', netProfit)
       };
     })
     .filter(r => r.w2g_required)
@@ -546,6 +589,265 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
     Math.abs(cashOutVariance) <= VARIANCE_EPSILON &&
     !discrepancies.some(item => item.code === 'CASH_OUT_ENTRY_AMBIGUOUS');
 
+  // ── Wave 4: Physical Bounty Token / Lammer Custody Reconciliation ────────
+  const bountyPerToken = money(bountyPortionPerEntry(tournament));
+  const isBountyEvent = Boolean(hasBounties(tournament) && bountyPerToken > 0);
+  const rebuyCarriesBounty = isBountyEvent && Math.min(bountyPerToken, rebuyAmount) > 0;
+  const totalPaidBountyEntries = isBountyEvent
+    ? totalEntries + (rebuyCarriesBounty ? totalRebuys : 0)
+    : 0;
+  const totalBountiesCollected = live.reduce((s, e) => s + Math.max(0, Number(e.bounties_collected) || 0), 0);
+  const activeSurvivingBountyHolders = isBountyEvent
+    ? live.filter((e) => {
+        const st = String(e.status || '').toLowerCase();
+        return !['eliminated', 'cashed'].includes(st);
+      }).length
+    : 0;
+  const explicitCageRedeemed = tournament.settings?.bounty_tokens_redeemed_at_cage;
+  const redeemedTokensAtCage = explicitCageRedeemed !== undefined && explicitCageRedeemed !== null
+    ? Math.max(0, Number(explicitCageRedeemed) || 0)
+    : (isBountyEvent ? totalBountiesCollected : 0);
+  const unredeemedPlayerHeldTokens = Math.max(
+    0,
+    Number(tournament.settings?.bounty_tokens_player_held ?? 0) || 0
+  );
+  const bountyTokenAudit = reconcilePhysicalBountyTokens({
+    totalPaidBountyEntries,
+    redeemedTokensAtCage,
+    activeSurvivingPlayers: activeSurvivingBountyHolders,
+    unredeemedPlayerHeldTokens,
+    bountyPerToken,
+  });
+
+  // ── Wave 4: Multi-Day Prize Pool Escrow Sub-Ledger Across Sibling Flights ─
+  let flightRowsForEscrow = [
+    {
+      id: tournament.id,
+      flight_label: tournament.flight_label || tournament.name || 'Flight',
+      entries: totalEntries,
+      buyin_amount: buyinAmount,
+      buyin_fee: buyinFee,
+      prize_pool_collected: collectedPool,
+      payouts_paid: Number(tournament.current_day) >= 2 ? 0 : actualOut.total,
+    },
+  ];
+  if (tournament.schedule_group_id || tournament.parent_tournament_id || tournament.is_multi_day) {
+    try {
+      let sibQuery = getSupabase()
+        .from('commander_tournaments')
+        .select('id, name, flight_label, current_entries, buyin_amount, buyin_fee, current_day, guaranteed_pool, settings, status')
+        .eq('venue_id', tournament.venue_id)
+        .neq('status', 'cancelled');
+      if (tournament.schedule_group_id) {
+        sibQuery = sibQuery.eq('schedule_group_id', tournament.schedule_group_id);
+      } else {
+        const rootId = tournament.parent_tournament_id || tournament.id;
+        sibQuery = sibQuery.or(`id.eq.${rootId},parent_tournament_id.eq.${rootId}`);
+      }
+      const { data: sibTournaments, error: sibErr } = await sibQuery.limit(50);
+      if (sibErr) {
+        console.warn('[reconciliation] sibling flights lookup warning:', sibErr.message || sibErr);
+      } else if (Array.isArray(sibTournaments) && sibTournaments.length > 0) {
+        flightRowsForEscrow = sibTournaments.map((f) => {
+          if (String(f.id) === String(tournament.id)) {
+            return {
+              id: tournament.id,
+              flight_label: tournament.flight_label || tournament.name || 'Flight',
+              entries: totalEntries,
+              buyin_amount: buyinAmount,
+              buyin_fee: buyinFee,
+              prize_pool_collected: collectedPool,
+              payouts_paid: Number(tournament.current_day) >= 2 ? 0 : actualOut.total,
+            };
+          }
+          return {
+            id: f.id,
+            flight_label: f.flight_label || f.name || 'Flight',
+            entries: Math.max(0, Number(f.current_entries) || 0),
+            buyin_amount: Math.max(0, Number(f.buyin_amount) || 0),
+            buyin_fee: Math.max(0, Number(f.buyin_fee) || 0),
+            payouts_paid: Math.max(0, Number(f.settings?.day1_payouts_paid) || 0),
+          };
+        });
+      }
+    } catch (sibCatchErr) {
+      console.warn('[reconciliation] sibling flights escrow lookup skipped:', sibCatchErr?.message || sibCatchErr);
+    }
+  }
+  const multiDayEscrow = computeMultiDayEscrowLedger({
+    flights: flightRowsForEscrow,
+    day2PayoutsPaid: Number(tournament.current_day) >= 2 ? actualOut.total : 0,
+    seriesGuarantee: Number(tournament.guaranteed_pool) || 0,
+  });
+
+  // ── Wave 4: Inter-Venue Satellite Voucher Settlements ────────────────────
+  const interVenueVoucherSettlements = Array.isArray(tournament.settings?.redeemed_cross_venue_vouchers)
+    ? tournament.settings.redeemed_cross_venue_vouchers
+    : [];
+
+  // ── Wave 5: Cage Shift Handoff, Physical Chip Inventory, Overlay Forecast & Owner P&L ──
+  const tSettings = (tournament.settings && typeof tournament.settings === 'object') ? tournament.settings : {};
+  const shiftCfg = (tSettings.wave5_cage_shift && typeof tSettings.wave5_cage_shift === 'object')
+    ? tSettings.wave5_cage_shift
+    : {};
+  const wave5CageShiftHandoff = reconcileCageShiftHandoff({
+    openingCash: Number(shiftCfg.opening_cash) || 0,
+    buyinsCash: actualIn.total,
+    payoutsCash: actualOut.total,
+    bountyLammersIssued: Number(shiftCfg.bounty_lammers_issued ?? bountyTokenAudit?.issuedTokens ?? bountyTokenAudit?.issued_tokens ?? 0) || 0,
+    bountyLammersRedeemed: Number(shiftCfg.bounty_lammers_redeemed ?? bountyTokenAudit?.redeemedAtCage ?? bountyTokenAudit?.redeemed_tokens ?? 0) || 0,
+    promoVouchersValue: Number(shiftCfg.promo_vouchers_value) || 0,
+    physicalCountedCash: shiftCfg.physical_counted_cash != null
+      ? Number(shiftCfg.physical_counted_cash)
+      : money((Number(shiftCfg.opening_cash) || 0) + actualIn.total - actualOut.total),
+    outgoingCashier: String(shiftCfg.outgoing_cashier || ''),
+    incomingCashier: String(shiftCfg.incoming_cashier || ''),
+    varianceThreshold: Number(shiftCfg.variance_threshold ?? 5) || 5,
+  });
+
+  const chipCfg = (tSettings.wave5_chip_inventory && typeof tSettings.wave5_chip_inventory === 'object')
+    ? tSettings.wave5_chip_inventory
+    : {};
+  const wave5ChipInventory = auditPhysicalChipInventory({
+    projectedEntries: Number(chipCfg.projected_entries) || Math.max(totalEntries, Number(tournament.max_entries) || totalEntries || 100),
+    projectedReentries: Number(chipCfg.projected_reentries) || (totalReentries + totalRebuys),
+    projectedAddons: Number(chipCfg.projected_addons) || totalAddons,
+    startingStackBreakdown: (chipCfg.starting_stack_breakdown && typeof chipCfg.starting_stack_breakdown === 'object')
+      ? chipCfg.starting_stack_breakdown
+      : undefined,
+    addonBreakdown: (chipCfg.addon_breakdown && typeof chipCfg.addon_breakdown === 'object')
+      ? chipCfg.addon_breakdown
+      : {},
+    vaultInventory: (chipCfg.vault_inventory && typeof chipCfg.vault_inventory === 'object')
+      ? chipCfg.vault_inventory
+      : {},
+    colorUpBufferPct: Number(chipCfg.color_up_buffer_pct ?? 15) || 15,
+  });
+
+  const overlayCfg = (tSettings.wave5_overlay_forecast && typeof tSettings.wave5_overlay_forecast === 'object')
+    ? tSettings.wave5_overlay_forecast
+    : {};
+  const wave5OverlayForecast = forecastGuaranteeOverlayAndFeeders({
+    guaranteedPool: Number(tournament.guaranteed_pool) || 0,
+    buyinPrizeContribution: Math.max(1, buyinAmount - money(bountyPortionPerEntry(tournament))),
+    currentEntries: totalEntries,
+    flightsCompleted: Number(overlayCfg.flights_completed) || Math.max(1, flightRowsForEscrow.length),
+    totalFlights: Number(overlayCfg.total_flights) || Math.max(1, flightRowsForEscrow.length),
+    satelliteSeatRatio: Number(overlayCfg.satellite_seat_ratio) || 10,
+  });
+
+  const pnlCfg = (tSettings.wave5_owner_pnl && typeof tSettings.wave5_owner_pnl === 'object')
+    ? tSettings.wave5_owner_pnl
+    : {};
+  const startMsPnl = tournament.actual_start ? Date.parse(tournament.actual_start) : NaN;
+  const endMsPnl = tournament.ended_at ? Date.parse(tournament.ended_at) : NaN;
+  const durHours = (Number.isFinite(startMsPnl) && Number.isFinite(endMsPnl) && endMsPnl > startMsPnl)
+    ? (endMsPnl - startMsPnl) / 3600000
+    : 4;
+  const estTableHours = Number(pnlCfg.total_table_hours)
+    || Math.max(1, Math.round(durHours * Math.max(1, Math.ceil(totalEntries / 9)) * 0.55 * 10) / 10);
+  const wave5OwnerPnl = computeOwnerEventPnlScorecard({
+    totalEntries,
+    adminFeePerEntry: buyinFee,
+    overlayAbsorbed: overlay,
+    addedMoney: Number(pnlCfg.added_money ?? tSettings.added_money ?? 0) || 0,
+    dealerDownCost: Number(pnlCfg.dealer_down_cost ?? 0) || 0,
+    floorCageLaborCost: Number(pnlCfg.floor_cage_labor_cost ?? 0) || 0,
+    estimatedCashCrossoverRake: Number(pnlCfg.estimated_cash_crossover_rake ?? 0) || 0,
+    totalTableHours: estTableHours,
+  });
+
+  // ── Wave 6: Festival Audit Binder, BSF Forfeitures, Integrity Anomalies & Satisfaction Pulse ──
+  const wave6BsfForfeitures = Array.isArray(tSettings.wave6_bsf_forfeitures) ? tSettings.wave6_bsf_forfeitures : [];
+  const wave6IntegrityAnomalies = detectTournamentIntegrityAnomalies({
+    entries: live,
+    eliminations: Array.isArray(tSettings.wave6_eliminations) ? tSettings.wave6_eliminations : [],
+    manualEdits: Array.isArray(tSettings.wave6_manual_chip_edits) ? tSettings.wave6_manual_chip_edits : [],
+    bountyClaims: Array.isArray(tSettings.wave6_bounty_claims) ? tSettings.wave6_bounty_claims : [],
+  });
+  const wave6SatisfactionPulse = summarizePlayerSatisfactionPulse({
+    responses: Array.isArray(tSettings.wave6_satisfaction_pulse) ? tSettings.wave6_satisfaction_pulse : [],
+  });
+  const wave8State = (tSettings.wave8_state && typeof tSettings.wave8_state === 'object' && !Array.isArray(tSettings.wave8_state))
+    ? tSettings.wave8_state
+    : {};
+  const wave6AuditBinder = buildFestivalAuditBinderManifest({
+    festivalName: tSettings.festival_name || tournament.name || 'Tournament Festival',
+    venueName: tournament.poker_venues?.name || 'Poker Room',
+    events: [
+      {
+        id: tournament.id,
+        name: tournament.name || 'Tournament',
+        total_entries: totalEntries,
+        prize_pool: prizePool,
+        tax_forms_count: w2gFlaggedPayouts.length,
+        tda_rulings_count: (Array.isArray(tSettings.wave5_floor_dispatch)
+          ? tSettings.wave5_floor_dispatch.filter((t) => t?.ruling_code || t?.ruling_summary).length
+          : 0)
+          + (Array.isArray(tSettings.wave5_penalties) ? tSettings.wave5_penalties.length : 0)
+          + (Array.isArray(wave8State.tda_penalties) ? wave8State.tda_penalties.length : 0),
+        cage_handoffs_count: tSettings.wave5_cage_shift ? 1 : 0,
+        closeout_verified: Boolean(balanced && tournament.status === 'completed'),
+      },
+    ],
+  });
+
+  // ── Wave 8: Hendon Mob Export, IRS Form 5754 Splits, Staff Toke Pool & FX Summary ──
+  const wave8Currency = String(wave8State.currency_fx?.source_currency || tSettings.currency || 'USD').toUpperCase();
+  const wave8TargetCurrency = String(wave8State.currency_fx?.target_currency || wave8Currency).toUpperCase();
+  const wave8HendonMob = buildHendonMobResultsExport(
+    {
+      name: tournament.name || 'Tournament',
+      scheduled_start: tournament.scheduled_start || tournament.created_at,
+      buyin_amount: buyinAmount,
+      buyin_fee: buyinFee,
+      total_entries: totalEntries,
+      currency: wave8Currency,
+      venue_name: tournament.poker_venues?.name || 'Poker Room',
+    },
+    live.map((e) => ({
+      finish_position: Number(e.finish_position) || 0,
+      player_name: (e?.metadata?.privacy_opt_out || e?.metadata?.anonymous_results) ? 'Anonymous Player' : nameOf(e),
+      city: e?.profiles?.city || '',
+      state: e?.profiles?.state || '',
+      country: e?.profiles?.country || 'US',
+      payout_amount: money(e.payout_amount),
+      bounty_payout: money(entryBountyWinnings(e)),
+      deal_made: Boolean(e?.metadata?.deal_made || (Array.isArray(tournament.final_payouts) && tournament.final_payouts.length > 0)),
+    })),
+    { currency: wave8Currency, venue_name: tournament.poker_venues?.name || 'Poker Room' }
+  );
+  const wave8Form5754Splits = live
+    .filter((e) => Number(e.payout_amount) > 0)
+    .sort((a, b) => (Number(a.finish_position) || 9999) - (Number(b.finish_position) || 9999))
+    .map((e) => {
+      const grossPayout = money(e.payout_amount);
+      const storedInv = Number(e.total_invested);
+      const buyinBasis = Number.isFinite(storedInv) && storedInv > 0
+        ? money(storedInv)
+        : money(buyinAmount + buyinFee + (Number(e.rebuy_count) || 0) * rebuyAmount + (e.addon_taken ? addonAmount : 0));
+      const recipients = Array.isArray(e?.metadata?.tax_split_recipients) && e.metadata.tax_split_recipients.length > 0
+        ? e.metadata.tax_split_recipients
+        : [{ name: nameOf(e), pct: 100, tin_provided: e?.metadata?.tin_provided !== false, role: 'player' }];
+      return {
+        entry_id: e.id,
+        player_name: nameOf(e),
+        finish_position: Number(e.finish_position) || null,
+        ...computeForm5754StakingSplit(grossPayout, buyinBasis, recipients),
+      };
+    });
+  const wave8StaffTokePool = computeTournamentStaffTokePool(
+    dealerBonusTokePool,
+    Array.isArray(wave8State.staff_toke_logs) ? wave8State.staff_toke_logs : [],
+    { dealer_pool_pct: Number(wave8State.dealer_pool_pct ?? 0.75) }
+  );
+  const wave8FxSummary = formatTournamentCurrencyAndFx(
+    prizePool,
+    wave8Currency,
+    wave8TargetCurrency,
+    { fx_rate: Number(wave8State.currency_fx?.fx_rate) || 0 }
+  );
+
   return {
     data: {
       tournament: {
@@ -568,9 +870,10 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
         dealer_bonus_count: dealerBonusCount
       },
       expected_in: {
-        buyins: { count: totalEntries, unit: money(buyinAmount + buyinFee), amount: expectedBuyins },
+        buyins: { count: totalEntries, unit: money(buyinAmount + buyinFee), amount: expectedBuyins, listed: listedBuyins },
         rebuys: { count: totalRebuys, unit: money(rebuyAmount), amount: expectedRebuys },
         addons: { count: totalAddons, unit: money(addonAmount), amount: expectedAddons },
+        dealer_bonus: expectedDealerBonus,
         total: expectedInTotal
       },
       derivation: {
@@ -625,6 +928,23 @@ export async function buildReconciliation(tournamentId, staff, { includeStanding
       w2g_flagged_payouts: w2gFlaggedPayouts,
       dealer_bonus_count: dealerBonusCount,
       dealer_bonus_toke_pool: dealerBonusTokePool,
+      multi_day_escrow: multiDayEscrow,
+      bounty_token_audit: bountyTokenAudit,
+      inter_venue_voucher_settlements: interVenueVoucherSettlements,
+      wave5_cage_shift_handoff: wave5CageShiftHandoff,
+      wave5_chip_inventory: wave5ChipInventory,
+      wave5_overlay_forecast: wave5OverlayForecast,
+      wave5_owner_pnl: wave5OwnerPnl,
+      // What the room typed, so the form reopens with it (the two above are results).
+      wave5_saved_inputs: { cage_shift: shiftCfg, owner_pnl: pnlCfg },
+      wave6_audit_binder: wave6AuditBinder,
+      wave6_bsf_forfeitures: wave6BsfForfeitures,
+      wave6_integrity_anomalies: wave6IntegrityAnomalies,
+      wave6_satisfaction_pulse: wave6SatisfactionPulse,
+      wave8_hendon_mob: wave8HendonMob,
+      wave8_form_5754_splits: wave8Form5754Splits,
+      wave8_staff_toke_pool: wave8StaffTokePool,
+      wave8_fx_summary: wave8FxSummary,
       transactions: transactions.map(t => ({
         id: t.id,
         type: t.type,
@@ -701,8 +1021,9 @@ async function loadTransactions(tournament, tournamentId, entryById) {
     const idMatch = notes.match(ENTRY_ID_IN_NOTES);
     const entryId = idMatch ? idMatch[1] : null;
     let kind = row.type;
-    if (/^Tournament Rebuy/i.test(notes)) kind = 'rebuy';
-    else if (/^Tournament Add-?on/i.test(notes)) kind = 'addon';
+    if (/^Tournament Rebuy/i.test(noteBody(notes))) kind = 'rebuy';
+    else if (/^Tournament Add-?on/i.test(noteBody(notes))) kind = 'addon';
+    else if (noteBody(notes).startsWith(DEALER_BONUS_NOTE)) kind = 'dealer_bonus';
     else if (row.type === 'buy_in') kind = 'buyin';
     else if (row.type === 'add_on') kind = 'addon';
     else if (row.type === 'cash_out') kind = 'payout';

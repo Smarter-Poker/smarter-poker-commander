@@ -292,7 +292,7 @@ export default function HighHandsPayoutModal({ ctx }) {
                 selected={form.hand_rank === rank}
                 onClick={() => setForm({ ...form, hand_rank: rank })}
                 disabled={Boolean(evaluatedHand)}
-                className="min-h-[44px] py-2 text-xs font-semibold justify-center disabled:cursor-not-allowed"
+                className="min-h-[44px] px-1.5 py-2 text-xs font-semibold justify-center disabled:cursor-not-allowed"
               >
                 {displayHandRank(rank)}
               </SatinChip>

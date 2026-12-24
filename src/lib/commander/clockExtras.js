@@ -12,11 +12,14 @@
  * left out and its tile stays hidden. Player names leave as the public alias
  * unless the caller is the room's own staff or paired device.
  */
+import { mysteryClockExtras } from './clockMysteryInventory';
 import { publicAlias } from './publicAlias';
 import { readAllPages } from './pagedRead';
 import { fetchVenueBusinessContext } from './venueTimeZone';
 import { leagueForLiveTournament, sortStandingsByTiebreakers } from './leagueStandings';
-import { parseLeagueConfig } from './leagueConfig';
+import { calculateEventPoints, getScoringLabel, parseLeagueConfig } from './leagueConfig';
+import { cutLineCount } from './leagueBoard';
+import { entryPlayerName } from './tournamentTicket';
 
 export const CLOCK_EXTRA_TILES = Object.freeze(['re_entries', 'last_eliminated', 'seating', 'league_standings', 'mystery_bounties', 'next_tournament']);
 const NOT_STARTED = ['scheduled', 'registration', 'registering'];
@@ -96,14 +99,7 @@ export function entryClockExtras(entries, { tiles = CLOCK_EXTRA_TILES, fullNames
   return out;
 }
 
-/** Top remaining mystery bounty prizes from the vault summary the clock already computes. Pure. */
-export function mysteryClockExtras(vault) {
-  const tiers = (Array.isArray(vault?.tiers) ? vault.tiers : [])
-    .filter(tier => num(tier?.amount) > 0 && num(tier?.remaining) > 0)
-    .sort((a, b) => num(b.amount) - num(a.amount))
-    .slice(0, 4).map(tier => ({ amount: num(tier.amount), remaining: num(tier.remaining) }));
-  return tiers.length ? { tiers } : null;
-}
+export { mysteryClockExtras };
 
 /**
  * Read what the asked-for tiles need. Each part is independent: a failed read
@@ -140,17 +136,35 @@ export async function loadClockExtras(supabase, { tournament, tiles, fullNames =
     const league = await leagueForLiveTournament(supabase, tournament);
     // A league whose owner turned public standings off is shown only on the room's own screens.
     if (!league || (!fullNames && league.config?.public_standings === false)) { extras.league = null; return; }
+    const cfg = league.config || parseLeagueConfig(league.scoring_system);
     const { data, error } = await supabase.from('commander_league_standings')
       .select('player_name, points, wins, cashes, earnings, events_played, profiles(display_name)')
       .eq('league_id', league.id).gt('points', 0)
-      .order('points', { ascending: false }).order('wins', { ascending: false }).limit(25);
+      .order('points', { ascending: false }).order('wins', { ascending: false }).limit(100);
     if (error) throw error;
     const sorted = sortStandingsByTiebreakers((data || []).map(row => ({
-      player_name: row.profiles?.display_name || row.player_name || 'Player',
+      player_name: entryPlayerName(row),
       points: num(row.points), wins: num(row.wins), cashes: num(row.cashes), earnings: num(row.earnings), events_played: num(row.events_played),
-    })), (league.config || parseLeagueConfig(league.scoring_system)).tiebreakers);
+    })), cfg.tiebreakers);
+    const cutRank = cutLineCount(cfg, sorted.length);
+    const cutPoints = cutRank && cutRank <= sorted.length ? sorted[cutRank - 1]?.points ?? null : null;
+    const fieldEst = Math.max(9, num(tournament.current_entries) || 18);
+    const buyinAmt = num(tournament.buyin_amount);
+    const pointsLadder = Array.from({ length: 9 }, (_, idx) => ({
+      place: idx + 1,
+      points: calculateEventPoints(
+        { finish_position: idx + 1, knockouts: 0, cashed: idx < 3, early_bird: false, entries: 1 },
+        cfg,
+        { fieldSize: fieldEst, buyin: buyinAmt, multiplier: 1 }
+      ),
+    }));
     extras.league = sorted.length ? {
+      league_id: league.id || null,
       name: league.name || null,
+      scoring_label: getScoringLabel(league.scoring_system),
+      cut_line_rank: cutRank,
+      cut_line_points: cutPoints,
+      points_ladder: pointsLadder,
       standings: sorted.slice(0, 5).map((row, i) => ({ rank: i + 1, name: shownName(row.player_name, fullNames), points: row.points })),
     } : null;
   }));

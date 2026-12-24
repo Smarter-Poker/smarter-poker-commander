@@ -8,13 +8,16 @@
  *  - Active Must-Move feeder -> main chains (`commander_games`)
  *  - Live Table Rule Tags per table (`commander_tables.features` + `commander_games.settings`)
  *  - Current verified High Hand leader (`commander_high_hands`)
+ *  - `section=waitlist` (paired TV) and `section=board-extras` (staff screen): the room's
+ *    game names (`game_catalog`) and feeder lists (`feeder_lists`) for the waiting-list board
  *
  * Auth: STAFF (`guardStaff` + `denyCrossVenue`)
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { resolveFloorCaller, DEVICE_CREDENTIAL_HEADER } from '../../../src/lib/commander/deviceCredential';
-import { readTvWaitlistSettings, readTvWaitlistBoard } from '../../../src/lib/commander/tvWaitlistRead';
+import { readTvWaitlistSettings, readTvWaitlistBoard, readTvBoardExtras } from '../../../src/lib/commander/tvWaitlistRead';
+import { readRoomGameCatalog } from '../../../src/lib/commander/roomGameNames';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -34,6 +37,43 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
+}
+
+const MAX_ROOM_BOARD_INFLIGHT = 256;
+const _roomBoardInFlight = new Map();
+
+function cloneRoomBoardPayload(val) {
+  if (!val || typeof val !== 'object') return val;
+  if (typeof structuredClone === 'function') {
+    try {
+      return structuredClone(val);
+    } catch {
+      // Fall through to JSON clone
+    }
+  }
+  return JSON.parse(JSON.stringify(val));
+}
+
+async function coalesceRoomBoardRead(key, loader) {
+  const existing = _roomBoardInFlight.get(key);
+  if (existing) {
+    return cloneRoomBoardPayload(await existing);
+  }
+  if (_roomBoardInFlight.size >= MAX_ROOM_BOARD_INFLIGHT) {
+    const oldestKey = _roomBoardInFlight.keys().next().value;
+    if (oldestKey !== undefined) _roomBoardInFlight.delete(oldestKey);
+  }
+  const promise = (async () => {
+    try {
+      return await loader();
+    } finally {
+      if (_roomBoardInFlight.get(key) === promise) {
+        _roomBoardInFlight.delete(key);
+      }
+    }
+  })();
+  _roomBoardInFlight.set(key, promise);
+  return cloneRoomBoardPayload(await promise);
 }
 
 const RANK_CODE_NAMES = {
@@ -177,69 +217,103 @@ export default async function handler(req, res) {
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Room Board Display')) return;
 
     const supabase = getSupabase();
-    if (req.query.section === 'waitlist-settings') {
-      const { settings } = await readTvWaitlistSettings(supabase, venueId);
+    const rawSection = Array.isArray(req.query.section) ? req.query.section[0] : req.query.section;
+    const sectionKey = String(rawSection || 'default').trim().toLowerCase().slice(0, 32) || 'default';
+    const authScope = staff?.isTvDevice
+      ? `device:${String(staff.device?.kind || 'tv')}`
+      : `staff:${String(staff?.role || 'staff')}`;
+    const flightKey = `${String(venueId)}:${authScope}:${sectionKey}`;
+
+    if (rawSection === 'waitlist-settings') {
+      const settings = await coalesceRoomBoardRead(flightKey, async () => {
+        const resSettings = await readTvWaitlistSettings(supabase, venueId);
+        return resSettings.settings;
+      });
       return res.status(200).json({ success: true, data: settings });
     }
-    if (req.query.section === 'waitlist') {
-      return res.status(200).json({ success: true, data: await readTvWaitlistBoard(supabase, venueId) });
+    if (rawSection === 'waitlist') {
+      const board = await coalesceRoomBoardRead(flightKey, () =>
+        readTvWaitlistBoard(supabase, venueId)
+      );
+      return res.status(200).json({ success: true, data: board });
     }
-    if (req.query.section === 'floor') {
-      const [tables, games, rotations] = await Promise.all([
-        supabase.from('commander_tables').select('id, table_number, status').eq('venue_id', venueId),
-        supabase.from('commander_games').select('table_id, status').eq('venue_id', venueId).eq('status', 'breaking'),
-        supabase.from('commander_dealer_rotations').select('table_id, table_number').eq('venue_id', venueId).is('ended_at', null),
+    // The room's game names and feeder lists for a signed-in staff screen; a paired TV reads both with its lists.
+    if (rawSection === 'game-names') {
+      const names = await coalesceRoomBoardRead(flightKey, async () => ({ game_catalog: await readRoomGameCatalog(supabase, venueId) }));
+      return res.status(200).json({ success: true, data: names });
+    }
+    if (rawSection === 'board-extras') {
+      const extras = await coalesceRoomBoardRead(flightKey, () => readTvBoardExtras(supabase, venueId));
+      return res.status(200).json({ success: true, data: extras });
+    }
+    if (rawSection === 'floor') {
+      const floorData = await coalesceRoomBoardRead(flightKey, async () => {
+        const [tables, games, rotations] = await Promise.all([
+          supabase.from('commander_tables').select('id, table_number, status').eq('venue_id', venueId),
+          supabase.from('commander_games').select('table_id, status').eq('venue_id', venueId).eq('status', 'breaking'),
+          supabase.from('commander_dealer_rotations').select('table_id, table_number').eq('venue_id', venueId).is('ended_at', null),
+        ]);
+        for (const result of [tables, games, rotations]) if (result.error) throw result.error;
+        return buildDisplayFloorStatus(tables.data, games.data, rotations.data);
+      });
+      return res.status(200).json({ success: true, data: floorData });
+    }
+
+    const data = await coalesceRoomBoardRead(flightKey, async () => {
+      const { timeZone: venueTz, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
+      const [jackpotsRes, tablesRes, gamesRes, highHandsRes] = await Promise.all([
+        supabase
+          .from('commander_progressive_jackpots')
+          .select('id, name, current_amount, seed_amount, status')
+          .eq('venue_id', venueId)
+          .eq('status', 'active')
+          .limit(20),
+        supabase
+          .from('commander_tables')
+          .select('id, table_number, table_name, game_type, stakes, status, features, current_game_id')
+          .eq('venue_id', venueId)
+          .order('table_number', { ascending: true })
+          .limit(120),
+        supabase
+          .from('commander_games')
+          .select('id, table_id, game_type, stakes, status, is_must_move, parent_game_id, settings')
+          .eq('venue_id', venueId)
+          .in('status', ['waiting', 'running'])
+          .limit(120),
+        supabase
+          .from('commander_high_hands')
+          .select('id, player_name, hand_rank, notes, prize_amount, table_number, created_at, status, verified_at')
+          .eq('venue_id', venueId)
+          .not('verified_at', 'is', null)
+          .gte('created_at', businessDayStartISO(new Date(), venueTz, rolloverHour))
+          .order('created_at', { ascending: false })
+          .limit(50),
       ]);
-      for (const result of [tables, games, rotations]) if (result.error) throw result.error;
-      return res.status(200).json({ success: true, data: buildDisplayFloorStatus(tables.data, games.data, rotations.data) });
-    }
-    const { timeZone: venueTz, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
-    const [jackpotsRes, tablesRes, gamesRes, highHandsRes] = await Promise.all([
-      supabase
-        .from('commander_progressive_jackpots')
-        .select('id, name, current_amount, seed_amount, status')
-        .eq('venue_id', venueId)
-        .eq('status', 'active')
-        .limit(20),
-      supabase
-        .from('commander_tables')
-        .select('id, table_number, table_name, game_type, stakes, status, features, current_game_id')
-        .eq('venue_id', venueId)
-        .order('table_number', { ascending: true })
-        .limit(120),
-      supabase
-        .from('commander_games')
-        .select('id, table_id, game_type, stakes, status, is_must_move, parent_game_id, settings')
-        .eq('venue_id', venueId)
-        .in('status', ['waiting', 'running'])
-        .limit(120),
-      supabase
-        .from('commander_high_hands')
-        .select('id, player_name, hand_rank, notes, prize_amount, table_number, created_at, status, verified_at')
-        .eq('venue_id', venueId)
-        .not('verified_at', 'is', null)
-        .gte('created_at', businessDayStartISO(new Date(), venueTz, rolloverHour))
-        .order('created_at', { ascending: false })
-        .limit(50),
-    ]);
 
-    for (const queryRes of [jackpotsRes, tablesRes, gamesRes, highHandsRes]) {
-      if (queryRes?.error) throw queryRes.error;
-    }
+      for (const queryRes of [jackpotsRes, tablesRes, gamesRes, highHandsRes]) {
+        if (queryRes?.error) throw queryRes.error;
+      }
 
-    const payload = buildRoomBoardPayload({
-      jackpots: jackpotsRes.data || [],
-      tables: tablesRes.data || [],
-      games: gamesRes.data || [],
-      highHands: highHandsRes.data || [],
+      const payload = buildRoomBoardPayload({
+        jackpots: jackpotsRes.data || [],
+        tables: tablesRes.data || [],
+        games: gamesRes.data || [],
+        highHands: highHandsRes.data || [],
+      });
+
+      return rawSection === 'supplement'
+        ? {
+            jackpots: payload.jackpots,
+            must_move_chains: payload.must_move_chains,
+            table_tags: payload.table_tags,
+            high_hand_leader: payload.high_hand_leader,
+          }
+        : payload;
     });
 
     return res.status(200).json({
       success: true,
-      data: req.query.section === 'supplement' ? {
-        jackpots: payload.jackpots, must_move_chains: payload.must_move_chains,
-        table_tags: payload.table_tags, high_hand_leader: payload.high_hand_leader,
-      } : payload,
+      data,
     });
   } catch (err) {
     try { reportApiError(err, req); } catch { /* non-fatal */ }

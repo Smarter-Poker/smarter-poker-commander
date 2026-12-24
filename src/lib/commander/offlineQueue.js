@@ -26,6 +26,8 @@ export const ADDITIVE_OFFLINE_ACTIONS = Object.freeze([
   'comp_accrual',
   'audit_log',
   'floor_call_create',
+  'member_checkin',
+  'freeroll_checkin',
 ]);
 
 export const OFFLINE_ACTION_ROUTE_MAP = Object.freeze({
@@ -39,10 +41,8 @@ export const OFFLINE_ACTION_ROUTE_MAP = Object.freeze({
   dealer_hand_count: '/api/commander/dealer/hand-count',
   dealer_unseat: '/api/commander/dealer/player-unseat',
   service_request: '/api/commander/services/request',
-  // Desk Keeps Working When The Internet Drops (2026-12-13, offlineDesk.js).
   member_checkin: '/api/commander/members/checkin',
-  member_enroll: '/api/commander/members/enroll',
-  membership_renew: '/api/commander/cashier/membership',
+  freeroll_checkin: '/api/commander/freerolls',
 });
 
 export function resolveOfflineActionUrl(actionType, explicitUrl = '') {
@@ -57,58 +57,33 @@ export function resolveOfflineActionUrl(actionType, explicitUrl = '') {
   return null;
 }
 
+/** The practice cashier is open in this tab (practiceWall.js). */
+const practiceOn = () => typeof window !== 'undefined' && Boolean(window.__cashierPractice);
+
 const ADDITIVE_ACTION_SET = new Set(ADDITIVE_OFFLINE_ACTIONS);
 
 let activeFlushPromise = null;
 
-// ── Credentials are never written to device storage (2026-12-13) ──
-// PINs and signed PIN overrides for a queued item live in this tab's memory
-// only, bound to the staff session that queued them. After a reload the item
-// is held as Needs Attention until staff enter the PIN again.
-const SENSITIVE_HEADERS = new Set(['authorization', 'cookie', 'x-staff-session', 'x-staff-override', 'x-approver-pin', 'x-approver-qr', 'x-csrf-token']);
-const SENSITIVE_BODY = new Set(['override_staff_session', 'staff_pin', 'approver_pin', 'owner_pin', 'pin_code', 'second_staff_pin', 'dual_custody_pin']);
-const memorySecrets = new Map();
-export function rememberQueueSecret(id, secret) {
-  if (!id || !secret) return;
-  memorySecrets.set(id, { ...secret, context: offlineWriteContext() });
-}
-export function readQueueSecret(id) {
-  const s = memorySecrets.get(id);
-  if (!s) return null;
-  if (s.context !== offlineWriteContext()) { memorySecrets.delete(id); return null; }
-  return s;
-}
-export function forgetQueueSecret(id) { memorySecrets.delete(id); }
-export function clearQueueSecrets() { memorySecrets.clear(); }
+// ── Credentials are never written to device storage ──
+// The staff session, cookies and tokens are dropped: a replay is sent under the
+// live session of the same person (canReplayHere). A write approved by a PIN is
+// not queued at all, because it could not be sent again without that approval.
+const SESSION_HEADERS = new Set(['authorization', 'cookie', 'x-staff-session', 'x-csrf-token', 'x-device-credential']);
+const APPROVAL_KEYS = new Set(['x-staff-override', 'x-approver-pin', 'x-approver-qr', 'override_staff_session', 'staff_pin', 'approver_pin', 'approver_qr', 'manager_pin', 'owner_pin', 'pin_code', 'second_staff_pin', 'dual_custody_pin']);
 
-// Items kept in the queue that staff must act on (PIN, sign-in). Memory only:
-// the next replay attempt works them out again.
+function carriesApproval(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+    && Object.entries(value).some(([k, v]) => APPROVAL_KEYS.has(k.toLowerCase()) && v !== undefined && v !== null && v !== '');
+}
+
+const withoutSession = (headers) => Object.fromEntries(
+  Object.entries(headers || {}).filter(([k]) => !SESSION_HEADERS.has(k.toLowerCase())),
+);
+
+// Queued items that wait for staff (a new sign-in). Memory only: the next
+// replay works them out again.
 const holds = new Map();
-
-function stripCredentials(id, headers, body) {
-  const safeHeaders = {};
-  let override = null;
-  for (const [k, v] of Object.entries(headers || {})) {
-    if (!SENSITIVE_HEADERS.has(String(k).toLowerCase())) { safeHeaders[k] = v; continue; }
-    if (String(k).toLowerCase() === 'x-staff-override') {
-      try { override = JSON.parse(v); } catch { /* unreadable override is dropped */ }
-    }
-  }
-  let safeBody = body;
-  if (body && typeof body === 'object' && !Array.isArray(body)) {
-    safeBody = {};
-    for (const [k, v] of Object.entries(body)) {
-      if (SENSITIVE_BODY.has(k)) {
-        if (k === 'override_staff_session' && v && typeof v === 'object' && !override) override = v;
-        continue;
-      }
-      safeBody[k] = v;
-    }
-  }
-  const stripped = JSON.stringify(safeHeaders) !== JSON.stringify(headers || {}) || safeBody !== body && JSON.stringify(safeBody) !== JSON.stringify(body);
-  if (override?.sig) rememberQueueSecret(id, { override });
-  return { headers: safeHeaders, body: safeBody, needsOverride: Boolean(stripped && override?.sig) };
-}
+const SIGN_IN_HOLD = Object.freeze({ hold: 'needs_sign_in', reason: 'Sign In Again, Then Changes Will Sync' });
 
 // Capture identity before a write starts. A late network failure can arrive
 // after the operator has already moved to another room. Lives in
@@ -137,8 +112,8 @@ function recordOutcome(item, outcome, reason = null) {
     // Attention, with what happened, until staff dismiss it.
     receipt.attention = true;
     receipt.reason = String(reason).slice(0, 200);
+    if (item.label) receipt.label = String(item.label).slice(0, 80);
   }
-  if (item.desk && item.label) receipt.label = String(item.label).slice(0, 80);
   try {
     const history = readReceipts(item.staff_context).filter(row => row.id !== item.id);
     window.localStorage.setItem(receiptKey(item.staff_context), JSON.stringify([receipt, ...history].slice(0, MAX_QUEUE_ITEMS)));
@@ -154,7 +129,7 @@ export async function currentClubOfflineActions() {
   for (const item of pending) {
     if (!canReplayHere(item)) continue;
     const row = safeReceipt(item, 'Pending');
-    if (item.desk && item.label) row.label = String(item.label).slice(0, 80);
+    if (item.label) row.label = String(item.label).slice(0, 80);
     const hold = holds.get(item.id);
     if (hold) Object.assign(row, { attention: true, hold: hold.hold, reason: hold.reason });
     rows.set(item.id, row);
@@ -287,14 +262,20 @@ function hasLocalStorageSafe() {
   }
 }
 
-function openOfflineDatabase() {
+function openOfflineDatabase({ readOnly = false } = {}) {
   const idb = getIndexedDbGlobal();
   if (!idb) return Promise.resolve(null);
 
   return new Promise((resolve) => {
     try {
-      const request = idb.open(IDB_DB_NAME, IDB_DB_VERSION);
+      const request = readOnly ? idb.open(IDB_DB_NAME) : idb.open(IDB_DB_NAME, IDB_DB_VERSION);
       request.onupgradeneeded = (event) => {
+        if (readOnly) {
+          // Diagnostics must not create/upgrade a queue database just to inspect it.
+          try { request.transaction?.abort(); } catch { /* unavailable storage */ }
+          resolve(null);
+          return;
+        }
         const db = event?.target?.result;
         if (db && !db.objectStoreNames.contains(IDB_STORE_NAME)) {
           const store = db.createObjectStore(IDB_STORE_NAME, { keyPath: 'id' });
@@ -376,15 +357,9 @@ function normalizeIdbMutation(input = {}) {
       ? input.idempotencyKey.trim()
       : id);
 
-  const safe = stripCredentials(
-    id,
-    input.headers && typeof input.headers === 'object' ? { ...input.headers } : {},
-    input.body === undefined ? null : input.body,
-  );
-  let desk = input.desk && typeof input.desk === 'object'
-    ? { kind: String(input.desk.kind || actionType), sealed: Boolean(input.desk.sealed), secret: input.desk.secret || null }
-    : null;
-  if (!desk && safe.needsOverride) desk = { kind: actionType || 'generic_mutation', sealed: false, secret: 'override' };
+  const headers = input.headers && typeof input.headers === 'object' ? input.headers : {};
+  const body = input.body === undefined ? null : input.body;
+  if (carriesApproval(headers) || carriesApproval(body)) return null;
 
   return {
     id,
@@ -392,9 +367,8 @@ function normalizeIdbMutation(input = {}) {
     idempotency_key: idempotencyKey,
     url: resolvedUrl,
     method: String(input.method || 'POST').toUpperCase(),
-    body: safe.body,
-    headers: safe.headers,
-    desk,
+    body,
+    headers: withoutSession(headers),
     label: typeof input.label === 'string' && input.label.trim() ? input.label.trim() : 'Queued Mutation',
     action_type: actionType || 'generic_mutation',
     entity_key: input.entity_key || input.entityKey || input.entity_id || input.entityId || null,
@@ -412,8 +386,14 @@ function normalizeIdbMutation(input = {}) {
  * @returns {Promise<object | null>}
  */
 export async function enqueueIdbMutation(mutation = {}) {
+  // A practice write is never real work to send later.
+  if (practiceOn()) return null;
   const normalized = normalizeIdbMutation(mutation);
   if (!normalized) return null;
+  // A full queue refuses the new entry (the screen says it was not saved)
+  // instead of pushing the oldest one out unseen.
+  const waiting = await listIdbMutations();
+  if (waiting.length >= MAX_QUEUE_ITEMS && !waiting.some((item) => item.id === normalized.id)) return null;
 
   const db = await openOfflineDatabase();
   if (db) {
@@ -448,45 +428,57 @@ export async function enqueueIdbMutation(mutation = {}) {
   return record;
 }
 
-/**
- * Lists all non-expired mutations stored in the IndexedDB queue (or fallback store),
- * ordered chronologically by `queuedAt`. Safe when `window` / `indexedDB` is undefined.
- * @returns {Promise<Array<object>>}
- */
-export async function listIdbMutations() {
-  const now = Date.now();
-  const db = await openOfflineDatabase();
-
+/** Every stored mutation, expired ones too, oldest first. */
+async function readStoredMutations({ readOnly = false } = {}) {
+  const db = await openOfflineDatabase({ readOnly });
   if (db) {
+    let all = null;
     try {
-      const all = await new Promise((resolve) => {
-        const tx = db.transaction(IDB_STORE_NAME, 'readonly');
-        const store = tx.objectStore(IDB_STORE_NAME);
-        const req = store.getAll();
+      all = await new Promise((resolve) => {
+        const req = db.transaction(IDB_STORE_NAME, 'readonly').objectStore(IDB_STORE_NAME).getAll();
         req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
         req.onerror = () => resolve(null);
       });
-      try { db.close(); } catch { /* ignore */ }
-
-      if (Array.isArray(all)) {
-        const valid = filterValidIdbMutations(all, now)
-          .sort((a, b) => (Number(a.queuedAt) || 0) - (Number(b.queuedAt) || 0))
-          .slice(-MAX_QUEUE_ITEMS);
-        return valid;
-      }
-    } catch {
-      try { db.close(); } catch { /* ignore */ }
+    } catch { /* fall back below */ }
+    try { db.close(); } catch { /* ignore */ }
+    if (all) {
+      // An entry IndexedDB would not take is in the fallback store: it counts too.
+      const ids = new Set(all.map((item) => item?.id));
+      return [...all, ...readFallbackIdbStore().filter((item) => !ids.has(item?.id))];
     }
   }
+  return readFallbackIdbStore();
+}
 
-  const raw = readFallbackIdbStore();
-  const valid = filterValidIdbMutations(raw, now)
-    .sort((a, b) => (Number(a.queuedAt) || 0) - (Number(b.queuedAt) || 0))
-    .slice(-MAX_QUEUE_ITEMS);
-  if (valid.length !== raw.length) {
-    writeFallbackIdbStore(valid);
+/**
+ * An entry that waited longer than the queue keeps it is never sent late and
+ * never forgotten: it leaves the queue and is listed as Needs Attention for the
+ * person who made it.
+ */
+async function expireOldMutations() {
+  const now = Date.now();
+  const stored = await readStoredMutations();
+  const fallback = readFallbackIdbStore();
+  const readable = fallback.filter((item) => typeof item?.id === 'string' && item.id.trim());
+  if (readable.length !== fallback.length) writeFallbackIdbStore(readable);
+  for (const item of stored) {
+    if (typeof item?.id !== 'string' || !item.id.trim() || filterValidIdbMutations([item], now).length) continue;
+    recordOutcome(item, 'Expired', 'Not Sent: It Waited More Than 24 Hours. Enter It Again If It Is Still Needed.');
+    await removeIdbMutation(item.id);
   }
-  return valid;
+}
+
+/**
+ * Lists all non-expired mutations stored in the IndexedDB queue (or fallback store),
+ * ordered chronologically by `queuedAt`. `readOnly` preserves expired fallback
+ * records and avoids database creation. Safe when `window` / `indexedDB` is undefined.
+ * @returns {Promise<Array<object>>}
+ */
+export async function listIdbMutations({ readOnly = false } = {}) {
+  if (!readOnly) await expireOldMutations();
+  return filterValidIdbMutations(await readStoredMutations({ readOnly }))
+    .sort((a, b) => (Number(a.queuedAt) || 0) - (Number(b.queuedAt) || 0))
+    .slice(0, MAX_QUEUE_ITEMS);
 }
 
 /**
@@ -527,7 +519,6 @@ export async function removeIdbMutation(id) {
   }
 
   const removed = removedFromIdb || removedFromFallback;
-  forgetQueueSecret(targetId);
   holds.delete(targetId);
   if (removed) {
     dispatchQueueChange({ removedId: targetId });
@@ -537,15 +528,16 @@ export async function removeIdbMutation(id) {
 
 /**
  * Returns live diagnostics for the offline queue across IndexedDB and localStorage.
+ * With `readOnly`, inspection never prunes fallback records or initializes the database.
  * Safe in SSR / Node environments where `window` and `indexedDB` are undefined.
  * @returns {Promise<object>}
  */
-export async function getOfflineQueueStats() {
+export async function getOfflineQueueStats({ readOnly = false } = {}) {
   const idbGlobal = getIndexedDbGlobal();
   const idbAvailable = Boolean(idbGlobal);
   const localStorageAvailable = hasLocalStorageSafe();
-  const localItems = getPendingOfflineActions();
-  const idbItems = await listIdbMutations();
+  const localItems = readOnly ? filterValidItems(readRawQueue()).slice(-MAX_QUEUE_ITEMS) : getPendingOfflineActions();
+  const idbItems = await listIdbMutations({ readOnly });
 
   let storageEngine = 'memory';
   if (idbAvailable) storageEngine = 'indexeddb';
@@ -746,6 +738,7 @@ export function enqueueOfflineAction({
   headers = {},
   label = 'Queued Action',
 } = {}) {
+  if (practiceOn()) return null;
   if (typeof url !== 'string' || !url.trim()) return null;
 
   const item = {
@@ -771,7 +764,6 @@ export function enqueueOfflineAction({
  */
 export function clearOfflineQueue() {
   memoryIdbFallback = [];
-  memorySecrets.clear();
   holds.clear();
   if (typeof window !== 'undefined') {
     try {
@@ -805,25 +797,43 @@ function isPermanentClientError(status) {
   return status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429;
 }
 
-async function refusalReason(res, status) {
+async function readRefusal(res, status) {
   let json = null;
   try { json = typeof res?.clone === 'function' ? await res.clone().json() : await res?.json?.(); } catch { json = null; }
   const err = json?.error;
   const text = typeof err === 'string' ? err : (err?.message || json?.message || '');
-  return text || `The Server Refused This Change (${status})`;
+  return {
+    code: json?.code || err?.code || null,
+    text: text || `The Server Refused This Change (${status})`,
+  };
+}
+
+/**
+ * One replay at a time on this device: every open tab hears the connection
+ * return, and two of them must not send the same entry together. The second
+ * waits, then finds the queue already empty.
+ */
+function oneReplayAtATime(run) {
+  const locks = typeof navigator !== 'undefined' ? navigator.locks : null;
+  return typeof locks?.request === 'function' ? locks.request('commander-offline-replay', run) : run();
 }
 
 /**
  * Sequentially replays all pending queued actions using fetchImpl (defaults to commanderFetch).
  * - Removes items that succeed (2xx) or fail with permanent 4xx (except 408 / 429).
  * - Keeps items that fail with 5xx, 408, 429, or network errors for the next retry.
+ * - Does nothing while the practice cashier is open: a real queued sale sent
+ *   into the practice room would be answered "recorded" and dropped. A flush
+ *   already running stops before its next item, and an item the practice wall
+ *   refuses half way stays queued.
  * @param {typeof commanderFetch} [fetchImpl]
  * @returns {Promise<{ flushed: number, failed: number, remaining: number }>}
  */
 export async function flushOfflineQueue(fetchImpl = commanderFetch) {
+  if (practiceOn()) return { flushed: 0, failed: 0, remaining: 0 };
   if (activeFlushPromise) return activeFlushPromise;
 
-  const runner = (async () => {
+  const runner = oneReplayAtATime(async () => {
     const idbSnapshot = await listIdbMutations();
     const legacySnapshot = getPendingOfflineActions();
     if (idbSnapshot.length === 0 && legacySnapshot.length === 0) {
@@ -843,7 +853,7 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
       processedIdbIds.add(item.id);
       if (!canReplayHere(item)) continue;
       if (signInRequired) {
-        holds.set(item.id, { hold: 'needs_sign_in', reason: 'Sign In Again, Then Changes Will Sync' });
+        holds.set(item.id, SIGN_IN_HOLD);
         held += 1;
         continue;
       }
@@ -866,26 +876,6 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
         init.body = typeof item.body === 'string' ? item.body : JSON.stringify(item.body);
       }
 
-      if (item.desk) {
-        let prepared = null;
-        try {
-          const { prepareDeskReplay } = await import('./offlineDesk');
-          prepared = await prepareDeskReplay(item, fetcher);
-        } catch {
-          prepared = null;
-        }
-        if (!prepared) { failed += 1; continue; }
-        if (prepared.hold) {
-          holds.set(item.id, { hold: prepared.hold, reason: prepared.reason });
-          held += 1;
-          continue;
-        }
-        Object.assign(init, prepared.init);
-        if (item.idempotency_key && !Object.keys(init.headers).some((k) => /idempotency-key$/i.test(k))) {
-          init.headers['X-Idempotency-Key'] = item.idempotency_key;
-        }
-      }
-
       try {
         const isTabletWrite = item.body?.source === 'table_tablet' &&
           (resolvedUrl === '/api/commander/services/request' || resolvedUrl === '/api/commander/floor-call');
@@ -894,6 +884,9 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
           const { deviceCredentialFetch } = await import('./deviceCredentialClient');
           send = deviceCredentialFetch(item.body.venue_id, item.body.table_number);
         }
+        if (practiceOn()) break;
+        // Asked again just before sending: staff may have changed meanwhile.
+        if (!canReplayHere(item)) continue;
         const res = await send(resolvedUrl, init);
         const status = Number(res?.status);
         const isSuccess = Boolean(res?.ok) || (status >= 200 && status < 300);
@@ -906,18 +899,23 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
         } else if (status === 401) {
           // The session expired: keep everything and ask staff to sign in.
           signInRequired = true;
-          holds.set(item.id, { hold: 'needs_sign_in', reason: 'Sign In Again, Then Changes Will Sync' });
+          holds.set(item.id, SIGN_IN_HOLD);
           held += 1;
-        } else if (isPermanentClientError(status)) {
-          recordOutcome(item, 'Rejected (' + status + ')', await refusalReason(res, status));
+        } else if (isPermanentClientError(status) && !practiceOn()) {
+          const refusal = await readRefusal(res, status);
           failed += 1;
+          // The first send is still being recorded: ask again later.
+          if (refusal.code === 'REQUEST_IN_PROGRESS') continue;
+          recordOutcome(item, 'Rejected (' + status + ')', refusal.text);
           holds.delete(item.id);
           await removeIdbMutation(item.id);
         } else {
           failed += 1;
         }
-      } catch {
+      } catch (err) {
         failed += 1;
+        // No connection again: what is left waits, still in order.
+        if (err?.name === 'TypeError') break;
       }
     }
 
@@ -927,7 +925,7 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
 
     for (const item of legacySnapshot) {
       if (processedIdbIds.has(item.id)) continue;
-      if (!canReplayHere(item)) {
+      if (!canReplayHere(item) || practiceOn()) {
         keptLegacy.push(item);
         continue;
       }
@@ -955,8 +953,8 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
         if (isSuccess) {
           recordOutcome(item, 'Synced');
           flushed += 1;
-        } else if (isPermanentClientError(status)) {
-          recordOutcome(item, 'Rejected (' + status + ')', await refusalReason(res, status));
+        } else if (isPermanentClientError(status) && !practiceOn()) {
+          recordOutcome(item, 'Rejected (' + status + ')', (await readRefusal(res, status)).text);
           failed += 1;
         } else {
           failed += 1;
@@ -981,7 +979,7 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
     const result = { flushed, failed, held, signInRequired, remaining: totalRemaining };
     dispatchQueueChange({ count: totalRemaining, ...result });
     return result;
-  })();
+  });
 
   activeFlushPromise = runner;
   try {

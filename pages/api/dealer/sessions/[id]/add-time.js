@@ -3,18 +3,19 @@
  * POST /api/commander/dealer/sessions/[id]/add-time
  * 
  * Adds additional minutes to an active session's countdown.
- * Can be triggered by dealer when player purchases more time,
- * or by the front desk/kiosk.
+ * Front desk and floor only: a dealer or a paired table tablet is refused.
  * 
  * Body: { minutes: 60 }
  */
 import { createClient } from '../../../../../src/lib/supabaseServerClient';
+import { assertCashTimeAllowed, tablePolicyErrorResponse } from '../../../../../src/lib/commander/tableVenuePolicy';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
 import {
   resolveTableTabletCaller,
+  denyTableAddTime,
   isTournamentTableRow,
   broadcastTableSync,
 } from '../../../../../src/lib/commander/tableTabletAuth';
@@ -46,6 +47,7 @@ export default async function handler(req, res) {
     const supabase = getSupabase();
     const caller = await resolveTableTabletCaller(req, res, supabase, { allowDevice: false });
     if (!caller.ok) return;
+    if (denyTableAddTime(req, res, caller)) return;
 
     const { id } = req.query;
     const { minutes } = req.body || {};
@@ -109,6 +111,8 @@ export default async function handler(req, res) {
       }
 
       const requestedMinutes = wholeMinutes;
+
+      await assertCashTimeAllowed(supabase, session);
 
       const { data: newAddedMinutes, error: updateError } = await supabase
         .rpc('commander_adjust_session_added_minutes', {
@@ -283,6 +287,8 @@ export default async function handler(req, res) {
         }
       });
     } catch (err) {
+      const policyError = tablePolicyErrorResponse(err);
+      if (policyError) return res.status(policyError.status).json(policyError.body);
       try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
       console.error('[dealer/sessions/add-time] error:', err);
       return res.status(500).json({ success: false, error: 'Internal Server Error' });

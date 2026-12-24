@@ -35,6 +35,7 @@
 import {
   CLOCK_GRID_COLS, CLOCK_GRID_ROWS, CLOCK_GRID_SYSTEM, cleanClockGrid, clockGridMin, findGridSpace, gridFromZones, moveGridCell, resizeGridCell,
 } from './clockGrid';
+import { mysteryClockExtras } from './clockMysteryInventory';
 import { evaluateTvViewingLegibility } from './tvLegibility';
 import { CLOCK_LARGE_TEXT } from './clockAccessibility';
 import { cleanClockMoments } from './clockMoments';
@@ -933,7 +934,7 @@ const rowSeconds = row => (Number(row?.duration ?? row?.duration_minutes) || 0) 
  */
 export function buildClockFacts({ tournament = {}, stats = {}, blindStructure = [], levelIndex = 0, levelNumber = null,
   levelSeconds = null, nowMs = null, payouts = [], playersRemaining = null, bigBlind = null, gameType = null, started = false,
-  extras = null, lateRegistration = null, alerts = null, feeds = null, tables = null, finalTableSize = null } = {}) {
+  mysteryVault, extras = null, lateRegistration = null, alerts = null, feeds = null, tables = null, finalTableSize = null } = {}) {
   const t = tournament || {}, s = stats || {};
   const rows = Array.isArray(blindStructure) ? blindStructure : [];
   const index = Math.max(0, Number(levelIndex) || 0);
@@ -1053,8 +1054,13 @@ export function buildClockFacts({ tournament = {}, stats = {}, blindStructure = 
     facts.leagueName = text(x.league.name);
     facts.leagueRows = standings.slice(0, 5).map((row, i) => ({ label: `${i + 1}. ${row.name.trim()}`, value: formatClockChips(row.points) }));
   }
-  const tiers = Array.isArray(x.mystery_bounty?.tiers) ? x.mystery_bounty.tiers.filter(tier => positive(tier?.amount) && positive(tier?.remaining)) : [];
-  if (tiers.length) facts.mysteryRows = tiers.slice(0, 4).map(tier => ({ label: formatClockMoney(tier.amount), value: `${formatClockChips(tier.remaining)} Left` }));
+  // TV polls carry a newer snapshot than the optional room tile feed.
+  // Null or empty on that snapshot means no bounties, never reuse stale prizes.
+  const vault = mysteryVault === undefined ? x.mystery_bounty : mysteryVault;
+  const remainingPrizes = mysteryClockExtras(vault);
+  if (remainingPrizes) facts.mysteryRows = remainingPrizes.tiers
+    .map(({ amount, remaining }) => ({ label: formatClockMoney(amount), value: `${formatClockChips(remaining)} Left` }));
+
   if (text(x.next_tournament?.name)) {
     const starts = Date.parse(x.next_tournament.scheduled_start || '');
     let when = null;
@@ -1087,7 +1093,7 @@ export function buildClockFacts({ tournament = {}, stats = {}, blindStructure = 
   const scheduledMs = Date.parse(t.scheduled_start || '');
   if (Number.isFinite(scheduledMs)) {
     facts.startTime = new Date(scheduledMs).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-    facts.startsInSeconds = !started && present(nowMs) && Number(nowMs) > 0 ? Math.max(0, Math.floor((scheduledMs - Number(nowMs)) / 1000)) : null;
+    facts.startsInSeconds = !started && present(nowMs) && Number(nowMs) > 0 ? Math.max(0, Math.ceil((scheduledMs - Number(nowMs)) / 1000)) : null;
   }
 
   const startMs = Date.parse(t.actual_start || t.started_at || '');

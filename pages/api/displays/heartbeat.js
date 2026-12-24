@@ -13,13 +13,16 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { resolveFloorCaller, renewTvHeartbeatCredential } from '../../../src/lib/commander/deviceCredential';
+import { ensureReconnectKey } from '../../../src/lib/commander/tvReconnect';
 import { isSameVenue } from '../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 import { DISPLAY_SCREENS } from '../../../src/lib/commander/displayRegistration';
 import { sanitizeTvTelemetry } from '../../../src/lib/commander/displayPrefs';
+import { mergeReceiver } from '../../../src/lib/commander/tvReceiver';
 import { updateUptimeTelemetry } from '../../../src/lib/commander/tvLiveProof';
-import { sanitizeSlideImpressions, mergeSlideImpressions, mergeDailySlideImpressions, localDateKey } from '../../../src/lib/commander/tvSlides';
+import { recordHeartbeatImpressions } from '../../../src/lib/commander/tvHeartbeatImpressions';
+import { sanitizeSlideImpressions } from '../../../src/lib/commander/tvSlides';
 import { isInternalPairingRow } from '../../../src/lib/commander/tvPairing';
 
 let _supabase = null;
@@ -121,7 +124,7 @@ export default async function handler(req, res) {
           const now = new Date().toISOString();
 
           const observation = {};
-          if (body.screen !== undefined) {
+          if (body.screen_ready !== false && body.screen !== undefined) {
               if (!DISPLAY_SCREENS.includes(body.screen)) return res.status(400).json({ success: false, error: 'Invalid Display Screen' });
               const eventId = body.tournament_id ?? null;
               if (eventId !== null) {
@@ -156,6 +159,9 @@ export default async function handler(req, res) {
               audio_unlocked: body.audio_unlocked,
               voice_pa_enabled: body.voice_pa_enabled,
               announcer_voice: body.announcer_voice,
+              frame_gap_ms: body.frame_gap_ms,
+              motion: body.motion,
+              gpu: body.gpu,
               last_announcement_at: body.last_announcement_at,
               fullscreen_recovery_required: body.fullscreen_recovery_required,
               data_age_sec: body.data_age_sec,
@@ -212,6 +218,14 @@ export default async function handler(req, res) {
               ...uptimePatch,
               reported_at: now,
           };
+          if (body.screen_ready === false) {
+            mergedTelemetry.screen_ready = false;
+            delete mergedTelemetry.rendered_screen;
+            delete mergedTelemetry.screen;
+          } else if (observation.reported_screen) {
+            mergedTelemetry.screen_ready = true;
+          }
+          mergeReceiver(mergedTelemetry, body.receiver, now, prevHeartbeatIso);
           if (!uptimePatch.degraded_reason) {
               delete mergedTelemetry.degraded_reason;
           }
@@ -219,6 +233,13 @@ export default async function handler(req, res) {
           // Single atomic DB RPC merges config.telemetry via jsonb_set without
           // clobbering concurrent staff config edits and without bumping updated_at.
           // Unregistered devices return { found: false } -> HTTP 404.
+          // A paired TV keeps a reconnect key so lost browser storage never unpairs it (tvReconnect.js).
+          const boundTvId = caller.kind === 'device' && caller.device.table_number == null
+            ? (caller.device.kind === 'tv' ? caller.device.device_id : (caller.device.kind === 'kiosk' && String(caller.device.pairing_id || '').startsWith('tv-') ? caller.device.pairing_id : null))
+            : null;
+          const setReconnectCookie = boundTvId === deviceId
+            ? ensureReconnectKey(req, { deviceId, venueId: venue_id, telemetry: mergedTelemetry, now: Date.parse(now) || Date.now() })
+            : null;
           const { data: rpcData, error } = await getSupabase().rpc('fn_commander_display_heartbeat_telemetry', {
               p_venue_id: Number(venue_id),
               p_device_id: deviceId,
@@ -237,6 +258,7 @@ export default async function handler(req, res) {
           if (!rpcData || rpcData.found === false) {
               return res.status(404).json({ success: false, error: 'Device Not Registered' });
           }
+          if (setReconnectCookie) setReconnectCookie(res);
 
           const baseCfg = rpcData.config && typeof rpcData.config === 'object' && !Array.isArray(rpcData.config)
               ? rpcData.config
@@ -249,36 +271,18 @@ export default async function handler(req, res) {
                       ? new Date(Number(baseCfg.force_reload_nonce)).toISOString()
                       : null));
 
-          // Phase C/F Proof-of-Play sponsor slide impressions merge (totals + rolling 14d daily buckets).
-          if (impressionDelta) {
-              const todayKey = localDateKey(now);
-              const nextCfg = {
-                  ...baseCfg,
-                  slide_impressions: mergeSlideImpressions(baseCfg.slide_impressions, impressionDelta),
-                  slide_impressions_daily: mergeDailySlideImpressions(baseCfg.slide_impressions_daily, impressionDelta, todayKey, 14),
-              };
-              const budgetCfg = JSON.stringify(nextCfg).length <= 4000
-                  ? nextCfg
-                  : { ...baseCfg, slide_impressions: nextCfg.slide_impressions };
-              if (JSON.stringify(budgetCfg).length <= 4000) {
-                  const { error: impErr } = await getSupabase()
-                      .from('commander_table_displays')
-                      .update({ config: budgetCfg })
-                      .eq('device_id', deviceId)
-                      .eq('venue_id', venue_id);
-                  if (impErr) {
-                      console.warn('[displays/heartbeat] slide_impressions merge warning:', impErr.message || impErr);
-                  }
-              }
-          }
-
+          // Phase C/F Proof-of-Play sponsor slide impressions merge (totals + up to 60 daily buckets).
+          const impressionsSaved = impressionDelta
+            ? await recordHeartbeatImpressions(getSupabase(), rpcData, impressionDelta, body.impression_batch, now)
+            : false;
           const credentialRenewal = await renewTvHeartbeatCredential(req, caller, deviceId, getSupabase());
           const reloadDelayMs = Number.isFinite(Number(baseCfg.reload_delay_ms))
               ? Math.max(0, Math.min(120000, Math.round(Number(baseCfg.reload_delay_ms))))
               : 0;
           return res.status(200).json({
               success: true,
-              ...(credentialRenewal ? { credential_renewal: credentialRenewal } : {}),
+              ...(impressionDelta ? { impressions_saved: impressionsSaved } : {}),
+            ...(credentialRenewal ? { credential_renewal: credentialRenewal } : {}),
               timestamp: now,
               server_now_ms: Date.now(),
               reload_requested_at: reloadRequestedAt,

@@ -42,11 +42,18 @@ const HEADERLESS = new Set([
   '/commander/dealer/[tableNumber]', '/commander/player/[tableNumber]',
   '/commander/tablet/[tableNumber]', '/commander/table/[id]',
   '/commander/waitlist/status/[id]',
+  // The Cashier page itself on an imaginary room: its own practice bar replaces the vault, which is the real Cashier's alone.
+  '/commander/cashier/practice',
+  // Enter Cage Down Slips: a Cashier back-office form under CommanderLayout; every header image is already in use and the vault is Cashier's alone.
+  '/commander/cashier/cage-down',
+  '/commander/freerolls/public/[id]',
   '/commander/displays/announcements', '/commander/displays/cashier-customer',
   '/commander/displays/combined',
   '/commander/displays/dealers', '/commander/displays/embed', '/commander/displays/league-embed',
   // Printable league poster / standings sheet: paper output, no page header.
   '/commander/leagues/print',
+  // Printable Cage Down slip: paper the cage writes on while the internet is down, no page header.
+  '/commander/cashier/cage-down-slip',
   '/commander/displays/floor-wallboard',
   '/commander/displays/freerolls',
   '/commander/displays/l-bar',

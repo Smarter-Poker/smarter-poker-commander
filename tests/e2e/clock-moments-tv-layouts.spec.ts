@@ -361,7 +361,7 @@ test('a saved change to a multi-screen preset, its animations and a per-TV prese
 test('the editor switches moments, picks Subtle, plays one over the preview and edits a portrait version', async ({ page, context, baseURL }) => {
   const state = await room(context, baseURL);
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.goto('/commander/displays?filter=clock');
+  await page.goto('/commander/displays?filter=clock&advanced=1');
   const gallery = page.getByRole('region', { name: 'Preset Gallery' });
   await gallery.getByRole('button', { name: 'Main Wall', exact: true }).click();
   await gallery.getByRole('button', { name: 'Customize Preset' }).click();
@@ -393,7 +393,7 @@ test('the editor switches moments, picks Subtle, plays one over the preview and 
 test('Rehearsal Mode plays the moments through the sample event', async ({ page, context, baseURL }) => {
   await room(context, baseURL);
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.goto('/commander/displays?filter=clock');
+  await page.goto('/commander/displays?filter=clock&advanced=1');
   const gallery = page.getByRole('region', { name: 'Preset Gallery' });
   await gallery.getByRole('button', { name: 'Main Wall', exact: true }).click();
   await page.getByRole('button', { name: 'Rehearse' }).first().click();

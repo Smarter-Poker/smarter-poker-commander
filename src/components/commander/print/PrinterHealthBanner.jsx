@@ -32,9 +32,10 @@ export default function PrinterHealthBanner({ className = '', onRetried }) {
   const checkHealth = useCallback(async () => {
     try {
       const info = getConnectedPrinterInfo();
-      setRoll(getPaperRollStatus(info?.host));
+      const targetKey = info?.host || info?.queueName;
+      setRoll(getPaperRollStatus(targetKey));
       const [st, sp] = await Promise.all([
-        info?.host ? getLanPrinterStatus(info.host, info.port || 9100).catch(() => null) : Promise.resolve(null),
+        targetKey ? getLanPrinterStatus(info?.host, info?.port || 9100).catch(() => null) : Promise.resolve(null),
         getDesktopPrintSpool().catch(() => null),
       ]);
       if (st) setStatus(st);
@@ -48,7 +49,7 @@ export default function PrinterHealthBanner({ className = '', onRetried }) {
     const unsub = subscribePosPrintSettings(() => {
       if (active) {
         const info = getConnectedPrinterInfo();
-        setRoll(getPaperRollStatus(info?.host));
+        setRoll(getPaperRollStatus(info?.host || info?.queueName));
       }
     });
     return () => {

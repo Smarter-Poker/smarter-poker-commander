@@ -5,6 +5,10 @@
  * Enforces staff auth, venue_id ownership, and refuses banned/suspended members.
  */
 import { recordMemberVisit } from '../../../src/lib/commander/recordMemberVisit';
+import { checkBirthday } from '../../../src/lib/commander/loyaltyAwards';
+import { readMemberPlayRewards, mutualSisterVenues } from '../../../src/lib/commander/sisterClubs';
+import { evaluateSisterClubExclusion } from '../../../src/lib/commander/sisterClubFederation';
+import { raiseHostAlert, syncTierAndAlert } from '../../../src/lib/commander/hostAlerts';
 import { isPendingKioskMembership } from '../../../src/lib/commander/kioskMembership';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
@@ -21,9 +25,11 @@ import {
   evaluateAndAwardMemberMilestones,
   attributeFrontDeskWinBackReturn,
 } from '../../../src/lib/commander/playerMilestones';
+import { emitBlockedScanSecurityAlert } from '../../../src/lib/commander/blockedScanAlert';
 import {
   isFloorRequestId,
   invalidRequestId,
+  floorStepKey,
   claimFloorReceipt,
   settleFloorReceipt,
   receiptConflict,
@@ -37,6 +43,17 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
+}
+
+/** Closes a claimed check-in: with what was recorded, or as failed so it may be sent again. */
+async function settleCheckin(receipt, data) {
+  if (!receipt) return;
+  try {
+    const { error } = await settleFloorReceipt(getSupabase(), receipt.venueId, receipt.key, data ? { status: 'done', data } : { status: 'failed' });
+    if (error) console.warn('[members/checkin] receipt settle warning:', error.message || error);
+  } catch (settleErr) {
+    console.warn('[members/checkin] receipt settle warning:', settleErr?.message || settleErr);
+  }
 }
 
 export default async function handler(req, res) {
@@ -54,20 +71,21 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
-    // Idempotent check-in (2026-12-13): a desk check-in queued while the
-    // internet was down replays with its operation_id. The first request
-    // claims it in commander_floor_operation_receipts; a replay answers from
-    // the stored receipt, so a visit (and any milestone) is counted once.
+    // A check-in that carries an ID (`operation_id`, or the older
+    // `idempotency_key`) is claimed in commander_floor_operation_receipts, so a
+    // check-in sent again after a lost answer is one visit on every server
+    // instance. `visit` holds what was recorded, for a failure after that.
     let receipt = null;
+    let visit = null;
     try {
-      const { member_id } = req.body || {};
+      const { member_id, operation_id, idempotency_key, station_id } = req.body || {};
       if (!member_id) {
         return res.status(400).json({ success: false, error: 'Member ID Is Required' });
       }
-      const operationId = req.body?.operation_id ?? null;
-      if (operationId !== null && operationId !== undefined && !isFloorRequestId(operationId)) {
-        return invalidRequestId(res);
-      }
+      const cleanIdempotencyKey = typeof idempotency_key === 'string' && idempotency_key.trim()
+        ? idempotency_key.trim().slice(0, 128)
+        : '';
+      if (operation_id != null && !isFloorRequestId(operation_id)) return invalidRequestId(res);
 
       const nowIso = new Date().toISOString();
       const { data: currentMember, error: readError } = await getSupabase()
@@ -92,9 +110,23 @@ export default async function handler(req, res) {
         return;
       }
 
+      // Venue + member scoped receipt ID (MUST be derived AFTER denyCrossVenue)
+      const scopedIdempotencyKey = operation_id || (cleanIdempotencyKey
+        ? floorStepKey(`${currentMember.venue_id}:${currentMember.id}:${cleanIdempotencyKey}`, 'member_checkin')
+        : null);
+
       if (isPendingKioskMembership(currentMember)) return res.status(403).json({ success: false, code: 'MEMBERSHIP_PAYMENT_REQUIRED', error: 'Please Pay For Your Membership At The Desk Before Checking In' });
       const status = (currentMember.membership_status || '').toLowerCase();
+      const displayName = [currentMember.first_name, currentMember.last_name].filter(Boolean).join(' ').trim();
+      const doorLabel = station_id ? `Check-In (${String(station_id).slice(0, 40)})` : 'Member Check-In';
       if (status === 'banned') {
+        await emitBlockedScanSecurityAlert(getSupabase(), {
+          venueId: currentMember.venue_id,
+          code: 'MEMBER_BANNED',
+          memberName: displayName,
+          memberId: currentMember.id,
+          doorLabel,
+        });
         return res.status(403).json({ success: false, code: 'MEMBER_BANNED', error: 'Member Is Banned From This Venue' });
       }
       if (status === 'suspended') {
@@ -104,6 +136,13 @@ export default async function handler(req, res) {
       // Refuse members marked self_excluded or carrying an active [SELF_EXCLUSION:...] note tag
       const memberLevelVerdict = evaluateMemberExclusionRecord({ member: currentMember });
       if (memberLevelVerdict.excluded) {
+        await emitBlockedScanSecurityAlert(getSupabase(), {
+          venueId: currentMember.venue_id,
+          code: 'SELF_EXCLUDED',
+          memberName: displayName,
+          memberId: currentMember.id,
+          doorLabel,
+        });
         return res.status(403).json({
           success: false,
           code: 'SELF_EXCLUDED',
@@ -152,12 +191,34 @@ export default async function handler(req, res) {
       }
 
       const nowMs = Date.now();
-      const hasActiveExclusion = combinedExclusions.some(
+      let sisterVenueIds = [];
+      if (combinedExclusions.length > 0 && currentMember.venue_id) {
+        try {
+          const sisters = await mutualSisterVenues(getSupabase(), currentMember.venue_id);
+          sisterVenueIds = Array.isArray(sisters) ? sisters : [];
+        } catch {
+          sisterVenueIds = [];
+        }
+      }
+      const federatedCheck = evaluateSisterClubExclusion({
+        exclusions: combinedExclusions,
+        venueId: currentMember.venue_id,
+        sisterVenueIds,
+        nowMs,
+      });
+      const hasActiveExclusion = federatedCheck.excluded || combinedExclusions.some(
         (ex) => exclusionAppliesToVenue(ex, currentMember.venue_id)
           && evaluateMemberExclusionRecord({ exclusionRow: ex, nowMs }).excluded
       );
 
       if (hasActiveExclusion) {
+        await emitBlockedScanSecurityAlert(getSupabase(), {
+          venueId: currentMember.venue_id,
+          code: 'SELF_EXCLUDED',
+          memberName: displayName,
+          memberId: currentMember.id,
+          doorLabel,
+        });
         return res.status(403).json({
           success: false,
           code: 'SELF_EXCLUDED',
@@ -165,18 +226,18 @@ export default async function handler(req, res) {
         });
       }
 
-      if (operationId) {
-        const claim = await claimFloorReceipt(getSupabase(), currentMember.venue_id, operationId, 'member_checkin', {
-          member_id: String(member_id),
-        });
+      // Claimed after every refusal above, so a replay obeys today's rules too.
+      if (scopedIdempotencyKey) {
+        const claim = await claimFloorReceipt(getSupabase(), currentMember.venue_id, scopedIdempotencyKey, 'member_checkin', { member_id: String(member_id) });
         if (claim.state === 'replay') {
-          return res.status(200).json({ success: true, data: { ...(claim.result?.data || {}), replayed: true } });
+          return res.status(200).json({ success: true, idempotent_replay: true, data: claim.result?.data || {} });
         }
         if (claim.state !== 'claimed') return receiptConflict(res, claim);
-        receipt = { venueId: currentMember.venue_id, key: operationId };
+        receipt = { venueId: currentMember.venue_id, key: scopedIdempotencyKey };
       }
 
       const member = await recordMemberVisit(getSupabase(), currentMember, nowIso);
+      visit = { member_id, checked_in_at: nowIso, total_visits: member.total_visits };
 
       // Log check-in event (non-fatal if table doesn't exist; never call .catch() directly on query builder)
       try {
@@ -216,26 +277,58 @@ export default async function handler(req, res) {
         console.warn('[members/checkin] milestone/winback evaluation warning:', rewardErr?.message || rewardErr);
       }
 
-      const memberName = [member.first_name, member.last_name].filter(Boolean).join(' ') || 'Member';
+      // VIP arrival / tier-up host alert for Floor, Brush and Host staff (never blocks the check-in).
+      let hostAlert = null;
+      try {
+        const { data: earned } = await readMemberPlayRewards(getSupabase(), member.venue_id, member_id, { userId: currentMember.user_id || null });
+        if (earned && typeof earned === 'object' && earned.enabled === true) {
+          const who = { ...member, id: member_id, first_name: currentMember.first_name, last_name: currentMember.last_name };
+          await syncTierAndAlert(getSupabase(), { venueId: member.venue_id, memberId: member_id, earned, member: who });
+          hostAlert = await raiseHostAlert(getSupabase(), { venueId: member.venue_id, member: who, earned, kind: 'arrival' });
+        }
+      } catch (hostErr) {
+        console.warn('[members/checkin] host alert warning:', hostErr?.message || hostErr);
+      }
 
-      const data = {
+      const memberName = [member.first_name, member.last_name].filter(Boolean).join(' ') || 'Member';
+      const birthday = member.date_of_birth ? await checkBirthday(getSupabase(), member.venue_id, member_id) : null;
+      let anniversary = null;
+      try {
+        const sb = getSupabase();
+        if (typeof sb.rpc === 'function') {
+          const { data: annData, error: annErr } = await sb.rpc('commander_reward_award_anniversary', {
+            p_venue: Number(member.venue_id),
+            p_member: member_id,
+          });
+          if (annErr) console.warn('[members/checkin] anniversary warning:', annErr.message || annErr);
+          else if (annData?.anniversary_week) anniversary = annData;
+        }
+      } catch { /* non-fatal */ }
+
+      const responsePayload = {
         member_id,
         checked_in_at: nowIso,
         member_name: memberName,
         total_visits: member.total_visits,
         milestones_awarded: milestonesAwarded,
         winback_redeemed: winbackRedeemed,
+        birthday_week: Boolean(birthday?.birthday_week),
+        birthday_bonus_awarded: birthday?.awarded ? Number(birthday.points || 0) : 0,
+        anniversary_week: Boolean(anniversary?.anniversary_week),
+        anniversary_bonus_awarded: anniversary?.awarded ? Number(anniversary.points || 0) : 0,
+        host_alerted: Boolean(hostAlert),
       };
-      if (receipt) {
-        const settled = await settleFloorReceipt(getSupabase(), receipt.venueId, receipt.key, { status: 'done', data });
-        if (settled.error) console.warn('[members/checkin] receipt settle warning:', settled.error.message || settled.error);
-      }
-      return res.status(200).json({ success: true, data });
+      await settleCheckin(receipt, responsePayload);
+
+      return res.status(200).json({
+        success: true,
+        data: responsePayload,
+      });
     } catch (err) {
-      if (receipt) {
-        try { await settleFloorReceipt(getSupabase(), receipt.venueId, receipt.key, { status: 'failed' }); } catch { /* claim expires */ }
-      }
       console.warn('Check-in error:', err);
+      // A visit already recorded settles the receipt as done, so the same
+      // check-in sent again answers from it instead of counting twice.
+      await settleCheckin(receipt, visit);
       return res.status(500).json({ success: false, error: 'Internal Server Error' });
     }
   } catch (err) {

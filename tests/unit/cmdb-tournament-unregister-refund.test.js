@@ -42,8 +42,8 @@ beforeEach(() => {
     // 220, not 5,000: lane CMD-C put the room's Dual Custody Threshold (500 when unset) on this
     // refund; this file is about roles (cmdc-tournament-dual-custody covers the threshold).
     commander_cash_transactions: [
-      { id: 'c-1', venue_id: 12, tournament_id: 't-1', type: 'buy_in', amount: 220, player_name: 'Pat Player', created_at: '2026-12-10T18:00:00Z', voided_at: null },
-      { id: 'c-2', venue_id: 12, tournament_id: 't-1', type: 'buy_in', amount: 220, player_name: 'Dee Dealer', created_at: '2026-12-10T18:05:00Z', voided_at: null },
+      { id: 'c-1', venue_id: 12, tournament_id: 't-1', type: 'buy_in', amount: 220, player_name: 'Pat Player', created_at: '2026-12-10T18:00:00Z', idempotency_key: 'tournament_register:e-1', voided_at: null },
+      { id: 'c-2', venue_id: 12, tournament_id: 't-1', type: 'buy_in', amount: 220, player_name: 'Dee Dealer', created_at: '2026-12-10T18:05:00Z', idempotency_key: 'tournament_register:e-2', voided_at: null },
     ],
   });
   harness.db.users['token-dealer'] = { id: 'user-dealer' };

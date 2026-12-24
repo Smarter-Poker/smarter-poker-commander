@@ -189,7 +189,7 @@ test('Displays Hub runs Wall Zones preset, Distance Legibility Simulator, Sponso
   });
 
   await page.setViewportSize({ width: 1440, height: 960 });
-  await page.goto('/commander/displays', { waitUntil: 'domcontentloaded', timeout: 60_000 });
+  await page.goto('/commander/displays?advanced=1', { waitUntil: 'domcontentloaded', timeout: 60_000 });
 
   // Verify Uptime %, Weak Wi-Fi pill, and Live Proof badge
   await expect(page.getByTestId('tv-uptime-badge').first()).toContainText('Uptime 99.2%', { timeout: 25_000 });
@@ -206,6 +206,7 @@ test('Displays Hub runs Wall Zones preset, Distance Legibility Simulator, Sponso
   await expect.poll(() => zonePosts.some((p) => p.action === 'apply_zone_preset' && p.preset === 'cash_night')).toBe(true);
 
   // 3. Distance Legibility Simulator (30 ft -> 50 ft)
+  await page.getByTestId('tv-tools').locator('summary').click();
   await page.getByTestId('open-distance-simulator-btn').click();
   await expect(page.getByTestId('sim-headline-score')).toBeVisible({ timeout: 10_000 });
   await page.getByTestId('sim-distance-50').click();
@@ -240,7 +241,9 @@ test('Displays Hub runs Wall Zones preset, Distance Legibility Simulator, Sponso
   await page.locator('#sponsor-ad-title').fill('Weekend High Hand Series');
   await page.locator('#sponsor-ad-brand').fill('Club Lounge');
   await page.getByTestId('save-sponsor-ad-btn').click();
-  await expect(page.getByText('Weekend High Hand Series')).toBeVisible({ timeout: 10_000 });
+  for (const panel of [page.getByTestId('tv-sponsor-manager-panel'), page.getByLabel('TV Ad And Flyer Slides')]) {
+    await expect(panel.getByText('Weekend High Hand Series')).toBeVisible({ timeout: 10_000 });
+  }
 });
 
 test('Floor Map opens lazy-loaded TV Remote Drawer and sends Next Slide & Identify TV', async ({ page, context, baseURL }) => {

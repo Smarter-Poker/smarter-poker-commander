@@ -116,7 +116,9 @@ export async function resilientWrite(url, init = {}, meta = {}) {
   const method = String(init.method || 'POST').toUpperCase();
   const headers = normalizeHeaders(init.headers);
   const staffContext = offlineWriteContext();
-  const allowOfflineQueue = meta.allowOfflineQueue !== false;
+  const allowOfflineQueue = meta.allowOfflineQueue !== false
+    // A practice write is never real work to send later (practiceWall.js).
+    && !(typeof window !== 'undefined' && window.__cashierPractice);
   const fetcher = typeof meta.fetchImpl === 'function' ? meta.fetchImpl : commanderFetch;
 
   // Ensure Content-Type when sending JSON body
@@ -184,7 +186,7 @@ export async function resilientWrite(url, init = {}, meta = {}) {
       queuedOffline: Boolean(mutation),
       conflict: false,
       mutation,
-      data: { success: true, queued_offline: true, mutation },
+      data: { success: Boolean(mutation), queued_offline: Boolean(mutation), mutation },
       error: mutation ? null : 'Unable To Queue Offline Action',
     };
   };

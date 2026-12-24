@@ -10,17 +10,23 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
+import { Bell, BellRing, X } from 'lucide-react';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
+import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 import { apiData } from '../../../../src/lib/commander/apiShape';
+import soundEngine from '../../../../src/lib/commander/soundEngine';
 import { tvTranslate } from '../../../../src/lib/commander/tvBilingual';
 import {
   formatPublicClock,
   layoutTileIds,
+  livePauseEtaSeconds,
   liveRemaining,
   publicClockQuery,
   publicClockView,
 } from '../../../../src/lib/commander/clockPublicView';
+import { registerBreakAlert } from '../../../../src/lib/commander/breakAlertClient';
+import { browserPushSubscription } from '../../../../src/lib/commander/webPushClient';
 import { formatClockChips, formatClockMoney } from '../../../../src/lib/commander/clockLayout';
 import styles from '../../../../styles/ClockPhone.module.css';
 
@@ -28,6 +34,45 @@ export const PHONE_POLL_MS = 10000;
 const EVENT_POLL_MS = 60000;
 const PAYOUTS_SHOWN = 9;
 const PAGE_CSS = 'html, body { background: radial-gradient(ellipse at 50% -10%, #0b2a55 0%, #03070d 58%) fixed, #03070d !important; }';
+
+const PHONE_ES_OVERRIDES = Object.freeze({
+  'blinds': 'Ciegas',
+  'ante': 'Ante',
+  'resume alert': 'Alerta De Reanudacion',
+  'alert me before resume': 'Avisarme Antes De Reanudar',
+  'alerts on': 'Alertas Activas',
+  'this phone could not be registered for alerts': 'No Se Pudo Registrar Este Telefono Para Las Alertas',
+  'this phone will get the alert even if you close this page': 'Este Telefono Recibira La Alerta Aunque Cierre Esta Pagina',
+  'keep this page open to get the alert': 'Mantenga Esta Pagina Abierta Para Recibir La Alerta',
+  'resumes in': 'Reanuda En',
+  'awaiting td resume': 'Esperando Al Director',
+  'dismiss': 'Cerrar',
+  'play has resumed': 'El Juego Se Ha Reanudado',
+  'one minute until play resumes': 'Un Minuto Para Reanudar',
+  'two minutes until play resumes': 'Dos Minutos Para Reanudar',
+  'please return to your seat': 'Por Favor Regrese A Su Asiento',
+  'play resumes soon': 'El Juego Reanuda Pronto',
+});
+
+function translatePhoneLabel(text, locale) {
+  if (locale !== 'es' || !text) return text;
+  const translated = tvTranslate(text, 'es');
+  if (translated && translated !== text) return translated;
+  const key = String(text).trim().toLowerCase();
+  if (PHONE_ES_OVERRIDES[key]) return PHONE_ES_OVERRIDES[key];
+  if (/^level\s+\d+$/i.test(key)) return text.replace(/^level/i, 'Nivel');
+  return text;
+}
+
+function playPhoneGentleChime() {
+  if (typeof window === 'undefined') return;
+  try {
+    soundEngine?.playToneSequence?.([
+      { freq: 587.33, duration: 0.18, volume: 0.14, type: 'sine', delay: 0 },
+      { freq: 880, duration: 0.28, volume: 0.14, type: 'sine', delay: 0.16 },
+    ]);
+  } catch { /* audio unavailable */ }
+}
 
 export default function TournamentClockPhone() {
   const router = useRouter();
@@ -38,16 +83,32 @@ export default function TournamentClockPhone() {
   const [now, setNow] = useState(0);
   const [allPayouts, setAllPayouts] = useState(false);
   const [locale, setLocale] = useState('en');
+  const [alertsOn, setAlertsOn] = useState(false);
+  const [pushOn, setPushOn] = useState(false); // the server sends it, so the page may be closed
+  const [resumeBanner, setResumeBanner] = useState(null);
+  const [registerFailed, setRegisterFailed] = useState(false);
+  const [colorUpDetails, setColorUpDetails] = useState(null);
   const eventRef = useRef(null);
   const tilesRef = useRef(null);
   const eventAtRef = useRef(0);
+  const firedAlertsRef = useRef(new Set());
+  const prevCycleRef = useRef({ held: false, key: '' });
+
+  useEffect(() => {
+    if (!id || typeof window === 'undefined') return;
+    let saved = false;
+    try { saved = window.localStorage.getItem(`commander_phone_alert_${id}`) === '1'; } catch { /* storage blocked */ }
+    setAlertsOn(saved);
+    // Permission was given last time: say whether the page may be closed, without asking again.
+    if (saved) browserPushSubscription().then((subscription) => setPushOn(Boolean(subscription))).catch(() => {});
+  }, [id]);
 
   useEffect(() => {
     const q = String(router.query.lang || '').toLowerCase();
     if (q === 'es' || q === 'en') { setLocale(q); return; }
     if (typeof navigator !== 'undefined' && /^es\b/i.test(navigator.language || '')) setLocale('es');
   }, [router.query.lang]);
-  const tr = useCallback(text => tvTranslate(text, locale), [locale]);
+  const tr = useCallback(text => translatePhoneLabel(text, locale), [locale]);
 
   const load = useCallback(async (signal) => {
     if (!id) return;
@@ -64,6 +125,7 @@ export default function TournamentClockPhone() {
       if (res.status === 404) { setState('missing'); return; }
       if (!res.ok || !json?.success) { setState(s => (s === 'ready' ? 'stale' : 'error')); return; }
       const data = apiData(json);
+      setColorUpDetails(data?.colorUpDetails || data?.color_up_details || data?.clock?.colorUpDetails || null);
       const next = publicClockView(eventRef.current, data, { nowMs: Number(data.server_now_ms) || Date.now() });
       // The room's tiles decide which extra records the next read asks for.
       const ids = layoutTileIds(next.layout);
@@ -94,11 +156,98 @@ export default function TournamentClockPhone() {
   }, []);
 
   const remaining = view ? liveRemaining(view, confirmedAt, now) : null;
+  const etaRemaining = view ? livePauseEtaSeconds(view, confirmedAt, now) : null;
   const progress = useMemo(() => {
     const minutes = Number(view?.levelMinutes);
     if (!view || !minutes || remaining === null) return null;
     return Math.max(0, Math.min(100, 100 - (remaining / (minutes * 60)) * 100));
   }, [view, remaining]);
+
+  const toggleResumeAlerts = useCallback(async () => {
+    const next = !alertsOn;
+    setAlertsOn(next);
+    if (typeof window !== 'undefined' && id) {
+      try {
+        if (next) window.localStorage.setItem(`commander_phone_alert_${id}`, '1');
+        else window.localStorage.removeItem(`commander_phone_alert_${id}`);
+      } catch { /* storage blocked */ }
+    }
+    setRegisterFailed(false);
+    setPushOn(false);
+    if (next) {
+      if (typeof Notification !== 'undefined' && typeof Notification.requestPermission === 'function' && Notification.permission === 'default') {
+        try { await Notification.requestPermission(); } catch { /* ignore */ }
+      }
+      playPhoneGentleChime();
+      if (id) {
+        const subscription = await browserPushSubscription().catch(() => null);
+        const registered = await registerBreakAlert({ tournamentId: id, subscription, locale });
+        setRegisterFailed(!registered);
+        setPushOn(Boolean(subscription && registered));
+      }
+    } else {
+      setResumeBanner(null);
+      if (id) {
+        const subscription = await browserPushSubscription().catch(() => null);
+        if (subscription) await registerBreakAlert({ tournamentId: id, subscription, locale, enabled: false });
+      }
+    }
+  }, [alertsOn, id, locale]);
+
+  const triggerResumeAlert = useCallback((headline, detail) => {
+    setResumeBanner({ headline, detail });
+    playPhoneGentleChime();
+    try { navigator.vibrate?.([220, 100, 220]); } catch { /* ignore */ }
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      try {
+        // eslint-disable-next-line no-new
+        new Notification(headline, { body: detail, tag: `commander-resume-${id}` });
+      } catch { /* Notification constructor blocked in some mobile contexts */ }
+    }
+  }, [id]);
+
+  useEffect(() => {
+    if (!view) return;
+    const isHeld = Boolean(view.onBreak || view.paused);
+    const cycleKey = isHeld
+      ? `${view.onBreak ? 'break' : 'paused'}:${view.level ?? 'brk'}:${view.estimatedResumeAt || ''}`
+      : 'live';
+    const prev = prevCycleRef.current;
+
+    if (prev.held && !isHeld && view.status === 'Live') {
+      const resumeKey = `${prev.key}:resumed`;
+      if (alertsOn && !firedAlertsRef.current.has(resumeKey)) {
+        firedAlertsRef.current.add(resumeKey);
+        triggerResumeAlert(
+          tr('Play Has Resumed'),
+          `${view.tournament?.name || tr('Tournament')} · ${view.level ? tr(`Level ${view.level}`) : tr('Live')}`
+        );
+      }
+      firedAlertsRef.current.clear();
+    } else if (isHeld && alertsOn) {
+      const countdownSec = view.onBreak ? remaining : etaRemaining;
+      if (countdownSec !== null && countdownSec > 0) {
+        const key60 = `${cycleKey}:60`;
+        const key120 = `${cycleKey}:120`;
+        if (countdownSec <= 60 && !firedAlertsRef.current.has(key60)) {
+          firedAlertsRef.current.add(key60);
+          firedAlertsRef.current.add(key120);
+          triggerResumeAlert(
+            tr('One Minute Until Play Resumes'),
+            `${view.tournament?.name || tr('Tournament')} · ${tr('Please Return To Your Seat')}`
+          );
+        } else if (countdownSec <= 120 && countdownSec > 60 && !firedAlertsRef.current.has(key120)) {
+          firedAlertsRef.current.add(key120);
+          triggerResumeAlert(
+            tr('Two Minutes Until Play Resumes'),
+            `${view.tournament?.name || tr('Tournament')} · ${tr('Play Resumes Soon')}`
+          );
+        }
+      }
+    }
+
+    prevCycleRef.current = { held: isHeld, key: cycleKey };
+  }, [view, remaining, etaRemaining, alertsOn, triggerResumeAlert, tr]);
 
   const title = view?.tournament?.name || tr('Tournament');
   const payouts = view?.payouts || [];
@@ -124,16 +273,120 @@ export default function TournamentClockPhone() {
               <h1 className={styles.title}>{title}</h1>
               <div className={styles.statusRow}>
                 <span className={styles.status} data-status={view.status}>{tr(view.status)}</span>
+                {view.paused && view.pauseReason && (
+                  <span className={styles.flag} data-testid="phone-pause-reason">{view.pauseReason}</span>
+                )}
                 {view.handForHand && <span className={styles.flag}>{tr('Hand For Hand')}</span>}
+                {view.finalHands?.active && (
+                  <span className={styles.flag} data-testid="phone-final-hands">
+                    {`Final ${view.finalHands.total} Hands · Hand ${view.finalHands.current} Of ${view.finalHands.total}`}
+                  </span>
+                )}
                 <span className={styles.live} data-stale={state === 'stale' ? 'true' : 'false'}>
                   <i aria-hidden="true" />{state === 'stale' ? tr('Reconnecting') : tr('Live Updates')}
                 </span>
               </div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
+                <SatinButton
+                  variant={alertsOn ? 'primary' : 'secondary'}
+                  size="sm"
+                  pressed={alertsOn}
+                  onClick={toggleResumeAlerts}
+                  data-testid="phone-resume-alert-toggle"
+                  style={{ minHeight: 40, padding: '6px 12px', fontSize: 12, fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                >
+                  {alertsOn ? <BellRing size={14} aria-hidden="true" /> : <Bell size={14} aria-hidden="true" />}
+                  {alertsOn ? tr('Alerts On') : tr('Alert Me Before Resume')}
+                </SatinButton>
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  data-testid="phone-lang-toggle"
+                  aria-label="Toggle Language Between English And Spanish"
+                  onClick={() => setLocale((prev) => (prev === 'es' ? 'en' : 'es'))}
+                  style={{ minHeight: 40, padding: '6px 12px', fontSize: 12, fontWeight: 800 }}
+                >
+                  {locale === 'es' ? 'ES / EN' : 'EN / ES'}
+                </SatinButton>
+              </div>
+              {colorUpDetails?.label && (
+                <div
+                  data-testid="phone-color-up-badge"
+                  style={{
+                    marginTop: 8,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '6px 12px',
+                    borderRadius: 999,
+                    background: 'rgba(10, 24, 41, 0.9)',
+                    border: '1px solid #1054AE',
+                    color: '#F2F7FF',
+                    fontSize: 12,
+                    fontWeight: 800,
+                  }}
+                >
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      width: 10,
+                      height: 10,
+                      borderRadius: '50%',
+                      background: colorUpDetails.hex || colorUpDetails.color || '#1054AE',
+                      border: '1.5px solid rgba(255,255,255,0.7)',
+                      flexShrink: 0,
+                    }}
+                  />
+                  <span>{colorUpDetails.label}</span>
+                </div>
+              )}
             </header>
+
+            {alertsOn && (
+              // Without a push subscription only this page can raise the alert.
+              <p role="status" className={styles.flag} style={{ margin: 0 }} data-testid="phone-alert-note">
+                {registerFailed ? `${tr('This Phone Could Not Be Registered For Alerts')}. ` : ''}{pushOn ? tr('This Phone Will Get The Alert Even If You Close This Page') : tr('Keep This Page Open To Get The Alert')}
+              </p>
+            )}
+            {resumeBanner && (
+              <section
+                role="alert"
+                data-testid="phone-resume-alert-banner"
+                className={styles.frame}
+                style={{ padding: '10px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <strong style={{ display: 'block', fontSize: 15, fontWeight: 850 }}>{resumeBanner.headline}</strong>
+                  {resumeBanner.detail && <span style={{ fontSize: 13, color: '#dce8f5' }}>{resumeBanner.detail}</span>}
+                </div>
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  aria-label="Dismiss Resume Alert"
+                  onClick={() => setResumeBanner(null)}
+                  style={{ minHeight: 38, padding: '6px 10px', flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                >
+                  <X size={14} aria-hidden="true" />
+                  {tr('Dismiss')}
+                </SatinButton>
+              </section>
+            )}
 
             <section className={`${styles.frame} ${styles.hero}`} aria-label="Tournament Clock">
               <div className={styles.level}>{view.onBreak ? tr('Break') : view.level ? tr(`Level ${view.level}`) : tr('Tournament')}</div>
               {view.paused && <div className={styles.paused}>{tr('Clock Paused')}{view.pauseReason ? ` · ${view.pauseReason}` : ''}</div>}
+              {view.paused && !view.onBreak && (
+                <div className={styles.paused} data-testid="phone-pause-eta">
+                  {etaRemaining !== null && etaRemaining > 0
+                    ? `${tr('Resumes In')} ${formatPublicClock(etaRemaining)}`
+                    : tr('Awaiting TD Resume')}
+                </div>
+              )}
+              {view.finalHands?.active && (
+                <div className={styles.paused} data-testid="phone-hero-final-hands">
+                  {`Final ${view.finalHands.total} Hands · Hand ${view.finalHands.current} Of ${view.finalHands.total}`}
+                </div>
+              )}
               <div role="timer" aria-label="Time Remaining" className={styles.timer} data-phone-timer>{formatPublicClock(remaining)}</div>
               {progress !== null && <div className={styles.progress} aria-hidden="true"><span style={{ width: `${progress}%` }} /></div>}
               {view.blinds && (

@@ -8,12 +8,11 @@
  * edited. Owners and managers open the Sponsor Report (screen time measured on
  * paired room TVs) from here; it loads only when opened.
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { Megaphone, Plus, BarChart3, QrCode, Loader2, Trash2, Calendar, Clock, Pencil, FileBarChart } from 'lucide-react';
 import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
-import { commanderFetch, commanderFetchJSON } from '../../../lib/commander/commanderFetch';
-import { apiData, asArray } from '../../../lib/commander/apiShape';
+import { useTvSlideLibrary } from './useTvSlideLibrary';
 import {
   SLIDE_SCHEDULE_MODES,
   MAX_DISPLAY_SLIDES,
@@ -30,8 +29,7 @@ import {
   sponsorShares,
   sponsorWindowLabel,
 } from '../../../lib/commander/sponsorSchedule';
-import { broadcastChange } from '../../../lib/commander/useCommanderSync';
-import { broadcastTvSignal } from '../../../lib/commander/tvRealtime';
+
 
 const SponsorReportPanel = dynamic(() => import('./SponsorReportPanel'), {
   ssr: false,
@@ -58,86 +56,23 @@ const LABEL = 'block text-xs font-semibold text-[#BDD0E2] mb-1';
 const isSponsor = (s) => s && (s.category === 'sponsor' || s.sponsor_name || (s.schedule_mode && s.schedule_mode !== 'always'));
 
 export default function TvSponsorManagerPanel({ venueId, onToast, canViewReport = true }) {
-  const [slides, setSlides] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [draft, setDraft] = useState(BLANK_SPONSOR);
-  const [formError, setFormError] = useState('');
   const [showReport, setShowReport] = useState(false);
 
-  const loadSlides = useCallback(async (signal) => {
-    if (!venueId) {
-      setLoading(false);
-      return;
-    }
-    try {
-      const json = await commanderFetchJSON(
-        `/api/commander/displays/slides?venue_id=${encodeURIComponent(venueId)}`,
-        signal ? { signal } : {}
-      );
-      if (json?.success) {
-        const d = apiData(json);
-        setSlides(asArray(d.slides));
-      }
-    } catch (err) {
-      if (err?.name !== 'AbortError') {
-        console.warn('[TvSponsorManagerPanel]', err?.message || err);
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [venueId]);
-
-  useEffect(() => {
-    const ctrl = new AbortController();
-    loadSlides(ctrl.signal);
-    return () => ctrl.abort();
-  }, [loadSlides]);
+  const {
+    slides, impressionsBySlide: deviceCounts, loading, loadFailed, saving,
+    formError, setFormError, loadSlides, persistSlides,
+  } = useTvSlideLibrary(venueId, onToast, showForm);
 
   const sponsorSlots = useMemo(() => slides.filter(isSponsor), [slides]);
   const shares = useMemo(() => sponsorShares(sponsorSlots), [sponsorSlots]);
 
   const totalImpressions = useMemo(
-    () => sponsorSlots.reduce((sum, s) => sum + Math.max(0, Number(s.impressions) || 0), 0),
-    [sponsorSlots]
+    () => sponsorSlots.reduce((sum, s) => sum + Math.max(0, Number(deviceCounts[s.id] ?? s.impressions) || 0), 0),
+    [sponsorSlots, deviceCounts]
   );
-
-  const persistSlides = async (nextSlides, successMsg) => {
-    if (!venueId || saving) return false;
-    setSaving(true);
-    setFormError('');
-    try {
-      const res = await commanderFetch('/api/commander/displays/slides', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ venue_id: venueId, slides: nextSlides }),
-      });
-      const json = await res.json().catch(() => null);
-      if (!res.ok || !json?.success) {
-        const msg = typeof json?.error === 'string'
-          ? json.error
-          : (json?.error?.message || 'Failed To Save Sponsor Ad Slot');
-        setFormError(msg);
-        onToast?.({ type: 'error', text: msg });
-        return false;
-      }
-      const d = apiData(json);
-      setSlides(asArray(d.slides));
-      broadcastChange('displays');
-      broadcastTvSignal(venueId, 'config', { slides_updated: true });
-      onToast?.({ type: 'success', text: successMsg });
-      return true;
-    } catch {
-      const msg = 'Network Error Saving Sponsor Ad Slot';
-      setFormError(msg);
-      onToast?.({ type: 'error', text: msg });
-      return false;
-    } finally {
-      setSaving(false);
-    }
-  };
 
   const openNew = () => {
     setEditingId(null);
@@ -289,7 +224,7 @@ export default function TvSponsorManagerPanel({ venueId, onToast, canViewReport 
             <SatinButton
               variant="primary"
               size="sm"
-              disabled={saving || slides.length >= MAX_DISPLAY_SLIDES || !venueId}
+              disabled={saving || loading || loadFailed || showForm || slides.length >= MAX_DISPLAY_SLIDES || !venueId}
               data-testid="open-sponsor-ad-form"
               onClick={openNew}
               className="min-h-[44px] px-3.5 text-xs font-bold inline-flex items-center gap-1.5"
@@ -302,6 +237,18 @@ export default function TvSponsorManagerPanel({ venueId, onToast, canViewReport 
 
         {showReport && canViewReport && venueId && (
           <SponsorReportPanel venueId={venueId} />
+        )}
+
+        {formError && !showForm && <p role="alert">{formError}</p>}
+        {loadFailed && (
+          <div role="alert" className="flex flex-wrap gap-2 items-center text-sm">
+            Slide Library Unavailable Or Changed
+            <SatinButton onClick={() => {
+              setShowForm(false);
+              setFormError('');
+              loadSlides();
+            }}>Reload Library And Discard Edits</SatinButton>
+          </div>
         )}
 
         {showForm && (
@@ -492,7 +439,7 @@ export default function TvSponsorManagerPanel({ venueId, onToast, canViewReport 
               <SatinButton
                 variant="secondary"
                 size="sm"
-                onClick={closeForm}
+                disabled={saving} onClick={closeForm}
                 className="min-h-[40px] px-3.5 text-xs font-semibold"
               >
                 Cancel
@@ -501,7 +448,7 @@ export default function TvSponsorManagerPanel({ venueId, onToast, canViewReport 
                 type="submit"
                 variant="primary"
                 size="sm"
-                disabled={saving}
+                disabled={saving || loadFailed}
                 data-testid="save-sponsor-ad-btn"
                 className="min-h-[40px] px-4 text-xs font-bold inline-flex items-center gap-1.5"
               >
@@ -550,7 +497,7 @@ export default function TvSponsorManagerPanel({ venueId, onToast, canViewReport 
                     )}
                   </div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#9FB3C8]">
-                    <span>{Math.max(0, Number(slot.impressions) || 0).toLocaleString('en-US')} Impressions</span>
+                    <span>{Math.max(0, Number(deviceCounts[slot.id] ?? slot.impressions) || 0).toLocaleString('en-US')} Impressions</span>
                     <span>{slot.duration_seconds || DEFAULT_SLIDE_DURATION_SEC}s Slot</span>
                     {(slot.start_date || slot.end_date) && (
                       <span data-testid="sponsor-dates">{slot.start_date || 'Now'} To {slot.end_date || 'Open'}</span>
@@ -564,7 +511,7 @@ export default function TvSponsorManagerPanel({ venueId, onToast, canViewReport 
                   <SatinButton
                     variant="secondary"
                     size="sm"
-                    disabled={saving}
+                    disabled={saving || loadFailed || showForm}
                     data-testid="edit-sponsor-btn"
                     aria-label={`Edit Sponsor ${slot.title}`}
                     onClick={() => openEdit(slot)}
@@ -575,7 +522,7 @@ export default function TvSponsorManagerPanel({ venueId, onToast, canViewReport 
                   </SatinButton>
                   <SatinChip
                     selected={slot.schedule_mode === 'tournament_break'}
-                    disabled={saving}
+                    disabled={saving || loadFailed || showForm}
                     onClick={() => handleCycleScheduleMode(slot)}
                     className="min-h-[38px] px-3 text-xs font-semibold"
                   >
@@ -584,7 +531,7 @@ export default function TvSponsorManagerPanel({ venueId, onToast, canViewReport 
                   <SatinButton
                     variant="danger"
                     size="sm"
-                    disabled={saving}
+                    disabled={saving || loadFailed || showForm}
                     aria-label={`Delete Sponsor Slot ${slot.title}`}
                     onClick={() => handleRemoveSlot(slot.id)}
                     className="min-h-[38px] min-w-[38px] px-2 flex items-center justify-center"

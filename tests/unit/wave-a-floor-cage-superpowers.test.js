@@ -34,7 +34,7 @@ import {
 import {
   calculateDenominationTotal,
   classifyTitle31Tier,
-} from '../../src/components/commander/cashier/CageComplianceDrawer.jsx';
+} from '../../src/components/commander/cashier/cageComplianceRules.js';
 
 const ROOT = join(__dirname, '..', '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
@@ -443,7 +443,7 @@ describe('Wave A — Behavioral API Handlers (Title 31, Player Vault, Auto-Comp 
     // Overdraft attempt ($6,000 > $5,000) returns 400 Insufficient Box Balance
     const overdraft = makeReqRes({
       method: 'POST',
-      body: { venue_id: 77, action: 'withdraw', box_number: '12', amount: 6000 },
+      body: { venue_id: 77, action: 'withdraw', identity_confirmed: true, box_number: '12', amount: 6000 },
     });
     await handler(overdraft.req, overdraft.res);
     expect(overdraft.res.statusCode).toBe(400);
@@ -452,7 +452,7 @@ describe('Wave A — Behavioral API Handlers (Title 31, Player Vault, Auto-Comp 
     // Valid withdrawal ($2,000) updates balance to $3,000 and appends history
     const wd = makeReqRes({
       method: 'POST',
-      body: { venue_id: 77, action: 'withdraw', box_number: '12', amount: 2000, note: 'Cash Game Buy-In' },
+      body: { venue_id: 77, action: 'withdraw', identity_confirmed: true, box_number: '12', amount: 2000, note: 'Cash Game Buy-In' },
     });
     await handler(wd.req, wd.res);
     expect(wd.res.statusCode).toBe(200);
@@ -516,9 +516,11 @@ describe('Wave A — Behavioral API Handlers (Title 31, Player Vault, Auto-Comp 
     await handler(call1.req, call1.res);
     expect(call1.res.statusCode).toBe(200);
     expect(call1.res.body.data.auto_comp_awarded).toBe(5);
-    expect(rpcCalls).toHaveLength(1);
-    expect(rpcCalls[0].name).toBe('commander_txn_award_comp');
-    expect(rpcCalls[0].args).toMatchObject({
+    // The stop also asks for the loyalty session bonus (2026-12-14); exactly one comp award.
+    const compCalls = rpcCalls.filter((c) => c.name === 'commander_txn_award_comp');
+    expect(compCalls).toHaveLength(1);
+    expect(rpcCalls.filter((c) => c.name === 'commander_reward_session_bonus')).toHaveLength(1);
+    expect(compCalls[0].args).toMatchObject({
       p_member_id: 'mem-7', p_venue_id: 77, p_comp_delta: 5, p_earned_delta: 5,
       p_type: 'auto_hourly', p_idempotency_key: 'auto-comp:sess-comp-1',
     });
@@ -575,8 +577,8 @@ describe('Wave A — Heavy Panel Lazy-Loading via next/dynamic({ ssr: false })',
   it('pages/commander/cashier.js lazy-loads CageComplianceDrawer with ssr: false and enforces Dual-Custody', () => {
     const src = read('pages/commander/cashier.js');
     expect(src).toMatch(/const CageComplianceDrawer = dynamic\([\s\S]*?ssr:\s*false/);
-    expect(src).toContain('Cage Tools & Title 31');
-    expect(src).toMatch(/dual_custody_threshold/);
+    expect(read('src/components/commander/cashier/CashierToolsPanel.jsx')).toContain('Cage Tools & Title 31');
+    expect(read('src/components/commander/cashier/useCashierPricing.js')).toMatch(/dual_custody_threshold/);
     expect(src).toMatch(/requiresManagerDualCustody/);
   });
 

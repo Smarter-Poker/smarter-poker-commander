@@ -12,12 +12,18 @@ const blinds = [
 ];
 const events = [a, b].map((id, i) => ({ id, venue_id: 990001, name: ['Thursday Open', 'Night Flight'][i], status: 'running', blind_structure: blinds, settings: { clock_preset_id: 'navy' } }));
 
+// Room TVs are Fire Sticks. A check-in without the TV's own credential counts only from one,
+// so a page standing in for the TV identifies as Silk (a desktop browser is a staff preview).
+const asFireStick = (page: Page) => page.addInitScript(() => {
+  Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (Linux; Android 11; AFTMA08C15) AppleWebKit/537.36 (KHTML, like Gecko) Silk/130.4.1 like Chrome/130.0.6723.102 Safari/537.36' });
+});
+
 async function screens(context: BrowserContext, baseURL?: string, publicScreen = false) {
   const origin = new URL(baseURL!).origin;
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) throw new Error('Synthetic screen fixtures require a local server.');
   const device = { device_id: 'rail-tv', device_type: 'tv', device_name: 'Rail TV', venue_id: 990001, display_mode: 'clock', clock_tournament_id: a, reported_screen: 'clock', reported_tournament_id: b as string | null, reported_at: new Date().toISOString(), is_online: true, last_heartbeat: new Date().toISOString() };
   const observedEvents: string[] = [];
-  const state = { offline: false, feedUnavailable: false, floorUnavailable: false, status: 'running', seconds: 105, level: 0, breakEnd: null as string | null, presetId: 'navy', presetColor: '#86DAFF', presetTheme: {} as Record<string, string>, presetDisplay: {} as Record<string, any>, cycle: false, floor: { dealer_rotation_tables: [] as number[], table_breaks: [] as number[] } };
+  const state = { eventStatus: 'running', liveEvent: null as typeof events[number] | null, offline: false, feedUnavailable: false, floorUnavailable: false, status: 'running', seconds: 105, level: 0, breakEnd: null as string | null, presetId: 'navy', presetColor: '#86DAFF', presetTheme: {} as Record<string, string>, presetDisplay: {} as Record<string, any>, cycle: false, floor: { dealer_rotation_tables: [] as number[], table_breaks: [] as number[] } };
   const writes: string[] = [];
   await context.routeWebSocket('**/*', socket => socket.close());
   await context.addInitScript(({ origin, publicScreen }) => {
@@ -57,7 +63,7 @@ async function screens(context: BrowserContext, baseURL?: string, publicScreen =
       if (path === '/settings') data = { venue_profile: { id: 990001, name: 'Screen Test Room' } };
       if (path === '/displays/live-clock') {
         expect(url.searchParams.get('venue_id')).toBe('990001');
-        data = { venue_id:990001, venue_name:'Screen Test Room', venue_logo_url:'/fixture-venue-logo.svg' };
+        data = { venue_id:990001, venue_name:'Screen Test Room', venue_logo_url:'/fixture-venue-logo.svg', active_tournament: state.liveEvent };
       }
       if (path === '/displays/room-board' && url.searchParams.get('section') === 'floor') {
         if (publicScreen) return route.fulfill({status:401,headers,json:{success:false}});
@@ -81,7 +87,7 @@ async function screens(context: BrowserContext, baseURL?: string, publicScreen =
           preset:{id:'navy',theme:{text:'#86DAFF'},display_options:{}}};
       }
       if (event) data = path.endsWith('/floor-view') ? {
-        server_now_ms: Date.now(), tournament: { ...event, settings: { clock_preset_id: state.presetId } },
+        server_now_ms: Date.now(), tournament: { ...event, status: event.id === a ? state.eventStatus : event.status, settings: { clock_preset_id: state.presetId } },
         ...(url.searchParams.get('include')?.split(',').includes('preset') ? { preset: currentPreset } : {}),
         clock: { current_level: state.level, current_blinds: blinds[state.level], next_blinds: blinds[state.level+1], clock_state: { status: state.status, remaining_seconds: state.seconds } },
         alerts: { on_break: Boolean(state.breakEnd), break_ends_at: state.breakEnd }, stats: {},
@@ -94,6 +100,82 @@ async function screens(context: BrowserContext, baseURL?: string, publicScreen =
   });
   return { device, state, writes, observedEvents };
 }
+
+for (const contrast of ['standard', 'high']) test(`the light clock for slow TVs keeps every title readable (${contrast} contrast)`, async ({ page, context, baseURL }) => {
+  const { state } = await screens(context, baseURL);
+  if (contrast === 'high') state.presetDisplay = normalizeClockDisplayOptions({ layout: setClockLook(cloneClockLayout(), { contrast: 'high' }) });
+  await asFireStick(page);
+  await page.setViewportSize({ width: 960, height: 540 });
+  await page.goto('/commander/tournaments/' + a + '/clock-display?venue_id=990001');
+  await expect(page.getByRole('timer').first()).toBeVisible();
+  // Only the light switch changes between the two readings, so a title that loses its band or its words shows here.
+  const faces = (lite: boolean) => page.evaluate((on) => {
+    if (on) document.documentElement.dataset.tvLite = '1'; else delete document.documentElement.dataset.tvLite;
+    const board = document.querySelector('[class*="TournamentClockBoard_main"]')!.parentElement!;
+    return [...board.querySelectorAll('h2, [class*="_compact"] > span, [class*="_progress"] span')].map((el) => {
+      const style = getComputedStyle(el);
+      return { text: el.textContent, face: style.backgroundImage, base: style.backgroundColor, color: style.color };
+    });
+  }, lite);
+  const full = await faces(false);
+  expect(full.filter((f) => f.face.includes('gradient')).length).toBeGreaterThan(3);
+  expect(await faces(true)).toEqual(full);
+});
+
+test('a Fire TV that measures itself slow still scrolls both lists without page jumps', async ({ page, context, baseURL }) => {
+  test.setTimeout(90000);
+  await asFireStick(page);
+  await page.addInitScript(() => {
+    // The state an earlier version saved on the TV, plus a TV that really is slow.
+    sessionStorage.setItem('commander_tv_paged_motion', '1');
+    window.requestAnimationFrame = (cb) => window.setTimeout(() => cb(performance.now()), 300) as unknown as number;
+  });
+  await page.setViewportSize({ width: 960, height: 540 });
+  await screens(context, baseURL);
+  await page.route('**/tournaments/' + a + '/floor-view?*', route => route.fulfill({ json: { success: true, data: {
+    tournament: { ...events[0], payout_structure: Array.from({ length: 30 }, (_, i) => ({ place: i + 1, amount: 1000 - i * 20 })) },
+    clock: { current_level: 0, current_blinds: blinds[0], next_blinds: blinds[1], clock_state: { status: 'running', remaining_seconds: 700 } },
+    stats: { total_entries: 128, players_remaining: 64, total_chips: 1920000, prize_pool: 10000,
+      player_stacks: Array.from({ length: 12 }, (_, i) => ({ name: 'Stack ' + (i + 1), chips: 100000 - i * 1000 })) }, alerts: {}, tables: [] } } }));
+  await page.goto('/commander/tournaments/' + a + '/clock-display?venue_id=990001');
+  await expect(page.locator('html')).toHaveAttribute('data-tv-lite', '1', { timeout: 45000 });
+  await expect(page.locator('[data-tv-stage-canvas="scaled"]')).toHaveCSS('will-change', 'auto');
+  for (const axis of ['x', 'y']) {
+    const steps = await page.locator(`[data-clock-ticker="${axis}"] > div`).evaluate(async (track, along) => {
+      const [motion] = track.getAnimations();
+      // Away from the payouts' pause at each end.
+      if (along === 'y') motion.currentTime = 6000;
+      const at = () => { const m = new DOMMatrix(getComputedStyle(track).transform); return along === 'x' ? m.e : m.f; };
+      const seen = [at()];
+      for (let i = 0; i < 12; i += 1) { await new Promise((r) => setTimeout(r, 150)); seen.push(at()); }
+      return seen.slice(1).map((v, i) => seen[i] - v);
+    }, axis);
+    // Every look finds it a little further on: never still, never a jump of a whole page.
+    expect(Math.min(...steps)).toBeGreaterThan(0);
+    expect(Math.max(...steps)).toBeLessThan(60);
+  }
+});
+
+test('the chip leader strip scrolls on a TV that measured itself slow; it never stands in fixed positions', async ({ page, context, baseURL }) => {
+  await screens(context, baseURL);
+  await asFireStick(page);
+  await page.addInitScript(() => sessionStorage.setItem('commander_tv_paged_motion', '1'));
+  await page.route('**/tournaments/' + a + '/floor-view?*', route => route.fulfill({ json: { success: true, data: {
+    tournament: events[0],
+    clock: { current_level: 0, current_blinds: blinds[0], next_blinds: blinds[1], clock_state: { status: 'paused', remaining_seconds: 900 } },
+    stats: { total_entries: 14, players_remaining: 14, total_chips: 211400, prize_pool: 980,
+      player_stacks: ['Naomi Walsh', 'Nathan Webb', 'Lucas Rivera'].map((name, i) => ({ name, chips: 85200 - i * 1000 })) }, alerts: {}, tables: [],
+  } } }));
+  await page.setViewportSize({ width: 960, height: 540 });
+  await page.goto('/commander/tournaments/' + a + '/clock-display?venue_id=990001');
+  const strip = page.getByLabel('Chip Leader List', { exact: true });
+  await expect(strip).toHaveAttribute('data-scrolling', 'true');
+  await expect(strip).not.toHaveAttribute('data-paged', 'true');
+  const left = () => strip.evaluate((el) => el.firstElementChild!.getBoundingClientRect().left);
+  const before = await left();
+  await page.waitForTimeout(1500);
+  expect(before - await left()).toBeGreaterThan(20);
+});
 
 test('premium clock keeps translated labels after the material and bilingual integration', async ({ page, context, baseURL }) => {
   await screens(context, baseURL);
@@ -177,7 +259,7 @@ test('legacy rehearsal deep links recover branding from the authoritative tourna
 
 test('a paired TV reports the rendered event and recovers pause, resume and break after a disconnect', async ({ page, context, baseURL }) => {
   const { device, state, writes, observedEvents } = await screens(context, baseURL);
-  await page.goto('/commander/displays?filter=clock');
+  await page.goto('/commander/displays?filter=clock&advanced=1');
   const card = page.getByRole('region', {name:'Paired Clock Screens'});
   await expect(card.getByText(/TV Is Showing A Different Event/)).toBeVisible();
   await expect(card.getByText(/Last Reported Screen: Night Flight/)).toBeVisible();
@@ -197,6 +279,7 @@ test('a paired TV reports the rendered event and recovers pause, resume and brea
   await card.getByLabel('Assigned Event For Rail TV').selectOption(b);
   await expect.poll(() => device.clock_tournament_id).toBe(b);
   const tv = await context.newPage();
+  await asFireStick(tv);
   await tv.goto('/commander/tournaments/' + a + '/clock-display?device_id=rail-tv&venue_id=990001');
   await expect(tv).toHaveURL(new RegExp(b + '/clock-display'));
   await expect(tv.getByText('Night Flight', {exact:true})).toBeVisible();
@@ -298,6 +381,7 @@ test('turning off preset rotation returns an already rotating screen to the cloc
 
 test('a cold paired clock automatically recovers after the clock feed returns', async ({page,context,baseURL}) => {
   const {state, observedEvents, writes} = await screens(context, baseURL);
+  await asFireStick(page);
   state.floorUnavailable = true;
   await page.goto('/commander/tournaments/' + a + '/clock-display?device_id=rail-tv&venue_id=990001');
   await expect(page.getByText('Clock Display Unavailable')).toBeVisible();
@@ -456,7 +540,7 @@ for (const width of [960, 1920]) {
   });
 }
 
-test('reference clock shows the approved sample with ten readable payout places', async ({page,context,baseURL}) => {
+test('reference clock shows the approved sample with large payouts', async ({page,context,baseURL}) => {
   await page.setViewportSize({width:1920,height:1080});
   await page.clock.setFixedTime(new Date('2026-12-13T07:40:00Z'));
   const {state} = await screens(context,baseURL);
@@ -504,16 +588,19 @@ test('reference clock shows the approved sample with ten readable payout places'
     .toHaveCSS('background-image',/rgb\(1, 67, 185\).*rgb\(0, 36, 105\)/);
   await expect(page.getByRole('region',{name:'Top 10 Chip Leaders'}).getByRole('heading'))
     .toHaveCSS('background-image',/rgb\(1, 67, 185\).*rgb\(0, 36, 105\)/);
+  // Seven large rows; the last three scroll into view (owner ruling 2026-12-22: the payouts were too small to read).
   const payouts=page.getByLabel('Payout List',{exact:true});
-  await expect(payouts).toHaveAttribute('data-scrolling','false');
-  const tenth=payouts.getByText('10th',{exact:true}).first();
-  await expect(tenth).toBeVisible();
-  const tenthFits=await tenth.evaluate(el=> {
-    const row=el.parentElement!.getBoundingClientRect();
-    const viewport=el.closest('[data-clock-ticker]')!.getBoundingClientRect();
-    return row.top>=viewport.top-1 && row.bottom<=viewport.bottom+1;
+  await expect(payouts).toHaveAttribute('data-scrolling','true');
+  const rows=await payouts.evaluate(el=>{
+    const view=el.getBoundingClientRect();
+    return [...el.querySelectorAll('[class*="payoutRow"]')].map(row=>{
+      const box=row.getBoundingClientRect();
+      return {height:box.height,size:parseFloat(getComputedStyle(row).fontSize),wide:row.scrollWidth-row.clientWidth,shown:box.top>=view.top-1&&box.bottom<=view.bottom+1};
+    });
   });
-  expect(tenthFits,'Ten payout rows fit before any additional payout scrolls into view').toBe(true);
+  expect(rows).toHaveLength(10);
+  expect(rows.filter(row=>row.shown).length).toBeGreaterThanOrEqual(6);
+  for(const row of rows){ expect(row.size).toBeGreaterThanOrEqual(1920*.025); expect(row.wide).toBeLessThanOrEqual(0); }
   await page.keyboard.press('Enter');
   await page.screenshot({path:(process.env.CLOCK_MATERIAL_SHOTS || 'test-results')+'/clock-reference-sample.png'});
 });
@@ -524,7 +611,7 @@ test('a room without saved clocks starts with the original board and can customi
     if (route.request().method() !== 'GET') writes.push('/clock-presets');
     return route.fulfill({ json: { success: true, data: [] } });
   });
-  await page.goto('/commander/displays?filter=clock');
+  await page.goto('/commander/displays?filter=clock&advanced=1');
   const gallery = page.getByRole('region', {name:'Preset Gallery'});
   await expect(gallery.getByRole('button',{name:'My Presets'})).toHaveAttribute('aria-pressed','true');
   const original = gallery.getByRole('button',{name:/Tournament Clock/});
@@ -548,7 +635,7 @@ test('a room without saved clocks starts with the original board and can customi
 test('clock gallery and editor preview both scenes without writing the event or preset', async ({page,context,baseURL}) => {
   const {writes} = await screens(context,baseURL);
   await page.setViewportSize({width:850,height:1100});
-  await page.goto('/commander/displays?filter=clock');
+  await page.goto('/commander/displays?filter=clock&advanced=1');
   const gallery = page.getByRole('region', {name:'Preset Gallery'});
   await expect(gallery.getByRole('button',{name:'Screen Theme'})).toHaveAttribute('aria-pressed','true');
   await expect(gallery.getByRole('button',{name:'Tournament Clock',exact:true})).toHaveAttribute('aria-pressed','false');
@@ -620,7 +707,7 @@ test('Displays colors persist through the existing preset API and are used by th
     // Stop polling timers so only the real cross-tab notification can update these clocks.
     await clock.clock.pauseAt(new Date(Date.now()+1000));
   }
-  await page.goto('/commander/displays?filter=clock');
+  await page.goto('/commander/displays?filter=clock&advanced=1');
   const editor=page.getByRole('region',{name:'Preset Editor'});
   const editSaved = async () => {
     const gallery=page.getByRole('region',{name:'Preset Gallery'});
@@ -802,7 +889,7 @@ test('Clock Elements builds a layout, saves it through the preset API, reaches o
   await clock.clock.pauseAt(new Date(Date.now() + 1000));
 
   await page.setViewportSize({ width: 1100, height: 1400 });
-  await page.goto('/commander/displays?filter=clock');
+  await page.goto('/commander/displays?filter=clock&advanced=1');
   const editor = page.getByRole('region', { name: 'Preset Editor' });
   const openBuilder = async () => {
     const gallery = page.getByRole('region', { name: 'Preset Gallery' });
@@ -1110,7 +1197,7 @@ test('Clock Elements sets Custom Text, a chosen image and Show When rules, previ
     return route.fulfill({ json: { success: true, data: { slides: library } } });
   });
   await page.setViewportSize({ width: 1100, height: 1500 });
-  await page.goto('/commander/displays?filter=clock');
+  await page.goto('/commander/displays?filter=clock&advanced=1');
   const editor = page.getByRole('region', { name: 'Preset Editor' });
   const openBuilder = async () => {
     const gallery = page.getByRole('region', { name: 'Preset Gallery' });
@@ -1308,7 +1395,7 @@ test('Clock Elements places the board on a snap grid by keyboard, styles tiles, 
   await clock.clock.pauseAt(new Date(Date.now() + 1000));
 
   await page.setViewportSize({ width: 1100, height: 1500 });
-  await page.goto('/commander/displays?filter=clock');
+  await page.goto('/commander/displays?filter=clock&advanced=1');
   const editor = page.getByRole('region', { name: 'Preset Editor' });
   const openBuilder = async () => {
     const gallery = page.getByRole('region', { name: 'Preset Gallery' });
@@ -1470,4 +1557,57 @@ test('Clock Elements places the board on a snap grid by keyboard, styles tiles, 
   await clock.clock.runFor(600);
   await expect(clock.locator('[data-clock-layout="grid"]')).toHaveCount(0);
   await expect(clock.locator('[data-clock-board="premium"]')).toBeVisible();
+});
+
+test('completed clock stops and hands off only in auto-follow mode with wall preferences intact', async ({ page, context, baseURL }) => {
+  const { state, writes } = await screens(context, baseURL);
+  state.eventStatus = 'completed';
+  state.seconds = 0;
+  await page.clock.install();
+  const pinned = '/commander/tournaments/' + a + '/clock-display?venue_id=990001&muted=1&orientation=landscape';
+  await page.goto(pinned);
+  await expect(page.locator('[data-clock-result="completed"]')).toBeVisible();
+  await expect(page.getByRole('img', { name: 'Tournament Results QR Code' })).toBeVisible();
+  await page.clock.fastForward(16000);
+  await expect(page).toHaveURL(new RegExp(a + '/clock-display'));
+  await page.goto(pinned + '&auto_follow=1&fallback=waitlist');
+  await expect(page.getByRole('status').filter({ hasText: 'Checking For The Next Tournament' })).toBeVisible();
+  state.liveEvent = events[1];
+  state.seconds = 105;
+  await page.clock.fastForward(16000);
+  await expect(page).toHaveURL(new RegExp(b + '/clock-display'));
+  await expect(page.getByText('Night Flight', {exact:true}).first()).toBeVisible();
+  expect(Object.fromEntries(new URL(page.url()).searchParams)).toMatchObject({
+    venue_id: '990001', auto_follow: '1', muted: '1', orientation: 'landscape', fallback: 'waitlist',
+  });
+  expect(writes.filter(path => path.endsWith('/clock'))).toEqual([]);
+});
+
+test('cancelled event suppresses the results QR and the clock controls', async ({ page, context, baseURL }) => {
+  const { state, writes } = await screens(context, baseURL);
+  state.eventStatus = 'cancelled';
+  await page.goto('/commander/tournaments/' + a + '/clock-display?venue_id=990001');
+  await expect(page.locator('[data-clock-result="cancelled"]')).toBeVisible();
+  await expect(page.getByRole('img', { name: 'Tournament Results QR Code' })).toHaveCount(0);
+  await expect(page.locator('[data-clock-staff-controls]')).toHaveCount(0);
+  await page.keyboard.press('Space');
+  expect(writes.filter(path => path.endsWith('/clock'))).toEqual([]);
+});
+
+test('live clock keeps following while idle and an empty queue never covers a called seat', async ({ page, context, baseURL }) => {
+  await screens(context, baseURL);
+  const table = { id: 'fixture-table', table_number: 1, status: 'in_use', game_type: 'NLH', stakes: '1/3' };
+  const calls: unknown[] = [];
+  await page.route('**/api/commander/tables?*', route => route.fulfill({ json: { success: true, data: { tables: [table] } } }));
+  await page.route('**/api/commander/waitlist?*', route => route.fulfill({ json: { success: true, data: { waitlist: calls } } }));
+  await page.goto('/commander/displays/live-clock?venue_id=990001&fallback=waitlist');
+  await expect(page.locator('[data-tv-smart-fallback="waitlist"] iframe')).toBeVisible();
+  await expect(page).toHaveURL(/displays\/live-clock/);
+  const board = '/commander/displays/waitlist?venue_id=990001&fallback=promotions';
+  await page.goto(board);
+  await expect(page.locator('[data-tv-smart-fallback="promotions"] iframe')).toBeVisible();
+  calls.push({ id: 'call', status: 'called', player_name: 'Fixture Player', game_type: 'NLH', stakes: '1/3', called_table_number: 1, last_called_at: new Date().toISOString() });
+  await page.reload();
+  await expect(page.getByText('Now Calling', {exact:true})).toBeVisible();
+  await expect(page.locator('[data-tv-smart-fallback]')).toHaveCount(0);
 });

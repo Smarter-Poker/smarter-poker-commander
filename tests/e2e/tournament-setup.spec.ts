@@ -115,6 +115,11 @@ test('compare structures and schedule one reviewed event even when its screen ne
     const comparison = page.getByRole('table').first();
     await expect(comparison.getByText(/250 BB/)).toBeVisible();
     await expect(comparison.getByText('10–12 Min', { exact: true })).toBeVisible();
+    await page.getByText('Clock Options', { exact: true }).click();
+    const shotClock = page.getByRole('switch', { name: 'Toggle Shot Clock' });
+    await shotClock.click();
+    await expect(shotClock).toBeChecked();
+    await page.getByRole('button', { name: '45s', exact: true }).click();
     await page.getByRole('button', { name: 'Set Up Summit Deepstack' }).click();
 
     const dialog = page.getByRole('dialog', { name: 'Set Up Tournament' });
@@ -139,7 +144,7 @@ test('compare structures and schedule one reviewed event even when its screen ne
     await expect(page.getByRole('button', { name: 'Open TD Console' })).toBeVisible();
     expect(created).toHaveLength(1);
     expect(created[0]).toMatchObject({ name: 'Rehearsal', buyin_amount: 150, buyin_fee: 30, late_registration_levels: 2, broadcast_to_smarter: false,
-        scheduled_start: '2026-12-25T01:30:00.000Z', settings: { clock_preset_id: 'blue' } });
+        scheduled_start: '2026-12-25T01:30:00.000Z', settings: { clock_preset_id: 'blue', shot_clock: { enabled: true, seconds: 45 } } });
     expect(assignments).toEqual(Array(2).fill({ display_mode: 'clock', clock_tournament_id: created[0].setup_request_id }));
     expect(announcements).toBe(0);
     expect(uncaught).toEqual([]);

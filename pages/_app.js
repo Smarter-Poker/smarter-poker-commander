@@ -10,12 +10,14 @@ import '../styles/smarterdesign.css';
 import '../styles/commander-smarterdesign.css';
 import '../styles/commander-staff-relief.css';
 import '../styles/commander-device-materials.css';
+import '../styles/commander-tablet-themes.css';
+import '../styles/commander-tablet-reference.css';
+import '../styles/commander-tablet-reference-art.css';
 import '../styles/commander-satin-primitives.css';
 import '../styles/commander-player-kiosk.css';
 import '../styles/commander-kiosk-outcomes.css';
 import '../styles/commander-light-mode.css';
 import '../styles/commander-print.css';
-import { installSingleFieldFocus } from '../src/lib/singleFieldFocus.mjs';
 import { useEffect } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
@@ -59,7 +61,7 @@ const VenuePushBridge = dynamic(
   () => import('../src/components/commander/shared/VenuePushBridge'),
   { ssr: false }
 );
-const VENUE_PUSH_EXCLUDED_ROUTES = new Set(['/commander/choose-club', '/commander/login', '/commander/register', '/commander/install', '/commander/downloads', '/commander/verify-receipt', '/commander/pass/[token]', '/commander/prefill', '/commander/rewards/[venueId]', '/commander/desk-display']);
+const VENUE_PUSH_EXCLUDED_ROUTES = new Set(['/commander/choose-club', '/commander/login', '/commander/register', '/commander/install', '/commander/downloads', '/commander/verify-receipt', '/commander/pass/[token]', '/commander/prefill', '/commander/rewards/[venueId]', '/commander/desk-display', '/commander/freerolls/public/[id]']);
 function shouldMountVenuePush(pathname) {
   return Boolean(pathname) && pathname.startsWith('/commander/') && !VENUE_PUSH_EXCLUDED_ROUTES.has(pathname);
 }
@@ -76,6 +78,11 @@ const StaffLanguageBridge = dynamic(
 // staff routes pay zero First-Load JS cost.
 const TvViewportFitController = dynamic(
   () => import('../src/components/commander/displays/TvViewportFitController'),
+  { ssr: false }
+);
+
+const FieldFocusBridge = dynamic(
+  () => import('../src/components/commander/shared/FieldFocusBridge'),
   { ssr: false }
 );
 
@@ -98,6 +105,7 @@ const STAFF_LANGUAGE_EXCLUDED_ROUTES = new Set([
   '/commander/lobby',
   '/commander/my-promos',
   '/commander/rewards/[venueId]',
+  '/commander/freerolls/public/[id]',
   '/commander/verify-receipt',
   '/commander/pass/[token]',
   '/commander/prefill',
@@ -150,6 +158,7 @@ const PUBLIC_SCREEN_ROUTES = new Set([
   '/commander/lobby',
   '/commander/my-promos',
   '/commander/rewards/[venueId]',
+  '/commander/freerolls/public/[id]',
   '/commander/verify-receipt',
   '/commander/pass/[token]',
   '/commander/prefill',
@@ -163,6 +172,9 @@ const PUBLIC_SCREEN_ROUTES = new Set([
   // Paper output: the league poster prints without the app header. Its data
   // still comes from staff-only routes.
   '/commander/leagues/print',
+  // Paper output: the cage down slip prints without the app header. Blank
+  // slips carry no data; entering them is the staff page /commander/cashier/cage-down.
+  '/commander/cashier/cage-down-slip',
   '/commander/tournaments/[id]/clock-display',
   '/commander/tournaments/[id]/seating-display',
   '/commander/tournaments/[id]/structure-display',
@@ -218,7 +230,6 @@ export function shouldShowPublicHeader(pathname) {
 }
 
 export default function CommanderApp({ Component, pageProps }) {
-  useEffect(() => installSingleFieldFocus(document), []);
   const router = useRouter();
   const isPublicScreen = isPublicScreenRoute(router.pathname);
   const needsAppHeader = COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT.has(router.pathname)
@@ -266,7 +277,7 @@ export default function CommanderApp({ Component, pageProps }) {
   return (
     <PageHelpHost>
       <PageHeaderSlotContext.Provider value={renderPageHeader}>
-        <div className={`smarterdesign cmd-sd ${rajdhani.variable}${usePublicStage ? ' commander-public-screen' : ''}${showPublicHeader ? ' commander-public-screen--with-header' : ''}${useTvViewportStage && !showPublicHeader ? ' commander-public-screen--tv-stage' : ''}`} data-commander-sd="" data-staff-workspace={staffWorkspace ? '' : undefined} data-standalone-material={standaloneMaterial ? '' : undefined}>
+        <div className={`smarterdesign cmd-sd ${rajdhani.variable}${usePublicStage ? ' commander-public-screen' : ''}${showPublicHeader ? ' commander-public-screen--with-header' : ''}${useTvViewportStage && !showPublicHeader ? ' commander-public-screen--tv-stage' : ''}`} data-commander-sd="" data-commander-route={router.pathname} data-staff-workspace={staffWorkspace ? '' : undefined} data-standalone-material={standaloneMaterial ? '' : undefined}>
           {needsAppHeader && <StandaloneGlobalHeader />}
           {/* Standalone staff routes do not render CommanderLayout, so the
               image header comes from here (no entry = no header). */}
@@ -285,6 +296,7 @@ export default function CommanderApp({ Component, pageProps }) {
             <Component {...pageProps} />
           )}
           {shouldMountPowerHost(router.pathname) && <CommanderPowerHost />}
+          <FieldFocusBridge />
           <ThemeSyncBridge pathname={router.pathname} asPath={router.asPath} isOutputOnly={isOutputOnlyScreen(router.pathname, router.query)} isDisplayRoute={isDisplayRoute} />
           {shouldMountVenuePush(router.pathname) && <VenuePushBridge />}
           {shouldMountStaffLanguage(router.pathname) && <StaffLanguageBridge />}

@@ -14,6 +14,8 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { loadLeagueBoard } from '../../../src/lib/commander/leagueBoard';
+import { rulesOnly } from '../../../src/lib/commander/leagueConfig';
+import { buildBiggestMoversAndBubbleWatch, computeBoardEtag, etagMatches, formatPublicStandingsCsv } from '../../../src/lib/commander/leaguePhase7';
 import { PUBLIC_LEAGUE_STATUSES } from '../leagues/active';
 
 let _supabase = null;
@@ -45,42 +47,76 @@ export default async function handler(req, res) {
     if (!/^[0-9a-f-]{36}$/i.test(id)) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'League Not Found' } });
     }
-    const board = await loadLeagueBoard(getSupabase(), id, { sync: false, limit: 100, includeIntegrity: false });
+    const board = await loadLeagueBoard(getSupabase(), id, { sync: false, limit: 100, includeIntegrity: false, useCache: true });
     if (!board || board.config.practice || !PUBLIC_LEAGUE_STATUSES.includes(String(board.league.status || '').toLowerCase()) || !board.config.public_standings) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'League Not Found' } });
     }
+    if (board.summary?.exclusion_check_failed) {
+      return res.status(503).json({ success: false, error: { code: 'RG_CHECK_UNAVAILABLE', message: 'Standings Temporarily Unavailable' } });
+    }
     res.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=120');
     const limit = Math.min(100, Math.max(5, Number(req.query.limit) || 25));
+    const standingsOut = board.standings.slice(0, limit).map(s => ({
+      rank: s.rank,
+      rank_delta: s.rank_delta,
+      name: shortName(s.player_name),
+      points: Number(s.points) || 0,
+      events_played: Number(s.events_played) || 0,
+      wins: Number(s.wins) || 0,
+      qualified: Boolean(s.qualified),
+      clinched: Boolean(s.clinched),
+      team_name: s.team_name || null,
+      division: s.division || 'open',
+      wildcard_seat: Boolean(s.wildcard_seat),
+      defending_champion: Boolean(s.defending_champion),
+      badges: Array.isArray(s.badges) ? s.badges : [],
+    }));
+
+    if (String(req.query.format || '').toLowerCase() === 'csv') {
+      const safeName = String(board.league.name || 'league').replace(/[^a-z0-9_-]+/gi, '-').slice(0, 48).toLowerCase() || 'league';
+      const csv = formatPublicStandingsCsv(standingsOut);
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeName}-standings.csv"`);
+      return res.status(200).send(csv);
+    }
+
+    const resolvedVenueId = board.league.venue_id
+      ?? (Array.isArray(board.league.venues) ? board.league.venues.map(Number).find((n) => Number.isFinite(n) && n > 0) : null)
+      ?? null;
+    const bubbleWatch = buildBiggestMoversAndBubbleWatch(board.standings, board.summary.cut_line_rank, { limit: 5, shortNameFn: shortName });
+    const dataPayload = {
+      league: {
+        id: board.league.id,
+        venue_id: resolvedVenueId,
+        venues: Array.isArray(board.league.venues) ? board.league.venues : (resolvedVenueId ? [resolvedVenueId] : []),
+        name: board.league.name,
+        season: board.league.season || '',
+        status: board.league.status,
+        scoring_label: board.summary.scoring_label,
+        scoring_rules: rulesOnly(board.league.scoring_system),
+        championship_name: board.config.championship_enabled ? board.config.championship_name : null,
+        sponsor: board.config.sponsor,
+      },
+      summary: {
+        total_events: board.summary.total_events,
+        planned_events: board.summary.planned_events,
+        total_players: board.summary.total_players,
+        cut_line_rank: board.summary.cut_line_rank,
+        cut_line_points: board.summary.cut_line_points ?? null,
+        prize_pool: board.summary.prize_pool,
+      },
+      standings: standingsOut,
+      bubble_watch: bubbleWatch,
+    };
+    const etag = computeBoardEtag(dataPayload);
+    res.setHeader('ETag', etag);
+    if (etagMatches(req.headers['if-none-match'], etag)) {
+      return res.status(304).end();
+    }
     return res.status(200).json({
       success: true,
       data: {
-        league: {
-          id: board.league.id,
-          name: board.league.name,
-          season: board.league.season || '',
-          status: board.league.status,
-          scoring_label: board.summary.scoring_label,
-          championship_name: board.config.championship_enabled ? board.config.championship_name : null,
-          sponsor: board.config.sponsor,
-        },
-        summary: {
-          total_events: board.summary.total_events,
-          planned_events: board.summary.planned_events,
-          total_players: board.summary.total_players,
-          cut_line_rank: board.summary.cut_line_rank,
-          prize_pool: board.summary.prize_pool,
-        },
-        standings: board.standings.slice(0, limit).map(s => ({
-          rank: s.rank,
-          rank_delta: s.rank_delta,
-          name: shortName(s.player_name),
-          points: Number(s.points) || 0,
-          events_played: Number(s.events_played) || 0,
-          wins: Number(s.wins) || 0,
-          qualified: Boolean(s.qualified),
-          clinched: Boolean(s.clinched),
-          team_name: s.team_name || null,
-        })),
+        ...dataPayload,
         updated_at: new Date().toISOString(),
       },
     });

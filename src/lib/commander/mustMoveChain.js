@@ -2,7 +2,7 @@
  * Whole-chain must-move preview.
  *
  * Every game is a must-move game: when a main seat opens, the longest-seated
- * movable player of the feeder below it moves up for the very next hand, the
+ * movable player of the feeders below it moves up for the very next hand, the
  * seat that player leaves is filled from the feeder below that, and so on
  * down the chain. planMustMoveChain() lays that out, in order, from one
  * must-move-status group so staff can review every move before confirming.
@@ -16,20 +16,29 @@ const seatOrder = (a, b) => a - b;
 export function planMustMoveChain(group) {
   const chain = Array.isArray(group?.chain) ? group.chain : [];
   if (chain.length < 2) return [];
-  const byId = new Map(chain.map(game => [String(game.id), game]));
   const open = new Map(chain.map(game => [String(game.id),
     (Array.isArray(game.open_seats) ? game.open_seats : []).map(Number).filter(Number.isFinite).sort(seatOrder)]));
   const steps = [];
-  // The chain is listed outward from the main game, so a feeder's target is always planned before it.
-  for (const feeder of chain.slice(1)) {
-    if (!feeder?.is_must_move || !feeder.parent_game_id) continue;
-    const target = byId.get(String(feeder.parent_game_id));
-    if (!target) continue;
+  const seatedTime = seat => {
+    const at = Date.parse(seat?.seated_at || '');
+    return Number.isFinite(at) ? at : Number.POSITIVE_INFINITY;
+  };
+  // The chain is listed outward from the main game, so a table's own seats are settled before its feeders are read.
+  // Feeders of one table share a single line: the player seated longest moves first, whichever feeder they sit at.
+  for (const target of chain) {
+    if (!target?.id) continue;
     const targetOpen = open.get(String(target.id));
-    const feederOpen = open.get(String(feeder.id));
-    const queue = (Array.isArray(feeder.seats) ? feeder.seats : []).filter(seat => seat?.id);
-    while (targetOpen.length && queue.length) {
-      const seat = queue.shift();
+    // Each feeder's own order is the server's (longest seated first); the lines are merged by whoever heads them.
+    const lines = chain.slice(1)
+      .filter(feeder => feeder?.is_must_move && feeder.parent_game_id && String(feeder.parent_game_id) === String(target.id))
+      .map(feeder => ({ feeder, seats: (Array.isArray(feeder.seats) ? feeder.seats : []).filter(seat => seat?.id) }));
+    while (targetOpen.length) {
+      const line = lines.filter(entry => entry.seats.length)
+        .reduce((first, entry) => (!first || seatedTime(entry.seats[0]) < seatedTime(first.seats[0]) ? entry : first), null);
+      if (!line) break;
+      const seat = line.seats.shift();
+      const feeder = line.feeder;
+      const feederOpen = open.get(String(feeder.id));
       const toSeat = targetOpen.shift();
       steps.push({
         order: steps.length + 1,
@@ -95,5 +104,6 @@ export function diffChainPlans(before, after) {
 /** The feeder player who moves next when a main game is short, per move alert. */
 export function nextFeederLine(alert) {
   if (!alert) return '';
-  return `Next To Move: ${alert.player_name || 'Player'}, Table ${alert.from_table} Seat ${alert.from_seat} To Table ${alert.to_table}`;
+  const seat = alert.suggested_seat != null ? ` Seat ${alert.suggested_seat}` : '';
+  return `Next To Move: ${alert.player_name || 'Player'}, Table ${alert.from_table} Seat ${alert.from_seat} To Table ${alert.to_table}${seat}`;
 }

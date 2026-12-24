@@ -10,13 +10,13 @@
  * This module is the one place that turns the queue into a message. It is used
  * by:
  *   - POST /api/commander/tournaments/[id]/notify-alternates   (TD, manual)
- *   - entries/[entryId]/promote.js                             (auto, on seat)
- *   - eliminate.js auto-promotion                              (auto, on bust)
+ *   - entries/[entryId]/promote.js                             (when the Director seats one)
  *
  * The automatic callers use notifyNextAlternates(), which is fire and forget:
  * a push outage must never fail a seating.
  */
 import { sendPushNotification, isOneSignalConfigured } from './pushNotifications';
+import { afterResponse } from './afterResponse';
 
 // How many alternates get an automatic update when the queue advances. Beyond
 // about three deep the position is not actionable, and everybody in the field
@@ -38,7 +38,7 @@ export { ordinal };
 
 /**
  * The waiting alternates, in the order they will be seated.
- * Same ordering the auto-promotion uses (longest wait first), so the position
+ * Same ordering the Director's list uses (longest wait first), so the position
  * quoted here is the position the player is actually in.
  */
 export async function fetchAlternateQueue(supabase, tournamentId) {
@@ -298,11 +298,11 @@ export async function notifyAlternates(supabase, { tournament, limit, entryIds }
  */
 export function notifyNextAlternates(supabase, tournament, count = AUTO_NOTIFY_DEPTH) {
   try {
-    return notifyAlternates(supabase, { tournament, limit: count })
+    return afterResponse(notifyAlternates(supabase, { tournament, limit: count })
       .catch(err => {
         console.warn('[alternateNotifications] auto notify failed:', err?.message || err);
         return null;
-      });
+      }));
   } catch (err) {
     console.warn('[alternateNotifications] auto notify threw:', err?.message || err);
     return Promise.resolve(null);

@@ -23,7 +23,10 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, deriveSessionSubkey } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { denyUnlessRole, DISPLAY_ROLES } from '../../../src/lib/commander/roleGuard';
-import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { applyRateLimit, LIMITS, provenCallerKey } from '../../../src/lib/apiRateLimit';
+import { countedCaller } from '../../../src/lib/requestPace/sharedAddressRoom.mjs';
+import { TV_PAIR_POLL_LIMIT, TV_PAIR_POLL_ROOM_LIMIT } from '../../../src/lib/requestPace/publicRoomBudget.mjs';
+import { trustedClientAddress } from '../../../src/lib/trustedClientAddress';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { logAction } from '../../../src/lib/commander/audit';
@@ -35,11 +38,16 @@ import {
 } from '../../../src/lib/commander/displayRegistration';
 import {
   DEVICE_CREDENTIAL_TTL_MS,
+  extractPairingId,
   signDeviceCredential,
   parseDeviceCredential,
   readDeviceCredentialVersion,
   revokeSingleDeviceCredential,
 } from '../../../src/lib/commander/deviceCredential';
+import {
+  pickRestorableTvConfig,
+  pruneRemovedDevicesFromFleetSnapshot,
+} from '../../../src/lib/commander/tvFleetCleanup';
 import {
   TV_ROTATIONS,
   TV_TEXT_SCALE_PCTS,
@@ -151,18 +159,13 @@ function timingSafeHexEqual(a, b) {
 }
 
 export function extractClientIp(req) {
-  const xff = req?.headers?.['x-forwarded-for'];
-  let raw = '';
-  if (typeof xff === 'string' && xff.trim()) {
-    raw = xff.split(',')[0].trim();
-  } else if (Array.isArray(xff) && xff.length > 0) {
-    raw = String(xff[0]).split(',')[0].trim();
-  } else if (typeof req?.headers?.['x-real-ip'] === 'string' && req.headers['x-real-ip'].trim()) {
-    raw = req.headers['x-real-ip'].trim();
-  } else if (typeof req?.socket?.remoteAddress === 'string') {
-    raw = req.socket.remoteAddress.trim();
-  }
-  return raw.replace(/^::ffff:/i, '').toLowerCase();
+  // The limiter's rule: x-real-ip, else the rightmost forwarded hop. The
+  // leftmost X-Forwarded-For value is whatever the caller wrote, and a TV
+  // beacon is unauthenticated: reading it let a caller choose which room's
+  // network its beacon appeared to be on.
+  const raw = trustedClientAddress(req);
+  if (!raw || raw === 'unknown') return '';
+  return String(raw).trim().replace(/^::ffff:/i, '').toLowerCase();
 }
 
 export function computeNetworkHash(req) {
@@ -492,7 +495,7 @@ async function handleDiscover(req, res) {
       && String(cfg.requested_venue_id) === String(venueId);
     const matchesSameNetwork = Boolean(staffNetHash && cfg.network_hash && timingSafeHexEqual(staffNetHash, cfg.network_hash));
 
-    if (!matchesVenueLink && !matchesSameNetwork) continue;
+    if (cfg.requested_venue_id != null ? !matchesVenueLink : !matchesSameNetwork) continue;
 
     const hbMs = row.last_heartbeat ? Date.parse(row.last_heartbeat) : nowMs;
     discovered.push({
@@ -541,7 +544,13 @@ async function handleAnnounce(req, res, body) {
     if (venueCheckErr) {
       console.warn('[displays/pair] announce venue verify warning:', venueCheckErr.message || venueCheckErr);
     }
-    if (venueRow?.id) verifiedVenueId = venueRow.id;
+    if (!venueRow?.id || venueCheckErr) {
+      return res.status(venueCheckErr ? 503 : 404).json({
+        success: false,
+        error: { code: 'VENUE_UNAVAILABLE', message: 'Check The Room Link And Try Again' },
+      });
+    }
+    verifiedVenueId = venueRow.id;
   }
 
   const ua = typeof req?.headers?.['user-agent'] === 'string' ? req.headers['user-agent'] : '';
@@ -610,6 +619,7 @@ async function handleAnnounce(req, res, body) {
         beaconSource === 'tv_short'
         && exCfg.source === 'tv_short'
         && exCfg.claimed !== true
+        && String(exCfg.requested_venue_id ?? null) === String(verifiedVenueId)
         && (!exCfg.preferred_device_id || exCfg.preferred_device_id === preferredDeviceId)
       ) {
         const refreshedCfg = {
@@ -963,6 +973,8 @@ async function handleClaim(req, res, body) {
       error: { code: 'CODE_NOT_FOUND', message: 'TV Pairing Code Not Found Or Expired. Check The Code On The TV And Try Again.' },
     });
   }
+
+  if (cfg.requested_venue_id != null && denyCrossVenue(res, staff, { venue_id: cfg.requested_venue_id }, 'Display')) return;
 
   const revState = await readDeviceCredentialVersion(supabase, venueId);
   if (revState.error) {
@@ -1439,13 +1451,21 @@ async function handleRedeemInvite(req, res, body) {
   });
 }
 
+/** The TV pairing poll's cap: one proven caller at one TV's pace, anyone else by address at a room of TVs. */
+function applyTvPairPollLimit(req, res) {
+  const caller = countedCaller(req, { limit: TV_PAIR_POLL_LIMIT, roomLimit: TV_PAIR_POLL_ROOM_LIMIT }, provenCallerKey(req));
+  return applyRateLimit(caller.request, res, caller.limit);
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
 
   try {
     if (req.method === 'GET') {
       if (req.query.code !== undefined || req.query.device_id !== undefined) {
-        if (!applyRateLimit(req, res, LIMITS.auth)) return;
+        // A waiting TV polls every TV_PAIR_POLL_MS; a room powers on many at
+        // once behind one address (src/lib/requestPace/publicRoomBudget.mjs).
+        if (!applyTvPairPollLimit(req, res)) return;
         return await handlePollGet(req, res);
       }
       if (!applyRateLimit(req, res, LIMITS.read)) return;
@@ -1456,8 +1476,9 @@ export default async function handler(req, res) {
       const body = req.body && typeof req.body === 'object' ? req.body : {};
       const action = String(body.action || '').trim().toLowerCase();
       if (action) {
-        // Poll runs every 3s on a waiting TV, so use read limit for poll and write limit for mutations.
-        if (!applyRateLimit(req, res, action === 'poll' ? LIMITS.read : LIMITS.write)) return;
+        // Poll runs every TV_PAIR_POLL_MS on a waiting TV and shares the GET
+        // poll's cap; every other action is a write.
+        if (action === 'poll' ? !applyTvPairPollLimit(req, res) : !applyRateLimit(req, res, LIMITS.write)) return;
 
         if (action === 'announce') return await handleAnnounce(req, res, body);
         if (action === 'poll') return await handlePoll(req, res, body);
@@ -1589,6 +1610,58 @@ async function handleClaimPost(req, res, staff) {
   const nowIso = new Date(nowMs).toISOString();
   const supabase = getSupabase();
 
+  // Optional duplicate-free hardware replacement: migrate settings from an
+  // existing offline/old TV and cleanly retire the old duplicate row.
+  const replaceDeviceId = typeof body.replace_device_id === 'string'
+    ? body.replace_device_id.trim().slice(0, 128)
+    : '';
+  let replacedRow = null;
+  if (replaceDeviceId) {
+    if (isInternalPairingRow({ device_id: replaceDeviceId })) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Invalid Replacement Target TV' },
+      });
+    }
+    const { data: oldRow, error: oldErr } = await supabase
+      .from('commander_table_displays')
+      .select('id, venue_id, device_id, device_name, device_type, display_mode, rotation_screens, rotation_interval, clock_tournament_id, config, assignment_locked, assignment_version, updated_at, last_heartbeat')
+      .eq('device_id', replaceDeviceId)
+      .maybeSingle();
+    if (oldErr) throw oldErr;
+    if (!oldRow || isInternalPairingRow(oldRow)) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'TV To Replace Was Not Found' },
+      });
+    }
+    if (denyCrossVenue(res, staff, oldRow, 'Display')) return;
+    if (oldRow.assignment_locked || (oldRow.last_heartbeat && !(Date.parse(oldRow.last_heartbeat) <= nowMs - 120_000))) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'TV_UNAVAILABLE', message: 'Only An Offline, Unlocked TV Can Be Replaced' },
+      });
+    }
+    replacedRow = oldRow;
+  }
+
+  const effectiveDeviceName = (typeof body.device_name === 'string' && body.device_name.trim())
+    ? safeDeviceName
+    : (replacedRow?.device_name || safeDeviceName);
+  const effectiveMode = replacedRow && body.inherit_replaced_settings !== false && !body.override_replaced_mode
+    ? (cleanDisplayMode(replacedRow.display_mode) || safeMode)
+    : safeMode;
+  const effectiveScreens = replacedRow && body.inherit_replaced_settings !== false && Array.isArray(replacedRow.rotation_screens) && replacedRow.rotation_screens.length > 0
+    ? (cleanRotationScreens(replacedRow.rotation_screens) || safeScreens)
+    : safeScreens;
+  const effectiveInterval = replacedRow && body.inherit_replaced_settings !== false && Number.isFinite(Number(replacedRow.rotation_interval))
+    ? Math.min(300, Math.max(5, Number(replacedRow.rotation_interval)))
+    : safeInterval;
+  // Auto-follow always resolves the current event. An inherited pin would
+  // otherwise keep the retired stick's event attached to the new assignment.
+  const effectiveTournamentId = effectiveMode === 'live_clock' ? null
+    : clockTournamentId || (replacedRow && body.inherit_replaced_settings !== false ? (replacedRow.clock_tournament_id || null) : null);
+
   // Check whether an active waiting beacon exists for this 6-char code
   // (from /commander/displays/pair OR a /tv Fire TV Stick).
   const beaconRowId = pendingDeviceId(code);
@@ -1602,11 +1675,18 @@ async function handleClaimPost(req, res, staff) {
       .is('venue_id', null)
       .maybeSingle();
     if (bRowErr) {
-      console.warn('[displays/pair] claim-post beacon lookup warning:', bRowErr.message || bRowErr);
+      throw bRowErr;
     }
     const bCfg = bRow?.config && typeof bRow.config === 'object' ? bRow.config : null;
     const bExpMs = bCfg?.expires_at ? Date.parse(bCfg.expires_at) : 0;
-    if (bRow && bCfg && bCfg.claimed !== true && Number.isFinite(bExpMs) && bExpMs > nowMs) {
+    if (bRow) {
+      if (!bCfg || bCfg.claimed === true || !Number.isFinite(bExpMs) || bExpMs <= nowMs) {
+        return res.status(409).json({
+          success: false,
+          error: { code: 'CODE_INACTIVE', message: 'Ask The TV To Show A New Pairing Code' },
+        });
+      }
+      if (bCfg.requested_venue_id != null && denyCrossVenue(res, staff, { venue_id: bCfg.requested_venue_id }, 'Display')) return;
       waitingBeacon = { row: bRow, cfg: bCfg };
     }
   }
@@ -1619,6 +1699,13 @@ async function handleClaimPost(req, res, staff) {
 
   if (existingErr) throw existingErr;
   if (existing && denyCrossVenue(res, staff, existing, 'Display')) return;
+
+  if (existing && replacedRow) {
+    return res.status(409).json({
+      success: false,
+      error: { code: 'TV_ALREADY_REGISTERED', message: 'Pair A New TV To Replace The Offline TV' },
+    });
+  }
 
   // If the waiting TV is on /commander/displays/pair (polling POST action:'poll'),
   // also mint its signed TV credential so it wakes up and launches instead of
@@ -1649,7 +1736,17 @@ async function handleClaimPost(req, res, staff) {
     }
   }
 
+  if (waitingBeacon && waitingBeacon.cfg.source !== 'tv_short' && !beaconTvToken) {
+    // A signing outage must never downgrade a protected beacon to public code pickup.
+    return res.status(503).json({
+      success: false,
+      error: { code: 'SIGNING_UNAVAILABLE', message: 'Could Not Pair This TV Right Now' },
+    });
+  }
   const useBeaconSecretHandoff = Boolean(waitingBeacon && waitingBeacon.cfg.source !== 'tv_short' && beaconTvToken);
+  const inheritedCfg = replacedRow && body.inherit_replaced_settings !== false
+    ? pickRestorableTvConfig(replacedRow.config)
+    : {};
   const baseCfg = existing?.config && typeof existing.config === 'object' && !Array.isArray(existing.config)
     ? existing.config
     : {};
@@ -1657,14 +1754,15 @@ async function handleClaimPost(req, res, staff) {
     ? baseCfg.pairing_id.trim()
     : null;
   const nextCfg = {
+    ...inheritedCfg,
     ...baseCfg,
     // Only arm GET ?code= pickup when the TV is on /tv (no poll_secret beacon);
     // for /commander/displays/pair TVs, credential delivery is protected by the
     // 256-bit poll_secret on POST action:'poll' so an unauthenticated GET cannot
     // race and steal a second credential.
     ...(useBeaconSecretHandoff ? {} : { pair_code: code, paired_at: nowIso }),
-    rotation_deg: normalizeTvRotation(rotDeg),
-    overscan_pct: overscanPct,
+    rotation_deg: body.rotation_deg !== undefined ? normalizeTvRotation(rotDeg) : (inheritedCfg.rotation_deg ?? normalizeTvRotation(rotDeg)),
+    overscan_pct: body.overscan_pct !== undefined ? overscanPct : (inheritedCfg.overscan_pct ?? overscanPct),
     ...(safeTextScale !== undefined ? { text_scale: safeTextScale } : {}),
     ...(rotDeg === 90 || rotDeg === 270 ? { orientation: 'portrait' } : {}),
     ...(beaconPairingId ? { pairing_id: beaconPairingId } : {}),
@@ -1678,12 +1776,12 @@ async function handleClaimPost(req, res, staff) {
       .from('commander_table_displays')
       .update({
         venue_id: venueId,
-        device_name: safeDeviceName,
+        device_name: effectiveDeviceName,
         device_type: safeDeviceType,
-        display_mode: safeMode,
-        rotation_screens: safeScreens,
-        rotation_interval: safeInterval,
-        clock_tournament_id: clockTournamentId,
+        display_mode: effectiveMode,
+        rotation_screens: effectiveScreens,
+        rotation_interval: effectiveInterval,
+        clock_tournament_id: effectiveTournamentId,
         config: nextCfg,
       })
       .eq('id', existing.id)
@@ -1704,28 +1802,76 @@ async function handleClaimPost(req, res, staff) {
       }
     }
   } else {
-    const { data: created, error: insErr } = await supabase
-      .from('commander_table_displays')
-      .insert({
-        venue_id: venueId,
-        table_id: null,
-        device_id: rawDeviceId,
-        device_name: safeDeviceName,
-        device_type: safeDeviceType,
-        display_mode: safeMode,
-        rotation_screens: safeScreens,
-        rotation_interval: safeInterval,
-        clock_tournament_id: clockTournamentId,
-        config: nextCfg,
-        is_online: false,
-        last_heartbeat: null,
-      })
-      .select()
-      .maybeSingle();
-
-    if (insErr) throw insErr;
+    const values = {
+      venue_id: venueId,
+      table_id: null,
+      device_id: rawDeviceId,
+      device_name: effectiveDeviceName,
+      device_type: safeDeviceType,
+      display_mode: effectiveMode,
+      rotation_screens: effectiveScreens,
+      rotation_interval: effectiveInterval,
+      clock_tournament_id: effectiveTournamentId,
+      config: nextCfg,
+      is_online: false,
+      last_heartbeat: null,
+    };
+    let write;
+    if (replacedRow) {
+      // Rebind the same device slot in one statement. A racing heartbeat, lock,
+      // assignment change or second replacement must leave both sticks intact.
+      write = supabase.from('commander_table_displays')
+        .update({ ...values, updated_at: nowIso, reported_screen: null, reported_tournament_id: null, reported_at: null })
+        .eq('id', replacedRow.id)
+        .eq('venue_id', venueId)
+        .eq('device_id', replacedRow.device_id);
+      for (const column of ['last_heartbeat', 'updated_at', 'assignment_version']) {
+        write = replacedRow[column] == null ? write.is(column, null) : write.eq(column, replacedRow[column]);
+      }
+    } else {
+      write = supabase.from('commander_table_displays').insert(values);
+    }
+    const { data: created, error: insErr } = await write.select().maybeSingle();
+    if (insErr && !['PT409', '23505'].includes(insErr.code)) throw insErr;
+    if (!created || insErr) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'TV_CHANGED', message: 'TV Status Changed. Refresh The Device List Before Pairing.' },
+      });
+    }
     savedDisplay = created;
     statusCode = 201;
+  }
+
+  if (replacedRow && savedDisplay) {
+    const oldCfg = replacedRow.config && typeof replacedRow.config === 'object' ? replacedRow.config : null;
+    const oldRevokeIds = Array.from(new Set(
+      [oldCfg?.pairing_id, String(replacedRow.device_id || '')].filter((id) => id && extractPairingId(String(id)))
+    ));
+    for (const pid of oldRevokeIds) {
+      try {
+        await revokeSingleDeviceCredential(supabase, venueId, String(pid), { now: nowMs, updatedBy: staff?.id || null });
+      } catch (revErr) {
+        console.warn('[displays/pair] replaced TV revoke warning:', revErr?.message || revErr);
+      }
+    }
+    await pruneRemovedDevicesFromFleetSnapshot(supabase, venueId, [replacedRow.device_id], {
+      updatedBy: staff?.id || null,
+    });
+    try {
+      await logAction(
+        { action: 'tv_replaced_on_pair', category: 'settings' },
+        {
+          venueId,
+          staffId: staff?.id || null,
+          targetType: 'commander_device',
+          targetId: savedDisplay.device_id,
+          targetName: savedDisplay.device_name || savedDisplay.device_id,
+          metadata: { replaced_device_id: replacedRow.device_id, replaced_name: replacedRow.device_name || '' },
+          req,
+        }
+      );
+    } catch { /* non-fatal audit warning */ }
   }
 
   // Finalize cross-protocol handoff on any waiting beacon for this 6-char code.
@@ -1774,7 +1920,12 @@ async function handleClaimPost(req, res, staff) {
 
   return res.status(statusCode).json({
     success: true,
-    data: { display: savedDisplay, pair_code: code, device_id: rawDeviceId },
+    data: {
+      display: savedDisplay,
+      pair_code: code,
+      device_id: rawDeviceId,
+      ...(replacedRow ? { replaced_device_id: replacedRow.device_id } : {}),
+    },
   });
 }
 

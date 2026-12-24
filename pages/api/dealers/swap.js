@@ -36,6 +36,7 @@ import {
 } from '../../../src/lib/commander/floorOperationServer';
 import { resolveAuditActor } from '../../../src/lib/commander/auditActor';
 import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
+import { broadcastTvDealerRotation } from '../../../src/lib/commander/dealerRotationSync';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -533,6 +534,9 @@ export default async function handler(req, res) {
       reason: 'dealer_swap',
       event_type: 'dealer_swap',
     });
+    // Wall TVs: the same change, on the channel they listen to. Awaited (2 s cap):
+    // a serverless function can stop as soon as its handler returns.
+    await broadcastTvDealerRotation({ venueId, reason: 'dealer_swap' });
 
     return res.status(200).json({
       success: true,

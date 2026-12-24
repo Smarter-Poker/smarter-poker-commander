@@ -170,3 +170,19 @@ it('never promotes an empty or malformed power broadcast to a venue-wide dim', (
   }
   expect(matchesFleetPowerPayload({mode:'wake', table_numbers:null}, 3)).toBe(true);
 });
+
+it('confirms a tablet health digest only when the audit writer returns a receipt', async () => {
+  const { logAction } = await import('../../src/lib/commander/audit');
+  const digest = { action: 'send_health_digest', venue_id: 42, summary: 'One Tablet Ready' };
+  for (const result of [null, undefined]) {
+    logAction.mockResolvedValueOnce(result);
+    const refusal = await send('POST', digest);
+    expect(refusal.statusCode).toBe(503);
+    expect(refusal.body.success).toBe(false);
+  }
+  logAction.mockRejectedValueOnce(new Error('offline'));
+  expect((await send('POST', digest)).statusCode).toBe(503);
+  logAction.mockResolvedValueOnce('33333333-3333-4333-8333-333333333333');
+  expect((await send('POST', digest)).body).toMatchObject({ success: true, data: { recorded: true } });
+  expect((await send('POST', { ...digest, venue_id: 99 })).statusCode).toBe(403);
+});

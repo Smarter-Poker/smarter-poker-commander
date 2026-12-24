@@ -5,6 +5,8 @@
  * cross-venue upcoming events. Includes KPI summary strip, date/search filters, full field
  * toggle, 1-click Hendon Mob CSV, Full Results CSV, and Official Printable Results Sheet.
  */
+import { mysteryPayouts } from '../../../src/lib/commander/mysteryPayouts';
+import MysteryPayoutTotals from '../../../src/components/commander/MysteryPayoutTotals';
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
@@ -13,6 +15,7 @@ import {
   Trophy, ChevronDown, Loader2, RefreshCw, Download, Printer, Search,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
+import CobaltWorkspace, { CobaltSection } from '../../../src/components/commander/shared/CobaltWorkspace';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
@@ -310,18 +313,30 @@ export default function TournamentResultsReport() {
     });
   };
 
+  const singleResults = (tournament, ranked, forPrint = false) => {
+    const isMystery = tournament.tournament_type === 'mystery_bounty';
+    const byFinisher = new Map(isMystery ? mysteryPayouts(ranked).map(r => [r.entry_id, r]) : []);
+    return {
+      headers: ['Place', 'Player', 'Rebuys', 'Add-On', 'Payout', ...(isMystery ? ['Table Bounties', 'Total Payout'] : [])],
+      rows: ranked.map(e => {
+        const r = byFinisher.get(e.id);
+        return [
+          forPrint ? String(e.finish_position || '--') : (e.finish_position || '--'),
+          e.player_name || 'Unknown Player',
+          forPrint ? String(asNumber(e.rebuy_count, 0)) : asNumber(e.rebuy_count, 0),
+          e.addon_taken ? 'Yes' : 'No',
+          forPrint && asNumber(e.payout_amount) <= 0 ? '--' : fmtMoney(e.payout_amount),
+          ...(isMystery ? [r?.bounty_winnings ?? '', r?.total_payout ?? ''] : []),
+        ];
+      }),
+    };
+  };
+
   const handleExportSingleCsv = (tournament, entries) => {
     const ranked = [...asArray(entries)].sort((a, b) => (a.finish_position || 9999) - (b.finish_position || 9999));
     downloadCsv({
       filename: `results-${String(tournament.name || tournament.id).replace(/[^a-zA-Z0-9_-]/g, '_')}.csv`,
-      headers: ['Place', 'Player', 'Rebuys', 'Add-On', 'Payout'],
-      rows: ranked.map((e) => [
-        e.finish_position || '--',
-        e.player_name || 'Unknown Player',
-        asNumber(e.rebuy_count, 0),
-        e.addon_taken ? 'Yes' : 'No',
-        fmtMoney(e.payout_amount),
-      ]),
+      ...singleResults(tournament, ranked),
     });
   };
 
@@ -340,14 +355,7 @@ export default function TournamentResultsReport() {
       sections: [
         {
           title: 'Official Finishing Order',
-          headers: ['Place', 'Player', 'Rebuys', 'Add-On', 'Payout'],
-          rows: ranked.map((e) => [
-            e.finish_position ? String(e.finish_position) : '--',
-            e.player_name || 'Unknown Player',
-            String(asNumber(e.rebuy_count, 0)),
-            e.addon_taken ? 'Yes' : 'No',
-            asNumber(e.payout_amount) > 0 ? fmtMoney(e.payout_amount) : '--',
-          ]),
+          ...singleResults(tournament, ranked, true),
         },
       ],
     });
@@ -382,6 +390,7 @@ export default function TournamentResultsReport() {
 
   return (
     <CommanderLayout title="Tournament Results" backHref="/commander/reports">
+      <CobaltWorkspace section="reports">
       <SEOHead
         title="Commander - Tournament Results"
         description="Club Commander Completed Tournament Results And Official Payout Sheets."
@@ -447,7 +456,8 @@ export default function TournamentResultsReport() {
         </div>
 
         {/* Filters */}
-        <div className="px-4 py-3 flex flex-wrap items-center gap-2">
+        <CobaltSection title="Find Tournament Results" className="mx-4 my-3" data-report-filters="">
+          <div className="flex flex-wrap items-center gap-3">
           <div className="relative flex-1 min-w-[200px]">
             <Search className="w-4 h-4 text-[#BDD0E2] absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
             <input
@@ -477,6 +487,7 @@ export default function TournamentResultsReport() {
             </SatinButton>
           )}
         </div>
+        </CobaltSection>
 
         {rangeError && (
           <p role="alert" className="mx-4 mb-3 text-xs font-semibold text-[#FCA5A5]">{rangeError}</p>
@@ -642,6 +653,9 @@ export default function TournamentResultsReport() {
                             <p className="text-xs text-[#BDD0E2] py-3 text-center">No Entries Recorded For This Tournament</p>
                           ) : (
                             <>
+                              {t.tournament_type === 'mystery_bounty' && (
+                                <MysteryPayoutTotals rows={mysteryPayouts(asArray(st.entries))} currency={t.settings?.currency} />
+                              )}
                               {ranked.length === 0 && (
                                 <p className="text-xs text-[#BDD0E2]">No Finishing Positions Recorded. Showing All Entrants.</p>
                               )}
@@ -704,6 +718,7 @@ export default function TournamentResultsReport() {
           />
         )}
       </main>
+    </CobaltWorkspace>
     </CommanderLayout>
   );
 }

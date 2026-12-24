@@ -150,6 +150,71 @@ export default function LeagueBuilderForm({
     [cfg]
   );
 
+  // Pure client-side 12-week "What-If" Season Simulator (no server modules)
+  const whatIfProfiles = useMemo(() => {
+    const field = 40;
+    const buyin = Math.max(0, Number(simBuyin) || 100);
+    const applySeasonCap = (eventScores) => {
+      const sorted = [...eventScores].sort((a, b) => b - a);
+      const bestN = Math.max(0, Number(cfg.best_n_events) || 0);
+      const dropN = Math.max(0, Number(cfg.drop_lowest_n) || 0);
+      let kept = sorted;
+      if (bestN > 0 && sorted.length > bestN) {
+        kept = sorted.slice(0, bestN);
+      } else if (dropN > 0 && sorted.length > dropN) {
+        kept = sorted.slice(0, sorted.length - dropN);
+      }
+      return Math.round(kept.reduce((sum, p) => sum + p, 0));
+    };
+
+    const scoreEvents = (events) =>
+      events.map((ev) =>
+        calculateEventPoints(ev, cfg, { fieldSize: field, buyin })
+      );
+
+    const profiles = [
+      {
+        id: 'player_a',
+        name: 'Player A',
+        archetype: '1 Win + 2 Cashes (40-Player Field)',
+        scores: scoreEvents([
+          { finish_position: 1, knockouts: 0, cashed: true },
+          { finish_position: 4, knockouts: 0, cashed: true },
+          { finish_position: 6, knockouts: 0, cashed: true },
+        ]),
+      },
+      {
+        id: 'player_b',
+        name: 'Player B',
+        archetype: '8 Attendances, 0 Wins',
+        scores: scoreEvents(
+          Array.from({ length: 8 }, () => ({ finish_position: 18, knockouts: 0, cashed: false }))
+        ),
+      },
+      {
+        id: 'player_c',
+        name: 'Player C',
+        archetype: '3 Final Tables + 6 Knockouts',
+        scores: scoreEvents([
+          { finish_position: 3, knockouts: 2, cashed: true },
+          { finish_position: 5, knockouts: 2, cashed: true },
+          { finish_position: 8, knockouts: 2, cashed: false },
+        ]),
+      },
+    ].map((p) => ({
+      ...p,
+      total: applySeasonCap(p.scores),
+    }));
+
+    const ranked = [...profiles].sort((a, b) => b.total - a.total);
+    const maxTotal = Math.max(1, ...ranked.map((p) => p.total));
+    return ranked.map((p, idx) => ({
+      ...p,
+      rank: idx + 1,
+      pct: Math.round((p.total / maxTotal) * 100),
+    }));
+  }, [cfg, simBuyin]);
+
   const showPlaceTable = cfg.formula_type === 'placement_table'
     || cfg.formula_type === 'itm_percentage'
     || (cfg.formula_type === 'bounty_ko' && cfg.bounty_include_placement);
@@ -406,7 +471,7 @@ export default function LeagueBuilderForm({
           </div>
 
           {/* Core Modifiers & Bonuses */}
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5">
             <div>
               <label className={LABEL_CLS}>Attendance Pts</label>
               <input
@@ -424,6 +489,16 @@ export default function LeagueBuilderForm({
                 min="0"
                 value={cfg.per_knockout}
                 onChange={e => updateCfg({ per_knockout: Math.max(0, Number(e.target.value) || 0) })}
+                className={INPUT_CLS}
+              />
+            </div>
+            <div>
+              <label className={LABEL_CLS}>Leader Bounty Pts</label>
+              <input
+                type="number"
+                min="0"
+                value={cfg.leader_bounty_bonus ?? 0}
+                onChange={e => updateCfg({ leader_bounty_bonus: Math.max(0, Number(e.target.value) || 0) })}
                 className={INPUT_CLS}
               />
             </div>
@@ -610,6 +685,46 @@ export default function LeagueBuilderForm({
                     #{row.place}{row.cashed ? ' (ITM)' : ''}
                   </p>
                   <p className="text-sm font-bold text-white mt-0.5">{row.pts} Pts</p>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* 12-Week Season "What-If" Scoring Simulator */}
+          <div
+            data-testid="scoring-what-if-simulator"
+            className="p-3 rounded-lg bg-[#0A1829] border border-[#1054AE]/40 space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <p className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF] flex items-center gap-1.5">
+                <Trophy className="w-3.5 h-3.5 text-[#F2F7FF]" />
+                Scoring &ldquo;What-If&rdquo; Simulator (12-Week Season · 40-Player Field)
+              </p>
+              <span className="text-[11px] text-[#9FB3C8]">
+                Verify Point Curve Balance Before Saving
+              </span>
+            </div>
+            <div className="space-y-2">
+              {whatIfProfiles.map((p) => (
+                <div key={p.id} className="p-2.5 rounded-lg bg-[#0D192E] border border-[#1B3753] space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="px-1.5 py-0.5 rounded bg-[#1054AE] text-white font-bold text-[10px]">
+                        #{p.rank}
+                      </span>
+                      <span className="font-bold text-[#F2F7FF]">{p.name}</span>
+                      <span className="text-[#9FB3C8] truncate">{p.archetype}</span>
+                    </div>
+                    <span className="font-mono font-bold text-[#F2F7FF] whitespace-nowrap">
+                      {p.total.toLocaleString()} Pts
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-[#1B3753] overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-[#1054AE] transition-all duration-300"
+                      style={{ width: `${Math.max(4, p.pct)}%` }}
+                    />
+                  </div>
                 </div>
               ))}
             </div>
@@ -1004,6 +1119,31 @@ export default function LeagueBuilderForm({
                   <strong className="text-white">{sampleChampStack.toLocaleString()} Chips</strong>.
                 </div>
               )}
+
+              <div className="p-3 rounded-lg bg-[#0A1628] border border-[#1E3A5F] space-y-2.5">
+                <label className="flex items-center gap-2 text-xs text-[#F2F7FF] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(cfg.semi_final_enabled)}
+                    onChange={e => updateCfg({ semi_final_enabled: e.target.checked })}
+                    className="w-4 h-4 rounded border-[#1E3A5F] bg-[#0D192E]"
+                  />
+                  Enable Playoff Semi-Final Stage (Multi-Stage Qualification)
+                </label>
+                {cfg.semi_final_enabled && (
+                  <div className="max-w-xs">
+                    <label className={LABEL_CLS}>Top N Advance To Semi-Final Flights</label>
+                    <input
+                      type="number"
+                      min="2"
+                      max="1000"
+                      value={cfg.semi_final_qualify_count ?? 36}
+                      onChange={e => updateCfg({ semi_final_qualify_count: Math.min(1000, Math.max(2, Number(e.target.value) || 36)) })}
+                      className={INPUT_CLS}
+                    />
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -1085,7 +1225,7 @@ export default function LeagueBuilderForm({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <label className="flex items-center gap-2 text-xs text-[#BDD0E2]">
               <input type="checkbox" checked={Boolean(cfg.dues_required_for_championship)} onChange={e => updateCfg({ dues_required_for_championship: e.target.checked })} />
               Paid Dues Required To Qualify For The Final
@@ -1098,12 +1238,20 @@ export default function LeagueBuilderForm({
               <input type="checkbox" checked={cfg.public_standings !== false} onChange={e => updateCfg({ public_standings: e.target.checked })} />
               Public Standings (Player Page And Website Embed)
             </label>
+            <label className="flex items-center gap-2 text-xs text-[#BDD0E2]">
+              <input type="checkbox" checked={Boolean(cfg.best_flight_per_day)} onChange={e => updateCfg({ best_flight_per_day: e.target.checked })} />
+              Best Flight Per Business Day (Double-Header Rule)
+            </label>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className={LABEL_CLS}>Cash-Game Points Per Hour Played (Hybrid League)</label>
               <input type="number" min="0" value={cfg.cash_points_per_hour ?? 0} onChange={e => updateCfg({ cash_points_per_hour: Math.max(0, Number(e.target.value) || 0) })} className={INPUT_CLS} />
+            </div>
+            <div>
+              <label className={LABEL_CLS}>Max Cash Hours Per Day (0 = Unlimited)</label>
+              <input type="number" min="0" max="24" step="0.5" value={cfg.max_cash_hours_per_day ?? 0} onChange={e => updateCfg({ max_cash_hours_per_day: Math.min(24, Math.max(0, Number(e.target.value) || 0)) })} className={INPUT_CLS} />
             </div>
             <div>
               <label className={LABEL_CLS}>Points Per Verified High Hand</label>
@@ -1112,7 +1260,7 @@ export default function LeagueBuilderForm({
           </div>
           <p className="text-[11px] text-[#8FA6BE]">Cash-Game And High-Hand Points Come From Checked-In Session Time And Verified High Hands In This Season, Counted Separately From Free Rolls.</p>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <label className="flex items-center gap-2 text-xs text-[#BDD0E2]">
               <input type="checkbox" checked={Boolean(cfg.dues_included_with_membership)} onChange={e => updateCfg({ dues_included_with_membership: e.target.checked })} />
               Season Dues Included With An Active Room Membership
@@ -1127,6 +1275,123 @@ export default function LeagueBuilderForm({
             <div>
               <label className={LABEL_CLS}>Player Review Window Before Payouts (Hours)</label>
               <input type="number" min="0" max="336" value={cfg.dispute_window_hours ?? 48} onChange={e => updateCfg({ dispute_window_hours: Math.min(336, Math.max(0, Number(e.target.value) || 0)) })} className={INPUT_CLS} />
+            </div>
+          </div>
+
+          <div>
+            <label className={LABEL_CLS}>Regional Parent Circuit League ID (Optional Feeder Rollup)</label>
+            <input
+              value={cfg.parent_league_id || ''}
+              onChange={e => updateCfg({ parent_league_id: e.target.value.trim() || null })}
+              placeholder="Parent Circuit League UUID (Leave Blank For Standalone)"
+              className={INPUT_CLS}
+            />
+          </div>
+
+          {/* Divisions & Wildcards */}
+          <div className="p-3 rounded-lg bg-[#0A1829] border border-[#1B3753] space-y-2.5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#F2F7FF]">Divisions &amp; Wildcards</p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+              <label className="flex items-center gap-2 text-xs text-[#BDD0E2] cursor-pointer py-2">
+                <input
+                  type="checkbox"
+                  checked={Boolean(cfg.divisions_enabled)}
+                  onChange={e => updateCfg({ divisions_enabled: e.target.checked })}
+                  className="w-4 h-4 rounded border-[#445E77] bg-[#0D192E]"
+                />
+                Enable Championship &amp; Silver Divisions
+              </label>
+              <div>
+                <label className={LABEL_CLS}>Silver Division Qualifiers</label>
+                <input
+                  type="number"
+                  min="0"
+                  max="500"
+                  value={cfg.silver_qualify_count ?? 20}
+                  onChange={e => updateCfg({ silver_qualify_count: Math.max(0, Number(e.target.value) || 0) })}
+                  disabled={!cfg.divisions_enabled}
+                  className={INPUT_CLS}
+                />
+              </div>
+              <div>
+                <label className={LABEL_CLS}>Wildcard Finale Seats</label>
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  value={cfg.wildcard_seats ?? 0}
+                  onChange={e => updateCfg({ wildcard_seats: Math.max(0, Number(e.target.value) || 0) })}
+                  className={INPUT_CLS}
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Open-Field Guest Policy */}
+          <div className="p-3 rounded-lg bg-[#0A1829] border border-[#1B3753] space-y-2.5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#F2F7FF]">Open-Field Guest Policy</p>
+            <div className="max-w-md">
+              <label className={LABEL_CLS}>Guest Entrant Scoring Policy</label>
+              <select
+                value={cfg.guest_policy || 'allow_all'}
+                onChange={e => updateCfg({ guest_policy: e.target.value })}
+                className={INPUT_CLS}
+              >
+                <option value="allow_all">Allow All Entrants (Guests Earn Points)</option>
+                <option value="count_field_skip_points">Count Guests In Field Size, Skip Points</option>
+                <option value="members_only">Members Only (Exclude Guests)</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Automated Season Ops */}
+          <div className="p-3 rounded-lg bg-[#0A1829] border border-[#1B3753] space-y-2.5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#F2F7FF]">Automated Season Ops</p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+              <div>
+                <label className={LABEL_CLS}>Auto Reminders (Hours Before, 0 = Off)</label>
+                <input
+                  type="number"
+                  min="0"
+                  max="72"
+                  value={cfg.automation?.auto_reminders_hours ?? 0}
+                  onChange={e => updateCfg({
+                    automation: {
+                      ...(cfg.automation || {}),
+                      auto_reminders_hours: Math.min(72, Math.max(0, Number(e.target.value) || 0)),
+                    },
+                  })}
+                  className={INPUT_CLS}
+                />
+              </div>
+              <label className="flex items-center gap-2 text-xs text-[#BDD0E2] cursor-pointer pt-4">
+                <input
+                  type="checkbox"
+                  checked={Boolean(cfg.automation?.auto_social_recap)}
+                  onChange={e => updateCfg({
+                    automation: {
+                      ...(cfg.automation || {}),
+                      auto_social_recap: e.target.checked,
+                    },
+                  })}
+                  className="w-4 h-4 rounded border-[#445E77] bg-[#0D192E]"
+                />
+                Auto-Post Weekly Social Recap
+              </label>
+              <label className="flex items-center gap-2 text-xs text-[#BDD0E2] cursor-pointer pt-4">
+                <input
+                  type="checkbox"
+                  checked={Boolean(cfg.automation?.auto_cutline_alerts)}
+                  onChange={e => updateCfg({
+                    automation: {
+                      ...(cfg.automation || {}),
+                      auto_cutline_alerts: e.target.checked,
+                    },
+                  })}
+                  className="w-4 h-4 rounded border-[#445E77] bg-[#0D192E]"
+                />
+                Auto-Send Cut-Line Alerts
+              </label>
             </div>
           </div>
 

@@ -6,11 +6,13 @@
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { loadLeagueBoard } from '../../../../src/lib/commander/leagueBoard';
 import { writeLeagueAudit } from '../../../../src/lib/commander/leagueOps';
-import { guardStaff } from '../../../../src/lib/commander/auth';
+import { guardStaffOrTvRead } from '../../../../src/lib/commander/deviceCredential';
+import { tvLeagueBoard } from '../../../../src/lib/commander/tvLeaderboardRead';
 import { SUPERVISOR_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { attachPlayerPhotos } from '../../../../src/lib/commander/playerPhotos';
 
 let _supabase = null;
 function getSupabase() {
@@ -22,7 +24,7 @@ function getSupabase() {
     return _supabase;
 }
 
-// Auth: STAFF on EVERY method, reads included.
+// Auth: STAFF, or a paired TV of a room in the league (trimmed, never re-scores: tvLeaderboardRead.js).
 // 2026-08-20 audit fix: this route is GET-only and used guardWriteStaff, which
 // returns `true` for GET without verifying anything - league standings (player
 // names, avatars and lifetime earnings) were public for any league id.
@@ -30,7 +32,7 @@ export default async function handler(req, res) {
   try {
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
-    const _authResult = await guardStaff(req, res);
+    const _authResult = await guardStaffOrTvRead(req, res, getSupabase);
     if (!_authResult) return;
     res.setHeader('Cache-Control', 'private, no-store');
 
@@ -102,7 +104,7 @@ export default async function handler(req, res) {
       // sync=0: read the stored board without re-scoring (the TV polls every
       // 30 seconds; the completion hooks already score finished events).
       const board = await loadLeagueBoard(getSupabase(), id, {
-        sync: String(req.query.sync ?? '1') !== '0' || canRecalculate,
+        sync: !_authResult.isTvDevice && (String(req.query.sync ?? '1') !== '0' || canRecalculate),
         forceRecompute: canRecalculate,
         limit: Math.min(parseInt(limit) || 500, 5000),
       });
@@ -118,7 +120,9 @@ export default async function handler(req, res) {
       }
 
       const { event_rows: _rows, memberships: _m, ...rest } = board;
-      const payload = { success: true, data: rest };
+      // Player pictures for the rows a board shows (leaderboard TV, 2026-12-23).
+      rest.standings = await attachPlayerPhotos(getSupabase(), rest.standings);
+      const payload = { success: true, data: _authResult.isTvDevice ? tvLeagueBoard(rest) : rest };
       return res.status(200).json(payload);
 
     } catch (error) {

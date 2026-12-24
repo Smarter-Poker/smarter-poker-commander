@@ -17,7 +17,7 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { supabase } from '../../../lib/supabase';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { broadcastTvSignal } from '../../../lib/commander/tvRealtime';
-import { DISPLAY_MODE_OPTIONS } from '../../../lib/commander/displayHubOptions';
+import { displayModeOptions } from '../../../lib/commander/displayHubOptions';
 import { TV_OVERSCAN_STEPS } from '../../../lib/commander/tvViewportFit';
 import { resolveCommanderDirectOrigin, tvPairChannelName } from '../../../lib/commander/tvPairing';
 import { qrSymbol } from '../../../lib/commander/qrSymbol';
@@ -235,6 +235,8 @@ export function PairTvByCodeBar({
   venueId,
   initialCode = '',
   initialDeviceId = '',
+  devices = [],
+  activeTournaments = [],
   onPaired,
   onCommission,
   onToast,
@@ -244,10 +246,34 @@ export function PairTvByCodeBar({
   const [deviceId, setDeviceId] = useState(String(initialDeviceId || '').trim());
   const [deviceName, setDeviceName] = useState('');
   const [displayMode, setDisplayMode] = useState('waitlist');
+  const [tournamentId, setTournamentId] = useState('');
+  const selectedTournament = activeTournaments.find(event => String(event.id) === tournamentId);
+  const needsEvent = displayMode === 'clock' && !selectedTournament;
   const [rotationDeg, setRotationDeg] = useState(0);
   const [overscanPct, setOverscanPct] = useState(0);
+  const [replaceDeviceId, setReplaceDeviceId] = useState('');
   const [busy, setBusy] = useState(false);
   const [lastPairedDevice, setLastPairedDevice] = useState(null);
+
+  const offlineTvs = (Array.isArray(devices) ? devices : []).filter(
+    (d) => d && !d.is_online && ['tv', 'monitor', 'projector'].includes(String(d.device_type || '').toLowerCase())
+  );
+  const replacementMissing = Boolean(replaceDeviceId && !offlineTvs.some(tv => tv.device_id === replaceDeviceId));
+  const normalizedTypedName = deviceName.trim().toLowerCase();
+  const duplicateOfflineMatch = !replaceDeviceId && normalizedTypedName.length >= 2
+    ? offlineTvs.find((d) => String(d.device_name || '').trim().toLowerCase() === normalizedTypedName)
+    : null;
+
+  const selectReplacementTv = (targetId) => {
+    setReplaceDeviceId(targetId);
+    const match = offlineTvs.find((d) => d.device_id === targetId);
+    const previous = devices.find(tv => tv.device_id === replaceDeviceId);
+    if (!deviceName.trim() || previous?.device_name === deviceName.trim()) setDeviceName(match?.device_name || '');
+    setDisplayMode(match?.display_mode === 'clock' && !match.clock_tournament_id ? 'live_clock' : match?.display_mode || 'waitlist');
+    setTournamentId(String(match?.clock_tournament_id || ''));
+    setRotationDeg(Number(match?.config?.rotation_deg) || 0);
+    setOverscanPct(Number(match?.config?.overscan_pct) || 0);
+  };
 
   useEffect(() => {
     const clean = String(initialCode || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
@@ -259,7 +285,7 @@ export function PairTvByCodeBar({
 
   const handleClaim = async (e) => {
     e.preventDefault();
-    if (!venueId || busy) return;
+    if (!venueId || busy || needsEvent || replacementMissing) return;
     const cleanCode = code.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
     if (cleanCode.length !== 6) {
       onToast?.({ type: 'error', text: 'Enter The 6-Character Pairing Code Shown On The TV' });
@@ -276,8 +302,10 @@ export function PairTvByCodeBar({
           device_id: deviceId || `tv-${cleanCode.toLowerCase()}`,
           device_name: deviceName.trim() || `Wall TV ${cleanCode.slice(0, 3)}`,
           display_mode: displayMode,
+          ...(displayMode === 'clock' ? { clock_tournament_id: tournamentId } : {}),
           rotation_deg: Number(rotationDeg) || 0,
           overscan_pct: Number(overscanPct) || 0,
+          ...(replaceDeviceId ? { replace_device_id: replaceDeviceId, inherit_replaced_settings: true, override_replaced_mode: true } : {}),
         }),
       });
       const json = await res.json().catch(() => null);
@@ -287,17 +315,27 @@ export function PairTvByCodeBar({
           : (json?.error?.message || 'Failed To Pair Wall TV');
         onToast?.({ type: 'error', text: msg });
       } else {
-        const pairedId = deviceId || `tv-${cleanCode.toLowerCase()}`;
-        const pairedLabel = deviceName.trim() || `Wall TV ${cleanCode.slice(0, 3)}`;
+        const pairedId = json.data?.device_id || deviceId || `tv-${cleanCode.toLowerCase()}`;
+        const pairedLabel = json.data?.display?.device_name || deviceName.trim() || `Wall TV ${cleanCode.slice(0, 3)}`;
         setLastPairedDevice({
           device_id: pairedId,
           device_name: pairedLabel,
-          config: { overscan_pct: Number(overscanPct) || 0 },
+          config: json.data?.display?.config || { overscan_pct: Number(overscanPct) || 0 },
         });
-        onToast?.({ type: 'success', text: `Wall TV Paired (${cleanCode}). Launching Display Automatically.` });
+        onToast?.({
+          type: 'success',
+          text: replaceDeviceId
+            ? `Wall TV Paired (${cleanCode}) And Replaced Offline TV.`
+            : `Wall TV Paired (${cleanCode}). Launching Display Automatically.`,
+        });
         setCode('');
         setDeviceId('');
         setDeviceName('');
+        setReplaceDeviceId('');
+        setTournamentId('');
+        setDisplayMode('waitlist');
+        setOverscanPct(0);
+        setRotationDeg(0);
         broadcastChange('displays');
         broadcastTvSignal(venueId, 'config', { pair_code: cleanCode });
         broadcastPairClaimed(cleanCode);
@@ -347,7 +385,11 @@ export function PairTvByCodeBar({
             type="text"
             maxLength={7}
             value={code}
-            onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6))}
+            onChange={(e) => {
+              const next = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+              setCode(next);
+              setDeviceId(next === String(initialCode).toUpperCase() ? String(initialDeviceId).trim() : '');
+            }}
             placeholder="K7P4MX"
             className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm font-mono font-bold tracking-widest text-[#FFFFFF] uppercase"
           />
@@ -376,11 +418,31 @@ export function PairTvByCodeBar({
             onChange={(e) => setDisplayMode(e.target.value)}
             className="w-full px-2.5 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-[#FFFFFF]"
           >
-            {DISPLAY_MODE_OPTIONS.map((m) => (
+            {displayModeOptions(displayMode).map((m) => (
               <option key={m.value} value={m.value}>{m.label}</option>
             ))}
           </select>
         </div>
+        {displayMode === 'clock' && (
+          <div className="min-w-0">
+            <label htmlFor="claim-tv-event" className="block text-[11px] font-semibold text-[#BDD0E2] mb-1">
+              Tournament
+            </label>
+            <select
+              id="claim-tv-event"
+              required
+              value={selectedTournament ? tournamentId : ''}
+              onChange={e => setTournamentId(e.target.value)}
+              className="w-full px-2.5 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-[#FFFFFF]"
+            >
+              <option value="" disabled>Select Tournament</option>
+              {activeTournaments.map(event => <option key={event.id} value={event.id}>{event.name}</option>)}
+            </select>
+            {activeTournaments.length === 0 && (
+              <p role="status" className="text-xs text-[#BDD0E2]">No Events Available. Choose Live Tournament Clock To Follow The Next Event.</p>
+            )}
+          </div>
+        )}
         <div>
           <label htmlFor="claim-tv-rotation" className="block text-[11px] font-semibold text-[#BDD0E2] mb-1">
             Rotation
@@ -414,13 +476,62 @@ export function PairTvByCodeBar({
         <SatinButton
           variant="primary"
           type="submit"
-          disabled={busy || !venueId}
+          disabled={busy || !venueId || needsEvent || replacementMissing}
           className="min-h-[40px] px-4 text-xs font-bold inline-flex items-center justify-center gap-1.5"
         >
           <Tv className="w-4 h-4" aria-hidden="true" />
           {busy ? 'Pairing...' : 'Pair TV Now'}
         </SatinButton>
       </form>
+
+      {(offlineTvs.length > 0 || replaceDeviceId) && (
+        <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[#445E77]/40">
+          <label htmlFor="claim-tv-replace-device" className="text-xs font-semibold text-[#BDD0E2]">
+            Replace Offline TV (Optional):
+          </label>
+          <select
+            id="claim-tv-replace-device"
+            data-testid="claim-tv-replace-select"
+            value={replaceDeviceId}
+            onChange={(e) => selectReplacementTv(e.target.value)}
+            className="px-2.5 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-semibold text-[#FFFFFF]"
+          >
+            <option value="">Add As New TV</option>
+            {replacementMissing && <option value={replaceDeviceId} disabled>TV No Longer Offline</option>}
+            {offlineTvs.map((d) => (
+              <option key={d.device_id} value={d.device_id}>
+                Replace {d.device_name || d.device_id} ({d.device_id})
+              </option>
+            ))}
+          </select>
+          {replaceDeviceId && !replacementMissing && (
+            <span className="text-[11px] font-semibold text-[#F2F7FF]">
+              Migrates Saved Zone, Schedule, Audio, And Retires Old Offline Stick.
+            </span>
+          )}
+        </div>
+      )}
+
+      {duplicateOfflineMatch && (
+        <div
+          role="status"
+          data-testid="pair-duplicate-offline-warning"
+          className="rounded-lg bg-[#040D18] border border-[#1054AE]/70 px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+        >
+          <span className="text-xs font-semibold text-[#F2F7FF]">
+            Offline TV Named {duplicateOfflineMatch.device_name} Already Exists. Replace It Instead Of Creating A Duplicate?
+          </span>
+          <SatinButton
+            variant="secondary"
+            size="sm"
+            data-testid="pair-use-replace-btn"
+            onClick={() => selectReplacementTv(duplicateOfflineMatch.device_id)}
+            className="min-h-[32px] px-3 text-xs font-semibold"
+          >
+            Replace Existing TV
+          </SatinButton>
+        </div>
+      )}
 
       {lastPairedDevice && onCommission && (
         <div
@@ -516,7 +627,7 @@ export function FireTvSetupAndQuickStartPanel({ onCopy, devices = [], venueId = 
   };
 
   return (
-    <div className="px-4 pb-4">
+    <div id="firetv-kiosk-setup" className="px-4 pb-4 scroll-mt-24">
       <details className="cmd-hub-group bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-4">
         <summary className="cursor-pointer font-bold text-[#F2F7FF] flex items-center gap-2">
           <Sparkles className="w-4 h-4 text-[#1054AE] inline-block" aria-hidden="true" />

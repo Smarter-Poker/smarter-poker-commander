@@ -75,7 +75,8 @@ async function chipCheck(sb, tournament) {
  * @param opts.mode  'live' | 'money'
  * @param opts.build  buildReconciliation(tournamentId, staff) from the reconciliation route
  */
-export async function runTournamentWatch(sb, { mode, build, now = Date.now(), lookbackHours = 36 }) {
+export async function runTournamentWatch(sb, opts = {}) {
+  const { mode, build, now = Date.now(), lookbackHours = 36 } = opts;
   if (!WATCH_MODES.includes(mode)) throw new Error(`unknown mode ${mode}`);
   const since = new Date(now - lookbackHours * 3600 * 1000).toISOString();
   let query = sb.from('commander_tournaments')
@@ -124,7 +125,31 @@ export async function runTournamentWatch(sb, { mode, build, now = Date.now(), lo
         add(t, 'CHIP_READ_FAILED', 'error', String(err?.message || err).slice(0, 200));
       }
     }
+
+    // Stuck paused clock watchdog (live mode only): alerts when a live tournament
+    // has been paused beyond threshold without being on break or bagged for Day 1.
+    if (mode === 'live') {
+      const clockState = (t.settings?.clock_state && typeof t.settings.clock_state === 'object')
+        ? t.settings.clock_state
+        : {};
+      const isClockPaused = t.status === 'paused' || (clockState.isRunning === false && Boolean(clockState.pausedAt));
+      if (isClockPaused && clockState.pausedAt) {
+        const pausedAtMs = Date.parse(clockState.pausedAt);
+        const isBagged = (Array.isArray(t.day_end_chip_counts) && t.day_end_chip_counts.length > 0)
+          || (!Array.isArray(t.day_end_chip_counts) && t.day_end_chip_counts && typeof t.day_end_chip_counts === 'object' && Object.keys(t.day_end_chip_counts).length > 0)
+          || clockState.pause_reason === 'Bag And Tag'
+          || clockState.pause_reason === 'Day 1 Bag And Tag Target Reached';
+        const stuckThresholdMs = (Number(opts.stuckPauseMinutes) || 45) * 60 * 1000;
+        if (!clockState.on_break && !isBagged && Number.isFinite(pausedAtMs) && (now - pausedAtMs) >= stuckThresholdMs) {
+          const mins = Math.floor((now - pausedAtMs) / 60000);
+          add(t, 'stuck_paused_clock', 'warning', `paused for ${mins}m (${clockState.pause_reason || 'no reason recorded'})`);
+        }
+      }
+    }
   }
   const ok = !problems.some((p) => p.severity === 'error');
-  return { ok, mode, checked: events.length, skipped_sandbox: (data || []).length - events.length, problems };
+  // More events than one run reads: say so, so a busy night is never half-checked in silence.
+  const truncated = (data || []).length >= MAX_EVENTS;
+  if (truncated) problems.push({ tournament_id: null, venue_id: null, name: null, code: 'TOO_MANY_EVENTS', severity: 'warning', detail: `Only The First ${MAX_EVENTS} Events Were Checked` });
+  return { ok, mode, checked: events.length, skipped_sandbox: (data || []).length - events.length, truncated, problems };
 }

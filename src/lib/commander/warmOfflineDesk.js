@@ -1,16 +1,26 @@
 /**
- * Offline desk (2026-12-13): load, while the internet is up, the code-split
- * screens a desk action needs (add-player form, enrollment form, the offline
- * queue itself), so they still open after the connection drops. The service
- * worker keeps these immutable chunks cache-first. Runs once the page is idle.
+ * Offline desk: once a desk page is idle, load the code-split screens its
+ * offline actions need, so they still open after the connection drops. Called
+ * by the on-demand CommanderPowerHost, so no page's first load carries it.
  */
-export function warmOfflineDesk(loaders) {
-  if (typeof window === 'undefined') return;
-  const run = () => {
-    for (const load of loaders) {
-      try { Promise.resolve(load()).catch(() => {}); } catch { /* best effort */ }
-    }
-  };
-  if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(run, { timeout: 6000 });
-  else setTimeout(run, 3000);
+const SCREENS = {
+  '/commander/waitlist/desk': [
+    () => import('../../components/commander/waitlist/AddPlayerModal'),
+    () => import('../../components/commander/waitlist/WaitlistSecondaryModals'),
+    () => import('./resilientWrite'),
+  ],
+  '/commander/members': [
+    () => import('./offlineEnqueue'),
+    () => import('./offlineQrCache'),
+  ],
+};
+
+/** Returns a cancel function. */
+export function warmOfflineDesk(pathname) {
+  const screens = SCREENS[pathname];
+  if (!screens || typeof window === 'undefined') return () => {};
+  const timer = setTimeout(() => {
+    for (const load of screens) load().catch(() => {});
+  }, 2500);
+  return () => clearTimeout(timer);
 }

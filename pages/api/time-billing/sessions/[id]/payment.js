@@ -15,6 +15,10 @@ import { refuseIfDayClosed } from '../../../../../src/lib/commander/closedDayGua
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
 import { hasRole, CASHIER_ROLES } from '../../../../../src/lib/commander/roleGuard';
 import { recordFinancialRollbackFailure } from '../../../../../src/lib/commander/rollbackAudit';
+import { stripMemberTags } from '../../../../../src/lib/commander/cashMemberTag';
+import {
+  checkExpiredIdStop, recordExpiredIdOverride, withIdExpiredOverrideMarker, OVERRIDE_NOT_RECORDED,
+} from '../../../../../src/lib/commander/expiredIdStop';
 
 function escapeLikePattern(str) {
   return String(str || '').replace(/[\\%_]/g, '\\$&');
@@ -174,6 +178,33 @@ export default async function handler(req, res) {
         }
       }
 
+      // Prepaid minutes are worked out before the claim, so the ledger row can
+      // name them: a void gives back the minutes that were taken, not a guess
+      // from whatever the rate is by then (commander_void_session_payment).
+      let minutesNeeded = 0;
+      if (method === 'time_balance') {
+        if (!session.member_id) {
+          return res.status(400).json({ success: false, error: 'Member Account Required For Prepaid Time Payment' });
+        }
+        let rate = Number(session.rate_per_hour);
+        if (!Number.isFinite(rate) || rate <= 0) {
+          const { data: settings, error: settingsErr } = await getSupabase()
+            .from('commander_venue_settings')
+            .select('time_billing_rate')
+            .eq('venue_id', session.venue_id)
+            .maybeSingle();
+          if (settingsErr) {
+            console.error('[time-billing/payment] venue settings lookup failed:', settingsErr.message || settingsErr);
+            return res.status(500).json({ success: false, error: 'Failed To Load Time Billing Rate' });
+          }
+          rate = Number(settings?.time_billing_rate) || 0;
+        }
+        if (rate <= 0) {
+          return res.status(400).json({ success: false, error: 'Configure Hourly Time Rate Before Deducting Prepaid Time' });
+        }
+        minutesNeeded = Math.max(1, Math.ceil((parsedAmount / rate) * 60));
+      }
+
       // 2026-12-10 route audit (CMD-I): the guard above was look then write,
       // so two submits with one key both passed it and both deducted prepaid
       // time and both added to amount_paid. The payment now CLAIMS its key
@@ -186,10 +217,32 @@ export default async function handler(req, res) {
       const dbPaymentMethod = method === 'time_balance' ? 'other' : method;
       const noteParts = [
         method === 'time_balance' ? '[TIME_BALANCE]' : null,
-        `Time Billing Payment (${method.replace('_', ' ').toUpperCase()})`,
-        notes ? String(notes).trim().slice(0, MAX_NOTES_LENGTH) : null,
+        // The void reads the minutes from this exact text.
+        `Time Billing Payment (${method.replace('_', ' ').toUpperCase()})${minutesNeeded > 0 ? ` ${minutesNeeded} Minutes` : ''}`,
+        // The member is carried by session_id (title31.resolveLinkedMembers
+        // reads the session's member). A [MEMBER:] tag typed into the note
+        // would outrank it, so it is removed: only cashMemberTag.js places one.
+        notes ? stripMemberTags(notes).slice(0, MAX_NOTES_LENGTH) || null : null,
         idemTag,
       ].filter(Boolean);
+
+      // Expired-ID stop for Title 31 cash (2026-12-22, expiredIdStop.js), before
+      // any write. The session's member is the member this row belongs to.
+      const idStop = await checkExpiredIdStop(getSupabase(), {
+        venueId: session.venue_id, memberId: session.member_id || null, type: 'time_purchase',
+        paymentMethods: [dbPaymentMethod], body: req.body, approvingStaff: actorStaff,
+        recordedKey: claimKey,
+      });
+      if (!idStop.ok) return res.status(idStop.status).json({ success: false, code: idStop.code, error: idStop.message });
+      let rowNotes = noteParts.join(' | ');
+      if (idStop.override) {
+        if (!(await recordExpiredIdOverride(idStop.override, {
+          venueId: session.venue_id, amount: parsedAmount, type: 'time_purchase', operationKey: claimKey, route: 'time_billing_payment', req,
+        }))) {
+          return res.status(OVERRIDE_NOT_RECORDED.status).json({ success: false, code: OVERRIDE_NOT_RECORDED.code, error: OVERRIDE_NOT_RECORDED.message });
+        }
+        rowNotes = withIdExpiredOverrideMarker(rowNotes);
+      }
 
       const { data: claimRow, error: claimErr } = await getSupabase()
         .from('commander_cash_transactions')
@@ -204,7 +257,7 @@ export default async function handler(req, res) {
           chip_count: parsedAmount,
           payment_method: dbPaymentMethod,
           processed_by: actorId,
-          notes: noteParts.join(' | '),
+          notes: rowNotes,
           idempotency_key: claimKey,
         })
         .select('id')
@@ -405,29 +458,6 @@ export default async function handler(req, res) {
           compDeducted = true;
           deductionState = 'committed';
         } else if (method === 'time_balance') {
-          if (!session.member_id) {
-            await releaseClaim();
-            return res.status(400).json({ success: false, error: 'Member Account Required For Prepaid Time Payment' });
-          }
-          let rate = Number(session.rate_per_hour);
-          if (!Number.isFinite(rate) || rate <= 0) {
-            const { data: settings, error: settingsErr } = await getSupabase()
-              .from('commander_venue_settings')
-              .select('time_billing_rate')
-              .eq('venue_id', session.venue_id)
-              .maybeSingle();
-            if (settingsErr) {
-              console.error('[time-billing/payment] venue settings lookup failed:', settingsErr.message || settingsErr);
-              await releaseClaim();
-              return res.status(500).json({ success: false, error: 'Failed To Load Time Billing Rate' });
-            }
-            rate = Number(settings?.time_billing_rate) || 0;
-          }
-          if (rate <= 0) {
-            await releaseClaim();
-            return res.status(400).json({ success: false, error: 'Configure Hourly Time Rate Before Deducting Prepaid Time' });
-          }
-          const minutesNeeded = Math.max(1, Math.ceil((parsedAmount / rate) * 60));
           deductionState = 'pending';
           const { error: timeErr } = await getSupabase().rpc('commander_adjust_member_balances', {
             p_member_id: session.member_id,

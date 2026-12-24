@@ -13,7 +13,7 @@ const ACTIVE_CALL = ['pending', 'acknowledged', 'en_route'];
 
 export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, isSandbox = true, tables = 2, dealers = 2,
   members = 2, activity = {}, realTable = false, realDealer = false, realMember = false, failOn = null,
-  venueType = 'texas', scanInNoTime = true, tabletAccess = 'staff', leakTabletPii = false } = {}) {
+  venueType = 'texas', scanInNoTime = true, tabletAccess = 'staff', leakTabletPii = false, badgeRefused = false, acceptsAnyCode = false, refusalNotRecorded = false } = {}) {
   const s = {
     venue: { id: venueId, is_sandbox: isSandbox, commander_enabled: true, name: 'Commander Floor Sandbox (Never A Real Room)' },
     tables: Array.from({ length: tables }, (_, i) => ({ id: randomUUID(), venue_id: venueId, table_number: i + 1,
@@ -26,6 +26,7 @@ export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, is
       last_name: `Seat ${['One', 'Two'][i] || i + 1}`, member_number: `SBX-${venueId}-${i + 1}`,
       qr_code: `SANDBOX-FLOOR-${venueId}-${i + 1}`, test_batch: realMember && i === 0 ? null : 'floor-sandbox',
       time_balance_minutes: 0, comp_balance: 0 })),
+    staff: [{ id: randomUUID(), venue_id: venueId, display_name: 'Floor Sandbox Probe', role: 'manager', is_active: true, qr_code: `STAFF-${venueId}-probe` }],
     games: [], seats: [], tableSeats: [], rotations: [], calls: [], waitlist: [],
     tableChanges: [], directives: [], auditEntries: [], lastPushSnapshot: null, deviceTokens: [], maintenanceIssues: new Map(),
     activity: { cash_transactions: 0, comp_transactions: 0, time_purchases: 0, card_time_receipts: 0, jackpot_ledger: 0,
@@ -285,8 +286,12 @@ export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, is
       s.deviceTokens.push({ token: tok, table_number: Number(b.table_number), revoked: false });
       return ok(201, { token: tok, table_number: Number(b.table_number), kind: b.kind || 'tablet' });
     }],
-    ['DELETE', /^\/api\/commander\/dealer\/device-token$/, (_b, _m, q) => {
+    ['DELETE', /^\/api\/commander\/dealer\/device-token$/, (b, _m, q) => {
+      // Mirrors the live route: a room-wide revoke needs { unpair_all: true, venue_id }
+      // in the body; any other target-less request is refused.
       const tn = Number(q.get('table_number'));
+      const allDevices = b?.unpair_all === true && b?.venue_id != null && !tn && ![...q.keys()].length;
+      if (!tn && !allDevices) return { status: 400, body: { success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid Or Conflicting Unpair Target' } } };
       for (const d of s.deviceTokens) {
         if (!tn || d.table_number === tn) d.revoked = true;
       }
@@ -454,7 +459,6 @@ export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, is
         tablet_ops: {
           default_tablet_language: 'en',
           idle_tablet_dim_minutes: 15,
-          allow_freeroll_tablet_walkup_reg: false,
           auto_print_seat_ticket: false,
           unverified_alert_minutes: 10,
         },
@@ -470,6 +474,27 @@ export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, is
         ping_requested_at: null,
         active_directives: [],
       });
+    }],
+    ['GET', /^\/api\/commander\/staff$/, () => ok(200, { staff: s.staff })],
+    ['POST', /^\/api\/commander\/dealer\/scan-in$/, (b) => {
+      // The one real scan the probe sends is a code nobody owns, refused before any write.
+      if (b.dry_run !== true) {
+        if (s.staff.some((x) => x.qr_code === b.qr_code) || s.members.some((x) => x.qr_code === b.qr_code)) {
+          return fail(400, 'The Sandbox Probe Never Scans A Real Badge Outside Check Mode');
+        }
+        if (!refusalNotRecorded) {
+          s.auditEntries.push({ id: randomUUID(), action_type: 'dealer_scan', raw_action: 'dealer_scan_refused', created_at: new Date().toISOString() });
+        }
+        return { status: 404, body: { success: false, code: 'NOT_FOUND', error: 'This Code Is Not A Staff Badge Or Club Card Here' } };
+      }
+      // Production's sandbox cards have member_type 'employee', so they may deal.
+      const card = s.members.find((x) => x.qr_code === b.qr_code);
+      const badge = s.staff.find((x) => x.qr_code === b.qr_code)
+        || (card && { display_name: `${card.first_name} ${card.last_name}`, role: 'dealer' })
+        || (acceptsAnyCode && { display_name: 'Nobody', role: 'dealer' });
+      if (!badge) return { status: 404, body: { success: false, code: 'NOT_FOUND', error: 'This Code Is Not A Staff Badge Or Club Card Here' } };
+      if (badgeRefused) return { status: 422, body: { success: false, code: 'DEALER_RECORD_NOT_FOUND', error: 'Dealer Record Not Found In Active Roster' } };
+      return ok(200, { dry_run: true, verified: true, dealer: { id: null, name: badge.display_name, role: badge.role, will_enroll: true } });
     }],
     ['POST', /^\/api\/commander\/dealer\/player-scan-in$/, (b) => {
       const code = String(b.qr_code || '').trim();

@@ -6,6 +6,7 @@
  * Push Notifications: Fires registration confirmation to player
  * Auto-Stories: Creates "Just registered" story
  */
+import { createHash, randomUUID } from 'crypto';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
@@ -16,24 +17,61 @@ import {
 import { logAction } from '../../../../src/lib/commander/audit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { claimOpenSeat, LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
+import { joinAlternatesIfFloorFull, readAlternates } from '../../../../src/lib/commander/alternateQueue';
 import { isUniqueViolation, conflictError } from '../../../../src/lib/commander/dbErrors';
+import { isLiveEntryIdentityConflict } from '../../../../src/lib/commander/liveEntryIdentity';
 import {
-  CASH_TX_PAYMENT_METHODS,
-  normalizeCashTxPaymentMethod
+  CASH_TX_PAYMENT_METHODS
 } from '../../../../src/lib/commander/paymentMethods';
 import { denyCrossVenue, isSameVenue } from '../../../../src/lib/commander/venueScope';
 import { businessDayStartISO } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../../src/lib/commander/venueTimeZone';
 import { displayPlayLevelNumber } from '../../../../src/lib/parseBlindStructure';
+import { dayIsBagged, isInProgress, registrationRefusal } from '../../../../src/lib/commander/registrationWindow';
 import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../../src/lib/commander/selfExclusionGuard';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
+import { isUnpaidSelfRegistration } from '../../../../src/lib/commander/checkinCode';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
-import { awardTournamentEntryComp, voidTournamentEntryComp } from '../../../../src/lib/commander/compRateEarning';
+import { resolveMemberCashTag, placeMemberTag } from '../../../../src/lib/commander/cashMemberTag';
+import { memberTagOf } from '../../../../src/lib/commander/cashMemberTag';
+import {
+  checkExpiredIdStop, readIdExpiredOverrideReason, recordExpiredIdOverride, withIdExpiredOverrideMarker, OVERRIDE_NOT_RECORDED,
+} from '../../../../src/lib/commander/expiredIdStop';
+import { resolveApprovingStaff } from '../../../../src/lib/commander/dualCustody';
+import { awardTournamentEntryComp } from '../../../../src/lib/commander/compRateEarning';
 import { lookupVenueMemberByScan, checkMemberScanEligibility } from '../../../../src/lib/commander/memberQrLookup';
 import { emitBlockedScanSecurityAlert } from '../../../../src/lib/commander/blockedScanAlert';
 import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
+import { issueTournamentTicket } from '../../../../src/lib/commander/tournamentTicketToken';
 import { resolveAuditActor } from '../../../../src/lib/commander/auditActor';
+import {
+  evaluateFreerollQualification,
+  reconcileSplitTenderSettlement,
+} from '../../../../src/lib/commander/tournamentAnalytics';
+import {
+  buildPreRegistrationFastTrackToken,
+  verifyPreRegistrationFastTrackToken,
+  evaluateTagTeamRosterState,
+  findPlayerSeatAssignment,
+} from '../../../../src/lib/commander/tournamentOperationsWave5';
+import {
+  computeLiveSeatAvailabilityMeter,
+  detectTournamentIntegrityAnomalies,
+} from '../../../../src/lib/commander/tournamentOperationsWave6';
+import {
+  evaluateEarlyBirdAndBubbleProtection,
+  evaluateAlternatesQueue,
+} from '../../../../src/lib/commander/tournamentOperationsWave8';
+import { unregisterPlayer } from './entries';
+import {
+  DEALER_BONUS_NOTE,
+  isPlainSettlement,
+  settleBuyIn,
+  settlementOfEntry,
+} from '../../../../src/lib/commander/tournamentBuyInSettlement';
+import { claimVoucher, readIssuedVoucher, releaseVoucher } from '../../../../src/lib/commander/crossVenueVouchers';
+import { applyTournamentSettingsPatch } from '../../../../src/lib/commander/tournamentSettingsPatch';
 
 
 
@@ -52,6 +90,8 @@ export default async function handler(req, res) {
   try {
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (!applyRateLimit(req, res, LIMITS.read)) {
+      return;
     }
 
     // Auth guard: require staff auth
@@ -61,7 +101,9 @@ export default async function handler(req, res) {
 
     const { id } = req.query;
 
-    if (req.method === 'POST') {
+    if (req.method === 'GET') {
+      return handleFindMySeat(req, res, id, _staff);
+    } else if (req.method === 'POST') {
       return handleRegister(req, res, id, _staff);
     } else if (req.method === 'DELETE') {
       return handleUnregister(req, res, id, _staff);
@@ -99,6 +141,203 @@ const ENTRY_PAYMENT_METHODS = CASH_TX_PAYMENT_METHODS;
 // waitlist conversion route (which registers several players in one request).
 const _result = (status, body) => ({ status, body });
 
+// ── REGISTRATION OPERATION IDENTITY (2026-12-17) ─────────────────────────
+// `idempotency_key` (same body field rebuy and add-on accept) names ONE
+// registration attempt. The key is turned into the entry's primary key, so
+// the database itself refuses a second row for the same attempt - no schema
+// change, and it holds for a walk-up with no account and no member card.
+// The key and a fingerprint of who it was for are kept in entry.metadata, and
+// the buy-in row carries `tournament_register:<entry id>` in the existing
+// uniquely indexed commander_cash_transactions.idempotency_key, so the charge
+// can exist only once per entry. A repeat answers with the ORIGINAL entry
+// (200, replayed: true).
+const MAX_IDEMPOTENCY_KEY_LENGTH = 200;
+
+/** Deterministic v4-shaped UUID for (tournament, key). */
+export function registrationEntryIdForKey(tournamentId, idempotencyKey) {
+  const hex = createHash('sha256')
+    .update(`tournament_register:${tournamentId}:${idempotencyKey}`)
+    .digest('hex');
+  const variant = ((parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+/** Who the keyed attempt was for, so a key reused for someone else is refused. */
+function registrationFingerprint(body) {
+  const text = (v) => (typeof v === 'string' ? v.trim() : (v == null ? '' : String(v)));
+  return createHash('sha256').update(JSON.stringify([
+    text(body?.player_id),
+    text(body?.member_id),
+    text(body?.player_name).toLowerCase(),
+    text(body?.qr_code),
+    text(body?.reentry_of),
+  ])).digest('hex').slice(0, 32);
+}
+
+const buyInChargeKey = (entryId) => `tournament_register:${entryId}`;
+
+/**
+ * The buy-in row's note. `memberTag` is the tag the database confirmed for
+ * this venue (resolveMemberCashTag in cashMemberTag.js, 2026-12-18), never a
+ * request field: the ledger's own [MEMBER:<id>] tag, so the buy-in is in the
+ * member's by-id Title 31 total and history (2026-12-17; it used to carry a
+ * name only). placeMemberTag puts it FIRST because two readers anchor on the
+ * note's END: directorDesk.originalBuyIn and entries/[entryId]/receipt.js
+ * ("... (ID: <entry>)").
+ */
+export function buyInChargeNotes({ tournament, entry, memberTag = '', leg = null }) {
+  const name = tournament.name || 'Tournament';
+  const text = leg?.kind === 'dealer_bonus'
+    ? `${DEALER_BONUS_NOTE}: ${name} (ID: ${entry.id})`
+    : `Tournament: ${name} (Buy-In: $${leg ? leg.buyin : (tournament.buyin_amount || 0)}, Fee: $${leg ? leg.fee : (tournament.buyin_fee || 0)}) (ID: ${entry.id})`;
+  return placeMemberTag(text, memberTag);
+}
+
+/**
+ * Write what was collected for an entry: one row for each leg of its
+ * settlement (tournamentBuyInSettlement.js), all in one insert, so the money is
+ * recorded whole or not at all. The member tag is resolved first by the
+ * database's one rule (this venue's member, else the single member on the
+ * player's account); a failed lookup is returned as the error and nothing is
+ * written. With a charge key the row is claimed on the unique idempotency_key
+ * index: a second writer for the same entry is refused by the database and
+ * answers from the row that is already there.
+ */
+async function recordBuyInCharge({ tournament, tournamentId, entry, playerName, settlement, staff, chargeKey = null, memberId = null, playerId = null, idExpiredOverride = false }) {
+  let memberTag = '';
+  try {
+    memberTag = await resolveMemberCashTag(getSupabase(), tournament.venue_id, { memberId, playerId });
+  } catch (tagError) {
+    return { error: tagError, alreadyRecorded: false };
+  }
+  if (settlement.legs.length === 0) return { error: null, alreadyRecorded: false };
+  const { error } = await getSupabase().from('commander_cash_transactions').insert(settlement.legs.map((leg, i) => {
+    const notes = buyInChargeNotes({ tournament, entry, memberTag, leg });
+    return {
+      venue_id: tournament.venue_id,
+      tournament_id: tournamentId,
+      player_name: playerName,
+      // The type column has no dealer bonus; its note names it.
+      type: leg.kind === 'dealer_bonus' ? 'add_on' : 'buy_in',
+      amount: leg.amount,
+      payment_method: leg.payment_method,
+      // 2026-07-25 audit fix: _staff is out of scope here; use the staff param
+      processed_by: staff.id || null,
+      notes: idExpiredOverride ? withIdExpiredOverrideMarker(notes, 500) : notes,
+      // The first row keeps the key every reader knows; the others add a number.
+      ...(chargeKey ? { idempotency_key: i === 0 ? chargeKey : `${chargeKey}:${i + 1}` } : {}),
+    };
+  }));
+  if (error && chargeKey && isUniqueViolation(error)) {
+    const { data: recorded, error: lookupError } = await getSupabase()
+      .from('commander_cash_transactions')
+      .select('id')
+      .eq('idempotency_key', chargeKey)
+      .maybeSingle();
+    if (!lookupError && recorded?.id) return { error: null, alreadyRecorded: true };
+  }
+  return { error: error || null, alreadyRecorded: false };
+}
+
+/**
+ * Answer a repeated keyed registration from the entry it already created.
+ * Returns null when this key has not created an entry in this tournament.
+ * Never creates an entry. It completes the buy-in row only when the first
+ * attempt committed the entry and then failed before the charge was written.
+ */
+async function replayKeyedRegistration({ tournament, tournamentId, operation, staff, playerName }) {
+  if (!operation) return null;
+  const { data: saved, error: lookupError } = await getSupabase()
+    .from('commander_tournament_entries')
+    .select()
+    .eq('tournament_id', tournamentId)
+    .eq('id', operation.entryId)
+    .maybeSingle();
+  if (lookupError) {
+    console.error('[tournaments/register] idempotency lookup failed', {
+      tournamentId, entry_id: operation.entryId, code: lookupError.code, message: lookupError.message,
+    });
+    return _result(503, {
+      success: false,
+      error: { code: 'GATE_CHECK_FAILED', message: 'Registration Checks Could Not Be Completed. Please Try Again.' },
+    });
+  }
+  if (!saved) return null;
+  const savedMeta = (saved.metadata && typeof saved.metadata === 'object') ? saved.metadata : {};
+  // A row with this id that this key did not create (a ticket submitted
+  // without a key) keeps the existing ticket handling.
+  if (savedMeta.idempotency_key !== operation.key) return null;
+  if (savedMeta.idempotency_fingerprint && savedMeta.idempotency_fingerprint !== operation.fingerprint) {
+    return _result(409, {
+      success: false,
+      error: {
+        code: 'IDEMPOTENCY_KEY_REUSED',
+        message: 'This Registration Was Already Submitted For A Different Player. Start A New Registration.',
+      },
+    });
+  }
+  if (saved.status === 'cancelled') {
+    return _result(409, {
+      success: false,
+      error: {
+        code: 'REGISTRATION_CANCELLED',
+        message: 'This Registration Was Cancelled After It Was Submitted. Start A New Registration.',
+      },
+    });
+  }
+
+  // What the first attempt settled, not today's price at full.
+  const settlement = settlementOfEntry(saved, tournament);
+  // A converted online entry committed its receipt inside the conversion RPC.
+  if (settlement.due > 0 && !savedMeta.converted_from_entry_id) {
+    const charge = await recordBuyInCharge({
+      tournament, tournamentId, entry: saved,
+      playerName: playerName || saved.player_name || 'Unknown Player',
+      settlement,
+      staff, chargeKey: buyInChargeKey(saved.id),
+      // The member the first attempt verified and stored on the entry,
+      // re-confirmed for this venue by the database's one rule.
+      memberId: savedMeta.member_id || null,
+      playerId: saved.player_id || null,
+    });
+    if (charge.error) {
+      console.error('[tournaments/register] replay could not confirm the buy-in row', {
+        tournamentId, entry_id: saved.id, code: charge.error.code, message: charge.error.message,
+      });
+      return _result(500, { success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Register' } });
+    }
+    if (!charge.alreadyRecorded) {
+      console.warn('[tournaments/register] replay completed a buy-in row the first attempt did not write', {
+        tournamentId, entry_id: saved.id,
+      });
+    }
+  }
+
+  const isReentry = savedMeta.is_reentry === true;
+  const isAlternate = saved.status === 'alternate';
+  const seatAssignment = (saved.table_number != null && saved.seat_number != null)
+    ? { table_number: saved.table_number, seat_number: saved.seat_number }
+    : null;
+  const registeredWord = isReentry ? 'Re-Entered' : 'Registered';
+  return _result(200, {
+    success: true,
+    data: {
+      entry: saved,
+      replayed: true,
+      seat_ticket: issueTournamentTicket({ venueId: tournament.venue_id, tournamentId, entryId: saved.id }) || undefined,
+      is_alternate: isAlternate || undefined,
+      seat_assignment: seatAssignment || undefined,
+      is_reentry: isReentry ? true : undefined,
+      reentry_of: isReentry ? (savedMeta.reentry_of || undefined) : undefined,
+      message: isAlternate
+        ? 'Field Is Full. Player Added To The Alternates List.'
+        : seatAssignment
+          ? `${registeredWord} And Seated At Table ${seatAssignment.table_number}, Seat ${seatAssignment.seat_number}.`
+          : `${registeredWord}.`
+    }
+  });
+}
+
 /**
  * Resolve the verified staff session to a real commander_staff.id.
  * verifyStaffSession can return a SYNTHETIC owner object whose `id` is an auth
@@ -127,7 +366,149 @@ async function resolveCashierStaffId(staff) {
   return data.id;
 }
 
+async function handleFindMySeat(req, res, tournamentId, staff) {
+  if (!tournamentId) {
+    return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Tournament ID Required' } });
+  }
+  const { data: tournament, error: tErr } = await getSupabase()
+    .from('commander_tournaments')
+    .select('id, venue_id, name, max_entries, tables_remaining, players_remaining, settings')
+    .eq('id', tournamentId)
+    .maybeSingle();
+  if (tErr) {
+    return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Load Tournament' } });
+  }
+  if (!tournament) {
+    return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+  }
+  if (denyCrossVenue(res, staff, tournament, 'Tournament')) return;
+
+  const { data: seatedRows, error: sErr } = await getSupabase()
+    .from('commander_tournament_entries')
+    .select('id, player_id, player_name, table_number, seat_number, current_chips, status')
+    .eq('tournament_id', tournamentId)
+    .in('status', [...LIVE_SEAT_STATUSES, 'alternate'])
+    .limit(1000);
+  if (sErr) {
+    return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Load Seat Assignments' } });
+  }
+
+  const tSettings = (tournament.settings && typeof tournament.settings === 'object') ? tournament.settings : {};
+  const zones = Array.isArray(tSettings.wave5_zones) ? tSettings.wave5_zones : [];
+  const zoneNameById = new Map(zones.map((z) => [String(z.id), z.name || String(z.id)]));
+  const tableZones = (tSettings.table_zones && typeof tSettings.table_zones === 'object') ? tSettings.table_zones : {};
+
+  const liveSeatedRows = (seatedRows || []).filter((e) => LIVE_SEAT_STATUSES.includes(e.status));
+  const alternatesWaiting = (seatedRows || []).filter((e) => e.status === 'alternate').length;
+  const seats = liveSeatedRows
+    .filter((e) => Number(e.table_number) > 0)
+    .map((e) => {
+      const zId = tableZones[String(e.table_number)] || 'main';
+      return {
+        player_id: e.player_id || e.id,
+        seat_code: e.id,
+        player_name: e.player_name || 'Player',
+        table_number: Number(e.table_number),
+        seat_number: Number(e.seat_number) || 0,
+        zone_name: zoneNameById.get(String(zId)) || 'Main Room',
+        chip_count: Number(e.current_chips) || 0,
+      };
+    });
+
+  const tableMax = Math.max(2, Number(tSettings.table_max) || 9);
+  const totalSeatsConfigured = Number(tSettings.wave6_total_seats_configured)
+    || Number(tournament.max_entries)
+    || (Math.max(1, Number(tournament.tables_remaining) || Math.ceil(Math.max(1, seats.length) / tableMax)) * tableMax);
+  const wave6SeatAvailability = computeLiveSeatAvailabilityMeter({
+    totalSeatsConfigured,
+    seatedPlayers: seats.length,
+    alternatesWaiting,
+    avgBustsPerHour: Number(tSettings.wave6_avg_busts_per_hour) || 12,
+  });
+  const wave8StateGet = (tSettings.wave8_state && typeof tSettings.wave8_state === 'object' && !Array.isArray(tSettings.wave8_state))
+    ? tSettings.wave8_state
+    : {};
+  const wave8AlternatesGet = (seatedRows || [])
+    .filter((e) => e.status === 'alternate')
+    .map((e) => ({ id: e.id, player_name: e.player_name || 'Alternate', status: 'waiting' }));
+  const wave8AlternatesQueueGet = evaluateAlternatesQueue(wave8AlternatesGet, {
+    now_ms: Date.now(),
+    callout_window_seconds: Number(wave8StateGet.callout_window_seconds) || 300,
+    open_seats: Math.max(0, totalSeatsConfigured - seats.length),
+  });
+
+  const query = String(req.query.find_my_seat ?? req.query.q ?? req.query.query ?? '').trim();
+  const matches = findPlayerSeatAssignment(seats, query);
+  return res.status(200).json({
+    success: true,
+    data: {
+      tournament_id: tournament.id,
+      query,
+      matches,
+      count: matches.length,
+      wave6_seat_availability: wave6SeatAvailability,
+      wave8_alternates_queue: wave8AlternatesQueueGet,
+    },
+  });
+}
+
 async function handleRegister(req, res, tournamentId, staff) {
+  if (req.body?.action === 'issue_pre_reg_token') {
+    if (!tournamentId) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Tournament ID Required' } });
+    }
+    const { data: tournament, error: tErr } = await getSupabase()
+      .from('commander_tournaments')
+      .select('id, venue_id, name, buyin_amount, buyin_fee, flight_label, settings')
+      .eq('id', tournamentId)
+      .maybeSingle();
+    if (tErr) {
+      return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Load Tournament' } });
+    }
+    if (!tournament) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+    }
+    if (denyCrossVenue(res, staff, tournament, 'Tournament')) return;
+
+    const token = buildPreRegistrationFastTrackToken({
+      venueId: tournament.venue_id,
+      tournamentId: tournament.id,
+      playerName: req.body.player_name || '',
+      flightLabel: req.body.flight_label || tournament.flight_label || 'Flight A',
+      waiverAccepted: Boolean(req.body.waiver_accepted),
+      waiverVersion: req.body.waiver_version || 'TDA-2026-V1',
+      buyinAmount: req.body.buyin_amount ?? ((Number(tournament.buyin_amount) || 0) + (Number(tournament.buyin_fee) || 0)),
+    });
+
+    const patched = await applyTournamentSettingsPatch(getSupabase(), {
+      tournamentId: tournament.id,
+      venueId: tournament.venue_id,
+      computePatch: (fresh) => {
+        const existingTokens = Array.isArray(fresh.wave5_pre_reg_tokens) ? fresh.wave5_pre_reg_tokens : [];
+        const nextTokens = [
+          ...existingTokens.filter((t) => t?.token_code !== token.token_code),
+          { ...token, issued_at: new Date().toISOString(), issued_by: staff.id || null },
+        ].slice(-500);
+        return { wave5_pre_reg_tokens: nextTokens };
+      },
+    });
+    if (patched.notFound) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+    }
+    if (patched.conflict) {
+      return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'Tournament Settings Changed Concurrently. Please Retry.' } });
+    }
+    if (patched.error) {
+      console.error('[tournaments/register] pre-reg token persist failed:', patched.error.message || patched.error);
+      return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Persist Pre-Registration Token' } });
+    }
+
+    return res.status(201).json({
+      success: true,
+      data: { pre_reg_token: token },
+    });
+  }
+
   const result = await registerPlayerForTournament({
     tournamentId,
     body: req.body || {},
@@ -164,6 +545,26 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
   if (ticketId !== undefined && (typeof ticketId !== 'string' ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(ticketId))) {
     return _result(400, { success: false, error: { code: 'INVALID_TICKET', message: 'Invalid Registration ID' } });
+  }
+  // Optional operation identity for this registration attempt (see the
+  // REGISTRATION OPERATION IDENTITY note above). Read from the BODY only: the
+  // waitlist conversion registers several players in one request, so a
+  // request header could never name one registration.
+  const rawIdempotencyKey = body?.idempotency_key;
+  let operation = null;
+  if (rawIdempotencyKey !== undefined && rawIdempotencyKey !== null) {
+    const key = typeof rawIdempotencyKey === 'string' ? rawIdempotencyKey.trim() : '';
+    if (!key || key.length > MAX_IDEMPOTENCY_KEY_LENGTH) {
+      return _result(400, {
+        success: false,
+        error: { code: 'INVALID_IDEMPOTENCY_KEY', message: `idempotency_key Must Be A String Of 1 To ${MAX_IDEMPOTENCY_KEY_LENGTH} Characters` },
+      });
+    }
+    operation = {
+      key,
+      entryId: ticketId || registrationEntryIdForKey(tournamentId, key),
+      fingerprint: registrationFingerprint(body),
+    };
   }
   const rawPlayerId = body?.player_id;
   let player_id = (typeof rawPlayerId === 'string' && rawPlayerId.trim()) ? rawPlayerId.trim() : null;
@@ -241,37 +642,16 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       });
     }
 
-    // Check if registration is open.
-    // 2026-08-20 fix: 'registration' is the value
-    // commander_tournaments_status_check actually allows; 'registering' is not
-    // and never matched a row. A tournament whose registration had been OPENED
-    // was therefore the one state in which nobody could register. Both are
-    // listed so an older caller sending the wrong value still resolves.
-    if (!['scheduled', 'registration', 'registering', 'running'].includes(tournament.status)) {
-      return _result(400, {
-        success: false,
-        error: { code: 'REGISTRATION_CLOSED', message: 'Registration Is Closed' }
-      });
-    }
+    // A repeated keyed attempt is answered from the entry it already created,
+    // before any gate: the first attempt passed them, and "Already Registered"
+    // or "Registration Is Closed" for a registration that DID go through reads
+    // as a failure and invites a second collection at the window.
+    const replayContext = { tournament, tournamentId, operation, staff, playerName: trimmedName };
+    const earlyReplay = await replayKeyedRegistration(replayContext);
+    if (earlyReplay) return earlyReplay;
 
-    // Enforce late-registration flag and cutoff using display playing level (skipping is_break rows)
-    if (tournament.status === 'running') {
-      if (tournament.late_reg_open === false) {
-        return _result(400, {
-          success: false,
-          error: { code: 'LATE_REG_CLOSED', message: 'Late Registration Is Closed' }
-        });
-      }
-      if (tournament.late_registration_levels != null) {
-        const playLevel = displayPlayLevelNumber(tournament.blind_structure, tournament.current_level);
-        if (playLevel > Number(tournament.late_registration_levels)) {
-          return _result(400, {
-            success: false,
-            error: { code: 'LATE_REG_CLOSED', message: 'Late Registration Is Closed' }
-          });
-        }
-      }
-    }
+    const refusal = registrationRefusal(tournament);
+    if (refusal) return _result(400, { success: false, error: refusal });
 
     // Optional direct member QR scan resolution (strictly scoped to tournament.venue_id)
     let qrMatchedMember = null;
@@ -415,7 +795,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       player_id
         ? getSupabase()
             .from('commander_tournament_entries')
-            .select('id, status')
+            .select('id, status, player_id, payment_method, cashier_staff_id, metadata, notes, registered_at')
             .eq('tournament_id', tournamentId)
             .eq('player_id', player_id)
             .not('status', 'in', '("eliminated","cancelled")')
@@ -485,7 +865,15 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     }
 
     const { data: existing } = existingResult;
-    if (existing) {
+    // 2026-12-14 (Phase 6): a player who pre-registered online (an app entry
+    // the cage has not taken money for) is not a duplicate. The cage taking
+    // the buy-in converts that entry inside one database transaction with the
+    // cash receipt. Anything else already live is a duplicate, as before.
+    const convertingSelfRegistration = existing && isUnpaidSelfRegistration(existing) ? existing : null;
+    if (existing && !convertingSelfRegistration) {
+      // The same keyed attempt, committed between the early lookup and here.
+      const racedReplay = await replayKeyedRegistration(replayContext);
+      if (racedReplay) return racedReplay;
       return _result(400, {
         success: false,
         error: { code: 'ALREADY_REGISTERED', message: 'Already Registered' }
@@ -496,7 +884,10 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     // (TableCaptain waitlist behavior). The alternate pays now and is seated
     // automatically as seats free up during registration. Pass
     // as_alternate: false to keep the old hard-reject behavior.
-    const { count } = capacityResult;
+    // The entry being converted is already counted in the field; it is the
+    // same player taking the same place, not an extra one.
+    const count = Math.max(0, (Number(capacityResult.count) || 0)
+      - (convertingSelfRegistration && LIVE_ENTRY_STATUSES.includes(convertingSelfRegistration.status) ? 1 : 0));
     let registerAsAlternate = false;
     if (tournament.max_entries && count >= tournament.max_entries) {
       if (body?.as_alternate === false) {
@@ -506,6 +897,22 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         });
       }
       registerAsAlternate = true;
+    }
+    // Anyone already waiting is ahead of a new buy-in, even if a chair just
+    // opened. A player paying for the place they already hold keeps it.
+    const holdsPlace = Boolean(convertingSelfRegistration) && LIVE_ENTRY_STATUSES.includes(convertingSelfRegistration.status);
+    if (!registerAsAlternate && !holdsPlace) {
+      const ahead = (await readAlternates(getSupabase(), tournamentId))
+        .filter((e) => e.id !== convertingSelfRegistration?.id);
+      if (ahead.length > 0 || convertingSelfRegistration?.status === 'alternate') {
+        if (body?.as_alternate === false) {
+          return _result(400, {
+            success: false,
+            error: { code: 'TOURNAMENT_FULL', message: 'Alternates Are Waiting For Seats' }
+          });
+        }
+        registerAsAlternate = true;
+      }
     }
 
     if (exclusionVerdict?.excluded) {
@@ -543,7 +950,9 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
           },
         });
       }
-      if (existingByMember?.length > 0) {
+      if (existingByMember?.some((row) => row.id !== convertingSelfRegistration?.id)) {
+        const racedReplay = await replayKeyedRegistration(replayContext);
+        if (racedReplay) return racedReplay;
         return _result(400, {
           success: false,
           error: { code: 'ALREADY_REGISTERED', message: 'Already Registered' },
@@ -613,7 +1022,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       const today = businessDayStartISO(new Date(), timeZone, rolloverHour);
       const { data: todayEntries, error: todayEntriesErr } = await getSupabase()
         .from('commander_tournament_entries')
-        .select('total_invested')
+        .select('id, total_invested')
         .eq('player_id', player_id)
         .gte('registered_at', today)
         .neq('status', 'cancelled');
@@ -626,7 +1035,8 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         });
       }
 
-      const todaySpend = (todayEntries || []).reduce((sum, e) => sum + (e.total_invested || 0), 0);
+      const todaySpend = (todayEntries || []).filter((e) => e.id !== convertingSelfRegistration?.id)
+        .reduce((sum, e) => sum + (Number(e.total_invested) || 0), 0);
 
       // The new charge is buy-in PLUS fee (total_invested on prior entries
       // includes the fee, so the comparison must too).
@@ -705,7 +1115,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       : 0;
 
     const earlyBirdCfg = tournament.settings?.early_bird_bonus;
-    const currentPlayLevelForBonus = tournament.status === 'running'
+    const currentPlayLevelForBonus = isInProgress(tournament)
       ? displayPlayLevelNumber(tournament.blind_structure, tournament.current_level || 0)
       : 1;
     const earlyBirdCutoff = Number(earlyBirdCfg?.cutoff_level ?? 1);
@@ -721,16 +1131,227 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     const baseStartingChips = Math.max(0, Number(tournament.starting_chips) || 0);
     const openingChips = baseStartingChips > 0 ? baseStartingChips + bonusChipsTotal : bonusChipsTotal;
 
+    // Wave 4.7: Cash-Hours & League-Points Auto-Qualification Gate for Freerolls / Invitationals
+    const freerollRules = tournament.settings?.freeroll_qualification;
+    let freerollQualification = null;
+    if (Number(freerollRules?.min_cash_hours) > 0 && player_id) {
+      let memberIdForSessions = venueMemberId || null;
+      if (!memberIdForSessions) {
+        const { data: linkedMember, error: linkedMemberErr } = await getSupabase()
+          .from('commander_members')
+          .select('id')
+          .eq('venue_id', tournament.venue_id)
+          .eq('user_id', player_id)
+          .maybeSingle();
+        if (linkedMemberErr) {
+          console.warn('[register.js] Freeroll member link lookup warning:', linkedMemberErr.message || linkedMemberErr);
+        } else if (linkedMember?.id) {
+          memberIdForSessions = linkedMember.id;
+        }
+      }
+
+      let sessQuery = getSupabase()
+        .from('commander_table_sessions')
+        .select('id, member_id, duration_minutes, started_at, ended_at')
+        .eq('venue_id', tournament.venue_id)
+        .eq('member_id', memberIdForSessions || player_id);
+
+      const lookbackDays = Number(freerollRules?.lookback_days);
+      if (Number.isFinite(lookbackDays) && lookbackDays > 0) {
+        const sinceIso = new Date(Date.now() - lookbackDays * 24 * 3600 * 1000).toISOString();
+        sessQuery = sessQuery.gte('started_at', sinceIso);
+      }
+
+      const { data: sessionRows, error: sessErr } = await sessQuery.limit(500);
+      if (sessErr) {
+        console.warn('[register.js] Freeroll cash sessions lookup warning:', sessErr.message || sessErr);
+      }
+
+      const nowSessionMs = Date.now();
+      let cashMinutesPlayed = 0;
+      for (const s of sessionRows || []) {
+        const explicitMins = Number(s?.duration_minutes ?? s?.minutes_played ?? s?.minutes);
+        if (Number.isFinite(explicitMins) && explicitMins > 0) {
+          cashMinutesPlayed += explicitMins;
+        } else if (s?.started_at) {
+          const sMs = new Date(s.started_at).getTime();
+          const eMs = s?.ended_at ? new Date(s.ended_at).getTime() : nowSessionMs;
+          if (Number.isFinite(sMs) && Number.isFinite(eMs) && eMs > sMs) {
+            cashMinutesPlayed += Math.round((eMs - sMs) / 60000);
+          }
+        }
+      }
+
+      const effectiveFreerollRules = {
+        ...freerollRules,
+        strict_qualification_only: freerollRules.strict_qualification_only !== undefined
+          ? Boolean(freerollRules.strict_qualification_only)
+          : ((Number(tournament.buyin_amount) || 0) <= 0),
+      };
+      const qual = evaluateFreerollQualification({
+        cashMinutesPlayed,
+        leaguePoints: Number(body?.league_points ?? 0) || 0,
+        baseBuyin: Number(tournament.buyin_amount) || 0,
+        rules: effectiveFreerollRules,
+      });
+
+      if (!qual.qualified && !body?.override_qualification) {
+        return _result(403, {
+          success: false,
+          error: {
+            code: 'FREEROLL_HOURS_SHORTFALL',
+            message: `Player Has ${qual.hoursPlayed} Cash Hours (${qual.hoursShortfall} Hours Short Of Minimum Qualification).`,
+            qualification: qual,
+          },
+        });
+      }
+
+      freerollQualification = {
+        ...qual,
+        ...(body?.override_qualification && !qual.qualified ? { override_applied: true } : {}),
+      };
+    }
+
+    // Wave 5: Fast-Track Pre-Registration Token Verification & Tag-Team Roster Evaluation
+    let preRegVerification = null;
+    if (body?.pre_reg_token && typeof body.pre_reg_token === 'object') {
+      preRegVerification = verifyPreRegistrationFastTrackToken({
+        venue_id: tournament.venue_id,
+        tournament_id: tournament.id,
+        ...body.pre_reg_token,
+      });
+      if (!preRegVerification.valid) {
+        return _result(400, {
+          success: false,
+          error: {
+            code: 'INVALID_PRE_REG_TOKEN',
+            message: preRegVerification.reason || 'Invalid Pre-Registration Token',
+          },
+        });
+      }
+    }
+
+    let tagTeamRosterState = null;
+    if (body?.tag_team_roster && typeof body.tag_team_roster === 'object') {
+      const rosterPayload = body.tag_team_roster;
+      tagTeamRosterState = evaluateTagTeamRosterState({
+        teamId: rosterPayload.team_id ?? rosterPayload.teamId ?? '',
+        members: rosterPayload.members,
+        activeMemberId: rosterPayload.active_member_id ?? rosterPayload.activeMemberId ?? null,
+        swapHistory: rosterPayload.swap_history ?? rosterPayload.swapHistory ?? [],
+        mandatoryMinSwaps: rosterPayload.mandatory_min_swaps ?? rosterPayload.mandatoryMinSwaps ?? 1,
+      });
+      if (!tagTeamRosterState.valid_roster_size) {
+        return _result(400, {
+          success: false,
+          error: {
+            code: 'INVALID_TAG_TEAM_ROSTER',
+            message: 'Tag-Team Roster Must Have Between 2 And 4 Members',
+          },
+          data: { tag_team_roster: tagTeamRosterState },
+        });
+      }
+    }
+
+    // Cross-venue seat voucher: read from the issuing club's own record. The
+    // code or its value in the request proves nothing (crossVenueVouchers.js).
+    const presentedVoucher = body?.cross_venue_voucher || body?.voucher_code || null;
+    let seatVoucher = null;
+    if (presentedVoucher) {
+      const read = await readIssuedVoucher(getSupabase(), { presented: presentedVoucher, venueId: tournament.venue_id });
+      if (read.error) return _result(read.error.status, { success: false, error: { code: read.error.code, message: read.error.message } });
+      seatVoucher = read.voucher;
+    }
+
     // 2026-07-28: cashier attribution comes ONLY from the verified staff session
     // (guardStaff -> verifyStaffSession). It is never read from the request body,
     // which would make the control forgeable.
     const cashierStaffId = await resolveCashierStaffId(staff);
 
+    // One settlement for this registration: what is due after a freeroll
+    // discount and a seat voucher, plus the dealer bonus, and what each payment
+    // covered. The ledger, the conversion, the replay and the money report all
+    // read this one.
+    const settled = settleBuyIn({
+      tournament,
+      paymentMethod,
+      discount: freerollQualification?.discountApplied,
+      voucherValue: seatVoucher?.seat_value,
+      dealerBonus: dealerBonusCost,
+      tenders: Array.isArray(body?.split_tenders) && body.split_tenders.length > 0 ? body.split_tenders : null,
+    });
+    if (settled.error) return _result(400, { success: false, error: settled.error });
+    const { settlement } = settled;
+    const totalAmount = settlement.due;
+    const splitTenderSettlement = Array.isArray(body?.split_tenders) && body.split_tenders.length > 0
+      ? reconcileSplitTenderSettlement({ totalDue: settlement.due + settlement.voucher_credit, tenders: body.split_tenders })
+      : null;
+
+    // Expired-ID stop for Title 31 cash (2026-12-22, expiredIdStop.js), before
+    // any write. The member judged is the one the buy-in row will be tied to
+    // (the same resolveMemberCashTag call recordBuyInCharge makes).
+    let idExpiredOverride = null;
+    const idStopAmount = settlement.due;
+    if (idStopAmount > 0 && (venueMemberId || player_id)) {
+      let idStopMemberTag = '';
+      try {
+        idStopMemberTag = await resolveMemberCashTag(getSupabase(), tournament.venue_id, { memberId: venueMemberId, playerId: player_id });
+      } catch (tagError) {
+        console.error('[tournaments/register] expired-ID member lookup failed', tagError?.message || tagError);
+        return _result(503, { success: false, error: { code: 'ID_EXPIRY_CHECK_UNAVAILABLE', message: 'Could Not Check The Member\'s ID Expiry, Try Again' } });
+      }
+      const overrideReason = readIdExpiredOverrideReason(body);
+      const approving = overrideReason.supplied && req ? await resolveApprovingStaff(req, staff) : { staff };
+      if (approving.error) {
+        return _result(approving.error.status, { success: false, error: { code: 'MANAGER_APPROVAL_REQUIRED', message: approving.error.message } });
+      }
+      const idStop = await checkExpiredIdStop(getSupabase(), {
+        venueId: tournament.venue_id, memberId: memberTagOf(idStopMemberTag), type: 'buy_in',
+        paymentMethods: settlement.legs.map((leg) => leg.payment_method), body, approvingStaff: approving.staff,
+        recordedKey: operation?.key || null,
+      });
+      if (!idStop.ok) return _result(idStop.status, { success: false, error: { code: idStop.code, message: idStop.message } });
+      if (idStop.override) {
+        if (!(await recordExpiredIdOverride(idStop.override, {
+          venueId: tournament.venue_id, amount: idStopAmount, type: 'buy_in',
+          operationKey: operation?.key || ticketId || null, route: 'tournament_register', req,
+        }))) {
+          return _result(OVERRIDE_NOT_RECORDED.status, { success: false, error: { code: OVERRIDE_NOT_RECORDED.code, message: OVERRIDE_NOT_RECORDED.message } });
+        }
+        idExpiredOverride = idStop.override;
+      }
+    }
+
+    // Resolve the receipt name before the atomic conversion. All existing
+    // account, exclusion, member and spending checks above still apply.
+    let pName = trimmedName || null;
+    if (settlement.price > 0 || totalAmount > 0) {
+      let profile = null;
+      if (player_id) {
+        const { data: profileData, error: profileErr } = await getSupabase().from('profiles').select('display_name, first_name, last_name').eq('id', player_id).maybeSingle();
+        if (profileErr) {
+          console.error('[register.js] Profile lookup error:', profileErr.message || profileErr);
+        }
+        profile = profileData;
+      }
+      pName = trimmedName || profile?.display_name || `${profile?.first_name || ''} ${profile?.last_name || ''}`.trim() || 'Unknown Player';
+
+    }
+
+    // Named before it exists, so the voucher can be claimed for this entry.
+    const newEntryId = operation?.entryId || ticketId || (seatVoucher ? randomUUID() : null);
+    const crossVenueSettlement = seatVoucher ? {
+      ...seatVoucher,
+      entry_id: newEntryId,
+      player_id: player_id || null,
+      player_name: trimmedName || null,
+      redeemed_at: new Date().toISOString(),
+      redeemed_by: staff?.id || null,
+    } : null;
+
     // Create entry (total_invested is auto-calculated by DB trigger)
-    const { data: entry, error } = await getSupabase()
-      .from('commander_tournament_entries')
-      .insert({
-        ...(ticketId ? { id: ticketId } : {}),
+    const entryPayload = {
+        ...(newEntryId ? { id: newEntryId } : {}),
         tournament_id: tournamentId,
         player_id: player_id || null,
         ...(trimmedName ? { player_name: trimmedName } : {}),
@@ -738,7 +1359,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         registration_method: 'app',
         status: registerAsAlternate ? 'alternate' : 'registered',
         cashier_staff_id: cashierStaffId,
-        payment_method: paymentMethod,
+        payment_method: splitTenderSettlement ? (settlement.legs[0]?.payment_method || 'other') : paymentMethod,
         ...(bonusChipsTotal > 0 ? { current_chips: openingChips } : {}),
         // Re-entry marker. Stored on the row itself so the link travels with the
         // entry and is visible without joining the audit log. The ORIGINAL entry
@@ -752,6 +1373,12 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         // Verify or scan the player's QR at the table to mark them 'active'.
         metadata: {
           cage_registered_at: new Date().toISOString(),
+          ...(operation ? {
+            idempotency_key: operation.key,
+            idempotency_fingerprint: operation.fingerprint,
+          } : {}),
+          ...(convertingSelfRegistration ? { converted_from_entry_id: convertingSelfRegistration.id } : {}),
+          ...(convertingSelfRegistration?.metadata?.alerts_off === true ? { alerts_off: true } : {}),
           ...(venueMemberId ? { member_id: venueMemberId } : {}),
           ...(applyDealerBonus ? {
             dealer_bonus_paid: true,
@@ -767,13 +1394,86 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
             reentry_of: priorEntry.id,
             reentry_at: new Date().toISOString(),
             reentry_from_finish_position: priorEntry.finish_position ?? null
-          } : {})
+          } : {}),
+          // Absent means one row at the full price (settlementOfEntry).
+          ...(isPlainSettlement(settlement) ? {} : { buyin_settlement: settlement }),
+          ...(freerollQualification ? { freeroll_qualification: freerollQualification } : {}),
+          ...(splitTenderSettlement ? {
+            split_tenders: splitTenderSettlement.tenders,
+            split_tender_summary: splitTenderSettlement,
+          } : {}),
+          ...(crossVenueSettlement ? { cross_venue_settlement: crossVenueSettlement } : {}),
         }
-      })
-      .select()
-      .maybeSingle();
+      };
+
+    if (crossVenueSettlement) {
+      const claim = await claimVoucher(getSupabase(), { tournament, redemption: crossVenueSettlement });
+      if (claim.error) return _result(claim.error.status, { success: false, error: { code: claim.error.code, message: claim.error.message } });
+    }
+    // The entry was refused: the player keeps their voucher. If the row is there
+    // after all (a repeated ticket, a lost answer), the voucher was spent on it.
+    const keepOrReleaseVoucher = async () => {
+      if (!crossVenueSettlement) return;
+      const { data: made, error: madeErr } = await getSupabase().from('commander_tournament_entries')
+        .select('id').eq('id', newEntryId).maybeSingle();
+      if (!madeErr && !made) {
+        await releaseVoucher(getSupabase(), { tournament, voucherCode: crossVenueSettlement.voucher_code, entryId: newEntryId });
+      }
+    };
+
+    let entryResult;
+    if (convertingSelfRegistration) {
+      const { data, error: conversionError } = await getSupabase().rpc('commander_convert_tournament_preregistration', {
+        p_tournament_id: tournamentId,
+        p_online_entry_id: convertingSelfRegistration.id,
+        p_player_id: player_id,
+        p_venue_id: tournament.venue_id,
+        p_entry: entryPayload,
+        p_cash: {
+          venue_id: tournament.venue_id, tournament_id: tournamentId, amount: totalAmount, player_name: pName, processed_by: staff.id || null,
+          // The database writes these rows itself, in the conversion's transaction.
+          ...(isPlainSettlement(settlement) ? {} : { price: settlement.price, legs: settlement.legs }),
+        },
+      });
+      if (conversionError) await keepOrReleaseVoucher();
+      if (conversionError && operation && (isUniqueViolation(conversionError)
+          || (conversionError.code === 'P0001' && conversionError.message === 'PREREGISTRATION_CHANGED'))) {
+        const racedReplay = await replayKeyedRegistration(replayContext);
+        if (racedReplay) return racedReplay;
+      }
+      if ((conversionError?.code === 'P0001' && conversionError.message === 'PREREGISTRATION_CHANGED')
+          || isLiveEntryIdentityConflict(conversionError)) {
+        return _result(400, { success: false, error: { code: 'ALREADY_REGISTERED', message: 'Already Registered' } });
+      }
+      if (conversionError?.code === 'P0001' && ['TOURNAMENT_CHANGED', 'REGISTRATION_CLOSED'].includes(conversionError.message)) {
+        return _result(409, { success: false, error: { code: conversionError.message, message: 'Tournament Registration Changed. Refresh Before Taking Payment.' } });
+      }
+      entryResult = { data: data?.entry || null, error: conversionError };
+    } else {
+      entryResult = await getSupabase().from('commander_tournament_entries').insert(entryPayload).select().maybeSingle();
+      if (entryResult.error) await keepOrReleaseVoucher();
+    }
+    const { data: entry, error } = entryResult;
+    if (!error && !entry) throw new Error('Registration Did Not Return An Entry');
 
     if (error) {
+      // The primary key refused a second row for this keyed attempt: the
+      // other request owns the entry, and this one answers from it.
+      if (operation && isUniqueViolation(error)) {
+        const racedReplay = await replayKeyedRegistration(replayContext);
+        if (racedReplay) return racedReplay;
+      }
+      // The database refused a second live entry for this person
+      // (uq_commander_entries_live_player / _live_member): another request
+      // registered them between this request's check and its insert. Nothing
+      // was written for this request and no buy-in row follows, so it is the
+      // same answer the check gives when it sees the entry first.
+      if (isLiveEntryIdentityConflict(error)) {
+        return _result(400, {
+          success: false,
+          error: { code: 'ALREADY_REGISTERED', message: 'Already Registered' }
+        });
+      }
       if (ticketId && isUniqueViolation(error)) {
         const { data: saved, error: lookupError } = await getSupabase().from('commander_tournament_entries')
           .select('id').eq('tournament_id', tournamentId).eq('id', ticketId).maybeSingle();
@@ -824,43 +1524,32 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       }
     }
 
-    // --- FINANCIAL FRAUD PROTECTION ---
-    // Record the cash liability atomically with the registration.
-    // This prevents a split-brain vulnerability where the client tab closes after creating the registration
-    // but before logging the cash drawer transaction.
-    const totalAmount = (tournament.buyin_amount || 0) + (tournament.buyin_fee || 0);
-    // 2026-07-25 audit fix: hoist pName so the audit log below can also see it
-    let pName = trimmedName || null;
-    if (totalAmount > 0) {
-      let profile = null;
-      if (player_id) {
-        const { data: profileData, error: profileErr } = await getSupabase().from('profiles').select('display_name, first_name, last_name').eq('id', player_id).maybeSingle();
-        if (profileErr) {
-          console.error('[register.js] Profile lookup error:', profileErr.message || profileErr);
-        }
-        profile = profileData;
-      }
-      pName = trimmedName || profile?.display_name || `${profile?.first_name || ''} ${profile?.last_name || ''}`.trim() || 'Unknown Player';
+    // Paying at the cage does not cost an online alternate their place in line.
+    if (convertingSelfRegistration?.status === 'alternate' && convertingSelfRegistration.registered_at) {
+      const { error: placeErr } = await getSupabase()
+        .from('commander_tournament_entries')
+        .update({ registered_at: convertingSelfRegistration.registered_at })
+        .eq('id', entry.id)
+        .eq('tournament_id', tournamentId);
+      if (placeErr) console.error('[register.js] keeping the place in line failed:', placeErr.message || placeErr);
+    }
 
+    // A converted online entry already committed its receipt in the RPC.
+    if (totalAmount > 0 && !convertingSelfRegistration) {
       // 2026-07-28 audit fix: link the cash-drawer row to the tournament
       // (commander_cash_transactions.tournament_id), and surface the insert
       // error - this write previously discarded it, so a rejected buy_in row
       // left the registration recorded with no matching cash liability.
-      const { error: cashTxError } = await getSupabase().from('commander_cash_transactions').insert({
-        venue_id: tournament.venue_id,
-        tournament_id: tournamentId,
-        player_name: pName,
-        type: 'buy_in',
-        amount: totalAmount,
-        // Only forward a method this table's CHECK constraint accepts; otherwise
-        // keep the column's existing default behaviour.
-        // Case-insensitive and defaulting, so an unexpected value can never
-        // reject the whole drawer insert - but a LEGAL one is now stored as
-        // itself rather than being quietly relabelled 'cash'.
-        payment_method: normalizeCashTxPaymentMethod(paymentMethod),
-        // 2026-07-25 audit fix: _staff is out of scope here; use the staff param
-        processed_by: staff.id || null,
-        notes: `Tournament: ${tournament.name || 'Tournament'} (Buy-In: $${tournament.buyin_amount || 0}, Fee: $${tournament.buyin_fee || 0}) (ID: ${entry.id})`
+      // A keyed attempt claims its charge on the unique idempotency_key index,
+      // so the entry can never carry two buy-in rows (a concurrent replay of
+      // the same key may already have written it).
+      const { error: cashTxError } = await recordBuyInCharge({
+        tournament, tournamentId, entry, playerName: pName, settlement, staff,
+        chargeKey: operation || ticketId ? buyInChargeKey(entry.id) : null,
+        // Verified above against this venue's member records; never body.member_id.
+        memberId: venueMemberId,
+        playerId: player_id,
+        idExpiredOverride: Boolean(idExpiredOverride),
       });
 
       if (cashTxError) {
@@ -882,11 +1571,11 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     let seatAssignment = null;
     if (
       !registerAsAlternate &&
-      ['scheduled', 'registration', 'registering', 'running'].includes(tournament.status) &&
+      !dayIsBagged(tournament) &&
       body?.auto_seat !== false &&
       entry
     ) {
-      let shouldAutoSeat = tournament.status === 'running';
+      let shouldAutoSeat = isInProgress(tournament);
       if (!shouldAutoSeat) {
         try {
           const { data: assignedTables, error: assignedTablesErr } = await getSupabase()
@@ -919,7 +1608,10 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
             // Re-Entry Same-Table Avoidance: when >= 3 active tables exist and
             // auto-seat landed on the busted entry's same table, move to an open
             // seat at another table when available.
-            if (reentryOf && priorEntry?.table_number != null && Number(seat.table_number) === Number(priorEntry.table_number)) {
+            // A bust clears the chair, so the table they left is the one
+            // eliminate.js kept in seat_at_bust.
+            const bustedTable = Number(priorEntry?.metadata?.seat_at_bust?.table ?? priorEntry?.table_number) || null;
+            if (reentryOf && bustedTable && Number(seat.table_number) === bustedTable) {
               try {
                 const { data: activeTables, error: atErr } = await getSupabase()
                   .from('commander_tables')
@@ -941,7 +1633,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
                     const tplCap = Number(tournament.settings?.table_max);
                     const effCap = Number.isFinite(tplCap) && tplCap >= 2 && tplCap <= 10 ? tplCap : null;
                     const candidates = usableTables
-                      .filter((t) => Number(t.table_number) !== Number(priorEntry.table_number))
+                      .filter((t) => Number(t.table_number) !== bustedTable)
                       .map((t) => {
                         const tn = Number(t.table_number);
                         const physMax = Number(t.max_seats) || 9;
@@ -1009,6 +1701,9 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
               entry.seat_number = seatedEntry.seat_number;
               entry.current_chips = seatedEntry.current_chips;
             }
+          } else if (isInProgress(tournament) && await joinAlternatesIfFloorFull(getSupabase(), tournament, entry)) {
+            registerAsAlternate = true;
+            entry.status = 'alternate';
           }
         } catch (seatErr) {
           console.warn('[register.js] Auto-seat failed (entry stays registered):', seatErr.message);
@@ -1101,8 +1796,80 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       }
     );
 
+    // Wave 6: Integrity check for active duplicate seat on the same player (non-blocking warning)
+    let integrityWarning = null;
+    if (entry && (player_id || pName)) {
+      try {
+        let dupQuery = getSupabase()
+          .from('commander_tournament_entries')
+          .select('id, player_id, player_name, status, table_number, seat_number')
+          .eq('tournament_id', tournamentId)
+          .in('status', ['active', 'seated'])
+          .limit(50);
+        if (player_id) {
+          dupQuery = dupQuery.eq('player_id', player_id);
+        } else {
+          dupQuery = dupQuery.eq('player_name', pName);
+        }
+        const { data: activePlayerSeats, error: dupErr } = await dupQuery;
+        if (!dupErr && Array.isArray(activePlayerSeats) && activePlayerSeats.length > 0) {
+          const candidateEntries = activePlayerSeats.some((r) => r && r.id === entry.id)
+            ? activePlayerSeats
+            : [...activePlayerSeats, entry];
+          const anomalyCheck = detectTournamentIntegrityAnomalies({ entries: candidateEntries });
+          const dupAlert = (anomalyCheck.alerts || []).find((a) => a.code === 'DOUBLE_SEATED_ACTIVE_PLAYER');
+          if (dupAlert) {
+            integrityWarning = {
+              ...dupAlert,
+              anomaly_count: anomalyCheck.anomaly_count,
+            };
+          }
+        }
+      } catch (intErr) {
+        console.warn('[register.js] Wave 6 integrity check skipped:', intErr?.message || intErr);
+      }
+    }
+
     const registeredWord = priorEntry ? 'Re-Entered' : 'Registered';
 
+    // Wave 8: Early-Bird & Bubble Protection + Alternates Queue evaluation
+    const regSettings = (tournament.settings && typeof tournament.settings === 'object') ? tournament.settings : {};
+    const regWave8State = (regSettings.wave8_state && typeof regSettings.wave8_state === 'object' && !Array.isArray(regSettings.wave8_state))
+      ? regSettings.wave8_state
+      : {};
+    const regPlayLevel = displayPlayLevelNumber(tournament.blind_structure, tournament.current_level) || 1;
+    const regEffectiveLevel = Math.max(1, Number(body?.registered_level ?? regPlayLevel) || 1);
+    const regEarlyBirdCfg = (regSettings.early_bird_bonus && typeof regSettings.early_bird_bonus === 'object')
+      ? regSettings.early_bird_bonus
+      : ((regSettings.early_bird && typeof regSettings.early_bird === 'object') ? regSettings.early_bird : null);
+    const hasLegacyEarlyBird = regSettings.early_bird_cutoff_level != null || regSettings.early_bird_bonus_chips != null;
+    const isEarlyBirdEnabled = regEarlyBirdCfg
+      ? Boolean(regEarlyBirdCfg.enabled)
+      : hasLegacyEarlyBird;
+    const wave8EarlyBird = evaluateEarlyBirdAndBubbleProtection(
+      {
+        id: entry?.id || '',
+        player_name: pName || entry?.player_name || 'Player',
+        registered_level: regEffectiveLevel,
+        finish_position: entry?.finish_position ?? 0,
+      },
+      {
+        id: tournament.id,
+        buyin_amount: tournament.buyin_amount,
+        buyin_fee: tournament.buyin_fee,
+        paid_places: tournament.paying_places,
+        early_bird_cutoff_level: isEarlyBirdEnabled
+          ? (regEarlyBirdCfg?.cutoff_level ?? regSettings.early_bird_cutoff_level ?? 1)
+          : -1,
+        early_bird_bonus_chips: isEarlyBirdEnabled
+          ? (regEarlyBirdCfg?.chips ?? regEarlyBirdCfg?.bonus_chips ?? regSettings.early_bird_bonus_chips ?? 2000)
+          : 0,
+      },
+      {
+        registered_level: regEffectiveLevel,
+        bubble_protection_enabled: regSettings.bubble_protection_enabled !== false,
+      }
+    );
     broadcastTableSync({
       venueId: tournament.venue_id,
       tournamentId,
@@ -1114,6 +1881,8 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       success: true,
       data: {
         entry,
+        // Signed QR for the receipt: scanned at the table it seats this entry.
+        seat_ticket: issueTournamentTicket({ venueId: tournament.venue_id, tournamentId, entryId: entry.id }) || undefined,
         is_alternate: registerAsAlternate || undefined,
         seat_assignment: seatAssignment || undefined,
         comp_awarded: compAwarded > 0 ? compAwarded : undefined,
@@ -1123,6 +1892,14 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         reentry_of: priorEntry ? priorEntry.id : undefined,
         original_finish_position: priorEntry ? (priorEntry.finish_position ?? null) : undefined,
         ...(crossEventWarning ? { cross_event_warning: crossEventWarning } : {}),
+        ...(integrityWarning ? { integrity_warning: integrityWarning } : {}),
+        ...(freerollQualification ? { freeroll_qualification: freerollQualification } : {}),
+        ...(isPlainSettlement(settlement) ? {} : { buyin_settlement: settlement }),
+        ...(splitTenderSettlement ? { split_tender_settlement: splitTenderSettlement } : {}),
+        ...(crossVenueSettlement ? { cross_venue_settlement: crossVenueSettlement } : {}),
+        ...(preRegVerification ? { pre_reg_verification: preRegVerification } : {}),
+        ...(tagTeamRosterState ? { tag_team_roster: tagTeamRosterState } : {}),
+        wave8_early_bird: wave8EarlyBird,
         message: registerAsAlternate
           ? 'Field Is Full. Player Added To The Alternates List.'
           : seatAssignment
@@ -1183,112 +1960,34 @@ async function handleUnregister(req, res, tournamentId, staff) {
     // Venue scope: unregistering is a write on another room's field.
     if (denyCrossVenue(res, staff, tournament)) return;
 
-    if (tournament.status === 'running' || tournament.status === 'completed') {
+    if (isInProgress(tournament) || ['final_table', 'completed'].includes(tournament.status)) {
       return res.status(400).json({
         success: false,
         error: { code: 'TOURNAMENT_STARTED', message: 'Cannot Unregister After Tournament Starts' }
       });
     }
 
-    // 2026-08-20: alternates can cancel too (they were stuck before, the
-    // filter only matched status 'registered'). Include 'seated' as well so
-    // pre-start auto-seated cage registrations can be unregistered cleanly.
-    const { data: cancelledEntries, error } = await getSupabase()
+    // One unregister (2026-12-18). This route used to cancel the entry with its
+    // own copy: no role check, and the buy-in stayed live in the drawer. It now
+    // only finds the player's live entry and hands it to the entries route's
+    // unregister, which refunds, checks custody, promotes and records.
+    const { data: entry, error } = await getSupabase()
       .from('commander_tournament_entries')
-      .update({
-        status: 'cancelled',
-        cancelled_at: new Date().toISOString(),
-        notes: 'Registration cancelled'
-      })
+      .select('id')
       .eq('tournament_id', tournamentId)
       .eq('player_id', player_id)
       .in('status', ['registered', 'seated', 'alternate'])
-      .select('id, player_id, table_number, metadata');
-
+      .limit(1)
+      .maybeSingle();
     if (error) throw error;
-
-    // Reverse any tournament entry comp awarded for the cancelled entry row(s).
-    for (const cancelledEntry of Array.isArray(cancelledEntries) ? cancelledEntries : []) {
-      try {
-        await voidTournamentEntryComp(getSupabase(), {
-          tournamentId,
-          venueId: tournament.venue_id,
-          entry: cancelledEntry,
-          playerId: cancelledEntry.player_id || player_id,
-          processedBy: staff?.id || null,
-          authorizedBy: staff?.display_name || 'Auto-Comp',
-          reason: 'Tournament Registration Cancelled',
-        });
-      } catch (compVoidErr) {
-        console.warn('[register.js] Tournament comp reversal skipped:', compVoidErr?.message || compVoidErr);
-      }
-    }
-
-    // A cancellation can free a spot in a previously full field: promote the
-    // longest-waiting alternate to 'registered' (seat comes at the draw).
-    let promotedAlternate = null;
-    try {
-      const { data: alternates, error: alternatesErr } = await getSupabase()
-        .from('commander_tournament_entries')
-        .select('id, player_name')
-        .eq('tournament_id', tournamentId)
-        .eq('status', 'alternate')
-        .order('registered_at', { ascending: true, nullsFirst: false })
-        .order('created_at', { ascending: true })
-        .limit(1);
-      if (alternatesErr) throw alternatesErr;
-      const next = alternates && alternates[0];
-      if (next) {
-        const { data: flipped, error: flippedErr } = await getSupabase()
-          .from('commander_tournament_entries')
-          .update({ status: 'registered' })
-          .eq('id', next.id)
-          .eq('status', 'alternate')
-          .select('id, player_name, status')
-          .maybeSingle();
-        if (flippedErr) throw flippedErr;
-        if (flipped) promotedAlternate = flipped;
-      }
-    } catch (altErr) {
-      console.warn('[register.js] Alternate promotion after cancel failed:', altErr.message);
-    }
-
-    // Audit log
-    const auditActor = await resolveAuditActor(getSupabase(), staff);
-    await logAction({ action: 'unregister_player', category: 'tournament' }, {
-      venueId: tournament.venue_id,
-      staffId: auditActor.staffId,
-      userId: auditActor.userId,
-      actorType: auditActor.actorType,
-      targetId: player_id,
-      targetType: 'commander_tournament_entries',
-      metadata: { tournament_id: tournamentId },
-      req
-    });
-
-    const vacatedTables = new Set();
-    for (const cancelledEntry of Array.isArray(cancelledEntries) ? cancelledEntries : []) {
-      if (cancelledEntry?.table_number != null) {
-        const tblNum = Number(cancelledEntry.table_number);
-        if (Number.isInteger(tblNum) && tblNum > 0) vacatedTables.add(tblNum);
-      }
-    }
-    for (const tblNum of vacatedTables) {
-      broadcastTableSync({
-        venueId: tournament.venue_id,
-        tournamentId,
-        tableNumber: tblNum,
-        reason: 'cage_unregister',
+    if (!entry) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'This Player Has No Registration To Cancel' }
       });
     }
-
-    return res.status(200).json({
-      success: true,
-      data: {
-        message: 'Registration Cancelled',
-        promoted_alternate: promotedAlternate || undefined
-      }
-    });
+    req.body = { ...(req.body || {}), entry_id: entry.id };
+    return await unregisterPlayer(req, res, tournamentId, { staff });
   } catch (error) {
       try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Unregister error:', error);

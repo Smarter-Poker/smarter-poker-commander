@@ -105,7 +105,7 @@ export default function ServiceRequestsDispatchPanel({ venueId }) {
         <button
           type="button"
           onClick={load}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-xs font-medium text-[#F2F7FF]"
+          className="min-h-11 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-xs font-medium text-[#F2F7FF]"
         >
           <RefreshCw className="w-3.5 h-3.5" />
           Refresh

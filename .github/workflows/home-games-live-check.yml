@@ -1,0 +1,84 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# HOME GAMES LIVE CHECK AFTER A COMMANDER RELEASE (2026-12-18)
+#
+# The signed-in Home Games check lives in World Hub
+# (.github/workflows/home-games-live-check.yml there): password-less, marked
+# QA fixtures under probe.smarter.poker schedule a game in a private group,
+# claim Seat 5, read both boards, withdraw and cancel, through the Commander
+# routes this repository serves. World Hub runs it after its own Production
+# deployments; this workflow runs it after Commander's, so a Commander release
+# that breaks those routes is caught at once instead of at the next World Hub
+# release.
+#
+# It replaces the 2026-12-17 password-based probe (scripts/probe-home-games.mjs),
+# which never ran: its HG_PROBE_* password secrets were never set and no
+# password exists for the fixtures (issue #735, "CANNOT RUN").
+#
+# Dispatches with an App installation token scoped to World Hub (the App
+# agent-open-pr and ci.yml use). If the dispatch is refused, this run fails and
+# files ONE issue labelled home-games-live-check; the next dispatched run
+# closes it. Results of the check itself are filed in World Hub
+# (label home-games-live).
+# ─────────────────────────────────────────────────────────────────────────────
+name: Home Games Live Check
+
+on:
+  deployment_status:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: home-games-live-check
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    name: Run World Hub's Home Games Live Check
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.deployment_status.state == 'success' &&
+       contains(github.event.deployment_status.environment, 'Production'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Mint an App token that can dispatch World Hub workflows
+        id: token
+        uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547 # v1.12.0
+        with:
+          app-id: ${{ vars.AUTOPILOT_APP_ID }}
+          private-key: ${{ secrets.AUTOPILOT_APP_PRIVATE_KEY }}
+          owner: Smarter-Poker
+          repositories: Smarter-Poker-World-Hub
+
+      - name: Dispatch the check
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: gh workflow run home-games-live-check.yml -R Smarter-Poker/Smarter-Poker-World-Hub --ref main
+
+      - name: Raise the dispatch alert
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh label create home-games-live-check --color B60205 --description "Home Games live check could not be started" 2>/dev/null || true
+          body="The Commander release could not start World Hub's Home Games live check (App token or dispatch refused), so this release was not checked as a host and a player. Run: $RUN_URL"
+          open=$(gh issue list --label home-games-live-check --state open --json number --jq '.[0].number // empty')
+          if [ -n "$open" ]; then
+            gh issue edit "$open" --title "Home Games Live Check Could Not Start After A Commander Release" --body "$body"
+          else
+            gh issue create --title "Home Games Live Check Could Not Start After A Commander Release" --label home-games-live-check --body "$body"
+          fi
+
+      - name: Close the dispatch alert
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          for n in $(gh issue list --label home-games-live-check --state open --json number --jq '.[].number'); do
+            gh issue close "$n" --comment "World Hub's password-less Home Games live check is dispatched after every Commander release now: $RUN_URL"
+          done

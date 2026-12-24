@@ -54,6 +54,10 @@ type MockCashPlayer = {
   session_status: string;
   time_remaining: number;
   time_balance_minutes: number;
+  has_time_clock: boolean;
+  membership_required: boolean;
+  membership_check_status: 'checked' | 'unavailable';
+  membership_valid: boolean;
   membership_status: string;
   membership_tier: string;
 };
@@ -102,13 +106,14 @@ async function setupTabletRoom(context: BrowserContext, baseURL: string | undefi
   };
 
   const state = {
-    tabletOps: {} as {table_background?: string},
+    tabletOps: {} as {table_background?: string; table_theme?: string},
     t4Players: [makeCagePlayer(false)] as MockTournamentPlayer[],
     t5Players: [] as MockTournamentPlayer[],
     t2Players: [] as MockCashPlayer[],
     verifyCalls: [] as Array<{ entryId: string; body: Record<string, unknown> }>,
     scanInCalls: [] as Array<Record<string, unknown>>,
     moveCalls: [] as Array<Record<string, unknown>>,
+    scanRefusal: '',
   };
 
   await context.routeWebSocket('**/*', (ws) => ws.close());
@@ -202,6 +207,9 @@ async function setupTabletRoom(context: BrowserContext, baseURL: string | undefi
     if (method === 'POST' && path === '/dealer/player-scan-in') {
       const body = (req.postDataJSON() || {}) as Record<string, unknown>;
       state.scanInCalls.push(body);
+      if (state.scanRefusal) {
+        return route.fulfill({ status: 409, headers, json: { success: false, error: { code: 'TICKET_OTHER_TOURNAMENT', message: state.scanRefusal } } });
+      }
       const tNum = Number(body.table_number);
       const sNum = Number(body.seat_number) || (tNum === 4 ? 5 : 1);
       const stamp = new Date().toISOString();
@@ -250,6 +258,10 @@ async function setupTabletRoom(context: BrowserContext, baseURL: string | undefi
         session_status: 'active',
         time_remaining: 7200,
         time_balance_minutes: 120,
+        has_time_clock: true,
+        membership_required: true,
+        membership_check_status: 'checked',
+        membership_valid: true,
         membership_status: 'active',
         membership_tier: 'gold',
       };
@@ -598,16 +610,8 @@ async function submitQrScanInModal(page: Page, qrCode: string) {
   await expect(input, 'QR scan modal input should be visible').toBeVisible({ timeout: 15_000 });
   await input.fill(qrCode);
 
-  const submitBtn = page
-    .getByRole('button', {
-      name: /^(?:Seat|Seat Player|Seat & Verify|Seat & Register|Scan In|Scan & Seat|Register & Seat|Register & Activate|Register|Confirm|Lookup|Check In|Submit)$/i,
-    })
-    .last();
-  if (await submitBtn.isVisible({ timeout: 1500 }).catch(() => false)) {
-    await submitBtn.click();
-  } else {
-    await input.press('Enter');
-  }
+  // A whole card code submits itself on the tablet; Enter covers a screen that waits.
+  await input.press('Enter', { timeout: 1500 }).catch(() => {});
 
   // If the modal runs a 2-step lookup -> confirm seat preview, tap the confirm CTA too
   const confirmSeatBtn = page.getByRole('button', { name: /Seat At S\d+|Confirm Seat|Seat & Register/i }).first();
@@ -630,10 +634,10 @@ test.describe('Table Tablets QR Scan-In & Tournament Dealer Verification', () =>
     await expect(page.getByText(/Dana Cage/i).first()).toBeVisible({ timeout: 25_000 });
     await expect(page.getByText(/Pending Verify/i).first()).toBeVisible({ timeout: 10_000 });
 
-    let tabletVerifyBtn = page.getByRole('button', { name: /^Verify(?!\s+Roster)/i }).first();
+    let tabletVerifyBtn = page.getByRole('button', { name: /^Verify (?!Roster|Player$)/i }).first();
     if (!(await tabletVerifyBtn.isVisible({ timeout: 2000 }).catch(() => false))) {
       await page.getByText(/Dana Cage/i).first().click();
-      tabletVerifyBtn = page.getByRole('button', { name: /^Verify(?!\s+Roster)/i }).first();
+      tabletVerifyBtn = page.getByRole('button', { name: /^Verify (?!Roster|Player$)/i }).first();
     }
     await expect(tabletVerifyBtn, 'Verify button should be visible on /commander/tablet/4').toBeVisible({ timeout: 10_000 });
     await tabletVerifyBtn.click();
@@ -652,10 +656,10 @@ test.describe('Table Tablets QR Scan-In & Tournament Dealer Verification', () =>
     await expect(page.getByText(/Dana Cage/i).first()).toBeVisible({ timeout: 25_000 });
     await expect(page.getByText(/Pending Verify/i).first()).toBeVisible({ timeout: 10_000 });
 
-    let dealerVerifyBtn = page.getByRole('button', { name: /^Verify(?!\s+Roster)/i }).first();
+    let dealerVerifyBtn = page.getByRole('button', { name: /^Verify (?!Roster|Player$)/i }).first();
     if (!(await dealerVerifyBtn.isVisible({ timeout: 2000 }).catch(() => false))) {
       await page.getByRole('button', { name: /Seat 3 - Dana Cage/i }).first().click();
-      dealerVerifyBtn = page.getByRole('button', { name: /^Verify(?!\s+Roster)/i }).first();
+      dealerVerifyBtn = page.getByRole('button', { name: /^Verify (?!Roster|Player$)/i }).first();
     }
     await expect(dealerVerifyBtn, 'Verify button should be visible on /commander/dealer/4').toBeVisible({ timeout: 10_000 });
     await dealerVerifyBtn.click();
@@ -667,7 +671,7 @@ test.describe('Table Tablets QR Scan-In & Tournament Dealer Verification', () =>
     await expect(page.getByText(/Dana Cage/i).first()).toBeVisible();
   });
 
-  test('2. Dealer scans player QR on tournament table /tablet/4 -> registered, seated & active with starting chips', async ({
+  test('2. Dealer scans player QR on tournament table /tablet/4 -> verified & active, with no seat to pick', async ({
     page,
     context,
     baseURL,
@@ -680,15 +684,15 @@ test.describe('Table Tablets QR Scan-In & Tournament Dealer Verification', () =>
     await page.goto('/commander/tablet/4');
     await expect(page.getByText(/Evening Deepstack/i).first()).toBeVisible({ timeout: 25_000 });
 
-    await clickTabletSeat(page, 5);
+    await page.getByRole('button', { name: 'Verify Player', exact: true }).click();
     await submitQrScanInModal(page, 'CMD-TOURN-QR-005');
 
     await expect.poll(() => state.scanInCalls.length, { timeout: 10_000 }).toBe(1);
     expect(state.scanInCalls[0]).toMatchObject({
       qr_code: 'CMD-TOURN-QR-005',
       table_number: 4,
-      seat_number: 5,
     });
+    expect(state.scanInCalls[0].seat_number ?? null).toBeNull();
 
     await expect(page.getByText(/Morgan Scan/i).first()).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText(/25,000|25K/i).first()).toBeVisible({ timeout: 10_000 });
@@ -744,10 +748,11 @@ test.describe('Table Tablets QR Scan-In & Tournament Dealer Verification', () =>
     await expect(directiveInput).toBeHidden({ timeout: 5_000 });
 
     // 2. Open Table 4 fullscreen -> wait for lazy-loaded FullscreenTableChrome -> click unverified player Dana Cage -> verify Verify action exists
+    // Opening a table fullscreen unmounts the underlying CommanderLayout fleet grid so ONLY the Table Tablet screen renders.
     await page.getByText(/Table 4/i).first().click();
     await expect(page.getByRole('button', { name: /Close Fullscreen/i })).toBeVisible({ timeout: 10_000 });
     const danaSeats = page.locator('.ca-seat').filter({ hasText: /Dana Cage/i });
-    await expect(danaSeats).toHaveCount(2, { timeout: 10_000 });
+    await expect(danaSeats).toHaveCount(1, { timeout: 10_000 });
     await danaSeats.last().getByText(/Dana Cage/i).click();
 
     await expect(page.getByRole('button', { name: /\bVerify\b/i }).first()).toBeVisible({ timeout: 10_000 });
@@ -864,6 +869,7 @@ test('The dealer rail stays horizontal and player names stay below portraits in 
     const seats = surface.locator('[data-seat]');
     await expect(seats).toHaveCount(9, { timeout: 20000 });
     await expect(surface.locator('.tt-art').first()).toBeVisible();
+    await page.evaluate(() => (document.fullscreenElement ? document.exitFullscreen().catch(() => {}) : undefined));
     for (const [width,height] of [[1024,768],[768,1024],[1280,800],[800,480]]) {
       await page.setViewportSize({width,height});
       await expect(surface).toBeVisible();
@@ -889,8 +895,12 @@ test('Each pending seat keeps its own avatar and Verify control on a short table
     id: 'pending-' + i, entry_id: 'pending-' + i,
   }));
   await page.setViewportSize({ width: 800, height: 480 });
-  for (const route of ['tablet/4', 'dealer/4']) {
+  const themes = ['cobalt-edge', 'midnight-reserve', 'arena-command', 'emerald-club', 'arctic-steel'];
+  const cases = ['tablet/4', 'dealer/4'].flatMap(route => themes.map(theme => ({ route, theme })));
+  for (const { route, theme } of cases) {
+    state.tabletOps = { table_theme: theme };
     await page.goto('/commander/' + route);
+    await expect(page.locator('.tt-premium[data-tablet-theme="' + theme + '"]').first()).toBeVisible();
     const seats = page.locator('.tt-landscape [data-seat],.tt-dealer-seat');
     await expect(seats).toHaveCount(9, { timeout: 15000 });
     await expect.poll(() => seats.evaluateAll(els => els.every(seat => {
@@ -902,7 +912,26 @@ test('Each pending seat keeps its own avatar and Verify control on a short table
         return document.elementFromPoint(x + width / 2, y + height / 2);
       };
       return seat.contains(center(avatar)) && verify.contains(center(verify));
-    })), route).toBe(true);
+    })), route + ' ' + theme).toBe(true);
+    const boxes = await seats.evaluateAll(els => els.map(seat => {
+      const verify = seat.querySelector('button[aria-label^="Verify "]')!;
+      const r = seat.getBoundingClientRect();
+      const v = verify.getBoundingClientRect();
+      return { seat: seat.getAttribute('data-seat'), left: r.left, right: r.right, top: r.top, bottom: r.bottom,
+        verify: { left: v.left, top: v.top, right: v.right, bottom: v.bottom, width: v.width, height: v.height } };
+    }));
+    for (const box of boxes) {
+      expect(box.verify.width, 'Verify touch width ' + box.seat).toBeGreaterThanOrEqual(44);
+      expect(box.verify.height, 'Verify touch height ' + box.seat).toBeGreaterThanOrEqual(44);
+      expect(box.verify.top, 'Verify clears top ' + box.seat).toBeGreaterThanOrEqual(0);
+      expect(box.verify.bottom, 'Verify clears bottom ' + box.seat).toBeLessThanOrEqual(480);
+      for (const other of boxes) {
+        if (box.seat === other.seat) continue;
+        expect(Math.min(box.right, other.right) - Math.max(box.left, other.left) > 1 &&
+          Math.min(box.bottom, other.bottom) - Math.max(box.top, other.top) > 1,
+          route + ' seats overlap (' + theme + '): ' + box.seat + ' and ' + other.seat).toBe(false);
+      }
+    }
   }
 });
 
@@ -912,6 +941,7 @@ test('Cash alerts separate plan expiry from card time and Call Clock targets the
     session_id: 'session-' + i, id: 'cash-' + i, member_id: 'm-' + i, member_number: 'M' + i,
     player_name: 'Cash Player ' + (i + 1), seat_number: i + 1, status: 'active', session_status: 'active',
     time_remaining: seconds, time_balance_minutes: 10, membership_status: i === 3 ? 'expired' : 'active',
+    has_time_clock: true, membership_required: true, membership_check_status: 'checked' as const, membership_valid: i !== 3,
     membership_tier: 'standard', membership_expired: i === 3,
   }));
   await page.setViewportSize({width: 1024, height: 768});
@@ -952,13 +982,23 @@ test('Full-screen and paired tables can switch clocks and save a break stack aga
     if (route === 'table-tablets') await page.getByText(/Table 4/i).first().click();
     await page.getByRole('button', {name: 'Tournament Clock', exact: true}).click();
     const clock = page.locator('iframe[title="Tournament Clock"]');
-    await expect(clock).toHaveAttribute('src', '/commander/tournaments/' + TOURNAMENT_ID + '/clock-display?view=dealer');
+    await expect(clock).toHaveAttribute('src', '/commander/tournaments/' + TOURNAMENT_ID + '/clock-display?view=dealer&muted=1');
     await expect(clock.contentFrame().locator('body')).toContainText(/Evening Deepstack/i, { timeout: 15000 });
+    // A nested clock must never take native fullscreen away from the
+    // tablet. That would hide the only way back to the live seats.
+    await expect(clock).toHaveAttribute('allow', /fullscreen 'none'/);
+    expect(await clock.evaluate(frame => frame === document.fullscreenElement)).toBe(false);
     const back = page.getByRole('button', {name: 'Back To Table'});
     const button = await back.boundingBox();
     expect(button!.y + button!.height).toBeLessThanOrEqual((await clock.boundingBox())!.y + 1);
     await back.click();
     if (route === 'dealer/4') continue;
+    // Chromium disallows window resizing while the native kiosk is fullscreen.
+    // Leave only the browser mode and keep the app's active table intact.
+    await page.evaluate(async () => {
+      if (document.fullscreenElement) await document.exitFullscreen();
+    });
+    await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(false);
     await page.setViewportSize({width: 1024, height: 768});
     await page.getByRole('button', {name: 'Update Stacks'}).click();
     const sheet = page.getByRole('dialog', {name: /Break Chip Count/});
@@ -968,18 +1008,41 @@ test('Full-screen and paired tables can switch clocks and save a break stack aga
   expect(writes).toEqual(Array(2).fill({chips: 5000, expected_chips: 25000}));
 });
 
-test('club tablet backgrounds start on Black Diamond and save a scoped selection', async ({page, context, baseURL}) => {
+test('club tablet design defaults to Cobalt Edge and saves scoped theme and background selections', async ({page, context, baseURL}, testInfo) => {
   const state = await setupTabletRoom(context, baseURL);
+  await page.setViewportSize({width: 1024, height: 768});
   let saved: any = {};
+  const writes: object[] = [];
   await page.route('**/api/commander/settings*', async route => {
-    if (route.request().method() === 'PUT') saved = route.request().postDataJSON();
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON();
+      writes.push(body);
+      saved = {desk_customization:{tablet_ops:{
+        ...saved.desk_customization?.tablet_ops,
+        ...body.desk_customization.tablet_ops,
+      }}};
+    }
     await route.fulfill({json: {success:true, data:{venue_id:VENUE, ...saved}}});
   });
   await page.goto('/commander/table-tablets');
-  const open = page.getByRole('button', { name:'Table Backgrounds', exact:true });
+  const open = page.getByRole('button', { name:'Table Designs', exact:true });
   await open.click();
+  const designs = page.getByRole('group', {name:'Table Tablet Design'});
+  await expect(designs.getByRole('button')).toHaveCount(5);
+  for (const name of ['Cobalt Edge', 'Midnight Reserve', 'Arena Command', 'Emerald Club', 'Arctic Steel']) {
+    const option = designs.getByRole('button', {name, exact:true});
+    await expect(option).toBeVisible();
+    await expect(option.locator('.tt-preview-board [data-seat]')).toHaveCount(9);
+    await expect(option.locator('.tt-preview-key')).toHaveCount(6);
+    await expect(option.locator('.ca-seat--dealer .ca-seat__meta')).toBeVisible();
+    await expect(option.locator('[data-seat] .ca-seat__meta:visible')).toHaveCount(9);
+  }
+  await expect(designs.getByRole('button', {name:'Cobalt Edge', exact:true})).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.tt-swatches button')).toHaveCount(10);
   await expect(page.locator('.tt-swatches [aria-pressed=true]')).toContainText('Black Diamond');
+  await testInfo.attach('Table Designs picker at tablet size', {
+    body: await page.screenshot({fullPage:true}), contentType:'image/png',
+  });
   await page.getByRole('button', {name:'Emerald Baize'}).click();
   await page.getByRole('button', {name:'Save Background'}).click();
   await expect(page.locator('.tt-swatches')).toHaveCount(0);
@@ -990,10 +1053,51 @@ test('club tablet backgrounds start on Black Diamond and save a scoped selection
   for (const [route,selector] of [['tablet/4','.tt-felt-area'],['dealer/4','.tt-dealer-map']]) {
     state.tabletOps = {};
     await page.goto('/commander/' + route);
-    await expect(page.locator(selector)).toHaveCSS('background-image', /black-diamond\.webp/);
+    await expect(page.locator('.tt-premium')).toHaveAttribute('data-tablet-theme', 'cobalt-edge');
+    await expect(page.locator('[data-tablet-theme-art="cobalt-edge"]')).toBeVisible();
+    // The legacy default background preference leaves the approved design's quiet room visible.
+    await expect(page.locator(selector)).not.toHaveCSS('background-image', /black-diamond\.webp/);
     state.tabletOps = saved.desk_customization.tablet_ops;
     await page.reload();
     await expect(page.locator(selector)).toHaveCSS('background-image', /emerald\.webp/);
+  }
+
+  await page.goto('/commander/table-tablets');
+  await open.click();
+  await expect(page.locator('.tt-swatches [aria-pressed=true]')).toContainText('Emerald Baize');
+  await designs.getByRole('button', {name:'Arctic Steel', exact:true}).click();
+  const saveTheme = page.getByRole('button', {name:'Save Theme', exact:true});
+  await expect(saveTheme).toBeEnabled();
+  expect(writes).toHaveLength(1); // browsing designs must not change venue preferences
+  // Scanner feedback keeps its own row and must not capture this control's click.
+  const scannerStatus = page.getByTestId('commander-scanner-armed-pill');
+  await expect(scannerStatus).toContainText('S740 Ready');
+  await expect(scannerStatus).toHaveCSS('pointer-events', 'none');
+  await testInfo.attach('Enabled Save Theme with scanner status', {
+    body: await page.screenshot(), contentType:'image/png',
+  });
+  await saveTheme.click();
+  await expect(page.locator('.tt-backgrounds').getByRole('status')).toHaveText('Table Design Saved');
+  expect(writes).toEqual([
+    {desk_customization:{tablet_ops:{table_background:'emerald'}}},
+    {desk_customization:{tablet_ops:{table_theme:'arctic-steel'}}},
+  ]);
+  expect(saved).toEqual({desk_customization:{tablet_ops:{
+    table_background:'emerald', table_theme:'arctic-steel',
+  }}});
+  state.tabletOps = saved.desk_customization.tablet_ops;
+  await page.reload();
+  await open.click();
+  await expect(designs.getByRole('button', {name:'Arctic Steel', exact:true})).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.tt-swatches [aria-pressed=true]')).toContainText('Emerald Baize');
+  await page.locator('.tt-backgrounds').getByRole('button', {name:'Cancel', exact:true}).click();
+  for (const [route,selector] of [['table-tablets','.tt-viewport'],['tablet/4','.tt-felt-area'],['dealer/4','.tt-dealer-map']]) {
+    await page.goto('/commander/' + route);
+    if (route === 'table-tablets') await page.getByText(/Table 4/i).first().click();
+    const surface = page.locator(route === 'table-tablets' ? '.tt-fullscreen.tt-premium' : '.tt-premium');
+    await expect(surface).toHaveAttribute('data-tablet-theme', 'arctic-steel');
+    await expect(surface.locator('[data-tablet-theme-art="arctic-steel"]')).toBeVisible();
+    await expect(surface.locator(selector)).toHaveCSS('background-image', /emerald\.webp/);
   }
 });
 
@@ -1013,13 +1117,14 @@ test('background recovery checks the active club and confirms a lost save reply 
     }}});
   });
   await page.goto('/commander/table-tablets');
-  await page.getByRole('button', {name:'Table Backgrounds', exact:true}).click();
+  await page.getByRole('button', {name:'Table Designs', exact:true}).click();
   const panel = page.locator('.tt-backgrounds');
   await expect(panel.getByText('Could Not Load Club Background')).toBeVisible();
   await expect(panel.getByRole('button', {name:'Save Background'})).toBeDisabled();
+  await expect(panel.getByRole('button', {name:'Save Theme'})).toBeDisabled();
   wrongClub = false;
   await panel.getByRole('button', {name:'Retry'}).click();
-  await expect(panel.locator('[aria-pressed=true]')).toContainText('Sapphire Stitch');
+  await expect(panel.locator('.tt-swatches [aria-pressed=true]')).toContainText('Sapphire Stitch');
   await panel.getByRole('button', {name:'Emerald Baize'}).click();
   await panel.getByRole('button', {name:'Save Background'}).click();
   await expect(panel).toHaveCount(0);
@@ -1039,7 +1144,7 @@ test('reusing a locked table number keeps the manager hidden until a same-club m
   }}));
   await page.goto('/commander/table-tablets');
   await expect(page.getByText('Table Is Unavailable In This Room')).toBeVisible();
-  const picker = page.getByRole('button', {name:'Table Backgrounds', exact:true});
+  const picker = page.getByRole('button', {name:'Table Designs', exact:true});
   await expect(picker).toHaveCount(0);
   await expect(page.locator('.tt-viewport')).toHaveCount(0);
   await page.getByRole('button', {name:'Unlock', exact:true}).click();
@@ -1058,3 +1163,46 @@ test('reusing a locked table number keeps the manager hidden until a same-club m
   await expect(picker).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem('tablet_locked_table'))).toBeNull();
 });
+
+// The + on an open cash seat opens the scan for that seat. An open tournament seat has
+// no +: the cage sells it, and the dealer verifies who sat down by receipt or card
+// (owner rulings 2026-12-22). A refusal stays in the window with its reason.
+const RECEIPT = `TKT-V1.${VENUE}.${'4'.repeat(32)}.${'5'.repeat(32)}.${'A'.repeat(32)}`;
+const REFUSAL = 'Lee Has Not Paid For This Tournament. Send Them To The Cage.';
+for (const screen of [
+  { name: 'the table list', path: (t: number) => '/commander/table-tablets', plus: (t: number, s: number) => `Table ${t} Seat ${s} Open - Scan A Player In`, open: true },
+  { name: 'the dealer tablet', path: (t: number) => `/commander/dealer/${t}`, plus: (_t: number, s: number) => `Seat ${s} Open - Scan A Player In` },
+  { name: 'the locked table tablet', path: (t: number) => `/commander/tablet/${t}`, plus: (_t: number, s: number) => `Seat ${s} Open - Scan Player QR` },
+]) {
+  test(`A cash + opens the scan on ${screen.name}`, async ({ page, context, baseURL }) => {
+    await setupTabletRoom(context, baseURL);
+    await page.goto(screen.path(2), { waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: screen.plus(2, 6) }).first().click({ timeout: 20_000 });
+    await expect(page.getByRole('textbox').filter({ visible: true }).last()).toBeVisible();
+  });
+
+  test(`A tournament seat cannot be filled from ${screen.name}; the dealer verifies by receipt`, async ({ page, context, baseURL }) => {
+    const state = await setupTabletRoom(context, baseURL);
+    state.scanRefusal = REFUSAL;
+    await page.goto(screen.path(4), { waitUntil: 'domcontentloaded' });
+    await expect(page.getByText('Dana C', { exact: false }).first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole('button', { name: screen.plus(4, 6) })).toHaveCount(0);
+    await expect(page.getByText('Tap To Seat')).toHaveCount(0);
+    if (screen.open) await page.getByText(/Table 4/i).first().click();
+    await page.getByRole('button', { name: 'Verify Player', exact: true }).first().click();
+
+    const code = page.getByRole('textbox').filter({ visible: true }).last();
+    await code.fill(RECEIPT);
+    await code.press('Enter');
+    await expect(page.getByText(REFUSAL).first()).toBeVisible();
+    await expect.poll(() => state.scanInCalls.length).toBe(1);
+    expect(state.scanInCalls[0]).toMatchObject({ qr_code: RECEIPT, table_number: 4 });
+    expect(state.scanInCalls[0].seat_number ?? null).toBeNull();
+
+    state.scanRefusal = '';
+    await code.fill(RECEIPT);
+    await code.press('Enter');
+    await expect(page.getByText('Morgan S', { exact: false }).first()).toBeVisible({ timeout: 10_000 });
+    await page.screenshot({ path: `test-results/verify-${screen.path(4).split('/')[2]}.png` });
+  });
+}

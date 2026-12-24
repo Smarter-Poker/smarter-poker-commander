@@ -1,25 +1,37 @@
+import { cashierPlayerAlerts } from '../../../lib/commander/cashierVenueMode';
 /**
  * Cashier Seat In Cash Game & Tournament QR Registration Modal
  * Lazy-loaded via next/dynamic on /commander/cashier (zero First-Load JS impact).
  *
+ * One dialog, one job: it opens as Tournament Registration OR as Seat In Cash
+ * Game and stays that way. It never offers the other job as a tab and never
+ * switches on its own (it used to flip to cash seating when no tournament was
+ * open, so the Tournament Registration tile opened a cash game dialog). The
+ * only mode change left is a scanned satellite voucher, which is a tournament
+ * entry by definition.
+ *
+ * Scanning stays inside the dialog: the camera renders here and a USB or
+ * Bluetooth scanner is handled here, so a scan never closes the dialog.
+ * Finding a player by name or phone stays inside it too (it used to close the
+ * dialog for the page search and reopen it, losing the payment method and
+ * Rapid Reg). A banned, suspended or self-excluded member is listed but cannot
+ * be picked, the same refusal a card read gets from the scan endpoint.
+ *
  * Enhancements:
  *  - Member photo face-match avatar & compliance/time/comp alert chips
  *  - Live Title 31 / MTL ($3,000) / CTR ($10,000) / Structuring Review alert badge on scan
- *  - Smart default routing: auto-switches to Cash Game Seating if 0 open tournaments;
- *    highlights 1-tap Confirm when exactly 1 tournament is open
+ *  - Highlights 1-tap Confirm when exactly 1 tournament is open
  *  - Re-Entry (reentry_of), Add-On, and Rebuy detection for already-entered players
  *  - Optional 1-tap Auto-Print Seat Receipt via Star TSP100III / browser fallback
  */
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
-import {
-  X, QrCode, Loader2, Armchair, Trophy, CheckCircle2, AlertTriangle, ExternalLink,
-  Printer, ShieldAlert, RefreshCw, PlusCircle,
-} from 'lucide-react';
-import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
+import { X, Loader2, Armchair, Trophy, Printer, RefreshCw } from 'lucide-react';
+import { cageFetch as commanderFetch, cageOffline, OFFLINE_CAGE_TEXT } from '../../../lib/commander/cageFetch';
+import { apiData, readJson } from '../../../lib/commander/apiShape';
 import { getMemberCardQrPayload } from '../../../lib/commander/memberCardQr';
-import { classifyHardwareScan } from '../../../lib/commander/hardwareWedge';
+import { classifyHardwareScan, extractSatelliteVoucherToken } from '../../../lib/commander/hardwareWedge';
+import { ticketSummary } from '../../../lib/commander/ticketScan';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
 import { resolveConfiguredReceiptCopies } from '../../../lib/commander/receiptCopyPolicy';
@@ -30,119 +42,157 @@ import {
   recordScanTelemetry,
 } from '../../../lib/commander/scanFeedback';
 import { SatinButton, SatinChip, SatinDialog } from '../shared/Satin';
+import dlg from './CashierDialogs.module.css';
+import CashierPlayerLookup from './CashierPlayerLookup';
+import CashierTournamentCard from './CashierTournamentCard';
+import CashierCashSeatPicker from './CashierCashSeatPicker';
+import CashierRegistrationSelectedBanner from './CashierRegistrationSelectedBanner';
+import {
+  WALK_UP_NAME_MIN_CHARS, memberSearchRefusal, newRegistrationKey, registrationEntrant, registrationAttemptSignature, entrantFor, makeIdemKey,
+} from './cashierRegistrationRules';
 import { extractErrorMessage } from './cashierUtils';
-
-const OPEN_REG_STATUSES = new Set(['scheduled', 'registration', 'registering', 'running']);
-
-function makeIdemKey(prefix, id) {
-  return `${prefix}_${id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-}
-
-function initialsFor(name) {
-  const parts = String(name || 'M').trim().split(/\s+/);
-  return `${parts[0]?.charAt(0) || ''}${parts[1]?.charAt(0) || ''}`.toUpperCase() || 'M';
-}
+import { isIdExpiredStop, idExpiredOverrideFields } from './expiredIdStopClient';
+import { scanSignal } from './cashierScanSignal';
+import { useTitle31Watch } from './useTitle31Watch';
+import { useSatelliteVoucher } from './useSatelliteVoucher';
+import { useRegistrationCatalogAndSearch } from './useRegistrationCatalogAndSearch';
+import { registrationRefusal, splitTournamentsByStaleness } from '../../../lib/commander/cashierDialogRules';
+import { getStaffData } from '../../../lib/commander/clientAuth';
+import {
+  browserStorage,
+  clearPendingRegistration,
+  findPendingRegistration,
+  readPendingRegistrations,
+  registrationAnswerSettles,
+  resolveRegistrationKey,
+  savePendingRegistration,
+  staffIdFromSession,
+} from '../../../lib/commander/pendingRegistration';
 
 export default function CashierSeatAndTournamentModal({
   mode = 'seat_cash',
+  showClubFeatures = true,
   onChangeMode,
   venueId,
   businessDate = '',
   selectedPlayer = null,
+  initialVoucherToken = '',
+  onClearVoucher,
   onSelectPlayer,
   onClearPlayer,
   onMirrorDisplay,
-  onRequestScan,
   onNotify,
   onClose,
+  // True only when a card read nobody asked for opened this dialog (the station
+  // scan default), never for the tile, a deep link or a voucher.
+  openedByUnpromptedScan = false,
+  onNoOpenTournaments,
+  // Expired-ID stop (2026-12-22): the page shows its dialog and hides this one
+  // (kept mounted, so the attempt and its key survive) until it is settled.
+  onIdExpiredStop = null,
+  suspended = false,
 }) {
   const router = useRouter();
-  const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
-  const [autoSwitchNote, setAutoSwitchNote] = useState('');
-  const [autoPrintSeatCard, setAutoPrintSeatCard] = useState(false);
-  const userToggledSeatCardRef = useRef(false);
   const [rapidReg, setRapidReg] = useState(false);
   const [rapidRegCount, setRapidRegCount] = useState(0);
-  const manualModePickedRef = useRef(false);
 
   // Inline QR scan input fallback if no player is selected yet
   const [scanInput, setScanInput] = useState('');
   const [scanningCode, setScanningCode] = useState(false);
   const scanInputRef = useRef(null);
   const lastAutoScanRef = useRef('');
+  const lookupInFlightRef = useRef(false);
+  const lookupByCodeRef = useRef(null);
 
-  // Cash seating state
-  const [tables, setTables] = useState([]);
+  // "Change Player" keeps the current player until another card replaces it
+  const [changingPlayer, setChangingPlayer] = useState(false);
+
+  // Walk-up: a tournament entry for someone with no member card (name required, phone optional)
+  const [walkUpName, setWalkUpName] = useState('');
+  const [walkUpPhone, setWalkUpPhone] = useState('');
+
+  // One retry key per registration attempt.
+  const registrationAttemptRef = useRef({ signature: '', key: '' });
+  const registerInFlightRef = useRef(false);
+  const [pendingVersion, setPendingVersion] = useState(0);
+  const [pendingStaffId] = useState(() => staffIdFromSession(getStaffData()) || 'terminal');
+  const pendingScope = { venueId, staffId: pendingStaffId };
+
+  // Cash seating selection state
   const [selectedTableNum, setSelectedTableNum] = useState('');
   const [selectedSeatNum, setSelectedSeatNum] = useState('');
 
-  // Tournament registration & existing entry state (re-entry / add-on / rebuy)
-  const [tournaments, setTournaments] = useState([]);
-  const [playerEntryByTournament, setPlayerEntryByTournament] = useState({});
   const [payMethod, setPayMethod] = useState('cash');
-  const [autoPrintSeatTicket, setAutoPrintSeatTicket] = useState(false);
-  const [venueDisplayName, setVenueDisplayName] = useState('');
-  const [venueReceiptLogo, setVenueReceiptLogo] = useState('');
   const [lastSeatTicket, setLastSeatTicket] = useState(null);
   const [printingSeatTicket, setPrintingSeatTicket] = useState(false);
+  const [showStaleTournaments, setShowStaleTournaments] = useState(false);
+  const [voucherToken, setVoucherToken] = useState(initialVoucherToken || '');
 
-  // Title 31 cumulative player status for the scanned member
-  const [title31Row, setTitle31Row] = useState(null);
+  const {
+    loading,
+    loadFailed,
+    loadData,
+    tables,
+    tournaments,
+    listTruncated,
+    autoPrintSeatCard,
+    setAutoPrintSeatCard,
+    autoPrintSeatTicket,
+    userToggledSeatCardRef,
+    venueDisplayName,
+    venueReceiptLogo,
+    playerEntryByTournament,
+    entryLookupFailed,
+    setEntryLookupVersion,
+    cameraOn,
+    videoRef,
+    startCamera,
+    stopCamera,
+    nameQuery,
+    setNameQuery,
+    nameResults,
+    nameLoading,
+    nameError,
+    nameSearchedFor,
+    resetNameSearch,
+  } = useRegistrationCatalogAndSearch({
+    mode,
+    venueId,
+    selectedPlayer,
+    selectedTableNum,
+    setSelectedTableNum,
+    openedByUnpromptedScan,
+    initialVoucherToken,
+    voucherToken,
+    onNoOpenTournaments,
+    setErrorMsg,
+    lookupByCodeRef,
+  });
 
   const qrPayload = getMemberCardQrPayload(selectedPlayer);
   const playerDisplayName = selectedPlayer
     ? (selectedPlayer.player_name || `${selectedPlayer.first_name || ''} ${selectedPlayer.last_name || ''}`.trim() || 'Member')
     : '';
-  const memberAlerts = selectedPlayer ? evaluateMemberScanAlerts(selectedPlayer) : [];
-
-  const loadData = useCallback(async () => {
-    if (!venueId) return;
-    setLoading(true);
-    setErrorMsg('');
-    try {
-      if (mode === 'seat_cash') {
-        const res = await commanderFetch(`/api/commander/tables?venue_id=${encodeURIComponent(venueId)}`);
-        const json = await readJson(res);
-        const list = asArray(apiData(json).tables).length > 0
-          ? asArray(apiData(json).tables)
-          : asArray(json?.data);
-        const cashTables = list
-          .filter((t) => t && t.status !== 'maintenance' && t.mode !== 'tournament' && t.table_purpose !== 'tournament')
-          .sort((a, b) => Number(a.table_number || 0) - Number(b.table_number || 0));
-        setTables(cashTables);
-        if (cashTables.length > 0 && !selectedTableNum) {
-          setSelectedTableNum(String(cashTables[0].table_number));
-        }
-      } else {
-        const res = await commanderFetch(`/api/commander/tournaments?venue_id=${encodeURIComponent(venueId)}`);
-        const json = await readJson(res);
-        const list = asArray(apiData(json).tournaments).length > 0
-          ? asArray(apiData(json).tournaments)
-          : asArray(json?.data);
-        const openList = list.filter((t) => t && OPEN_REG_STATUSES.has(String(t.status || '').toLowerCase()));
-        setTournaments(openList);
-        // Smart default: if 0 tournaments are open and staff did not explicitly pick Tournament tab, switch to Cash Game Seating
-        if (openList.length === 0 && !manualModePickedRef.current && typeof onChangeMode === 'function') {
-          setAutoSwitchNote('No Open Tournaments Today - Switched To Cash Game Seating');
-          onChangeMode('seat_cash');
-        }
-      }
-    } catch {
-      setErrorMsg(mode === 'seat_cash' ? 'Could Not Load Cash Tables' : 'Could Not Load Tournaments');
-    } finally {
-      setLoading(false);
-    }
-  }, [mode, venueId, selectedTableNum, onChangeMode]);
-
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
+  const walkUp = mode === 'register_tournament' && !selectedPlayer && walkUpName.trim().length >= WALK_UP_NAME_MIN_CHARS
+    ? { name: walkUpName.trim().replace(/\s+/g, ' '), phone: walkUpPhone.trim() }
+    : null;
+  const pendingEntrantName = selectedPlayer ? playerDisplayName : (walkUp?.name || '');
+  const pendingIdentity = entrantFor(selectedPlayer, pendingEntrantName);
+  const pendingEntrant = mode === 'register_tournament' && (selectedPlayer || walkUp)
+    ? registrationEntrant({ memberId: pendingIdentity.rawMemberId, userId: pendingIdentity.linkedUserId, walkUpName: pendingEntrantName })
+    : '';
+  const pendingAttempts = useMemo(() => {
+    if (!pendingEntrant || !venueId) return [];
+    const listed = new Set(tournaments.map((t) => String(t?.id || '')));
+    return readPendingRegistrations(browserStorage(), { venueId, staffId: pendingStaffId })
+      .filter((attempt) => attempt.entrant === pendingEntrant && listed.has(attempt.tournamentId));
+  }, [pendingEntrant, venueId, pendingStaffId, tournaments, pendingVersion]);
+  const memberAlerts = cashierPlayerAlerts(selectedPlayer ? evaluateMemberScanAlerts(selectedPlayer) : [], showClubFeatures);
 
   // Clear previous seat ticket & alerts only when switching mode or scanning a NEW player
-  // (preserve lastSeatTicket when Rapid Reg clears selectedPlayer to null so cashier can reprint)
   useEffect(() => {
     if (selectedPlayer?.id) {
       setLastSeatTicket(null);
@@ -154,28 +204,6 @@ export default function CashierSeatAndTournamentModal({
   useEffect(() => {
     setLastSeatTicket(null);
   }, [mode]);
-
-  // Read venue tablet_ops.auto_print_seat_ticket preference (non-blocking)
-  useEffect(() => {
-    if (!venueId) return undefined;
-    const controller = new AbortController();
-    commanderFetch('/api/commander/settings', { signal: controller.signal })
-      .then((res) => (res.ok ? readJson(res) : null))
-      .then((json) => {
-        if (controller.signal.aborted || !json?.success) return;
-        const payload = apiData(json);
-        const venueAutoPrint = payload?.desk_customization?.tablet_ops?.auto_print_seat_ticket === true;
-        setAutoPrintSeatTicket(venueAutoPrint);
-        if (!userToggledSeatCardRef.current && typeof payload?.desk_customization?.tablet_ops?.auto_print_seat_ticket === 'boolean') {
-          setAutoPrintSeatCard(venueAutoPrint);
-        }
-        const vName = payload?.venue_profile?.name || payload?.venue_name || '';
-        if (vName) setVenueDisplayName(vName);
-        setVenueReceiptLogo(payload?.club_logo_url || '');
-      })
-      .catch(() => {});
-    return () => controller.abort();
-  }, [venueId]);
 
   const handlePrintSeatTicket = useCallback(async (ticketPayload, { silent = false } = {}) => {
     if (!ticketPayload) return false;
@@ -206,114 +234,78 @@ export default function CashierSeatAndTournamentModal({
     }
   }, [onNotify]);
 
-  // Fetch authoritative Title 31 cumulative totals for the selected member
-  useEffect(() => {
-    if (!venueId || !selectedPlayer) {
-      setTitle31Row(null);
-      return undefined;
-    }
-    let active = true;
-    const dateParam = businessDate ? `&date=${encodeURIComponent(businessDate)}` : '';
-    commanderFetch(`/api/commander/cashier/title31?venue_id=${encodeURIComponent(venueId)}${dateParam}`)
-      .then((res) => readJson(res).then((json) => ({ res, json })))
-      .then(({ res, json }) => {
-        if (!active || !res.ok || !json?.success) return;
-        const players = asArray(apiData(json).players);
-        const targetIds = new Set(
-          [selectedPlayer.id, selectedPlayer.user_id, selectedPlayer.player_id]
-            .filter(Boolean)
-            .map((v) => String(v))
-        );
-        const normName = playerDisplayName.trim().toLowerCase();
-        const found = players.find((p) => {
-          if (p.player_id && targetIds.has(String(p.player_id))) return true;
-          return normName && String(p.player_name || '').trim().toLowerCase() === normName;
-        });
-        setTitle31Row(found || null);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [venueId, businessDate, selectedPlayer, playerDisplayName]);
+  const { title31Row, title31Unconfirmed, title31UnlinkedTotal } = useTitle31Watch({ venueId, businessDate, selectedPlayer });
 
-  // Detect existing tournament entries for Re-Entry / Add-On / Rebuy when tournaments & player are loaded
-  useEffect(() => {
-    if (mode !== 'register_tournament' || !selectedPlayer || tournaments.length === 0) {
-      setPlayerEntryByTournament({});
-      return undefined;
-    }
-    let active = true;
-    const targetIds = new Set(
-      [selectedPlayer.id, selectedPlayer.user_id, selectedPlayer.player_id]
-        .filter(Boolean)
-        .map((v) => String(v))
-    );
-    const normName = playerDisplayName.trim().toLowerCase();
-
-    Promise.allSettled(
-      tournaments.map(async (t) => {
-        const res = await commanderFetch(`/api/commander/tournaments/${encodeURIComponent(t.id)}/floor-view`);
-        const json = await readJson(res);
-        if (!res.ok || !json?.success) return [t.id, null];
-        const d = apiData(json);
-        const entries = asArray(d.entries).length > 0 ? asArray(d.entries) : asArray(d.players);
-        const matching = entries.filter((ent) => {
-          const entUserId = ent.user_id || ent.player_id;
-          if (entUserId && targetIds.has(String(entUserId))) return true;
-          if (ent.member_id && targetIds.has(String(ent.member_id))) return true;
-          return normName && String(ent.player_name || '').trim().toLowerCase() === normName;
-        });
-        if (matching.length === 0) return [t.id, null];
-        // Prefer an active/seated entry over an eliminated prior entry
-        const activeEntry = matching.find((e) => !['eliminated', 'cancelled', 'voided'].includes(String(e.status || '').toLowerCase()));
-        return [t.id, activeEntry || matching[0]];
-      })
-    ).then((results) => {
-      if (!active) return;
-      const map = {};
-      for (const r of results) {
-        if (r.status === 'fulfilled' && r.value && r.value[1]) {
-          map[r.value[0]] = r.value[1];
-        }
-      }
-      setPlayerEntryByTournament(map);
-    });
-    return () => {
-      active = false;
-    };
-  }, [mode, selectedPlayer, tournaments, playerDisplayName]);
+  const {
+    voucherInfo, setVoucherInfo, voucherLoading, voucherTargetId, setVoucherTargetId, lookupSatelliteVoucher,
+    handleRedeemSatelliteVoucher,
+  } = useSatelliteVoucher({
+    mode, onChangeMode, venueId, selectedPlayer, initialVoucherToken, onClearVoucher, onMirrorDisplay, onNotify,
+    submitting, setSubmitting, setErrorMsg, setSuccessMsg, tournaments, voucherToken, setVoucherToken,
+    playerDisplayName,
+  });
 
   const lookupByCode = useCallback(async (rawCode) => {
     const trimmed = String(rawCode || '').trim();
-    if (!trimmed || !venueId || scanningCode) return;
+    if (!trimmed || !venueId || lookupInFlightRef.current) return;
+    if (extractSatelliteVoucherToken(trimmed)) {
+      if (mode !== 'register_tournament' && typeof onChangeMode === 'function') {
+        onChangeMode('register_tournament');
+      }
+      await lookupSatelliteVoucher(trimmed);
+      setScanInput('');
+      return;
+    }
+    lookupInFlightRef.current = true;
     setScanningCode(true);
     setErrorMsg('');
     try {
       const res = await commanderFetch('/api/commander/members/scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ qr_code: trimmed, venue_id: venueId, record_visit: false }),
+        body: JSON.stringify({ qr_code: trimmed, venue_id: venueId, record_visit: false, accept_ticket: mode === 'register_tournament' }),
       });
       const json = await readJson(res);
       if (!res.ok || !json?.success) {
-        playScanTone('error');
+        scanSignal('failure');
         setErrorMsg(extractErrorMessage(json, 'Card Scan Failed'));
         return;
       }
-      const member = apiData(json).member;
+      const { member, ticket } = apiData(json);
+      if (ticket && !member) {
+        scanSignal('failure');
+        setErrorMsg(`${ticketSummary(ticket)}. They Have No Player Card On File, So Search By Name.`);
+        setScanInput('');
+        return;
+      }
       if (member) {
-        playScanTone('success');
+        scanSignal('success');
+        setChangingPlayer(false);
         onSelectPlayer?.(member);
         setScanInput('');
+      } else {
+        scanSignal('failure');
+        setErrorMsg('Card Not Found At This Club');
       }
     } catch {
-      playScanTone('error');
+      scanSignal('failure');
       setErrorMsg('Network Error Scanning Card');
     } finally {
+      lookupInFlightRef.current = false;
       setScanningCode(false);
     }
-  }, [venueId, scanningCode, onSelectPlayer]);
+  }, [venueId, mode, onChangeMode, onSelectPlayer, lookupSatelliteVoucher]);
+
+  lookupByCodeRef.current = lookupByCode;
+
+  const handlePickSearchResult = (member) => {
+    if (!member || memberSearchRefusal(member)) return;
+    stopCamera();
+    setErrorMsg('');
+    setChangingPlayer(false);
+    resetNameSearch();
+    onSelectPlayer?.(member);
+  };
 
   const handleManualCodeScan = async (e) => {
     e.preventDefault();
@@ -323,16 +315,21 @@ export default function CashierSeatAndTournamentModal({
 
   // Auto-focus scan input when no player is selected yet
   useEffect(() => {
-    if (selectedPlayer) return undefined;
+    if (selectedPlayer && !changingPlayer) return undefined;
     const t = setTimeout(() => {
       try { scanInputRef.current?.focus(); } catch { /* ignore */ }
     }, 40);
     return () => clearTimeout(t);
-  }, [selectedPlayer]);
+  }, [selectedPlayer, changingPlayer]);
+
+  useEffect(() => {
+    setChangingPlayer(false);
+    resetNameSearch();
+  }, [selectedPlayer?.id, resetNameSearch]);
 
   // Auto-lookup structured QR codes typed without Enter suffix
   useEffect(() => {
-    if (selectedPlayer || scanningCode) return undefined;
+    if (scanningCode) return undefined;
     const trimmed = scanInput.trim();
     if (!trimmed) {
       lastAutoScanRef.current = '';
@@ -340,15 +337,23 @@ export default function CashierSeatAndTournamentModal({
     }
     if (trimmed === lastAutoScanRef.current) return undefined;
     const parsed = classifyHardwareScan(trimmed);
+    if (parsed.kind === 'satellite_voucher' && parsed.code) {
+      const t = setTimeout(() => {
+        lastAutoScanRef.current = trimmed;
+        lookupSatelliteVoucher(parsed.code);
+        setScanInput('');
+      }, 260);
+      return () => clearTimeout(t);
+    }
     if (parsed.kind !== 'member_card' || !parsed.code) return undefined;
     const t = setTimeout(() => {
       lastAutoScanRef.current = trimmed;
       lookupByCode(parsed.code);
     }, 260);
     return () => clearTimeout(t);
-  }, [selectedPlayer, scanningCode, scanInput, lookupByCode]);
+  }, [scanningCode, scanInput, lookupByCode, lookupSatelliteVoucher]);
 
-  const maybePrintBuyinReceipt = async (tournament, entryData, actionLabel) => {
+  const maybePrintBuyinReceipt = async (tournament, entryData, actionLabel, entrantName = playerDisplayName) => {
     try {
       const {
         autoPrintReceipt: dispatchAutoPrint,
@@ -374,8 +379,8 @@ export default function CashierSeatAndTournamentModal({
         flightName: tournament.flight_label || tournament.flight_name || '',
         scheduledStart: tournament.scheduled_start || null,
         startingChips: Number(tournament.starting_chips) || 0,
-        player_name: playerDisplayName,
-        playerName: playerDisplayName,
+        player_name: entrantName,
+        playerName: entrantName,
         player_id: selectedPlayer?.member_number || selectedPlayer?.id || '',
         playerId: selectedPlayer?.member_number || selectedPlayer?.id || '',
         table_number: seatAssign.table_number || entryData?.table_number || '',
@@ -392,6 +397,7 @@ export default function CashierSeatAndTournamentModal({
         dealerAddon: Number(tournament.dealer_addon || tournament.staff_bonus) || 0,
         buyinMethod: String(payMethod || 'CASH').toUpperCase(),
         staffName: staffMeta.name || staffMeta.display_name || '',
+        seatTicket: entryData?.seat_ticket || '',
         timestamp: new Date().toISOString(),
       };
       const receipts = copies.map((copyLabel) => ({ ...receiptData, copyLabel }));
@@ -401,11 +407,11 @@ export default function CashierSeatAndTournamentModal({
         return await dispatchAutoPrint({
           html,
           thermalReceipts,
-          title: `${actionLabel} - ${playerDisplayName}`,
+          title: `${actionLabel} - ${entrantName}`,
           role: 'cage',
           receiptKind: 'buyin',
           disableDualCopy: true,
-          playerName: playerDisplayName,
+          playerName: entrantName,
           dedupeKey: entryRow.id ? `cage-buyin:${entryRow.id}` : '',
         });
       }
@@ -461,7 +467,7 @@ export default function CashierSeatAndTournamentModal({
         title: 'Cash Table Seat Assigned',
         playerName: d.player_name || playerDisplayName,
         compBalance: selectedPlayer.comp_balance || 0,
-        timeRemainingMinutes: selectedPlayer.time_balance_minutes ?? null,
+        timeRemainingMinutes: showClubFeatures ? selectedPlayer.time_balance_minutes ?? null : null,
         items: [{ label: `Table ${d.table_number || tableNum}${seatLabel}` }],
         status: 'completed',
       });
@@ -478,67 +484,143 @@ export default function CashierSeatAndTournamentModal({
     }
   };
 
-  const handleQuickRegisterTournament = async (tournament, { reentryOf = null } = {}) => {
-    if (!selectedPlayer || (!qrPayload && !selectedPlayer.id && !playerDisplayName)) {
-      setErrorMsg('Scan Or Select A Member Card First');
+  const handleQuickRegisterTournament = async (tournament, { reentryOf = null, idOverride = null } = {}) => {
+    // A member (card, QR or name search) or a walk-up (name typed here, no card).
+    const entrantName = selectedPlayer ? playerDisplayName : (walkUp?.name || '');
+    if (selectedPlayer ? (!qrPayload && !selectedPlayer.id && !playerDisplayName) : !walkUp) {
+      setErrorMsg('Scan Or Select A Member Card, Or Enter A Walk-Up Name First');
       return;
     }
+    const isWalkUp = !selectedPlayer;
+    if (registerInFlightRef.current) return;
+    // Stopped before the attempt's stored key is touched: an earlier press may still be owed an answer.
+    if (cageOffline()) { setErrorMsg(OFFLINE_CAGE_TEXT); return; }
+    registerInFlightRef.current = true;
     setSubmitting(true);
     setErrorMsg('');
     setSuccessMsg('');
     setLastSeatTicket(null);
     try {
-      // Only send Supabase auth user_id as player_id (never commander_members.id for walk-ins)
-      const memberId = selectedPlayer.member_id || selectedPlayer.id || null;
-      const linkedUserId =
-        selectedPlayer.user_id && String(selectedPlayer.user_id) !== String(memberId || '')
-          ? selectedPlayer.user_id
-          : null;
+      // Only send Supabase auth user_id as player_id (never commander_members.id for walk-ins).
+      // A waitlist-only search result (wl-...) has no member card, so it registers by name and phone.
+      const { rawMemberId, memberId, linkedUserId } = entrantFor(selectedPlayer, entrantName);
+      const phone = isWalkUp ? walkUp.phone : selectedPlayer.phone;
+      const signature = registrationAttemptSignature({
+        tournamentId: tournament.id,
+        memberId: rawMemberId,
+        userId: linkedUserId,
+        walkUpName: entrantName,
+        reentryOf,
+      });
+      // The key survives a reload: an unanswered attempt for this tournament and
+      // entrant (written below before its request went out) is completed with
+      // its own key, so the server replays it instead of charging again.
+      const resolved = resolveRegistrationKey({
+        memoryAttempt: registrationAttemptRef.current,
+        stored: findPendingRegistration(browserStorage(), pendingScope, signature),
+        signature,
+        makeKey: newRegistrationKey,
+      });
+      registrationAttemptRef.current = { signature, key: resolved.key };
+      const idempotencyKey = resolved.key;
+      savePendingRegistration(browserStorage(), pendingScope, {
+        key: idempotencyKey,
+        signature,
+        tournamentId: tournament.id,
+        tournamentName: tournament.name || 'Tournament',
+        entrant: registrationEntrant({ memberId: rawMemberId, userId: linkedUserId, walkUpName: entrantName }),
+        playerName: entrantName,
+        amount: Number(tournament.buyin_amount || 0) + Number(tournament.buyin_fee || 0),
+      });
+      const settleStored = () => {
+        clearPendingRegistration(browserStorage(), pendingScope, idempotencyKey);
+        setPendingVersion((v) => v + 1);
+      };
       const res = await commanderFetch(`/api/commander/tournaments/${encodeURIComponent(tournament.id)}/register`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        // A manager override for an expired ID travels as the manager's PIN session.
+        headers: { 'Content-Type': 'application/json', ...(idOverride?.staff?.sig ? { 'x-staff-override': JSON.stringify(idOverride.staff) } : {}) },
         body: JSON.stringify({
-          ...(qrPayload ? { qr_code: qrPayload } : {}),
+          ...idExpiredOverrideFields(idOverride),
+          ...(!isWalkUp && qrPayload ? { qr_code: qrPayload } : {}),
           ...(linkedUserId ? { player_id: linkedUserId } : {}),
           ...(memberId ? { member_id: memberId } : {}),
-          player_name: playerDisplayName,
-          ...(selectedPlayer.phone ? { player_phone: selectedPlayer.phone } : {}),
+          player_name: entrantName,
+          ...(phone ? { player_phone: phone } : {}),
           ...(reentryOf ? { reentry_of: reentryOf, is_reentry: true } : {}),
           payment_method: payMethod,
+          idempotency_key: idempotencyKey,
         }),
       });
       const json = await readJson(res);
       if (!res.ok || !json?.success) {
+        // The key is kept: whether this was a refusal or an answer that never
+        // arrived, pressing again must not be able to create a second entry.
+        // A venue or event that refuses this entry says why; nothing is assumed registered.
+        // The exceptions are keys the server will never accept again (used for
+        // someone else, cancelled since, or malformed): those are dropped so
+        // the next press is a new attempt instead of the same refusal forever.
+        const refusal = registrationRefusal(json, isWalkUp ? 'Walk-Up Registration Failed' : 'Tournament Registration Failed');
+        // A deliberate refusal recorded nothing, so the stored attempt goes; a
+        // 5xx or a timeout status may have been recorded, so it stays.
+        if (refusal.resetKey || registrationAnswerSettles({ ok: res.ok, status: res.status, success: json?.success })) settleStored();
+        else setPendingVersion((v) => v + 1);
+        if (refusal.resetKey && registrationAttemptRef.current.key === idempotencyKey) {
+          registrationAttemptRef.current = { signature: '', key: '' };
+        }
+        if (refusal.refreshEntries) setEntryLookupVersion((v) => v + 1);
         playScanTone('error');
-        setErrorMsg(extractErrorMessage(json, 'Tournament Registration Failed'));
+        setErrorMsg(refusal.message);
+        if (isIdExpiredStop(json) && onIdExpiredStop) {
+          onIdExpiredStop({
+            memberId: memberId || null,
+            memberName: entrantName,
+            retry: (override) => handleQuickRegisterTournament(tournament, { reentryOf, idOverride: override }),
+          });
+        }
         return;
       }
       const d = apiData(json);
+      // Confirmed. The next registration, even of the same player, is a new attempt.
+      if (registrationAttemptRef.current.key === idempotencyKey) registrationAttemptRef.current = { signature: '', key: '' };
+      settleStored();
+      // The server answered from the first request: the entry already exists and
+      // its receipt was already printed (or is reprinted by hand), so this is a
+      // confirmation, not a second registration.
+      const replayed = Boolean(json?.replayed || d?.replayed);
       const tName = tournament.name || 'Tournament';
       const assignedTable = d?.seat_assignment?.table_number ?? d?.entry?.table_number ?? d?.table_number;
       const assignedSeat = d?.seat_assignment?.seat_number ?? d?.entry?.seat_number ?? d?.seat_number;
       const hasAssignedSeat = Boolean(assignedTable && assignedSeat);
-      const verb = reentryOf ? 'Re-Entered' : 'Registered';
-      const text = hasAssignedSeat
-        ? `${verb} For ${tName} - Table ${assignedTable}, Seat ${assignedSeat} (Sent To Table Tablet For Dealer Verification)`
+      const verb = reentryOf ? 'Re-Entered' : (isWalkUp ? 'Registered Walk-Up' : 'Registered');
+      const text = replayed
+        ? (hasAssignedSeat
+          ? `Already Registered - Entry Confirmed: ${entrantName} In ${tName}, Table ${assignedTable}, Seat ${assignedSeat}`
+          : `Already Registered - Entry Confirmed: ${entrantName} In ${tName}`)
+        : hasAssignedSeat
+        ? (isWalkUp
+          ? `${verb} ${entrantName} For ${tName} - Table ${assignedTable}, Seat ${assignedSeat} (Sent To Table Tablet For Dealer Verification)`
+          : `${verb} For ${tName} - Table ${assignedTable}, Seat ${assignedSeat} (Sent To Table Tablet For Dealer Verification)`)
         : d?.is_alternate
-          ? `${verb} ${playerDisplayName} For ${tName} (Added To Alternates List)`
-          : `${verb} ${playerDisplayName} For ${tName}`;
+          ? `${verb} ${entrantName} For ${tName} (Added To Alternates List)`
+          : `${verb} ${entrantName} For ${tName}`;
       playScanTone('success');
-      recordScanTelemetry({
-        venueId,
-        eventType: reentryOf ? 'cashier_qr_reentry' : 'cashier_qr_register',
-        message: text,
-        memberId: selectedPlayer.id || null,
-        metadata: { tournament_id: tournament.id, payment_method: payMethod },
-      });
+      if (!replayed) {
+        recordScanTelemetry({
+          venueId,
+          eventType: reentryOf ? 'cashier_qr_reentry' : (isWalkUp ? 'cashier_walkup_register' : 'cashier_qr_register'),
+          message: text,
+          memberId: memberId || null,
+          metadata: { tournament_id: tournament.id, payment_method: payMethod, ...(isWalkUp ? { walk_up: true } : {}) },
+        });
+      }
       const totalBuyin = Number(tournament.buyin_amount || 0) + Number(tournament.buyin_fee || 0);
       onMirrorDisplay?.({
         title: reentryOf ? 'Tournament Re-Entry Confirmed' : 'Tournament Registration Confirmed',
-        playerName: playerDisplayName,
+        playerName: entrantName,
         total: totalBuyin > 0 ? totalBuyin : undefined,
-        compBalance: selectedPlayer.comp_balance || 0,
-        timeRemainingMinutes: selectedPlayer.time_balance_minutes ?? null,
+        compBalance: selectedPlayer?.comp_balance || 0,
+        timeRemainingMinutes: showClubFeatures ? selectedPlayer?.time_balance_minutes ?? null : null,
         items: [
           {
             label: assignedTable && assignedSeat
@@ -560,17 +642,20 @@ export default function CashierSeatAndTournamentModal({
           venueName: venueDisplayName || d?.venue_name || selectedPlayer?.venue_name || 'Poker Room',
           venueLogoUrl: venueReceiptLogo,
           tournamentName: tName,
-          playerName: d?.entry?.player_name || playerDisplayName,
+          playerName: d?.entry?.player_name || entrantName,
           tableNumber: assignedTable,
           seatNumber: assignedSeat,
           startingChips: d?.entry?.current_chips ?? tournament.starting_chips ?? null,
           buyinAmount: (Number(tournament.buyin_amount) || 0) + (Number(tournament.buyin_fee) || 0),
-          qrCode: qrPayload || d?.entry?.id || '',
+          qrCode: (!isWalkUp && qrPayload) || '',
+          seatTicket: d?.seat_ticket || '',
           registeredAt: d?.entry?.registered_at || new Date().toISOString(),
         };
+        // Kept for a manual reprint either way.
         setLastSeatTicket(ticketPayload);
+        // A replay prints nothing by itself: no second buy-in receipt, no second seat card.
         // Buy-in receipt prints independently of the Seat Card toggle.
-        const buyinPrintRes = await maybePrintBuyinReceipt(tournament, d, actionLabel);
+        const buyinPrintRes = replayed ? { printed: false, method: 'replay' } : await maybePrintBuyinReceipt(tournament, d, actionLabel, entrantName);
         // Seat ticket honors the cashier's Auto-Print Seat Card toggle (initialized from venue auto_print_seat_ticket).
         const venueAllowsSeatTicket = Boolean(
           autoPrintSeatTicket
@@ -581,28 +666,39 @@ export default function CashierSeatAndTournamentModal({
         const shouldAutoPrintSeatCard = userToggledSeatCardRef.current
           ? autoPrintSeatCard
           : Boolean(autoPrintSeatCard || venueAllowsSeatTicket);
-        if (shouldAutoPrintSeatCard && buyinPrintRes?.method !== 'browser') {
+        if (!replayed && shouldAutoPrintSeatCard && buyinPrintRes?.method !== 'browser') {
           await handlePrintSeatTicket(ticketPayload, { silent: true }).catch(() => {});
         }
-      } else {
-        await maybePrintBuyinReceipt(tournament, d, actionLabel);
+      } else if (!replayed) {
+        await maybePrintBuyinReceipt(tournament, d, actionLabel, entrantName);
+      }
+      setEntryLookupVersion((v) => v + 1);
+      if (isWalkUp) {
+        setWalkUpName('');
+        setWalkUpPhone('');
       }
       if (rapidReg) {
         setRapidRegCount((c) => c + 1);
-        if (typeof onClearPlayer === 'function') onClearPlayer();
-        else onSelectPlayer?.(null);
+        if (!isWalkUp) {
+          if (typeof onClearPlayer === 'function') onClearPlayer();
+          else onSelectPlayer?.(null);
+        }
       } else if (!hasAssignedSeat) {
         setTimeout(() => onClose?.(), 1000);
       }
     } catch {
+      // No answer is not a failure: the entry may have been recorded. The key is
+      // kept so pressing again confirms that entry instead of making another.
       playScanTone('error');
-      setErrorMsg('Network Error Registering Player');
+      setPendingVersion((v) => v + 1);
+      setErrorMsg('No Answer From The Server. The Entry May Have Been Recorded. Press Register Again To Confirm.');
     } finally {
+      registerInFlightRef.current = false;
       setSubmitting(false);
     }
   };
 
-  const handleEntryRebuyOrAddon = async (tournament, entry, kind) => {
+  const handleEntryRebuyOrAddon = async (tournament, entry, kind, idOverride = null) => {
     const entryId = entry?.entry_id || entry?.id;
     if (!entryId || submitting) return;
     setSubmitting(true);
@@ -614,18 +710,25 @@ export default function CashierSeatAndTournamentModal({
         : `/api/commander/tournaments/${encodeURIComponent(tournament.id)}/entries/${encodeURIComponent(entryId)}/rebuy`;
       const res = await commanderFetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ idempotency_key: makeIdemKey(kind, entryId) }),
+        headers: { 'Content-Type': 'application/json', ...(idOverride?.staff?.sig ? { 'x-staff-override': JSON.stringify(idOverride.staff) } : {}) },
+        body: JSON.stringify({ idempotency_key: makeIdemKey(kind, entryId), ...idExpiredOverrideFields(idOverride) }),
       });
       const json = await readJson(res);
       if (!res.ok || !json?.success) {
         playScanTone('error');
         setErrorMsg(extractErrorMessage(json, kind === 'addon' ? 'Add-On Failed' : 'Rebuy Failed'));
+        if (isIdExpiredStop(json) && onIdExpiredStop) {
+          onIdExpiredStop({
+            memberId: selectedPlayer?.id && !String(selectedPlayer.id).startsWith('wl-') ? selectedPlayer.id : null,
+            memberName: playerDisplayName,
+            retry: (override) => handleEntryRebuyOrAddon(tournament, entry, kind, override),
+          });
+        }
         return;
       }
       const label = kind === 'addon' ? 'Add-On Recorded' : 'Rebuy Recorded';
       const text = `${label} For ${playerDisplayName} In ${tournament.name || 'Tournament'}`;
-      const amt = kind === 'addon' ? Number(tournament.addon_cost || 0) : Number(tournament.rebuy_cost || 0);
+      const amt = kind === 'addon' ? Number(tournament.addon_amount || 0) : Number(tournament.rebuy_amount || 0);
       playScanTone('success');
       recordScanTelemetry({
         venueId,
@@ -639,13 +742,14 @@ export default function CashierSeatAndTournamentModal({
         playerName: playerDisplayName,
         total: amt > 0 ? amt : undefined,
         compBalance: selectedPlayer?.comp_balance || 0,
-        timeRemainingMinutes: selectedPlayer?.time_balance_minutes ?? null,
+        timeRemainingMinutes: showClubFeatures ? selectedPlayer?.time_balance_minutes ?? null : null,
         items: [{ label: `${tournament.name || 'Tournament'} (${kind === 'addon' ? 'Add-On' : 'Rebuy'})`, amount: amt > 0 ? amt : undefined }],
         status: 'completed',
       });
       setSuccessMsg(text);
       onNotify?.({ type: 'success', text });
       broadcastChange('tournaments');
+      setEntryLookupVersion((v) => v + 1);
       setTimeout(() => onClose?.(), 1000);
     } catch {
       playScanTone('error');
@@ -655,301 +759,122 @@ export default function CashierSeatAndTournamentModal({
     }
   };
 
-  const currentTable = tables.find((t) => String(t.table_number) === String(selectedTableNum));
-  const maxSeats = Number(currentTable?.max_seats) || 9;
   const photoUrl = selectedPlayer?.photo_url || selectedPlayer?.avatar_url || null;
-  const showTitle31Alert = Boolean(
-    title31Row && (title31Row.tier === 'ctr' || title31Row.tier === 'mtl' || title31Row.tier === 'watch' || title31Row.structuring_review)
+
+  const scanPanel = (
+    <CashierPlayerLookup
+      scanInputRef={scanInputRef} videoRef={videoRef} scanInput={scanInput} setScanInput={setScanInput}
+      scanningCode={scanningCode} handleManualCodeScan={handleManualCodeScan} cameraOn={cameraOn}
+      startCamera={startCamera} stopCamera={stopCamera} nameQuery={nameQuery} setNameQuery={setNameQuery}
+      nameLoading={nameLoading} nameError={nameError} nameResults={nameResults}
+      nameSearchedFor={nameSearchedFor} resetNameSearch={resetNameSearch} lookupByCode={lookupByCode}
+      handlePickSearchResult={handlePickSearchResult}
+    />
+  );
+
+  const { open: openTournaments, stale: staleTournaments } = splitTournamentsByStaleness(tournaments);
+  const renderTournamentCard = (t, stale) => (
+    <CashierTournamentCard key={t.id}
+      t={t} stale={stale} onlyOne={openTournaments.length === 1} entry={playerEntryByTournament[t.id] || null} selectedPlayer={selectedPlayer} walkUp={walkUp}
+      qrPayload={qrPayload} submitting={submitting}
+      handleQuickRegisterTournament={handleQuickRegisterTournament}
+      handleEntryRebuyOrAddon={handleEntryRebuyOrAddon} onClose={onClose} router={router}
+    />
   );
 
   return (
     <SatinDialog
       id="cashier-seat-and-tournament"
-      open={true}
+      open={!suspended}
       onDismiss={onClose}
       label={mode === 'seat_cash' ? 'Seat In Cash Game' : 'Tournament Registration'}
-      sheetClassName="bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-lg max-h-[88vh] overflow-y-auto p-5 shadow-2xl text-[#F2F7FF]"
+      sheetClassName={`${dlg.sheet} ${dlg.sheetWide}`}
     >
-      <div className="flex items-center justify-between mb-3">
-        <h3 className="text-lg font-bold flex items-center gap-2">
+      <div className={dlg.head}>
+        <h3 className={dlg.title}>
           {mode === 'seat_cash'
-            ? <><Armchair className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" /> Seat In Cash Game</>
-            : <><Trophy className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" /> Tournament Registration</>}
+            ? <><span className={dlg.headIcon}><Armchair className="w-5 h-5" aria-hidden="true" /></span> Seat In Cash Game</>
+            : <><span className={dlg.headIcon}><Trophy className="w-5 h-5" aria-hidden="true" /></span> Tournament Registration</>}
         </h3>
-        <button
-          type="button"
+        <SatinButton
+          variant="secondary"
+          size="lg"
           onClick={onClose}
           aria-label="Close Modal"
-          className="p-1.5 rounded-lg text-[#BDD0E2] hover:bg-[#132A42]"
+          className={dlg.close}
         >
           <X className="w-5 h-5" />
-        </button>
+        </SatinButton>
       </div>
 
-      {typeof onChangeMode === 'function' && (
-        <div className="grid grid-cols-2 gap-2 mb-4" role="tablist" aria-label="Cashier QR Action Mode">
-          <SatinButton
-            variant={mode === 'register_tournament' ? 'primary' : 'secondary'}
-            size="sm"
-            onClick={() => {
-              manualModePickedRef.current = true;
-              setAutoSwitchNote('');
-              onChangeMode('register_tournament');
-            }}
-            className="inline-flex items-center justify-center gap-1.5 text-xs"
-          >
-            <Trophy className="w-3.5 h-3.5" aria-hidden="true" /> Tournament Registration
-          </SatinButton>
-          <SatinButton
-            variant={mode === 'seat_cash' ? 'primary' : 'secondary'}
-            size="sm"
-            onClick={() => {
-              manualModePickedRef.current = true;
-              setAutoSwitchNote('');
-              onChangeMode('seat_cash');
-            }}
-            className="inline-flex items-center justify-center gap-1.5 text-xs"
-          >
-            <Armchair className="w-3.5 h-3.5" aria-hidden="true" /> Seat In Cash Game
-          </SatinButton>
-        </div>
-      )}
-
-      {autoSwitchNote && (
-        <div role="status" className="mb-3 px-3 py-2 rounded-xl bg-[#132A42] border border-[#2A4560] text-xs text-[#BDD0E2]">
-          {autoSwitchNote}
-        </div>
-      )}
-
-      {/* Selected Player Banner with Face-Match Avatar, Compliance Alerts & Title 31 Badge */}
-      <div className="bg-[#040D18] border border-[#445E77] rounded-xl p-3.5 mb-4 space-y-2.5">
-        {selectedPlayer ? (
-          <>
-            <div className="flex items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-11 h-11 rounded-xl border border-[#2A4560] bg-[#132A42] overflow-hidden shrink-0 flex items-center justify-center">
-                  {photoUrl ? (
-                    <img src={photoUrl} alt={playerDisplayName} className="w-full h-full object-cover" />
-                  ) : (
-                    <span className="text-xs font-extrabold text-[#F2F7FF]">{initialsFor(playerDisplayName)}</span>
-                  )}
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-bold text-[#F2F7FF] truncate">{playerDisplayName}</p>
-                  <p className="text-xs font-mono text-[#BDD0E2] truncate">
-                    {selectedPlayer.member_number || qrPayload || 'No Card Code'}
-                    {typeof selectedPlayer.time_balance_minutes === 'number'
-                      ? ` · ${Math.floor(selectedPlayer.time_balance_minutes / 60)}h ${selectedPlayer.time_balance_minutes % 60}m Time`
-                      : ''}
-                    {typeof selectedPlayer.comp_balance === 'number'
-                      ? ` · $${Number(selectedPlayer.comp_balance || 0).toFixed(2)} Comps`
-                      : ''}
-                  </p>
-                </div>
-              </div>
-              <SatinButton
-                variant="secondary"
-                size="sm"
-                onClick={() => onRequestScan?.()}
-                className="inline-flex items-center gap-1.5 shrink-0 text-xs"
-              >
-                <QrCode className="w-3.5 h-3.5" /> Scan Different Card
-              </SatinButton>
-            </div>
-
-            {memberAlerts.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {memberAlerts.map((al) => (
-                  <span
-                    key={al.code}
-                    className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border"
-                    style={
-                      al.severity === 'danger'
-                        ? { backgroundColor: 'rgba(239, 68, 68, 0.18)', borderColor: '#EF4444', color: '#F2F7FF' }
-                        : { backgroundColor: '#132A42', borderColor: '#1054AE', color: '#F2F7FF' }
-                    }
-                  >
-                    {al.label}
-                  </span>
-                ))}
-              </div>
-            )}
-
-            {showTitle31Alert && (
-              <div
-                role="alert"
-                data-testid="cashier-title31-scan-alert"
-                className="rounded-lg border px-3 py-2 flex items-start gap-2 text-xs"
-                style={{
-                  backgroundColor: title31Row.tier === 'ctr' ? 'rgba(239, 68, 68, 0.16)' : 'rgba(16, 84, 174, 0.2)',
-                  borderColor: title31Row.tier === 'ctr' ? '#EF4444' : '#1054AE',
-                }}
-              >
-                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-[#F2F7FF]" />
-                <div className="min-w-0">
-                  <p className="font-bold text-[#F2F7FF]">
-                    {title31Row.tier === 'ctr'
-                      ? 'Title 31 CTR Threshold Exceeded ($10,000+)'
-                      : title31Row.tier === 'mtl'
-                        ? 'Title 31 MTL Threshold Reached ($3,000+)'
-                        : title31Row.structuring_review
-                          ? 'Title 31 Structuring Review Flag'
-                          : 'Title 31 Watch Level ($2,000+)'}
-                  </p>
-                  <p className="text-[11px] text-[#BDD0E2] mt-0.5">
-                    Today Cash In: ${Number(title31Row.cash_in || 0).toLocaleString()} · Cash Out: ${Number(title31Row.cash_out || 0).toLocaleString()}
-                  </p>
-                </div>
-              </div>
-            )}
-          </>
-        ) : (
-          <div className="space-y-2.5">
-            <p className="text-xs font-semibold text-[#BDD0E2]">
-              Scan A Member QR Card (Camera Or Bluetooth / USB Scanner) Or Enter Card Number
-            </p>
-            <form onSubmit={handleManualCodeScan} className="flex gap-2">
-              <input
-                ref={scanInputRef}
-                type="text"
-                value={scanInput}
-                onChange={(e) => setScanInput(e.target.value)}
-                placeholder="Scan QR Code Or Card Number..."
-                className="flex-1 bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] outline-none focus:border-[#1054AE]"
-              />
-              <SatinButton variant="primary" size="sm" type="submit" disabled={scanningCode || !scanInput.trim()}>
-                {scanningCode ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Lookup'}
-              </SatinButton>
-            </form>
-            <SatinButton
-              variant="secondary"
-              size="sm"
-              onClick={() => onRequestScan?.()}
-              className="w-full inline-flex items-center justify-center gap-1.5 text-xs"
-            >
-              <QrCode className="w-3.5 h-3.5" /> Open Camera QR Scanner
-            </SatinButton>
-          </div>
-        )}
-      </div>
-
-      {errorMsg && (
-        <div role="alert" className="mb-3 p-3 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/50 text-xs font-semibold text-[#EF4444] flex items-center gap-2">
-          <AlertTriangle className="w-4 h-4 shrink-0" />
-          <span>{errorMsg}</span>
-        </div>
-      )}
-
-      {successMsg && (
-        <div role="status" className="mb-3 p-3 rounded-xl bg-[#1054AE]/25 border border-[#1054AE] text-xs font-semibold text-[#F2F7FF] space-y-2">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>{successMsg}</span>
-          </div>
-          {lastSeatTicket && (
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <SatinButton
-                variant="secondary"
-                size="sm"
-                disabled={printingSeatTicket}
-                onClick={() => handlePrintSeatTicket(lastSeatTicket)}
-                data-testid="cashier-print-seat-ticket-btn"
-                className="inline-flex items-center gap-1.5 text-xs"
-              >
-                {printingSeatTicket
-                  ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                  : <Printer className="w-3.5 h-3.5" aria-hidden="true" />}
-                {printingSeatTicket ? 'Printing Ticket...' : 'Print Seat Ticket'}
-              </SatinButton>
-              <SatinButton
-                variant="ghost"
-                size="sm"
-                onClick={() => onClose?.()}
-                className="text-xs"
-              >
-                Done
-              </SatinButton>
-            </div>
-          )}
-        </div>
-      )}
+      <div className={`${dlg.body} ${dlg.tGrid}`}>
+      <CashierRegistrationSelectedBanner
+        mode={mode}
+        showClubFeatures={showClubFeatures}
+        selectedPlayer={selectedPlayer}
+        playerDisplayName={playerDisplayName}
+        qrPayload={qrPayload}
+        photoUrl={photoUrl}
+        changingPlayer={changingPlayer}
+        onToggleChangePlayer={() => {
+          stopCamera();
+          setScanInput('');
+          setChangingPlayer((prev) => !prev);
+        }}
+        memberAlerts={memberAlerts}
+        title31Row={title31Row}
+        title31Unconfirmed={title31Unconfirmed}
+        title31UnlinkedTotal={title31UnlinkedTotal}
+        scanPanel={scanPanel}
+        walkUpName={walkUpName}
+        setWalkUpName={setWalkUpName}
+        walkUpPhone={walkUpPhone}
+        setWalkUpPhone={setWalkUpPhone}
+        errorMsg={errorMsg}
+        voucherLoading={voucherLoading}
+        voucherInfo={voucherInfo}
+        setVoucherInfo={setVoucherInfo}
+        setVoucherToken={setVoucherToken}
+        onClearVoucher={onClearVoucher}
+        voucherTargetId={voucherTargetId}
+        setVoucherTargetId={setVoucherTargetId}
+        tournaments={tournaments}
+        submitting={submitting}
+        handleRedeemSatelliteVoucher={handleRedeemSatelliteVoucher}
+        successMsg={successMsg}
+        lastSeatTicket={lastSeatTicket}
+        printingSeatTicket={printingSeatTicket}
+        handlePrintSeatTicket={handlePrintSeatTicket}
+        onClose={onClose}
+      />
 
       {loading ? (
-        <div className="py-10 flex justify-center">
-          <Loader2 className="w-6 h-6 animate-spin text-[#F2F7FF]" />
+        <div className={`${dlg.status} ${dlg.tMain}`}>
+          <Loader2 className="w-6 h-6 animate-spin" />
+        </div>
+      ) : loadFailed ? (
+        <div className={`${dlg.status} ${dlg.tMain}`}>
+          <SatinButton className="px-5 py-2.5" variant="secondary" size="lg" onClick={loadData} data-testid="cashier-seat-tourn-retry">
+            <RefreshCw className="w-4 h-4 mr-1.5 inline" aria-hidden="true" /> Try Again
+          </SatinButton>
         </div>
       ) : mode === 'seat_cash' ? (
-        <div className="space-y-4">
-          {tables.length === 0 ? (
-            <p className="text-sm text-[#BDD0E2] text-center py-6">
-              No Active Cash Tables Found At This Club.
-            </p>
-          ) : (
-            <>
-              <div>
-                <label className="block text-xs font-semibold text-[#BDD0E2] mb-1.5">Select Cash Table</label>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {tables.map((t) => {
-                    const active = String(t.table_number) === String(selectedTableNum);
-                    return (
-                      <SatinChip
-                        key={t.id || t.table_number}
-                        selected={active}
-                        onClick={() => {
-                          setSelectedTableNum(String(t.table_number));
-                          setSelectedSeatNum('');
-                        }}
-                        className="w-full justify-center py-2 text-xs"
-                      >
-                        Table {t.table_number}
-                        {t.stakes ? ` (${t.stakes})` : ''}
-                      </SatinChip>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#BDD0E2] mb-1.5">
-                  Seat Number (Optional - Leave Auto For First Open Seat)
-                </label>
-                <div className="flex flex-wrap gap-1.5">
-                  <SatinChip selected={selectedSeatNum === ''} onClick={() => setSelectedSeatNum('')}>
-                    Auto Seat
-                  </SatinChip>
-                  {Array.from({ length: maxSeats }, (_, idx) => String(idx + 1)).map((seat) => (
-                    <SatinChip
-                      key={seat}
-                      selected={selectedSeatNum === seat}
-                      onClick={() => setSelectedSeatNum(seat)}
-                    >
-                      Seat {seat}
-                    </SatinChip>
-                  ))}
-                </div>
-              </div>
-
-              <SatinButton
-                variant="primary"
-                onClick={handleSeatInCashGame}
-                disabled={submitting || !selectedPlayer || !qrPayload || !selectedTableNum}
-                className="w-full py-3 flex items-center justify-center gap-2 font-bold"
-              >
-                {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Armchair className="w-4 h-4" />}
-                {submitting ? 'Seating Player...' : 'Seat Player In Cash Game'}
-              </SatinButton>
-            </>
-          )}
-        </div>
+        <CashierCashSeatPicker
+          tables={tables} selectedTableNum={selectedTableNum} setSelectedTableNum={setSelectedTableNum}
+          selectedSeatNum={selectedSeatNum} setSelectedSeatNum={setSelectedSeatNum}
+          selectedPlayer={selectedPlayer} qrPayload={qrPayload} submitting={submitting}
+          handleSeatInCashGame={handleSeatInCashGame}
+        />
       ) : (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="block text-xs font-semibold text-[#BDD0E2]">Payment Method</label>
-            <div className="flex flex-wrap items-center gap-1.5">
+        <div className={`${dlg.stack} ${dlg.tSpread}`}>
+          <div className={dlg.tPay}>
+            <label className={`${dlg.label} ${dlg.tLabel}`}>Payment Method</label>
+            <div className={`${dlg.toggles} ${dlg.tToggles}`}>
               <SatinChip
                 selected={rapidReg}
                 onClick={() => setRapidReg((prev) => !prev)}
                 data-testid="cashier-rapid-reg-toggle"
+                className={dlg.toggle}
               >
                 {rapidReg
                   ? `Rapid Reg: On${rapidRegCount > 0 ? ` (${rapidRegCount})` : ''}`
@@ -961,18 +886,20 @@ export default function CashierSeatAndTournamentModal({
                   userToggledSeatCardRef.current = true;
                   setAutoPrintSeatCard((prev) => !prev);
                 }}
+                className={dlg.toggle}
               >
-                <Printer className="w-3 h-3 mr-1 inline" />
+                <Printer className="w-3.5 h-3.5 shrink-0" />
                 {autoPrintSeatCard ? 'Auto-Print Seat Card: On' : 'Auto-Print Seat Card: Off'}
               </SatinChip>
             </div>
           </div>
-          <div className="flex flex-wrap gap-1.5">
+          <div className={`${dlg.methods} ${dlg.tMethods}`}>
             {CASH_TX_PAYMENT_METHOD_OPTIONS.map((pm) => (
               <SatinChip
                 key={pm.value}
                 selected={payMethod === pm.value}
                 onClick={() => setPayMethod(pm.value)}
+                className={dlg.method}
               >
                 {pm.label}
               </SatinChip>
@@ -980,10 +907,11 @@ export default function CashierSeatAndTournamentModal({
           </div>
 
           {tournaments.length === 0 ? (
-            <div className="text-center py-6 space-y-3">
-              <p className="text-sm text-[#BDD0E2]">No Open Tournaments Available For Registration.</p>
-              <SatinButton
+            <div className={`${dlg.status} ${dlg.statusColumn} ${dlg.tList}`}>
+              <p>No Open Tournaments Available For Registration.</p>
+              <SatinButton className="px-5 py-2.5"
                 variant="secondary"
+                size="lg"
                 onClick={() => {
                   onClose?.();
                   router.push('/commander/tournament-controls');
@@ -993,111 +921,63 @@ export default function CashierSeatAndTournamentModal({
               </SatinButton>
             </div>
           ) : (
-            <div className="space-y-2.5">
-              {tournaments.map((t) => {
-                const totalBuyIn = (Number(t.buyin_amount) || 0) + (Number(t.buyin_fee) || 0);
-                const regHref = selectedPlayer?.id
-                  ? `/commander/td/${encodeURIComponent(t.id)}/register?member_id=${encodeURIComponent(selectedPlayer.id)}`
-                  : `/commander/td/${encodeURIComponent(t.id)}/register`;
-                const existingEntry = playerEntryByTournament[t.id] || null;
-                const entryStatus = String(existingEntry?.status || '').toLowerCase();
-                const isEliminated = entryStatus === 'eliminated';
-                const isAlreadyActive = Boolean(existingEntry && !isEliminated && entryStatus !== 'cancelled');
-                const isSingleQuick = tournaments.length === 1 && !isAlreadyActive;
-
-                return (
-                  <div
-                    key={t.id}
-                    className="bg-[#040D18] border rounded-xl p-3.5 space-y-2.5"
-                    style={{ borderColor: isSingleQuick ? '#1054AE' : '#445E77' }}
+            <div className={`${dlg.panelStack} ${dlg.tList}`}>
+              {pendingAttempts.map((attempt) => (
+                <div
+                  key={attempt.key}
+                  role="status"
+                  data-testid="cashier-pending-registration"
+                  data-tournament-id={attempt.tournamentId}
+                  className={`${dlg.notice} ${dlg.noticeColumn}`}
+                >
+                  <p className={dlg.noticeTitle}>A Previous Registration Is Being Completed</p>
+                  <p className={dlg.noticeCopy}>
+                    {`${attempt.playerName} In ${attempt.tournamentName} Was Sent But Not Confirmed. Press Register Once To Finish It. It Will Not Be Charged Twice.`}
+                  </p>
+                </div>
+              ))}
+              {entryLookupFailed && (
+                <p role="status" data-testid="cashier-entry-lookup-failed" className={dlg.hint}>
+                  Could Not Check Existing Entries For This Player.
+                </p>
+              )}
+              {openTournaments.length === 0 && (
+                <p className={dlg.empty} data-testid="cashier-seat-tourn-none-open">
+                  No Open Tournaments Available For Registration.
+                </p>
+              )}
+              {openTournaments.map((t) => renderTournamentCard(t, false))}
+              {staleTournaments.length > 0 && (
+                <div className={`${dlg.notice} ${dlg.noticeDashed} ${dlg.noticeColumn}`} data-testid="cashier-seat-tourn-stale-group">
+                  <SatinButton
+                    variant="ghost"
+                    aria-expanded={showStaleTournaments}
+                    onClick={() => setShowStaleTournaments((prev) => !prev)}
+                    data-testid="cashier-seat-tourn-stale-toggle"
+                    className={dlg.disclosure}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold text-[#F2F7FF] truncate">{t.name || 'Tournament'}</p>
-                        <p className="text-xs text-[#BDD0E2]">
-                          Buy-In ${totalBuyIn.toLocaleString()} · {String(t.status || 'open').replace(/_/g, ' ').toUpperCase()}
-                          {isSingleQuick ? ' · 1-Tap Ready' : ''}
-                        </p>
-                        {isAlreadyActive && (
-                          <p className="text-xs font-semibold text-[#F2F7FF] mt-1">
-                            Already Entered{existingEntry.table_number && existingEntry.seat_number
-                              ? ` (Table ${existingEntry.table_number} Seat ${existingEntry.seat_number})`
-                              : ''}
-                          </p>
-                        )}
-                        {isEliminated && (
-                          <p className="text-xs font-semibold text-[#BDD0E2] mt-1">
-                            Prior Entry Eliminated - Eligible For Re-Entry
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      {isAlreadyActive ? (
-                        <>
-                          {t.allows_rebuys && (
-                            <SatinButton
-                              variant="primary"
-                              size="sm"
-                              disabled={submitting}
-                              onClick={() => handleEntryRebuyOrAddon(t, existingEntry, 'rebuy')}
-                              className="flex-1 inline-flex items-center justify-center gap-1.5 text-xs"
-                            >
-                              <RefreshCw className="w-3.5 h-3.5" /> Record Rebuy
-                            </SatinButton>
-                          )}
-                          {t.allows_addon && !existingEntry.addon_taken && (
-                            <SatinButton
-                              variant="primary"
-                              size="sm"
-                              disabled={submitting}
-                              onClick={() => handleEntryRebuyOrAddon(t, existingEntry, 'addon')}
-                              className="flex-1 inline-flex items-center justify-center gap-1.5 text-xs"
-                            >
-                              <PlusCircle className="w-3.5 h-3.5" /> Record Add-On
-                            </SatinButton>
-                          )}
-                        </>
-                      ) : (
-                        <SatinButton
-                          variant="primary"
-                          size="sm"
-                          disabled={submitting || !selectedPlayer}
-                          onClick={() => handleQuickRegisterTournament(t, { reentryOf: isEliminated ? (existingEntry?.entry_id || existingEntry?.id) : null })}
-                          className="flex-1 inline-flex items-center justify-center gap-1.5 text-xs"
-                        >
-                          {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trophy className="w-3.5 h-3.5" />}
-                          {isEliminated
-                            ? 'Confirm Re-Entry'
-                            : isSingleQuick
-                              ? 'Confirm & Register (1-Tap)'
-                              : (qrPayload ? 'Register By QR' : 'Register Player')}
-                        </SatinButton>
-                      )}
-                      <SatinButton
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => {
-                          onClose?.();
-                          router.push(regHref);
-                        }}
-                        className="inline-flex items-center justify-center gap-1.5 text-xs"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" /> Full Registration
-                      </SatinButton>
-                    </div>
-                  </div>
-                );
-              })}
-              <div className="pt-2 border-t border-[#445E77]/60 flex justify-end">
+                    <span>Past Start, Still Open ({staleTournaments.length})</span>
+                    <span>{showStaleTournaments ? 'Hide' : 'Show'}</span>
+                  </SatinButton>
+                  <p className={dlg.hint}>
+                    These Events Are More Than A Day Past Their Scheduled Start And Were Never Run Or Closed. Confirm With The Tournament Director Before Registering Anyone.
+                  </p>
+                  {showStaleTournaments && staleTournaments.map((t) => renderTournamentCard(t, true))}
+                </div>
+              )}
+              {listTruncated && (
+                <p role="status" data-testid="cashier-seat-tourn-truncated" className={dlg.hint}>
+                  Not Every Tournament Is Listed Here. Open Tournament Controls To Find One That Is Missing.
+                </p>
+              )}
+              <div className={dlg.footRow}>
                 <SatinButton
                   variant="secondary"
-                  size="sm"
                   onClick={() => {
                     onClose?.();
                     router.push('/commander/tournament-controls');
                   }}
-                  className="text-xs"
+                  className={dlg.touch}
                 >
                   Open Tournament Controls
                 </SatinButton>
@@ -1106,6 +986,7 @@ export default function CashierSeatAndTournamentModal({
           )}
         </div>
       )}
+      </div>
     </SatinDialog>
   );
 }

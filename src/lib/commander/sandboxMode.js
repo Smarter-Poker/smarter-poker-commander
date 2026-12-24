@@ -215,16 +215,72 @@ export function getSandboxSnapshot() {
  * PokerAtlas Table Captain, Bravo Poker Live, or a Standard Club CSV export.
  */
 export const MIGRATION_VENDOR_PRESETS = {
-  table_captain: {
-    id: 'table_captain',
-    label: 'PokerAtlas Table Captain CSV',
-    shortLabel: 'Table Captain',
-    description: 'Auto-Maps PokerAtlas Table Captain Player Roster & Membership Export Columns.',
+  poker_atlas: {
+    id: 'poker_atlas',
+    label: 'PokerAtlas CSV',
+    shortLabel: 'PokerAtlas',
+    description: 'Auto-Maps PokerAtlas Player, Membership And Rewards Points Export Columns.',
     sampleHeaders: [
-      'FirstName', 'LastName', 'MobilePhone', 'EmailAddress', 'MemberID',
-      'MembershipType', 'AccountStatus', 'BirthDate', 'TimeBankMinutes', 'CompBalance', 'StaffNotes',
+      'First Name', 'Last Name', 'Phone Number', 'Email', 'Player ID', 'Membership',
+      'Membership Status', 'Membership Expiration', 'Points Balance', 'Date Of Birth', 'Notes',
     ],
     headerMap: {
+      firstname: 'first_name',
+      playerfirstname: 'first_name',
+      lastname: 'last_name',
+      playerlastname: 'last_name',
+      phonenumber: 'phone',
+      phone: 'phone',
+      mobilephone: 'phone',
+      email: 'email',
+      emailaddress: 'email',
+      playerid: 'member_number',
+      pokeratlasid: 'member_number',
+      atlasid: 'member_number',
+      membernumber: 'member_number',
+      membership: 'membership_tier',
+      membershiplevel: 'membership_tier',
+      membershiptype: 'membership_tier',
+      membershipstatus: 'membership_status',
+      playerstatus: 'membership_status',
+      status: 'membership_status',
+      membershipexpiration: 'membership_expires',
+      membershipexpires: 'membership_expires',
+      expirationdate: 'membership_expires',
+      expires: 'membership_expires',
+      pointsbalance: 'starting_reward_points',
+      rewardspoints: 'starting_reward_points',
+      rewardpoints: 'starting_reward_points',
+      loyaltypoints: 'starting_reward_points',
+      points: 'starting_reward_points',
+      dateofbirth: 'date_of_birth',
+      birthdate: 'date_of_birth',
+      dob: 'date_of_birth',
+      notes: 'notes',
+      city: 'city',
+      state: 'state',
+      zip: 'zip',
+      zipcode: 'zip',
+    },
+  },
+  table_captain: {
+    id: 'table_captain',
+    label: 'TableCaptain CSV',
+    shortLabel: 'TableCaptain',
+    description: 'Auto-Maps TableCaptain Player Roster, Membership And Points Export Columns.',
+    sampleHeaders: [
+      'FirstName', 'LastName', 'MobilePhone', 'EmailAddress', 'MemberID',
+      'MembershipType', 'AccountStatus', 'MembershipExpires', 'PointsBalance', 'BirthDate', 'TimeBankMinutes', 'CompBalance', 'StaffNotes',
+    ],
+    headerMap: {
+      membershipexpires: 'membership_expires',
+      membershipexpiration: 'membership_expires',
+      expirationdate: 'membership_expires',
+      renewaldate: 'membership_expires',
+      pointsbalance: 'starting_reward_points',
+      playerpoints: 'starting_reward_points',
+      rewardpoints: 'starting_reward_points',
+      loyaltypoints: 'starting_reward_points',
       firstname: 'first_name',
       playerfirstname: 'first_name',
       fname: 'first_name',
@@ -280,12 +336,21 @@ export const MIGRATION_VENDOR_PRESETS = {
     id: 'bravo_poker',
     label: 'Bravo Poker Live CSV',
     shortLabel: 'Bravo Poker',
-    description: 'Auto-Maps Bravo Poker Live Patron Directory, Loyalty Card & Comp Export Columns.',
+    description: 'Auto-Maps Bravo Poker Live Patron Directory, Loyalty Card, Points & Comp Export Columns.',
     sampleHeaders: [
       'PatronFirstName', 'PatronLastName', 'SMSPhone', 'PatronEmail', 'BravoID',
-      'LoyaltyTier', 'PatronStatus', 'PatronDOB', 'TimeMinutes', 'CompAmt', 'PatronNotes',
+      'LoyaltyTier', 'PatronStatus', 'CardExpires', 'LoyaltyPoints', 'PatronDOB', 'TimeMinutes', 'CompAmt', 'PatronNotes',
     ],
     headerMap: {
+      cardexpires: 'membership_expires',
+      cardexpiration: 'membership_expires',
+      expirationdate: 'membership_expires',
+      loyaltyexpires: 'membership_expires',
+      loyaltypoints: 'starting_reward_points',
+      pointbalance: 'starting_reward_points',
+      pointsbalance: 'starting_reward_points',
+      bravopoints: 'starting_reward_points',
+      patronpoints: 'starting_reward_points',
       patronfirstname: 'first_name',
       firstname: 'first_name',
       first: 'first_name',
@@ -370,6 +435,10 @@ export const MIGRATION_VENDOR_PRESETS = {
       timebalance: 'time_balance_minutes',
       timebalanceminutes: 'time_balance_minutes',
       compbalance: 'comp_balance',
+      membershipexpires: 'membership_expires',
+      expirationdate: 'membership_expires',
+      startingrewardpoints: 'starting_reward_points',
+      rewardpoints: 'starting_reward_points',
       notes: 'notes',
       address: 'address',
       streetaddress: 'address',
@@ -408,8 +477,28 @@ function heuristicFallbackField(norm) {
 }
 
 /**
+ * Picks the competitor preset whose own column names match the most headers
+ * (at least three), so a PokerAtlas, Bravo or TableCaptain export maps itself
+ * on upload. Returns null when no preset is a clear match.
+ */
+export function detectVendorPreset(headers = []) {
+  if (!Array.isArray(headers) || headers.length === 0) return null;
+  const norms = headers.map(normalizeHeaderKey);
+  let best = null;
+  let bestScore = 0;
+  for (const preset of Object.values(MIGRATION_VENDOR_PRESETS)) {
+    if (preset.id === 'generic_csv') continue;
+    const sampleKeys = new Set(preset.sampleHeaders.map(normalizeHeaderKey));
+    // A header in the vendor's own sample counts double; a shared alias once.
+    const score = norms.reduce((n, h) => n + (sampleKeys.has(h) ? 2 : preset.headerMap[h] ? 1 : 0), 0);
+    if (score > bestScore) { best = preset.id; bestScore = score; }
+  }
+  return bestScore >= 6 ? best : null;
+}
+
+/**
  * Maps an array of CSV header strings to Commander member field keys using the
- * requested migration vendor preset (`table_captain`, `bravo_poker`, or `generic_csv`).
+ * requested migration vendor preset (`poker_atlas`, `table_captain`, `bravo_poker`, or `generic_csv`).
  */
 export function applyVendorPresetMapping(headers = [], presetId = 'generic_csv') {
   const preset = MIGRATION_VENDOR_PRESETS[presetId] || MIGRATION_VENDOR_PRESETS.generic_csv;
@@ -634,6 +723,198 @@ export const CERTIFICATION_DRILLS = Object.freeze([
   }),
 ]);
 
+export const SCANNER_CERTIFICATION_DRILL = Object.freeze({
+  id: 'scanner_certification',
+  title: 'QR & Socket Mobile S740 Scanner Drill',
+  role: 'Front Desk / Cage / Floor',
+  estimatedMinutes: 3,
+  description: 'Practice Member Check-In, VIP Chime, Banned/Self-Exclusion Hard-Stop, And Seat-Plaque Scans In Zero-Risk Sandbox Mode.',
+  steps: Object.freeze([
+    Object.freeze({
+      id: 'scan_active_member',
+      label: 'Scan Active Member Card',
+      instruction: 'Scan CMD-SANDBOX-ACTIVE (Jordan Taylor) To Confirm Green Flash & Chime.',
+    }),
+    Object.freeze({
+      id: 'scan_vip_member',
+      label: 'Scan VIP Member Card',
+      instruction: 'Scan CMD-SANDBOX-VIP (Morgan Reed) To Verify VIP Arpeggio & High Comp Balance.',
+    }),
+    Object.freeze({
+      id: 'scan_blocked_exclusion',
+      label: 'Trigger Compliance Hard-Stop',
+      instruction: 'Scan CMD-SANDBOX-EXCLUDED To Confirm Non-Dismissible Red Hard-Stop Modal.',
+    }),
+    Object.freeze({
+      id: 'scan_seat_plaque',
+      label: 'Verify Seat Plaque Scan',
+      instruction: 'Scan SEAT-1-4-6 To Verify 2-Scan Table Move Recognition.',
+    }),
+  ]),
+});
+
+/**
+ * Deterministic synthetic fixtures for Staff Training / Sandbox Scan Mode.
+ * Zero live API or DB writes ever occur when `isSandboxMode()` is active.
+ */
+export const SANDBOX_SCAN_FIXTURES = Object.freeze({
+  'CMD-SANDBOX-ACTIVE': Object.freeze({
+    outcome: 'ok',
+    tone: 'success',
+    member: {
+      id: 'sb-mem-01',
+      first_name: 'Jordan',
+      last_name: 'Taylor',
+      member_number: 'TRN-1001',
+      qr_code: 'CMD-SANDBOX-ACTIVE',
+      membership_tier: 'monthly',
+      membership_status: 'active',
+      time_balance_minutes: 185,
+      comp_balance: 42.5,
+      id_expiry: '2030-06-01',
+    },
+    label: 'Sandbox Active Member',
+  }),
+  'CMD-SANDBOX-VIP': Object.freeze({
+    outcome: 'ok',
+    tone: 'vip',
+    member: {
+      id: 'sb-mem-02',
+      first_name: 'Morgan',
+      last_name: 'Reed',
+      member_number: 'TRN-1002',
+      qr_code: 'CMD-SANDBOX-VIP',
+      membership_tier: 'vip',
+      membership_status: 'active',
+      time_balance_minutes: 420,
+      comp_balance: 195.0,
+      id_expiry: '2031-01-15',
+    },
+    label: 'Sandbox VIP Member',
+  }),
+  'CMD-SANDBOX-LOWTIME': Object.freeze({
+    outcome: 'ok',
+    tone: 'alert',
+    member: {
+      id: 'sb-mem-03',
+      first_name: 'Alex',
+      last_name: 'Rivera',
+      member_number: 'TRN-1003',
+      qr_code: 'CMD-SANDBOX-LOWTIME',
+      membership_tier: 'daily',
+      membership_status: 'active',
+      time_balance_minutes: 8,
+      comp_balance: 12.0,
+      id_expiry: '2024-01-01',
+    },
+    label: 'Sandbox Low Time + Expired ID',
+  }),
+  'CMD-SANDBOX-BANNED': Object.freeze({
+    outcome: 'blocked',
+    tone: 'error',
+    blockCode: 'MEMBER_BANNED',
+    member: {
+      id: 'sb-mem-90',
+      first_name: 'Training',
+      last_name: 'Banned-Test',
+      member_number: 'TRN-9001',
+      qr_code: 'CMD-SANDBOX-BANNED',
+      membership_tier: 'daily',
+      membership_status: 'banned',
+      is_banned: true,
+    },
+    label: 'Sandbox Banned Hard-Stop',
+  }),
+  'CMD-SANDBOX-EXCLUDED': Object.freeze({
+    outcome: 'blocked',
+    tone: 'error',
+    blockCode: 'SELF_EXCLUDED',
+    member: {
+      id: 'sb-mem-91',
+      first_name: 'Training',
+      last_name: 'SelfExcluded-Test',
+      member_number: 'TRN-9002',
+      qr_code: 'CMD-SANDBOX-EXCLUDED',
+      membership_tier: 'monthly',
+      membership_status: 'active',
+      self_excluded: true,
+      is_self_excluded: true,
+    },
+    label: 'Sandbox Self-Exclusion Hard-Stop',
+  }),
+  'CMD-SANDBOX-REVOKED': Object.freeze({
+    outcome: 'blocked',
+    tone: 'error',
+    blockCode: 'CARD_REVOKED',
+    member: {
+      id: 'sb-mem-92',
+      first_name: 'Training',
+      last_name: 'LostCard-Test',
+      member_number: 'TRN-9003',
+      qr_code: 'CMD-SANDBOX-REVOKED',
+      membership_tier: 'monthly',
+      membership_status: 'active',
+    },
+    label: 'Sandbox Lost/Revoked Card',
+  }),
+  'CMD-SANDBOX-VELOCITY': Object.freeze({
+    outcome: 'blocked',
+    tone: 'error',
+    blockCode: 'CARD_VELOCITY_LOCKED',
+    member: {
+      id: 'sb-mem-93',
+      first_name: 'Training',
+      last_name: 'VelocityLock-Test',
+      member_number: 'TRN-9004',
+      qr_code: 'CMD-SANDBOX-VELOCITY',
+      membership_tier: 'monthly',
+      membership_status: 'active',
+    },
+    label: 'Sandbox Velocity Anomaly Auto-Lock',
+  }),
+});
+
+/**
+ * Resolve any scanned QR/barcode into a safe synthetic Sandbox fixture when
+ * Staff Training Sandbox Mode is enabled.
+ */
+export function resolveSandboxScanFixture(rawValue) {
+  const key = String(rawValue || '').trim().toUpperCase();
+  if (SANDBOX_SCAN_FIXTURES[key]) {
+    return { ...SANDBOX_SCAN_FIXTURES[key], isSandbox: true, raw: key };
+  }
+  if (/BANNED|86/i.test(key)) return { ...SANDBOX_SCAN_FIXTURES['CMD-SANDBOX-BANNED'], isSandbox: true, raw: key };
+  if (/EXCLUD/i.test(key)) return { ...SANDBOX_SCAN_FIXTURES['CMD-SANDBOX-EXCLUDED'], isSandbox: true, raw: key };
+  if (/REVOK/i.test(key)) return { ...SANDBOX_SCAN_FIXTURES['CMD-SANDBOX-REVOKED'], isSandbox: true, raw: key };
+  if (/VELOC/i.test(key)) return { ...SANDBOX_SCAN_FIXTURES['CMD-SANDBOX-VELOCITY'], isSandbox: true, raw: key };
+  if (/VIP/i.test(key)) return { ...SANDBOX_SCAN_FIXTURES['CMD-SANDBOX-VIP'], isSandbox: true, raw: key };
+  const seatMatch = key.match(/^SEAT-([A-Z0-9_-]{1,36})-(\d{1,3})-(\d{1,2})$/);
+  if (seatMatch) {
+    return {
+      outcome: 'ok',
+      tone: 'success',
+      isSandbox: true,
+      raw: key,
+      seatPlaque: { venueId: seatMatch[1], tableNumber: Number(seatMatch[2]), seatNumber: Number(seatMatch[3]) },
+      member: {
+        id: `sandbox-seat-${seatMatch[2]}-${seatMatch[3]}`,
+        first_name: `Table ${seatMatch[2]}`,
+        last_name: `Seat ${seatMatch[3]}`,
+        member_number: key,
+        qr_code: key,
+        membership_tier: 'sandbox',
+        membership_status: 'active',
+      },
+      label: `Sandbox Seat Plaque — Table ${seatMatch[2]} Seat ${seatMatch[3]}`,
+    };
+  }
+  return {
+    ...SANDBOX_SCAN_FIXTURES['CMD-SANDBOX-ACTIVE'],
+    isSandbox: true,
+    raw: key || 'CMD-SANDBOX-ACTIVE',
+  };
+}
+
 /**
  * Pure deterministic evaluator for Guided Sandbox Staff Certification Drills.
  *
@@ -650,7 +931,8 @@ export const CERTIFICATION_DRILLS = Object.freeze([
  * }}
  */
 export function evaluateCertificationDrill(drillId, completedStepIds = []) {
-  const drill = CERTIFICATION_DRILLS.find((d) => d.id === drillId) || null;
+  const allDrills = [...CERTIFICATION_DRILLS, SCANNER_CERTIFICATION_DRILL];
+  const drill = allDrills.find((d) => d.id === drillId) || null;
   if (!drill) {
     return {
       drillId: String(drillId || ''),
@@ -706,5 +988,8 @@ export default {
   applyVendorPresetMapping,
   ROOM_STARTER_BLUEPRINTS,
   CERTIFICATION_DRILLS,
+  SCANNER_CERTIFICATION_DRILL,
+  SANDBOX_SCAN_FIXTURES,
+  resolveSandboxScanFixture,
   evaluateCertificationDrill,
 };

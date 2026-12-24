@@ -4,10 +4,22 @@
  */
 import { useState, useEffect, useCallback } from 'react';
 import { Coins, Plus, CheckCircle2, PackageCheck, XCircle, Loader2, RefreshCw } from 'lucide-react';
-import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { cageFetch as commanderFetch } from '../../../lib/commander/cageFetch';
 import { apiData } from '../../../lib/commander/apiShape';
 
-export default function ChipPreorderQueuePanel() {
+const MEMBER_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * `member` (optional) is the member selected at the cashier. When it is a
+ * real member record the new order is recorded for that member by id, so the
+ * pickup banner finds it by id and not by a shared name.
+ */
+export default function ChipPreorderQueuePanel({ venueId, member = null } = {}) {
+  const memberId = member && MEMBER_ID_RE.test(String(member.id || '')) ? String(member.id) : null;
+  const memberName = memberId
+    ? String(member.player_name || `${member.first_name || ''} ${member.last_name || ''}`).trim()
+    : '';
+  const [linkMember, setLinkMember] = useState(true);
   const [orders, setOrders] = useState([]);
   const [summary, setSummary] = useState({ requested_count: 0, racked_count: 0, total_value: 0 });
   const [loading, setLoading] = useState(true);
@@ -23,6 +35,13 @@ export default function ChipPreorderQueuePanel() {
   const [chips100, setChips100] = useState(2);
   const [submitting, setSubmitting] = useState(false);
 
+  // Selecting another member starts from that member, linked.
+  useEffect(() => {
+    setLinkMember(true);
+    if (memberId && memberName) setPlayerName(memberName);
+  }, [memberId, memberName]);
+  const sendMemberId = memberId && linkMember ? memberId : null;
+
   const loadOrders = useCallback(async () => {
     setLoading(true);
     try {
@@ -32,6 +51,8 @@ export default function ChipPreorderQueuePanel() {
         const d = apiData(json) || {};
         setOrders(Array.isArray(d.orders) ? d.orders : []);
         setSummary(d.summary || { requested_count: 0, racked_count: 0, total_value: 0 });
+      } else {
+        setNotice({ type: 'error', text: 'Could Not Load Chip Pre-Orders' });
       }
     } catch {
       setNotice({ type: 'error', text: 'Connection Error Loading Chip Pre-Orders' });
@@ -59,7 +80,9 @@ export default function ChipPreorderQueuePanel() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          venue_id: venueId,
           player_name: playerName.trim(),
+          ...(sendMemberId ? { member_id: sendMemberId } : {}),
           table_number: tableNumber ? Number(tableNumber) : 0,
           seat_number: seatNumber ? Number(seatNumber) : null,
           denominations: {
@@ -94,7 +117,7 @@ export default function ChipPreorderQueuePanel() {
       const res = await commanderFetch('/api/commander/cashier/chip-preorder', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: orderId, stage: nextStage }),
+        body: JSON.stringify({ venue_id: venueId, id: orderId, stage: nextStage }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json?.success) {
@@ -194,6 +217,17 @@ export default function ChipPreorderQueuePanel() {
               />
             </div>
           </div>
+          {memberId && (
+            <label className="flex items-center gap-2 text-xs font-semibold text-[#F2F7FF]">
+              <input
+                type="checkbox"
+                checked={linkMember}
+                onChange={(e) => setLinkMember(e.target.checked)}
+                className="w-4 h-4 accent-[#0C55C0]"
+              />
+              Record This Order For {memberName || 'The Selected Member'}
+            </label>
+          )}
           <div className="grid grid-cols-3 gap-2.5">
             <div>
               <label className="block text-xs font-semibold text-[#9FB3C8] mb-1">$5 Chips</label>
@@ -260,6 +294,11 @@ export default function ChipPreorderQueuePanel() {
                   <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-[#132A42] text-[#F2F7FF] border border-[#1054AE]/30">
                     {order.stage === 'racked' ? 'Racked' : 'Requested'}
                   </span>
+                  {!order.member_id && (
+                    <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-[#132A42] text-[#BDD0E2] border border-[#445E77]">
+                      Name Only
+                    </span>
+                  )}
                 </div>
                 <p className="text-xs text-[#9FB3C8] mt-0.5">
                   {order.table_number ? `Table ${order.table_number}` : 'Waitlist Pickup'}

@@ -23,6 +23,7 @@ import {
   toMemberDto,
 } from '../../../../../src/lib/home-games/publicGroupBoundary';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
+import { respondToHomeGamesDbError } from '../../../../../src/lib/home-games/homeGamesDbError';
 
 let _supabase = null;
 function getSupabase() {
@@ -73,6 +74,7 @@ export default async function handler(req, res) {
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
+    if (respondToHomeGamesDbError(res, err)) return;
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
@@ -150,6 +152,7 @@ async function listMembers(req, res, groupId) {
     });
   } catch (error) {
     console.warn('List members error:', error);
+    if (respondToHomeGamesDbError(res, error)) return;
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
@@ -316,6 +319,7 @@ async function joinOrInvite(req, res, groupId) {
     });
   } catch (error) {
     console.warn('Join/invite error:', error);
+    if (respondToHomeGamesDbError(res, error)) return;
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
@@ -471,6 +475,7 @@ async function updateMembership(req, res, groupId) {
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.error('[home-games/groups/[id]/members] Update membership error:', error);
+    if (respondToHomeGamesDbError(res, error)) return;
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
@@ -624,6 +629,7 @@ async function leaveOrRemove(req, res, groupId) {
   } catch (error) {
       try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Leave/remove error:', error);
+    if (respondToHomeGamesDbError(res, error)) return;
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }

@@ -13,6 +13,7 @@
 import { createClient } from '../../../../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../../src/lib/apiErrorHandler';
+import { isTableSeatPaid, unpaidSeatError } from '../../../../../../src/lib/commander/tournamentEntryPaid';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
 import { denyTableStaff } from '../../../../../../src/lib/commander/tournamentRoles';
 import { LIVE_SEAT_STATUSES } from '../../../../../../src/lib/commander/tournamentSeating';
@@ -38,7 +39,7 @@ function getSupabase() {
 
 const VERIFIABLE_STATUSES = new Set(LIVE_SEAT_STATUSES);
 const ENTRY_SELECT =
-  'id, tournament_id, player_id, player_name, table_number, seat_number, current_chips, status, metadata, rebuy_count, addon_taken';
+  'id, tournament_id, player_id, player_name, table_number, seat_number, current_chips, status, metadata, rebuy_count, addon_taken, payment_method, cashier_staff_id';
 
 function readIdempotencyKey(req, body) {
   const fromBody =
@@ -100,7 +101,7 @@ export default async function handler(req, res) {
     const [{ data: tournament, error: tErr }, { data: entry, error: eErr }] = await Promise.all([
       supabase
         .from('commander_tournaments')
-        .select('id, venue_id, name, status, starting_chips')
+        .select('id, venue_id, name, status, starting_chips, buyin_amount, buyin_fee, bounty_amount')
         .eq('id', tournamentId)
         .maybeSingle(),
       supabase
@@ -178,6 +179,25 @@ export default async function handler(req, res) {
         error: {
           code: 'ENTRY_NOT_VERIFIABLE',
           message: `Cannot Verify An Entry With Status ${entry.status}`,
+        },
+      });
+    }
+
+    if (!isTableSeatPaid(entry, tournament)) {
+      return res.status(409).json({ success: false, error: unpaidSeatError(entry.player_name) });
+    }
+
+    // The dealer verified the chair on their screen. If the player has been moved
+    // since, that tap says nothing about the chair they hold now.
+    const moved = entry.table_number != null && entry.seat_number != null
+      && ((bodyTable != null && bodyTable !== Number(entry.table_number))
+        || (bodySeat != null && bodySeat !== Number(entry.seat_number)));
+    if (moved) {
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: 'SEAT_CHANGED',
+          message: `${entry.player_name || 'This Player'} Was Moved To Table ${entry.table_number}, Seat ${entry.seat_number}. They Are Verified There.`,
         },
       });
     }
@@ -353,9 +373,11 @@ export default async function handler(req, res) {
       .eq('tournament_id', tournamentId)
       .in('status', LIVE_SEAT_STATUSES);
 
-    if (caller.access === 'device') {
+    // Moved between the read and this write: the tap no longer applies.
+    if (caller.access === 'device' || entry.table_number != null) {
       verifyUpdate = verifyUpdate.eq('table_number', finalTable);
     }
+    if (entry.seat_number != null) verifyUpdate = verifyUpdate.eq('seat_number', finalSeat);
 
     const { data: updated, error: updateErr } = await verifyUpdate
       .select(ENTRY_SELECT)

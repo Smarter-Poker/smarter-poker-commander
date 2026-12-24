@@ -20,11 +20,14 @@
  *    to recompute ITM itself. It now returns { results, summary, member }.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
+import { entryTotalPayout } from '../../../src/lib/commander/mysteryPayouts';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { buildAnnualPlayerWinLossStatement } from '../../../src/lib/commander/tournamentOperationsWave5';
+import { evaluatePlayerSelfServiceSession } from '../../../src/lib/commander/tournamentOperationsWave6';
 
 let _supabase = null;
 function getSupabase() {
@@ -73,9 +76,7 @@ export default async function handler(req, res) {
 
     // Registration stamps the venue member ID. Older app entries can still be
     // attributed by their linked player ID when no membership card was recorded.
-    let history = getSupabase()
-      .from('commander_tournament_entries')
-      .select(`
+    const BASE_SELECT = `
         id,
         tournament_id,
         player_name,
@@ -97,23 +98,40 @@ export default async function handler(req, res) {
           actual_start,
           status,
           venue_id,
-          current_entries
+          current_entries,
+          tournament_type
         )
-      `)
-      .eq('commander_tournaments.venue_id', member.venue_id)
-      .neq('status', 'cancelled');
-    history = member.user_id
-      ? history.or(`metadata->>member_id.eq.${member.id},and(metadata->>member_id.is.null,player_id.eq.${member.user_id})`)
-      : history.eq('metadata->>member_id', member.id);
-    const { data: entries, error: entriesErr } = await history
-      .order('registered_at', { ascending: false })
-      .limit(100);
+      `;
+    const buildHistoryQuery = (cols) => {
+      let q = getSupabase()
+        .from('commander_tournament_entries')
+        .select(cols)
+        .eq('commander_tournaments.venue_id', member.venue_id)
+        .neq('status', 'cancelled');
+      q = member.user_id
+        ? q.or(`metadata->>member_id.eq.${member.id},and(metadata->>member_id.is.null,player_id.eq.${member.user_id})`)
+        : q.eq('metadata->>member_id', member.id);
+      return q.order('registered_at', { ascending: false }).limit(100);
+    };
+
+    let { data: entries, error: entriesErr } = await buildHistoryQuery(
+      `bounties_collected, bounty_winnings, ${BASE_SELECT}`
+    );
+    if (
+      entriesErr &&
+      (entriesErr.code === '42703' ||
+        entriesErr.code === 'PGRST204' ||
+        /column .* does not exist/i.test(String(entriesErr.message || '')))
+    ) {
+      ({ data: entries, error: entriesErr } = await buildHistoryQuery(BASE_SELECT));
+    }
 
     if (entriesErr) {
       console.warn('Tournament results query error:', entriesErr);
       return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Fetch Results' } });
     }
 
+    const totals = new Map();
     const results = (entries || []).map(e => {
       const t = e.commander_tournaments || {};
       const buyin = Number(t.buyin_amount) || 0;
@@ -124,7 +142,10 @@ export default async function handler(req, res) {
         ? Number(e.total_invested)
         : buyin + fee;
       const payout = Number(e.payout_amount) || 0;
-      return {
+      const bountiesCollected = Math.max(0, Number(e.bounties_collected) || 0);
+      const bountyWinnings = Math.max(0, Number(e.bounty_winnings) || 0);
+      const mystery = t.tournament_type === 'mystery_bounty';
+      const result = {
         id: e.id,
         tournament_id: e.tournament_id,
         tournament_name: t.name || 'Tournament',
@@ -135,13 +156,67 @@ export default async function handler(req, res) {
         buyin_fee: fee,
         finish_position: e.finish_position || null,
         payout,
+        ...(mystery ? { total_payout: entryTotalPayout(e) } : {}),
+        bounties_collected: bountiesCollected,
+        bounty_winnings: bountyWinnings,
         status: e.status,
         rebuys: e.rebuy_count || 0,
         addon: !!e.addon_taken,
         total_invested: invested,
-        net: payout - invested,
+        net: payout + bountyWinnings - invested,
         eliminated_at: e.eliminated_at || null
       };
+      // This history is scoped to one member. Show their event total on
+      // the newest entry only. Entry values remain separate for statements.
+      if (mystery) {
+        const latest = totals.get(e.tournament_id) || result;
+        latest.tournament_total_payout = (Math.round((latest.tournament_total_payout || 0) * 100)
+          + Math.round(result.total_payout * 100)) / 100;
+        totals.set(e.tournament_id, latest);
+      }
+      return result;
+    });
+
+    const requestedTaxYear = Number(req.query.tax_year);
+    const taxYear = Number.isInteger(requestedTaxYear) && requestedTaxYear >= 2000 && requestedTaxYear <= 2100
+      ? requestedTaxYear
+      : new Date().getUTCFullYear();
+    const taxYearEntries = results
+      .filter((r) => {
+        if (!r.date) return false;
+        const parsed = new Date(r.date);
+        return !Number.isNaN(parsed.getTime()) && parsed.getUTCFullYear() === taxYear;
+      })
+      .map((r) => {
+        const baseBuyin = r.buyin_amount + r.buyin_fee;
+        const extraSpend = Math.max(0, r.total_invested - baseBuyin);
+        const rebuySpend = r.rebuys > 0 ? extraSpend : 0;
+        const addonSpend = r.rebuys === 0 && r.addon ? extraSpend : 0;
+        const buyinSpend = Math.max(0, r.total_invested - rebuySpend - addonSpend);
+        return {
+          event_date: r.date,
+          tournament_name: r.tournament_name,
+          buyin_amount: buyinSpend,
+          rebuy_amount: rebuySpend,
+          addon_amount: addonSpend,
+          bounty_payout: r.bounty_winnings,
+          payout_amount: r.payout,
+        };
+      });
+    const playerName = (entries || []).find((e) => e?.player_name)?.player_name || 'Player';
+    const wave5AnnualWinLoss = buildAnnualPlayerWinLossStatement({
+      playerName,
+      taxYear,
+      entries: taxYearEntries,
+    });
+    const wave6PlayerId = String(member.user_id || member.id);
+    const wave6SelfServiceSummary = evaluatePlayerSelfServiceSession({
+      playerId: wave6PlayerId,
+      taxYear,
+      entries: taxYearEntries.map((entryRow) => ({
+        ...entryRow,
+        player_id: wave6PlayerId,
+      })),
     });
 
     return res.status(200).json({
@@ -149,7 +224,10 @@ export default async function handler(req, res) {
       data: {
         member_id: member.id,
         results,
-        summary: summarize(results)
+        summary: summarize(results),
+        verified_career_profile: buildVerifiedCareerProfile(results),
+        wave5_annual_win_loss: wave5AnnualWinLoss,
+        wave6_self_service_summary: wave6SelfServiceSummary,
       }
     });
 
@@ -188,7 +266,7 @@ function summarize(results) {
   summary.events_played = results.length;
 
   results.forEach(r => {
-    summary.total_winnings += r.payout;
+    summary.total_winnings = Math.round((summary.total_winnings + (r.total_payout ?? r.payout)) * 100) / 100;
     summary.total_invested += r.total_invested;
     if (r.finish_position) {
       summary.finished_events += 1;
@@ -201,10 +279,55 @@ function summarize(results) {
     if (r.payout > 0) summary.cashes += 1;
   });
 
-  summary.net = summary.total_winnings - summary.total_invested;
+  summary.net = Math.round((summary.total_winnings - summary.total_invested) * 100) / 100;
   summary.itm_rate = summary.finished_events > 0
     ? Math.round((summary.cashes / summary.finished_events) * 1000) / 10
     : 0;
 
   return summary;
+}
+
+function buildVerifiedCareerProfile(results) {
+  const completed = (Array.isArray(results) ? results : []).filter((r) => {
+    if (!r) return false;
+    const entrySt = String(r.status || '').toLowerCase();
+    const tournSt = String(r.tournament_status || '').toLowerCase();
+    return tournSt === 'completed'
+      || Number(r.finish_position) > 0
+      || ['eliminated', 'cashed', 'winner'].includes(entrySt);
+  });
+
+  let totalCashes = 0;
+  let totalWins = 0;
+  let totalEarnings = 0;
+  let totalBountiesWon = 0;
+  let bestFinish = null;
+
+  for (const r of completed) {
+    const pos = Number(r.finish_position) || null;
+    const payout = Math.max(0, Number(r.payout) || 0);
+    const bountyCash = Math.max(0, Number(r.bounty_winnings) || 0);
+    const bountyCount = Math.max(0, Math.round(Number(r.bounties_collected) || 0));
+
+    if (payout > 0) totalCashes += 1;
+    if (pos === 1 || String(r.status || '').toLowerCase() === 'winner') totalWins += 1;
+    if (pos != null && (bestFinish === null || pos < bestFinish)) bestFinish = pos;
+    totalEarnings += payout + bountyCash;
+    totalBountiesWon += bountyCount;
+  }
+
+  const totalEvents = completed.length;
+  const itmPct = totalEvents > 0
+    ? Math.round((totalCashes / totalEvents) * 1000) / 10
+    : 0;
+
+  return {
+    total_events: totalEvents,
+    total_cashes: totalCashes,
+    total_wins: totalWins,
+    itm_pct: itmPct,
+    total_earnings: Math.round((totalEarnings + Number.EPSILON) * 100) / 100,
+    total_bounties_won: totalBountiesWon,
+    best_finish: bestFinish,
+  };
 }

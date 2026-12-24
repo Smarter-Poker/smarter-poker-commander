@@ -20,15 +20,42 @@ export function isPreStart(status) {
   return PRE_START_STATUSES.includes(String(status || '').toLowerCase());
 }
 
-/** Rows to void: every live buy-in/add-on, or one player's most recent buy-in. */
-export function pickRefundRows(rows, playerName) {
-  const live = (rows || []).filter((r) => r && !r.voided_at && (r.type === 'buy_in' || r.type === 'add_on'));
-  if (!playerName) return live;
-  const name = String(playerName).trim().toLowerCase();
-  const mine = live
-    .filter((r) => r.type === 'buy_in' && String(r.player_name || '').trim().toLowerCase() === name)
-    .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
-  return mine.slice(0, 1);
+const isEntryMoney = (r) => Boolean(r) && (r.type === 'buy_in' || r.type === 'add_on');
+
+/**
+ * The entry a cage row was taken for, from the two links every writer leaves:
+ * the registration charge key (a buy-in paid in several ways has one numbered
+ * row for each), or "(ID: <entry>)" closing the note. Null when
+ * the row names no entry.
+ */
+export function entryIdOfCageRow(row) {
+  const key = String(row?.idempotency_key || '').match(/^tournament_register:([0-9a-z-]+)(?::[0-9]+)?$/i);
+  if (key) return key[1].toLowerCase();
+  const note = String(row?.notes || '').match(/\(ID: ([0-9a-z-]+)\)\s*$/i);
+  return note ? note[1].toLowerCase() : null;
+}
+
+/**
+ * Rows to void: every live buy-in/add-on of the event, or, with entryId, only
+ * the rows taken for that entry. Never matched by player name (2026-12-18):
+ * two people with one name in one event had each other's buy-in voided.
+ */
+export function pickRefundRows(rows, entryId = null) {
+  const live = (rows || []).filter((r) => isEntryMoney(r) && !r.voided_at);
+  if (!entryId) return live;
+  return live.filter((r) => entryIdOfCageRow(r) === String(entryId).toLowerCase());
+}
+
+async function readEventCageRows(db, { tournamentId, venueId }) {
+  const { rows } = await readAllPages(
+    () => db
+      .from('commander_cash_transactions')
+      .select('id, type, amount, player_name, created_at, voided_at, void_reason, notes, idempotency_key')
+      .eq('tournament_id', tournamentId)
+      .eq('venue_id', venueId),
+    { maxRows: 50000 }
+  );
+  return rows;
 }
 
 /**
@@ -36,34 +63,58 @@ export function pickRefundRows(rows, playerName) {
  * caller can judge the amount (dual custody) before the void (lane CMD-C,
  * 2026-12-10). Throws when the ledger cannot be read.
  */
-export async function findTournamentRefundRows(db, { tournamentId, venueId, playerName = null }) {
-  const { rows } = await readAllPages(
-    () => db
-      .from('commander_cash_transactions')
-      .select('id, type, amount, player_name, created_at, voided_at')
-      .eq('tournament_id', tournamentId)
-      .eq('venue_id', venueId),
-    { maxRows: 50000 }
-  );
-  return pickRefundRows(rows, playerName);
+export async function findTournamentRefundRows(db, { tournamentId, venueId, entryId = null }) {
+  return pickRefundRows(await readEventCageRows(db, { tournamentId, venueId }), entryId);
 }
 
-export async function refundTournamentMoney(db, { tournamentId, venueId, playerName = null, staffId = null, reason }) {
-  const targets = await findTournamentRefundRows(db, { tournamentId, venueId, playerName });
-  if (targets.length === 0) return { voided_count: 0, refunded_amount: 0 };
+export const UNREGISTER_REFUND_REASON = 'Registration Cancelled Before Start';
+
+/**
+ * Everything a staff cancellation has to know about one entry's money:
+ *   live      rows still in the drawer, to void;
+ *   returned  rows an earlier attempt of this same cancellation already voided
+ *             (it stopped before the entry was cancelled), so a retry reports
+ *             the refund instead of "nothing to refund";
+ *   unlinked  live buy-ins under the same name that name no entry. They may or
+ *             may not be this player's, so they are never voided, only reported.
+ */
+export async function readEntryRefund(db, { tournamentId, venueId, entry }) {
+  const rows = await readEventCageRows(db, { tournamentId, venueId });
+  const id = String(entry.id).toLowerCase();
+  const name = String(entry.player_name || '').trim().toLowerCase();
+  return {
+    live: pickRefundRows(rows, id),
+    returned: rows.filter((r) => isEntryMoney(r) && r.voided_at && entryIdOfCageRow(r) === id
+      && String(r.void_reason || '').startsWith(UNREGISTER_REFUND_REASON)),
+    unlinked: name ? pickRefundRows(rows).filter((r) => entryIdOfCageRow(r) === null
+      && String(r.player_name || '').trim().toLowerCase() === name) : [],
+  };
+}
+
+export function sumRows(rows) {
+  return Math.round((rows || []).reduce((s, r) => s + (Number(r.amount) || 0), 0) * 100) / 100;
+}
+
+/** Void the given live cage rows. Returns what was voided. */
+export async function voidCageRows(db, { rows, venueId, staffId = null, reason }) {
+  if (!rows.length) return { voided_count: 0, refunded_amount: 0 };
   const nowIso = new Date().toISOString();
   const voidReason = String(reason || 'Tournament Refund').slice(0, 200);
-  const targetIds = targets.map((r) => r.id);
-  for (let i = 0; i < targetIds.length; i += 200) {
-    const chunk = targetIds.slice(i, i + 200);
-    const { error: upErr } = await db
+  const ids = rows.map((r) => r.id);
+  for (let i = 0; i < ids.length; i += 200) {
+    const { error } = await db
       .from('commander_cash_transactions')
       .update({ voided_at: nowIso, voided_by: staffId || null, void_reason: voidReason })
-      .in('id', chunk)
+      .in('id', ids.slice(i, i + 200))
       .eq('venue_id', venueId)
       .is('voided_at', null);
-    if (upErr) throw upErr;
+    if (error) throw error;
   }
-  const refunded = targets.reduce((s, r) => s + (Number(r.amount) || 0), 0);
-  return { voided_count: targets.length, refunded_amount: Math.round(refunded * 100) / 100 };
+  return { voided_count: rows.length, refunded_amount: sumRows(rows) };
+}
+
+/** Cancelling a whole event before it starts: every live buy-in goes back. */
+export async function refundTournamentMoney(db, { tournamentId, venueId, staffId = null, reason }) {
+  const rows = await findTournamentRefundRows(db, { tournamentId, venueId });
+  return voidCageRows(db, { rows, venueId, staffId, reason });
 }

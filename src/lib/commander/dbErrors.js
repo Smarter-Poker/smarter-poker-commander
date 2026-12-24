@@ -31,6 +31,21 @@
 
 export const UNIQUE_VIOLATION = '23505';
 
+/**
+ * "Someone else changed this first." A database function raises PT409 when the
+ * row moved since the caller read it, and PostgREST answers HTTP 409.
+ *
+ * It must never be 40001. PostgREST 14 reruns a request that ends in 40001
+ * with no limit, so the refusal never returns and the request keeps a pooled
+ * database connection. 40001 stays in this list only because Postgres itself
+ * can raise it. Law: staleWriteAnsweredOnce.law.test.js.
+ */
+const STALE_WRITE_CODES = new Set(['PT409', '40001']);
+
+export function isStaleWrite(error) {
+  return STALE_WRITE_CODES.has(String(error?.code || ''));
+}
+
 // Index names as created in production. Matched against the error text so the
 // message can name the real problem (a taken chair vs a taken finishing place).
 const LIVE_SEAT_INDEX = 'uq_commander_entries_live_seat';

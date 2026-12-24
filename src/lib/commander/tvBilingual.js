@@ -56,6 +56,7 @@ export const TV_ES_DICTIONARY = Object.freeze({
   'no qualifying high hand': 'Sin Mano Alta Calificada',
   'no high hand posted yet': 'Sin Mano Alta Registrada',
   'dealer rotation': 'Rotacion De Repartidores',
+  'feeder list': 'Lista De Alimentacion',
   'dealers on duty': 'Repartidores En Turno',
   'at tables': 'En Mesas',
   'on break': 'En Descanso',
@@ -63,6 +64,9 @@ export const TV_ES_DICTIONARY = Object.freeze({
   'push string': 'Orden De Rotacion',
   'push due': 'Cambio Pendiente',
   'push due now': 'Cambio Ahora',
+  'late push': 'Cambio Atrasado',
+  'double down': 'Doble Turno',
+  'triple down': 'Triple Turno',
   'on deck': 'Siguiente',
   'next up': 'Siguiente',
   'no dealers at tables': 'Sin Repartidores En Mesas',
@@ -96,6 +100,11 @@ export const TV_ES_DICTIONARY = Object.freeze({
   'no waitlist players': 'Sin Jugadores En Espera',
   'seat open': 'Asiento Disponible',
   waiting: 'En Espera',
+  game: 'Juego',
+  games: 'Juegos',
+  'est. wait': 'Espera Est.',
+  'n/a': 'N/D',
+  'please wait for your name to be called before taking a seat.': 'Espere A Que Llamen Su Nombre Antes De Tomar Asiento.',
   leaderboard: 'Tabla De Posiciones',
   'room boards': 'Tablas De Sala',
   'poy standings': 'Clasificacion Del Ano',
@@ -292,6 +301,9 @@ export function tvTranslate(en, locale = 'en') {
 
   m = /^Next\s+Push\s+In\s+(\d+)\s+Min$/i.exec(trimmed);
   if (m) return matchCasing(trimmed, `Proximo Cambio En ${m[1]} Min`);
+
+  m = /^(\d+\+?)\s+Downs\s+In\s+A\s+Row$/i.exec(trimmed);
+  if (m) return matchCasing(trimmed, `${m[1]} Turnos Seguidos`);
 
   m = /^Table\s+(\d+)$/i.exec(trimmed);
   if (m) return matchCasing(trimmed, `Mesa ${m[1]}`);

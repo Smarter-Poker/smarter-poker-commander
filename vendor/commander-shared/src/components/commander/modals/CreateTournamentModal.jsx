@@ -36,6 +36,8 @@ import {
   normalizeShotClockConfig,
   validateStructurePreflight,
   computeFinancialProForma,
+  JURISDICTION_COMPLIANCE_PRESETS,
+  applyJurisdictionCompliancePreset,
 } from '../../../lib/commander/tournamentAnalytics';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { toDateTimeLocalValue } from '../../../lib/commander/businessDate';
@@ -177,6 +179,9 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
   const [headsUpHalveMinutes, setHeadsUpHalveMinutes] = useState(true);
   const [mysteryActivationMode, setMysteryActivationMode] = useState('itm');
   const [lowStackBbWarning, setLowStackBbWarning] = useState(10);
+  const [jurisdictionPreset, setJurisdictionPreset] = useState('');
+  const [bubbleProtectionEnabled, setBubbleProtectionEnabled] = useState(false);
+  const [freerollMinCashHours, setFreerollMinCashHours] = useState(0);
 
   // Club Page sync
   const [postToClubPage, setPostToClubPage] = useState(true);
@@ -281,6 +286,9 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
     setHeadsUpHalveMinutes(template.heads_up_halve_minutes !== false);
     setMysteryActivationMode(template.mystery_activation_mode || 'itm');
     setLowStackBbWarning(template.low_stack_bb_warning || 10);
+    setJurisdictionPreset(template.jurisdiction_preset || '');
+    setBubbleProtectionEnabled(Boolean(template.bubble_protection_enabled));
+    setFreerollMinCashHours(template.freeroll_min_cash_hours || 0);
     setStep(2);
   }
 
@@ -407,6 +415,11 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
             heads_up_halve_minutes: Boolean(headsUpHalveMinutes),
           },
           low_stack_bb_warning: Number(lowStackBbWarning) || 10,
+          bubble_protection_enabled: Boolean(bubbleProtectionEnabled),
+          ...(Number(freerollMinCashHours) > 0
+            ? { freeroll_qualification: { min_cash_hours: Number(freerollMinCashHours) } }
+            : {}),
+          ...(jurisdictionPreset ? applyJurisdictionCompliancePreset(jurisdictionPreset, {}) : {}),
           ...(tournamentType === 'mystery_bounty'
             ? { mystery_bounty_activation: mysteryActivationMode || 'itm' }
             : {}),
@@ -1278,6 +1291,43 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
                   </select>
                 </div>
               )}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-[#1E3A5F]">
+                <div>
+                  <label className="text-[11px] text-[#9FB3C8]">Jurisdiction Compliance</label>
+                  <select
+                    value={jurisdictionPreset}
+                    onChange={(e) => setJurisdictionPreset(e.target.value)}
+                    className="cmd-input w-full h-8 text-xs px-2 mt-0.5"
+                  >
+                    <option value="">Standard TDA Rules</option>
+                    {JURISDICTION_COMPLIANCE_PRESETS.map((jp) => (
+                      <option key={jp.id} value={jp.id}>{jp.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[11px] text-[#9FB3C8]">Min Cash Hours Gate</label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="200"
+                    value={freerollMinCashHours}
+                    onChange={(e) => setFreerollMinCashHours(parseInt(e.target.value, 10) || 0)}
+                    placeholder="0 (Open)"
+                    className="cmd-input w-full h-8 text-xs text-center mt-0.5"
+                  />
+                </div>
+                <div className="flex items-end">
+                  <label className="flex items-center gap-1.5 text-xs text-white cursor-pointer pb-1.5">
+                    <input
+                      type="checkbox"
+                      checked={bubbleProtectionEnabled}
+                      onChange={(e) => setBubbleProtectionEnabled(e.target.checked)}
+                    />
+                    Early-Bird Bubble Protection
+                  </label>
+                </div>
+              </div>
               <div className="text-[11px] text-[#9FB3C8] flex flex-wrap gap-3 pt-1 border-t border-[#1E3A5F]">
                 <span>Pro-Forma ({proForma.base.entries} Entries): <strong className="text-white">{formatTournamentCurrency(proForma.base.projectedNetHouseProfit, currency)} Net</strong></span>
                 <span>Fee Revenue: <strong className="text-white">{formatTournamentCurrency(proForma.base.houseFeeRevenue, currency)}</strong></span>

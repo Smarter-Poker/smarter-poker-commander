@@ -12,13 +12,15 @@ process.env.COMMANDER_STAFF_SESSION_SECRET = 'c2-test-staff-session-secret';
 process.env.SUPABASE_SERVICE_ROLE_KEY = 'c2-test-service-key';
 
 let db = makeDb();
-let limiter = () => ({ allowed: true });
+let limiter = () => ({ ok: true });
 const client = () => ({
   from: (t) => db.client.from(t), rpc: (f, p) => db.client.rpc(f, p), auth: { getUser: (t) => db.client.auth.getUser(t) },
 });
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => client() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => client() }));
-vi.mock('../../src/lib/commander/rateLimit', () => ({ checkMemoryRateLimit: (...a) => limiter(...a) }));
+// The route counts through apiRateLimit's rateLimit since LOAD-MODEL-CARD-ROOM-1
+// (publicRoomBudget.mjs); provenCallerKey stays real.
+vi.mock('../../src/lib/apiRateLimit', async (importOriginal) => ({ ...(await importOriginal()), rateLimit: (...a) => limiter(...a) }));
 vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: vi.fn() }));
 
 const { signStaffSession, verifyWaitlistSelfToken } = await import('../../src/lib/commander/auth');
@@ -38,7 +40,7 @@ const staffHeader = (row) => JSON.stringify(signStaffSession({ id: row.id, venue
 
 function seed() {
   db = makeDb();
-  limiter = () => ({ allowed: true });
+  limiter = () => ({ ok: true });
   db.on('commander_staff', staffRows([FRONT_DESK_A]));
   db.on('commander_members', (calls, op) => {
     if (op !== 'select') return { data: null, error: null };

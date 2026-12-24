@@ -12,6 +12,9 @@
  * Internal bookkeeping tags such as [MEMBER:<uuid>] and [IDEM:<key>] are for
  * the code only; stripInternalTags() removes them before staff see a note.
  */
+import { resolveMemberCashTag, placeMemberTag } from './cashMemberTag';
+
+
 export const PROMO_PAYOUT_PREFIX = '[PROMO PAYOUT]';
 
 const LEADING_KIND_TAG_RE = /^\s*\[(CHIP FILL|TABLE CREDIT|PROMO PAYOUT)\]\s*/i;
@@ -39,6 +42,10 @@ function roundMoney(value) {
 /**
  * Record a promotion prize paid out of the cage. Idempotent on sourceKey:
  * the same payout is never written twice (unique idempotency_key).
+ * `memberId` / `playerId` name the one winner when there is one: the row then
+ * carries the member tag the database confirms for this venue (cashMemberTag.js),
+ * placed after the "[PROMO PAYOUT]" prefix. A split payout with several
+ * winners passes neither. A failed tag lookup writes nothing.
  * Returns { recorded, duplicate, error, row }.
  */
 export async function recordPromoPayout(supabase, {
@@ -50,10 +57,19 @@ export async function recordPromoPayout(supabase, {
   staffId = null,
   tableNumber = null,
   paymentMethod = 'cash',
+  memberId = null,
+  playerId = null,
 } = {}) {
   const amt = roundMoney(amount);
   if (!supabase || !venueId || !sourceKey || !(amt > 0)) {
     return { recorded: false, duplicate: false, error: null, row: null };
+  }
+  let memberTag = '';
+  try {
+    memberTag = await resolveMemberCashTag(supabase, venueId, { memberId, playerId });
+  } catch (tagError) {
+    console.error('[cageTags] promo payout member tag lookup failed:', tagError?.message || tagError);
+    return { recorded: false, duplicate: false, error: tagError, row: null };
   }
   const parsedTable = Number.parseInt(tableNumber, 10);
   const { data, error } = await supabase
@@ -66,7 +82,7 @@ export async function recordPromoPayout(supabase, {
       amount: amt,
       payment_method: paymentMethod,
       processed_by: staffId || null,
-      notes: `${PROMO_PAYOUT_PREFIX} ${String(label || 'Promotion Payout').trim()}`.slice(0, 500),
+      notes: placeMemberTag(`${PROMO_PAYOUT_PREFIX} ${String(label || 'Promotion Payout').trim()}`, memberTag, { maxLength: 500 }),
       idempotency_key: `promo-payout:${sourceKey}`,
     })
     .select('id')

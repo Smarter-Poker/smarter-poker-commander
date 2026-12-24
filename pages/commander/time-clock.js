@@ -1,6 +1,7 @@
+import CobaltWorkspace, { CobaltMetrics, CobaltSection } from '../../src/components/commander/shared/CobaltWorkspace';
 /**
  * Commander - Staff Time Clock
- * 4-Digit PIN Keypad + Camera/Manual QR Clock-In/Out, Break Tracking,
+ * Badge Scan Then 4-Digit PIN To Clock In, PIN Or Badge To Clock Out, Break Tracking,
  * Manager Timecard Corrections & Force Clock-Out, Pay-Period Overtime & CSV Export.
  * NO EMOJIS - Lucide icons only. #SMARTERDESIGN compliant.
  */
@@ -40,13 +41,14 @@ import { SatinButton, SatinChip } from '../../src/components/commander/shared/Sa
 import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../src/lib/commander/apiShape';
 import { browserTimeZone, businessDateKey, zonedParts } from '../../src/lib/commander/businessDate';
 import useClientNow from '../../src/hooks/useClientNow';
+import useEscapeToClose from '../../src/hooks/useEscapeToClose';
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 import {
   HARDWARE_SCAN_EVENT,
-  isHardwareWedgeBurstActive,
   isMemberCardScan,
   isStaffBadgeScan,
 } from '../../src/lib/commander/hardwareWedge';
+import { PIN_PAD_KEYS, usePinPadKeys } from '../../src/lib/commander/usePinPadKeys';
 import { playScanTone, recordScanTelemetry } from '../../src/lib/commander/scanFeedback';
 
 const TokePoolModal = dynamic(
@@ -103,6 +105,9 @@ export function formatShiftDuration(hours, isClosed = true) {
   return h > 0 ? `${h}h ${m}m` : `${m}m`;
 }
 
+// How long a scanned badge waits for its PIN before the clock forgets it.
+const BADGE_HOLD_MS = 45 * 1000;
+
 export default function TimeClock() {
   const router = useRouter();
   useEffect(() => { busEmit.sessionStart('commander-time-clock'); }, []);
@@ -130,6 +135,12 @@ export default function TimeClock() {
   const [punchAction, setPunchAction] = useState('auto'); // 'auto' | 'break_start' | 'break_end'
   const [pinDigits, setPinDigits] = useState('');
   const [manualQR, setManualQR] = useState('');
+  // Clock-in is badge first, then that person's PIN. The scanned badge waits
+  // here for its PIN; it is dropped after BADGE_HOLD_MS so the next person at
+  // the clock never types a PIN against someone else's badge.
+  const [pendingBadge, setPendingBadge] = useState(null); // { code, staffName }
+  const pendingBadgeRef = useRef(null);
+  const pendingBadgeTimerRef = useRef(null);
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
   const forceClockOutRef = useRef(false);
@@ -278,8 +289,38 @@ export default function TimeClock() {
     };
   }, [stopCamera]);
 
+  const clearPendingBadge = useCallback(() => {
+    if (pendingBadgeTimerRef.current) {
+      clearTimeout(pendingBadgeTimerRef.current);
+      pendingBadgeTimerRef.current = null;
+    }
+    pendingBadgeRef.current = null;
+    setPendingBadge(null);
+  }, []);
+
+  const holdBadgeForPin = useCallback((code, staffName) => {
+    if (pendingBadgeTimerRef.current) clearTimeout(pendingBadgeTimerRef.current);
+    const held = { code, staffName: staffName || 'Staff' };
+    pendingBadgeRef.current = held;
+    setPendingBadge(held);
+    pendingBadgeTimerRef.current = setTimeout(() => {
+      pendingBadgeTimerRef.current = null;
+      pendingBadgeRef.current = null;
+      setPendingBadge(null);
+      setPinDigits('');
+    }, BADGE_HOLD_MS);
+  }, []);
+
+  useEffect(() => () => {
+    if (pendingBadgeTimerRef.current) clearTimeout(pendingBadgeTimerRef.current);
+  }, []);
+
   // Unified punch handler (PIN or QR) with double-submit lock & real error surfacing
-  const handlePunch = useCallback(async ({ qr_code, pin_code, actionOverride }) => {
+  const handlePunch = useCallback(async ({ qr_code: scannedCode, pin_code, actionOverride }) => {
+    // A new badge scan replaces a waiting one; a PIN is sent with the badge it follows.
+    if (scannedCode) clearPendingBadge();
+    const heldBadge = !scannedCode && pin_code ? pendingBadgeRef.current : null;
+    const qr_code = scannedCode || heldBadge?.code || null;
     const vid = venueIdRef.current;
     if (!vid) {
       setError('Venue Session Not Ready. Please Refresh.');
@@ -310,6 +351,7 @@ export default function TimeClock() {
         setScanResult(resultData);
         setPinDigits('');
         setManualQR('');
+        clearPendingBadge();
         playScanTone('success');
         if (qr_code) {
           recordScanTelemetry({
@@ -325,10 +367,20 @@ export default function TimeClock() {
         fetchEntries();
         if (resultTimerRef.current) clearTimeout(resultTimerRef.current);
         resultTimerRef.current = setTimeout(() => setScanResult(null), 5000);
+      } else if (data?.code === 'PIN_REQUIRED' && scannedCode) {
+        // Step one of a clock-in: the badge is good, now it needs its PIN.
+        playScanTone('success');
+        stopCamera();
+        setManualQR('');
+        setPinDigits('');
+        holdBadgeForPin(scannedCode, asObject(data?.data).staff_name);
+        setPunchMode('pin');
       } else {
         playScanTone('error');
         setError(extractError(data, `Failed To Process Punch (${res.status})`));
         if (pin_code) setPinDigits('');
+        // A PIN alone cannot clock in: take them to the badge step.
+        if (data?.code === 'BADGE_REQUIRED') setPunchMode('qr');
       }
     } catch {
       setError('Network Error. Please Try Again.');
@@ -336,7 +388,7 @@ export default function TimeClock() {
       submittingRef.current = false;
       setSubmitting(false);
     }
-  }, [punchAction, fetchEntries]);
+  }, [punchAction, fetchEntries, clearPendingBadge, holdBadgeForPin, stopCamera]);
 
   const handlePunchRef = useRef(handlePunch);
   useEffect(() => {
@@ -442,27 +494,22 @@ export default function TimeClock() {
     });
   }, []);
 
-  // Keyboard support for PIN keypad when PIN tab is active and no input/modal is open
-  // Guarded by isHardwareWedgeBurstActive() so STAFF-<venueId>-... QR bursts never auto-submit digits as a PIN!
-  useEffect(() => {
-    if (punchMode !== 'pin' || editingEntry || showTokePoolModal) return undefined;
-    const onKeyDown = (e) => {
-      if (isHardwareWedgeBurstActive()) return;
-      const tag = (e.target?.tagName || '').toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
-      if (/^[0-9]$/.test(e.key)) {
-        e.preventDefault();
-        appendPinDigit(e.key);
-      } else if (e.key === 'Backspace') {
-        e.preventDefault();
-        setPinDigits((prev) => prev.slice(0, -1));
-      } else if (e.key === 'Escape') {
-        setPinDigits('');
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [punchMode, editingEntry, showTokePoolModal, appendPinDigit]);
+  // Keyboard support for the PIN keypad when the PIN tab is active and no modal is open.
+  // A badge or card scan never leaves digits here and never punches the clock (usePinPadKeys).
+  const pinPadActive = punchMode === 'pin' && !editingEntry && !showTokePoolModal;
+  usePinPadKeys({
+    active: pinPadActive,
+    busy: submitting,
+    digits: pinDigits,
+    onDigits: (next) => { setError(''); setPinDigits(next); },
+    onSubmit: (pin) => handlePunchRef.current({ pin_code: pin }),
+    autoSubmit: true,
+    restart: Boolean(error),
+  });
+  useEscapeToClose([
+    [pinPadActive && pinDigits.length > 0, () => setPinDigits('')],
+    [pinPadActive && Boolean(pendingBadge), () => clearPendingBadge()],
+  ]);
 
   const handleManualSubmit = (e) => {
     e.preventDefault();
@@ -553,10 +600,10 @@ export default function TimeClock() {
       entry.staff_name || 'Unknown',
       formatRole(entry.staff_role),
       entry.clock_in ? new Date(entry.clock_in).toLocaleString() : '',
-      entry.clock_out ? new Date(entry.clock_out).toLocaleString() : 'On Shift',
+      entry.clock_out ? new Date(entry.clock_out).toLocaleString() : entry.is_forgotten ? 'Never Clocked Out' : 'On Shift',
       String(entry.break_minutes || 0),
       entry.hours_worked !== null && entry.hours_worked !== undefined ? String(entry.hours_worked) : '',
-      entry.clock_out ? 'Completed' : entry.on_break ? 'On Break' : 'On Shift',
+      entry.clock_out ? 'Completed' : entry.is_forgotten ? 'Never Clocked Out' : entry.on_break ? 'On Break' : 'On Shift',
       entry.clean_notes || '',
     ]);
 
@@ -595,6 +642,10 @@ export default function TimeClock() {
     return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   };
 
+  const formatDayAndTime = (iso) => new Date(iso).toLocaleString([], {
+    weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+  });
+
   const getLiveElapsedLabel = (entry) => {
     if (!nowMs || !entry.clock_in) return 'On Shift';
     const startMs = new Date(entry.clock_in).getTime();
@@ -613,10 +664,13 @@ export default function TimeClock() {
   if (!staff) {
     return (
       <CommanderLayout title="Time Clock | Club Commander" backHref="/commander/dashboard?card=staff">
+      <CobaltWorkspace section="staff">
         <div className="cmd-page flex items-center justify-center min-h-[60vh]">
           <div className="animate-pulse text-[#BDD0E2] text-sm">Loading Time Clock...</div>
         </div>
-      </CommanderLayout>
+
+      </CobaltWorkspace>
+    </CommanderLayout>
     );
   }
 
@@ -630,19 +684,23 @@ export default function TimeClock() {
           : 'Break Ended'
     : '';
 
+  // Only a manager can enter the time, so only a manager gets the list.
+  const forgottenShifts = isManager ? entries.filter((entry) => entry.is_forgotten) : [];
+
   const isPositiveResult = scanResult && (scanResult.action === 'clock_in' || scanResult.action === 'break_end');
 
   return (
     <CommanderLayout title="Time Clock | Club Commander" backHref="/commander/dashboard?card=staff">
+      <CobaltWorkspace section="staff">
       <SEOHead title="Commander - Time Clock" description="Staff Clock-In And Clock-Out" noindex={true} />
 
       <div className="cmd-page">
         <PageBar
           title="Time Clock"
-          summary="Staff Clock In, Clock Out, And Log Meal Breaks Using Their 4-Digit PIN Keypad Or Staff QR Badge. Managers Can Force Clock-Out Open Shifts, Edit Timecards, Review Overtime, And Export Payroll CSV."
+          summary="Staff Clock In By Scanning Their Badge And Then Entering Their 4-Digit PIN. Clocking Out And Meal Breaks Take A PIN Or A Badge. Managers Can Force Clock-Out Open Shifts, Edit Timecards, Review Overtime, And Export Payroll CSV."
           status={staff.venue_name || 'Venue'}
           className="cmd-header-bar px-4 py-1.5"
-          innerClassName="max-w-3xl mx-auto"
+          innerClassName="max-w-6xl mx-auto"
         >
           <div className="flex items-center gap-2 ml-auto flex-wrap">
             <SatinButton
@@ -666,38 +724,14 @@ export default function TimeClock() {
           </div>
         </PageBar>
 
-        <main className="max-w-3xl mx-auto px-4 py-6 space-y-6">
+        <main className="max-w-6xl mx-auto px-4 py-6 space-y-6">
           {/* Summary Cards */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="cmd-panel p-3 text-center">
-              <Users className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
-              <div className="text-xl font-bold text-white">{loading && entries.length === 0 ? '--' : summary.on_shift}</div>
-              <div className="text-xs text-[#BDD0E2]">On Shift</div>
-            </div>
-            <div className="cmd-panel p-3 text-center">
-              <Coffee className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
-              <div className="text-xl font-bold text-white">{loading && entries.length === 0 ? '--' : (summary.on_break || 0)}</div>
-              <div className="text-xs text-[#BDD0E2]">On Break</div>
-            </div>
-            <div className="cmd-panel p-3 text-center">
-              <Timer className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
-              <div className="text-xl font-bold text-white">{loading && entries.length === 0 ? '--' : `${summary.total_hours}h`}</div>
-              <div className="text-xs text-[#BDD0E2]">Total Hours</div>
-            </div>
-            <div className="cmd-panel p-3 text-center">
-              <UserCheck className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
-              <div className="text-xl font-bold text-white">
-                {loading && entries.length === 0 ? '--' : summary.overtime_hours > 0 ? (
-                  <span className="text-[#EF4444]">{summary.overtime_hours}h</span>
-                ) : (
-                  summary.total_entries
-                )}
-              </div>
-              <div className="text-xs text-[#BDD0E2]">
-                {summary.overtime_hours > 0 ? 'Overtime Hours' : 'Shift Entries'}
-              </div>
-            </div>
-          </div>
+          <CobaltMetrics items={[
+            { label: 'On Shift', value: loading && entries.length === 0 ? '--' : summary.on_shift, icon: Users },
+            { label: 'On Break', value: loading && entries.length === 0 ? '--' : (summary.on_break || 0), icon: Coffee },
+            { label: 'Total Hours', value: loading && entries.length === 0 ? '--' : `${summary.total_hours}h`, icon: Timer },
+            { label: summary.overtime_hours > 0 ? 'Overtime Hours' : 'Shift Entries', value: loading && entries.length === 0 ? '--' : summary.overtime_hours > 0 ? `${summary.overtime_hours}h` : summary.total_entries, icon: UserCheck, tone: summary.overtime_hours > 0 ? 'danger' : undefined },
+          ]} />
 
           {/* Scan / Punch Result Banner */}
           {scanResult && (
@@ -741,6 +775,9 @@ export default function TimeClock() {
                     scanResult.clock_out || scanResult.break_ended_at || scanResult.break_start || scanResult.clock_in
                   )}
                 </div>
+                {scanResult.forgotten_shift && (
+                  <div className="text-xs text-[#BDD0E2] mt-0.5">Your Last Shift Was Never Clocked Out. A Manager Will Enter The Time.</div>
+                )}
               </div>
             </div>
           )}
@@ -764,8 +801,35 @@ export default function TimeClock() {
             </div>
           )}
 
+          {forgottenShifts.length > 0 && (
+            <CobaltSection title={`Forgotten Shifts (${forgottenShifts.length})`} icon={AlertCircle} data-testid="forgotten-shifts">
+              <p className="text-xs text-[#BDD0E2] mb-3">
+                These Were Never Clocked Out And Are Not Paid Yet. Enter The Time Each Person Left. They Can Still Clock In Today.
+              </p>
+              <ul className="divide-y divide-[#2A4560]">
+                {forgottenShifts.map((entry) => (
+                  <li key={entry.id} className="py-2.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-[#F2F7FF] truncate">{entry.staff_name}</div>
+                      <div className="text-xs text-[#BDD0E2]">Clocked In {formatDayAndTime(entry.clock_in)}</div>
+                    </div>
+                    <SatinButton
+                      variant="primary"
+                      size="sm"
+                      onClick={() => setEditingEntry(entry)}
+                      aria-label={`Enter Clock-Out Time For ${entry.staff_name}`}
+                      className="px-3 text-xs font-semibold flex-shrink-0"
+                    >
+                      Enter Time
+                    </SatinButton>
+                  </li>
+                ))}
+              </ul>
+            </CobaltSection>
+          )}
+
           {/* Punch Terminal Panel (PIN Keypad + Camera/Manual QR) */}
-          <div className="cmd-panel p-5 space-y-5">
+          <CobaltSection title="Staff Clock" icon={Clock} data-cobalt-punch-terminal="">
             {/* Mode Switcher Tabs */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#445E77] pb-4">
               <div className="inline-flex rounded-xl bg-[#040D18] border border-[#445E77] p-1 gap-1" role="tablist" aria-label="Punch Method">
@@ -775,6 +839,7 @@ export default function TimeClock() {
                   role="tab"
                   aria-selected={punchMode === 'pin'}
                   onClick={() => { stopCamera(); setPunchMode('pin'); setError(''); }}
+                  data-testid="time-clock-pin-tab"
                   className="px-4 py-2 text-sm font-semibold flex items-center gap-2"
                 >
                   <KeyRound className="w-4 h-4" />
@@ -786,6 +851,7 @@ export default function TimeClock() {
                   role="tab"
                   aria-selected={punchMode === 'qr'}
                   onClick={() => { setPunchMode('qr'); setError(''); }}
+                  data-testid="time-clock-badge-tab"
                   className="px-4 py-2 text-sm font-semibold flex items-center gap-2"
                 >
                   <ScanLine className="w-4 h-4" />
@@ -814,16 +880,44 @@ export default function TimeClock() {
 
             {punchMode === 'pin' ? (
               <div className="max-w-xs mx-auto text-center space-y-4">
-                <div>
-                  <h2 className="text-base font-bold text-white">Enter Your 4-Digit Staff PIN</h2>
-                  <p className="text-xs text-[#BDD0E2] mt-0.5">
-                    {punchAction === 'break_start'
-                      ? 'Starts An Unpaid Meal Or Rest Break'
-                      : punchAction === 'break_end'
-                        ? 'Ends Your Active Break And Resumes Shift'
-                        : 'Automatically Clocks You In Or Out'}
-                  </p>
-                </div>
+                {pendingBadge ? (
+                  <div data-testid="time-clock-badge-held" role="status" aria-live="polite">
+                    <p className="text-xs font-semibold text-[#9FB3C8]">Badge Scanned</p>
+                    <h2 className="text-lg font-bold text-white">{pendingBadge.staffName}</h2>
+                    <p className="text-xs text-[#BDD0E2] mt-0.5">Enter Your 4-Digit PIN To Clock In</p>
+                    <SatinButton
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => { clearPendingBadge(); setPinDigits(''); setError(''); }}
+                      className="min-h-11 mt-1 px-3 text-xs font-semibold"
+                    >
+                      Not You? Start Over
+                    </SatinButton>
+                  </div>
+                ) : (
+                  <div>
+                    <h2 className="text-base font-bold text-white">Enter Your 4-Digit Staff PIN</h2>
+                    <p className="text-xs text-[#BDD0E2] mt-0.5">
+                      {punchAction === 'break_start'
+                        ? 'Starts An Unpaid Meal Or Rest Break'
+                        : punchAction === 'break_end'
+                          ? 'Ends Your Active Break And Resumes Shift'
+                          : 'Clocks You Out'}
+                    </p>
+                    {punchAction === 'auto' && (
+                      <SatinButton
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => { setPunchMode('qr'); setError(''); }}
+                        data-testid="time-clock-scan-first"
+                        className="min-h-11 mt-2 px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+                      >
+                        <ScanLine className="w-3.5 h-3.5" />
+                        Clocking In? Scan Your Badge First
+                      </SatinButton>
+                    )}
+                  </div>
+                )}
 
                 {/* 4 PIN Indicator Dots */}
                 <div className="flex items-center justify-center gap-4 py-2" role="group" aria-label="PIN Entry Progress">
@@ -840,7 +934,7 @@ export default function TimeClock() {
                 </div>
 
                 {/* Tablet 3x4 Touch Keypad */}
-                <div className="grid grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-3 gap-2.5" {...PIN_PAD_KEYS}>
                   {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
                     <SatinButton
                       key={digit}
@@ -921,7 +1015,11 @@ export default function TimeClock() {
                     </div>
                     <div>
                       <h2 className="text-base font-bold text-white">Scan Staff QR Badge</h2>
-                      <p className="text-xs text-[#BDD0E2]">Hold Your Printed Badge Up To The Camera</p>
+                      <p className="text-xs text-[#BDD0E2]">
+                        {punchAction === 'auto'
+                          ? 'To Clock In, Scan Your Badge And Then Enter Your PIN'
+                          : 'Hold Your Printed Badge Up To The Camera'}
+                      </p>
                     </div>
                     <button
                       type="button"
@@ -958,7 +1056,7 @@ export default function TimeClock() {
                 </div>
               </div>
             )}
-          </div>
+          </CobaltSection>
 
           {/* Pay-Period / Date Range Bar */}
           <div className="cmd-panel p-4 space-y-3">
@@ -983,7 +1081,7 @@ export default function TimeClock() {
               <button
                 type="button"
                 onClick={() => fetchEntries()}
-                className="text-xs text-[#F2F7FF] hover:underline inline-flex items-center gap-1 font-semibold"
+                className="min-h-11 text-xs text-[#F2F7FF] hover:underline inline-flex items-center gap-1 font-semibold"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 Refresh
@@ -1152,6 +1250,8 @@ export default function TimeClock() {
                         >
                           {entry.clock_out
                             ? formatShiftDuration(entry.hours_worked, true)
+                            : entry.is_forgotten
+                            ? 'Never Clocked Out'
                             : entry.on_break
                               ? `On Break (${getLiveElapsedLabel(entry)})`
                               : `On Shift (${getLiveElapsedLabel(entry)})`}
@@ -1160,7 +1260,7 @@ export default function TimeClock() {
 
                       {isManager && (
                         <div className="flex items-center gap-1.5">
-                          {!entry.clock_out && (
+                          {!entry.clock_out && !entry.is_forgotten && (
                             <SatinButton
                               variant="danger"
                               size="sm"
@@ -1208,6 +1308,8 @@ export default function TimeClock() {
           onClose={() => setShowTokePoolModal(false)}
         />
       )}
+
+      </CobaltWorkspace>
     </CommanderLayout>
   );
 }
@@ -1241,6 +1343,10 @@ function EditTimecardModal({ entry, onClose, onSave }) {
     }
     if (outDate && Number.isNaN(outDate.getTime())) {
       setError('Invalid Clock-Out Time');
+      return;
+    }
+    if (!outDate && entry.is_forgotten) {
+      setError('Enter The Time They Left');
       return;
     }
     if (outDate && outDate.getTime() < inDate.getTime()) {
@@ -1303,7 +1409,7 @@ function EditTimecardModal({ entry, onClose, onSave }) {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-white mb-1">Clock-Out Time (Leave Blank If On Shift)</label>
+            <label className="block text-sm font-medium text-white mb-1">{entry.is_forgotten ? 'Time They Left' : 'Clock-Out Time (Leave Blank If On Shift)'}</label>
             <input
               type="datetime-local"
               value={clockOutLocal}

@@ -110,7 +110,9 @@ async function visit(ctx, route, mode) {
   // A page settles when it draws its header, the PIN gate, or sign-in.
   const headerSelector = route === '/commander/dashboard'
     ? '[data-cobalt-page-header]'
-    : route === '/commander/choose-club' ? '[data-club-picker]' : '[data-page-image-header]';
+    : route === '/commander/choose-club' ? '[data-club-picker]'
+      : route === '/commander/cashier' ? '[data-cashier-station]'
+        : '[data-page-image-header]';
   const settled = page.locator(`${headerSelector}, [data-pin-gate], input[type="password"]`);
   await settled.first().waitFor({ state: 'attached', timeout: 12000 }).catch(() => {});
   await page.waitForTimeout(1500); // late fetches that throw after first paint
@@ -127,8 +129,14 @@ async function visit(ctx, route, mode) {
   }
   if (mode === 'empty-array') {
     try {
-      const back = page.getByRole('button', { name: 'Go Back', exact: true }).filter({ visible: true }).first();
-      await back.click({ timeout: 5000 });
+      // The approved landing has the World Hub link and no redundant Back
+      // button. Browser history still has to restore the originating menu.
+      if (route === '/commander/dashboard') {
+        await page.goBack({ timeout: 5000, waitUntil: 'domcontentloaded' });
+      } else {
+        const back = page.getByRole('button', { name: 'Go Back', exact: true }).filter({ visible: true }).first();
+        await back.click({ timeout: 5000 });
+      }
       await page.waitForURL(ORIGIN + '/commander/dashboard?card=tournaments', { timeout: 5000 });
       await page.getByRole('dialog', { name: 'Tournaments & Events' }).waitFor({ state: 'visible', timeout: 5000 });
     } catch (err) {

@@ -1,0 +1,16 @@
+# Displays Hub v2: Fleet Operations, Lifecycle & Readiness Suite
+
+2026-12-15. Enhances `/commander/displays#display-devices` and its supporting Displays APIs for day-to-day multi-TV poker room fleet operations.
+
+## What Changed
+
+- **Bulk Remove Offline TVs**: Managers and Owners can remove multiple stale or retired offline TVs/devices in one verified batch (`DELETE /api/displays`, `TvBulkRemoveOfflineModal` registered in `SATIN_DIALOG_IDS`), revoking signed device credentials, clearing sibling primary-audio locks, pruning stale fleet undo snapshots, and logging `tv_bulk_deleted`.
+- **15-Second Undo on Single Remove TV**: Removing a single TV now shows a 15-second `Undo Restore` banner that re-creates the removed device with its saved settings (`POST /api/displays` with `restore_config`).
+- **Duplicate-Free Quick-Pair**: `PairTvByCodeBar` offers an optional `Replace Offline TV` selector and duplicate-name warning; `POST /api/displays/pair` (`replace_device_id`) migrates all cloneable TV settings onto the new stick, revokes the old stick credential, deletes the duplicate offline row, prunes fleet snapshots, and audits `tv_replaced_on_pair`.
+- **Inline Rename, Location Notes, Wall Ordering & Slide Reordering**: Each `TvDeviceCard` supports inline TV renaming (`tv_renamed` audit), physical location/hardware sticker notes (`config.location_note`), custom wall ordering (`config.sort_order` Move Up/Down), and rotation playlist sequence reordering (Move Left/Right).
+- **Fleet Search, Filters, Sorting & Compact Cards**: Added search by name/ID/location, Device Type (`All`, `Wall TVs`, `Tablets`) and Status (`Online`, `Offline`, `Degraded`, `Needs Update`) filters, 5 sort modes, and a `localStorage`-persisted `Compact Cards` toggle (expanded by default).
+- **Pre-Shift TV Wall Readiness & Room-Open Alert**: Added `TvReadinessBanner` backed by `room_open` in `GET /api/displays/takeover`, surfacing offline commissioned TVs, HDMI disconnects, locked audio, uncommissioned screens, outdated web builds, and behind Fire TV Kiosk APKs with one-click jump/fix triggers.
+- **One-Tap Fleet Diagnostics**: Added `Identify All TVs` (`action: 'identify_all'`) and `Capture All Proofs` (`action: 'capture_all_proof'`) on `POST /api/displays/takeover`.
+- **Inline Recent TV Activity Panel**: Added `GET /api/displays/activity` and `TvRecentActivityPanel` to inspect recent TV removals, renames, stick swaps, unpairs, and repairs directly inside Displays Hub.
+- **Cleaner Badges, Grouped Hardware Lifecycle & Satin Consistency**: Paired `Update Available` with `Web Reload Needed` and header `Kiosk APK Update`, surfaced `Audio Locked` on main cards, grouped `Unpair Stick` / `Swap Stick` / `Remove TV` with role-aware disabled tooltips, and upgraded remaining raw `<button>` controls (`Copy Device Link`, `TvWallGridOverview` `Identify` / `Configure`) to `SatinButton`.
+- **Stale Fleet Undo, Template Slot Warnings & Heartbeat Hardening**: Pruned deleted device IDs from `tv_last_fleet_snapshot`, marked removed TVs as `skipped: true` during `undo_last_fleet_action`, added `current_tv_count` / `slot_warning` to `GET /api/displays/templates` + `TvWallTemplatesModal`, and hardened `useDisplayHeartbeat.js` for 404 removals on staff browsers and `device_id`-scoped Realtime config events.

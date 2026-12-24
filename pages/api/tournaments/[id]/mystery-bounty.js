@@ -14,7 +14,7 @@ import {
   summarizeMysteryBountyPool,
   drawMysteryBountyEnvelope,
 } from '../../../../src/lib/commander/mysteryBounty';
-import { summarizeMysteryBountyVault } from '../../../../src/lib/commander/tournamentAnalytics';
+import { buildMysteryVaultState, isVaultUnlockedByDirector } from '../../../../src/lib/commander/mysteryVaultState';
 import {
   createServerTimer,
   checkExpectedUpdatedAt,
@@ -23,6 +23,8 @@ import {
   storeIdempotentResponse,
 } from '../../../../src/lib/commander/concurrencyAndSchema';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { extractBountyEnvelopeToken } from '../../../../src/lib/commander/hardwareWedge';
+import { verifyBountyEnvelopeToken } from '../../../../src/lib/commander/receiptVerification';
 
 let _supabase = null;
 function getSupabase() {
@@ -34,50 +36,25 @@ function getSupabase() {
   return _supabase;
 }
 
-function buildVaultSummary(tournament, settings, config) {
-  const safeSettings = (settings && typeof settings === 'object' && !Array.isArray(settings)) ? settings : {};
-  const safeConfig = (config && typeof config === 'object' && !Array.isArray(config)) ? config : {};
-  const normalizedTiers = normalizeEnvelopeTiers(safeConfig.tiers || []);
-  const vaultTiers = normalizedTiers.map((t) => ({
-    label: t.label,
-    amount: t.amount,
-    total: t.total_count,
-    drawn: t.drawn_count,
-  }));
-  const payingPlaces = Number(tournament?.paying_places) || 0;
-  const playersRemaining = Number(tournament?.players_remaining) || 0;
-  const isItm = Boolean(
-    safeSettings.mystery_bounty_unlocked
-    || safeConfig.unlocked
-    || (payingPlaces > 0 && playersRemaining > 0 && playersRemaining <= payingPlaces)
+/** Locking takes the "Bounties Are Live" announcement down with it. */
+function withoutUnlockAnnouncement(settings) {
+  const isUnlockNote = (m) => String(m?.id || '').startsWith('mb_unlock_');
+  const clock = settings.clock_state;
+  return {
+    mystery_bounty_unlocked: false,
+    ...(isUnlockNote(settings.current_message) ? { current_message: null } : {}),
+    ...(isUnlockNote(clock?.current_message) ? { clock_state: { ...clock, current_message: null } } : {}),
+  };
+}
+
+// An event configured before activation modes existed carries only
+// active_from_level, so its envelope draw is gated by level. The clock feed and
+// the chest payout default to In The Money; Lock Vault answers by that rule.
+function buildVaultSummary(tournament, settings, config, defaultMode = 'level') {
+  return buildMysteryVaultState(
+    { ...tournament, settings: { ...settings, mystery_bounty: config } },
+    { currentLevel: (Number(tournament?.current_level) || 0) + 1, defaultMode }
   );
-  const explicitMode = safeConfig.activation_mode
-    || safeSettings.mystery_bounty_activation_mode
-    || safeSettings.mystery_bounty_activation_gate
-    || safeSettings.mystery_bounty_activation
-    || null;
-  const activationMode = explicitMode
-    ? String(explicitMode).trim().toLowerCase()
-    : 'level';
-  const currentLevel = (Number(tournament?.current_level) || 0) + 1;
-  const activationLevel = Math.max(1, Math.floor(Number(safeConfig.active_from_level ?? safeSettings.mystery_bounty_activation_level) || 1));
-
-  const rawVault = summarizeMysteryBountyVault(vaultTiers, safeConfig.draws || [], {
-    activationMode,
-    activationLevel,
-    currentLevel,
-    isItm,
-    currentDay: Math.max(1, Number(tournament?.current_day) || 1),
-  });
-
-  if (safeSettings.mystery_bounty_unlocked || safeConfig.unlocked) {
-    return {
-      ...rawVault,
-      isActivated: true,
-      activationLabel: 'Active (Unlocked By Tournament Director)',
-    };
-  }
-  return rawVault;
 }
 
 export default async function handler(req, res) {
@@ -210,16 +187,42 @@ export default async function handler(req, res) {
       const reqActivationMode = typeof body.activation_mode === 'string' && validActivationModes.has(body.activation_mode.trim().toLowerCase())
         ? body.activation_mode.trim().toLowerCase()
         : (currentConfig.activation_mode || null);
+      if (currentConfig.last_chest_id) {
+        // A resubmitted setup form may omit drawn_count. A tier cannot
+        // disappear or decrease below the physical awards already paid.
+        const used = normalizeEnvelopeTiers(currentConfig.tiers).filter(t => t.drawn_count > 0);
+        for (const prior of used) {
+          const replacement = tiers.find(t => t.id === prior.id && t.amount === prior.amount)
+            || tiers.find(t => t.amount === prior.amount && !t.assigned);
+          if (!replacement || replacement.assigned || replacement.total_count < prior.drawn_count) {
+            timer.flush();
+            return res.status(409).json({ success: false, error: {
+              code: 'MYSTERY_PRIZE_SETTLED', message: 'Keep All Awarded Prizes In The Pool History.'
+            } });
+          }
+          replacement.assigned = true;
+          replacement.drawn_count = prior.drawn_count;
+          replacement.remaining_count = replacement.total_count - prior.drawn_count;
+        }
+        for (const tier of tiers) delete tier.assigned;
+      }
       nextConfig = {
+        ...(currentConfig.last_chest_id ? { last_chest_id: currentConfig.last_chest_id } : {}),
         enabled: body.enabled !== false,
         active_from_level: Math.max(1, Math.floor(Number(body.active_from_level) || 1)),
         ...(reqActivationMode ? { activation_mode: reqActivationMode } : {}),
         tiers,
-        draws: body.preserve_draws === true && Array.isArray(currentConfig.draws) ? currentConfig.draws : [],
+        draws: (currentConfig.last_chest_id || body.preserve_draws === true) && Array.isArray(currentConfig.draws) ? currentConfig.draws : [],
         updated_at: nowIso,
         updated_by: actorName,
       };
     } else if (action === 'draw') {
+      if (currentConfig.last_chest_id) {
+        timer.flush();
+        return res.status(409).json({ success: false, error: {
+          code: 'CHEST_DRAW_REQUIRED', message: 'Use The Three Chests For This Tournament’s Knockout Prizes.'
+        } });
+      }
       const currentVault = buildVaultSummary(tournament, existingSettings, currentConfig);
       if (!currentVault.isActivated && body.override_activation !== true) {
         timer.flush();
@@ -232,6 +235,73 @@ export default async function handler(req, res) {
           vault: currentVault,
         });
       }
+      const rawEnvelopeToken = typeof body.envelope_token === 'string' ? body.envelope_token.trim() : '';
+      const extractedEnvelope = rawEnvelopeToken ? extractBountyEnvelopeToken(rawEnvelopeToken) : '';
+      if (rawEnvelopeToken && !extractedEnvelope) {
+        timer.flush();
+        return res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_BOUNTY_ENVELOPE', message: 'Invalid Mystery Bounty Envelope QR Code' },
+        });
+      }
+      let resolvedEnvelopeCode = '';
+      let signedTierId = null;
+      if (extractedEnvelope) {
+        if (extractedEnvelope.startsWith('BOUNTY1.')) {
+          const verified = verifyBountyEnvelopeToken(extractedEnvelope);
+          if (!verified.valid) {
+            timer.flush();
+            return res.status(400).json({
+              success: false,
+              error: {
+                code: 'INVALID_BOUNTY_SIGNATURE',
+                message: 'Mystery Bounty Envelope Signature Is Invalid Or Tampered',
+              },
+            });
+          }
+          if (
+            String(verified.payload.v) !== String(tournament.venue_id)
+            || String(verified.payload.t) !== String(tournamentId)
+          ) {
+            timer.flush();
+            return res.status(403).json({
+              success: false,
+              error: {
+                code: 'WRONG_BOUNTY_TOURNAMENT',
+                message: 'Bounty Envelope Belongs To A Different Tournament Or Venue',
+              },
+            });
+          }
+          resolvedEnvelopeCode = verified.payload.c;
+          if (verified.payload.ti !== undefined && verified.payload.ti !== null) {
+            const normTiers = normalizeEnvelopeTiers(currentConfig.tiers || []);
+            if (!normTiers[verified.payload.ti]?.id) {
+              timer.flush();
+              return res.status(400).json({
+                success: false,
+                error: {
+                  code: 'INVALID_BOUNTY_TIER',
+                  message: 'Signed Bounty Envelope References An Invalid Prize Tier',
+                },
+              });
+            }
+            signedTierId = normTiers[verified.payload.ti].id;
+          }
+        } else {
+          resolvedEnvelopeCode = extractedEnvelope.toUpperCase();
+        }
+        const priorDraws = Array.isArray(currentConfig.draws) ? currentConfig.draws : [];
+        if (priorDraws.some((d) => String(d?.envelope_code || '').toUpperCase() === resolvedEnvelopeCode)) {
+          timer.flush();
+          return res.status(409).json({
+            success: false,
+            error: {
+              code: 'ENVELOPE_ALREADY_DRAWN',
+              message: `Mystery Bounty Envelope ${resolvedEnvelopeCode} Has Already Been Revealed`,
+            },
+          });
+        }
+      }
       const winnerName = typeof body.winner_name === 'string' ? body.winner_name.trim() : '';
       if (!winnerName) {
         timer.flush();
@@ -240,11 +310,25 @@ export default async function handler(req, res) {
           error: { code: 'VALIDATION_ERROR', message: 'Winner Name Is Required For Mystery Bounty Draw' },
         });
       }
+      const requestedTierId = typeof body.tier_id === 'string' && body.tier_id.trim()
+        ? body.tier_id.trim()
+        : null;
+      if (signedTierId && requestedTierId && requestedTierId !== signedTierId) {
+        timer.flush();
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'BOUNTY_TIER_MISMATCH',
+            message: 'Requested Tier Does Not Match Cryptographically Signed Bounty Envelope',
+          },
+        });
+      }
+      const explicitTierId = signedTierId || requestedTierId;
       const result = drawMysteryBountyEnvelope(currentConfig, {
         winnerName,
         winnerEntryId: body.winner_entry_id || null,
         eliminatedPlayerName: body.eliminated_player_name || '',
-        tierId: typeof body.tier_id === 'string' && body.tier_id.trim() ? body.tier_id.trim() : null,
+        tierId: explicitTierId,
         tableNumber: body.table_number ?? null,
         drawnBy: actorName,
       });
@@ -255,13 +339,25 @@ export default async function handler(req, res) {
           error: { code: 'POOL_EMPTY', message: result.error },
         });
       }
-      nextConfig = result.config;
-      drawRecord = result.draw;
+      drawRecord = resolvedEnvelopeCode
+        ? { ...result.draw, envelope_code: resolvedEnvelopeCode }
+        : result.draw;
+      nextConfig = resolvedEnvelopeCode && Array.isArray(result.config?.draws)
+        ? {
+            ...result.config,
+            draws: result.config.draws.map((d, i) => (
+              (result.draw?.id ? d?.id === result.draw.id : i === 0)
+                ? { ...d, envelope_code: resolvedEnvelopeCode }
+                : d
+            )),
+          }
+        : result.config;
       const drawSummary = result.summary || summarizeMysteryBountyPool(nextConfig);
       latestMysteryReveal = {
         amount: drawRecord.amount_usd,
         label: drawRecord.label,
         player_name: drawRecord.winner_name,
+        ...(resolvedEnvelopeCode ? { envelope_code: resolvedEnvelopeCode } : {}),
         remaining_envelopes: drawSummary.remaining_envelopes,
         top_remaining: drawSummary.top_remaining_usd,
         revealed_at: drawRecord.drawn_at || nowIso,
@@ -311,6 +407,42 @@ export default async function handler(req, res) {
         created_at: nowIso,
         expires_at: new Date(Date.now() + 120 * 1000).toISOString(),
       };
+    } else if (action === 'lock_vault') {
+      const vault = buildVaultSummary(tournament, existingSettings, currentConfig, 'itm');
+      if (vault.openByRule) {
+        // The knockout payout opens on the event's own rule too, so a lock that
+        // only changed the screens would be a lie.
+        timer.flush();
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'VAULT_OPEN_BY_RULE',
+            message: 'The Vault Opened By Its Own Activation Rule. Change The Activation Rule To Close It',
+          },
+          vault,
+        });
+      }
+      if (!isVaultUnlockedByDirector(existingSettings)) {
+        timer.flush();
+        return res.status(200).json({
+          success: true,
+          data: {
+            tournament_id: tournament.id,
+            updated_at: tournament.updated_at || null,
+            mystery_bounty: summarizeMysteryBountyPool(currentConfig),
+            vault,
+            pull_queue: currentPullQueue,
+          },
+        });
+      }
+      nextUnlocked = false;
+      nextConfig = {
+        ...currentConfig,
+        unlocked: false,
+        locked_at: nowIso,
+        locked_by: actorName,
+        updated_at: nowIso,
+      };
     } else {
       timer.flush();
       return res.status(400).json({
@@ -325,6 +457,7 @@ export default async function handler(req, res) {
       mystery_bounty: nextConfig,
       mystery_bounty_pull_queue: nextPullQueue,
       ...(nextUnlocked ? { mystery_bounty_unlocked: true } : {}),
+      ...(action === 'lock_vault' ? withoutUnlockAnnouncement(existingSettings) : {}),
       ...(latestMysteryReveal ? { latest_mystery_reveal: latestMysteryReveal } : {}),
       ...(nextAnnouncement ? {
         current_message: nextAnnouncement,
@@ -352,6 +485,12 @@ export default async function handler(req, res) {
       return query.select('id, updated_at').maybeSingle();
     });
 
+    if (writeErr?.message === 'MYSTERY_DRAW_PENDING') {
+      timer.flush();
+      return res.status(409).json({ success: false, error: {
+        code: 'MYSTERY_DRAW_PENDING', message: 'Finish The Pending Chest Draw Before Editing The Prize Pool.'
+      } });
+    }
     if (writeErr) {
       console.error('[mystery-bounty] update failed', { tournamentId, code: writeErr.code });
       timer.flush();
@@ -415,7 +554,7 @@ export default async function handler(req, res) {
             ? 'mystery_bounty_draw'
             : (action === 'earn_token'
               ? 'mystery_bounty_earn_token'
-              : (action === 'unlock_vault' ? 'mystery_bounty_unlock_vault' : 'mystery_bounty_configure')),
+              : ({ unlock_vault: 'mystery_bounty_unlock_vault', lock_vault: 'mystery_bounty_lock_vault' }[action] || 'mystery_bounty_configure')),
           category: 'tournament',
         },
         {
@@ -442,7 +581,7 @@ export default async function handler(req, res) {
         draw: drawRecord,
         credited,
         mystery_bounty: summarizeMysteryBountyPool(nextConfig),
-        vault: buildVaultSummary(tournament, nextSettings, nextConfig),
+        vault: buildVaultSummary(tournament, nextSettings, nextConfig, action === 'lock_vault' ? 'itm' : undefined),
         pull_queue: nextPullQueue,
       },
     };

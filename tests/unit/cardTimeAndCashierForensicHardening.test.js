@@ -16,6 +16,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { harness, call, staffHeader, staffRow } from './helpers/w2cHarness';
+import { CASHIER_WINDOWS, readCashierWindow } from './helpers/cashierSource.js';
 
 const broadcastTableSyncMock = vi.hoisted(() => vi.fn(async () => undefined));
 const escposMock = vi.hoisted(() => ({
@@ -206,7 +207,7 @@ describe('1. Authoritative DB replayed flag, user_id allowlist & bounded table s
 
     // tableTabletAuth.broadcastTableSync returns a Promise
     const authSrc = readRepo('src/lib/commander/tableTabletAuth.js');
-    expect(authSrc).toContain('return Promise.resolve(\n      fetch(');
+    expect(authSrc).toContain('return afterResponse(Promise.resolve(\n      fetch(');
   });
 });
 
@@ -608,7 +609,7 @@ describe('4 & 5. Live seated-table balance sync, cashier prepaid broadcast, time
 
 describe('6. Cashier cage PIN hardening, walk-away guard, replay suppression & UUID fallback', () => {
   it('cashier.js and CashierSecondaryModals.jsx satisfy all PIN, role, replay & UUID contracts', () => {
-    const cashier = readRepo('pages/commander/cashier.js');
+    const cashier = readCashierWindow('page');
     const modals = readRepo('src/components/commander/cashier/CashierSecondaryModals.jsx');
 
     expect(cashier).toContain("body: JSON.stringify({ venue_id: venueId, pin_code: clean, purpose: 'override' })");
@@ -785,7 +786,7 @@ describe('8. Commander product law compliance across all Lane F2 modified source
     'pages/commander/members/[id].js',
     'pages/commander/time-billing.js',
     'pages/commander/dealer/[tableNumber].js',
-    'pages/commander/cashier.js',
+    ...CASHIER_WINDOWS.page,
   ];
 
   it('contains zero em/en dashes in newly added code, zero window.open calls, and zero direct .catch/.finally on Supabase queries', () => {

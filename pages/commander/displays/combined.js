@@ -17,6 +17,7 @@ const RoomBoardTickerStrip = dynamic(
 import { useRouter } from 'next/router';
 import { Trophy, Clock, Users, Loader2, QrCode, Pause, AlertTriangle } from 'lucide-react';
 import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
+import CobaltDisplayPreviewTools from '../../../src/components/commander/displays/CobaltDisplayPreviewTools';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
 import useClubBranding from '../../../src/lib/commander/useClubBranding';
@@ -44,6 +45,7 @@ import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportF
 import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
+import { waitlistByRoomTitle, roomGameTitle } from '../../../src/lib/commander/roomGameNames';
 import {
   saveTvBoardSnapshot,
   loadTvBoardSnapshot,
@@ -91,16 +93,8 @@ export function normalizeActivePromotions(rawJson) {
   return list.filter(p => p && p.status === 'active');
 }
 
-export function groupWaitlistByGameAndStakes(entries) {
-  const byGame = {};
-  asArray(entries).forEach(e => {
-    const game = String(e.game_type || 'NLH').toUpperCase();
-    const stakes = String(e.stakes || '').trim();
-    const key = stakes ? `${stakes} ${game}` : game;
-    if (!byGame[key]) byGame[key] = [];
-    byGame[key].push(e);
-  });
-  return byGame;
+export function groupWaitlistByGameAndStakes(entries, catalog = []) {
+  return waitlistByRoomTitle(entries, catalog);
 }
 
 export function computeTableOccupied(t) {
@@ -131,6 +125,7 @@ function CombinedPanels() {
   const [clockData, setClockData] = useState(null);
   const [clockSeconds, setClockSeconds] = useState(null);
   const [waitlists, setWaitlists] = useState([]);
+  const [gameCatalog, setGameCatalog] = useState([]);
   const [tables, setTables] = useState([]);
   const [promotions, setPromotions] = useState([]);
   const [highHand, setHighHand] = useState(null);
@@ -288,6 +283,18 @@ function CombinedPanels() {
               }
             })
             .catch(() => { anyError = true; })
+        );
+      }
+
+      // The room's own game names, read with the lists that print them. A failed read keeps the last good names.
+      if ((panels.includes('waitlist') || panels.includes('tables')) && vid) {
+        tasks.push(
+          commanderFetch(`/api/commander/displays/room-board?venue_id=${encodeURIComponent(vid)}&section=game-names`, opts)
+            .then(async (res) => {
+              const json = res.ok ? await res.json().catch(() => null) : null;
+              if (json?.success) setGameCatalog(asArray(apiData(json).game_catalog));
+            })
+            .catch(() => {})
         );
       }
 
@@ -498,7 +505,11 @@ function CombinedPanels() {
         {/* Branded Header */}
         <div className="cmd-device-band bg-[#0C55C0] px-5 py-2.5 flex items-center justify-between flex-shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            {isPreview && <DisplayPreviewBackButton />}
+            {isPreview && (
+              <CobaltDisplayPreviewTools title="Combined Display" manageHref="/commander/displays#display-combined" manageLabel="Configure Layout">
+                <DisplayPreviewBackButton />
+              </CobaltDisplayPreviewTools>
+            )}
             {clubLogoUrl && (
               <img src={clubLogoUrl} alt={clubName || 'Club Logo'} className="w-7 h-7 rounded-md object-cover bg-white/10" />
             )}
@@ -535,11 +546,11 @@ function CombinedPanels() {
                 case 'clock':
                   return <ClockPanel key="clock" data={clockData} seconds={clockSeconds} tr={tr} />;
                 case 'waitlist':
-                  return <WaitlistPanel key="waitlist" entries={waitlists} venueId={venueId} showNames={showNames} publicMode={publicWaitlistMode} tr={tr} />;
+                  return <WaitlistPanel key="waitlist" entries={waitlists} gameCatalog={gameCatalog} venueId={venueId} showNames={showNames} publicMode={publicWaitlistMode} tr={tr} />;
                 case 'tables':
-                  return <TablesPanel key="tables" tables={tables} tr={tr} />;
+                  return <TablesPanel key="tables" tables={tables} gameCatalog={gameCatalog} tr={tr} />;
                 case 'promotions':
-                  return <PromotionsPanel key="promotions" promotions={promotions} customSlides={customSlides} rewardsLadder={rewardsLadder} venueId={venueId} isPreview={isPreview} tr={tr} />;
+                  return <PromotionsPanel key="promotions" promotions={promotions} customSlides={customSlides} rewardsLadder={rewardsLadder} deviceId={deviceId} venueId={venueId} isPreview={isPreview} tr={tr} />;
                 case 'high_hand':
                   return <HighHandPanel key="high_hand" highHand={highHand} recent={recentHighHands} tr={tr} />;
                 default:
@@ -647,8 +658,8 @@ function ClockPanel({ data, seconds, tr = (s) => s }) {
   );
 }
 
-function WaitlistPanel({ entries, venueId, showNames = true, publicMode = 'desk', tr = (s) => s }) {
-  const byGame = useMemo(() => groupWaitlistByGameAndStakes(entries), [entries]);
+function WaitlistPanel({ entries, gameCatalog = [], venueId, showNames = true, publicMode = 'desk', tr = (s) => s }) {
+  const byGame = useMemo(() => groupWaitlistByGameAndStakes(entries, gameCatalog), [entries, gameCatalog]);
   const gameList = useMemo(() => Object.entries(byGame), [byGame]);
   const [page, setPage] = useState(0);
 
@@ -748,7 +759,7 @@ function WaitlistPanel({ entries, venueId, showNames = true, publicMode = 'desk'
   );
 }
 
-function TablesPanel({ tables, tr = (s) => s }) {
+function TablesPanel({ tables, gameCatalog = [], tr = (s) => s }) {
   const active = useMemo(() => asArray(tables).filter(t => t.is_active !== false && t.status !== 'maintenance'), [tables]);
   const [page, setPage] = useState(0);
   const PER_SLICE = 12;
@@ -800,7 +811,7 @@ function TablesPanel({ tables, tr = (s) => s }) {
                 }`}
               >
                 <p className="text-lg font-extrabold text-white">T{t.table_number}</p>
-                <p className="text-lg text-[#BDD0E2] truncate">{gType}{gStakes ? ` ${gStakes}` : ''}</p>
+                <p className="text-lg text-[#BDD0E2] truncate">{roomGameTitle(gameCatalog, gType, gStakes)}</p>
                 <p className="text-lg font-bold text-[#DCE8F5] mt-0.5">{seated}/{max}</p>
                 {t.status === 'in_use' && open > 0 && <p className="text-lg text-[#F2F7FF] font-extrabold">{tr(`${open} OPEN`)}</p>}
               </div>
@@ -812,7 +823,7 @@ function TablesPanel({ tables, tr = (s) => s }) {
   );
 }
 
-function PromotionsPanel({ promotions, customSlides = [], rewardsLadder = null, venueId = null, isPreview = false, tr = (s) => s }) {
+function PromotionsPanel({ promotions, customSlides = [], rewardsLadder = null, deviceId = null, venueId = null, isPreview = false, tr = (s) => s }) {
   const deck = useMemo(() => {
     const items = asArray(promotions).map((promo, i) => ({
       kind: 'promo',
@@ -858,7 +869,7 @@ function PromotionsPanel({ promotions, customSlides = [], rewardsLadder = null, 
   if (activeItem?.kind === 'custom_slide') {
     return (
       <div className="cmd-tv-panel p-4 flex flex-col items-center justify-center overflow-hidden text-center">
-        <TvSlideRotation slide={activeItem.slide} compact venueId={venueId} isPreview={isPreview} />
+        <TvSlideRotation key={activeItem.id} slide={activeItem.slide} compact deviceId={deviceId} venueId={venueId} isPreview={isPreview} />
       </div>
     );
   }

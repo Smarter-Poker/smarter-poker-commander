@@ -5,6 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { dealPayoutTable } from '../../src/lib/commander/recordedDeal';
 
 const ROOT = join(__dirname, '..', '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
@@ -185,23 +186,25 @@ describe('the Day 2 prize pool is what the flights collected (money)', () => {
 });
 
 describe('money handed back before play is voided in the drawer (money)', () => {
-  it('cancel voids every live buy-in and add-on; unregister voids that player\'s latest buy-in', async () => {
+  it('cancel voids every live buy-in and add-on; unregister voids that entry\'s money only', async () => {
     const { pickRefundRows, isPreStart } = await import('../../src/lib/commander/tournamentRefunds.js');
     const rows = [
-      { id: 1, type: 'buy_in', player_name: 'Amy', created_at: '2026-12-07T01:00:00Z' },
-      { id: 2, type: 'buy_in', player_name: 'Amy', created_at: '2026-12-07T02:00:00Z' },
+      { id: 1, type: 'buy_in', player_name: 'Amy', notes: 'Tournament: X (Buy-In: $1, Fee: $0) (ID: e-1)', created_at: '2026-12-07T01:00:00Z' },
+      { id: 2, type: 'buy_in', player_name: 'Amy', idempotency_key: 'tournament_register:e-2', created_at: '2026-12-07T02:00:00Z' },
       { id: 3, type: 'buy_in', player_name: 'Ben', created_at: '2026-12-07T01:00:00Z', voided_at: '2026-12-07T03:00:00Z' },
       { id: 4, type: 'add_on', player_name: 'Cy', created_at: '2026-12-07T01:00:00Z' },
       { id: 5, type: 'cash_out', player_name: 'Cy', created_at: '2026-12-07T01:00:00Z' },
     ];
     expect(pickRefundRows(rows).map((r) => r.id)).toEqual([1, 2, 4]);
-    expect(pickRefundRows(rows, ' amy ').map((r) => r.id)).toEqual([2]);
+    expect(pickRefundRows(rows, 'e-2').map((r) => r.id)).toEqual([2]);
+    expect(pickRefundRows(rows, 'e-1').map((r) => r.id)).toEqual([1]);
+    expect(pickRefundRows(rows, 'e-9')).toEqual([]);
     expect(isPreStart('registration')).toBe(true);
     expect(isPreStart('running')).toBe(false);
   });
   it('the cancel and unregister routes call it', () => {
     expect(read('pages/api/tournaments/[id].js')).toMatch(/if \(isPreStart\(existing\.status\)\) \{\s*try \{\s*refund = await refundTournamentMoney/);
-    expect(read('pages/api/tournaments/[id]/entries.js')).toMatch(/isPreStart\(tournament\.status\)\) \{\s*try \{\s*refund = await refundTournamentMoney/);
+    expect(read('pages/api/tournaments/[id]/entries.js')).toMatch(/handsMoneyBack = isAuthorizedStaff && isPreStart\(tournament\.status\)/);
   });
 });
 
@@ -216,14 +219,13 @@ describe('the structure display fits a phone', () => {
 describe('the public payouts tab keeps places paid before a deal', () => {
   it('adds finishers below the deal to the deal rows', () => {
     const src = read('pages/api/tournaments/[id]/clock.js');
-    const dealPayoutTable = extractFunction(src, 'dealPayoutTable');
     const rows = dealPayoutTable(
       [{ position: 1, amount: 515 }, { position: 2, amount: 415 }, { position: 3, amount: 395 }, { position: 4, amount: 385 }],
       [{ finish_position: 5, payout_amount: '190.00' }, { finish_position: 6, payout_amount: '0.00' }, { finish_position: 1, payout_amount: 515 }]
     );
     expect(rows.map((r) => r.position)).toEqual([1, 2, 3, 4, 5]);
     expect(rows.reduce((s, r) => s + r.amount, 0)).toBe(1900);
-    expect(src).toMatch(/\? dealPayoutTable\(tournament\.final_payouts, entries\)/);
+    expect(src).toMatch(/\? dealPayoutTable\(tournament\.final_payouts, entries, dealSavedForFirst\(tournament\)\)/);
   });
 });
 

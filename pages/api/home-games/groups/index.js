@@ -5,7 +5,7 @@
  * POST /api/commander/home-games/groups - Create group
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
-import { homeGroupInputError } from '../../../../src/lib/commander/homeGameInput';
+import { homeGroupInputError, validHomeCover } from '../../../../src/lib/commander/homeGameInput';
 import { getUser, guardUser } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -16,6 +16,8 @@ import {
   toStaffGroup,
 } from '../../../../src/lib/home-games/publicGroupBoundary';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { respondToTrustDbError } from '../../../../src/lib/home-games/trustDbError';
+import { respondToHomeGamesDbError } from '../../../../src/lib/home-games/homeGamesDbError';
 
 let _supabase = null;
 function getSupabase() {
@@ -54,6 +56,7 @@ export default async function handler(req, res) {
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
+    if (respondToHomeGamesDbError(res, err)) return;
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
@@ -144,6 +147,7 @@ async function listGroups(req, res) {
     return res.status(200).json({ groups: (data || []).map(group => toPublicGroup(group)) });
   } catch (error) {
     console.warn('List groups error:', error);
+    if (respondToHomeGamesDbError(res, error)) return;
     return res.status(500).json({ error: 'Internal Server Error' });
   }
 }
@@ -190,7 +194,7 @@ async function createGroup(req, res) {
       // authenticates the user, validates file type/size, and writes
       // through the service role to the social-media bucket. Our job
       // is just to enforce that we received SOME url.
-      profile_photo_url
+      profile_photo_url, cover_photo_url
     } = req.body || {};
 
     if (!name) {
@@ -210,6 +214,9 @@ async function createGroup(req, res) {
       });
     }
 
+    if (!validHomeCover(cover_photo_url,user.id,process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co')) {
+      return res.status(400).json({error:'Upload Your Own Cover Image',code:'INVALID_COVER'});
+    }
     const { data: group, error } = await getSupabase()
       .from('commander_home_groups')
       .insert({
@@ -232,12 +239,18 @@ async function createGroup(req, res) {
         typical_time,
         frequency,
         profile_photo_url,   // Phase 17: required, validated above
+        ...(cover_photo_url ? {cover_photo_url} : {}),
         settings: settings || {}
       })
       .select(STAFF_GROUP_SELECT)
       .maybeSingle();
 
-    if (error) throw error;
+    // Host terms and listing text are refused by the database; a refusal is
+    // the host's to fix, not a server failure (trustDbError.js).
+    if (error) {
+      if (respondToTrustDbError(res, error)) return;
+      throw error;
+    }
     const responseGroup = toStaffGroup(group);
 
     // Fetch the social_pages row the autocreate trigger just created.
@@ -271,6 +284,7 @@ async function createGroup(req, res) {
   } catch (error) {
       try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Create group error:', error);
+    if (respondToHomeGamesDbError(res, error)) return;
     return res.status(500).json({ error: 'Internal Server Error' });
   }
 }

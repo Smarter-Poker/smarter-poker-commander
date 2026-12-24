@@ -15,7 +15,7 @@ import { useRouter } from 'next/router';
 import dynamic from 'next/dynamic';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
-import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
+import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import { RefreshCw, ArrowLeft, ExternalLink, Lock, Users } from 'lucide-react';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffSession } from '../../../src/lib/commander/clientAuth';
@@ -34,6 +34,12 @@ import ClubArenaTableFelt, {
   SEAT_BOX_STYLE,
 } from '../../../src/components/commander/shared/ClubArenaTable';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
+import {
+  HARDWARE_SCAN_EVENT,
+  isMemberCardScan,
+  isStaffBadgeScan,
+} from '../../../src/lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../../src/lib/commander/scanFeedback';
 
 const SkeletonDark = dynamic(() => import('../../../src/components/ui/SkeletonDark'), { ssr: false });
 const SeatActionDrawer = dynamic(() => import('../../../src/components/commander/tables/SeatActionDrawer'), { ssr: false });
@@ -268,6 +274,110 @@ export default function TableSeating() {
   const occupiedSeatNumbers = useMemo(() => Object.keys(seatMap).map(Number), [seatMap]);
   const occupiedCount = occupiedSeatNumbers.length;
   const { dealerPos, seatPositions } = useMemo(() => computeSeatPositions(maxSeats), [maxSeats]);
+
+  // Direct Hardware QR / Dealer Badge Scan-To-Seat on /commander/table/[id] (suppressed when SeatActionDrawer is open)
+  useEffect(() => {
+    const tNum = Number(table?.table_number ?? table?.number ?? 0);
+    if (!venueId || !tNum || activeSeatNum !== null) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!parsed) return;
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+
+      if (isStaffBadgeScan(parsed)) {
+        event.preventDefault();
+        try {
+          const res = await commanderFetch('/api/commander/tables/dealer-scan', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ qr_code: code, table_number: tNum, venue_id: venueId }),
+          });
+          const json = await res.json().catch(() => null);
+          if (!res.ok || !json?.success) {
+            playScanTone('error');
+            setToast({ type: 'error', text: json?.error?.message || json?.error || 'Could Not Scan Dealer Into Table' });
+            return;
+          }
+          const d = apiData(json);
+          const dName = d.dealer_name || d.dealer?.name || 'Dealer';
+          playScanTone('success');
+          recordScanTelemetry({
+            venueId,
+            eventType: 'dealer_rotation_qr_scan',
+            message: `Dealer ${dName} Scanned Into Table ${tNum}`,
+            tableNumber: tNum,
+          });
+          broadcastChange('dealers');
+          broadcastChange('tables');
+          setToast({ type: 'success', text: `Dealer ${dName} Scanned Into Table ${tNum}` });
+          fetchData();
+        } catch {
+          playScanTone('error');
+          setToast({ type: 'error', text: 'Network Error Scanning Dealer Badge' });
+        }
+        return;
+      }
+
+      if (!isMemberCardScan(parsed)) return;
+      event.preventDefault();
+      try {
+        const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qr_code: code, table_number: tNum, venue_id: venueId }),
+        });
+        const json = await res.json().catch(() => null);
+        if (res.status === 400 && json?.error_code === 'ALREADY_SEATED') {
+          if (json.same_table && json.current_seat_number) {
+            playScanTone('alert');
+            setActiveSeatNum(Number(json.current_seat_number));
+            return;
+          }
+          const ok = await requestConfirm({
+            title: 'Move Player To This Table',
+            message: `${json.member_name || 'Player'} Is Currently Seated At Table ${json.current_table_number || '?'}. Move Them To Table ${tNum}?`,
+            confirmLabel: 'Move Player',
+          });
+          if (!ok) return;
+          const moveRes = await commanderFetch('/api/commander/dealer/player-scan-in', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ qr_code: code, table_number: tNum, venue_id: venueId, move_existing: true }),
+          });
+          const moveJson = await moveRes.json().catch(() => null);
+          if (!moveRes.ok || !moveJson?.success) {
+            playScanTone('error');
+            setToast({ type: 'error', text: moveJson?.error?.message || moveJson?.error || 'Could Not Move Player' });
+            return;
+          }
+          const md = apiData(moveJson);
+          playScanTone('success');
+          broadcastChange('tables');
+          setToast({ type: 'success', text: `Moved ${md.player_name || 'Player'} To Table ${tNum} Seat ${md.seat_number || ''}`.trim() });
+          fetchData();
+          return;
+        }
+        if (!res.ok || !json?.success) {
+          playScanTone('error');
+          setToast({ type: 'error', text: json?.error?.message || json?.error || 'Could Not Seat Player' });
+          return;
+        }
+        const d = apiData(json);
+        playScanTone('success');
+        broadcastChange('tables');
+        broadcastChange('waitlist');
+        setToast({ type: 'success', text: `Seated ${d.player_name || 'Player'} At Table ${tNum} Seat ${d.seat_number || ''}`.trim() });
+        fetchData();
+      } catch {
+        playScanTone('error');
+        setToast({ type: 'error', text: 'Network Error Seating Player' });
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [venueId, table?.table_number, activeSeatNum, requestConfirm, fetchData]);
 
   const getSeatTimer = (session) => {
     if (!session) return { text: null, color: '#BDD0E2' };

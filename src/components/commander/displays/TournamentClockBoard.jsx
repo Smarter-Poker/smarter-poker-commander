@@ -113,6 +113,11 @@ const fitEm = (text, cap, railEm = RAIL_EM) => Math.min(cap, railEm / Math.max(1
 // eleven column gaps, shared by twelve columns, less the frame and padding (a 3-wide cell is a rail).
 const cellEm = w => ((w * (98 - 11 * .735)) / CLOCK_GRID_COLS + (w - 1) * .735) * .86;
 const LIST_FORMS = ['payouts', 'levels', 'list'];
+// Payouts are read from across the room: seven large rows, and the rest scroll into view.
+const PAYOUT_ROWS = 7;
+// One size for the whole list, set by its widest row, with room between the place and the money.
+const payoutEm = (payouts, railEm, scale = 1) => payouts.reduce((size, p, index) => Math.min(size,
+  Number(fitEm(`${ordinal(p.place || index + 1)}000${money(p.amount)}`, 2.9 * scale, railEm))), 2.9 * scale);
 // Wrapped text: the first line may wrap onto up to four lines; later lines are single, smaller detail lines.
 // For each wrap count the type is limited by the rail's width and the tile's height, and the largest wins.
 function fitLines(lines, cap, reserve = '0em', railEm = RAIL_EM) {
@@ -176,7 +181,7 @@ export default function TournamentClockBoard({ layout, ...props }) {
 
 function ClockBoard({ countdown, level, status, statusDetail, totalEntries, playersRemaining,
   averageStack, totalChips, blinds, blindsTitle = 'Current Blinds', ante, nextRound, nextRoundTitle, registration, progress = 0,
-  prizePool, payouts = [], nextBreak, colorUp, leaders = [], qr, onTimerClick,
+  prizePool, payouts = [], mysteryRows = [], nextBreak, colorUp, leaders = [], qr, onTimerClick,
   showPrizePool = true, showPayouts = true, denominations, payoutPage = 0, tr = (s) => s, layout, facts, screen, bilingual = null }) {
   const custom = Boolean(layout);
   // Phase 6: the board look can switch on High Contrast and Larger Text.
@@ -188,6 +193,15 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
   const roomWords = (en, es) => (bilingual && es ? formatRoomBilingualText(en, es, bilingual.mode, bilingual.locale) : en);
   const zones = (layout || DEFAULT_CLOCK_LAYOUT).zones;
   const grid = custom && isClockGridLayout(layout) ? layout.grid : null;
+  // Placement belongs to the current screen, including its Show When rule.
+  // A hidden, separately placed tile must not leak back into payouts.
+  const separateMystery = zones.left.includes('mystery_bounties') || zones.right.includes('mystery_bounties');
+  const appendMystery = !separateMystery && mysteryRows.length > 0;
+  const bountyRows = rows => rows.map(({ label, value }) => (
+    <div key={label} className={styles.payoutRow} data-clock-mystery-prize="">
+      <span>{label}</span><strong>{value}</strong>
+    </div>
+  ));
   const top10 = leaders.slice(0, 10);
   const qrPanel = useRef(null);
   const hasQr = Boolean(qr);
@@ -222,6 +236,7 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
   // Everything a tile can read. The board's own props win over `facts`, and the
   // default board never reads `facts`, so it stays a safe fallback.
   const data = { ...(custom ? facts : null), totalEntries, playersRemaining, averageStack, totalChips, prizePool, payouts, nextBreak,
+    ...(mysteryRows.length ? { mysteryRows } : null),
     leaders: top10, hasNextRound: Boolean(nextRound), hasDenominations: Boolean(denominations),
     ...(custom ? { level, blindsText: typeof blinds === 'string' ? blinds : undefined } : null) };
   const tag = id => (custom ? { 'data-clock-tile': id } : null);
@@ -262,12 +277,28 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
       <strong style={prizeAmount.length > 12 ? { fontSize: `min(2.45cqw, ${36 / prizeAmount.length}cqw)` } : undefined}>{prizeAmount}</strong>
     </div>;
     if (at.slim) return <div className={styles.compact + finish} key={id} {...frame}>{showLabel && <span>{label}</span>}<strong>{value}</strong>{colorUp && <small>{colorUp}</small>}</div>;
-    if (tile.form === 'payouts') return <section className={styles.payouts + finish} aria-label="Remaining Payouts" key={id} {...frame}
-      style={custom ? sized({ flexGrow: at.grow, '--clock-list-rows': at.listRows }) : undefined}>{showLabel && <h2>{label}</h2>}
-      <ContinuousClockTicker axis="y" count={payouts.length} manual={payoutPage} viewportClass={styles.payoutViewport} label="Payout List">
-        {payouts.length ? payouts.map((p, index) => <div className={styles.payoutRow} key={p.place || index}>
-          <span>{ordinal(p.place || index + 1)}</span><strong>{money(p.amount)}</strong>
-        </div>) : <p className={styles.pending}>Payouts TBD</p>}
+    if (tile.form === 'payouts') {
+      const combined = appendMystery && !look.label ? `${label} · ${tr('Mystery Bounties')}` : null;
+      const headingStyle = combined ? { fontSize: `${fitEm(combined.toUpperCase(), 1.8, railEm)}cqw` } : undefined;
+      const rowSize = `${payoutEm(payouts, railEm, textBoost)}em`;
+      return <section className={styles.payouts + finish} aria-label="Remaining Payouts" key={id} {...frame}
+        style={custom ? sized({ flexGrow: at.grow, '--clock-list-rows': at.listRows, '--clock-row-size': rowSize }) : { '--clock-list-rows': PAYOUT_ROWS, '--clock-row-size': rowSize }}>
+        {showLabel && <h2 style={headingStyle}>{combined || label}</h2>}
+        <ContinuousClockTicker axis="y" count={payouts.length + (appendMystery ? 1 + mysteryRows.length : 0)} manual={payoutPage} viewportClass={styles.payoutViewport} label="Payout List">
+          {payouts.length ? payouts.map((p, index) => <div className={styles.payoutRow} key={p.place || index}>
+            <span>{ordinal(p.place || index + 1)}</span><strong>{money(p.amount)}</strong>
+          </div>) : <p className={styles.pending}>Payouts TBD</p>}
+          {appendMystery && <>
+            <div className={styles.mysteryDivider}>{tr('Mystery Bounties')}</div>
+            {bountyRows(mysteryRows)}
+          </>}
+        </ContinuousClockTicker>
+      </section>;
+    }
+    if (id === 'mystery_bounties') return <section className={`${styles.payouts} ${styles.mysteryList}${finish}`} aria-label={label} key={id} {...frame}
+      style={sized({ flexGrow: at.grow, '--clock-list-rows': at.listRows })}>{showLabel && <h2>{label}</h2>}
+      <ContinuousClockTicker axis="y" count={value.length} viewportClass={styles.payoutViewport} label="Remaining Mystery Bounties">
+        {bountyRows(value)}
       </ContinuousClockTicker>
     </section>;
     if (tile.form === 'levels' || tile.form === 'list') {
@@ -320,7 +351,8 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
     const total = shown.reduce((sum, item) => sum + grow(item), 0) || 1;
     const slimShare = shown.filter(slim).length * .1;
     // A payout list that owns less of the rail shows fewer, larger rows and scrolls the rest.
-    const listRows = item => Math.max(3, Math.min(10, Math.round(10 * (1 - slimShare) * grow(item) / total / item.look.scale)));
+    const mostRows = item => (item.tile.form === 'payouts' ? PAYOUT_ROWS : 10);
+    const listRows = item => Math.max(3, Math.min(mostRows(item), Math.round(mostRows(item) * (1 - slimShare) * grow(item) / total / item.look.scale)));
     return shown.map(item => drawTile(item, { slim: slim(item), grow: grow(item), listRows: listRows(item) }));
   };
 
@@ -382,7 +414,7 @@ function ClockBoard({ countdown, level, status, statusDetail, totalEntries, play
       {blindsFrame(cell('blinds'))}
       {tiles.map(item => {
         const [, , w, h] = grid.cells[item.id];
-        return drawTile(item, { place: cell(item.id), railEm: cellEm(w), listRows: Math.max(3, Math.min(10, Math.round((h * 1.45) / item.look.scale))) });
+        return drawTile(item, { place: cell(item.id), railEm: cellEm(w), listRows: Math.max(3, Math.min(item.tile.form === 'payouts' ? PAYOUT_ROWS : 10, Math.round((h * (item.tile.form === 'payouts' ? 1.02 : 1.45)) / item.look.scale))) });
       })}
       {qr && grid.cells.qr && <div className={`${styles.qr} ${styles.qrCell}`} data-clock-qr-cell style={cell('qr')}>{qr}</div>}
     </div>;

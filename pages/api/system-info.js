@@ -14,6 +14,14 @@ import { denyUnlessRole, MANAGER_ROLES } from '../../src/lib/commander/roleGuard
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { isTwilioConfigured } from '../../src/lib/commander/twilio';
+import { isInternalPairingRow } from '../../src/lib/commander/tvPairing';
+import {
+  readDeviceRevocationState,
+  isDeviceCredentialRevoked,
+  parseHeartbeatDeviceId,
+  DEVICE_CREDENTIAL_TTL_MS,
+} from '../../src/lib/commander/deviceCredential';
 
 let _supabase = null;
 function getSupabase() {
@@ -82,6 +90,7 @@ export default async function handler(req, res) {
         waitlistRes,
         callsRes,
         recentLogRes,
+        revocationState,
       ] = await Promise.all([
         supabase.from('commander_tables').select('id', { count: 'exact', head: true }).eq('venue_id', venueId),
         supabase.from('commander_staff').select('id', { count: 'exact', head: true }).eq('venue_id', venueId).eq('is_active', true),
@@ -89,7 +98,7 @@ export default async function handler(req, res) {
         supabase.from('commander_members').select('id', { count: 'exact', head: true }).eq('venue_id', venueId),
         readSnapshotRows(() => supabase
           .from('commander_table_displays')
-          .select('id, device_name, device_type, is_online, last_heartbeat, table_id, commander_tables ( table_number, table_name )')
+          .select('id, device_id, device_name, device_type, is_online, last_heartbeat, config, table_id, commander_tables ( table_number, table_name )')
           .eq('venue_id', venueId)
           .order('last_heartbeat', { ascending: false })),
         supabase.from('commander_print_jobs').select('id', { count: 'exact', head: true })
@@ -117,15 +126,34 @@ export default async function handler(req, res) {
           .neq('action', 'sponsor_airtime')
           .order('created_at', { ascending: false })
           .limit(20),
+        readDeviceRevocationState(supabase, venueId),
       ]);
 
       // Display fleet health (2-minute heartbeat threshold)
       const nowMs = Date.now();
 
-      const displays = rawDisplays.map((d) => {
+      // Match the registered fleet in /api/displays/status. Pairing beacons and
+      // expired or revoked tablet credentials are not offline room hardware.
+      const registeredDisplays = rawDisplays.filter((d) => {
+        if (isInternalPairingRow(d)) return false;
+        const heartbeat = parseHeartbeatDeviceId(d.device_id);
+        if (!heartbeat) return true;
+        if (heartbeat.issued_at <= 0 || nowMs - heartbeat.issued_at >= DEVICE_CREDENTIAL_TTL_MS) return false;
+        if (revocationState.error) return true;
+        return !isDeviceCredentialRevoked({
+          kind: 'tablet',
+          venue_id: String(venueId),
+          table_number: heartbeat.table_number,
+          version: heartbeat.version,
+          issued_at: heartbeat.issued_at,
+          pairing_id: heartbeat.pairing_id,
+        }, revocationState, nowMs).revoked;
+      });
+
+      const displays = registeredDisplays.map((d) => {
         const hb = d.last_heartbeat ? new Date(d.last_heartbeat).getTime() : 0;
         const isOnline = Boolean(
-          d.is_online !== false && Number.isFinite(hb) && hb > 0 && nowMs - hb <= DISPLAY_HEARTBEAT_MS
+          d.is_online && Number.isFinite(hb) && hb > 0 && nowMs - hb < DISPLAY_HEARTBEAT_MS
         );
         const tblNum = d.commander_tables?.table_number ?? null;
         return {
@@ -170,12 +198,8 @@ export default async function handler(req, res) {
         };
       }
 
-      // Twilio SMS configuration status
-      const twilioConfigured = Boolean(
-        process.env.TWILIO_ACCOUNT_SID &&
-          process.env.TWILIO_AUTH_TOKEN &&
-          (process.env.TWILIO_PHONE_NUMBER || process.env.TWILIO_MESSAGING_SERVICE_SID)
-      );
+      // Twilio SMS configuration status (direct Twilio or World Hub signed relay)
+      const twilioConfigured = isTwilioConfigured();
       healthChecks.sms_provider = {
         status: twilioConfigured ? 'healthy' : 'warning',
         latency_ms: 0,

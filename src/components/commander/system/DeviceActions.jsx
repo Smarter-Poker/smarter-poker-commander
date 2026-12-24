@@ -54,10 +54,11 @@ export default function DeviceActions({ venueName }) {
           {actions.map((row) => (
             <li key={row.id} className="px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-sm">
               <span className="min-w-0">
-                <span className="font-medium text-white">{titleCase(row.category)}</span>
+                <span className="font-medium text-white">{row.label || titleCase(row.category)}</span>
                 <span className="block text-xs text-[#BDD0E2]">
                   Queued {when(row.queuedAt)}{row.resolvedAt ? ` · Resolved ${when(row.resolvedAt)}` : ''}
                 </span>
+                {row.reason && <span className="block text-xs text-[#BDD0E2]">{row.reason}</span>}
               </span>
               <span className="px-2.5 py-0.5 rounded-full text-xs font-bold border bg-[#132A42] border-[#445E77] text-[#F2F7FF] shrink-0">{titleCase(row.outcome)}</span>
             </li>

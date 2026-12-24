@@ -13,6 +13,7 @@ import { guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { trustedClientAddress } from '../../../src/lib/trustedClientAddress';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { escapeHtml } from '../../../src/lib/commander/reportExport';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
@@ -410,8 +411,7 @@ export default async function handler(req, res) {
     if (!_g) return;
 
     // Rate limit: 20 notifications per minute per IP
-    const fwd = req.headers['x-forwarded-for'];
-    const ip = fwd ? fwd.split(',')[0].trim() : req.socket?.remoteAddress || '0';
+    const ip = trustedClientAddress(req);
     const rl = checkMemoryRateLimit(`notif:${ip}`, 20, 60000);
     if (!rl.allowed) {
       return res.status(429).json({

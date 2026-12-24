@@ -31,6 +31,7 @@ import {
 } from '../../../src/lib/commander/floorOperationServer';
 import { resolveAuditActor } from '../../../src/lib/commander/auditActor';
 import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
+import { broadcastTvDealerRotation } from '../../../src/lib/commander/dealerRotationSync';
 
 export const UNDO_WINDOW_MS = 300_000; // 5 minutes strict bound
 const BATCH_CLUSTER_MS = 5_000;
@@ -108,9 +109,9 @@ export function analyzeRecentPushForUndo({
         const startTs = Date.parse(r?.started_at || '');
         return Number.isFinite(startTs) && Math.abs(startTs - candidateTs) <= BATCH_CLUSTER_MS;
       });
-      // A push batch either has >= 1 ended + >= 1 active started at the same tick,
-      // OR a single-table push where the sole dealer moved to break (ended within window).
-      if (clusterEnded.length > 0 && (clusterActive.length > 0 || clusterEnded.length >= 1)) {
+      // A push batch requires >= 1 ended rotation and >= 1 active rotation started at the same tick
+      // (single non-push rotation ends without a dealer_push_string log are NOT push batches).
+      if (clusterEnded.length > 0 && clusterActive.length > 0) {
         pushTs = candidateTs;
       }
     }
@@ -509,12 +510,38 @@ export default async function handler(req, res) {
       .map((r) => r.id)
       .filter((id) => typeof id === 'string' && UUID_RE.test(id));
 
+    // Resolve any legacy prior_rotations row with null table_id via (venue_id, table_number)
+    const missingTableNums = Array.from(new Set(
+      analysis.prior_rotations
+        .filter((r) => !r.table_id && r.dealer_id && Number.isFinite(Number(r.table_number)))
+        .map((r) => Number(r.table_number))
+    ));
+    const tableIdByNum = new Map();
+    if (missingTableNums.length > 0) {
+      const { data: resolvedTables, error: resolvedTablesErr } = await getSupabase()
+        .from('commander_tables')
+        .select('id, table_number')
+        .eq('venue_id', venueId)
+        .in('table_number', missingTableNums);
+      if (resolvedTablesErr) {
+        console.warn('[dealers/undo-push] fallback table_id lookup warning:', resolvedTablesErr.message || resolvedTablesErr);
+      } else {
+        for (const t of resolvedTables || []) {
+          if (t?.id && t?.table_number != null) tableIdByNum.set(Number(t.table_number), t.id);
+        }
+      }
+    }
+
     const restoreAssignments = analysis.prior_rotations
-      .filter((r) => r.table_id && r.dealer_id)
-      .slice()
-      .sort((a, b) => Number(a.table_number || 0) - Number(b.table_number || 0) || String(a.table_id).localeCompare(String(b.table_id)))
       .map((r) => ({
-        table_id: r.table_id,
+        ...r,
+        resolved_table_id: r.table_id || (r.table_number != null ? tableIdByNum.get(Number(r.table_number)) || null : null),
+      }))
+      .filter((r) => r.resolved_table_id && r.dealer_id)
+      .slice()
+      .sort((a, b) => Number(a.table_number || 0) - Number(b.table_number || 0) || String(a.resolved_table_id).localeCompare(String(b.resolved_table_id)))
+      .map((r) => ({
+        table_id: r.resolved_table_id,
         dealer_id: r.dealer_id,
       }));
 
@@ -606,6 +633,9 @@ export default async function handler(req, res) {
       reason: 'dealer_push_undo',
       event_type: 'dealer_push_undo',
     });
+    // Wall TVs: the same change, on the channel they listen to. Awaited (2 s cap):
+    // a serverless function can stop as soon as its handler returns.
+    await broadcastTvDealerRotation({ venueId, reason: 'dealer_push_undo' });
 
     const answer = {
       undone_at: undoneAt,

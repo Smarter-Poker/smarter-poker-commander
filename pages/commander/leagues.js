@@ -43,6 +43,8 @@ import {
   CADENCE_OPTIONS,
 } from '../../src/lib/commander/leagueConfig';
 import { payoutLadderError, rulesEditPayload, noLeaguesFoundText } from '../../src/lib/commander/seasonUi';
+import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../src/lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../src/lib/commander/scanFeedback';
 
 const STATUS_COLORS = {
   active: { bg: 'bg-[#1054AE]/15', text: 'text-[#F2F7FF]' },
@@ -153,6 +155,78 @@ export default function LeaguesManagementPage() {
   const templateLaunchRef = useRef(false);
   const closeLeagueRef = useRef(false);
   const [leagueForm, setLeagueForm] = useState(() => createBlankLeagueForm());
+
+  // Direct Member QR Scan on Leagues -> Instant Season Standings Spotlight
+  useEffect(() => {
+    if (!staff?.venue_id) return undefined;
+    const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
+      const parsed = event?.detail;
+      if (!isMemberCardScan(parsed)) return;
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+      event.preventDefault();
+      try {
+        const res = await commanderFetch('/api/commander/members/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qr_code: code, venue_id: staff.venue_id, record_visit: false }),
+        });
+        const json = await readJson(res);
+        const member = apiData(json).member;
+        if (!res.ok || !json?.success || !member?.id) {
+          playScanTone('error');
+          showToast('error', extractError(json, 'Member Card Not Recognized'));
+          return;
+        }
+        const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Player';
+        const normName = fullName.toLowerCase();
+        const targetIds = new Set([member.id, member.user_id].filter(Boolean).map(String));
+        const activeLeague = leagues.find((l) => String(l.status || '').toLowerCase() === 'active') || leagues[0];
+        if (!activeLeague?.id) {
+          playScanTone('alert');
+          showToast('error', 'No Active Poker League Found');
+          return;
+        }
+        let rows = asArray(standings[activeLeague.id]);
+        if (rows.length === 0) {
+          try {
+            const sRes = await commanderFetch(`/api/commander/leagues/${encodeURIComponent(activeLeague.id)}/standings`);
+            const sJson = await readJson(sRes);
+            if (!apiFailed(sRes, sJson)) {
+              rows = asArray(apiData(sJson).standings);
+              setStandings((prev) => ({ ...prev, [activeLeague.id]: rows }));
+            }
+          } catch { /* fallback */ }
+        }
+        const matched = rows.find((r) => (
+          (r.player_id && targetIds.has(String(r.player_id))) ||
+          (r.member_id && targetIds.has(String(r.member_id))) ||
+          (normName && String(r.player_name || '').trim().toLowerCase() === normName)
+        ));
+        playScanTone('success');
+        recordScanTelemetry({
+          venueId: staff.venue_id,
+          eventType: 'league_qr_scan',
+          message: `League QR Lookup: ${fullName} (${activeLeague.name})`,
+          memberId: member.id,
+        });
+        if (matched) {
+          showToast(
+            'success',
+            `${fullName}: Rank #${matched.rank || '-'} · ${Number(matched.total_points || matched.points || 0).toLocaleString()} Pts In ${activeLeague.name}`
+          );
+        } else {
+          showToast('success', `${fullName} Verified - Not Yet Ranked In ${activeLeague.name}`);
+        }
+      } catch {
+        playScanTone('error');
+        showToast('error', 'Could Not Look Up League Standings');
+      }
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [staff?.venue_id, leagues, standings, showToast]);
 
   /* ── Auth ── */
   useEffect(() => {
@@ -288,6 +362,33 @@ export default function LeaguesManagementPage() {
     fetchStandings(leagueExpandedId);
     return () => standingsRequest.current?.abort();
   }, [leagueExpandedId, fetchStandings]);
+
+  // A link that names a league (?league_id=<id>, e.g. the cashier's League
+  // Escrow panel) opens that league: the status filter is cleared so the row
+  // is listed, the row is expanded through the same state a click sets, and
+  // it is scrolled into view. Applied once per linked id, after the list has
+  // loaded, so later clicks are never overridden.
+  const linkedLeagueId = router.isReady
+    ? String((Array.isArray(router.query.league_id) ? router.query.league_id[0] : router.query.league_id) || '').trim()
+    : '';
+  const appliedLeagueLink = useRef(null);
+  useEffect(() => {
+    if (!linkedLeagueId || leaguesLoading || leaguesError) return;
+    if (appliedLeagueLink.current === linkedLeagueId) return;
+    appliedLeagueLink.current = linkedLeagueId;
+    const linked = leagues.find((l) => String(l.id) === linkedLeagueId);
+    if (!linked) {
+      showToast('error', 'The Linked League Was Not Found In This Room');
+      return;
+    }
+    setLeagueStatusFilter('all');
+    setLeagueExpandedId(linked.id);
+  }, [linkedLeagueId, leagues, leaguesLoading, leaguesError, showToast]);
+  useEffect(() => {
+    if (!linkedLeagueId || String(leagueExpandedId || '') !== linkedLeagueId) return;
+    if (typeof document === 'undefined') return;
+    document.getElementById(`league-row-${linkedLeagueId}`)?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+  }, [linkedLeagueId, leagueExpandedId]);
 
   useCommanderSync(staff?.venue_id || '', () => {
     fetchLeagues();
@@ -755,7 +856,7 @@ export default function LeaguesManagementPage() {
                 const eventsScored = summary?.total_events ?? league.events_count ?? 0;
 
                 return (
-                  <div key={league.id} className="cmd-panel overflow-hidden">
+                  <div key={league.id} id={`league-row-${league.id}`} className="cmd-panel overflow-hidden">
                     <button
                       aria-expanded={isExpanded}
                       onClick={() => handleLeagueExpand(league.id)}

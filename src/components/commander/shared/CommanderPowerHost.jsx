@@ -54,20 +54,27 @@ const ScanResultHud = dynamic(
 );
 import {
   currentClubOfflineActions,
-
   flushOfflineQueue,
   OFFLINE_QUEUE_EVENT,
 } from '../../../lib/commander/offlineQueue';
+import { queueOfflineCheckin } from '../../../lib/commander/offlineEnqueue';
+import { warmOfflineDesk } from '../../../lib/commander/warmOfflineDesk';
 import { UNDO_EVENT } from '../../../lib/commander/undoBus';
 import {
   attachWindowHardwareWedge,
   HARDWARE_SCAN_EVENT,
+  isBountyEnvelopeScan,
+  isCustodyTicketScan,
   isDriverLicenseScan,
   isHardwareWedgeBurstActive,
   isHardwareWedgeIgnoredTarget,
   isMemberCardScan,
   isReceiptVerifyScan,
+  isSatelliteVoucherScan,
+  isSeatPlaqueScan,
+  isSeatReadyPassScan,
   isStaffBadgeScan,
+  isWorldHubProfileScan,
 } from '../../../lib/commander/hardwareWedge';
 import {
   clearMemoryScanCache,
@@ -82,6 +89,7 @@ import {
   playScanTone,
   recordScanTelemetry,
   stashPendingAamvaMember,
+  stashPendingWorldHubProfile,
 } from '../../../lib/commander/scanFeedback';
 import { startFirstPartyVitalsObserver } from '../../../lib/commander/perfTelemetry';
 import {
@@ -93,9 +101,11 @@ import {
 import {
   isSandboxMode,
   toggleSandboxMode,
+  resolveSandboxScanFixture,
   SANDBOX_MODE_EVENT,
 } from '../../../lib/commander/sandboxMode';
 import { splitUrgentCalls } from '../../../lib/commander/floorCallAlert';
+import { homeHostCanOpen, recordedHomeHost } from '../../../lib/home-games/hostScope';
 import { tableDisplayName } from '../../../lib/commander/tableLabel';
 
 export const COMMANDER_ROUTE_CATALOG = [
@@ -218,14 +228,55 @@ export function isTypingTarget(target) {
   return false;
 }
 
-export function filterRouteCatalog(catalog, query, staffRole) {
+export function filterRouteCatalog(catalog, query, staffRole, homeHost = false) {
   const q = String(query || '').trim().toLowerCase();
   return catalog.filter((item) => {
     if (staffRole && !canRoleAccessRoute(staffRole, item.href)) return false;
+    if (homeHost && !homeHostCanOpen(item.href)) return false;
     if (!q) return true;
     const hay = `${item.label} ${item.group} ${item.keywords || ''} ${item.href}`.toLowerCase();
     return q.split(/\s+/).every((tok) => hay.includes(tok));
   });
+}
+
+export function formatFreerollQuickLookupStatus(row) {
+  if (!row || typeof row !== 'object') return 'Freeroll Progress';
+  if (typeof row.status_summary === 'string' && row.status_summary.trim()) {
+    return row.status_summary.trim();
+  }
+  const seatTable = row.seat_draw_table ?? row.table_number;
+  const seatNum = row.seat_draw_seat ?? row.seat_number;
+  if (row.is_qualified) {
+    if (seatTable != null && seatNum != null) {
+      return `Qualified · T${seatTable}-S${seatNum}`;
+    }
+    return row.tier_label ? `Qualified · ${row.tier_label}` : 'Qualified';
+  }
+  const qType = String(row.qualification_type || 'cash_hours').toLowerCase();
+  if (qType === 'tournament_points') {
+    const pts = Math.round(Number(row.points_earned) || 0);
+    const target = Math.round(Number(row.threshold ?? row.qualification_threshold) || 0);
+    const rawPtsRem = row.points_remaining ?? row.remaining;
+    const hasExplicitPtsRem =
+      rawPtsRem !== null && rawPtsRem !== undefined && rawPtsRem !== '' && Number.isFinite(Number(rawPtsRem));
+    const rem = Math.max(0, hasExplicitPtsRem ? Math.round(Number(rawPtsRem)) : target - pts);
+    return target > 0 ? `${pts}/${target} pts · ${rem} Pts To Qualify` : `${pts} Pts Logged`;
+  }
+  const hrs = Number(row.hours_logged) || 0;
+  const liveHrs = Number(row.live_open_hours ?? row.live_session_hours ?? row.live_hours) || 0;
+  const target = Number(row.threshold ?? row.qualification_threshold) || 0;
+  const totalHrs = hrs + liveHrs;
+  const rawRem = row.hours_remaining ?? row.remaining;
+  const hasExplicitRem =
+    rawRem !== null && rawRem !== undefined && rawRem !== '' && Number.isFinite(Number(rawRem));
+  const rem = hasExplicitRem
+    ? Math.max(0, Number(rawRem))
+    : Math.max(0, Math.round((target - totalHrs) * 10) / 10);
+  const liveSuffix = liveHrs > 0 ? ` (+${Number(liveHrs.toFixed(1))}h live)` : '';
+  if (target > 0) {
+    return `${Number(hrs.toFixed(1))}/${Number(target.toFixed(1))} hrs${liveSuffix} · ${Number(rem.toFixed(1))}h To Qualify`;
+  }
+  return `${Number(hrs.toFixed(1))} hrs${liveSuffix}`;
 }
 
 function formatAgeShort(iso) {
@@ -305,6 +356,37 @@ export default function CommanderPowerHost() {
   const [muted, setMuted] = useState(false);
   const [highContrast, setHighContrast] = useState(false);
   const [effectiveTheme, setEffectiveTheme] = useState('dark');
+  const [tabletKioskLocked, setTabletKioskLocked] = useState(false);
+
+  useEffect(() => {
+    const syncTabletLock = () => {
+      try {
+        const rawLock = localStorage.getItem('tablet_locked_table');
+        const parsedLock = rawLock ? JSON.parse(rawLock) : null;
+        const staffRaw = localStorage.getItem('commander_staff');
+        const parsedStaff = staffRaw ? JSON.parse(staffRaw) : null;
+        const activeVenue = parsedStaff?.venue_id;
+        const locked = Boolean(
+          parsedLock?.table_number
+          && activeVenue != null
+          && String(parsedLock.venue_id) === String(activeVenue)
+        );
+        setTabletKioskLocked(locked);
+        if (locked && typeof window !== 'undefined' && window.location.pathname !== '/commander/table-tablets') {
+          router.replace('/commander/table-tablets').catch(() => {});
+        }
+      } catch {
+        setTabletKioskLocked(false);
+      }
+    };
+    syncTabletLock();
+    window.addEventListener('commander:tablet-lock-change', syncTabletLock);
+    window.addEventListener('storage', syncTabletLock);
+    return () => {
+      window.removeEventListener('commander:tablet-lock-change', syncTabletLock);
+      window.removeEventListener('storage', syncTabletLock);
+    };
+  }, [router]);
 
   useEffect(() => {
     const syncThemeState = () => {
@@ -402,6 +484,7 @@ export default function CommanderPowerHost() {
 
   // Live palette data (fetched only when palette opens)
   const [memberResults, setMemberResults] = useState([]);
+  const [freerollResults, setFreerollResults] = useState([]);
   const [memberSearchNotice, setMemberSearchNotice] = useState('');
   const [memberSearching, setMemberSearching] = useState(false);
   const [liveTables, setLiveTables] = useState([]);
@@ -413,6 +496,10 @@ export default function CommanderPowerHost() {
   // every page and lift above a page's own bottom bar (see quickJumpDock.js).
   const [bottomBar, setBottomBar] = useState(0);
   useEffect(() => {
+    if (tabletKioskLocked) {
+      setBottomBar(0);
+      return undefined;
+    }
     const dock = installDock(document);
     let last = -1;
     const check = () => {
@@ -431,7 +518,7 @@ export default function CommanderPowerHost() {
       window.removeEventListener('resize', check);
       dock.remove();
     };
-  }, []);
+  }, [tabletKioskLocked]);
   const dockBottom = { bottom: `${DOCK_GAP_PX + bottomBar}px` };
 
   // The toolbar rests as one small button and opens on hover, focus or a
@@ -520,6 +607,11 @@ export default function CommanderPowerHost() {
 
   const venueId = staff?.venue_id || null;
   const staffRole = staff?.role || 'staff';
+  // Re-read when the palette opens: the plan is recorded after sign-in.
+  const homeHost = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    try { return recordedHomeHost(staff, localStorage.getItem('commander_subscription')); } catch { return false; }
+  }, [staff, paletteOpen]);
   const canClaimCalls = Boolean(staff?.role && canRoleAccessRoute(staff.role, '/commander/floor-calls'));
   const onFloorCallsPage = router.pathname === '/commander/floor-calls';
 
@@ -573,24 +665,26 @@ export default function CommanderPowerHost() {
   // Monitor browser online/offline state and auto-flush queued mutations (both IDB + localStorage) on reconnect
   useEffect(() => {
     let active = true;
+    let rows = [];
     const syncQueueCount = async () => {
       try {
         const actions = await currentClubOfflineActions();
-        if (active) setOfflineRows(actions.filter(row => row.outcome === 'Pending' || row.attention));
+        rows = actions.filter(row => row.outcome === 'Pending' || row.attention);
       } catch {
-        if (active) setOfflineRows([]);
+        rows = [];
       }
+      if (active) setOfflineRows(rows);
     };
 
     const attemptFlush = async () => {
       try {
-        const { flushed, failed, held } = await flushOfflineQueue(commanderFetch);
+        const { flushed } = await flushOfflineQueue(commanderFetch);
         if (!active) return;
         await syncQueueCount();
         if (flushed > 0) {
           playSuccess();
           setReconnectToast(
-            failed || held
+            rows.some(row => row.attention)
               ? `Synced ${flushed} Queued ${flushed === 1 ? 'Change' : 'Changes'} - Some Need Attention`
               : `Synced: ${flushed} Queued ${flushed === 1 ? 'Change' : 'Changes'} Saved`
           );
@@ -626,6 +720,13 @@ export default function CommanderPowerHost() {
       syncQueueCount();
     }
 
+    // The room's Wi-Fi can stay up while its internet is down: the browser then
+    // never reports a reconnect, so waiting entries are tried again on a timer.
+    // Entries waiting for a sign-in are not.
+    const retry = setInterval(() => {
+      if (navigator.onLine !== false && rows.some(row => row.outcome === 'Pending' && !row.hold)) attemptFlush();
+    }, 30000);
+
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     window.addEventListener(OFFLINE_QUEUE_EVENT, syncQueueCount);
@@ -633,12 +734,15 @@ export default function CommanderPowerHost() {
 
     return () => {
       active = false;
+      clearInterval(retry);
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener(OFFLINE_QUEUE_EVENT, syncQueueCount);
       window.removeEventListener('storage', syncQueueCount);
     };
   }, []);
+
+  useEffect(() => warmOfflineDesk(router.pathname), [router.pathname]);
 
   // First-Party Web Vitals Observer (LCP / CLS / TTFB — zero external telemetry)
   useEffect(() => {
@@ -690,10 +794,20 @@ export default function CommanderPowerHost() {
   }, []);
 
   // Global Scan-Anywhere Hardware Wedge Listener (Bluetooth HID / Socket Mobile S740 / USB / MagStripe / AAMVA)
+  const HARD_STOP_ALERT_CODES = useRef(new Set(['BANNED', 'MEMBER_BANNED', 'SELF_EXCLUDED', 'CARD_VELOCITY_LOCKED', 'STATION_VELOCITY_LOCKED']));
+  const isHardStopHud = (hudObj) => Boolean(
+    hudObj && (
+      hudObj.hardStop
+      || (Array.isArray(hudObj.alerts) && hudObj.alerts.some((a) => HARD_STOP_ALERT_CODES.current.has(a?.code)))
+    )
+  );
+  const hardStopActiveRef = useRef(false);
+  hardStopActiveRef.current = isHardStopHud(scanHud);
+
   const routerRef = useRef(router);
   routerRef.current = router;
   useEffect(() => {
-    if (!venueId) return undefined;
+    if (!venueId || tabletKioskLocked) return undefined;
     let active = true;
 
     const showMemberHud = (scannedMember, actionText, extraHud = {}) => {
@@ -702,13 +816,19 @@ export default function CommanderPowerHost() {
       const alerts = Array.isArray(extraHud.extraAlerts)
         ? [...extraHud.extraAlerts, ...baseAlerts]
         : baseAlerts;
-      const hasDanger = alerts.some((a) => a.severity === 'danger');
-      const hasMtl = alerts.some((a) => a.code === 'MTL_WARNING' || a.code === 'ID_EXPIRED');
+      const hasMtl = alerts.some((a) => (
+        a.code === 'MTL_WARNING'
+        || a.code === 'ID_EXPIRED'
+        || a.code === 'TITLE31_APPROACHING_MTL'
+        || a.code === 'TITLE31_APPROACHING_CTR'
+      ));
+      const hasHardDanger = alerts.some((a) => a.severity === 'danger' && a.code !== 'TITLE31_APPROACHING_CTR');
       const hasWarn = alerts.some((a) => a.severity === 'warn');
       const hasVip = alerts.some((a) => a.code === 'VIP');
-      playScanTone(hasDanger ? 'error' : hasMtl ? 'mtl_warning' : hasWarn ? 'alert' : hasVip ? 'vip' : 'success');
+      playScanTone(hasHardDanger ? 'error' : hasMtl ? 'mtl_warning' : hasWarn ? 'alert' : hasVip ? 'vip' : 'success');
       setScanHud({
-        tone: hasDanger ? 'error' : 'success',
+        tone: hasHardDanger ? 'error' : 'success',
+        hardStop: alerts.some((a) => HARD_STOP_ALERT_CODES.current.has(a?.code)),
         title: fullName,
         subtitle: actionText,
         member: scannedMember,
@@ -868,8 +988,10 @@ export default function CommanderPowerHost() {
                         : isPaymentReq
                           ? 'Payment Required'
                           : 'Compliance Block';
+          const isHardStopBlock = errCode === 'MEMBER_BANNED' || errCode === 'SELF_EXCLUDED';
           setScanHud({
             tone: 'error',
+            hardStop: isHardStopBlock,
             member: scannedMember || null,
             title: blockedTitle,
             subtitle: msg,
@@ -898,6 +1020,17 @@ export default function CommanderPowerHost() {
           });
           return;
         }
+        if (res.status === 423) {
+          playScanTone('error');
+          setScanHud({
+            tone: 'error',
+            hardStop: true,
+            title: 'Velocity Anomaly Auto-Lock',
+            subtitle: errMsg || 'Rapid Scan Burst Locked - Manager Badge Or PIN Override Required',
+            alerts: [{ code: json?.code || 'CARD_VELOCITY_LOCKED', severity: 'danger', label: 'Velocity Auto-Lock' }],
+          });
+          return;
+        }
         if (res.status === 503) {
           playScanTone('error');
           setScanHud({
@@ -919,6 +1052,13 @@ export default function CommanderPowerHost() {
           return;
         }
         if (parsed.kind === 'member_card') {
+          if (/^SP-/i.test(code)) {
+            const fallbackHandled = await resolveWorldHubProfileScan({
+              ...parsed,
+              profileRef: code.replace(/^SP-/i, '').trim(),
+            });
+            if (fallbackHandled) return;
+          }
           playScanTone('error');
           setScanHud({ tone: 'error', title: 'Member Card Not Found', subtitle: errMsg || 'Member Card Not Found At This Club', alerts: [] });
           return;
@@ -926,20 +1066,45 @@ export default function CommanderPowerHost() {
       } catch {
         if (!active) return;
         // Offline / ISP-outage emergency fallback: inspect shift-scoped short-TTL snapshot
+        // and queue an idempotent member_checkin into IndexedDB for automatic replay on reconnect.
         const snap = await lookupOfflineMemberSnapshot(venueId, code);
         if (active && snap?.member) {
+          if (snap.member.is_banned || snap.member.self_excluded) {
+            const blockCode = snap.member.self_excluded ? 'SELF_EXCLUDED' : 'MEMBER_BANNED';
+            playScanTone('error');
+            setScanHud({
+              tone: 'error',
+              hardStop: true,
+              member: snap.member,
+              title: snap.member.self_excluded ? 'Self-Excluded (Offline Cache)' : 'Member Banned (Offline Cache)',
+              subtitle: 'Check-In Refused Offline - Do Not Seat Or Admit',
+              alerts: [{ code: blockCode, severity: 'danger', label: snap.member.self_excluded ? 'Self-Excluded' : 'Banned' }],
+            });
+            return;
+          }
+          let saved = { ok: false, error: 'This Check-In Could Not Be Saved Offline' };
+          if (snap.member.id) {
+            try {
+              saved = await queueOfflineCheckin(snap.member);
+            } catch { /* reported below as not saved */ }
+          }
+          if (!saved.ok) {
+            playScanTone('error');
+            setScanHud({ tone: 'error', title: 'Check-In Not Saved', subtitle: saved.error, member: snap.member, alerts: [] });
+            return;
+          }
           const minsAgo = Math.max(0, Math.round((Date.now() - (snap.cached_at || Date.now())) / 60000));
           const ageLabel = minsAgo < 1 ? 'Just Now' : `${minsAgo}m Ago`;
           showMemberHud(
             snap.member,
-            `Offline Emergency Snapshot (Synced ${ageLabel}) - Verify Live Status When Online`,
+            `Offline Check-In Queued (Snapshot ${ageLabel}) - Auto-Syncs When Online`,
             {
               offlineSnapshot: true,
               cachedAt: snap.cached_at,
               extraAlerts: [{
                 code: 'OFFLINE_SNAPSHOT',
                 severity: 'warn',
-                label: 'Offline Snapshot',
+                label: 'Queued Offline',
               }],
             },
           );
@@ -1038,13 +1203,194 @@ export default function CommanderPowerHost() {
       }
     };
 
+    const resolveSatelliteVoucherScan = async (parsed) => {
+      const token = parsed.token || parsed.code || parsed.raw;
+      if (!token) return;
+      try {
+        const res = await commanderFetch(
+          `/api/commander/tournaments/satellite-voucher?token=${encodeURIComponent(token)}&venue_id=${encodeURIComponent(venueId)}`
+        );
+        const json = await res.json().catch(() => null);
+        if (!active) return;
+        const d = apiData(json);
+        const ticket = d.ticket;
+        if (!res.ok || !json?.success || !ticket) {
+          playScanTone('error');
+          const errMsg =
+            (typeof json?.error === 'string' && json.error.trim()) ||
+            (json?.error && typeof json.error.message === 'string' && json.error.message.trim()) ||
+            'Satellite Voucher Could Not Be Verified';
+          setScanHud({
+            tone: 'error',
+            title: 'Invalid Satellite Voucher',
+            subtitle: errMsg,
+            alerts: [{ code: 'VOUCHER_INVALID', severity: 'danger', label: 'Invalid Voucher' }],
+          });
+          return;
+        }
+        const isRedeemed = String(ticket.status || '').toLowerCase() === 'redeemed';
+        const valText = Number.isFinite(Number(ticket.buyin_value))
+          ? `$${Number(ticket.buyin_value).toLocaleString()}`
+          : '';
+        const targetHref = ticket.target_tournament_id
+          ? `/commander/td/${encodeURIComponent(ticket.target_tournament_id)}/register?voucher=${encodeURIComponent(token)}`
+          : `/commander/cashier?voucher=${encodeURIComponent(token)}`;
+        playScanTone(isRedeemed ? 'alert' : 'success');
+        setScanHud({
+          tone: isRedeemed ? 'error' : 'success',
+          title: isRedeemed
+            ? `Voucher Already Redeemed (${ticket.voucher_code})`
+            : `Satellite Seat Voucher ${valText}`.trim(),
+          subtitle: [
+            ticket.voucher_code,
+            ticket.player_name,
+            ticket.target_tournament_name ? `Target: ${ticket.target_tournament_name}` : '',
+          ].filter(Boolean).join(' · '),
+          alerts: [
+            {
+              code: isRedeemed ? 'VOUCHER_REDEEMED' : 'VOUCHER_READY',
+              severity: isRedeemed ? 'warn' : 'info',
+              label: isRedeemed ? 'Redeemed' : (d.signature_verified ? 'Signed Voucher Ready' : 'Voucher Ready'),
+            },
+          ],
+          ...(!isRedeemed ? {
+            actionLabel: ticket.target_tournament_id ? 'Redeem At TD Desk' : 'Redeem At Cashier',
+            actionHref: targetHref,
+            secondaryActionLabel: 'Open Cashier',
+            secondaryHref: `/commander/cashier?voucher=${encodeURIComponent(token)}`,
+          } : {}),
+        });
+        recordScanTelemetry({
+          venueId,
+          eventType: 'satellite_voucher_qr_lookup',
+          message: `Satellite Voucher Scanned: ${ticket.voucher_code} (${ticket.status || 'issued'})`,
+          detail: routerRef.current.pathname,
+          metadata: {
+            voucher_code: ticket.voucher_code,
+            status: ticket.status || 'issued',
+            signature_verified: Boolean(d.signature_verified),
+          },
+        });
+      } catch {
+        if (!active) return;
+        playScanTone('error');
+        setScanHud({
+          tone: 'error',
+          title: 'Voucher Lookup Offline',
+          subtitle: 'Could Not Reach Satellite Voucher Service',
+          alerts: [],
+        });
+      }
+    };
+
+    const resolveWorldHubProfileScan = async (parsed) => {
+      const ref = String(parsed.profileRef || parsed.code || '').trim();
+      if (!ref || ref.length < 2) return false;
+      try {
+        const res = await commanderFetch(
+          `/api/commander/members/profiles-search?q=${encodeURIComponent(ref)}&venue_id=${encodeURIComponent(venueId)}&limit=5`
+        );
+        const json = await res.json().catch(() => null);
+        if (!active || !res.ok || !json?.success) return false;
+        const profiles = asArray(apiData(json).profiles);
+        const lower = ref.toLowerCase();
+        const match = profiles.find((p) => (
+          String(p.id || '').toLowerCase() === lower ||
+          String(p.username || '').toLowerCase() === lower
+        )) || profiles[0];
+        if (!match) return false;
+        if (match.linked_member?.id) {
+          playScanTone('success');
+          setScanHud({
+            tone: 'success',
+            title: match.display_full_name || match.full_name || match.display_name || 'Linked Member',
+            subtitle: 'Smarter.Poker Profile Linked - Opening Club Member Record',
+            alerts: [{ code: 'HUB_LINKED', severity: 'info', label: 'World Hub Linked' }],
+          });
+          routerRef.current.push(`/commander/members/${encodeURIComponent(match.linked_member.id)}`);
+          return true;
+        }
+        stashPendingWorldHubProfile(match, staff);
+        playScanTone('success');
+        const pName = match.display_full_name || match.full_name || match.display_name || match.username || 'Smarter.Poker Player';
+        setScanHud({
+          tone: 'success',
+          title: pName,
+          subtitle: 'Smarter.Poker Profile Matched - Opening Club Enrollment',
+          alerts: [{ code: 'HUB_PROFILE_READY', severity: 'info', label: 'Auto-Link Ready' }],
+        });
+        recordScanTelemetry({
+          venueId,
+          eventType: 'world_hub_profile_qr_link',
+          message: `World Hub Profile QR Matched: ${pName}`,
+          detail: routerRef.current.pathname,
+          metadata: { profile_id: match.id },
+        });
+        routerRef.current.push('/commander/members?link_hub_profile=1');
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
     if (typeof window !== 'undefined') {
       window.__commanderPowerHostActive = true;
       try { window.dispatchEvent(new CustomEvent('commander-power-host-ready')); } catch { /* ignore */ }
     }
+    const resolveSeatReadyPassScan = async (parsed) => {
+      const token = parsed.token || parsed.code || parsed.raw;
+      if (!token) return;
+      try {
+        const res = await commanderFetch('/api/commander/waitlist/verify-seat-ready', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token }),
+        });
+        const json = await res.json().catch(() => null);
+        if (!active) return;
+        if (!res.ok || !json?.success) {
+          playScanTone('error');
+          const msg = typeof json?.error === 'string' ? json.error : (json?.error?.message || 'Seat Ready Pass Invalid Or Expired');
+          setScanHud({
+            tone: 'error',
+            title: 'Seat Ready Pass Rejected',
+            subtitle: msg,
+            alerts: [{ code: json?.code || 'EXPIRED_TOKEN', severity: 'danger', label: 'Seat Ready Pass Invalid' }],
+          });
+          return;
+        }
+        const payload = (json && typeof json.data === 'object' && json.data) ? json.data : {};
+        const entry = payload.entry || {};
+        const tNum = payload.table_number;
+        playScanTone('success');
+        setScanHud({
+          tone: 'success',
+          title: entry.player_name ? `${entry.player_name} - Seat Ready` : 'Seat Ready Express Pass Verified',
+          subtitle: `${entry.game_type || 'Cash'} ${entry.stakes || ''}${tNum ? ` · Table ${tNum}` : ''} (${entry.status || 'called'})`.trim(),
+          alerts: [{ code: 'SEAT_READY_VERIFIED', severity: 'info', label: tNum ? `Table ${tNum}` : 'Express Pass Verified' }],
+          actionLabel: 'Open Waitlist Desk',
+          actionHref: '/commander/waitlist/desk',
+          ...(tNum ? { secondaryActionLabel: `Open Table ${tNum}`, secondaryHref: `/commander/floor?table=${tNum}` } : {}),
+        });
+      } catch {
+        if (!active) return;
+        playScanTone('error');
+        setScanHud({
+          tone: 'error',
+          title: 'Seat Ready Verification Error',
+          subtitle: 'Could Not Verify Express Pass - Check Connection',
+          alerts: [],
+        });
+      }
+    };
+
     const detach = attachWindowHardwareWedge({
       shouldIgnoreTarget: isHardwareWedgeIgnoredTarget,
       onDuplicate: () => {
+        if (hardStopActiveRef.current) {
+          playScanTone('error');
+          return;
+        }
         playScanTone('duplicate');
         setScanHud({
           tone: 'duplicate',
@@ -1054,10 +1400,38 @@ export default function CommanderPowerHost() {
         });
       },
       onScan: (parsed) => {
+        // Ignore Socket Mobile S740 hardware configuration barcodes silently
+        if (parsed?.kind === 'scanner_command') return;
+        // Compliance hard-stop interlock: never let a subsequent scan overwrite an unacknowledged hard-stop modal
+        if (hardStopActiveRef.current) {
+          playScanTone('error');
+          return;
+        }
+        // Staff Training / Sandbox Scan Mode: intercept scans locally with zero live API/DB writes
+        if (isSandboxMode()) {
+          const fixture = resolveSandboxScanFixture(parsed.code || parsed.raw);
+          playScanTone(fixture.tone || 'success');
+          const m = fixture.member;
+          const isBlocked = fixture.outcome === 'blocked';
+          setScanHud({
+            tone: isBlocked ? 'error' : 'success',
+            hardStop: isBlocked && ['MEMBER_BANNED', 'SELF_EXCLUDED', 'CARD_VELOCITY_LOCKED', 'STATION_VELOCITY_LOCKED'].includes(fixture.blockCode),
+            isSandbox: true,
+            member: m,
+            title: `[Sandbox] ${m.first_name} ${m.last_name}`.trim(),
+            subtitle: fixture.label,
+            alerts: isBlocked
+              ? [{ code: fixture.blockCode, severity: 'danger', label: fixture.label }]
+              : evaluateMemberScanAlerts(m),
+          });
+          return;
+        }
         let handledByActivePage = false;
         try {
-          const ev = new CustomEvent(HARDWARE_SCAN_EVENT, { detail: parsed, cancelable: true });
-          window.dispatchEvent(ev);
+          // Sent at the document so it reaches window from below: sent at window
+          // itself, capture listeners get no turn before the page behind them.
+          const ev = new CustomEvent(HARDWARE_SCAN_EVENT, { detail: parsed, cancelable: true, bubbles: true });
+          document.dispatchEvent(ev);
           handledByActivePage = ev.defaultPrevented;
         } catch {
           // ignore
@@ -1084,6 +1458,92 @@ export default function CommanderPowerHost() {
           resolveReceiptVerifyScan(parsed);
           return;
         }
+        if (isSatelliteVoucherScan(parsed)) {
+          resolveSatelliteVoucherScan(parsed);
+          return;
+        }
+        if (isSeatReadyPassScan(parsed)) {
+          resolveSeatReadyPassScan(parsed);
+          return;
+        }
+        if (isCustodyTicketScan(parsed)) {
+          playScanTone('alert');
+          setScanHud({
+            tone: 'success',
+            title: 'Custody Ticket QR Scanned',
+            subtitle: 'Open Cashier Fill & Runner Drawer To Complete 2-Scan Custody Handoff',
+            alerts: [{ code: 'CUSTODY_TICKET', severity: 'info', label: parsed.signed ? 'Signed CUST1 Ticket' : (parsed.code || 'Custody Ticket') }],
+            actionLabel: 'Open Cashier',
+            actionHref: '/commander/cashier',
+          });
+          return;
+        }
+        if (isBountyEnvelopeScan(parsed)) {
+          playScanTone('alert');
+          setScanHud({
+            tone: 'success',
+            title: 'Mystery Bounty Envelope Scanned',
+            subtitle: 'Open Tournament Director Console To Verify And Reveal Envelope',
+            alerts: [{ code: 'BOUNTY_ENVELOPE', severity: 'info', label: parsed.signed ? 'Signed BOUNTY1 Envelope' : (parsed.code || 'Bounty Envelope') }],
+            actionLabel: 'Open Tournaments',
+            actionHref: '/commander/tournaments',
+          });
+          return;
+        }
+        if (isSeatPlaqueScan(parsed)) {
+          const tNum = parsed.seatPlaque?.tableNumber;
+          const sNum = parsed.seatPlaque?.seatNumber;
+          playScanTone('success');
+          setScanHud({
+            tone: 'success',
+            title: `Table ${tNum} · Seat ${sNum}`,
+            subtitle: 'Seat Plaque QR Scanned - Jump Directly To Floor Map Or Table Tablet',
+            alerts: [{ code: 'SEAT_PLAQUE', severity: 'info', label: `T${tNum} S${sNum}` }],
+            actionLabel: `Open Table ${tNum}`,
+            actionHref: `/commander/floor?table=${tNum}`,
+            secondaryActionLabel: 'Table Tablet',
+            secondaryHref: `/commander/tablet/${tNum}`,
+          });
+          return;
+        }
+        if (parsed.kind === 'seat_transfer') {
+          playScanTone('alert');
+          setScanHud({
+            tone: 'success',
+            title: 'Seat Transfer Ticket Scanned',
+            subtitle: `Table ${parsed.transfer?.fromTable || '?'} -> Table ${parsed.transfer?.toTable || '?'} Seat ${parsed.transfer?.toSeat || '?'}`,
+            alerts: [{ code: 'SEAT_TRANSFER', severity: 'info', label: 'Must-Move / Break Ticket' }],
+            actionLabel: 'Open Must-Move',
+            actionHref: '/commander/must-move',
+          });
+          return;
+        }
+        if (parsed.kind === 'bag_tag') {
+          playScanTone('alert');
+          setScanHud({
+            tone: 'success',
+            title: 'Tournament Bag & Tag Scanned',
+            subtitle: parsed.code || 'Open Tournament Console To Record Bagged Stack',
+            alerts: [{ code: 'BAG_TAG', severity: 'info', label: parsed.code || 'Bag & Tag' }],
+            actionLabel: 'Open Tournaments',
+            actionHref: '/commander/tournaments',
+          });
+          return;
+        }
+        if (isWorldHubProfileScan(parsed)) {
+          resolveWorldHubProfileScan(parsed).then((handled) => {
+            if (!handled && active) {
+              playScanTone('error');
+              setScanHud({
+                tone: 'error',
+                title: 'Player Profile Not Found',
+                subtitle: 'No Smarter.Poker Account Matched That Profile QR',
+                alerts: [],
+              });
+            }
+          });
+          return;
+        }
         if (isDriverLicenseScan(parsed)) {
           resolveDriverLicenseScan(parsed);
           return;
@@ -1103,10 +1563,12 @@ export default function CommanderPowerHost() {
       if (typeof window !== 'undefined') window.__commanderPowerHostActive = false;
       detach();
     };
-  }, [venueId, staff]);
+  }, [venueId, tabletKioskLocked]);
 
   useEffect(() => {
     if (!scanHud) return undefined;
+    // Compliance hard-stop modals MUST NEVER auto-dismiss — require explicit staff acknowledgment.
+    if (isHardStopHud(scanHud)) return undefined;
     const ttlMs = scanHud.tone === 'error' ? 12000 : 5500;
     const t = setTimeout(() => setScanHud(null), ttlMs);
     return () => clearTimeout(t);
@@ -1120,7 +1582,7 @@ export default function CommanderPowerHost() {
 
   // Global keyboard listener: Cmd/Ctrl+K for Palette, '?' for Shortcuts, Escape to close
   useEffect(() => {
-    if (!venueId) return undefined;
+    if (!venueId || tabletKioskLocked) return undefined;
     const onKeyDown = (e) => {
       if ((e.metaKey || e.ctrlKey) && String(e.key || '').toLowerCase() === 'k') {
         e.preventDefault();
@@ -1146,7 +1608,7 @@ export default function CommanderPowerHost() {
           return;
         }
       }
-      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !isTypingTarget(e.target)) {
+      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !isTypingTarget(e.target) && !isHardwareWedgeBurstActive()) {
         const searchField = Array.from(
           document.querySelectorAll('input[type="search"], input[placeholder*="Search" i]')
         ).find((el) => {
@@ -1169,7 +1631,7 @@ export default function CommanderPowerHost() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [venueId, paletteOpen, shortcutsOpen, rulebookOpen]);
+  }, [venueId, tabletKioskLocked, paletteOpen, shortcutsOpen, rulebookOpen]);
 
   // Focus search box when palette opens and fetch open tables snapshot
   useEffect(() => {
@@ -1177,6 +1639,7 @@ export default function CommanderPowerHost() {
       setQuery('');
       setActiveIndex(0);
       setMemberResults([]);
+      setFreerollResults([]);
       setMemberSearchNotice('');
       return undefined;
     }
@@ -1205,6 +1668,7 @@ export default function CommanderPowerHost() {
     const q = query.trim();
     if (q.length < 2) {
       setMemberResults([]);
+      setFreerollResults([]);
       setMemberSearchNotice('');
       setMemberSearching(false);
       return undefined;
@@ -1235,6 +1699,33 @@ export default function CommanderPowerHost() {
           setMemberResults([]);
         })
         .finally(() => setMemberSearching(false));
+
+      // 2-second Floor Cmd+K Freeroll Qualification Quick Lookup (fail-silent)
+      commanderFetchJSON(
+        `/api/commander/freerolls/quick-lookup?q=${encodeURIComponent(q)}&venue_id=${encodeURIComponent(venueId)}`,
+        { signal: controller.signal }
+      )
+        .then((json) => {
+          if (controller.signal.aborted) return;
+          if (!json || json.success === false) {
+            setFreerollResults([]);
+            return;
+          }
+          const d = apiData(json);
+          const list = asArray(d.results).length > 0
+            ? asArray(d.results)
+            : asArray(d.players).length > 0
+              ? asArray(d.players)
+              : asArray(d.matches).length > 0
+                ? asArray(d.matches)
+                : asArray(d.qualifications).length > 0
+                  ? asArray(d.qualifications)
+                  : asArray(json.data);
+          setFreerollResults(list.filter((r) => r && typeof r === 'object').slice(0, 5));
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setFreerollResults([]);
+        });
     }, 180);
     return () => {
       clearTimeout(t);
@@ -1294,8 +1785,8 @@ export default function CommanderPowerHost() {
   }, { entities: ['floor_calls'] });
 
   const filteredRoutes = useMemo(
-    () => filterRouteCatalog(COMMANDER_ROUTE_CATALOG, query, staffRole).slice(0, 12),
-    [query, staffRole]
+    () => filterRouteCatalog(COMMANDER_ROUTE_CATALOG, query, staffRole, homeHost).slice(0, 12),
+    [query, staffRole, homeHost]
   );
 
   const filteredTables = useMemo(() => {
@@ -1402,6 +1893,21 @@ export default function CommanderPowerHost() {
         rule,
       });
     }
+    for (const fr of freerollResults) {
+      const playerName = fr.player_name || fr.display_name || 'Player';
+      const statusText = formatFreerollQuickLookupStatus(fr);
+      const eventPrefix = fr.freeroll_name ? `${fr.freeroll_name} · ` : '';
+      const targetHref = fr.freeroll_id
+        ? `/commander/freerolls?freeroll_id=${encodeURIComponent(fr.freeroll_id)}`
+        : '/commander/freerolls';
+      items.push({
+        key: `freeroll-${fr.id || `${fr.freeroll_id || 'fr'}-${playerName}`}`,
+        kind: 'freeroll_progress',
+        label: `${playerName} · ${statusText}`,
+        sub: `${eventPrefix}Freeroll Progress`,
+        href: targetHref,
+      });
+    }
     for (const m of memberResults) {
       const name = [m.first_name, m.last_name].filter(Boolean).join(' ') || m.member_number || 'Member';
       items.push({
@@ -1410,7 +1916,7 @@ export default function CommanderPowerHost() {
         label: name,
         sub: m.member_number ? `Member #${m.member_number}` : 'Member Profile',
         href: `/commander/members/${m.id}`,
-        cashierHref: `/commander/cashier?member_id=${encodeURIComponent(m.id)}&member=${encodeURIComponent(name)}`,
+        cashierHref: `/commander/cashier?member_id=${encodeURIComponent(m.id)}`,
       });
     }
     for (const t of filteredTables) {
@@ -1432,7 +1938,7 @@ export default function CommanderPowerHost() {
       });
     }
     return items;
-  }, [filteredThemeCommands, showRulebookAction, query, filteredTdaRules, memberResults, filteredTables, filteredRoutes]);
+  }, [filteredThemeCommands, showRulebookAction, query, filteredTdaRules, freerollResults, memberResults, filteredTables, filteredRoutes]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -1576,6 +2082,7 @@ export default function CommanderPowerHost() {
     });
   };
 
+  if (tabletKioskLocked) return null;
   if (!venueId) return <ClubSwitchNotice notice={clubSwitch.notice} onDone={clubSwitch.dismiss} />;
 
   return (
@@ -1849,6 +2356,7 @@ export default function CommanderPowerHost() {
                   return (
                     <div
                       key={item.key}
+                      data-testid={item.kind === 'freeroll_progress' ? 'cmdk-freeroll-progress-item' : undefined}
                       onMouseEnter={() => setActiveIndex(idx)}
                       className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl transition-colors ${
                         isActive ? 'bg-[#132A42] border border-[#1054AE]/50' : 'border border-transparent hover:bg-[#132A42]/60'
@@ -1894,6 +2402,11 @@ export default function CommanderPowerHost() {
                             <Copy className="w-3 h-3" aria-hidden="true" />
                             <span>Copy</span>
                           </button>
+                        )}
+                        {item.kind === 'freeroll_progress' && (
+                          <span className="px-2 py-0.5 rounded-full bg-[#1054AE] text-[#FFFFFF] text-[11px] font-bold">
+                            Freeroll Progress
+                          </span>
                         )}
                         {item.cashierHref && (
                           <button
@@ -2105,30 +2618,33 @@ export default function CommanderPowerHost() {
         />
       )}
 
-      {/* Live Desktop Window-Focus "Scanner Armed" Pill (bottom-right, non-blocking when armed) */}
+      {/* Keep scanner focus feedback in document flow, clear of page controls. */}
       {venueId && !scanHud && (
-        <button
-          type="button"
-          data-power-host=""
-          data-device-check-skip=""
-          data-testid="commander-scanner-armed-pill"
-          onClick={() => {
-            try { window.focus(); } catch { /* ignore */ }
-            setWindowFocused(true);
-          }}
-          title={windowFocused ? 'Socket Mobile S740 Keyboard Wedge Is Armed On This Tab' : 'Click To Re-Arm Socket Mobile S740 Scanner Focus On This Tab'}
-          className={`hidden md:inline-flex items-center gap-1.5 fixed bottom-3 right-3 z-30 px-2.5 py-1 rounded-full text-xs font-semibold border shadow-lg transition-opacity print:hidden ${
-            windowFocused
-              ? 'bg-[#0A1829]/85 border-[#2A4560] text-[#BDD0E2] opacity-80 pointer-events-none'
-              : 'bg-[#1054AE]/25 border-[#1054AE] text-[#F2F7FF] opacity-100 pointer-events-auto'
-          }`}
-        >
-          <span
-            aria-hidden="true"
-            className={`w-2 h-2 rounded-full ${windowFocused ? 'bg-[#1054AE]' : 'bg-[#EF4444]'}`}
-          />
-          {windowFocused ? 'S740 Ready' : 'Scanner Paused · Click To Arm'}
-        </button>
+        <div data-scanner-status-row="" className="hidden md:flex justify-end px-4 py-3 print:hidden">
+          <SatinButton
+            variant={windowFocused ? 'ghost' : 'primary'}
+            size="sm"
+            data-power-host=""
+            data-device-check-skip=""
+            data-testid="commander-scanner-armed-pill"
+            onClick={() => {
+              try { window.focus(); } catch { /* ignore */ }
+              setWindowFocused(true);
+            }}
+            title={windowFocused ? 'Socket Mobile S740 Keyboard Wedge Is Armed On This Tab' : 'Click To Re-Arm Socket Mobile S740 Scanner Focus On This Tab'}
+            className={`px-3 py-1.5 items-center gap-1.5 text-xs font-semibold transition-opacity ${
+              windowFocused
+                ? 'text-[#BDD0E2] opacity-80 pointer-events-none'
+                : 'text-[#F2F7FF] opacity-100 pointer-events-auto'
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className={`w-2 h-2 rounded-full ${windowFocused ? 'bg-[#1054AE]' : 'bg-[#EF4444]'}`}
+            />
+            {windowFocused ? 'S740 Ready' : 'Scanner Paused · Click To Arm'}
+          </SatinButton>
+        </div>
       )}
 
       {/* Global Scan-Anywhere Hardware Wedge Badge */}

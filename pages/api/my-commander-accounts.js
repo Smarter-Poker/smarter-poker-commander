@@ -30,6 +30,7 @@
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { signStaffSession, sessionVenueName, DEFAULT_PERMISSIONS, tokenSessionId } from '../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
+import { trustedClientAddress } from '../../src/lib/trustedClientAddress';
 import { checkMemoryRateLimit } from '../../src/lib/commander/rateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { logAction, AuditActions } from '../../src/lib/commander/audit';
@@ -102,8 +103,7 @@ export default async function handler(req, res) {
 
         // IP rate limit on switches (mirrors check-subscription abuse guard)
         if (req.method === 'POST') {
-            const fwd = req.headers['x-forwarded-for'];
-            const ip = fwd ? fwd.split(',')[0].trim() : req.socket?.remoteAddress || '0';
+            const ip = trustedClientAddress(req);
             const rl = checkMemoryRateLimit(`swvenue:${ip}`, 10, 60000);
             if (!rl.allowed) return res.status(429).json({ error: 'Too Many Requests' });
         }

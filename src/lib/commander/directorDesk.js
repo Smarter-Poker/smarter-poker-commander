@@ -51,3 +51,13 @@ export function originalBuyIn(row, entryId) {
   return { buyin_amount: Number(match[1]), buyin_fee: Number(match[2]),
     timestamp: row.created_at, buyin_method: row.payment_method, player_name: row.player_name };
 }
+
+/** The buy-in of an entry paid in one or several ways. One bad or voided row and there is no receipt. */
+export function originalBuyIns(rows, entryId) {
+  const legs = (rows || []).map((row) => originalBuyIn(row, entryId));
+  if (!legs.length || legs.some((leg) => !leg)) return null;
+  if (legs.length === 1) return legs[0];
+  const sum = (key) => Math.round(legs.reduce((total, leg) => total + leg[key] * 100, 0)) / 100;
+  return { ...legs[0], buyin_amount: sum('buyin_amount'), buyin_fee: sum('buyin_fee'),
+    buyin_method: [...new Set(legs.map((leg) => leg.buyin_method))].join(' + ') };
+}

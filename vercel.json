@@ -12,6 +12,20 @@
   "ignoreCommand": "bash scripts/vercel-should-build.sh",
   "buildCommand": "node scripts/check-production-rpcs.mjs && node scripts/copy-zxing-wasm.mjs && node scripts/copy-tesseract-assets.mjs && NODE_OPTIONS='--max-old-space-size=7168' next build --webpack",
   "installCommand": "npm install --legacy-peer-deps",
+  "crons": [
+    {
+      "path": "/api/cron/freeroll-automation",
+      "schedule": "0 * * * *"
+    },
+    {
+      "path": "/api/cron/league-automation",
+      "schedule": "15 * * * *"
+    },
+    {
+      "path": "/api/cron/tournament-lifecycle",
+      "schedule": "*/15 * * * *"
+    }
+  ],
   "headers": [
     {
       "source": "/(.*)",

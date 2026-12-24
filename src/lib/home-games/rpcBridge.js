@@ -9,13 +9,34 @@
  * resolves inside the RPC) is unchanged: that is not a fallback.
  * Upstream fix:
  * docs/upstream-patches/2026-12-09-commander-shared-no-anon-fallback.patch.
+ *
+ * 2026-12-20 (RATELIMIT-ONE-COUNTER-PER-CAP-1): the vendored bridgeRequest
+ * rate-limits with the VENDOR limiter, which it imports by relative path, so
+ * a `limit` handed to it was counted outside Commander's limiter
+ * (src/lib/apiRateLimit.js: signed staff-session counter, bounded store).
+ * bridgeRequest here counts the request on Commander's limiter itself, at the
+ * same point the vendored one would (after the method check, before auth),
+ * and never passes `limit` on, so the vendor limiter is not run. LIMITS is
+ * Commander's own. This file is the ONE entry in VENDOR_LIMITER_STRIPPED in
+ * scripts/check-vendor-drift.mjs (CHECK E); the law test
+ * tests/unit/rateLimitOneCounterPerCap.law.test.js proves the vendor limiter
+ * stays uncalled.
  */
-import { bridgeRequest as sharedBridgeRequest, mapRpcError, LIMITS, getUserScopedClient } from '@smarter-poker/commander-shared/lib/home-games/rpcBridge';
+import { bridgeRequest as sharedBridgeRequest, mapRpcError, getUserScopedClient } from '@smarter-poker/commander-shared/lib/home-games/rpcBridge';
 import { requireServiceRoleKey } from '../commander/serviceRoleKey';
+import { applyRateLimit, LIMITS } from '../apiRateLimit';
 
-export async function bridgeRequest(req, res, options) {
+export async function bridgeRequest(req, res, options = {}) {
   requireServiceRoleKey('home-games/rpcBridge');
-  return sharedBridgeRequest(req, res, options);
+  const { limit, ...rest } = options || {};
+  const method = rest.method === undefined ? 'POST' : rest.method;
+  const allowed = Array.isArray(method) ? method : [method];
+  // A wrong method is answered 405 by the shared bridge and is not counted,
+  // exactly as before.
+  if (limit && allowed.includes(req.method) && !applyRateLimit(req, res, limit)) {
+    return { ok: false, status: 429, body: null, _alreadyResponded: true };
+  }
+  return sharedBridgeRequest(req, res, rest);
 }
 
 export { mapRpcError, LIMITS, getUserScopedClient };

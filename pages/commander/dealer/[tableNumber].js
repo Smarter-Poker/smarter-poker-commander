@@ -9,23 +9,44 @@
  * 4. If valid → player seated, countdown timer starts
  * 5. All seated players show live countdown timers
  * 6. Low time warnings (< 15 min = yellow, < 5 min = red pulse)
- * 7. Dealer can add time, request floor, track hands
+ * 7. Dealer can request floor and track hands (time is sold at the front desk)
  * 
  * Designed for tablet mounted at dealer position
  */
 import { isToolOn } from '../../../src/lib/commander/tournamentToolSwitches';
 import { tabletRoomStyle } from '../../../src/lib/commander/tabletBackground';
-import { CallClock, CashAlerts, TournamentClockButton } from '../../../src/components/commander/tablets/DealerTools';
+import { seatOccupantKey, timersForSeated } from '../../../src/lib/commander/seatAwayTimer';
+import { classifyDown, formatDownClock } from '../../../src/lib/commander/dealerDownAlerts';
+import { sameCashSitting } from '../../../src/lib/commander/tabletPlayerIdentity';
+import { saveCashChipCount } from '../../../src/lib/commander/saveCashChipCount';
+import { tabletTheme } from '../../../src/lib/commander/tabletTheme';
+import { tabletTournamentTitle } from '../../../src/lib/commander/tabletTournamentTitle';
+import TabletFeltIdentity from '../../../src/components/commander/tablets/TabletFeltIdentity';
+const TabletFeederPanel = dynamic(() => import('../../../src/components/commander/tablets/TabletFeederPanel'), { ssr: false });
+import CashChipCountEditor from '../../../src/components/commander/tablets/CashChipCountEditor';
+import MysteryKnockoutPicker, { isMysteryBounty } from '../../../src/components/commander/tablets/MysteryKnockoutPicker';
+import TabletClockDial, { useTabletClockFeedback } from '../../../src/components/commander/tablets/TabletClockDial';
+import TabletFeedbackControls from '../../../src/components/commander/tablets/TabletFeedbackControls';
+import { TabletActionIcon } from '../../../src/components/commander/tablets/TabletActionIcon';
+import { tabletControlFeedback, tabletFeedback } from '../../../src/lib/commander/tabletFeedback';
+import useTabletPlayerPress from '../../../src/hooks/useTabletPlayerPress';
+import useTabletCountdown from '../../../src/hooks/useTabletCountdown';
+import { CallClock, CashAlerts, DealerTournamentStatusBanner, TournamentClockButton } from '../../../src/components/commander/tablets/DealerTools';
 import SeatPortrait from '../../../src/components/commander/tablets/SeatPortrait';
 import { computeSeatPositions } from '../../../src/components/commander/tablets/landscapeSeats';
 import ClubArenaTableFelt, { clubArenaRoomStyle } from '../../../src/components/commander/shared/ClubArenaTable';
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
+const MysteryChestOverlay = dynamic(() => import('../../../src/components/commander/MysteryChestOverlay'), { ssr: false });
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
-import { AlertTriangle, Coffee, Hash, Loader2, RefreshCw, UserX, Bell, RotateCcw, ScanLine, Camera, X, CheckCircle2, Shield, ShieldOff, Timer, Plus, DollarSign, AlertCircle, User, Power, Lock, Unlock, Trophy, ArrowRightLeft, Coins, Users, Pause, Play, UtensilsCrossed, Sparkles, Clock, Nfc, Hand, Radio, Wifi, WifiOff, MessageSquare, Delete, Printer } from 'lucide-react';
+import { Plus, Users, AlertTriangle, Coffee, Hash, Loader2, RefreshCw, UserX, Bell, RotateCcw, ScanLine, Camera, X, CheckCircle2, Shield, ShieldOff, Timer, DollarSign, AlertCircle, User, Power, Lock, Unlock, Trophy, ArrowRightLeft, Coins, Pause, Play, UtensilsCrossed, Sparkles, Clock, Nfc, Hand, Radio, Wifi, WifiOff, MessageSquare, Delete, Printer } from 'lucide-react';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
-import { startNfcScan, isWebNfcSupported, parseCardPayload } from '../../../src/lib/commander/nfcReader';
+import { startNfcScan, isWebNfcSupported } from '../../../src/lib/commander/nfcReader';
+import {
+  CASH_SCAN_HINT, TOURNAMENT_SCAN_HINT, autoSubmitSeatCode, cameraFailureText, focusScanField,
+  hardwareSeatScan, isTournamentReceiptCode, seatScanCode,
+} from '../../../src/lib/commander/seatScanInput';
 import {
   HARDWARE_SCAN_EVENT,
   attachWindowHardwareWedge,
@@ -37,6 +58,11 @@ import {
   getPreferredTabletCameraFacing,
   setPreferredTabletCameraFacing,
 } from '../../../src/lib/commander/scanFeedback';
+import {
+  acquireTabletCameraStream,
+  computeAdaptiveScanDelayMs,
+  formatCameraError,
+} from '../../../src/lib/commander/cameraErrors';
 import { supabase } from '../../../src/lib/supabase';
 import {
   extractLocalDeviceId,
@@ -49,12 +75,14 @@ import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffSession, getVenueId } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { DEALER_REQUESTS, OPEN_REQUESTS } from '../../../src/lib/commander/dealerRequests';
+import { cashClockUrgent } from '../../../src/lib/commander/cashClockUrgent';
 import { floorOperationKey, finishFloorOperation } from '../../../src/lib/commander/floorOperationKey';
+import { alternatesWaitingNotice } from '../../../src/lib/commander/alternatesNotice';
 import { resilientWrite } from '../../../src/lib/commander/resilientWrite';
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import LoadError from '../../../src/components/commander/shared/LoadError';
-import { SatinButton, SatinDialog } from '../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinDialog, useDialogFocus } from '../../../src/components/commander/shared/Satin';
 import TabletStatusStrip, { getTabletCopy, readStoredTabletLang, writeStoredTabletLang } from '../../../src/components/commander/tablets/TabletStatusStrip';
 import {
   TABLET_QUEUE_CHANGE_EVENT,
@@ -69,6 +97,7 @@ import {
 import { useTabletKioskGuard } from '../../../src/lib/commander/tabletKioskGuard';
 import { apiData, asArray, apiError } from '../../../src/lib/commander/apiShape';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
+import { PIN_PAD_KEYS, usePinPadKeys } from '../../../src/lib/commander/usePinPadKeys';
 import RoomAnnouncementBanner from '../../../src/components/commander/shared/RoomAnnouncementBanner';
 import { clearDeviceCredential, getDeviceCredential, pairDevice, storeDeviceCredential } from '../../../src/lib/commander/deviceCredentialClient';
 import {
@@ -92,6 +121,13 @@ import {
   formatTournamentCurrency,
   computeColorUpRaceOff,
 } from '../../../src/lib/commander/tournamentAnalytics';
+import {
+  buildFloorDispatchTicket,
+  evaluatePlayerPenaltyState,
+  computeMixedGameRotationState,
+  reconcileBreakChipCounts,
+  evaluateTagTeamRosterState,
+} from '../../../src/lib/commander/tournamentOperationsWave5';
 
 const GlobalFloorCallOverlay = dynamic(
   () => import('../../../src/components/commander/shared/GlobalFloorCallOverlay'),
@@ -109,6 +145,15 @@ const TabletAuditDrawer = dynamic(
   () => import('../../../src/components/commander/tablets/TabletWave3Overlays').then((m) => m.TabletAuditDrawer),
   { ssr: false }
 );
+const ActiveFreerollTicker = dynamic(
+  () => import('../../../src/components/commander/freerolls/ActiveFreerollTicker'),
+  { ssr: false }
+);
+const ChipRaceWizardDialog = dynamic(
+  () => import('../../../src/components/commander/tablets/TabletWave5Drawer').then((m) => m.ChipRaceWizardDialog),
+  { ssr: false }
+);
+import { computeCutoffCountdownAlert } from '../../../src/lib/commander/freerollBilingual';
 
 const TIER_COLORS = { standard: '#BDD0E2', gold: '#1054AE', platinum: '#A9BDD1', vip: '#1054AE' };
 
@@ -177,6 +222,162 @@ function extractGlobalTimeBankBonus(settings) {
   return 0;
 }
 
+function normalizeDealerWave5Penalties(raw) {
+  if (Array.isArray(raw)) return raw.filter((item) => item && typeof item === 'object');
+  if (raw && typeof raw === 'object') {
+    if (Array.isArray(raw.active_penalties)) return raw.active_penalties.filter((item) => item && typeof item === 'object');
+    if (Array.isArray(raw.penalties)) return raw.penalties.filter((item) => item && typeof item === 'object');
+    return Object.values(raw).filter((item) => item && typeof item === 'object');
+  }
+  return [];
+}
+
+function isDealerPenaltyActiveRecord(pen) {
+  if (!pen || typeof pen !== 'object') return false;
+  if (pen.active === false || pen.is_active === false) return false;
+  const st = String(pen.status || '').trim().toLowerCase();
+  if (['cleared', 'expired', 'resolved', 'completed', 'cancelled', 'canceled'].includes(st)) return false;
+  return true;
+}
+
+function matchDealerPenaltyToSeat(seatNum, player, penalties, tableNum) {
+  const targetSeat = Number(seatNum);
+  const playerIds = [player?.player_id, player?.entry_id, player?.id]
+    .filter((v) => v !== null && v !== undefined && String(v).trim() !== '')
+    .map((v) => String(v).trim());
+  const playerName = String(player?.player_name || player?.name || '').trim().toLowerCase();
+
+  for (const pen of penalties) {
+    if (!isDealerPenaltyActiveRecord(pen)) continue;
+    const penTable = Number(pen.table_number);
+    if (Number.isInteger(penTable) && penTable > 0 && Number.isInteger(tableNum) && tableNum > 0 && penTable !== tableNum) {
+      continue;
+    }
+    const penSeat = Number(pen.seat_number);
+    if (Number.isInteger(penSeat) && penSeat > 0 && Number.isInteger(targetSeat) && targetSeat > 0 && penSeat === targetSeat) {
+      return pen;
+    }
+    const penIds = [pen.player_id, pen.entry_id]
+      .filter((v) => v !== null && v !== undefined && String(v).trim() !== '')
+      .map((v) => String(v).trim());
+    if (penIds.length > 0 && playerIds.some((idVal) => penIds.includes(idVal))) {
+      return pen;
+    }
+    const penName = String(pen.player_name || pen.name || '').trim().toLowerCase();
+    if (penName && playerName && penName === playerName) {
+      return pen;
+    }
+  }
+  return null;
+}
+
+function resolveDealerTagTeamRoster(wave5Telemetry, settings, tableNum) {
+  const tNum = Number(tableNum) || 0;
+  const teamKey = `table-${tNum || 1}`;
+  const sources = [
+    wave5Telemetry?.tag_team_rosters,
+    settings?.wave5_tag_team?.rosters,
+    settings?.wave5_tag_team,
+    settings?.tag_team?.rosters,
+    settings?.tag_team,
+    settings?.wave5?.tag_team,
+  ];
+  for (const src of sources) {
+    if (!src) continue;
+    if (Array.isArray(src)) {
+      const match = src.find(
+        (r) => r && typeof r === 'object' && (
+          String(r.team_id || '') === teamKey
+          || (tNum > 0 && Number(r.table_number) === tNum)
+        )
+      ) || src.find((r) => r && typeof r === 'object' && Array.isArray(r.members) && r.members.length >= 2);
+      if (match) return match;
+    } else if (typeof src === 'object') {
+      if (src[teamKey] && typeof src[teamKey] === 'object') return src[teamKey];
+      if (tNum > 0 && src[String(tNum)] && typeof src[String(tNum)] === 'object') return src[String(tNum)];
+      if (Array.isArray(src.teams)) {
+        const match = src.teams.find(
+          (r) => r && typeof r === 'object' && (
+            String(r.team_id || '') === teamKey
+            || (tNum > 0 && Number(r.table_number) === tNum)
+          )
+        ) || src.teams[0];
+        if (match) return match;
+      }
+      if (Array.isArray(src.members) || src.active_member_id || Array.isArray(src.swap_history)) {
+        return src;
+      }
+    }
+  }
+  return null;
+}
+
+async function readCompactDealerBagPhotoProof(file, tableNum) {
+  const cleanName = String(file?.name || 'bag.jpg').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 36);
+  const sizeBytes = Number(file?.size) || 0;
+  const modMs = Number(file?.lastModified) || 0;
+  const fallbackFingerprint = async () => {
+    try {
+      if (typeof file?.arrayBuffer === 'function' && typeof crypto !== 'undefined' && crypto.subtle?.digest) {
+        const buf = await file.arrayBuffer();
+        const hashBuf = await crypto.subtle.digest('SHA-256', buf);
+        const hex = Array.from(new Uint8Array(hashBuf)).slice(0, 8).map((b) => b.toString(16).padStart(2, '0')).join('');
+        return `BAGPROOF-T${tableNum || '0'}-${hex}-${sizeBytes}B-${cleanName}`;
+      }
+    } catch { /* fall through to metadata fingerprint */ }
+    return `BAGPROOF-T${tableNum || '0'}-${sizeBytes}B-${modMs}-${cleanName}`;
+  };
+
+  if (typeof FileReader === 'undefined') {
+    return fallbackFingerprint();
+  }
+
+  const rawDataUrl = await new Promise((resolve) => {
+    try {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+      reader.onerror = () => resolve('');
+      reader.readAsDataURL(file);
+    } catch {
+      resolve('');
+    }
+  });
+
+  if (rawDataUrl && rawDataUrl.startsWith('data:image/') && typeof document !== 'undefined' && typeof Image !== 'undefined') {
+    const thumb = await new Promise((resolve) => {
+      try {
+        const img = new Image();
+        img.onload = () => {
+          try {
+            const maxDim = 320;
+            const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round((img.width || maxDim) * scale));
+            canvas.height = Math.max(1, Math.round((img.height || maxDim) * scale));
+            const ctx = canvas.getContext('2d');
+            if (!ctx) { resolve(''); return; }
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            const compact = canvas.toDataURL('image/jpeg', 0.65);
+            resolve(compact && compact.length <= 48000 ? compact : '');
+          } catch {
+            resolve('');
+          }
+        };
+        img.onerror = () => resolve('');
+        img.src = rawDataUrl;
+      } catch {
+        resolve('');
+      }
+    });
+    if (thumb) return thumb;
+  }
+
+  if (rawDataUrl && rawDataUrl.length <= 48000) {
+    return rawDataUrl;
+  }
+  return fallbackFingerprint();
+}
+
 export default function DealerTablet() {
 
   useEffect(() => { busEmit.sessionStart('commander-dealer-tableNumber'); }, []);
@@ -198,6 +399,12 @@ export default function DealerTablet() {
   const requestLocks = useRef(new Set());
   const syncSequence = useRef(0);
   const [quickCallBusy, setQuickCallBusy] = useState('');
+  const [sendingFloorScope, setSendingFloorScope] = useState(null);
+  const requestIconState = (reason) => {
+    if (reason === 'floor_assistance' ? sendingFloorScope === requestScope : quickCallBusy === reason) return 'busy';
+    const status = dealerRequests.find(call => call.reason === reason)?.status;
+    return OPEN_REQUESTS[status] ? status : 'idle';
+  };
   const [highHandModal, setHighHandModal] = useState(false);
   const [hhPlayerName, setHhPlayerName] = useState('');
   const [hhDescription, setHhDescription] = useState('');
@@ -220,10 +427,10 @@ export default function DealerTablet() {
   const animFrameRef = useRef(null);
   const detectorRef = useRef(null);
   const stopNfcRef = useRef(null);
-  const longPressRef = useRef(null);
-  const [addTimePlayer, setAddTimePlayer] = useState(null);
-  const [addTimeMinutes, setAddTimeMinutes] = useState('60');
-  const [addingTime, setAddingTime] = useState(false);
+  const playerPress = useTabletPlayerPress(JSON.stringify([queryVenue, tableNumber]));
+  const playerHandoffHandled = useRef(null);
+  const [tournamentDetails, setTournamentDetails] = useState(null);
+  const [cashActionPlayer, setCashActionPlayer] = useState(null);
   const [removingPlayer, setRemovingPlayer] = useState(false);
   const [tournamentMode, setTournamentMode] = useState(null); // null = cash, or { tournament_id, ... }
   const [bustingOut, setBustingOut] = useState(null); // player being busted
@@ -239,8 +446,6 @@ export default function DealerTablet() {
   const clockAnchorRef = useRef({ remaining: null, at: 0, running: false });
   const [tdBusy, setTdBusy] = useState(''); // '' | 'rebuy' | 'addon' | 'move' | 'promote' | 'restore'
   const [movePlayerFor, setMovePlayerFor] = useState(null); // player being moved to another table/seat
-  const [emptySeatAction, setEmptySeatAction] = useState(null); // seat number tapped while empty
-  const [seatMovePicker, setSeatMovePicker] = useState(null); // seat number to move someone INTO
   const [tdNotice, setTdNotice] = useState(null); // { title, lines: [] }
   const [lastBusted, setLastBusted] = useState(null); // { entry_id, player_name, seat_number }
   const [restoreConfirm, setRestoreConfirm] = useState(null); // 409 PAYOUT_RECORDED confirm-then-force
@@ -253,6 +458,28 @@ export default function DealerTablet() {
   const [unlockPin, setUnlockPin] = useState('');
   const [unlockPinError, setUnlockPinError] = useState('');
   const [unlockPinBusy, setUnlockPinBusy] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(true);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return undefined;
+    const syncFs = () => {
+      const active = Boolean(
+        document.fullscreenElement
+        || document.webkitFullscreenElement
+        || window.navigator?.standalone === true
+        || window.matchMedia?.('(display-mode: standalone)')?.matches
+        || window.matchMedia?.('(display-mode: fullscreen)')?.matches
+      );
+      setIsFullscreen(active);
+    };
+    syncFs();
+    document.addEventListener('fullscreenchange', syncFs);
+    document.addEventListener('webkitfullscreenchange', syncFs);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFs);
+      document.removeEventListener('webkitfullscreenchange', syncFs);
+    };
+  }, []);
   const [auditDrawerOpen, setAuditDrawerOpen] = useState(false);
   const [auditStaffSession, setAuditStaffSession] = useState(null);
   const [dealerHandoffBanner, setDealerHandoffBanner] = useState(null);
@@ -267,7 +494,7 @@ export default function DealerTablet() {
   const verifyingEntriesRef = useRef(new Set());
   const breakDealerIdRef = useRef(null);
   const dealerLongPressRef = useRef(null);
-  const [seatTimers, setSeatTimers] = useState({});
+  const [storedSeatTimers, setSeatTimers] = useState({});
   const [timerNowMs, setTimerNowMs] = useState(null);
   const [houseRules, setHouseRules] = useState({});
   const [houseRuleSaving, setHouseRuleSaving] = useState('');
@@ -283,6 +510,7 @@ export default function DealerTablet() {
   const [batchVerifyOpen, setBatchVerifyOpen] = useState(false);
   const [chipCountModalOpen, setChipCountModalOpen] = useState(false);
   const [outgoingMoveOrders, setOutgoingMoveOrders] = useState([]);
+  const [feederStatus, setFeederStatus] = useState(null);
   const [dismissedMoveIds, setDismissedMoveIds] = useState({});
   const [printingMoveId, setPrintingMoveId] = useState('');
   const [incomingHolds, setIncomingHolds] = useState([]);
@@ -304,13 +532,12 @@ export default function DealerTablet() {
   const [tabletLang, setTabletLang] = useState('en');
   const langInitRef = useRef(false);
   const [powerModeCommand, setPowerModeCommand] = useState(null);
-  const [dealerShotClockSec, setDealerShotClockSec] = useState(null);
+  const dealerClock = useTabletCountdown(JSON.stringify([queryVenue, tableNumber, tournamentMode?.tournament_id]));
+  const dealerShotClockSec = dealerClock.remaining;
+  useTabletClockFeedback(dealerShotClockSec, dealerClock.phase === 'running' || dealerClock.phase === 'expired', dealerClock.cycle);
   const [dealerShotClockCollapsed, setDealerShotClockCollapsed] = useState(false);
   const [dealerSeatTimeBanks, setDealerSeatTimeBanks] = useState({});
   const [dealerActiveTimeBankSeat, setDealerActiveTimeBankSeat] = useState(null);
-  const dealerShotClockRef = useRef(null);
-  const dealerShotClockResetRef = useRef(null);
-  const dealerShotClockVoiceRef = useRef(false);
   const prevGlobalGrantRef = useRef({ tid: null, bonus: 0 });
   const prevFleetShotClockRef = useRef({ tid: null, active: false });
   const [breakReadiness, setBreakReadiness] = useState({
@@ -323,6 +550,25 @@ export default function DealerTablet() {
   const [raceOffFromDenom, setRaceOffFromDenom] = useState(25);
   const [raceOffToDenom, setRaceOffToDenom] = useState(100);
   const [raceOffInputs, setRaceOffInputs] = useState({});
+  const [momentDrawerOpen, setMomentDrawerOpen] = useState(false);
+  const [momentSeatNum, setMomentSeatNum] = useState('');
+  const [taggingMomentKey, setTaggingMomentKey] = useState('');
+  const [bagPhotoProofOpen, setBagPhotoProofOpen] = useState(false);
+  const [bagProofEntryId, setBagProofEntryId] = useState('');
+  const [bagProofSeal, setBagProofSeal] = useState('');
+  const [bagProofChips, setBagProofChips] = useState('');
+  const [bagProofPhotoRef, setBagProofPhotoRef] = useState('');
+  const [bagProofDealerBadge, setBagProofDealerBadge] = useState('');
+  const [bagProofPlayerPin, setBagProofPlayerPin] = useState('');
+  const [bagProofSubmitting, setBagProofSubmitting] = useState(false);
+
+  // Wave 5/6 Table Action Bar state
+  const [wave5DrawerOpen, setWave5DrawerOpen] = useState(false);
+  const [chipRaceWizardOpen, setChipRaceWizardOpen] = useState(false);
+  const [wave5ActionBusy, setWave5ActionBusy] = useState('');
+  const [wave5MixedHandNum, setWave5MixedHandNum] = useState(1);
+  const [wave5TagTeamIdx, setWave5TagTeamIdx] = useState(0);
+  const [wave5TagTeamSwaps, setWave5TagTeamSwaps] = useState([]);
 
   // Staff session token for write operations (x-staff-session header)
   // Preserve ONLY non-PII venue_id across revocation wipes so on-device PIN recovery works without ?venue=.
@@ -334,10 +580,64 @@ export default function DealerTablet() {
   const effectiveVenueIdRef = useRef(effectiveVenueId);
   effectiveVenueIdRef.current = effectiveVenueId;
 
-  // Wave 3: Tablet battery telemetry, ping alert, revocation guard, wake lock & offline sync strip
-  const { batteryPct, isCharging } = useTabletBatteryTelemetry();
-  const batteryRef = useRef({ batteryPct: null, isCharging: null });
-  batteryRef.current = { batteryPct, isCharging };
+  // Synchronized 30m / 15m / 5m Free Roll Cutoff & Check-In Countdown Alert
+  const [dealerFreerolls, setDealerFreerolls] = useState([]);
+  useEffect(() => {
+    if (!effectiveVenueId) {
+      setDealerFreerolls([]);
+      return undefined;
+    }
+    let alive = true;
+    const controller = new AbortController();
+    const loadDealerFreerolls = async () => {
+      try {
+        const res = await commanderFetch(
+          `/api/commander/freerolls/public?venue_id=${encodeURIComponent(String(effectiveVenueId))}`,
+          { signal: controller.signal }
+        );
+        if (!alive || !res?.ok) return;
+        const json = await res.json().catch(() => null);
+        if (!alive || !json || json.success === false) return;
+        const d = apiData(json);
+        const list = asArray(d.freerolls).length > 0
+          ? asArray(d.freerolls)
+          : (d.freeroll && typeof d.freeroll === 'object' ? [d.freeroll] : asArray(json.data));
+        setDealerFreerolls(list.filter((item) => item && typeof item === 'object'));
+      } catch {
+        // Fail-silent by contract
+      }
+    };
+    loadDealerFreerolls();
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      loadDealerFreerolls();
+    }, 60000);
+    return () => {
+      alive = false;
+      controller.abort();
+      clearInterval(timer);
+    };
+  }, [effectiveVenueId]);
+
+  const dealerFreerollCutoffAlert = useMemo(() => {
+    if (!Array.isArray(dealerFreerolls) || dealerFreerolls.length === 0) return null;
+    if (!Number.isFinite(timerNowMs) || timerNowMs <= 0) return null;
+    const nowMsVal = timerNowMs;
+    let best = null;
+    for (const fr of dealerFreerolls) {
+      const alert = computeCutoffCountdownAlert({ freeroll: fr, nowMs: nowMsVal, lang: tabletLang });
+      if (!alert) continue;
+      if (!best || alert.minutesRemaining < best.minutesRemaining) {
+        best = alert;
+      }
+    }
+    return best;
+  }, [dealerFreerolls, timerNowMs, tabletLang]);
+
+  // Wave 3: Tablet battery & camera permission telemetry, ping alert, revocation guard, wake lock & offline sync strip
+  const { batteryPct, isCharging, cameraPermission = 'unknown' } = useTabletBatteryTelemetry();
+  const batteryRef = useRef({ batteryPct: null, isCharging: null, cameraPermission: 'unknown' });
+  batteryRef.current = { batteryPct, isCharging, cameraPermission };
 
   const {
     revokedState,
@@ -455,7 +755,7 @@ export default function DealerTablet() {
         try {
           const revision = ++rosterRevision.current;
           const tRes = await scopedFetch(
-            `/api/commander/tournaments/${tbl.tournament_id}/floor-view?include=tournament,clock,stats,alerts,tables,alternates`
+            `/api/commander/tournaments/${tbl.tournament_id}/floor-view?include=tournament,clock,stats,alerts,tables`
           );
           if (!tRes.ok) throw new Error(`Tournament Fetch Failed (${tRes.status})`);
           const tJson = await tRes.json();
@@ -482,8 +782,8 @@ export default function DealerTablet() {
               on_break: tData?.alerts?.on_break === true,
               hand_for_hand: tData?.alerts?.hand_for_hand === true,
               clock: tData?.clock || null,
+              wave5_telemetry: tData?.wave5_telemetry || tData?.tournament?.wave5_telemetry || tData?.clock?.wave5_telemetry || null,
               tables: asArray(tData?.tables),
-              alternates: asArray(tData?.alternates),
               breaking_order: asArray(tData?.breaking_order || tData?.alerts?.breaking_order || tData?.clock?.breaking_order),
               next_to_break_table: tData?.next_to_break_table ?? tData?.alerts?.next_to_break_table ?? tData?.clock?.next_to_break_table ?? null,
             });
@@ -506,7 +806,7 @@ export default function DealerTablet() {
             if (revision < appliedRosterRevision.current) return;
             appliedRosterRevision.current = revision;
             if (thisTable && !isStale()) {
-              setSeatedPlayers(asArray(thisTable.players).map(p => ({
+              setSeatedPlayers(asArray(thisTable.players).filter(p => p.seat_paid !== false).map(p => ({
                 ...p,
                 entry_id: p.entry_id || p.id,
                 tournament_id: p.tournament_id || tbl.tournament_id,
@@ -656,15 +956,13 @@ export default function DealerTablet() {
     setScannerOpen(false);
     setTargetSeat(null);
     setScannedMember(null);
-    setAddTimePlayer(null);
+    setCashActionPlayer(null);
     setCashMoveSeatFor(null);
     setHighHandModal(false);
     setTournamentActionPlayer(null);
     setBountyPickerActive(false);
     setChipEntryPlayer(null);
     setMovePlayerFor(null);
-    setEmptySeatAction(null);
-    setSeatMovePicker(null);
     setTdNotice(null);
     setRestoreConfirm(null);
     setConfirmRemoveAll(false);
@@ -672,6 +970,8 @@ export default function DealerTablet() {
     setBatchVerifyOpen(false);
     setChipCountModalOpen(false);
     setColorUpRaceOffOpen(false);
+    setMomentDrawerOpen(false);
+    setBagPhotoProofOpen(false);
     setAuditDrawerOpen(false);
     setAuditStaffSession(null);
     setDealerHandoffBanner(null);
@@ -707,6 +1007,9 @@ export default function DealerTablet() {
           ...telemetryRef.current,
           battery_pct: batteryRef.current.batteryPct ?? telemetryRef.current.battery_pct,
           battery_charging: batteryRef.current.isCharging ?? telemetryRef.current.battery_charging,
+          camera_permission: batteryRef.current.cameraPermission !== 'unknown'
+            ? batteryRef.current.cameraPermission
+            : telemetryRef.current.camera_permission,
         }
         : null;
       const syncUrl = isPreview
@@ -798,9 +1101,11 @@ export default function DealerTablet() {
         });
       }
       setOutgoingMoveOrders(asArray(d.outgoing_move_orders));
+      setFeederStatus(d.feeder_status && typeof d.feeder_status === 'object' ? d.feeder_status : null);
       setIncomingHolds(asArray(d.incoming_holds));
       setRunnerRequests(asArray(d.runner_requests));
       setHighHandTicker(d.high_hand_ticker || d.high_hand || null);
+      setTournamentDetails(d.tournament || null);
       setTabletOps(d.tablet_ops && typeof d.tablet_ops === 'object' ? d.tablet_ops : {});
       setTabletToolSwitches(d.tournament_tools && typeof d.tournament_tools === 'object' ? d.tournament_tools : {});
       setNextTournament(d.next_tournament || null);
@@ -971,10 +1276,6 @@ export default function DealerTablet() {
       if (dealerLongPressRef.current && dealerLongPressRef.current !== 'fired') {
         clearTimeout(dealerLongPressRef.current);
         dealerLongPressRef.current = null;
-      }
-      if (longPressRef.current && longPressRef.current !== 'fired') {
-        clearTimeout(longPressRef.current);
-        longPressRef.current = null;
       }
       if (animFrameRef.current) {
         clearTimeout(animFrameRef.current);
@@ -1254,17 +1555,15 @@ export default function DealerTablet() {
     [confirmRemoveAll, () => setConfirmRemoveAll(false)],
     [chipEntryPlayer, () => setChipEntryPlayer(null)],
     [movePlayerFor, () => setMovePlayerFor(null)],
-    [seatMovePicker, () => setSeatMovePicker(null)],
-    [emptySeatAction, () => setEmptySeatAction(null)],
     [tournamentActionPlayer, () => { setBountyPickerActive(false); setTournamentActionPlayer(null); }],
     [highHandModal, () => setHighHandModal(false)],
     [cashMoveSeatFor, () => setCashMoveSeatFor(null)],
-    [addTimePlayer, () => setAddTimePlayer(null)],
+    [cashActionPlayer, () => setCashActionPlayer(null)],
     [scannerOpen, () => closeScanner()],
   ]);
 
   // Store last sync timestamp for drift-free countdown
-  const lastSyncRef = useRef(Date.now());
+  const lastSyncRef = useRef(0);
   const serverSnapshotRef = useRef({});
   const playerSnapshotKey = seatedPlayers
     .map((p) => `${p.session_id || p.seat_number}:${p.seat_number}:${p.time_remaining ?? ''}:${p.session_status || p.status || ''}`)
@@ -1410,23 +1709,39 @@ export default function DealerTablet() {
   const openScanner = (seatNum, { tournamentScan = false } = {}) => {
     setTournamentPlayerScanMode(Boolean(tournamentScan));
     setDealerScanMode(false);
+    cameraFailedRef.current = false; setCameraFailed(false); scanLoadingRef.current = false;
     setTargetSeat(seatNum); setScannerOpen(true); setScanError(''); setScannedMember(null); setManualCode('');
   };
   const closeScanner = () => {
     stopCamera(); stopNfc(); setScannerOpen(false); setTargetSeat(null); setScannedMember(null); setScanError(''); setManualCode(''); setDealerScanMode(false); setTournamentPlayerScanMode(false);
   };
 
+  // Set the moment a scan is sent and cleared once its answer is on screen.
+  const scanLoadingRef = useRef(false);
+  useEffect(() => { scanLoadingRef.current = scanLoading; }, [scanLoading]);
+  const scanCodeInputRef = useRef(null);
+  const cameraFailedRef = useRef(false);
+  const [cameraFailed, setCameraFailed] = useState(false);
+
   const scannerModeRef = useRef({ dealerScanMode: false, tournamentPlayerScanMode: false, tournamentMode: null, targetSeat: null });
   scannerModeRef.current = { dealerScanMode, tournamentPlayerScanMode, tournamentMode, targetSeat };
 
   const submitScannedPayload = (raw) => {
-    const normalized = parseCardPayload(raw);
-    if (!normalized) return;
+    const normalized = seatScanCode(raw);
+    if (!normalized || scanLoadingRef.current) return;
+    if (isPreview) {
+      setScanError('Preview Mode. Open This Table On Its Own Tablet To Scan Anyone In.');
+      return;
+    }
+    scanLoadingRef.current = true; // a second scan before the next render is dropped, not sent
     setManualCode(normalized);
+    lastAutoManualRef.current = normalized;
     const cur = scannerModeRef.current;
-    if (cur.dealerScanMode) {
+    if (cur.dealerScanMode || isStaffBadgeScan(classifyHardwareScan(normalized))) {
       dealerScanIn(normalized);
-    } else if (cur.tournamentPlayerScanMode || cur.tournamentMode) {
+    } else if (cur.tournamentPlayerScanMode || cur.tournamentMode || isTournamentReceiptCode(normalized)) {
+      // A receipt scanned at a cash table goes here too: the server answers
+      // with the table the player should go to, not "Member Not Found".
       tournamentPlayerScanIn(normalized, cur.targetSeat);
     } else {
       lookupMember(normalized);
@@ -1458,9 +1773,13 @@ export default function DealerTablet() {
   };
 
   const dealerCameraSessionRef = useRef(0);
+  const dealerCameraStartMsRef = useRef(0);
   const dealerMountedRef = useRef(true);
   useEffect(() => {
     dealerMountedRef.current = true;
+    import('../../../src/lib/commander/registerQrFallback')
+      .then((m) => m.prewarmQrDecoderOnIdle?.())
+      .catch(() => {});
     return () => {
       dealerMountedRef.current = false;
       dealerCameraSessionRef.current += 1;
@@ -1472,27 +1791,33 @@ export default function DealerTablet() {
     stopCamera();
     const sessionId = ++dealerCameraSessionRef.current;
     const gen = ++cameraGenRef.current;
+    const isRetry = cameraFailedRef.current;
+    cameraFailedRef.current = false;
+    setCameraFailed(false);
     setScanError(''); setScannedMember(null);
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      setScanError('Camera Access Is Unavailable On This Device. Enter Member Code Or QR Below.');
+      cameraFailedRef.current = true;
+      setCameraFailed(true);
+      setScanError(cameraFailureText('Camera Access Is Unavailable On This Device. Enter Member Code Or QR Below.', isRetry));
       return;
     }
     try {
-      let stream;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: targetFacing }, width: { ideal: 640 }, height: { ideal: 480 } }
-        });
-      } catch {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 640 }, height: { ideal: 480 } }
-        });
-      }
+      const stream = await acquireTabletCameraStream(targetFacing);
       if (!mountedRef.current || !dealerMountedRef.current || !scannerOpenRef.current || cameraGenRef.current !== gen || dealerCameraSessionRef.current !== sessionId) {
         try { stream.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ }
         return;
       }
       streamRef.current = stream;
+      dealerCameraStartMsRef.current = Date.now();
+      const videoTrack = stream.getVideoTracks?.()[0];
+      if (videoTrack) {
+        videoTrack.onended = () => {
+          if (mountedRef.current && dealerMountedRef.current && scannerOpenRef.current && streamRef.current === stream) {
+            stopCamera();
+            setScanError('Camera Stream Interrupted. Tap Open Camera To Resume Or Enter Code Manually Below.');
+          }
+        };
+      }
       const [{ ensureQrFallbackInstalled }, { decodeQrFromSource }] = await Promise.all([
         import('../../../src/lib/commander/registerQrFallback'),
         import('../../../src/lib/commander/qrDecode'),
@@ -1506,9 +1831,11 @@ export default function DealerTablet() {
       detectorRef.current = decodeQrFromSource;
       streamRef.current = stream;
       setScanning(true);
-    } catch {
+    } catch (err) {
       if (mountedRef.current && dealerMountedRef.current && cameraGenRef.current === gen && dealerCameraSessionRef.current === sessionId) {
-        setScanError('Camera Access Denied. Use Manual Entry Below.');
+        cameraFailedRef.current = true;
+        setCameraFailed(true);
+        setScanError(cameraFailureText(formatCameraError(err, { manualHint: 'Scan Or Type The Code Below.' }), isRetry));
       }
     }
   };
@@ -1517,15 +1844,29 @@ export default function DealerTablet() {
     cameraGenRef.current += 1;
     dealerCameraSessionRef.current += 1;
     if (animFrameRef.current) { clearTimeout(animFrameRef.current); animFrameRef.current = null; }
-    if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => {
+        try { t.onended = null; } catch { /* ignore */ }
+        try { t.stop(); } catch { /* ignore */ }
+      });
+      streamRef.current = null;
+    }
     if (videoRef.current) { videoRef.current.srcObject = null; }
     setScanning(false);
   };
 
   const detectQR = () => {
     if (!videoRef.current || !streamRef.current) return;
+    if (animFrameRef.current) { clearTimeout(animFrameRef.current); animFrameRef.current = null; }
+    const delay = computeAdaptiveScanDelayMs(Date.now() - dealerCameraStartMsRef.current, {
+      hidden: typeof document !== 'undefined' && document.hidden,
+    });
+    if (delay === null) {
+      animFrameRef.current = setTimeout(detectQR, 600);
+      return;
+    }
     if (videoRef.current.readyState < 2 || typeof detectorRef.current !== 'function') {
-      animFrameRef.current = setTimeout(detectQR, 140);
+      animFrameRef.current = setTimeout(detectQR, delay);
       return;
     }
     const activeSession = dealerCameraSessionRef.current;
@@ -1533,7 +1874,7 @@ export default function DealerTablet() {
       if (!streamRef.current || !dealerMountedRef.current || dealerCameraSessionRef.current !== activeSession) return;
       const rawValue = decoded?.ok ? decoded.value : '';
       if (rawValue) {
-        const normalized = parseCardPayload(rawValue) || String(rawValue).trim();
+        const normalized = seatScanCode(rawValue);
         if (normalized) {
           stopCamera();
           stopNfc();
@@ -1542,45 +1883,59 @@ export default function DealerTablet() {
         }
       }
       if (streamRef.current && dealerCameraSessionRef.current === activeSession) {
-        animFrameRef.current = setTimeout(detectQR, 140);
+        animFrameRef.current = setTimeout(detectQR, delay);
       }
     }).catch(() => {
       if (streamRef.current && dealerCameraSessionRef.current === activeSession) {
-        animFrameRef.current = setTimeout(detectQR, 180);
+        animFrameRef.current = setTimeout(detectQR, Math.max(delay, 220));
       }
     });
   };
+
+  // Keep latest camera callbacks & modal state in refs so visibilitychange never uses stale closures
+  const startCameraRef = useRef(startCamera);
+  startCameraRef.current = startCamera;
+  const stopCameraRef = useRef(stopCamera);
+  stopCameraRef.current = stopCamera;
+  const scannedMemberRef = useRef(scannedMember);
+  scannedMemberRef.current = scannedMember;
 
   // Attach MediaStream reliably once <video> mounts after setScanning(true)
   useEffect(() => {
     if (!scanning || !streamRef.current || !videoRef.current) return undefined;
     let cancelled = false;
+    const attachSession = dealerCameraSessionRef.current;
     const videoEl = videoRef.current;
     videoEl.srcObject = streamRef.current;
     videoEl.play().catch(() => {}).finally(() => {
-      if (!cancelled && streamRef.current) detectQR();
+      if (!cancelled && streamRef.current && dealerCameraSessionRef.current === attachSession) detectQR();
     });
     return () => { cancelled = true; };
-  }, [scanning]);
+  }, [scanning, cameraFacingMode]);
 
   // Auto-start the tablet camera as soon as the Sit Player scanner opens + recover tracks after iPad sleep
   useEffect(() => {
     if (!scannerOpen || scannedMember || scanLoading) return undefined;
-    startCamera();
+    startCameraRef.current();
     const onVisibility = () => {
       if (typeof document === 'undefined') return;
       if (document.visibilityState === 'hidden') {
-        stopCamera();
-      } else if (document.visibilityState === 'visible') {
-        startCamera();
+        stopCameraRef.current();
+      } else if (document.visibilityState === 'visible' && !scannedMemberRef.current && !scanLoadingRef.current) {
+        startCameraRef.current();
       }
     };
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
     return () => {
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
-      stopCamera();
+      stopCameraRef.current();
     };
   }, [scannerOpen]);
+
+  // The code field is ready on open and again after a refusal.
+  useEffect(() => {
+    if (scannerOpen && !scannedMember && !scanLoading) focusScanField(scanCodeInputRef.current);
+  }, [scannerOpen, scannedMember, scanLoading, scanError]);
 
   // Auto-submit structured QR codes typed into manualCode without Enter suffix
   const lastAutoManualRef = useRef('');
@@ -1592,13 +1947,14 @@ export default function DealerTablet() {
       return undefined;
     }
     if (trimmed === lastAutoManualRef.current) return undefined;
-    const parsed = classifyHardwareScan(trimmed);
-    if ((parsed.kind !== 'member_card' && parsed.kind !== 'staff_badge') || !parsed.code) return undefined;
+    lastAutoManualRef.current = ''; // new text: the same card may be scanned again
+    const code = autoSubmitSeatCode(trimmed);
+    if (!code) return undefined;
     const t = setTimeout(() => {
       lastAutoManualRef.current = trimmed;
       stopCamera();
       stopNfc();
-      submitScannedPayloadRef.current(parsed.code);
+      submitScannedPayloadRef.current(code);
     }, 260);
     return () => clearTimeout(t);
   }, [scannerOpen, scannedMember, scanLoading, manualCode]);
@@ -1608,12 +1964,14 @@ export default function DealerTablet() {
   useEffect(() => {
     if (!scannerOpen) return undefined;
     const handleParsed = (parsed) => {
-      if (!isMemberCardScan(parsed) && !isStaffBadgeScan(parsed)) return false;
-      const code = parsed.code || parsed.raw;
-      if (!code) return false;
+      // This window is waiting for a scan, so every code gets an answer here.
+      const scan = hardwareSeatScan(parsed);
+      if (!scan) return false;
+      if (scanLoadingRef.current) return true;
+      if (scan.refusal) { setScanError(scan.refusal); return true; }
       stopCamera();
       stopNfc();
-      submitScannedPayloadRef.current(code);
+      submitScannedPayloadRef.current(scan.code);
       return true;
     };
     const onHardwareScan = (event) => {
@@ -1689,14 +2047,12 @@ export default function DealerTablet() {
     scannerOpen
     || pinModalOpen
     || screenLocked
-    || addTimePlayer
+    || cashActionPlayer
     || cashMoveSeatFor
     || highHandModal
     || tournamentActionPlayer
     || chipEntryPlayer
     || movePlayerFor
-    || emptySeatAction
-    || seatMovePicker
     || tdNotice
     || restoreConfirm
     || confirmRemoveAll
@@ -1712,27 +2068,72 @@ export default function DealerTablet() {
 
   useEffect(() => {
     if (isPreview || typeof window === 'undefined' || !router.isReady || !tableNumber) return undefined;
-    const handleBadgeScan = (parsed) => {
+    const handleBackgroundScan = (parsed) => {
       if (anyDealerModalOpenRef.current) return false;
-      if (!isStaffBadgeScan(parsed)) return false;
-      const code = parsed.code || parsed.raw;
-      if (!code) return false;
-      handleBackgroundDealerBadge(code);
-      return true;
+      if (isStaffBadgeScan(parsed)) {
+        const code = parsed.code || parsed.raw;
+        if (!code) return false;
+        handleBackgroundDealerBadge(code);
+        return true;
+      }
+      // Hands-Free Always-Armed Player QR Seat-In (no modal tap required)
+      const isTicket = isTournamentReceiptCode(parsed?.raw);
+      if (isMemberCardScan(parsed) || isTicket) {
+        const code = isTicket ? String(parsed.raw).trim() : (parsed.code || parsed.raw);
+        if (!code) return false;
+        const vid = resolveVenueId();
+        createDealerFetch(vid)('/api/commander/dealer/player-scan-in', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            qr_code: code,
+            table_number: parseInt(tableNumber, 10),
+            venue_id: vid || undefined,
+          }),
+        })
+          .then((r) => r.json().catch(() => null))
+          .then((json) => {
+            if (json?.success) {
+              const pName = json?.data?.player_name || json?.data?.member_name || 'Player';
+              const sNum = json?.data?.seat_number;
+              setDealerHandoffBanner({
+                dealerName: sNum ? `${pName} Seated (Seat ${sNum})` : `${pName} Checked In`,
+                downNumber: null,
+              });
+              broadcastChange('tables');
+            } else {
+              setToast({ type: 'error', text: apiError(json, 'Could Not Seat Player') });
+            }
+          })
+          .catch(() => setToast({ type: 'error', text: 'Network Error. Check The Seat, Then Scan Again.' }));
+        return true;
+      }
+      return false;
     };
     const onHardwareEvent = (event) => {
-      if (handleBadgeScan(event?.detail)) event.preventDefault();
+      if (handleBackgroundScan(event?.detail)) event.preventDefault();
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareEvent);
-    const detachWedge = attachWindowHardwareWedge({ onScan: handleBadgeScan });
+    let detachWedge = null;
+    if (!window.__commanderPowerHostActive && !scannerOpen) {
+      detachWedge = attachWindowHardwareWedge({ onScan: handleBackgroundScan });
+    }
+    const onPowerHostReady = () => {
+      if (detachWedge) {
+        detachWedge();
+        detachWedge = null;
+      }
+    };
+    window.addEventListener('commander-power-host-ready', onPowerHostReady);
     return () => {
       window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareEvent);
-      detachWedge();
+      window.removeEventListener('commander-power-host-ready', onPowerHostReady);
+      if (detachWedge) detachWedge();
     };
-  }, [isPreview, router.isReady, tableNumber, handleBackgroundDealerBadge]);
+  }, [isPreview, router.isReady, tableNumber, scannerOpen, handleBackgroundDealerBadge]);
 
   // Dealer scan-in handler
-  const dealerScanIn = async (qrCode) => {
+  const dealerScanIn = async (qrCode, { confirmReplace = false } = {}) => {
     if (isPreview) return;
     setScanLoading(true); setScanError('');
     try {
@@ -1740,9 +2141,32 @@ export default function DealerTablet() {
       const res = await createDealerFetch(vid)('/api/commander/dealer/scan-in', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ qr_code: qrCode, table_number: parseInt(tableNumber, 10), venue_id: vid || undefined })
+        body: JSON.stringify({
+          qr_code: qrCode,
+          table_number: parseInt(tableNumber, 10),
+          venue_id: vid || undefined,
+          guard_recent_swap: true,
+          ...(confirmReplace ? { confirm_replace: true } : {}),
+        })
       });
       const json = await readJson(res);
+      if (res.status === 409 && json?.code === 'RECENT_DEALER_SWAP') {
+        const curName = json?.current_dealer_name || 'Current Dealer';
+        const secs = json?.seconds_ago || 1;
+        setScannerOpen(false);
+        setDealerScanMode(false);
+        setTdNotice({
+          title: `Replace ${curName}?`,
+          lines: [json?.error || `${curName} Just Scanned In ${secs}s Ago. Tap Replace To Confirm.`],
+          confirmReplaceQr: qrCode,
+          confirmReplaceName: curName,
+        });
+        return;
+      }
+      if (res.status === 403 && json?.code === 'BADGE_REVOKED') {
+        setScanError('This Dealer Badge Was Revoked Or Reissued. Use The Current Printed Badge.');
+        return;
+      }
       if (!res.ok || !json?.success) {
         setScanError(apiError(json, 'Dealer Scan Failed'));
         return;
@@ -1755,16 +2179,20 @@ export default function DealerTablet() {
       setScannerOpen(false);
       setDealerScanMode(false);
       if (d.push_string_warning) {
-        setTdNotice({ type: 'warning', text: d.push_string_warning });
+        setTdNotice({ title: 'Push String Warning', lines: [d.push_string_warning], canUndoDealerPush: true });
+      } else if (d.already_active) {
+        setToast({ type: 'success', text: d.message || `${d.dealer?.name || 'Dealer'} Is Already Dealing At Table ${tableNumber}` });
       } else if (d.previous_dealer_ended) {
-        setTdNotice({ type: 'success', text: d.message || `${d.dealer?.name || 'Dealer'} Replaced ${d.previous_dealer_ended}` });
+        setTdNotice({ title: 'Dealer Push-In', lines: [d.message || `${d.dealer?.name || 'Dealer'} Replaced ${d.previous_dealer_ended}`], canUndoDealerPush: true });
+      } else {
+        setTdNotice({ title: 'Dealer Push-In', lines: [d.message || `${d.dealer?.name || 'Dealer'} Scanned In At Table ${tableNumber}`], canUndoDealerPush: true });
       }
       broadcastChange('dealers');
     } catch { setScanError('Network Error, Try Again'); }
     finally { setScanLoading(false); }
   };
 
-  // Tournament unified QR scan-in: registers + seats + verifies active in one scan
+  // Tournament scan: verifies a paid player by receipt or card. It never registers anyone.
   const tournamentPlayerScanIn = async (qrCode, seatNum) => {
     if (isPreview) return;
     setScanLoading(true); setScanError('');
@@ -1807,16 +2235,10 @@ export default function DealerTablet() {
       const d = apiData(wr.data);
       const name = d.player_name || d.entry?.player_name || 'Player';
       const seatedAt = d.seat_number || d.entry?.seat_number || seatNum;
-      const isNewlyRegistered = d.already_registered === false || d.action === 'registered_and_seated';
-      const scanToastText = isNewlyRegistered
-        ? `${name} Registered & Verified At Seat ${seatedAt}`
-        : d.action === 'seated_and_verified'
-          ? `${name} Seated & Verified At Seat ${seatedAt}`
-          : `${name} Verified Active At Seat ${seatedAt}`;
       closeScanner();
       setToast({
         type: 'success',
-        text: scanToastText,
+        text: `${name} Verified Active At Seat ${seatedAt}`,
       });
       await fetchTable();
       broadcastChange('tables');
@@ -2125,22 +2547,30 @@ export default function DealerTablet() {
     return true;
   }, [openDealerPinModal]);
 
-  const removePlayer = async (sessionId) => {
-    if (isPreview) return;
+  const removePlayer = async (player) => {
+    if (isPreview || !player) return;
+    if (!(player.is_untimed_seat ? player.occupancy_id : player.session_id)) {
+      setToast({ type: 'error', text: 'Player Changed. Reopen The Player Menu And Try Again.' });
+      return;
+    }
     setRemovingPlayer(true);
     try {
       const dFetch = createDealerFetch();
       // A player seated from the waitlist holds a seat with no time-billing
-      // session; that seat is released by table and seat number.
-      const untimed = seatedPlayers.find(p => p.session_id === sessionId && p.is_untimed_seat);
-      const res = untimed
+      // session; retain the selected occupancy even if the live roster changes.
+      const res = player.is_untimed_seat
         ? await dFetch('/api/commander/dealer/player-unseat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ table_number: untimed.table_number, seat_number: untimed.seat_number, venue_id: effectiveVenueId || undefined }),
+          body: JSON.stringify({
+            table_number: player.table_number || parseInt(tableNumber, 10), seat_number: player.seat_number,
+            venue_id: effectiveVenueId || undefined, expected_occupancy_id: player.occupancy_id,
+          }),
         })
-        : await dFetch(`/api/commander/dealer/sessions/${sessionId}/end`, {
-          method: 'POST'
+        : await dFetch(`/api/commander/dealer/sessions/${player.session_id}/end`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ expected_session_id: player.session_id }),
         });
       const json = await readJson(res);
       if (!res.ok || json?.success === false) {
@@ -2149,7 +2579,7 @@ export default function DealerTablet() {
         return;
       }
       const d = apiData(json);
-      setAddTimePlayer(null);
+      setCashActionPlayer(null);
       setCashMoveSeatFor(null);
       setToast({
         type: 'success',
@@ -2167,55 +2597,53 @@ export default function DealerTablet() {
     }
   };
 
-  const addTime = async () => {
-    if (isPreview || !addTimePlayer) return;
-    setAddingTime(true);
+  const updateCashChipCount = async (player, chipCount) => {
+    if (isPreview) throw new Error('Chip Counts Cannot Be Changed In Preview');
     try {
-      const mins = parseInt(addTimeMinutes, 10) || 60;
-      const res = await createDealerFetch()(`/api/commander/dealer/sessions/${addTimePlayer.session_id}/add-time`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ minutes: mins })
-      });
-      const json = await readJson(res);
-      if (!res.ok || json?.success === false) {
-        if (maybePromptStaffPinOnAuthError(res, json, 'Add Time')) return;
-        setToast({ type: 'error', text: apiMessage(json, 'Failed To Add Time.') });
-        return;
-      }
-      setToast({ type: 'success', text: `Added +${mins} Min For ${addTimePlayer.player_name}` });
-      setAddTimePlayer(null);
-      await fetchTable();
+      const saved = await saveCashChipCount(createDealerFetch(), { venueId: effectiveVenueId, tableNumber, player, chipCount });
+      const updateSamePlayer = (rows) => rows.map((candidate) => sameCashSitting(candidate, player) ? { ...candidate, current_chips: saved.current_chips, last_chip_count_at: saved.last_chip_count_at } : candidate);
+      setSeatedPlayers(updateSamePlayer);
+      setDisplayPlayers(updateSamePlayer);
       broadcastChange('tables');
-    } catch (err) {
-      console.warn(err);
-      setToast({ type: 'error', text: 'Action Failed. Please Check Your Connection And Try Again.' });
-    } finally {
-      setAddingTime(false);
+      fetchTable();
+      return saved;
+    } catch (error) {
+      maybePromptStaffPinOnAuthError({ status: error.status }, error.response, 'Update Chip Count');
+      throw error;
     }
   };
 
   // Cash Seat Lifecycle Controls (Pause / Resume / Meal Break / Missed Blinds / Move Seat)
   const handleCashSessionAction = async (player, action, extra = {}) => {
     if (isPreview || !player) return;
+    if (!(player.is_untimed_seat ? player.occupancy_id : player.session_id)) {
+      setToast({ type: 'error', text: 'Player Changed. Reopen The Player Menu And Try Again.' });
+      return;
+    }
     setCashActionBusy(action);
     try {
+      const payload = {
+        ...extra, table_number: parseInt(tableNumber, 10), seat_number: player.seat_number,
+        venue_id: effectiveVenueId || undefined, action,
+        expected_session_id: player.is_untimed_seat ? null : player.session_id,
+        expected_occupancy_id: player.is_untimed_seat ? player.occupancy_id : null,
+      };
+      const moveOperation = `cash-move-${tableNumber}-${player.seat_number}`;
+      if (action === 'move') {
+        delete payload.expected_chip_count;
+        payload.request_id = floorOperationKey(effectiveVenueId, moveOperation, payload);
+      }
       const res = await createDealerFetch()('/api/commander/dealer/session-action', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          table_number: parseInt(tableNumber, 10),
-          seat_number: player.seat_number,
-          venue_id: effectiveVenueId || undefined,
-          action,
-          ...extra
-        })
+        body: JSON.stringify(payload)
       });
       const json = await readJson(res);
-      if (!res.ok || json?.success === false) {
+      if (!res.ok || json?.success !== true) {
         setToast({ type: 'error', text: apiMessage(json, 'Seat Action Failed.') });
         return;
       }
+      if (action === 'move') finishFloorOperation(effectiveVenueId, moveOperation);
       const d = apiData(json);
       const actionLabels = {
         pause: player.is_untimed_seat ? `${player.player_name} Marked Away` : `${player.player_name} Timer Paused`,
@@ -2225,7 +2653,7 @@ export default function DealerTablet() {
         move: `${player.player_name} Moved To Seat ${d.to_seat || extra.target_seat}`
       };
       setToast({ type: 'success', text: actionLabels[action] || 'Seat Updated' });
-      setAddTimePlayer(null);
+      setCashActionPlayer(null);
       setCashMoveSeatFor(null);
       await fetchTable();
       broadcastChange('tables');
@@ -2238,7 +2666,7 @@ export default function DealerTablet() {
   };
 
   // Tournament: Bust out a player (with optional bounty eliminator & expected_seat concurrency guard)
-  const bustOutPlayer = async (player, { eliminatedByEntryId = null, eliminatedBySeat = null } = {}) => {
+  const bustOutPlayer = async (player, { eliminatedByEntryId = null, eliminatedBySeat = null, knockout = null } = {}) => {
     if (isPreview || !tournamentMode) return;
     const entryId = player.entry_id || player.id;
     setBustingOut(player);
@@ -2250,7 +2678,7 @@ export default function DealerTablet() {
       const res = await dFetch(`/api/commander/tournaments/${tournamentMode.tournament_id}/eliminate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+        body: JSON.stringify(knockout || {
           entry_id: entryId,
           finish_position: tournamentMode.players_remaining || 0,
           table_number: parsedTable,
@@ -2267,7 +2695,7 @@ export default function DealerTablet() {
         return;
       }
       // The eliminate response carries floor-level consequences the dealer has
-      // to know about: an alternate auto-seated into the freed seat, and a
+      // to know about: who the Director seats in the freed chair next, and a
       // table the server broke on its own (with seat cards already queued at
       // the print station). Discarding them left the floor blind.
       const d = json?.data || {};
@@ -2278,9 +2706,7 @@ export default function DealerTablet() {
       if (d.payout_receipt || d.winner_payout_receipt) lines.push('Payout Due Slip Queued At The Print Station.');
       if (d.payout_receipt_warning) lines.push(d.payout_receipt_warning);
       if (d.payoutWriteFailure?.message) lines.push(d.payoutWriteFailure.message);
-      if (d.promoted_alternate) {
-        lines.push(`Alternate ${d.promoted_alternate.player_name} Was Seated At Table ${d.promoted_alternate.table_number}, Seat ${d.promoted_alternate.seat_number}.`);
-      }
+      if (d.alternates_waiting) lines.push(alternatesWaitingNotice(d.alternates_waiting));
       if (d.auto_break && d.auto_break.executed) {
         const ab = d.auto_break;
         const moved = Number(ab.players_moved || 0);
@@ -2393,38 +2819,11 @@ export default function DealerTablet() {
         text: `${m.player_name || player.player_name} Moved To Table ${m.to_table || toTable}, Seat ${m.to_seat || toSeat}.`
       });
       setMovePlayerFor(null);
-      setSeatMovePicker(null);
-      setEmptySeatAction(null);
       setTournamentActionPlayer(null);
       await fetchTable();
       broadcastChange('tables');
       broadcastChange('tournaments');
     } catch (err) { console.warn('Move player error:', err); setToast({ type: 'error', text: 'Move Failed. Please Check Your Connection And Try Again.' }); }
-    finally { setTdBusy(''); }
-  };
-
-  // Tournament: Seat a waiting alternate into a named seat at this table
-  const promoteAlternateToSeat = async (alternate, seatNumber) => {
-    if (isPreview || !tournamentMode || !alternate?.entry_id) return;
-    setTdBusy('promote');
-    try {
-      const res = await createDealerFetch()(`/api/commander/tournaments/${tournamentMode.tournament_id}/entries/${alternate.entry_id}/promote`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ table_number: parseInt(tableNumber), seat_number: seatNumber })
-      });
-      const json = await readJson(res);
-      if (!res.ok || json?.success === false) {
-        if (maybePromptStaffPinOnAuthError(res, json, 'Seat Alternate')) return;
-        setToast({ type: 'error', text: apiMessage(json, 'Could Not Seat Alternate.') });
-        return;
-      }
-      setToast({ type: 'success', text: json?.data?.message || `${alternate.player_name} Seated At Seat ${seatNumber}.` });
-      setEmptySeatAction(null);
-      await fetchTable();
-      broadcastChange('tables');
-      broadcastChange('tournaments');
-    } catch (err) { console.warn('Promote alternate error:', err); setToast({ type: 'error', text: 'Could Not Seat Alternate. Please Check Your Connection And Try Again.' }); }
     finally { setTdBusy(''); }
   };
 
@@ -2509,6 +2908,9 @@ export default function DealerTablet() {
       const results = await Promise.all(
         seatedPlayers.map(async (player) => {
           try {
+            if (!(player.is_untimed_seat ? player.occupancy_id : player.session_id)) {
+              return { ok: false, status: 409, json: null, error: 'Player Changed. Refresh This Table Before Retrying.' };
+            }
             const res = player.is_untimed_seat
               ? await dFetch('/api/commander/dealer/player-unseat', {
                 method: 'POST',
@@ -2517,10 +2919,13 @@ export default function DealerTablet() {
                   table_number: player.table_number || parseInt(tableNumber, 10),
                   seat_number: player.seat_number,
                   venue_id: effectiveVenueId || undefined,
+                  expected_occupancy_id: player.occupancy_id,
                 }),
               })
               : await dFetch(`/api/commander/dealer/sessions/${player.session_id}/end`, {
                 method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ expected_session_id: player.session_id }),
               });
             const json = await readJson(res);
             return {
@@ -2767,6 +3172,18 @@ export default function DealerTablet() {
     }
   };
 
+  // The pad listens on the window and holds the focus: it used to hear only keys
+  // pressed while one of its own buttons had focus.
+  const pinPadOpen = screenLocked || pinModalOpen;
+  const pinSheetRef = useDialogFocus({ open: pinPadOpen, disableEscape: true, focusSheet: true });
+  usePinPadKeys({
+    active: pinPadOpen,
+    busy: unlockPinBusy,
+    digits: unlockPin,
+    onDigits: (next) => { setUnlockPin(next); setUnlockPinError(''); },
+    onSubmit: () => verifyUnlockPin(),
+  });
+
   const requestFloor = () => sendQuickFloorCall('floor_assistance');
 
   const sendQuickFloorCall = async (reason) => {
@@ -2774,6 +3191,7 @@ export default function DealerTablet() {
     requestLocks.current.add(reason);
     const label = DEALER_REQUESTS[reason];
     if (reason !== 'floor_assistance') setQuickCallBusy(reason);
+    else setSendingFloorScope(requestScope);
     try {
       const vid = resolveVenueId();
       const operation = `dealer-request-${tableNumber}-${reason}`;
@@ -2808,6 +3226,7 @@ export default function DealerTablet() {
     } finally {
       requestLocks.current.delete(reason);
       if (reason !== 'floor_assistance') setQuickCallBusy('');
+      else setSendingFloorScope(null);
     }
   };
 
@@ -2919,7 +3338,7 @@ export default function DealerTablet() {
     }
   };
 
-  const startSeatTimer = (seatNum, preset, playerName) => {
+  const startSeatTimer = (seatNum, preset, player) => {
     if (isPreview) return;
     const key = String(seatNum);
     const nowMs = Date.now();
@@ -2930,7 +3349,8 @@ export default function DealerTablet() {
       durationSec: preset.durationSec,
       startedAt: nowMs,
       expiresAt: nowMs + preset.durationSec * 1000,
-      playerName: playerName || `Seat ${seatNum}`,
+      playerName: player?.player_name || `Seat ${seatNum}`,
+      occupant: seatOccupantKey(player),
     };
     setSeatTimers((prev) => {
       const next = { ...prev, [key]: entry };
@@ -3045,34 +3465,16 @@ export default function DealerTablet() {
     || dealerTournamentSettings.shot_clock?.fleet_shot_clock_active
   );
   const dealerGlobalTimeBankBonus = extractGlobalTimeBankBonus(dealerTournamentSettings);
-  const effectiveDealerShotClockEnabled = Boolean(dealerShotClockCfg.enabled || dealerFleetShotClockActive);
+  const effectiveDealerShotClockEnabled = Boolean(dealerShotClockCfg.enabled);
   const effectiveDealerTimeBankChips = dealerShotClockCfg.time_bank_chips + dealerGlobalTimeBankBonus;
-
-  const clearDealerShotClockTimers = useCallback(() => {
-    if (dealerShotClockRef.current) {
-      clearInterval(dealerShotClockRef.current);
-      dealerShotClockRef.current = null;
-    }
-    if (dealerShotClockResetRef.current) {
-      clearTimeout(dealerShotClockResetRef.current);
-      dealerShotClockResetRef.current = null;
-    }
-  }, []);
 
   useEffect(() => {
     setDealerSeatTimeBanks({});
     setDealerActiveTimeBankSeat(null);
     prevGlobalGrantRef.current = { tid: tournamentMode?.tournament_id || null, bonus: dealerGlobalTimeBankBonus };
     prevFleetShotClockRef.current = { tid: tournamentMode?.tournament_id || null, active: dealerFleetShotClockActive };
-    if (!tournamentMode?.tournament_id || !effectiveDealerShotClockEnabled) {
-      clearDealerShotClockTimers();
-      setDealerShotClockSec(null);
-      setDealerShotClockCollapsed(false);
-    }
-    return () => {
-      clearDealerShotClockTimers();
-    };
-  }, [tournamentMode?.tournament_id, effectiveDealerShotClockEnabled, dealerShotClockCfg.time_bank_chips, clearDealerShotClockTimers]);
+    if (!effectiveDealerShotClockEnabled) { dealerClock.clear(); setDealerShotClockCollapsed(false); }
+  }, [tournamentMode?.tournament_id, effectiveDealerShotClockEnabled, dealerShotClockCfg.time_bank_chips, dealerClock.clear]);
 
   // Apply live global TD +N time-bank refills to already-tracked seats without resetting spent chips
   useEffect(() => {
@@ -3152,58 +3554,294 @@ export default function DealerTablet() {
     }
   }, [tournamentMode?.tournament_id, tableNumber, isPreview, breakReadinessBusy, breakReadiness, createDealerFetch]);
 
+  const dealerWave5Telemetry = tournamentMode?.wave5_telemetry
+    || tournamentMode?.clock?.wave5_telemetry
+    || tournamentMode?.settings?.wave5_telemetry
+    || {};
+
+  const dealerWave5MixedCfg = dealerWave5Telemetry.mixed_game_rotation
+    || tournamentMode?.settings?.wave5_mixed_game
+    || tournamentMode?.settings?.mixed_game
+    || tournamentMode?.settings?.wave5?.mixed_game
+    || {};
+
+  const dealerWave5TagRoster = useMemo(
+    () => resolveDealerTagTeamRoster(dealerWave5Telemetry, tournamentMode?.settings, tableNumber),
+    [dealerWave5Telemetry, tournamentMode?.settings, tableNumber]
+  );
+
+  const dealerActiveWave5Penalties = useMemo(() => {
+    const telPens = normalizeDealerWave5Penalties(dealerWave5Telemetry.active_penalties);
+    const setPens = normalizeDealerWave5Penalties(tournamentMode?.settings?.wave5_penalties);
+    return telPens.length > 0 ? telPens : setPens;
+  }, [dealerWave5Telemetry.active_penalties, tournamentMode?.settings?.wave5_penalties]);
+
+  useEffect(() => {
+    const mgHand = Number(
+      dealerWave5Telemetry.mixed_game_rotation?.current_hand_number
+      ?? tournamentMode?.settings?.wave5_mixed_game?.current_hand_number
+      ?? tournamentMode?.settings?.mixed_game?.current_hand_number
+      ?? tournamentMode?.settings?.wave5?.mixed_game?.current_hand_number
+    );
+    if (Number.isFinite(mgHand) && mgHand >= 1) {
+      setWave5MixedHandNum(mgHand);
+    }
+    if (dealerWave5TagRoster) {
+      const rosterMembers = asArray(dealerWave5TagRoster.members);
+      if (dealerWave5TagRoster.active_member_id && rosterMembers.length > 0) {
+        const idx = rosterMembers.findIndex((m) => String(m?.id) === String(dealerWave5TagRoster.active_member_id));
+        if (idx >= 0) setWave5TagTeamIdx(idx);
+      }
+      if (Array.isArray(dealerWave5TagRoster.swap_history)) {
+        setWave5TagTeamSwaps(dealerWave5TagRoster.swap_history);
+      }
+    }
+  }, [
+    dealerWave5Telemetry.mixed_game_rotation?.current_hand_number,
+    tournamentMode?.settings?.wave5_mixed_game?.current_hand_number,
+    tournamentMode?.settings?.mixed_game?.current_hand_number,
+    tournamentMode?.settings?.wave5?.mixed_game?.current_hand_number,
+    dealerWave5TagRoster,
+  ]);
+
+  const dealerWave5MixedState = computeMixedGameRotationState({
+    rotationKey: dealerWave5MixedCfg.rotation_key || dealerWave5MixedCfg.rotationKey || tournamentMode?.settings?.game_variant || 'horse',
+    customGames: Array.isArray(dealerWave5MixedCfg.custom_games || dealerWave5MixedCfg.games)
+      ? (dealerWave5MixedCfg.custom_games || dealerWave5MixedCfg.games)
+      : null,
+    mode: dealerWave5MixedCfg.mode || 'hands',
+    handsPerGame: Number(dealerWave5MixedCfg.hands_per_game ?? dealerWave5MixedCfg.handsPerGame ?? 8) || 8,
+    minutesPerGame: Number(dealerWave5MixedCfg.minutes_per_game ?? dealerWave5MixedCfg.minutesPerGame ?? 30) || 30,
+    currentHandNumber: wave5MixedHandNum,
+    elapsedMinutes: Number(dealerWave5MixedCfg.elapsed_minutes ?? dealerWave5MixedCfg.elapsedMinutes ?? 0) || 0,
+    dealerSelectedGame: dealerWave5MixedCfg.dealer_selected_game || dealerWave5MixedCfg.dealerSelectedGame || '',
+  });
+
+  const dealerWave5TagMembers = (() => {
+    const rosterMembers = asArray(dealerWave5TagRoster?.members);
+    if (rosterMembers.length >= 2) return rosterMembers;
+    const cfgMembers = asArray(
+      tournamentMode?.settings?.wave5_tag_team?.members
+      || tournamentMode?.settings?.tag_team?.members
+      || tournamentMode?.settings?.wave5?.tag_team?.members
+    );
+    if (cfgMembers.length >= 2) return cfgMembers;
+    return [
+      { id: 'partner-a', name: 'Partner A' },
+      { id: 'partner-b', name: 'Partner B' },
+    ];
+  })();
+  const dealerWave5TagState = evaluateTagTeamRosterState({
+    teamId: dealerWave5TagRoster?.team_id || `table-${tableNumber || 1}`,
+    members: dealerWave5TagMembers,
+    activeMemberId: dealerWave5TagMembers[wave5TagTeamIdx % dealerWave5TagMembers.length]?.id,
+    swapHistory: wave5TagTeamSwaps,
+    mandatoryMinSwaps: 1,
+  });
+
+  const handleDealerWave5FloorDispatch = useCallback(async (category, label) => {
+    const tid = tournamentMode?.tournament_id;
+    const parsedTableNum = parseInt(tableNumber, 10);
+    if (isPreview || !tid || !Number.isInteger(parsedTableNum) || parsedTableNum <= 0 || wave5ActionBusy) return;
+    const ticket = buildFloorDispatchTicket({
+      tableNumber: parsedTableNum,
+      category,
+      requestedBy: currentDealer?.name || `Table ${parsedTableNum} Dealer`,
+    });
+    setWave5ActionBusy(category);
+    try {
+      const scopedFetch = createDealerFetch();
+      const res = await scopedFetch(`/api/commander/tournaments/${encodeURIComponent(tid)}/clock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'floor_dispatch_ticket',
+          table_number: parsedTableNum,
+          category: ticket.category,
+          ticket,
+        }),
+      });
+      const json = await readJson(res);
+      if (res.ok && json?.success !== false) {
+        const respData = json ? apiData(json) : {};
+        const serverTicketId = respData?.ticket?.id || json?.ticket?.id || respData?.id || ticket.id;
+        broadcastChange('tournaments');
+        setToast({ type: 'success', text: `${label} Dispatched For Table ${parsedTableNum} (${serverTicketId})` });
+      } else {
+        setToast({ type: 'error', text: apiMessage(json, `${label} Dispatch Failed.`) });
+      }
+    } catch {
+      setToast({ type: 'error', text: `Network Error Dispatching ${label}.` });
+    } finally {
+      setWave5ActionBusy('');
+    }
+  }, [tournamentMode?.tournament_id, tableNumber, isPreview, wave5ActionBusy, currentDealer?.name, createDealerFetch]);
+
+  const handleDealerWave5AdvanceMixedGame = useCallback(async () => {
+    const tid = tournamentMode?.tournament_id;
+    const parsedTableNum = parseInt(tableNumber, 10);
+    if (isPreview || !tid || !Number.isInteger(parsedTableNum) || parsedTableNum <= 0 || wave5ActionBusy) return;
+    const step = Number(dealerWave5MixedState.units_per_game || 8);
+    const nextHand = wave5MixedHandNum + step;
+    setWave5ActionBusy('advance_mixed_game');
+    try {
+      const scopedFetch = createDealerFetch();
+      const res = await scopedFetch(`/api/commander/tournaments/${encodeURIComponent(tid)}/clock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'advance_mixed_game',
+          table_number: parsedTableNum,
+          current_hand_number: nextHand,
+          next_game: dealerWave5MixedState.next_game,
+        }),
+      });
+      const json = await readJson(res);
+      if (res.ok && json?.success !== false) {
+        const respData = json ? apiData(json) : {};
+        const serverHand = Number(
+          respData?.mixed_game_rotation?.current_hand_number
+          ?? respData?.wave5_telemetry?.mixed_game_rotation?.current_hand_number
+          ?? nextHand
+        );
+        setWave5MixedHandNum(Number.isFinite(serverHand) && serverHand >= 1 ? serverHand : nextHand);
+        broadcastChange('tournaments');
+        setToast({ type: 'success', text: `Mixed Game Advanced To ${dealerWave5MixedState.next_game}` });
+      } else {
+        setToast({ type: 'error', text: apiMessage(json, 'Advance Mixed Game Failed.') });
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Advancing Mixed Game.' });
+    } finally {
+      setWave5ActionBusy('');
+    }
+  }, [tournamentMode?.tournament_id, tableNumber, isPreview, wave5ActionBusy, dealerWave5MixedState.units_per_game, dealerWave5MixedState.next_game, wave5MixedHandNum, createDealerFetch]);
+
+  const handleDealerWave5SubmitBreakChips = useCallback(async () => {
+    const tid = tournamentMode?.tournament_id;
+    const parsedTableNum = parseInt(tableNumber, 10);
+    if (isPreview || !tid || !Number.isInteger(parsedTableNum) || parsedTableNum <= 0 || wave5ActionBusy) return;
+    const submissions = seatedPlayers
+      .filter((p) => p && p.status !== 'eliminated')
+      .map((p) => ({
+        player_id: p.player_id || p.entry_id || p.id || null,
+        player_name: String(p.player_name || `Seat ${p.seat_number || 0}`).trim(),
+        table_number: parsedTableNum,
+        seat_number: Math.max(0, Number(p.seat_number) || 0),
+        chip_count: Math.max(0, Math.round(Number(p.current_chips ?? p.chips ?? 0) || 0)),
+        dealer_verified: true,
+      }));
+    const reconciled = reconcileBreakChipCounts(submissions, {
+      totalChipsInPlay: Number(tournamentMode?.total_chips_in_play || 0),
+    });
+    setWave5ActionBusy('submit_break_chips');
+    try {
+      const scopedFetch = createDealerFetch();
+      const res = await scopedFetch(`/api/commander/tournaments/${encodeURIComponent(tid)}/clock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'submit_break_chips',
+          table_number: parsedTableNum,
+          dealer_verified: true,
+          submissions,
+          summary: reconciled,
+        }),
+      });
+      const json = await readJson(res);
+      if (res.ok && json?.success !== false) {
+        broadcastChange('tournaments');
+        setToast({ type: 'success', text: `Dealer-Verified Break Chips Submitted (${reconciled.verified_count} Seats)` });
+      } else {
+        setToast({ type: 'error', text: apiMessage(json, 'Break Chip Count Submit Failed.') });
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Submitting Break Chip Counts.' });
+    } finally {
+      setWave5ActionBusy('');
+    }
+  }, [tournamentMode?.tournament_id, tournamentMode?.total_chips_in_play, tableNumber, isPreview, wave5ActionBusy, seatedPlayers, createDealerFetch]);
+
+  const handleDealerWave5TagTeamSwap = useCallback(async () => {
+    const tid = tournamentMode?.tournament_id;
+    const parsedTableNum = parseInt(tableNumber, 10);
+    if (isPreview || !tid || !Number.isInteger(parsedTableNum) || parsedTableNum <= 0 || wave5ActionBusy) return;
+    const currentPartner = dealerWave5TagMembers[wave5TagTeamIdx % dealerWave5TagMembers.length];
+    const nextIdx = (wave5TagTeamIdx + 1) % dealerWave5TagMembers.length;
+    const nextPartner = dealerWave5TagMembers[nextIdx];
+    const nextSwaps = [
+      ...wave5TagTeamSwaps,
+      {
+        from_member_id: currentPartner?.id || null,
+        to_member_id: nextPartner?.id || null,
+        at: new Date().toISOString(),
+      },
+    ];
+    const teamId = dealerWave5TagRoster?.team_id || `table-${parsedTableNum}`;
+    const firstActiveSeat = seatedPlayers.find((p) => p && p.status !== 'eliminated');
+    const seatNum = Number(dealerWave5TagRoster?.seat_number ?? firstActiveSeat?.seat_number ?? 1) || 1;
+    setWave5ActionBusy('tag_team_swap');
+    try {
+      const scopedFetch = createDealerFetch();
+      const res = await scopedFetch(`/api/commander/tournaments/${encodeURIComponent(tid)}/clock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'tag_team_swap',
+          table_number: parsedTableNum,
+          seat_number: seatNum,
+          team_id: teamId,
+          members: dealerWave5TagMembers,
+          active_member_id: nextPartner?.id,
+          swap_history: nextSwaps,
+        }),
+      });
+      const json = await readJson(res);
+      if (res.ok && json?.success !== false) {
+        const respData = json ? apiData(json) : {};
+        const serverRoster = respData?.roster || respData?.tag_team_roster || null;
+        if (serverRoster?.active_member_id) {
+          const foundIdx = dealerWave5TagMembers.findIndex((m) => String(m?.id) === String(serverRoster.active_member_id));
+          setWave5TagTeamIdx(foundIdx >= 0 ? foundIdx : nextIdx);
+        } else {
+          setWave5TagTeamIdx(nextIdx);
+        }
+        setWave5TagTeamSwaps(Array.isArray(serverRoster?.swap_history) ? serverRoster.swap_history : nextSwaps);
+        broadcastChange('tournaments');
+        setToast({ type: 'success', text: `Tag-Team Active Player Swapped To ${nextPartner?.name || 'Partner'}` });
+      } else {
+        setToast({ type: 'error', text: apiMessage(json, 'Tag-Team Swap Failed.') });
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Recording Tag-Team Swap.' });
+    } finally {
+      setWave5ActionBusy('');
+    }
+  }, [tournamentMode?.tournament_id, tableNumber, isPreview, wave5ActionBusy, wave5TagTeamIdx, dealerWave5TagMembers, wave5TagTeamSwaps, dealerWave5TagRoster, seatedPlayers, createDealerFetch]);
+
   const startDealerShotClock = useCallback((initialSecondsOverride = null) => {
+    if (!effectiveDealerShotClockEnabled) return;
     const baseDur = dealerShotClockCfg.seconds || 30;
     const startVal = Number.isFinite(initialSecondsOverride) && initialSecondsOverride > 0 ? initialSecondsOverride : baseDur;
-    clearDealerShotClockTimers();
-    dealerShotClockVoiceRef.current = false;
-    setDealerShotClockSec(startVal);
+    dealerClock.start(startVal);
     setDealerShotClockCollapsed(false);
-    dealerShotClockRef.current = setInterval(() => {
-      setDealerShotClockSec((prev) => {
-        if (prev === null || prev <= 0) return prev;
-        if (prev <= 1) {
-          if (dealerShotClockResetRef.current) clearTimeout(dealerShotClockResetRef.current);
-          dealerShotClockResetRef.current = setTimeout(() => {
-            dealerShotClockResetRef.current = null;
-            dealerShotClockVoiceRef.current = false;
-            setDealerShotClockSec(baseDur);
-          }, 1500);
-          return 0;
-        }
-        if (prev === 6 && !dealerShotClockVoiceRef.current) {
-          dealerShotClockVoiceRef.current = true;
-          try {
-            const u = new SpeechSynthesisUtterance('5 seconds');
-            u.rate = 1.1; u.pitch = 1.0; u.volume = 1.0;
-            window.speechSynthesis?.speak(u);
-          } catch { /* speech unavailable */ }
-        }
-        return prev - 1;
-      });
-    }, 1000);
-  }, [dealerShotClockCfg.seconds, clearDealerShotClockTimers]);
+  }, [dealerShotClockCfg.seconds, effectiveDealerShotClockEnabled, dealerClock.start]);
 
   // Sync live global TD fleet shot clock activation
   useEffect(() => {
     const tid = tournamentMode?.tournament_id || null;
     if (!tid) return;
     const prev = prevFleetShotClockRef.current;
-    if (prev.tid === tid && !prev.active && dealerFleetShotClockActive) {
+    if (effectiveDealerShotClockEnabled && prev.tid === tid && !prev.active && dealerFleetShotClockActive) {
       setToast({ type: 'success', text: 'TD Activated Fleet Shot Clock For All Tables' });
-      if (dealerShotClockSec === null) {
-        startDealerShotClock();
-      }
     }
     prevFleetShotClockRef.current = { tid, active: dealerFleetShotClockActive };
-  }, [tournamentMode?.tournament_id, dealerFleetShotClockActive, dealerShotClockSec, startDealerShotClock]);
+  }, [tournamentMode?.tournament_id, dealerFleetShotClockActive, dealerShotClockSec, startDealerShotClock, effectiveDealerShotClockEnabled]);
 
   const stopDealerShotClock = useCallback(() => {
-    clearDealerShotClockTimers();
-    dealerShotClockVoiceRef.current = false;
-    setDealerShotClockSec(null);
+    dealerClock.clear();
     setDealerShotClockCollapsed(false);
-  }, [clearDealerShotClockTimers]);
+  }, [dealerClock.clear]);
 
   const getDealerSeatTimeBanksLeft = useCallback((seatNum) => {
     const key = String(seatNum);
@@ -3220,23 +3858,43 @@ export default function DealerTablet() {
       : effectiveDealerTimeBankChips;
     if (current <= 0) return;
     const addSecs = dealerShotClockCfg.time_bank_seconds || 30;
-    if (dealerShotClockResetRef.current) {
-      clearTimeout(dealerShotClockResetRef.current);
-      dealerShotClockResetRef.current = null;
-    }
-    dealerShotClockVoiceRef.current = false;
     setDealerSeatTimeBanks((prev) => ({ ...prev, [key]: Math.max(0, current - 1) }));
     setDealerActiveTimeBankSeat(seatNum);
     if (dealerShotClockSec === null) {
       startDealerShotClock((dealerShotClockCfg.seconds || 30) + addSecs);
     } else {
-      setDealerShotClockSec((prev) => (prev === null ? ((dealerShotClockCfg.seconds || 30) + addSecs) : prev + addSecs));
+      dealerClock.extend(addSecs);
     }
     setToast({
       type: 'success',
       text: `${playerName || `Seat ${seatNum}`} Used +${addSecs}s Time Bank (${current - 1} Left)`,
     });
-  }, [dealerSeatTimeBanks, effectiveDealerTimeBankChips, dealerShotClockCfg, dealerShotClockSec, startDealerShotClock]);
+  }, [dealerSeatTimeBanks, effectiveDealerTimeBankChips, dealerShotClockCfg, dealerShotClockSec, startDealerShotClock, dealerClock.extend]);
+
+  useEffect(() => {
+    if (!loading && cashActionPlayer && !seatedPlayers.some((player) => sameCashSitting(player, cashActionPlayer))) {
+      setCashActionPlayer(null);
+      setToast({ type: 'error', text: 'This Seat Changed. Select The Current Player To Continue.' });
+    }
+  }, [loading, seatedPlayers, cashActionPlayer]);
+
+  useEffect(() => {
+    if (loading || !router.isReady || !getStaffSession()) return;
+    const q = router.query;
+    const seat = Number(q.player_seat);
+    if (!Number.isInteger(seat) || seat < 1) return;
+    const signature = JSON.stringify([tableNumber, q.player_seat, q.player_session, q.player_occupancy, q.player_entry, q.player_member]);
+    if (playerHandoffHandled.current === signature) return;
+    const expected = [['player_session', 'session_id'], ['player_occupancy', 'occupancy_id'], ['player_entry', 'entry_id'], ['player_member', 'member_id']]
+      .filter(([key]) => typeof q[key] === 'string' && q[key]);
+    const player = seatedPlayers.find((candidate) => Number(candidate.seat_number) === seat);
+    playerHandoffHandled.current = signature;
+    if (player && expected.length && expected.every(([key, field]) => String(player[field] || (field === 'entry_id' ? player.id : '') || '') === q[key])) {
+      if (tournamentMode) setTournamentActionPlayer(player); else setCashActionPlayer(player);
+    } else {
+      setToast({ type: 'success', text: `Select The Current Player At Seat ${seat}` });
+    }
+  }, [loading, router.isReady, router.query, tableNumber, seatedPlayers, tournamentMode]);
 
   if (loading) return <div className="min-h-screen bg-[#040D18] flex items-center justify-center"><Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" /></div>;
 
@@ -3266,7 +3924,7 @@ export default function DealerTablet() {
     )
   );
   const resolveSeatBountyValue = (player) => {
-    if (!tournamentMode || !player) return 0;
+    if (!tournamentMode || !player || isMysteryBounty(tournamentMode)) return 0;
     const explicit = Number(player.bounty_value || 0);
     if (explicit > 0) return explicit;
     return isPkoOrBountyTournament ? Number(tournamentMode.bounty_amount || 0) : 0;
@@ -3302,6 +3960,7 @@ export default function DealerTablet() {
   };
   const copy = getTabletCopy(tabletLang);
   const hasStaffSess = Boolean(typeof window !== 'undefined' && getStaffSession());
+  const seatTimers = timersForSeated(storedSeatTimers, seatedPlayers);
   const expiredSeatTimers = Object.entries(seatTimers)
     .map(([seatKey, info]) => {
       const remSec = timerNowMs && info?.expiresAt
@@ -3313,6 +3972,11 @@ export default function DealerTablet() {
 
   return (
     <>
+      {!isPreview && table && (
+        <MysteryChestOverlay role="table" released={!table.tournament_id}
+          tournamentId={isMysteryBounty(tournamentMode) ? tournamentMode.tournament_id : null}
+          tableNumber={Number(tableNumber)} venueId={effectiveVenueId} request={createDealerFetch()} />
+      )}
       <SEOHead
         title={`Dealer Tablet - Table ${tableNumber || ''} | Club Commander`}
         description="Club Commander Dealer Tablet Console For Live Cash And Tournament Table Management."
@@ -3323,7 +3987,7 @@ export default function DealerTablet() {
         .time-warn { animation: pulse-warn 1.5s ease-in-out infinite; }
         @keyframes ping-flash { 0%, 100% { border-color: #1054AE; box-shadow: 0 0 0 0 rgba(16,84,174,0.35); } 50% { border-color: #1054AE; box-shadow: 0 0 42px 8px rgba(16,84,174,0.75); } }
       `} />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans flex flex-col relative" style={kioskRootStyle}>
+      <div className="tt-premium min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans flex flex-col relative" data-tablet-theme={tabletTheme(tabletOps?.table_theme)} onClickCapture={tabletControlFeedback} style={kioskRootStyle}>
         <TabletStatusStrip
           syncStatus={syncStatus}
           isOnline={isOnline}
@@ -3349,7 +4013,7 @@ export default function DealerTablet() {
               {clubName && clubName !== 'Poker Room' ? <><span className="text-[#F2F7FF] font-semibold">{clubName}</span>{' · '}</> : null}
               <span className="font-bold text-white">T{tableNumber}</span>{' · '}
               {tournamentMode
-                ? <><span className="text-[#F2F7FF] font-semibold">{tournamentMode.name}</span> - {seatedPlayers.length}/{maxSeats}</>
+                ? <><span className="text-[#F2F7FF] font-semibold">{tabletTournamentTitle(tournamentDetails || tournamentMode, tournamentMode.name)}</span> - {seatedPlayers.length}/{maxSeats}</>
                 : table?.mode === 'cash'
                   ? <>{String(table?.game_type || 'NLH').toUpperCase()} {table?.stakes || '$1/$2'} - {seatedPlayers.length}/{maxSeats}</>
                   : table?.mode === 'inactive' || !table?.mode
@@ -3358,7 +4022,42 @@ export default function DealerTablet() {
               }
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 max-sm:flex-wrap max-sm:justify-end"><TabletFeedbackControls />
+            {!isPreview && !isFullscreen && (
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                data-testid="dealer-enter-fullscreen-btn"
+                onClick={() => {
+                  const root = document.documentElement;
+                  const fn = root?.requestFullscreen || root?.webkitRequestFullscreen;
+                  if (typeof fn === 'function') {
+                    Promise.resolve(fn.call(root)).catch(() => {});
+                  }
+                }}
+                style={{ minHeight: 36, fontSize: 11, fontWeight: 700 }}
+              >
+                Full Screen
+              </SatinButton>
+            )}
+            {effectiveVenueId && <ActiveFreerollTicker venueId={effectiveVenueId} variant="dealer" />}
+            {dealerFreerollCutoffAlert && (
+              <div
+                role="status"
+                data-testid="dealer-freeroll-cutoff-banner"
+                data-cutoff-level={dealerFreerollCutoffAlert.level}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 flex-shrink-0 ${
+                  dealerFreerollCutoffAlert.level === 'cutoff_5m'
+                    ? 'bg-[#C62828] border-[#FFFFFF]/50 text-[#FFFFFF]'
+                    : 'bg-[#1054AE] border-[#BDD0E2]/50 text-[#FFFFFF]'
+                }`}
+              >
+                <Clock className="w-3.5 h-3.5 text-[#FFFFFF] flex-shrink-0" aria-hidden="true" />
+                <span className="text-xs font-extrabold whitespace-nowrap">
+                  {dealerFreerollCutoffAlert.headline}
+                </span>
+              </div>
+            )}
             <CallClock key={requestScope + activeTournamentId} players={displayPlayers} tableNumber={tableNumber} />
             {table?.game?.is_must_move && (
               <div className="bg-[#1054AE]/15 border border-[#1054AE]/30 rounded-lg px-2.5 py-1.5">
@@ -3428,6 +4127,9 @@ export default function DealerTablet() {
             <span>{!isOnline ? 'Offline - Queued Actions Will Sync' : 'Reconnected - Syncing Table'}</span>
           </div>
         )}
+
+        {/* Feeder Line: Feeder Of T#, the shared order, who is next, and Move Now when a main seat opens */}
+        {!tournamentMode && feederStatus && <TabletFeederPanel status={feederStatus} />}
 
         {/* Outgoing Move Orders Banner */}
         {visibleMoveOrders.length > 0 && (
@@ -3563,19 +4265,8 @@ export default function DealerTablet() {
                 : 'Unlock Screen';
           return (
           <div role="dialog" aria-modal="true" aria-label={`${pinHeading} - Enter Staff PIN`} data-testid="dealer-pin-modal" style={{ zIndex: 100010 }} className="fixed inset-0 z-[100010] bg-black/90 flex items-center justify-center p-5"
-            onKeyDown={(e) => {
-              if (/^[0-9]$/.test(e.key) && unlockPin.length < 4 && !unlockPinBusy) {
-                setUnlockPin((v) => v + e.key);
-                setUnlockPinError('');
-              } else if (e.key === 'Backspace' && !unlockPinBusy) {
-                setUnlockPin((v) => v.slice(0, -1));
-                setUnlockPinError('');
-              } else if (e.key === 'Enter' && unlockPin.length === 4 && !unlockPinBusy) {
-                verifyUnlockPin();
-              }
-            }}
           >
-            <div className="bg-[#0A1829] border-2 border-[#445E77] rounded-2xl p-6 max-w-xs w-full space-y-4">
+            <div ref={pinSheetRef} tabIndex={-1} className="bg-[#0A1829] border-2 border-[#445E77] rounded-2xl p-6 max-w-xs w-full space-y-4 outline-none">
               <div className="text-center">
                 <Lock className="w-10 h-10 text-[#F2F7FF] mx-auto mb-2" aria-hidden="true" />
                 <h2 className="text-xl font-bold text-white">{pinHeading}</h2>
@@ -3601,7 +4292,7 @@ export default function DealerTablet() {
                 <p role="alert" className="text-xs font-semibold text-[#EF4444] text-center">{unlockPinError}</p>
               )}
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-3 gap-2" {...PIN_PAD_KEYS}>
                 {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
                   <SatinButton
                     variant="secondary"
@@ -3719,6 +4410,16 @@ export default function DealerTablet() {
         )}
 
         <div className={!isDealerH4hActive ? 'tt-dealer-game' : ''}>
+        {tournamentMode && activeTournamentId && !isPreview && (
+          <div className="px-4 pt-2 flex-shrink-0">
+            <DealerTournamentStatusBanner
+              tournamentId={activeTournamentId}
+              tableNumber={tableNumber}
+              fetchFn={createDealerFetch()}
+              hideH4hAction={isDealerH4hActive}
+            />
+          </div>
+        )}
         {/* TOURNAMENT HEADER - level, blinds, level clock, field size */}
         {tournamentMode && (() => {
           const cb = tournamentMode.clock?.current_blinds || {};
@@ -3767,12 +4468,15 @@ export default function DealerTablet() {
                   disabled={isPreview || displayPlayers.length === 0}
                   onClick={() => setChipCountModalOpen(true)}
                   data-testid="dealer-break-chip-count-btn"
+                  data-tablet-action="update-stacks"
                   style={{ minHeight: 44 }}
                   className="px-3 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
                 >
-                  <Coins className="w-3.5 h-3.5" aria-hidden="true" /> {copy.breakChipCount}
+                  <TabletActionIcon action="update-stacks" state={chipCountModalOpen ? 'active' : 'idle'} /> {copy.breakChipCount}
                 </SatinButton>
-                <TournamentClockButton key={requestScope + activeTournamentId} tournamentId={activeTournamentId} />
+                <TournamentClockButton key={requestScope + activeTournamentId} tournamentId={activeTournamentId}
+                  paused={tournamentMode.clock?.clock_state?.status === 'paused' || tournamentMode.status === 'paused'}
+                  running={tournamentMode.clock?.clock_state?.status === 'running'} seconds={levelRemaining} />
                 {isToolOn(tabletToolSwitches, 'color_up_raceoff') && (
                 <SatinButton
                   variant="secondary"
@@ -3785,9 +4489,39 @@ export default function DealerTablet() {
                   <Sparkles className="w-3.5 h-3.5" aria-hidden="true" /> Color-Up Race-Off
                 </SatinButton>
                 )}
+                <SatinButton
+                  variant={momentDrawerOpen ? 'primary' : 'secondary'}
+                  size="sm"
+                  pressed={momentDrawerOpen}
+                  disabled={isPreview}
+                  onClick={() => setMomentDrawerOpen((v) => !v)}
+                  data-testid="dealer-tag-moment-toggle"
+                  style={{ minHeight: 44 }}
+                  className="px-3 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
+                >
+                  <Radio className="w-3.5 h-3.5" aria-hidden="true" /> Tag Moment
+                </SatinButton>
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  disabled={isPreview}
+                  onClick={() => {
+                    const firstSeated = displayPlayers.find((pl) => pl && pl.status !== 'eliminated');
+                    setBagProofEntryId(firstSeated ? String(firstSeated.entry_id || firstSeated.id || '') : '');
+                    setBagProofChips(firstSeated?.current_chips ? String(firstSeated.current_chips) : '');
+                    setBagProofDealerBadge(currentDealer?.badge_code || currentDealer?.name || '');
+                    setBagProofPlayerPin('');
+                    setBagPhotoProofOpen(true);
+                  }}
+                  data-testid="dealer-bag-photo-proof-btn"
+                  style={{ minHeight: 44 }}
+                  className="px-3 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
+                >
+                  <Camera className="w-3.5 h-3.5" aria-hidden="true" /> Bag Photo &amp; PIN
+                </SatinButton>
                 {effectiveDealerShotClockEnabled && (
                   <SatinButton
-                    variant={dealerShotClockSec !== null && dealerShotClockSec <= 5 ? 'danger' : 'primary'}
+                    variant={dealerShotClockSec !== null && dealerShotClockSec <= 10 ? 'danger' : 'primary'}
                     size="sm"
                     onClick={() => {
                       if (dealerShotClockSec !== null) {
@@ -3797,10 +4531,12 @@ export default function DealerTablet() {
                       }
                     }}
                     data-testid="dealer-shot-clock-btn"
+                    data-tablet-action="shot-clock"
                     style={{ minHeight: 44 }}
                     className="px-3 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
                   >
-                    <Timer className="w-3.5 h-3.5" aria-hidden="true" />
+                    <TabletActionIcon action="shot-clock" state={dealerClock.phase} seconds={dealerShotClockSec}
+                      duration={dealerClock.totalSeconds || dealerShotClockCfg.seconds} />
                     {dealerShotClockSec !== null
                       ? `Shot Clock: ${dealerShotClockSec}s`
                       : `Shot Clock (${dealerShotClockCfg.seconds}s)`}
@@ -3839,6 +4575,92 @@ export default function DealerTablet() {
               </div>
               {nextText && !isBreak && (
                 <p className="text-[10px] text-[#BDD0E2] mt-1.5 text-center">{nextText}</p>
+              )}
+              {momentDrawerOpen && (
+                <div
+                  data-testid="dealer-feature-moment-strip"
+                  className="mt-2 rounded-xl px-3 py-2 bg-[#0D192E] border border-[#1054AE] flex items-center justify-between gap-2 flex-wrap"
+                >
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#F2F7FF]">
+                      1-Tap Feature Moment
+                    </span>
+                    <select
+                      aria-label="Feature Moment Seat Selector"
+                      value={momentSeatNum}
+                      onChange={(e) => setMomentSeatNum(e.target.value)}
+                      className="min-h-[36px] px-2.5 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs font-bold text-[#F2F7FF]"
+                    >
+                      <option value="">Table {tableNumber}</option>
+                      {displayPlayers
+                        .filter((pl) => pl && pl.status !== 'eliminated')
+                        .map((pl) => (
+                          <option key={pl.seat_number} value={String(pl.seat_number)}>
+                            S{pl.seat_number} · {pl.player_name || `Seat ${pl.seat_number}`}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {[
+                      { key: 'all_in', label: 'All-In' },
+                      { key: 'double_up', label: 'Double-Up' },
+                      { key: 'knockout', label: 'Knockout' },
+                      { key: 'mystery_pull', label: 'Mystery Pull' },
+                    ].map((m) => (
+                      <SatinButton
+                        key={m.key}
+                        variant="primary"
+                        size="sm"
+                        disabled={isPreview || Boolean(taggingMomentKey)}
+                        data-testid={`dealer-tag-moment-${m.key}`}
+                        onClick={async () => {
+                          if (isPreview || !tournamentMode?.tournament_id || taggingMomentKey) return;
+                          const matched = momentSeatNum
+                            ? displayPlayers.find((pl) => String(pl?.seat_number) === String(momentSeatNum))
+                            : null;
+                          setTaggingMomentKey(m.key);
+                          try {
+                            const res = await createDealerFetch()(
+                              `/api/commander/tournaments/${encodeURIComponent(tournamentMode.tournament_id)}/clock`,
+                              {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                  action: 'tag_feature_moment',
+                                  moment_type: m.key,
+                                  label: m.label,
+                                  summary: `${m.label} At Table ${tableNumber}${matched?.player_name ? ` (${matched.player_name})` : ''}`,
+                                  table_number: Number(tableNumber),
+                                  seat_number: matched?.seat_number ?? (momentSeatNum ? Number(momentSeatNum) : null),
+                                  player_name: matched?.player_name || null,
+                                }),
+                              }
+                            );
+                            const json = await readJson(res);
+                            if (res.ok && json?.success !== false) {
+                              broadcastChange('tournaments');
+                              setToast({
+                                type: 'success',
+                                text: `Tagged ${m.label} On Table ${tableNumber}${matched?.player_name ? ` (${matched.player_name})` : ''}`,
+                              });
+                            } else {
+                              setToast({ type: 'error', text: apiMessage(json, 'Could Not Tag Feature Moment.') });
+                            }
+                          } catch {
+                            setToast({ type: 'error', text: 'Network Error Tagging Feature Moment.' });
+                          } finally {
+                            setTaggingMomentKey('');
+                          }
+                        }}
+                        style={{ minHeight: 38 }}
+                        className="px-3 py-1 text-[11px] font-extrabold"
+                      >
+                        {taggingMomentKey === m.key ? 'Tagging...' : m.label}
+                      </SatinButton>
+                    ))}
+                  </div>
+                </div>
               )}
               {(isBreak || ['break', 'paused'].includes(String(tournamentMode.status || '').toLowerCase()) || tournamentMode.clock?.clock_state?.status === 'paused') && (() => {
                 const allBreakReady = Boolean(breakReadiness.dealer_seated && breakReadiness.color_up_verified && breakReadiness.bags_unbagged);
@@ -3879,6 +4701,117 @@ export default function DealerTablet() {
                   </div>
                 );
               })()}
+              {/* Wave 5 Compact Table Action Bar (fixed bottom-left collapsible pill so .tt-dealer-board height stays untouched) */}
+              <div
+                data-testid="dealer-wave5-action-bar"
+                style={{ position: 'fixed', bottom: 8, left: 10, zIndex: 45, maxWidth: 'calc(100vw - 20px)' }}
+                className="rounded-xl px-2 py-1.5 bg-[#0D192E] border border-[#445E77] flex items-center gap-1.5 flex-wrap shadow-lg"
+              >
+                <SatinButton
+                  variant={wave5DrawerOpen ? 'primary' : 'secondary'}
+                  size="sm"
+                  data-testid="dealer-w5-toggle-btn"
+                  onClick={() => setWave5DrawerOpen((v) => !v)}
+                  style={{ minHeight: 32 }}
+                  className="px-2.5 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
+                >
+                  <Bell className="w-3.5 h-3.5" aria-hidden="true" /> {wave5DrawerOpen ? 'Hide Floor Tools' : 'Floor Tools'}
+                </SatinButton>
+                {wave5DrawerOpen && (
+                <>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={isPreview || Boolean(wave5ActionBusy)}
+                    data-testid="dealer-w5-call-floor-btn"
+                    data-tablet-action="floor"
+                    onClick={() => handleDealerWave5FloorDispatch('floor_call', 'Floor Call')}
+                    style={{ minHeight: 36 }}
+                    className="px-2.5 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
+                  >
+                    <TabletActionIcon action="floor" state={wave5ActionBusy === 'floor_call' ? 'busy' : 'idle'} /> Call Floor
+                  </SatinButton>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={isPreview || Boolean(wave5ActionBusy)}
+                    data-testid="dealer-w5-chip-fill-btn"
+                    data-tablet-action="chips"
+                    onClick={() => handleDealerWave5FloorDispatch('chip_fill', 'Chip Fill')}
+                    style={{ minHeight: 36 }}
+                    className="px-2.5 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
+                  >
+                    <TabletActionIcon action="chips" state={wave5ActionBusy === 'chip_fill' ? 'busy' : 'idle'} /> Chip Fill
+                  </SatinButton>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={isPreview || Boolean(wave5ActionBusy)}
+                    data-testid="dealer-w5-color-up-runner-btn"
+                    onClick={() => handleDealerWave5FloorDispatch('color_up_runner', 'Color-Up Runner')}
+                    style={{ minHeight: 36 }}
+                    className="px-2.5 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" /> Color-Up Runner
+                  </SatinButton>
+                  <SatinButton
+                    variant="primary"
+                    size="sm"
+                    disabled={isPreview}
+                    data-testid="dealer-w6-chip-race-btn"
+                    onClick={() => setChipRaceWizardOpen(true)}
+                    style={{ minHeight: 36 }}
+                    className="px-2.5 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" aria-hidden="true" /> Chip-Race Wizard
+                  </SatinButton>
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span
+                    data-testid="dealer-w5-mixed-game-pill"
+                    className="px-2.5 py-1 rounded-full bg-[#0D192E] border border-[#1054AE] text-[11px] font-extrabold text-[#F2F7FF]"
+                  >
+                    {dealerWave5MixedState.active_game} · Next: {dealerWave5MixedState.next_game}
+                  </span>
+                  <SatinButton
+                    variant="primary"
+                    size="sm"
+                    disabled={isPreview || Boolean(wave5ActionBusy)}
+                    data-testid="dealer-w5-advance-mixed-btn"
+                    onClick={handleDealerWave5AdvanceMixedGame}
+                    style={{ minHeight: 36 }}
+                    className="px-2.5 py-1 text-[11px] font-extrabold"
+                  >
+                    Advance Game
+                  </SatinButton>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={isPreview || Boolean(wave5ActionBusy)}
+                    data-testid="dealer-w5-break-chips-btn"
+                    data-tablet-action="update-stacks"
+                    onClick={handleDealerWave5SubmitBreakChips}
+                    style={{ minHeight: 36 }}
+                    className="px-2.5 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
+                  >
+                    <TabletActionIcon action="update-stacks" state={wave5ActionBusy === 'submit_break_chips' ? 'busy' : 'idle'} /> Break Chip Count
+                  </SatinButton>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={isPreview}
+                    data-testid="dealer-w5-tag-team-swap-btn"
+                    onClick={handleDealerWave5TagTeamSwap}
+                    style={{ minHeight: 36 }}
+                    className="px-2.5 py-1 text-[11px] font-extrabold inline-flex items-center gap-1"
+                  >
+                    <Users className="w-3.5 h-3.5" aria-hidden="true" /> Tag-Team: {dealerWave5TagState.active_player_name}
+                  </SatinButton>
+                </div>
+                </>
+                )}
+              </div>
             </div>
           );
         })()}
@@ -3944,16 +4877,31 @@ export default function DealerTablet() {
         })()}
 
         {/* SEAT MAP */}
-        <div className="tt-dealer-map" style={clubArenaRoomStyle(tabletRoomStyle(tabletOps?.table_background))}>
+        <div className="tt-dealer-map" style={tabletOps?.table_background && tabletOps.table_background !== 'black-diamond' ? clubArenaRoomStyle(tabletRoomStyle(tabletOps.table_background)) : undefined}>
           <div className="tt-dealer-board">
-            <ClubArenaTableFelt />
+            <ClubArenaTableFelt tabletTheme={tabletTheme(tabletOps?.table_theme)} />
             <div className="tt-dealer-person" style={{ left: dealerPos.left }}>
               <SeatPortrait player={{ avatar_url: currentDealer?.photo_url }} />
               <b>{currentDealer?.name || 'Dealer'}</b>
+              <span className="tt-dealer-label">
+                Dealer
+                {currentDealer?.started_at && (() => {
+                  const startMs = Date.parse(currentDealer.started_at);
+                  if (!Number.isFinite(startMs)) return null;
+                  const mins = Math.max(0, Math.floor((timerNowMs - startMs) / 60000));
+                  // Red when the push is 10+ minutes late or a double down (room's down length).
+                  const lateDown = ['late', 'double'].includes(classifyDown(mins, currentDealer.down_minutes).state);
+                  return (
+                    <span style={{ marginLeft: 4, fontWeight: 700, color: lateDown ? '#EF4444' : '#BDD0E2' }}>
+                      · {formatDownClock(mins)}
+                    </span>
+                  );
+                })()}
+              </span>
             </div>
             {/* Dealer Position - center of table */}
-            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-center flex flex-col items-center gap-2">
-              <p className="text-[9px] text-[#BDD0E2] uppercase tracking-wider">T{tableNumber}</p>
+            <div className="tt-dealer-center absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-center flex flex-col items-center gap-2">
+              <TabletFeltIdentity venueName={clubName} tournament={tournamentDetails || tournamentMode} tournamentName={tournamentMode?.name} isTournament={Boolean(tournamentMode)} gameName={table?.game_type} stakes={table?.stakes} gameTitle={table?.game_title} />
               {breakTimer && <p className="text-sm font-mono font-bold text-[#F2F7FF]">Break {Math.floor(breakSeconds / 60)}:{(breakSeconds % 60).toString().padStart(2, '0')}</p>}
               {/* Dealer Scan Button - unified Pointer Events (zero touch+mouse double-fire) */}
               <SatinButton variant="primary"
@@ -3993,6 +4941,12 @@ export default function DealerTablet() {
                 <ScanLine className="w-3.5 h-3.5" />
                 {currentDealer ? currentDealer.name?.split(' ')[0] : 'Scan Dealer'}
               </SatinButton>
+              {tournamentMode && (
+                <SatinButton variant="secondary" disabled={isPreview} onClick={() => openScanner(null, { tournamentScan: true })}
+                  style={{ minHeight: 44 }} className="px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5">
+                  <ScanLine className="w-3.5 h-3.5" /> Verify Player
+                </SatinButton>
+              )}
               {/* Lock Screen Button - in dealer position */}
               <SatinButton variant={screenLocked ? 'danger' : 'secondary'} onClick={() => {
                 if (!screenLocked) {
@@ -4031,10 +4985,6 @@ export default function DealerTablet() {
                   </SatinButton>
                   {currentDealer && (
                     <>
-                      <SatinButton variant="primary" onClick={() => handleDealerRotationAction('break')} disabled={isPreview || quickCallBusy !== ''}
-                        className="w-full py-2.5 rounded-lg border border-[#1054AE]/40 text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1054AE]/25 disabled:opacity-50">
-                        <Coffee className="w-4 h-4" /> Send To Break
-                      </SatinButton>
                       <SatinButton variant="secondary" onClick={() => handleDealerRotationAction('push')} disabled={isPreview || quickCallBusy !== ''}
                         className="w-full py-2.5 rounded-lg border border-[#445E77] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1B3753] disabled:opacity-50">
                         <ArrowRightLeft className="w-4 h-4" /> Push Off Table
@@ -4052,7 +5002,7 @@ export default function DealerTablet() {
               const pos = { seat: index + 1 };
               const player = displayPlayers.find(p => p.seat_number === pos.seat);
               const isEmpty = !player;
-              const t = player?.time_remaining;
+              const t = player?.has_time_clock === true ? player.time_remaining : null;
               const pStatus = player?.session_status || player?.status || 'active';
               const isPaused = pStatus === 'paused';
               const isMealBreak = pStatus === 'meal_break';
@@ -4062,6 +5012,26 @@ export default function DealerTablet() {
               const isPendingVerify = Boolean(tournamentMode && isTournamentSeatPending(player));
               const isIncomingMove = Boolean(tournamentMode && player?.incoming_move === true);
               const isAbsentBlinded = Boolean(tournamentMode && player?.absent_marked === true);
+              const rawSeatPenalty = tournamentMode
+                ? (
+                  player?.penalty
+                  || player?.active_penalty
+                  || player?.metadata?.penalty
+                  || matchDealerPenaltyToSeat(pos.seat, player, dealerActiveWave5Penalties, Number(tableNumber))
+                  || null
+                )
+                : null;
+              const seatPenaltyState = rawSeatPenalty && isDealerPenaltyActiveRecord(rawSeatPenalty)
+                ? evaluatePlayerPenaltyState({
+                    penaltyType: rawSeatPenalty.penalty_type || rawSeatPenalty.type || '1_orbit',
+                    tableSeats: Number(table?.max_seats || 9),
+                    handsElapsed: Number(rawSeatPenalty.hands_elapsed || 0),
+                    startedAtMs: Number(rawSeatPenalty.started_at_ms || (rawSeatPenalty.started_at ? Date.parse(rawSeatPenalty.started_at) : 0)) || 0,
+                    priorPenaltyCount: Number(rawSeatPenalty.prior_penalty_count || 0),
+                    reason: rawSeatPenalty.reason || '',
+                  })
+                : null;
+              const isSeatPenalized = Boolean(seatPenaltyState?.is_active);
               const seatEntryId = player?.entry_id || player?.id || '';
               const isSyncingVerify = Boolean(seatEntryId && pendingSyncEntryIds.has(String(seatEntryId)));
               const incomingHold = isEmpty ? (incomingHoldsBySeat.get(pos.seat) || null) : null;
@@ -4083,54 +5053,35 @@ export default function DealerTablet() {
                 : null;
               const seatTimerExpired = Boolean(activeSeatTimer && timerNowMs !== null && seatTimerRem <= 0);
               return (
-                <div key={pos.seat} className="tt-dealer-seat absolute flex flex-col items-center" data-seat={pos.seat}
+                <div key={pos.seat} className="tt-dealer-seat absolute flex flex-col items-center" data-seat={pos.seat} data-empty={isEmpty}
+                  {...playerPress(`seat:${pos.seat}`, () => { tabletFeedback('tap'); if (tournamentMode) setTournamentActionPlayer(player); else setCashActionPlayer(player); }, isEmpty)}
+                  role={player ? 'button' : undefined} tabIndex={player ? 0 : undefined} aria-haspopup={player ? 'dialog' : undefined}
+                  aria-label={player ? `Seat ${pos.seat}: ${player.player_name}. Hold For Player Actions` : undefined}
+                  onKeyDown={(event) => { if (player && event.target === event.currentTarget && ['Enter', ' '].includes(event.key)) { event.preventDefault(); if (tournamentMode) setTournamentActionPlayer(player); else setCashActionPlayer(player); } }}
                   data-rail={top === '41%' ? 'upper' : top === '59%' ? 'lower' : undefined}
                   style={{ left, top: ((parseFloat(top) - 18) / 64 * 100) + '%', transform: 'translate(-50%, -50%)' }}>
-                  {isEmpty ? (
-                    <SatinButton variant="secondary" onClick={() => tournamentMode ? setEmptySeatAction(pos.seat) : openScanner(pos.seat)}
-                      aria-label={tournamentMode ? `Seat ${pos.seat} Open - Seat Actions` : `Seat ${pos.seat} Open - Scan A Player In`}
-                      className={`w-14 h-14 rounded-full border-2 border-dashed flex items-center justify-center ${tournamentMode ? 'border-[#445E77] active:bg-[#132A42]' : 'border-[#445E77] active:bg-[#132A42]'
-                        }`}>
-                      {tournamentMode
-                        ? <span className="text-xs text-[#BDD0E2]">{pos.seat}</span>
-                        : <ScanLine className="w-5 h-5 text-[#BDD0E2]" />
-                      }
+                  <span className="tt-seat-number">{pos.seat}</span>
+                  {isEmpty && tournamentMode ? (
+                    // Sold at the cage. Nobody is added to a tournament from the table.
+                    <span aria-hidden="true" className="w-14 h-14 rounded-full border-2 border-dashed border-[#445E77]" />
+                  ) : isEmpty ? (
+                    <SatinButton variant="secondary" onClick={() => openScanner(pos.seat)}
+                      aria-label={`Seat ${pos.seat} Open - Scan A Player In`}
+                      className={`w-14 h-14 rounded-full border-2 border-dashed flex items-center justify-center border-[#445E77] active:bg-[#132A42]`}>
+                      <ScanLine className="w-5 h-5 text-[#BDD0E2]" />
                     </SatinButton>
                   ) : (
                     <SatinButton variant={seatVariant}
                       aria-label={`Seat ${pos.seat} - ${player.player_name || 'Player'}${isPendingVerify ? ' - Awaiting Arrival Check' : isMealBreak ? ' - Meal Break' : isPaused ? ' - Paused' : ''}`}
                       style={isPendingVerify ? { borderColor: '#FCA5A5', boxShadow: '0 0 0 2px rgba(239,68,68,0.55)' } : undefined}
-                      onPointerDown={() => {
-                        if (tournamentMode) {
-                          longPressRef.current = setTimeout(() => {
-                            longPressRef.current = 'fired';
-                            setTournamentActionPlayer(player);
-                          }, 450);
-                        }
-                      }}
-                      onPointerUp={() => {
-                        if (tournamentMode) {
-                          if (longPressRef.current !== 'fired') {
-                            clearTimeout(longPressRef.current);
-                            setTournamentActionPlayer(player);
-                          }
-                          longPressRef.current = null;
-                        } else {
-                          setAddTimePlayer(player);
-                        }
-                      }}
-                      onPointerCancel={() => {
-                        clearTimeout(longPressRef.current);
-                        longPressRef.current = null;
-                      }}
-                      onContextMenu={e => e.preventDefault()}
-                      className={`relative w-14 h-14 rounded-full flex items-center justify-center border-2 select-none ${isPendingVerify
+                      onClick={() => tournamentMode ? setTournamentActionPlayer(player) : setCashActionPlayer(player)}
+                      className={`tt-player-avatar relative w-14 h-14 rounded-full flex items-center justify-center border-2 select-none ${isPendingVerify
                         ? 'border-[#FCA5A5]'
                         : tournamentMode
                           ? 'border-[#1054AE]/60'
                           : isPaused || isMealBreak ? 'border-[#1054AE]/60'
-                            : isExpired ? 'border-[#EF4444]/80 time-warn'
-                              : isCritical ? 'border-[#EF4444]/60 time-warn'
+                            : isExpired ? 'border-[#EF4444]/80'
+                              : isCritical ? 'border-[#EF4444]/60'
                                 : isLow ? 'border-[#FCA5A5]/70'
                                   : 'border-[#1054AE]/60'
                         }`}>
@@ -4143,6 +5094,14 @@ export default function DealerTablet() {
                     </SatinButton>
                   )}
                   {player && <span className="tt-dealer-name" title={player.player_name}>{player.player_name || 'Player'}</span>}
+                  {isSeatPenalized && (
+                    <span
+                      data-testid={`seat-penalty-badge-${pos.seat}`}
+                      className="mt-0.5 px-1.5 py-0.5 rounded-full bg-[#0D192E] border border-[#EF4444] text-[9px] font-extrabold uppercase tracking-wide text-[#FCA5A5] whitespace-nowrap"
+                    >
+                      {seatPenaltyState.sitting_out_banner}
+                    </span>
+                  )}
                   {incomingHold && (
                     <div className="flex flex-col items-center gap-1 mt-1 bg-[#0A1829]/95 border border-[#1054AE] rounded-lg px-2 py-1 z-10">
                       <span className="text-[9px] font-extrabold text-[#F2F7FF] uppercase whitespace-nowrap">
@@ -4241,14 +5200,14 @@ export default function DealerTablet() {
                   )}
                   {/* Cash mode: time remaining */}
                   {!tournamentMode && player && t !== null && t !== undefined && (
-                    <span className={`text-xs font-mono font-bold ${isPaused || isMealBreak ? 'text-[#F2F7FF]' : isExpired ? 'text-[#EF4444] time-warn' : isCritical ? 'text-[#EF4444]' : isLow ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
+                    <span data-urgent={cashClockUrgent(player, t, pStatus)} className={`tt-cash-time text-xs font-mono font-bold ${isPaused || isMealBreak ? 'text-[#F2F7FF]' : isExpired ? 'text-[#EF4444]' : isCritical ? 'text-[#EF4444]' : isLow ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
                       {isExpired ? 'EXPIRED' : formatCountdown(t)}
                     </span>
                   )}
                   {/* Tournament mode: chip count & live PKO bounty value */}
-                  {tournamentMode && player && Number(player.current_chips) > 0 && (
+                  {player && player.current_chips != null && Number.isFinite(Number(player.current_chips)) && (
                     <span className="text-xs font-mono text-[#F2F7FF]">
-                      {Number(player.current_chips) >= 1000 ? `${(Number(player.current_chips) / 1000).toFixed(0)}K` : Number(player.current_chips)}
+                      {Number(player.current_chips).toLocaleString()} Chips
                     </span>
                   )}
                   {tournamentMode && player && resolveSeatBountyValue(player) > 0 && (
@@ -4259,10 +5218,10 @@ export default function DealerTablet() {
                       Bounty {formatTournamentCurrency(resolveSeatBountyValue(player), tournamentCurrency)}
                     </span>
                   )}
-                  {!tournamentMode && player?.membership_tier && player.membership_tier !== 'standard' && (
+                  {!tournamentMode && player?.membership_required === true && player?.membership_tier && player.membership_tier !== 'standard' && (
                     <div className="w-2 h-2 rounded-full absolute -top-0.5 -right-0.5" style={{ backgroundColor: TIER_COLORS[player.membership_tier] || '#BDD0E2' }} />
                   )}
-                  {isEmpty && !tournamentMode && <span className="text-xs text-[#BDD0E2]/50 mt-0.5">{pos.seat}</span>}
+                  {isEmpty && <><span className="tt-dealer-name">Open Seat</span><span className="tt-seat-open-hint">{tournamentMode ? 'Sold At The Cage' : 'Tap To Seat'}</span></>}
                 </div>
               );
             })}
@@ -4373,21 +5332,21 @@ export default function DealerTablet() {
                             {player.session_status === 'meal_break' ? 'Meal' : 'Paused'}
                           </span>
                         )}
-                        {player.membership_tier && (
+                        {player.membership_required === true && player.membership_tier && (
                           <span className="text-xs px-1.5 py-0.5 rounded-full"
                             style={{ backgroundColor: (TIER_COLORS[player.membership_tier] || '#BDD0E2') + '20', color: TIER_COLORS[player.membership_tier] }}>
                             {player.membership_tier?.toUpperCase()}
                           </span>
                         )}
-                        <span className={`text-sm font-mono font-bold w-16 text-right ${isExpired ? 'text-[#EF4444] time-warn' : isCritical ? 'text-[#EF4444]' : isLow ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
+                        {player.has_time_clock === true && <span data-urgent={cashClockUrgent(player, t)} className={`tt-cash-time text-sm font-mono font-bold w-16 text-right ${isExpired ? 'text-[#EF4444]' : isCritical ? 'text-[#EF4444]' : isLow ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
                           {t === null || t === undefined ? '--:--' : isExpired ? 'OUT' : formatCountdown(t)}
-                        </span>
-                        <SatinButton variant="primary" onClick={(e) => { e.stopPropagation(); setAddTimePlayer(player); }}
+                        </span>}
+                        <SatinButton variant="primary" onClick={(e) => { e.stopPropagation(); setCashActionPlayer(player); }}
                           aria-label={`Manage ${player.player_name}`}
                           className="w-11 h-11 rounded-full flex items-center justify-center active:bg-[#1054AE]/30">
-                          <Plus className="w-4 h-4 text-[#F2F7FF]" />
+                          <User className="w-4 h-4 text-[#F2F7FF]" />
                         </SatinButton>
-                        <SatinButton variant="danger" onClick={(e) => { e.stopPropagation(); removePlayer(player.session_id); }}
+                        <SatinButton variant="danger" onClick={(e) => { e.stopPropagation(); removePlayer(player); }}
                           disabled={removingPlayer}
                           aria-label={`Remove ${player.player_name}`}
                           className="w-11 h-11 rounded-full flex items-center justify-center active:bg-[#EF4444]/30 disabled:opacity-50">
@@ -4439,7 +5398,7 @@ export default function DealerTablet() {
             })}
           </div>
 
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-2">
             <SatinButton variant="primary" disabled={isPreview} onClick={async () => {
               if (isPreview) return;
               setHandCount(h => h + 1);
@@ -4462,34 +5421,25 @@ export default function DealerTablet() {
                 setToast({ type: 'error', text: 'Action Failed: Hand Count. Please Try Again.' });
               }
             }} className="py-4 rounded-xl text-white text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#0A4AA8]"><Hash className="w-5 h-5" /> Hand +1</SatinButton>
-            <button onClick={requestFloor} disabled={isPreview || floorRequested}
+            <button data-tablet-action="floor" onClick={requestFloor} disabled={isPreview || floorRequested}
               data-tone={floorRequested ? 'primary' : 'danger'} className={`cmd-device-key py-4 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 ${floorRequested ? 'animate-pulse' : ''}`}>
-              <Bell className="w-5 h-5" /> {floorRequested ? 'Called' : 'Floor!'}
-            </button>
-            <button onClick={() => breakTimer ? handleDealerRotationAction('return') : handleDealerRotationAction('break')}
-              disabled={isPreview || quickCallBusy !== ''}
-              data-tone={breakTimer ? 'primary' : undefined} className="cmd-device-key py-4 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50">
-              <Coffee className="w-5 h-5" /> {breakTimer ? 'End Break' : 'Break'}
+              <TabletActionIcon action="floor" state={requestIconState('floor_assistance')} /> {floorRequested ? 'Called' : 'Floor!'}
             </button>
           </div>
 
           {/* Table Captain Dealer Quick-Action Tray */}
-          <div className="grid grid-cols-4 gap-2">
-            <SatinButton variant="secondary" onClick={() => sendQuickFloorCall('chip_fill')} disabled={quickCallBusy !== ''}
-              className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
-              <Coins className="w-4 h-4 text-[#F2F7FF]" /> Chip Runner
+          <div className="grid grid-cols-3 gap-2">
+            <SatinButton data-tablet-action="chips" variant="secondary" onClick={() => sendQuickFloorCall('chip_fill')} disabled={quickCallBusy !== ''}
+              className="px-1.5 py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
+              <TabletActionIcon action="chips" state={requestIconState('chip_fill')} /> Chip Runner
             </SatinButton>
-            <SatinButton variant="secondary" onClick={() => sendQuickFloorCall('brush')} disabled={quickCallBusy !== ''}
-              className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
-              <Users className="w-4 h-4 text-[#F2F7FF]" /> Brush
+            <SatinButton data-tablet-action="food" variant="secondary" onClick={sendFoodDrinkRequest} disabled={quickCallBusy !== ''}
+              className="px-1.5 py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
+              <TabletActionIcon action="food" state={quickCallBusy === 'food' ? 'busy' : 'idle'} /> Food / Drink
             </SatinButton>
-            <SatinButton variant="secondary" onClick={sendFoodDrinkRequest} disabled={quickCallBusy !== ''}
-              className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
-              <UtensilsCrossed className="w-4 h-4 text-[#F2F7FF]" /> Food / Drink
-            </SatinButton>
-            <SatinButton variant="primary" onClick={() => { setHhPlayerName(''); setHhDescription(''); setHighHandModal(true); }}
-              className="py-3 rounded-xl border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753]">
-              <Sparkles className="w-4 h-4" /> High Hand
+            <SatinButton data-tablet-action="high-hand" variant="primary" onClick={() => { setHhPlayerName(''); setHhDescription(''); setHighHandModal(true); }}
+              className="px-1.5 py-3 rounded-xl border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753]">
+              <TabletActionIcon action="high-hand" state={hhSubmitting ? 'busy' : highHandModal ? 'active' : 'idle'} /> High Hand
             </SatinButton>
           </div>
 
@@ -4574,8 +5524,12 @@ export default function DealerTablet() {
                 setHandCount(0);
               } catch (err) { console.warn('Hand reset error:', err); setToast({ type: 'error', text: 'Action Failed: Hand Reset. Please Try Again.' }); }
             }} className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-xs font-medium flex items-center justify-center gap-1 active:bg-[#1B3753]"><RotateCcw className="w-3.5 h-3.5" /> Reset</SatinButton>
-            <SatinButton variant="secondary" onClick={() => sendQuickFloorCall('time_collection')} disabled={quickCallBusy !== ''}
-              className="flex-1 py-2.5 rounded-lg text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1 active:bg-[#1B3753] disabled:opacity-50"><Clock className="w-3.5 h-3.5" /> Time Collect</SatinButton>
+            {!tournamentMode && displayPlayers.some((player) => player.has_time_clock === true) && (
+            <SatinButton data-tablet-action="time-collect" variant="secondary" onClick={() => sendQuickFloorCall('time_collection')} disabled={quickCallBusy !== ''}
+              className="flex-1 py-2.5 rounded-lg text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1 active:bg-[#1B3753] disabled:opacity-50">
+              <TabletActionIcon action="time-collect" state={requestIconState('time_collection')} /> Time Collect
+            </SatinButton>
+            )}
             <SatinButton variant="secondary" onClick={handleExitDealer} className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-xs font-medium active:bg-[#1B3753]">Exit</SatinButton>
           </div>
         </div>
@@ -4585,12 +5539,8 @@ export default function DealerTablet() {
           const secs = dealerShotClockSec;
           const scDuration = dealerShotClockCfg.seconds || 30;
           const tbSeconds = dealerShotClockCfg.time_bank_seconds || 30;
-          const isUrgent = secs <= 5;
+          const isUrgent = dealerClock.phase !== 'paused' && secs <= 10;
           const isExpired = secs <= 0;
-          const pct = Math.max(0, Math.min(1, secs / Math.max(scDuration, secs || 1)));
-          const radius = 96;
-          const circumference = 2 * Math.PI * radius;
-          const dashOffset = circumference * (1 - pct);
           const activeSeats = [...displayPlayers]
             .filter((pl) => pl && pl.status !== 'eliminated')
             .sort((a, b) => (Number(a.seat_number) || 0) - (Number(b.seat_number) || 0));
@@ -4614,11 +5564,10 @@ export default function DealerTablet() {
             <SatinDialog
               id="dealer-shot-clock"
               open={true}
-              onClose={() => setDealerShotClockCollapsed(true)}
+              onDismiss={() => setDealerShotClockCollapsed(true)}
               labelledBy="dealer-shot-clock-title"
-              data-testid="dealer-shot-clock-overlay"
-              className="w-full max-w-2xl max-h-[92vh] overflow-y-auto p-5 flex flex-col items-center justify-center rounded-2xl"
-              style={{ background: isExpired ? 'rgba(239,68,68,0.96)' : isUrgent ? 'rgba(30,10,10,0.98)' : 'rgba(10,24,41,0.98)' }}
+              className="tt-premium-clock"
+              sheetClassName="tt-decision w-full max-w-2xl max-h-[92vh] overflow-y-auto p-5 flex flex-col items-center justify-center"
             >
               <div className="text-center mb-3">
                 <p id="dealer-shot-clock-title" className="text-xs font-extrabold uppercase tracking-[0.2em] text-[#9FB3C8]">
@@ -4628,26 +5577,10 @@ export default function DealerTablet() {
                   {isExpired ? "Time's Up" : 'Shot Clock'}
                 </p>
               </div>
-              <div className="relative w-56 h-56 flex items-center justify-center flex-shrink-0">
-                <svg width="224" height="224" style={{ position: 'absolute', transform: 'rotate(-90deg)' }}>
-                  <circle cx="112" cy="112" r={radius} fill="none" stroke="rgba(255,255,255,0.1)" strokeWidth="8" />
-                  <circle
-                    cx="112" cy="112" r={radius} fill="none"
-                    stroke={isExpired ? '#FFFFFF' : isUrgent ? '#EF4444' : '#1054AE'}
-                    strokeWidth="8" strokeLinecap="round"
-                    strokeDasharray={circumference} strokeDashoffset={dashOffset}
-                    style={{ transition: 'stroke-dashoffset 1s linear, stroke 0.3s' }}
-                  />
-                </svg>
-                <div className="flex flex-col items-center">
-                  <span className={`font-mono font-black leading-none tabular-nums ${isExpired ? 'text-5xl text-white' : isUrgent ? 'text-7xl text-[#EF4444]' : 'text-7xl text-white'}`}>
-                    {secs}
-                  </span>
-                  <span className="text-xs font-bold uppercase tracking-widest text-[#9FB3C8] mt-1">Seconds</span>
-                </div>
-              </div>
+              <TabletClockDial seconds={secs} duration={dealerClock.totalSeconds} paused={dealerClock.phase === 'paused'} label="Shot Clock" />
 
               <div className="mt-4 flex items-center justify-center gap-3 flex-wrap">
+                {secs > 0 && <SatinButton variant="secondary" size="md" onClick={dealerClock.phase === 'paused' ? dealerClock.resume : dealerClock.pause}>{dealerClock.phase === 'paused' ? 'Resume' : 'Pause'}</SatinButton>}
                 <SatinButton
                   variant="secondary"
                   size="md"
@@ -4662,7 +5595,7 @@ export default function DealerTablet() {
                   style={{ minHeight: 44 }}
                   onClick={() => startDealerShotClock(scDuration)}
                 >
-                  Reset ({scDuration}s)
+                  Next Player ({scDuration}s)
                 </SatinButton>
                 <SatinButton
                   variant="danger"
@@ -4926,6 +5859,237 @@ export default function DealerTablet() {
           );
         })()}
 
+        {/* WAVE 6: INTERACTIVE CHIP-RACE & COLOR-UP WIZARD */}
+        {tournamentMode && chipRaceWizardOpen && (
+          <ChipRaceWizardDialog
+            open={chipRaceWizardOpen}
+            onClose={() => setChipRaceWizardOpen(false)}
+            tournamentId={tournamentMode.tournament_id}
+            tableNumber={Number(tableNumber)}
+            seats={displayPlayers}
+            fetchFn={createDealerFetch()}
+            broadcastChange={broadcastChange}
+            setToast={setToast}
+            disabled={isPreview}
+          />
+        )}
+
+        {/* WAVE 4: BAG-AND-TAG PHOTO PROOF & DUAL-PIN SIGN-OFF DIALOG */}
+        {tournamentMode && bagPhotoProofOpen && (
+          <SatinDialog
+            id="dealer-bag-photo-proof"
+            open={bagPhotoProofOpen}
+            onDismiss={() => !bagProofSubmitting && setBagPhotoProofOpen(false)}
+            label="Bag-And-Tag Photo Proof And Dual-PIN Sign-Off"
+            sheetClassName="w-full max-w-lg max-h-[90vh] overflow-y-auto p-5 bg-[#0A1829] border border-[#445E77] rounded-2xl space-y-4"
+          >
+            <form
+              className="space-y-3.5"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (isPreview || !tournamentMode?.tournament_id || bagProofSubmitting) return;
+                if (!bagProofDealerBadge.trim()) {
+                  setToast({ type: 'error', text: 'Dealer Badge Or Staff Code Is Required.' });
+                  return;
+                }
+                if (!/^\d{4}$/.test(bagProofPlayerPin.trim())) {
+                  setToast({ type: 'error', text: 'Player 4-Digit Confirmation PIN Is Required.' });
+                  return;
+                }
+                const activeEntryIds = displayPlayers
+                  .filter((pl) => pl && pl.status !== 'eliminated')
+                  .map((pl) => pl.entry_id || pl.id)
+                  .filter((idVal) => typeof idVal === 'string' && idVal.trim().length > 0);
+                const targetIds = bagProofEntryId ? [bagProofEntryId] : activeEntryIds;
+                const cleanedPhotoRef = bagProofPhotoRef.trim();
+                const isDataUrl = cleanedPhotoRef.startsWith('data:image/');
+                setBagProofSubmitting(true);
+                try {
+                  const res = await createDealerFetch()(
+                    `/api/commander/tournaments/${encodeURIComponent(tournamentMode.tournament_id)}/bag-and-tag`,
+                    {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        ...(targetIds.length > 0 ? { entry_ids: targetIds } : {}),
+                        table_number: Number(tableNumber),
+                        bag_seal_number: bagProofSeal.trim() || undefined,
+                        verified_chips: bagProofChips ? Number(bagProofChips) : undefined,
+                        bag_photo_ref: cleanedPhotoRef || undefined,
+                        photo_proof_ref: cleanedPhotoRef || undefined,
+                        ...(isDataUrl ? { bag_photo_data_url: cleanedPhotoRef } : {}),
+                        dealer_verified_by: bagProofDealerBadge.trim(),
+                        dealer_badge: bagProofDealerBadge.trim(),
+                        player_confirmed: true,
+                        player_pin_confirm: bagProofPlayerPin.trim(),
+                        dual_pin_verified: true,
+                      }),
+                    }
+                  );
+                  const json = await readJson(res);
+                  if (res.ok && json?.success !== false) {
+                    broadcastChange('tournaments');
+                    setBagPhotoProofOpen(false);
+                    setBagProofPlayerPin('');
+                    setToast({
+                      type: 'success',
+                      text: `Bag-And-Tag Photo Proof & Dual-PIN Recorded For Table ${tableNumber}.`,
+                    });
+                    fetchTable();
+                  } else {
+                    setToast({ type: 'error', text: apiMessage(json, 'Could Not Record Bag-And-Tag Sign-Off.') });
+                  }
+                } catch {
+                  setToast({ type: 'error', text: 'Network Error Recording Bag-And-Tag Proof.' });
+                } finally {
+                  setBagProofSubmitting(false);
+                }
+              }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-extrabold text-[#F2F7FF]">
+                    Bag-And-Tag Photo Proof &amp; Dual-PIN · Table {tableNumber}
+                  </h2>
+                  <p className="text-xs text-[#A9BDD1]">
+                    Attach Seal Photo Reference, Verify Chip Count, And Confirm With Dealer Badge + Player 4-Digit PIN.
+                  </p>
+                </div>
+                <SatinButton
+                  variant="ghost"
+                  size="sm"
+                  type="button"
+                  aria-label="Close Bag Photo Proof"
+                  onClick={() => setBagPhotoProofOpen(false)}
+                  style={{ minHeight: 40, minWidth: 40 }}
+                >
+                  <X className="w-5 h-5" aria-hidden="true" />
+                </SatinButton>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Seated Player</label>
+                <select
+                  value={bagProofEntryId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setBagProofEntryId(nextId);
+                    const found = displayPlayers.find((pl) => String(pl?.entry_id || pl?.id) === nextId);
+                    if (found?.current_chips) setBagProofChips(String(found.current_chips));
+                  }}
+                  className="w-full min-h-[42px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm font-bold text-[#F2F7FF]"
+                >
+                  <option value="">All Active Table Seats</option>
+                  {displayPlayers
+                    .filter((pl) => pl && pl.status !== 'eliminated' && (pl.entry_id || pl.id))
+                    .map((pl) => (
+                      <option key={pl.entry_id || pl.id} value={String(pl.entry_id || pl.id)}>
+                        S{pl.seat_number} · {pl.player_name || 'Player'} ({Number(pl.current_chips || 0).toLocaleString()} Chips)
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Bag Seal / Tag #</label>
+                  <input
+                    type="text"
+                    value={bagProofSeal}
+                    onChange={(e) => setBagProofSeal(e.target.value)}
+                    placeholder="SEAL-104"
+                    className="w-full min-h-[42px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-[#F2F7FF]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Verified Bagged Chips</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={bagProofChips}
+                    onChange={(e) => setBagProofChips(e.target.value)}
+                    placeholder="145000"
+                    className="w-full min-h-[42px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm font-mono text-[#F2F7FF]"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-[#A9BDD1]">
+                  Compact Bag Photo Reference (Tablet Camera Or Seal Ref)
+                </label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const proof = await readCompactDealerBagPhotoProof(file, tableNumber);
+                    setBagProofPhotoRef(proof);
+                  }}
+                  className="block w-full text-xs text-[#A9BDD1]"
+                />
+                <input
+                  type="text"
+                  value={bagProofPhotoRef}
+                  onChange={(e) => setBagProofPhotoRef(e.target.value)}
+                  placeholder={`BAGPHOTO-T${tableNumber}-SEAL`}
+                  className="w-full min-h-[40px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-xs font-mono text-[#F2F7FF]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Dealer Badge / Staff Code</label>
+                  <input
+                    type="text"
+                    value={bagProofDealerBadge}
+                    onChange={(e) => setBagProofDealerBadge(e.target.value)}
+                    placeholder="DLR-204"
+                    className="w-full min-h-[42px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm text-[#F2F7FF]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#A9BDD1] mb-1">Player 4-Digit Confirmation</label>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={bagProofPlayerPin}
+                    onChange={(e) => setBagProofPlayerPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                    placeholder="4 Digits"
+                    className="w-full min-h-[42px] rounded-xl bg-[#0D192E] border border-[#445E77] px-3 text-sm font-mono text-[#F2F7FF]"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-2">
+                <SatinButton
+                  variant="secondary"
+                  size="md"
+                  type="button"
+                  disabled={bagProofSubmitting}
+                  onClick={() => setBagPhotoProofOpen(false)}
+                  style={{ minHeight: 44 }}
+                >
+                  Cancel
+                </SatinButton>
+                <SatinButton
+                  variant="primary"
+                  size="md"
+                  type="submit"
+                  disabled={bagProofSubmitting}
+                  data-testid="dealer-bag-photo-submit-btn"
+                  style={{ minHeight: 44 }}
+                >
+                  {bagProofSubmitting ? 'Recording...' : 'Confirm Bag & Sign-Off'}
+                </SatinButton>
+              </div>
+            </form>
+          </SatinDialog>
+        )}
+
         {/* ===== REMOVE ALL CONFIRMATION ===== */}
         {confirmRemoveAll && (
           <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center px-4" onClick={() => setConfirmRemoveAll(false)}>
@@ -4960,22 +6124,22 @@ export default function DealerTablet() {
                     {dealerScanMode
                       ? 'Scan Dealer, Push In'
                       : tournamentPlayerScanMode
-                        ? `Scan Player QR - Register, Seat & Verify (Seat ${targetSeat})`
+                        ? `Verify Player, Table ${tableNumber}`
                         : `Scan Player, Seat ${targetSeat}`}
                   </h3>
                   <p className="text-xs text-[#BDD0E2]">
                     {dealerScanMode
                       ? 'Scan Employee QR Code'
                       : tournamentPlayerScanMode
-                        ? 'Scan Member QR Code To Register, Seat & Verify Active'
-                        : 'Scan Member QR Code'}
+                        ? TOURNAMENT_SCAN_HINT
+                        : CASH_SCAN_HINT}
                   </p>
                 </div>
                 <button onClick={closeScanner} aria-label="Close Scanner" style={{ minWidth: 44, minHeight: 44 }} className="p-2 rounded-lg flex items-center justify-center active:bg-[#132A42]"><X className="w-5 h-5 text-[#BDD0E2]" /></button>
               </div>
               <div className="p-4 space-y-4">
                 {scanError && <div className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-xl flex items-center gap-2"><AlertCircle className="w-4 h-4 text-[#EF4444] flex-shrink-0" /><p className="text-sm text-[#EF4444]">{scanError}</p></div>}
-                {scanLoading && <div className="text-center py-8"><Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin mx-auto mb-2" /><p className="text-sm text-[#BDD0E2]">Checking Membership...</p></div>}
+                {scanLoading && <div className="text-center py-8"><Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin mx-auto mb-2" /><p className="text-sm text-[#BDD0E2]">Checking Player...</p></div>}
                 {scannedMember && !scanLoading && (
                   <div className="space-y-3">
                     <div className="bg-[#040D18] rounded-xl p-4">
@@ -4985,7 +6149,7 @@ export default function DealerTablet() {
                           <h4 className="text-lg font-bold text-white">{scannedMember.member?.first_name} {scannedMember.member?.last_name}</h4>
                           <div className="flex items-center gap-2">
                             <span className="text-xs font-mono text-[#F2F7FF]">{scannedMember.member?.member_number}</span>
-                            {scannedMember.member?.membership_tier && (
+                            {scannedMember.membership_required === true && scannedMember.member?.membership_tier && (
                               <span className="text-xs px-2 py-0.5 rounded-full font-medium"
                                 style={{ backgroundColor: (TIER_COLORS[scannedMember.member.membership_tier] || '#BDD0E2') + '20', color: TIER_COLORS[scannedMember.member.membership_tier] }}>
                                 {scannedMember.member.membership_tier?.toUpperCase()}
@@ -4995,22 +6159,22 @@ export default function DealerTablet() {
                         </div>
                       </div>
                       <div className="grid grid-cols-2 gap-2">
-                        <div className={`p-3 rounded-xl flex items-center gap-2 ${scannedMember.membership_active ? 'bg-[#1054AE]/10' : 'bg-[#EF4444]/10'}`}>
+                        {scannedMember.membership_required === true && <div className={`p-3 rounded-xl flex items-center gap-2 ${scannedMember.membership_active ? 'bg-[#1054AE]/10' : 'bg-[#EF4444]/10'}`}>
                           <Shield className={`w-5 h-5 ${scannedMember.membership_active ? 'text-[#F2F7FF]' : 'text-[#EF4444]'}`} />
                           <div><p className={`text-sm font-bold ${scannedMember.membership_active ? 'text-[#F2F7FF]' : 'text-[#EF4444]'}`}>{scannedMember.membership_active ? 'ACTIVE' : 'INACTIVE'}</p><p className="text-[10px] text-[#BDD0E2]">Membership</p></div>
-                        </div>
-                        <div className={`p-3 rounded-xl flex items-center gap-2 ${(scannedMember.time_balance_minutes || 0) > 0 ? 'bg-[#1054AE]/10' : 'bg-[#EF4444]/10'}`}>
+                        </div>}
+                        {scannedMember.has_time_clock === true && <div className={`p-3 rounded-xl flex items-center gap-2 ${(scannedMember.time_balance_minutes || 0) > 0 ? 'bg-[#1054AE]/10' : 'bg-[#EF4444]/10'}`}>
                           <Timer className={`w-5 h-5 ${(scannedMember.time_balance_minutes || 0) > 0 ? 'text-[#F2F7FF]' : 'text-[#EF4444]'}`} />
                           <div><p className={`text-sm font-bold ${(scannedMember.time_balance_minutes || 0) > 0 ? 'text-[#F2F7FF]' : 'text-[#EF4444]'}`}>{scannedMember.time_balance_minutes || 0} MIN</p><p className="text-[10px] text-[#BDD0E2]">Time Balance</p></div>
-                        </div>
+                        </div>}
                       </div>
                     </div>
-                    {!scannedMember.membership_active ? (
+                    {scannedMember.membership_required === true && !scannedMember.membership_active ? (
                       <div className="bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-xl p-4 text-center">
                         <p className="text-[#EF4444] font-medium">Membership Not Active</p>
                         <p className="text-xs text-[#BDD0E2] mt-1">Player Needs To Renew At The Front Desk</p>
                       </div>
-                    ) : venueType === 'texas' && (scannedMember.time_balance_minutes || 0) <= 0 ? (
+                    ) : scannedMember.has_time_clock === true && (scannedMember.time_balance_minutes || 0) <= 0 ? (
                       <div className="bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-xl p-4 text-center">
                         <p className="text-[#F2F7FF] font-medium">No Time On Card</p>
                         <p className="text-xs text-[#BDD0E2] mt-1">Player Needs To Add Time At The Front Desk</p>
@@ -5027,7 +6191,7 @@ export default function DealerTablet() {
                           </div>
                         )}
                         <SatinButton variant="primary" onClick={seatPlayer} disabled={isPreview} className="w-full py-4 rounded-xl text-white text-lg font-semibold flex items-center justify-center gap-2 active:bg-[#22558D]">
-                          <CheckCircle2 className="w-5 h-5" /> {venueType === 'texas' ? `Seat At S${targetSeat}, ${scannedMember.time_balance_minutes} Min` : `Seat At S${targetSeat}`}
+                          <CheckCircle2 className="w-5 h-5" /> {scannedMember.has_time_clock === true ? `Seat At S${targetSeat}, ${scannedMember.time_balance_minutes} Min` : `Seat At S${targetSeat}`}
                         </SatinButton>
                       </>
                     )}
@@ -5062,7 +6226,7 @@ export default function DealerTablet() {
                     ) : (
                       <button onClick={() => startCamera()} className="w-full py-10 border-2 border-dashed border-[#445E77] rounded-xl flex flex-col items-center gap-3 active:border-[#1054AE]">
                         <Camera className="w-10 h-10 text-[#BDD0E2]" />
-                        <span className="text-sm font-medium text-[#F2F7FF]">Open Camera To Scan</span>
+                        <span className="text-sm font-medium text-[#F2F7FF]">{cameraFailed ? 'Try Camera Again' : 'Open Camera To Scan'}</span>
                       </button>
                     )}
                     {nfcSupported && (
@@ -5087,7 +6251,7 @@ export default function DealerTablet() {
                     <div className="border-t border-[#445E77] pt-4">
                       <p className="text-xs text-[#BDD0E2] mb-2">Or Enter Code / RFID Card:</p>
                       <div className="flex gap-2">
-                        <input type="text" value={manualCode} onChange={e => setManualCode(e.target.value)} placeholder={dealerScanMode ? "Employee QR Or RFID Card" : "CMD-1996-abc12345 Or RFID"}
+                        <input ref={scanCodeInputRef} type="text" aria-label="Card, Member Number Or QR Code" autoComplete="off" value={manualCode} onChange={e => setManualCode(e.target.value)} placeholder={dealerScanMode ? "Employee QR Or RFID Card" : "CMD-1996-abc12345 Or RFID"}
                           className="flex-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
                           onKeyDown={e => {
                             if (e.key === 'Enter') {
@@ -5096,7 +6260,7 @@ export default function DealerTablet() {
                             }
                           }} />
                         <SatinButton variant="primary" onClick={() => submitScannedPayload(manualCode)} className="px-4 py-2.5 text-white rounded-lg text-sm font-medium active:bg-[#0A4AA8]">
-                          {dealerScanMode ? 'Scan In' : tournamentPlayerScanMode ? 'Register & Seat' : 'Look Up'}
+                          {dealerScanMode ? 'Scan In' : tournamentPlayerScanMode ? 'Verify' : 'Look Up'}
                         </SatinButton>
                       </div>
                     </div>
@@ -5107,70 +6271,68 @@ export default function DealerTablet() {
           </div>
         )}
 
-        {/* CASH SEAT ACTION & ADD TIME MODAL */}
-        {addTimePlayer && (() => {
-          const livePlayer = displayPlayers.find(
-            (p) => (addTimePlayer.session_id && p.session_id === addTimePlayer.session_id)
-              || (addTimePlayer.seat_number != null && p.seat_number === addTimePlayer.seat_number)
-          ) || seatedPlayers.find(
-            (p) => (addTimePlayer.session_id && p.session_id === addTimePlayer.session_id)
-              || (addTimePlayer.seat_number != null && p.seat_number === addTimePlayer.seat_number)
-          ) || addTimePlayer;
+        {/* CASH SEAT ACTIONS. Time is sold at the front desk, never here. */}
+        {cashActionPlayer && (() => {
+          const currentSitting = displayPlayers.find((player) => sameCashSitting(player, cashActionPlayer))
+            || seatedPlayers.find((player) => sameCashSitting(player, cashActionPlayer));
+          const livePlayer = currentSitting || cashActionPlayer;
           const pStatus = livePlayer.session_status || livePlayer.status || 'active';
           const isPaused = pStatus === 'paused' || pStatus === 'meal_break';
-          const busy = addingTime || removingPlayer || cashActionBusy !== '';
-          const rawCardBank = livePlayer.member_time_balance_minutes ?? livePlayer.time_balance_minutes ?? addTimePlayer.member_time_balance_minutes ?? addTimePlayer.time_balance_minutes;
+          const busy = !currentSitting || removingPlayer || cashActionBusy !== '';
+          const rawCardBank = livePlayer.member_time_balance_minutes ?? livePlayer.time_balance_minutes ?? cashActionPlayer.member_time_balance_minutes ?? cashActionPlayer.time_balance_minutes;
           const cardBankMinutes = typeof rawCardBank === 'number' && Number.isFinite(rawCardBank)
             ? Math.max(0, Math.round(rawCardBank))
             : null;
           return (
-            <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/75 flex items-end justify-center" onClick={() => setAddTimePlayer(null)}>
+            <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/75 flex items-end justify-center" onClick={() => setCashActionPlayer(null)}>
               <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5 space-y-4 max-h-[88vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
                 <div className="flex items-center justify-between">
                   <div>
                     <h3 className="text-lg font-bold text-white">S{livePlayer.seat_number} · {livePlayer.player_name}</h3>
                     <p className="text-sm text-[#BDD0E2]">
-                      {livePlayer.is_untimed_seat
+                      {livePlayer.has_time_clock !== true
                         ? <span className="font-semibold text-white">Seated · No Time Clock</span>
-                        : <>Time: <span className="font-mono font-bold text-white">{formatCountdown(livePlayer.time_remaining)}</span></>}
+                        : <>Time: <span className="tt-cash-time font-mono font-bold text-white" data-urgent={cashClockUrgent(livePlayer, livePlayer.time_remaining, pStatus)}>{formatCountdown(livePlayer.time_remaining)}</span></>}
                       {isPaused ? <span className="ml-2 text-xs font-bold text-[#F2F7FF] uppercase">{pStatus === 'meal_break' ? 'Meal Break' : 'Paused'}</span> : null}
                       {(livePlayer.missed_blinds || 0) > 0 ? <span className="ml-2 text-xs font-bold text-[#EF4444]">MB {livePlayer.missed_blinds}</span> : null}
                     </p>
-                    {cardBankMinutes !== null && (
+                    {livePlayer.has_time_clock === true && cardBankMinutes !== null && (
                       <p className="text-xs text-[#BDD0E2] mt-0.5">
                         Card Bank: <span className="font-mono font-bold text-[#F2F7FF]">{Math.floor(cardBankMinutes / 60)}h {cardBankMinutes % 60}m</span>
                       </p>
                     )}
                   </div>
-                  <SatinButton variant="secondary" onClick={() => setAddTimePlayer(null)} aria-label="Close" style={{ minWidth: 44, minHeight: 44 }} className="p-2 rounded-lg text-[#BDD0E2]">
+                  <SatinButton variant="secondary" onClick={() => setCashActionPlayer(null)} aria-label="Close" style={{ minWidth: 44, minHeight: 44 }} className="p-2 rounded-lg text-[#BDD0E2]">
                     <X className="w-5 h-5" />
                   </SatinButton>
                 </div>
+
+                <CashChipCountEditor player={livePlayer} disabled={busy || isPreview} onSave={(chipCount) => updateCashChipCount(livePlayer, chipCount)} onSaved={(saved) => setCashActionPlayer((current) => current ? { ...current, current_chips: saved.current_chips } : current)} />
 
                 {/* Cash-Game Seat Lifecycle Controls. Untimed (desk-seated) players
                     keep their away state and missed blinds on the seat row. */}
                 {(
                 <div className="grid grid-cols-2 gap-2">
                   {isPaused ? (
-                    <button onClick={() => handleCashSessionAction(addTimePlayer, 'resume')} disabled={busy}
+                    <button onClick={() => handleCashSessionAction(cashActionPlayer, 'resume')} disabled={busy}
                       className="cmd-device-key py-3 rounded-xl text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50">
-                      <Play className="w-4 h-4" /> {addTimePlayer.is_untimed_seat ? 'Back In Play' : 'Resume Timer'}
+                      <Play className="w-4 h-4" /> {livePlayer.has_time_clock === true ? 'Resume Timer' : 'Back In Play'}
                     </button>
                   ) : (
-                    <button onClick={() => handleCashSessionAction(addTimePlayer, 'pause')} disabled={busy}
+                    <button onClick={() => handleCashSessionAction(cashActionPlayer, 'pause')} disabled={busy}
                       className="cmd-device-key py-3 rounded-xl text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50">
-                      <Pause className="w-4 h-4" /> {addTimePlayer.is_untimed_seat ? 'Pause (Away)' : 'Pause Timer'}
+                      <Pause className="w-4 h-4" /> {livePlayer.has_time_clock === true ? 'Pause Timer' : 'Mark Away'}
                     </button>
                   )}
-                  <SatinButton variant="secondary" onClick={() => handleCashSessionAction(addTimePlayer, 'meal_break')} disabled={busy}
+                  <SatinButton variant="secondary" onClick={() => handleCashSessionAction(cashActionPlayer, 'meal_break')} disabled={busy}
                     className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50">
                     <UtensilsCrossed className="w-4 h-4" /> 30-Min Meal
                   </SatinButton>
-                  <SatinButton variant="danger" onClick={() => handleCashSessionAction(addTimePlayer, 'missed_blinds')} disabled={busy}
+                  <SatinButton variant="danger" onClick={() => handleCashSessionAction(cashActionPlayer, 'missed_blinds')} disabled={busy}
                     className="py-3 rounded-xl border border-[#EF4444]/40 text-[#EF4444] text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50">
                     <AlertTriangle className="w-4 h-4" /> Missed Blind
                   </SatinButton>
-                  <SatinButton variant="secondary" onClick={() => { setCashMoveSeatFor(addTimePlayer); setAddTimePlayer(null); }} disabled={busy}
+                  <SatinButton variant="secondary" onClick={() => { setCashMoveSeatFor(cashActionPlayer); setCashActionPlayer(null); }} disabled={busy}
                     className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50">
                     <ArrowRightLeft className="w-4 h-4" /> Move Seat
                   </SatinButton>
@@ -5179,7 +6341,7 @@ export default function DealerTablet() {
 
                 {/* Away / TMW (15m) & Meal Lock (45m / 60m) Seat Timers */}
                 {(() => {
-                  const modalTimer = seatTimers[String(addTimePlayer.seat_number)] || null;
+                  const modalTimer = seatTimers[String(cashActionPlayer.seat_number)] || null;
                   const modalRem = modalTimer && timerNowMs !== null
                     ? Math.max(0, Math.ceil((modalTimer.expiresAt - timerNowMs) / 1000))
                     : null;
@@ -5205,7 +6367,7 @@ export default function DealerTablet() {
                           <button
                             key={preset.kind}
                             type="button"
-                            onClick={() => startSeatTimer(addTimePlayer.seat_number, preset, addTimePlayer.player_name)}
+                            onClick={() => startSeatTimer(cashActionPlayer.seat_number, preset, cashActionPlayer)}
                             aria-pressed={modalTimer?.kind === preset.kind}
                             className="cmd-device-key py-2.5 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1"
                           >
@@ -5219,7 +6381,7 @@ export default function DealerTablet() {
                           {modalExpired && (
                             <button
                               type="button"
-                              onClick={() => callFloorToPickUp(addTimePlayer.seat_number, modalTimer)}
+                              onClick={() => callFloorToPickUp(cashActionPlayer.seat_number, modalTimer)}
                               data-tone="danger" className="cmd-device-key flex-1 py-2.5 rounded-xl text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
                             >
                               <Bell className="w-4 h-4" /> Call Floor To Pick Up
@@ -5227,7 +6389,7 @@ export default function DealerTablet() {
                           )}
                           <SatinButton variant="secondary"
                             type="button"
-                            onClick={() => clearSeatTimer(addTimePlayer.seat_number)}
+                            onClick={() => clearSeatTimer(cashActionPlayer.seat_number)}
                             className="flex-1 py-2.5 rounded-xl border border-[#445E77] text-[#BDD0E2] text-xs font-bold"
                           >
                             Clear Seat Timer
@@ -5238,26 +6400,7 @@ export default function DealerTablet() {
                   );
                 })()}
 
-                {/* Add Time Controls (time-billing sessions only) */}
-                {!addTimePlayer.is_untimed_seat && (
-                <div className="border-t border-[#445E77]/60 pt-3 space-y-2.5">
-                  <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider">Add Time</p>
-                  <div className="grid grid-cols-4 gap-2">
-                    {[30, 60, 120, 180].map(m => (
-                      <SatinButton variant={addTimeMinutes === String(m) ? 'primary' : 'secondary'} key={m} onClick={() => setAddTimeMinutes(String(m))}
-                        className={`py-3 rounded-xl text-sm font-semibold ${addTimeMinutes === String(m) ? 'text-white' : 'text-[#BDD0E2]'}`}>
-                        +{m >= 60 ? `${m / 60}hr` : `${m}m`}
-                      </SatinButton>
-                    ))}
-                  </div>
-                  <SatinButton variant="primary" onClick={addTime} disabled={busy}
-                    className="w-full py-3.5 rounded-xl text-white font-semibold active:bg-[#22558D] disabled:opacity-50 flex items-center justify-center gap-2">
-                    {addingTime ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />} Add +{addTimeMinutes} Min
-                  </SatinButton>
-                </div>
-                )}
-
-                <button onClick={() => removePlayer(addTimePlayer.session_id)} disabled={busy}
+                <button onClick={() => removePlayer(cashActionPlayer)} disabled={busy}
                   data-tone="danger" className="cmd-device-key w-full py-3 rounded-xl text-sm font-semibold disabled:opacity-50 flex items-center justify-center gap-2">
                   {removingPlayer ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserX className="w-4 h-4" />} Remove Player
                 </button>
@@ -5281,7 +6424,7 @@ export default function DealerTablet() {
                     {openSeats.map(s => (
                       <SatinButton variant="primary" key={s} onClick={() => handleCashSessionAction(cashMoveSeatFor, 'move', { target_seat: s })}
                         disabled={cashActionBusy !== ''}
-                        className="py-3 rounded-xl text-white font-bold text-sm active:bg-[#0A4AA8] disabled:opacity-50">
+                        className="px-1.5 py-3 rounded-xl text-white font-bold text-sm active:bg-[#0A4AA8] disabled:opacity-50">
                         S{s}
                       </SatinButton>
                     ))}
@@ -5337,7 +6480,8 @@ export default function DealerTablet() {
           const pEntryId = p.entry_id || p.id || '';
           const busy = tdBusy !== '' || verifyingEntryId === pEntryId || runnerBusyKey !== '';
           const pRunner = activeRunnerForPlayer(p);
-          const isBountyTournament = Number(tournamentMode?.bounty_amount || 0) > 0;
+          const mystery = isMysteryBounty(tournamentMode);
+          const isBountyTournament = mystery || Number(tournamentMode?.bounty_amount || 0) > 0;
           const otherLiveSeats = displayPlayers
             .filter((pl) => String(pl.entry_id || pl.id || '') !== String(pEntryId) && pl.status !== 'eliminated')
             .sort((a, b) => (Number(a.seat_number) || 0) - (Number(b.seat_number) || 0));
@@ -5373,7 +6517,21 @@ export default function DealerTablet() {
                   })()}
                 </div>
 
-                {bountyPickerActive ? (
+                {bountyPickerActive && mystery ? (
+                  <MysteryKnockoutPicker
+                    key={`${tournamentMode.tournament_id}:${pEntryId}:${p.seat_number}`}
+                    player={p}
+                    players={seatedPlayers}
+                    tableNumber={tableNumber}
+                    tournamentId={tournamentMode.tournament_id}
+                    busy={isPreview || busy || Boolean(bustingOut)}
+                    onBack={() => setBountyPickerActive(false)}
+                    onConfirm={(knockout) => {
+                      bustOutPlayer(p, { knockout });
+                      setTournamentActionPlayer(null);
+                    }}
+                  />
+                ) : bountyPickerActive ? (
                   <div className="space-y-2.5 pt-1" data-testid="bounty-knockout-picker">
                     <div className="p-3 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]">
                       <p className="text-sm font-extrabold text-[#F2F7FF]">Eliminated By Which Seat?</p>
@@ -5429,7 +6587,7 @@ export default function DealerTablet() {
                       <div className="rounded-xl bg-[#EF4444]/15 border border-[#EF4444] p-3 space-y-2">
                         <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wide text-[#FCA5A5]">
                           <AlertTriangle className="w-4 h-4 text-[#EF4444]" aria-hidden="true" />
-                          Pending Verification - Confirm Player Seated
+                          Check The Receipt Or ID
                         </div>
                         <SatinButton
                           variant="primary"
@@ -5438,7 +6596,7 @@ export default function DealerTablet() {
                           className="w-full py-3.5 rounded-xl text-white text-base font-extrabold flex items-center justify-center gap-2 disabled:opacity-50"
                         >
                           {verifyingEntryId === pEntryId ? <Loader2 className="w-5 h-5 animate-spin" /> : <CheckCircle2 className="w-5 h-5" />}
-                          Verify Player Active
+                          Receipt Or ID Checked
                         </SatinButton>
                       </div>
                     )}
@@ -5542,81 +6700,6 @@ export default function DealerTablet() {
           );
         })()}
 
-        {/* EMPTY SEAT ACTIONS - Tournament mode */}
-        {tournamentMode && emptySeatAction && (
-          <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-end justify-center" onClick={() => setEmptySeatAction(null)}>
-            <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5 space-y-3 max-h-[85vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
-              <h3 className="text-lg font-bold text-white">Seat {emptySeatAction} Is Open</h3>
-              <SatinButton
-                variant="primary"
-                disabled={isPreview || tdBusy !== ''}
-                onClick={() => {
-                  const seatTarget = emptySeatAction;
-                  setEmptySeatAction(null);
-                  openScanner(seatTarget, { tournamentScan: true });
-                }}
-                className="w-full py-4 rounded-xl text-white text-base font-bold flex items-center justify-center gap-2.5 disabled:opacity-50"
-              >
-                <ScanLine className="w-5 h-5" /> Scan Player QR (Register &amp; Seat)
-              </SatinButton>
-              {(tournamentMode.alternates || []).length > 0 ? (
-                <>
-                  <p className="text-sm text-[#BDD0E2]">Seat Alternate Here</p>
-                  {(tournamentMode.alternates || []).slice(0, 8).map(alt => (
-                    <SatinButton variant="primary" key={alt.entry_id} onClick={() => promoteAlternateToSeat(alt, emptySeatAction)} disabled={tdBusy !== ''}
-                      className="w-full py-3.5 rounded-xl text-white text-base font-semibold flex items-center justify-center gap-2 active:bg-[#22558D] disabled:opacity-50">
-                      {tdBusy === 'promote' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Users className="w-5 h-5" />}
-                      {alt.player_name}, Queue {Number(alt.queue_position || 0).toLocaleString()}
-                    </SatinButton>
-                  ))}
-                </>
-              ) : (
-                <p className="text-sm text-[#BDD0E2]">No Alternates Are Waiting.</p>
-              )}
-              <SatinButton variant="primary" onClick={() => { setSeatMovePicker(emptySeatAction); setEmptySeatAction(null); }} disabled={tdBusy !== ''}
-                className="w-full py-4 rounded-xl text-white text-lg font-semibold flex items-center justify-center gap-3 active:bg-[#0A4AA8] disabled:opacity-50">
-                <ArrowRightLeft className="w-6 h-6" /> Move A Player Here
-              </SatinButton>
-              <SatinButton variant="secondary" onClick={() => setEmptySeatAction(null)}
-                className="w-full py-3 rounded-xl text-[#BDD0E2] text-sm font-medium active:bg-[#1B3753]">
-                Cancel
-              </SatinButton>
-            </div>
-          </div>
-        )}
-
-        {/* MOVE A PLAYER INTO THIS SEAT - candidate list from floor-view tables */}
-        {tournamentMode && seatMovePicker && (() => {
-          const candidates = [];
-          (tournamentMode.tables || []).forEach(t => {
-            (t.players || []).forEach(pl => {
-              if (String(t.table_number) === String(tableNumber) && pl.seat_number === seatMovePicker) return;
-              candidates.push({ ...pl, from_table: t.table_number });
-            });
-          });
-          return (
-            <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-end justify-center" onClick={() => setSeatMovePicker(null)}>
-              <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5 space-y-3 max-h-[85vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
-                <h3 className="text-lg font-bold text-white">Move A Player To Seat {seatMovePicker}</h3>
-                {candidates.length === 0 ? (
-                  <p className="text-sm text-[#BDD0E2]">No Other Players Are Seated In This Tournament.</p>
-                ) : candidates.map(c => (
-                  <SatinButton variant="secondary" key={c.entry_id} onClick={() => movePlayerToSeat(c, parseInt(tableNumber), seatMovePicker)} disabled={tdBusy !== ''}
-                    className="w-full py-3 px-3 rounded-xl border border-[#445E77] text-left flex items-center gap-3 active:bg-[#132A42] disabled:opacity-50">
-                    <span className="text-xs font-bold text-[#F2F7FF] w-16 flex-shrink-0">T{c.from_table} S{c.seat_number}</span>
-                    <span className="text-sm text-white flex-1 truncate">{c.player_name}</span>
-                    <span className="text-xs font-mono text-[#BDD0E2]">{Number(c.current_chips || 0).toLocaleString()}</span>
-                  </SatinButton>
-                ))}
-                <SatinButton variant="secondary" onClick={() => setSeatMovePicker(null)}
-                  className="w-full py-3 rounded-xl text-[#BDD0E2] text-sm font-medium active:bg-[#1B3753]">
-                  Cancel
-                </SatinButton>
-              </div>
-            </div>
-          );
-        })()}
-
         {/* MOVE PLAYER - seat picker built from the floor-view table list */}
         {tournamentMode && movePlayerFor && (
           <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-end justify-center" onClick={() => setMovePlayerFor(null)}>
@@ -5644,7 +6727,7 @@ export default function DealerTablet() {
                       <div className="grid grid-cols-5 gap-2">
                         {openSeats.map(s => (
                           <SatinButton variant="primary" key={s} onClick={() => movePlayerToSeat(movePlayerFor, t.table_number, s)} disabled={tdBusy !== ''}
-                            className="py-2.5 rounded-lg text-[#F2F7FF] text-sm font-semibold active:bg-[#0C55C0] disabled:opacity-50">
+                            className="px-1.5 py-2.5 rounded-lg text-[#F2F7FF] text-sm font-semibold active:bg-[#0C55C0] disabled:opacity-50">
                             S{s}
                           </SatinButton>
                         ))}
@@ -5672,6 +6755,57 @@ export default function DealerTablet() {
                 ))}
               </div>
               <div className="flex gap-3">
+                {tdNotice.confirmReplaceQr && (
+                  <SatinButton
+                    variant="primary"
+                    disabled={tdBusy !== ''}
+                    onClick={async () => {
+                      const qr = tdNotice.confirmReplaceQr;
+                      setTdNotice(null);
+                      await dealerScanIn(qr, { confirmReplace: true });
+                    }}
+                    className="flex-1 py-3 rounded-xl text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
+                  >
+                    Replace {tdNotice.confirmReplaceName || 'Current Dealer'}
+                  </SatinButton>
+                )}
+                {tdNotice.canUndoDealerPush && (
+                  <SatinButton
+                    variant="secondary"
+                    disabled={tdBusy !== ''}
+                    onClick={async () => {
+                      const vid = resolveVenueId();
+                      if (!vid) return;
+                      setTdBusy('undo_dealer_push');
+                      try {
+                        const res = await createDealerFetch(vid)('/api/commander/dealers/undo-push', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ venue_id: vid }),
+                        });
+                        const json = await readJson(res);
+                        if (res.ok && json?.success) {
+                          setTdNotice(null);
+                          setCurrentDealer(null);
+                          setToast({ type: 'success', text: 'Dealer Push Undone' });
+                          fetchTableRef.current?.();
+                          fetchTabletSyncRef.current?.();
+                          broadcastChange('dealers');
+                          broadcastChange('tables');
+                        } else {
+                          setToast({ type: 'error', text: apiError(json, 'Unable To Undo Dealer Push') });
+                        }
+                      } catch {
+                        setToast({ type: 'error', text: 'Network Error Undoing Dealer Push' });
+                      } finally {
+                        setTdBusy('');
+                      }
+                    }}
+                    className="flex-1 py-3 rounded-xl text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1B3753] disabled:opacity-50"
+                  >
+                    {tdBusy === 'undo_dealer_push' ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />} Wrong Table? Undo Push
+                  </SatinButton>
+                )}
                 {lastBusted && (
                   <SatinButton variant="secondary" onClick={() => restoreEntry(lastBusted.entry_id, lastBusted.player_name)} disabled={tdBusy !== ''}
                     className="flex-1 py-3 rounded-xl text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1B3753] disabled:opacity-50">

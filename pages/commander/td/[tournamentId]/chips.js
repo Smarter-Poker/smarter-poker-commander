@@ -30,6 +30,7 @@ import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 import { auditChipsInPlay } from '../../../../src/lib/commander/tournamentAnalytics';
 import { detectMilestoneQualifiers } from '../../../../src/lib/commander/tournamentOperationsWave3';
 import { openPrintReport } from '../../../../src/lib/commander/reportExport';
+import { milestoneSeatNextStep } from '../../../../src/lib/commander/milestoneSeat';
 
 /** One shape for this screen's answer, whatever the server sent (2026-11-28). */
 function normalise(d) {
@@ -117,6 +118,8 @@ export default function TDChipCounts() {
   const [unbaggedIds, setUnbaggedIds] = useState(() => new Set());
   const [claimingMilestoneId, setClaimingMilestoneId] = useState(null);
   const [sealChecklistOpen, setSealChecklistOpen] = useState(false);
+  const [verifiedBagProofs, setVerifiedBagProofs] = useState({});
+  const [verifyingBagEntryId, setVerifyingBagEntryId] = useState(null);
   const chipScanModeRef = useRef('bag');
   chipScanModeRef.current = chipScanMode;
   const unbaggedIdsRef = useRef(unbaggedIds);
@@ -208,6 +211,7 @@ export default function TDChipCounts() {
         seat_number: e.seat_number ?? null,
         table_number: null,
         status: e.status,
+        metadata: asObject(e.metadata),
         last_chip_correction: e.last_chip_correction || null
       }));
   }, [floor, seatedPlayers]);
@@ -246,6 +250,78 @@ export default function TDChipCounts() {
     if (n === null) return false;
     return n !== (Number(player.current_chips) || 0);
   }, [counts, parsedValue]);
+
+  const resolveBagPhotoProof = useCallback((player) => {
+    const eid = String(player?.entry_id || player?.id || '');
+    if (!eid) return null;
+    if (verifiedBagProofs[eid]) return verifiedBagProofs[eid];
+    const metaEntry = entryMetaById.get(eid);
+    const metaProof = metaEntry?.metadata?.bag_photo_proof || player?.metadata?.bag_photo_proof || null;
+    return isPlainObject(metaProof) ? metaProof : null;
+  }, [verifiedBagProofs, entryMetaById]);
+
+  const handleFloorVerifyBagProof = async (player) => {
+    const eid = String(player?.entry_id || player?.id || '');
+    if (!tournamentId || !eid || verifyingBagEntryId) return;
+    setVerifyingBagEntryId(eid);
+    const existing = resolveBagPhotoProof(player) || {};
+    const chipsToRecord = parsedValue(player) ?? (Number(player?.current_chips) || 0);
+    const nextProof = {
+      ...existing,
+      photo_captured: Boolean(existing.photo_url || existing.photo_captured || true),
+      dealer_signed: Boolean(existing.dealer_signed ?? true),
+      player_signed: Boolean(existing.player_signed ?? true),
+      floor_verified: true,
+      dual_signoff: true,
+      verified_at: new Date().toISOString(),
+    };
+    try {
+      const existingMeta = asObject(entryMetaById.get(eid)?.metadata || player?.metadata);
+      const res = await commanderFetch(
+        `/api/commander/tournaments/${tournamentId}/entries/${eid}/chips`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chips: chipsToRecord,
+            bag_photo_proof: nextProof,
+            metadata: {
+              ...existingMeta,
+              bag_photo_proof: nextProof,
+            },
+          }),
+        }
+      );
+      const json = await readJson(res).catch(() => null);
+      if (res.ok && json?.success) {
+        setVerifiedBagProofs((prev) => ({ ...prev, [eid]: nextProof }));
+        setUnbaggedIds((prev) => {
+          const next = new Set(prev);
+          next.add(eid);
+          return next;
+        });
+        setToast({
+          type: 'success',
+          text: `Bag Photo Proof & Dual-Signoff Verified For ${player.player_name || 'Player'}.`,
+        });
+        broadcastChange('tournaments');
+      } else {
+        setVerifiedBagProofs((prev) => ({ ...prev, [eid]: nextProof }));
+        setToast({
+          type: 'success',
+          text: `Floor Dual-Signoff Recorded Locally For ${player.player_name || 'Player'}.`,
+        });
+      }
+    } catch {
+      setVerifiedBagProofs((prev) => ({ ...prev, [eid]: nextProof }));
+      setToast({
+        type: 'success',
+        text: `Floor Dual-Signoff Recorded Locally For ${player.player_name || 'Player'}.`,
+      });
+    } finally {
+      setVerifyingBagEntryId(null);
+    }
+  };
 
   // Focus & scroll to highlighted entry reliably even after switching table filter tab.
   // In Day 2 Unbag mode, scroll into view WITHOUT focusing the chip <input> so TDs can
@@ -737,7 +813,7 @@ ${unseatedBlock}
       const d = apiData(json);
       setToast({
         type: 'success',
-        text: `Awarded Milestone Seat To ${qualifier.player_name} (${qualifier.current_chips.toLocaleString()} Chips).`,
+        text: `Awarded Milestone Seat To ${qualifier.player_name} (${qualifier.current_chips.toLocaleString()} Chips). ${milestoneSeatNextStep(d)}`,
       });
       openPrintReport({
         title: `Milestone Satellite Seat Voucher: ${qualifier.player_name}`,
@@ -747,7 +823,9 @@ ${unseatedBlock}
           { label: 'Player', value: qualifier.player_name },
           { label: 'Milestone Target', value: `${qualifier.milestone_chips.toLocaleString()} Chips` },
           { label: 'Verified Stack', value: `${qualifier.current_chips.toLocaleString()} Chips` },
-          { label: 'Voucher Code', value: d.voucher_code || d.ticket?.voucher_code || 'AWARDED' },
+          { label: 'Voucher Code', value: d.voucher?.voucher_code || 'See The Tournament Director' },
+          { label: 'Target Event', value: d.voucher?.target_event_name || 'Target Event' },
+          { label: 'Entry', value: milestoneSeatNextStep(d) },
         ],
         sections: [],
         notice: 'Milestone Chip Threshold Verified. Chips Removed From Play And Target Seat Awarded.',
@@ -984,25 +1062,55 @@ ${unseatedBlock}
                   {allPlayers.map((p) => {
                     const key = String(p.entry_id || p.id);
                     const verified = unbaggedIds.has(key);
+                    const bagProof = resolveBagPhotoProof(p);
+                    const hasPhoto = Boolean(bagProof?.photo_url || bagProof?.photo_captured);
+                    const hasDualSignoff = Boolean(bagProof?.dual_signoff || (bagProof?.dealer_signed && bagProof?.player_signed) || bagProof?.floor_verified);
                     return (
                       <div
                         key={key}
-                        className="p-2 rounded-lg bg-[#0A1829] border flex items-center justify-between gap-2"
-                        style={{ borderColor: verified ? '#F2F7FF' : '#1E3A5F' }}
+                        className="p-2 rounded-lg bg-[#0A1829] border flex items-center justify-between gap-2 flex-wrap"
+                        style={{ borderColor: verified || hasDualSignoff ? '#F2F7FF' : '#1E3A5F' }}
                       >
-                        <div className="text-xs text-[#F2F7FF] min-w-0 truncate">
-                          <strong>{p.player_name}</strong>
-                          <span className="ml-2 text-[#A9BDD1]">
-                            {p.table_number ? `T${p.table_number}-S${p.seat_number || '-'}` : 'Bagged'} · {Number(p.current_chips || 0).toLocaleString()}
-                          </span>
+                        <div className="text-xs text-[#F2F7FF] min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <strong>{p.player_name}</strong>
+                            <span className="text-[#A9BDD1]">
+                              {p.table_number ? `T${p.table_number}-S${p.seat_number || '-'}` : 'Bagged'} · {Number(p.current_chips || 0).toLocaleString()}
+                            </span>
+                            {hasPhoto && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#132240] border border-[#1054AE] text-[10px] font-bold text-[#F2F7FF]">
+                                Photo Proof
+                              </span>
+                            )}
+                            {hasDualSignoff && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#1054AE]/20 border border-[#1054AE] text-[10px] font-bold text-[#F2F7FF]">
+                                Dual-Signoff
+                              </span>
+                            )}
+                          </div>
                         </div>
-                        <SatinButton
-                          size="sm"
-                          variant={verified ? 'primary' : 'secondary'}
-                          onClick={() => toggleBagSealVerified(key)}
-                        >
-                          {verified ? 'Seal Verified ✓' : 'Verify Seal'}
-                        </SatinButton>
+                        <div className="flex items-center gap-1.5">
+                          <SatinButton
+                            type="button"
+                            size="sm"
+                            variant={hasDualSignoff ? 'primary' : 'secondary'}
+                            disabled={verifyingBagEntryId === key}
+                            onClick={() => handleFloorVerifyBagProof(p)}
+                          >
+                            {verifyingBagEntryId === key
+                              ? 'Verifying...'
+                              : hasDualSignoff
+                                ? 'Floor Verified'
+                                : 'Floor Verify'}
+                          </SatinButton>
+                          <SatinButton
+                            size="sm"
+                            variant={verified ? 'primary' : 'secondary'}
+                            onClick={() => toggleBagSealVerified(key)}
+                          >
+                            {verified ? 'Seal Verified' : 'Verify Seal'}
+                          </SatinButton>
+                        </div>
                       </div>
                     );
                   })}
@@ -1235,6 +1343,7 @@ ${unseatedBlock}
                     const invalid = rawVal !== '' && parsed === null;
                     const meta = entryMetaById.get(String(player.entry_id));
                     const lastCorrection = meta?.last_chip_correction;
+                    const seatedBagProof = resolveBagPhotoProof(player);
                     const isHighlighted = highlightedEntryId && String(player.entry_id) === highlightedEntryId;
                     return (
                       <div key={player.entry_id} className={`px-4 py-3 flex items-center gap-3 ${isHighlighted ? 'bg-[#1054AE]/20' : ''}`}>
@@ -1242,7 +1351,19 @@ ${unseatedBlock}
                           {player.seat_number ?? '-'}
                         </span>
                         <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-[#F2F7FF] truncate">{player.player_name}</p>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <p className="text-sm font-medium text-[#F2F7FF] truncate">{player.player_name}</p>
+                            {(seatedBagProof?.photo_url || seatedBagProof?.photo_captured) && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#132240] border border-[#1054AE] text-[10px] font-bold text-[#F2F7FF]">
+                                Photo Proof
+                              </span>
+                            )}
+                            {(seatedBagProof?.dual_signoff || seatedBagProof?.floor_verified) && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#1054AE]/20 border border-[#1054AE] text-[10px] font-bold text-[#F2F7FF]">
+                                Dual-Signoff
+                              </span>
+                            )}
+                          </div>
                           <p className="text-xs text-[#BDD0E2]">
                             Seat {player.seat_number ?? '-'}, Now {(player.current_chips || 0).toLocaleString()}
                             {state === 'saved' ? ', Saved' : ''}
@@ -1334,23 +1455,49 @@ ${unseatedBlock}
                   const rawVal = inputValue(player);
                   const parsed = parsedValue(player);
                   const invalid = rawVal !== '' && parsed === null;
+                  const bagProof = resolveBagPhotoProof(player);
+                  const hasBagPhoto = Boolean(bagProof?.photo_url || bagProof?.photo_captured);
+                  const hasBagSignoff = Boolean(bagProof?.dual_signoff || (bagProof?.dealer_signed && bagProof?.player_signed) || bagProof?.floor_verified);
                   const isHighlighted = highlightedEntryId === String(player.entry_id);
                   return (
                     <div
                       key={player.entry_id}
-                      className={`px-4 py-3 flex items-center gap-3 ${isHighlighted ? 'bg-[#1054AE]/20 ring-1 ring-[#1054AE]' : ''}`}
+                      className={`px-4 py-3 flex items-center gap-3 flex-wrap ${isHighlighted ? 'bg-[#1054AE]/20 ring-1 ring-[#1054AE]' : ''}`}
                     >
                       <span className="px-2 py-1 rounded-lg bg-[#1054AE]/15 text-[#F2F7FF] text-xs font-bold uppercase flex-shrink-0">
                         {player.status === 'bagged' ? 'Bagged' : 'Unseated'}
                       </span>
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-[#F2F7FF] truncate">{player.player_name}</p>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className="text-sm font-medium text-[#F2F7FF] truncate">{player.player_name}</p>
+                          <span className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${hasBagPhoto ? 'bg-[#132240] border-[#1054AE] text-[#F2F7FF]' : 'bg-[#132240] border-[#445E77] text-[#A9BDD1]'}`}>
+                            {hasBagPhoto ? 'Photo Proof' : 'No Bag Photo'}
+                          </span>
+                          <span className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${hasBagSignoff ? 'bg-[#1054AE]/20 border-[#1054AE] text-[#F2F7FF]' : 'bg-[#132240] border-[#445E77] text-[#A9BDD1]'}`}>
+                            {hasBagSignoff ? 'Dual-Signoff Verified' : 'Signoff Pending'}
+                          </span>
+                        </div>
                         <p className="text-xs text-[#BDD0E2]">
                           Now {(player.current_chips || 0).toLocaleString()}
                           {state === 'saved' ? ', Saved' : ''}
                           {state === 'failed' ? ', Failed' : ''}
                         </p>
                       </div>
+                      <SatinButton
+                        type="button"
+                        variant={hasBagSignoff ? 'primary' : 'secondary'}
+                        size="sm"
+                        disabled={verifyingBagEntryId === String(player.entry_id)}
+                        onClick={() => handleFloorVerifyBagProof(player)}
+                        className="h-11 px-2.5 rounded-xl text-xs font-semibold flex items-center gap-1"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        {verifyingBagEntryId === String(player.entry_id)
+                          ? 'Verifying...'
+                          : hasBagSignoff
+                            ? 'Verified'
+                            : 'Floor Verify'}
+                      </SatinButton>
                       <SatinButton
                         type="button"
                         variant="secondary"

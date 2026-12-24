@@ -31,7 +31,7 @@
  * staff controls in its header.
  */
 import { test, expect, type Page } from '@playwright/test';
-import { fakeRoom, settle, staffRoutes, TOURNAMENT_ID, VENUE_ID } from './staffDeviceFixtures';
+import { fakeRoom, settle, staffRoutes, expectCobaltLanding, expectCashierStation, TOURNAMENT_ID, VENUE_ID } from './staffDeviceFixtures';
 
 test.use({ serviceWorkers: 'block', video: 'off' });
 
@@ -161,7 +161,11 @@ test.describe('staff pages on a tablet', () => {
               const report = await layoutProblems(page);
               const where = `${route} at ${tablet.viewport.width}x${tablet.viewport.height} (${info.project.name})`;
               expect.soft(report.overflow, `${where}: the page scrolls sideways by ${report.overflow}px`).toBeLessThanOrEqual(0);
-              if (report.masthead) {
+              if (route === '/commander/dashboard') {
+                await expectCobaltLanding(page);
+              } else if (route === '/commander/cashier' && !report.gate) {
+                await expectCashierStation(page);
+              } else if (report.masthead) {
                 expect.soft(report.masthead, `${where}: masthead and its whole scene are on screen`).toMatchObject({
                   inViewport: true, sceneDrawn: true, sceneInsideBezel: true, fit: 'cover', headerScrolls: false,
                 });
@@ -252,4 +256,131 @@ test.describe('room TV outputs at 1920x1080', () => {
       expect.soft(errors, `${path}: uncaught page errors`).toEqual([]);
     });
   }
+});
+
+test('narrow phone keeps room actions, player service and the lobby board reachable', async ({ context, page, baseURL }) => {
+  test.setTimeout(90_000);
+  await fakeRoom(context, baseURL);
+  await page.setViewportSize({ width: 320, height: 740 });
+  for (const path of ['membership-plans', 'tournament-leaderboards', 'print-station', `td/${TOURNAMENT_ID}/chips`, `td/${TOURNAMENT_ID}/clock`]) {
+    await page.goto('/commander/' + path);
+    await settle(page);
+    const brand = page.getByRole('link', { name: 'Club Commander Dashboard' });
+    await expect(brand).toBeVisible();
+    expect(await brand.evaluate(e => e.scrollWidth <= e.clientWidth + 1), path).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(320);
+    const actions = page.locator('[data-page-bar] button:visible, [data-page-bar] a:visible');
+    await expect(actions.first()).toBeVisible();
+    expect(await actions.evaluateAll(els => els.every(el => {
+      const r = el.getBoundingClientRect();
+      return r.left >= 0 && r.right <= innerWidth && r.height >= 44;
+    })), path).toBe(true);
+  }
+  await page.goto('/commander/player/1');
+  const runner = page.getByRole('button', { name: 'Chip Runner', exact: true }).first();
+  await expect(runner).toBeInViewport();
+  await runner.click();
+  const order = page.getByRole('dialog', { name: 'Table-Side Service And Runner Order' });
+  await expect(order).toBeVisible();
+  await order.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(order).toHaveCount(0);
+  await page.goto('/commander/tablet/1');
+  const dealer = page.locator('.tt-felt-area .ca-seat--dealer');
+  await expect(dealer).toBeVisible();
+  // Scrolling the dealer alone can programmatically move a clipped felt.
+  // The entire rail must be usable before the user interacts with it.
+  await expect(page.locator('.tt-felt-area .tt-landscape')).toHaveCSS('overflow', 'visible');
+  await page.locator('.tt-felt-area').scrollIntoViewIfNeeded();
+  await expect.poll(() => dealer.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return el.scrollWidth <= el.clientWidth + 1 && el.contains(hit);
+  })).toBe(true);
+  await page.goto('/commander/lobby?preview=1&venue=' + VENUE_ID);
+  const board = page.getByRole('region', { name: 'Lobby Board' });
+  await expect(board).toBeVisible();
+  expect((await board.boundingBox())!.width).toBeGreaterThanOrEqual(280);
+});
+
+test('narrow dealer view separates seats from each other and the scan control', async ({ context, page, baseURL }) => {
+  await fakeRoom(context, baseURL);
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.goto('/commander/dealer/1');
+  const seats = page.locator('.tt-dealer-board [data-seat]');
+  await expect(seats.first()).toBeVisible();
+  expect(await seats.count()).toBeGreaterThan(1);
+  const tiles = page.locator('.tt-dealer-seat, .tt-dealer-center, .tt-dealer-person');
+  await expect.poll(() => tiles.evaluateAll(els => {
+    const boxes = els.map(el => el.getBoundingClientRect());
+    return boxes.every((r, i) => r.left >= 0 && r.right <= innerWidth && boxes.slice(i+1).every(
+      b => b.left >= r.right || b.right <= r.left || b.top >= r.bottom || b.bottom <= r.top
+    ));
+  })).toBe(true);
+});
+
+test('player headers stay between the public masthead and first panel', async ({ context, page, baseURL }) => {
+  await fakeRoom(context, baseURL);
+  await page.setViewportSize({ width: 320, height: 720 });
+  for (const path of ['verify-receipt', 'my-promos']) {
+    await page.goto('/commander/' + path);
+    await expect(page.locator('main')).toBeVisible();
+    await expect(page.locator('[data-public-commander-header]')).toBeVisible();
+    await expect.poll(() => page.evaluate(() => {
+      const masthead = document.querySelector('[data-public-commander-header]')!.getBoundingClientRect();
+      const bar = document.querySelector('header.sticky')!.getBoundingClientRect();
+      const main = document.querySelector('main')!.getBoundingClientRect();
+      return masthead.bottom <= bar.top + 1 && bar.bottom <= main.top + 1;
+    }), { message: path }).toBe(true);
+  }
+});
+
+test('phone inputs leave room for the full prompt in both receipt modes and dense tools', async ({ context, page, baseURL }) => {
+  await fakeRoom(context, baseURL);
+  await page.setViewportSize({ width: 320, height: 740 });
+  for (const [route, selector] of [
+    ['verify-receipt', '#receipt-token-input'],
+    ['docs/staff-guide', 'input.cmd-input'],
+    [`td/${TOURNAMENT_ID}/payouts`, 'input[aria-label="Payout Tender Reference 1"]'],
+    ['members', 'input[placeholder^="Search By Name"]'],
+    [`td/${TOURNAMENT_ID}/register`, 'input[placeholder^="Scan Member Card"]'],
+  ]) {
+    await page.goto('/commander/' + route);
+    const field = page.locator(selector);
+    await expect(field).toBeVisible();
+    const expectPromptToFit = async () => {
+      // An input can fit on screen while its placeholder is cut off internally.
+      await expect(field).toHaveAttribute('placeholder', /\S/);
+      const space = await field.evaluate(async (el: HTMLInputElement) => {
+        await document.fonts.ready;
+        const style = getComputedStyle(el);
+        const hint = getComputedStyle(el, '::placeholder');
+        const ctx = document.createElement('canvas').getContext('2d')!;
+        ctx.font = hint.fontWeight + ' ' + hint.fontSize + ' ' + hint.fontFamily;
+        return el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+          - ctx.measureText(el.placeholder).width;
+      });
+      expect.soft(space, route).toBeGreaterThanOrEqual(0);
+    };
+    await expectPromptToFit();
+    if (route === 'verify-receipt') {
+      await page.getByRole('button', { name: 'Card Time Receipt ID', exact: true }).click();
+      await expect(field).toHaveAccessibleName(/Card Time Receipt ID/);
+      await expectPromptToFit();
+    }
+  }
+});
+
+test('registration steps stay aligned with space between their labels on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.goto('/commander/register');
+  const steps = page.getByRole('list', { name: 'Registration Progress' }).getByRole('listitem');
+  await expect(steps.first()).toHaveAttribute('aria-current', 'step');
+  expect(await steps.evaluateAll(async items => {
+    await document.fonts.ready;
+    const labels = items.map(item => item.querySelector('span')!.getBoundingClientRect());
+    return labels.length >= 3 && labels.every((label, i) =>
+      label.left >= 0 && label.right <= innerWidth && label.top === labels[0].top &&
+      (i === 0 || label.left - labels[i - 1].right >= 6)
+    );
+  })).toBe(true);
 });

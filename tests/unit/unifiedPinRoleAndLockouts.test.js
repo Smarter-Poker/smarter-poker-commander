@@ -776,11 +776,9 @@ describe('Static & contract verification for StaffPinModal, role parity, and Pin
     expect(src).toContain('Insufficient Role Permissions');
     expect(src).toContain('hasRole(verifiedStaff, requiredRoles)');
     expect(src).toContain('cacheVerifiedStaffPin(venueId, verifiedStaff)');
-    expect(src).toContain("e.key === 'Backspace'");
+    // Digits, Backspace, Delete and Enter: the shared hook, exercised in pinPads.test.js.
+    expect(src).toContain('usePinPadKeys({');
     expect(src).toContain('disableEscape={verifying}');
-    expect(src).toContain("e.key === 'Enter'");
-    expect(src).toContain('isContentEditable');
-    expect(src).toContain("activeTag === 'BUTTON'");
     expect(src).not.toMatch(/<input[\s>]/);
     expect(src).not.toMatch(/[\u2014\u2013]/);
   });

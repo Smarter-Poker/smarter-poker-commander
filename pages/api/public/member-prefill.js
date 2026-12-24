@@ -10,6 +10,7 @@
 import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { trustedClientAddress } from '../../../src/lib/trustedClientAddress';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
@@ -62,9 +63,9 @@ export const PREFILL_GLOBAL_IP_LIMIT = Object.freeze({
 });
 
 function extractClientIp(req) {
-  const fwd = req?.headers?.['x-forwarded-for'];
-  const raw = Array.isArray(fwd) ? fwd[0] : (typeof fwd === 'string' ? fwd.split(',')[0] : '');
-  const ip = String(raw || req?.socket?.remoteAddress || 'unknown').trim().slice(0, 64);
+  // The limiter's rule: x-real-ip, else the rightmost forwarded hop. The
+  // leftmost X-Forwarded-For value is whatever the caller wrote.
+  const ip = String(trustedClientAddress(req) || 'unknown').trim().slice(0, 64);
   return ip || 'unknown';
 }
 

@@ -201,7 +201,8 @@ describe('Rewards & Membership Plans Enhancement Suite v2 — Domain & Pure Help
         membership_expires: pastExpiry,
       },
     });
-    expect(planQuerySpy).not.toHaveBeenCalled();
+    // Only the room's grace setting may be read (2026-12-14); with no grace window the plan is never looked up.
+    expect(planQuerySpy).not.toHaveBeenCalledWith('commander_membership_plans');
     expect(expiredPerks.paid_plan).toBeNull();
     expect(expiredPerks.comp_multiplier).toBe(1.5);
     expect(expiredPerks.seat_fee_discount_pct).toBe(20);
@@ -214,6 +215,7 @@ describe('Rewards & Membership Plans Enhancement Suite v2 — Domain & Pure Help
       })),
       from: planQuerySpy,
     };
+    planQuerySpy.mockClear();
     const pendingNeutral = await resolveEffectiveMemberPerks(dbDisabledWithPlan, {
       venueId: 10,
       memberId: '10000000-0000-4000-8000-000000000001',

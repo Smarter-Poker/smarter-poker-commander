@@ -17,6 +17,7 @@ import {
   normalizeFreerollSettings,
   evaluateQualification,
 } from '../../../src/lib/commander/freerollTemplates';
+import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import { sanitizeSafeLogoUrl } from '../../../src/lib/commander/freerollSecurity';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -36,11 +37,16 @@ const PUBLIC_FREEROLL_COLUMNS = [
   'qualification_end',
   'scheduled_date',
   'prize_pool',
+  'progressive_pool_accrued',
   'prize_description',
   'max_qualifiers',
   'status',
   'is_public',
   'settings',
+  'sponsor_impressions',
+  'sponsor_clicks',
+  'alternate_call_state',
+  'winner_recap_payload',
 ].join(',');
 
 const PUBLIC_QUAL_COLUMNS = [
@@ -52,9 +58,11 @@ const PUBLIC_QUAL_COLUMNS = [
   'starting_chips',
   'bonus_chips',
   'is_qualified',
+  'qualified_at',
   'is_alternate',
   'seat_priority',
   'raffle_tickets',
+  'rsvp_status',
 ].join(',');
 
 let _supabase = null;
@@ -112,10 +120,13 @@ export default async function handler(req, res) {
     }
 
     const supabase = getSupabase();
+    const allowedStatuses = freerollId
+      ? ['upcoming', 'qualifying', 'closed', 'running', 'completed']
+      : ['upcoming', 'qualifying', 'closed', 'running'];
     let query = supabase
       .from('commander_freerolls')
       .select(PUBLIC_FREEROLL_COLUMNS)
-      .in('status', ['upcoming', 'qualifying', 'closed', 'running'])
+      .in('status', allowedStatuses)
       .order('scheduled_date', { ascending: true, nullsFirst: false })
       .limit(50);
 
@@ -140,11 +151,13 @@ export default async function handler(req, res) {
 
     if (freerollIds.length > 0) {
       const pageSize = 500;
+      const qualSelect = `${PUBLIC_QUAL_COLUMNS},attendance:commander_freeroll_attendance(checked_in_at)`;
       for (let from = 0; from < 5000; from += pageSize) {
         const { data: page, error: qErr } = await supabase
           .from('commander_freeroll_qualifications')
-          .select(PUBLIC_QUAL_COLUMNS)
+          .select(qualSelect)
           .in('freeroll_id', freerollIds)
+          .order('id')
           .range(from, from + pageSize - 1);
         if (qErr) throw qErr;
         const rows = page || [];
@@ -157,6 +170,47 @@ export default async function handler(req, res) {
       }
     }
 
+    // Off-peak hours are the room's own clock; screens need it to show the badge.
+    const venueIds = [...new Set(list.map((fr) => fr.venue_id))];
+    const timeZoneByVenue = new Map(await Promise.all(
+      venueIds.map(async (id) => [id, await fetchVenueTimeZone(supabase, id)])
+    ));
+
+    const nowMs = Date.now();
+    const recentWindowMs = 15 * 60 * 1000;
+
+    // Fetch live rebuy/add-on totals from linked tournament entries when configured (fail-safe).
+    const linkedTournamentIds = Array.from(
+      new Set(
+        list
+          .map((fr) => normalizeFreerollSettings(fr.settings)?.linked_tournament_id)
+          .filter((tid) => typeof tid === 'string' && UUID_RE.test(tid))
+      )
+    );
+    const liveRebuyAddonByTournament = new Map();
+    if (linkedTournamentIds.length > 0) {
+      try {
+        const { data: entryRows, error: entryErr } = await supabase
+          .from('commander_tournament_entries')
+          .select('tournament_id, total_invested, rebuy_count, addon_taken')
+          .in('tournament_id', linkedTournamentIds)
+          .limit(1000);
+        if (entryErr) {
+          console.warn('[freerolls/public] linked tournament entries lookup failed:', entryErr.message);
+        } else {
+          for (const row of entryRows || []) {
+            const invested = Math.max(0, Number(row.total_invested) || 0);
+            if (invested > 0 && row.tournament_id) {
+              const prev = liveRebuyAddonByTournament.get(row.tournament_id) || 0;
+              liveRebuyAddonByTournament.set(row.tournament_id, Math.round((prev + invested) * 100) / 100);
+            }
+          }
+        }
+      } catch (linkedErr) {
+        console.warn('[freerolls/public] linked tournament entries exception:', linkedErr?.message || linkedErr);
+      }
+    }
+
     const publicItems = list.map((fr) => {
       const settings = normalizeFreerollSettings(fr.settings);
       const rows = qualsByFreeroll.get(fr.id) || [];
@@ -164,20 +218,51 @@ export default async function handler(req, res) {
 
       const qualifiers = [];
       const bubble = [];
+      const alternates = [];
+      const recentQualifiers = [];
       let alternateCount = 0;
+      let checkedInCount = 0;
+      let unclaimedCount = 0;
 
       for (const r of rows) {
         const evaluated = evaluateQualification(fr, r);
         const maskedName = displayPlayerName(r.player_name || 'Player', false) || 'Player';
+        const att = Array.isArray(r.attendance) ? r.attendance[0] : r.attendance;
+        const isCheckedIn = Boolean(att?.checked_in_at);
         const totalChips =
           (Number(r.starting_chips) || evaluated.startingChips || 0) +
           (Number(r.bonus_chips) || 0);
 
+        if (isCheckedIn) {
+          checkedInCount += 1;
+        }
+
         if (r.is_alternate) {
           alternateCount += 1;
+          alternates.push({
+            seat_priority: Number(r.seat_priority) || 999999,
+            display_name: maskedName,
+            hours_logged: Number(r.hours_logged) || 0,
+            points_earned: Number(r.points_earned) || 0,
+          });
+        }
+
+        if (r.is_qualified && r.qualified_at) {
+          const qMs = new Date(r.qualified_at).getTime();
+          if (Number.isFinite(qMs) && nowMs - qMs >= 0 && nowMs - qMs <= recentWindowMs) {
+            recentQualifiers.push({
+              display_name: maskedName,
+              tier_label: r.tier_label || evaluated.tierLabel || null,
+              starting_chips: Number(r.starting_chips) || evaluated.startingChips || 0,
+              qualified_at: r.qualified_at,
+            });
+          }
         }
 
         if (r.is_qualified && !r.is_alternate) {
+          if (!isCheckedIn) {
+            unclaimedCount += 1;
+          }
           qualifiers.push({
             rank: r.seat_priority || null,
             display_name: maskedName,
@@ -216,6 +301,111 @@ export default async function handler(req, res) {
         return b.hours_logged - a.hours_logged;
       });
 
+      alternates.sort((a, b) => a.seat_priority - b.seat_priority);
+      recentQualifiers.sort((a, b) => new Date(b.qualified_at).getTime() - new Date(a.qualified_at).getTime());
+
+      const progressivePoolAccrued = Math.max(0, Number(fr.progressive_pool_accrued) || 0);
+      const effectivePrizePool =
+        Math.round((Math.max(0, Number(fr.prize_pool) || 0) + progressivePoolAccrued) * 100) / 100;
+      const linkedTournamentId =
+        typeof settings.linked_tournament_id === 'string' && UUID_RE.test(settings.linked_tournament_id)
+          ? settings.linked_tournament_id
+          : null;
+      const liveAddonRebuyTotal = linkedTournamentId
+        ? Math.round(Math.max(0, Number(liveRebuyAddonByTournament.get(linkedTournamentId)) || 0) * 100) / 100
+        : 0;
+      const livePrizePool = Math.round((effectivePrizePool + liveAddonRebuyTotal) * 100) / 100;
+
+      const rawAltCall =
+        fr.alternate_call_state && typeof fr.alternate_call_state === 'object' && !Array.isArray(fr.alternate_call_state)
+          ? fr.alternate_call_state
+          : null;
+      let alternateCallState = null;
+      if (rawAltCall) {
+        const expMs = rawAltCall.expires_at ? new Date(rawAltCall.expires_at).getTime() : NaN;
+        const isNotExpired = Number.isFinite(expMs) ? expMs > nowMs : true;
+        const isActive = rawAltCall.active !== undefined ? Boolean(rawAltCall.active) && isNotExpired : isNotExpired;
+        alternateCallState = {
+          display_name:
+            displayPlayerName(rawAltCall.player_name || rawAltCall.display_name || 'Alternate', false) || 'Alternate',
+          called_at: rawAltCall.called_at || null,
+          expires_at: rawAltCall.expires_at || null,
+          active: isActive,
+        };
+      }
+
+      const rawRecap =
+        fr.winner_recap_payload && typeof fr.winner_recap_payload === 'object' && !Array.isArray(fr.winner_recap_payload)
+          ? fr.winner_recap_payload
+          : null;
+      let winnerRecapPayload = null;
+      if (rawRecap) {
+        const rawChampName = String(rawRecap.champion_name || '').trim();
+        const maskedChampName = rawChampName
+          ? displayPlayerName(rawChampName, false) || 'Champion'
+          : 'Champion';
+
+        const sanitizeRecapText = (text) => {
+          if (typeof text !== 'string' || !text) return text || '';
+          let out = text;
+          if (rawChampName && rawChampName !== maskedChampName) {
+            out = out.split(rawChampName).join(maskedChampName);
+          }
+          if (Array.isArray(rawRecap.winners_summary)) {
+            for (const w of rawRecap.winners_summary) {
+              const rawW = String(w?.player_name || '').trim();
+              if (rawW) {
+                const maskedW = displayPlayerName(rawW, false) || 'Winner';
+                if (rawW !== maskedW) out = out.split(rawW).join(maskedW);
+              }
+            }
+          }
+          if (Array.isArray(rawRecap.winners)) {
+            for (const w of rawRecap.winners) {
+              const rawW = String(w?.player_name || '').trim();
+              if (rawW) {
+                const maskedW = displayPlayerName(rawW, false) || 'Winner';
+                if (rawW !== maskedW) out = out.split(rawW).join(maskedW);
+              }
+            }
+          }
+          return out;
+        };
+
+        const sanitizedWinnersSummary = Array.isArray(rawRecap.winners_summary)
+          ? rawRecap.winners_summary.map((w) => {
+              const { player_name: rawName, ...rest } = w || {};
+              return {
+                ...rest,
+                display_name: displayPlayerName(w?.display_name || rawName || 'Winner', false) || 'Winner',
+              };
+            })
+          : undefined;
+
+        const sanitizedWinners = Array.isArray(rawRecap.winners)
+          ? rawRecap.winners.map((w) => {
+              const { player_name: rawName, ...rest } = w || {};
+              return {
+                ...rest,
+                display_name: displayPlayerName(w?.display_name || rawName || 'Winner', false) || 'Winner',
+              };
+            })
+          : undefined;
+
+        const { winners: _origWinners, winners_summary: _origSummary, ...restRecap } = rawRecap;
+        winnerRecapPayload = {
+          ...restRecap,
+          champion_name: maskedChampName,
+          headline: sanitizeRecapText(rawRecap.headline),
+          social_caption: sanitizeRecapText(rawRecap.social_caption),
+          ...(sanitizedWinnersSummary !== undefined ? { winners_summary: sanitizedWinnersSummary } : {}),
+          ...(sanitizedWinners !== undefined ? { winners: sanitizedWinners } : {}),
+        };
+      }
+
+      const sponsorImpressions = Math.max(0, Number(fr.sponsor_impressions) || 0);
+      const sponsorClicks = Math.max(0, Number(fr.sponsor_clicks) || 0);
+
       const sponsor = settings.sponsor?.enabled
         ? {
             enabled: true,
@@ -238,13 +428,64 @@ export default async function handler(req, res) {
         dealer_addon_fee: Number(settings.bonus_chips?.dealer_addon_fee) || 0,
         dealer_addon_chips: Number(settings.bonus_chips?.dealer_addon_chips) || 0,
       };
+      const offPeakMult = Math.max(1, Number(settings.off_peak_multiplier) || 1);
+      const offPeakSchedule =
+        typeof settings.off_peak_schedule === 'string' ? settings.off_peak_schedule.trim() : '';
       const publicOffPeakBonus = {
-        enabled: Boolean(settings.off_peak_bonus?.enabled),
-        multiplier: Number(settings.off_peak_bonus?.multiplier) || 1,
-        days: Array.isArray(settings.off_peak_bonus?.days) ? settings.off_peak_bonus.days : [],
-        start_hour: Number(settings.off_peak_bonus?.start_hour) || 0,
-        end_hour: Number(settings.off_peak_bonus?.end_hour) || 0,
+        enabled: offPeakMult > 1,
+        multiplier: offPeakMult,
+        schedule: offPeakSchedule,
       };
+      const publicStakeMultipliers = settings.points_config?.stake_multipliers
+        ? {
+            low: Number(settings.points_config.stake_multipliers.low) || 1,
+            mid: Number(settings.points_config.stake_multipliers.mid) || 1.5,
+            high: Number(settings.points_config.stake_multipliers.high) || 2,
+          }
+        : { low: 1, mid: 1.5, high: 2 };
+      const rawTvDisplay = {
+        ...(fr.settings?.tv_display && typeof fr.settings.tv_display === 'object' && !Array.isArray(fr.settings.tv_display)
+          ? fr.settings.tv_display
+          : {}),
+        ...(settings.tv_display && typeof settings.tv_display === 'object' && !Array.isArray(settings.tv_display)
+          ? settings.tv_display
+          : {}),
+      };
+      const publicTvDisplay = Object.fromEntries(
+        Object.entries(rawTvDisplay).filter(
+          ([k, v]) =>
+            typeof v === 'boolean' ||
+            typeof v === 'number' ||
+            (typeof v === 'string' && !/email|sms|tel|contact|token|secret|key/i.test(k))
+        )
+      );
+      const publicPayoutConfig = settings.payout_config
+        ? {
+            preset: settings.payout_config.preset || 'top_15_flat',
+            chop_policy: settings.payout_config.chop_policy || 'icm_allowed',
+            custom_splits: Array.isArray(settings.payout_config.custom_splits)
+              ? settings.payout_config.custom_splits.map((n) => Number(n) || 0)
+              : [],
+          }
+        : null;
+      const publicTournamentConfig = settings.tournament_config
+        ? {
+            game_variant: settings.tournament_config.game_variant || 'nlhe',
+            format: settings.tournament_config.format || 'freezeout',
+            blind_level_minutes: Number(settings.tournament_config.blind_level_minutes) || 15,
+            starting_blinds: settings.tournament_config.starting_blinds || '100/200',
+            big_blind_ante: settings.tournament_config.big_blind_ante !== false,
+            rebuy_allowed: Boolean(settings.tournament_config.rebuy_allowed),
+            rebuy_cost: Number(settings.tournament_config.rebuy_cost) || 0,
+            rebuy_chips: Number(settings.tournament_config.rebuy_chips) || 0,
+            rebuy_until_level: Number(settings.tournament_config.rebuy_until_level) || 0,
+            max_rebuys: Number(settings.tournament_config.max_rebuys) || 0,
+            addon_allowed: Boolean(settings.tournament_config.addon_allowed),
+            addon_cost: Number(settings.tournament_config.addon_cost) || 0,
+            addon_chips: Number(settings.tournament_config.addon_chips) || 0,
+            bounty_amount: Number(settings.tournament_config.bounty_amount) || 0,
+          }
+        : null;
 
       return {
         id: fr.id,
@@ -261,15 +502,26 @@ export default async function handler(req, res) {
         qualification_end: fr.qualification_end,
         scheduled_date: fr.scheduled_date,
         prize_pool: fr.prize_pool,
+        progressive_pool_accrued: progressivePoolAccrued,
+        effective_prize_pool: effectivePrizePool,
+        live_addon_rebuy_total: liveAddonRebuyTotal,
+        live_prize_pool: livePrizePool,
+        alternate_call_state: alternateCallState,
+        winner_recap_payload: winnerRecapPayload,
+        sponsor_impressions: sponsorImpressions,
+        sponsor_clicks: sponsorClicks,
         prize_description: fr.prize_description,
         max_qualifiers: fr.max_qualifiers,
         status: fr.status,
         qualified_count: qualifiers.length,
         alternate_count: alternateCount,
+        checked_in_count: checkedInCount,
+        unclaimed_count: unclaimedCount,
         sponsor,
         stack_config: publicStackConfig,
         bonus_chips: publicBonusChips,
         off_peak_bonus: publicOffPeakBonus,
+        venue_time_zone: timeZoneByVenue.get(fr.venue_id),
         settings: {
           points_threshold: settings.points_threshold,
           off_peak_multiplier: settings.off_peak_multiplier,
@@ -277,6 +529,10 @@ export default async function handler(req, res) {
           stack_config: publicStackConfig,
           bonus_chips: publicBonusChips,
           off_peak_bonus: publicOffPeakBonus,
+          tv_display: publicTvDisplay,
+          payout_config: publicPayoutConfig,
+          tournament_config: publicTournamentConfig,
+          stake_multipliers: publicStakeMultipliers,
           sponsor: sponsor || { enabled: false, name: '', logo_url: '', tagline: '' },
         },
         top_qualifiers: qualifiers.slice(0, 25).map((q, idx) => ({
@@ -284,6 +540,14 @@ export default async function handler(req, res) {
           rank: q.rank || idx + 1,
         })),
         on_the_bubble: bubble.slice(0, 10),
+        standby_alternates: alternates.slice(0, 8).map((a, idx) => ({
+          rank: idx + 1,
+          display_name: a.display_name,
+          hours_logged: a.hours_logged,
+          points_earned: a.points_earned,
+          seat_priority: a.seat_priority === 999999 ? idx + 1 : a.seat_priority,
+        })),
+        recent_qualifiers: recentQualifiers.slice(0, 10),
       };
     });
 

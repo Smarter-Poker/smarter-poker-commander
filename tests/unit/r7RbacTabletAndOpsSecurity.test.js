@@ -28,6 +28,7 @@ import { harness, call, staffHeader, staffRow } from './helpers/w2cHarness';
 import { resetWithExtras } from './helpers/cmdbHarness';
 import { resetCmdg } from './helpers/cmdgHarness';
 import { installCompLedger } from './helpers/cmdiHarness';
+import { clearVenueTimeZoneCache, clearVenueRolloverCache } from '../../src/lib/commander/venueTimeZone';
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
@@ -847,6 +848,10 @@ describe('5. P1-8 & P2-5 Tournament/Session RBAC, Closed-Day/Idempotency & Quiet
   });
 
   it('enforces denyTableStaff, refuseIfDayClosed, and idempotency_key deduplication on session-action add_time', async () => {
+    // The venue time zone is cached per venue id; an earlier test's zone would
+    // shift the business day against this UTC todayKey between 00:00 and 06:00 UTC.
+    clearVenueTimeZoneCache();
+    clearVenueRolloverCache(VENUE_A);
     // venueTimeZone caches a venue's zone for 10 minutes, and earlier tests in this file
     // read VENUE_A with no zone (Chicago fallback). Close both candidate business dates
     // so the result does not depend on the hour the suite runs (UTC and Chicago differ
@@ -857,10 +862,11 @@ describe('5. P1-8 & P2-5 Tournament/Session RBAC, Closed-Day/Idempotency & Quiet
     let adjustMemberCalls = 0;
 
     const db = resetWithExtras({
-      commander_staff: [DEALER, CASHIER, SECURITY],
+      commander_staff: [DEALER, FLOOR, CASHIER, SECURITY],
       poker_venues: [{ id: VENUE_A, timezone: 'UTC' }],
       commander_venue_settings: [{ venue_id: VENUE_A, room_open: false }],
       commander_day_closes: [...new Set([todayKey, chicagoKey])].map((key, i) => ({ id: `dc-today-${i}`, venue_id: VENUE_A, close_date: key })),
+      commander_members: [{ id: MEMBER_A_UUID, venue_id: VENUE_A, membership_status: 'active', membership_tier: 'standard' }],
       commander_tables: [{ id: 'tbl-2', venue_id: VENUE_A, table_number: 2, max_seats: 9, mode: 'cash' }],
       commander_table_sessions: [
         {
@@ -907,7 +913,7 @@ describe('5. P1-8 & P2-5 Tournament/Session RBAC, Closed-Day/Idempotency & Quiet
     // 2. Closed business day blocks add_time with 409 DAY_CLOSED and ZERO RPC calls
     const closedRes = await call(sessionActionHandler, {
       method: 'POST',
-      headers: await staffHeader(DEALER),
+      headers: await staffHeader(FLOOR),
       body: { table_number: 2, seat_number: 1, action: 'add_time', minutes: 60, idempotency_key: 'addtime-key-1' },
     });
     expect(closedRes.statusCode).toBe(409);
@@ -919,7 +925,7 @@ describe('5. P1-8 & P2-5 Tournament/Session RBAC, Closed-Day/Idempotency & Quiet
 
     const firstAdd = await call(sessionActionHandler, {
       method: 'POST',
-      headers: await staffHeader(DEALER),
+      headers: await staffHeader(FLOOR),
       body: { table_number: 2, seat_number: 1, action: 'add_time', minutes: 60, idempotency_key: 'addtime-key-1' },
     });
     expect(firstAdd.statusCode).toBe(200);
@@ -929,7 +935,7 @@ describe('5. P1-8 & P2-5 Tournament/Session RBAC, Closed-Day/Idempotency & Quiet
 
     const replayAdd = await call(sessionActionHandler, {
       method: 'POST',
-      headers: await staffHeader(DEALER),
+      headers: await staffHeader(FLOOR),
       body: { table_number: 2, seat_number: 1, action: 'add_time', minutes: 60, idempotency_key: 'addtime-key-1' },
     });
     expect(replayAdd.statusCode).toBe(200);
@@ -940,7 +946,7 @@ describe('5. P1-8 & P2-5 Tournament/Session RBAC, Closed-Day/Idempotency & Quiet
 
     const changedAdd = await call(sessionActionHandler, {
       method: 'POST',
-      headers: await staffHeader(DEALER),
+      headers: await staffHeader(FLOOR),
       body: { table_number: 2, seat_number: 1, action: 'add_time', minutes: 120, idempotency_key: 'addtime-key-1' },
     });
     expect(changedAdd.statusCode).toBe(409);

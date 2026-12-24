@@ -5,10 +5,12 @@
  * POST /api/commander/settings - Execute manager actions (e.g. action: 'test_sms')
  */
 import { tabletBackground } from '../../src/lib/commander/tabletBackground';
+import { isTabletTheme, tabletTheme } from '../../src/lib/commander/tabletTheme';
 import crypto from 'node:crypto';
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff, guardManager } from '../../src/lib/commander/auth';
-import { guardStaffOrTvRead } from '../../src/lib/commander/deviceCredential';
+import { mergeRolesError } from '../../src/lib/commander/waitlistMergeRoles';
+import { guardStaffOrTvRead, invalidateDeviceRevocationCache } from '../../src/lib/commander/deviceCredential';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { normalizeSdColors, normalizeSdDeep, DESK_COLOR_KEYS } from '../../src/lib/commander/sdPalette';
@@ -16,6 +18,7 @@ import { isValidTimeZone } from '../../src/lib/commander/businessDate';
 import { clearVenueTimeZoneCache, clearVenueRolloverCache } from '../../src/lib/commander/venueTimeZone';
 import { normalizeDualApprovalThresholds } from '../../src/lib/commander/auditChain';
 import { emailConfigured } from '../../src/lib/commander/emailSender';
+import { isTwilioConfigured, sendSMS } from '../../src/lib/commander/twilio';
 import { normalizeScheduledReports } from '../../src/lib/commander/scheduledReportsConfig';
 import { logAction, AuditActions } from '../../src/lib/commander/audit';
 import { hasRole, MANAGER_ROLES, WAITLIST_ROLES } from '../../src/lib/commander/roleGuard';
@@ -32,6 +35,7 @@ import {
 import { validateDeskStations, normalizeDeskStations } from '../../src/lib/commander/deskStationProfiles';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { DESK_CONFLICT_BODY, setDeskKey, patchDeskKeyIfUnchanged } from '../../src/lib/commander/deskCustomizationWrite';
+import { mirrorVenueProfileToSocialPage } from '../../src/lib/commander/clubAccountLink';
 import { hasPublicWaitlist } from '../../src/lib/commander/publicWaitlistAccess';
 import { restrictSettingsRoomOpening } from '../../src/lib/commander/roomOpening';
 import {
@@ -53,9 +57,47 @@ import {
   normalizeVenuePosPrintSettings,
   validateVenuePosPrintSettings,
 } from '../../src/lib/commander/posSettingsSchema';
+import { sanitizePaSchedule } from '../../src/lib/commander/paScheduler';
+import { isFeederOrder } from '../../src/lib/commander/feederOrder';
 
 export { ALLOWED_VENUE_PROFILE_FIELDS };
-export const VENUE_PROFILE_SELECT = EDITABLE_PROFILE_SELECT + ', is_active, is_suppressed, canonical_venue_id, commander_tier';
+// The canonical venue type is read-only here. It controls the cashier's club
+// capabilities; commander_venue_settings.venue_type is the legacy billing mode.
+export const VENUE_PROFILE_SELECT = EDITABLE_PROFILE_SELECT + ', about, tagline, games_offered, stakes_cash, poker_tables, venue_type, is_active, is_suppressed, canonical_venue_id, commander_tier';
+
+export function buildExtendedVenueProfilePatch(venueProfile) {
+  const patch = normalizeVenueProfilePatch(venueProfile);
+  if (!venueProfile || typeof venueProfile !== 'object') return patch;
+  if (venueProfile.tagline !== undefined) {
+    patch.tagline = typeof venueProfile.tagline === 'string' ? (venueProfile.tagline.trim().slice(0, 160) || null) : null;
+  }
+  if (venueProfile.about !== undefined) {
+    patch.about = typeof venueProfile.about === 'string' ? (venueProfile.about.trim().slice(0, 2000) || null) : null;
+  }
+  if (venueProfile.poker_tables !== undefined) {
+    const raw = venueProfile.poker_tables;
+    if (raw === null || raw === '') {
+      patch.poker_tables = null;
+    } else {
+      const parsed = parseInt(String(raw), 10);
+      if (Number.isInteger(parsed) && parsed >= 0 && parsed <= 500) {
+        patch.poker_tables = parsed;
+      }
+    }
+  }
+  for (const listField of ['games_offered', 'stakes_cash']) {
+    if (venueProfile[listField] === undefined) continue;
+    const raw = venueProfile[listField];
+    if (Array.isArray(raw)) {
+      patch[listField] = raw.map((item) => String(item || '').trim()).filter(Boolean).slice(0, 30);
+    } else if (typeof raw === 'string') {
+      patch[listField] = raw.split(',').map((item) => item.trim()).filter(Boolean).slice(0, 30);
+    } else if (raw === null) {
+      patch[listField] = [];
+    }
+  }
+  return patch;
+}
 
 function venueProfileForDesk(row, venueId) {
   const { is_active, is_suppressed, canonical_venue_id, commander_tier: _commanderTier, ...profile } = row || {};
@@ -168,9 +210,130 @@ const EXTENDED_CONFIG_KEYS = [
   // Venue-wide pre-recorded announcer voice & tournament auto-pause guardrails
   'default_announcer_voice',
   'auto_pause_rules',
+  'custom_pa_clips',
+  'voice_by_tournament_type',
+  'voice_by_zone',
+  'pa_chime_preset',
+  'pa_eq_preset',
+  'pa_schedule',
+  'shot_clock_couple_pause',
+  // Text a feeder player when a main seat opens for them (desk move alert); OFF unless saved on.
+  'feeder_move_text_enabled',
   // High-value manual card-time addition threshold requiring Manager PIN
   'manual_time_manager_threshold_minutes',
 ];
+
+const VALID_PA_CHIME_PRESETS = Object.freeze(['none', 'classic_chime', 'wsop_bell', 'soft_gong']);
+const VALID_PA_EQ_PRESETS = Object.freeze(['standard', 'crowded_room', 'large_hall']);
+
+const VALID_ANNOUNCER_VOICES = Object.freeze(['gideon', 'helena', 'fraser', 'mateo']);
+const VALID_VOICE_TOURNAMENT_TYPES = Object.freeze([
+  'main_event',
+  'turbo',
+  'bounty',
+  'freeroll',
+  'satellite',
+  'high_roller',
+]);
+const CUSTOM_PA_CLIP_URL_RE = /^(?:https:\/\/[^\s"'<>]+|\/audio\/[A-Za-z0-9/_.-]+)\.(?:mp3|wav|ogg|m4a)$/i;
+
+export function isValidCustomPaClipUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 500 || trimmed.includes('..')) return false;
+  return CUSTOM_PA_CLIP_URL_RE.test(trimmed);
+}
+
+export function normalizeAutoPauseRules(raw) {
+  const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const redrawList = [];
+  if (Array.isArray(r.redraw_at_players)) {
+    const seen = new Set();
+    for (const item of r.redraw_at_players) {
+      if (typeof item === 'boolean') continue;
+      const n = Number(item);
+      if (Number.isInteger(n) && n >= 2 && n <= 99 && !seen.has(n)) {
+        seen.add(n);
+        redrawList.push(n);
+      }
+      if (redrawList.length >= 6) break;
+    }
+  }
+  redrawList.sort((a, b) => b - a);
+
+  const rawPct = r.stop_at_players_pct;
+  const pctNum = (rawPct !== undefined && rawPct !== null && rawPct !== '' && typeof rawPct !== 'boolean')
+    ? Number(rawPct)
+    : 0;
+  const stopAtPlayersPct = (Number.isFinite(pctNum) && pctNum >= 1 && pctNum <= 50)
+    ? Math.round(pctNum * 100) / 100
+    : 0;
+
+  const rawLvl = r.stop_at_level;
+  const lvlNum = (rawLvl !== undefined && rawLvl !== null && rawLvl !== '' && typeof rawLvl !== 'boolean')
+    ? Number(rawLvl)
+    : 0;
+  const stopAtLevel = (Number.isInteger(lvlNum) && lvlNum >= 1 && lvlNum <= 100)
+    ? lvlNum
+    : 0;
+
+  return {
+    on_final_table: r.on_final_table === true,
+    on_final_level_end: r.on_final_level_end === true,
+    on_emergency: r.on_emergency === true,
+    on_late_reg_close: r.on_late_reg_close === true,
+    on_bubble: r.on_bubble === true,
+    redraw_at_players: redrawList,
+    stop_at_players_pct: stopAtPlayersPct,
+    stop_at_level: stopAtLevel,
+  };
+}
+
+export function normalizeCustomPaClips(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seenIds = new Set();
+  for (const clip of raw) {
+    if (!clip || typeof clip !== 'object' || Array.isArray(clip)) continue;
+    const id = String(clip.id || '').trim().slice(0, 64);
+    const label = String(clip.label || '').trim().slice(0, 80);
+    const url = String(clip.url || '').trim();
+    if (!id || !label || !isValidCustomPaClipUrl(url) || seenIds.has(id)) continue;
+    seenIds.add(id);
+    out.push({ id, label, url });
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+export function normalizeVoiceByTournamentType(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [k, val] of Object.entries(raw)) {
+    const cleanKey = String(k || '').trim().toLowerCase();
+    if (!VALID_VOICE_TOURNAMENT_TYPES.includes(cleanKey)) continue;
+    if (val === null || val === undefined || val === '') continue;
+    const cleanVoice = String(val).trim().toLowerCase();
+    if (VALID_ANNOUNCER_VOICES.includes(cleanVoice)) {
+      out[cleanKey] = cleanVoice;
+    }
+  }
+  return out;
+}
+
+export function normalizeVoiceByZone(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [zoneName, val] of Object.entries(raw).slice(0, 32)) {
+    const cleanZone = String(zoneName || '').trim().slice(0, 60);
+    if (!cleanZone || val === null || val === undefined || val === '') continue;
+    const cleanVoice = String(val).trim().toLowerCase();
+    if (VALID_ANNOUNCER_VOICES.includes(cleanVoice)) {
+      out[cleanZone] = cleanVoice;
+    }
+  }
+  return out;
+}
 
 const FLOOR_ALERT_KEYS = new Set([
   'floor_alert_push_due',
@@ -206,7 +369,6 @@ export function validateTabletOps(raw) {
     return 'Tablet Operations Settings Must Be An Object';
   }
   const boolFields = [
-    ['allow_freeroll_tablet_walkup_reg', 'Allow Freeroll Tablet Walk-Up Registration'],
     ['auto_print_seat_ticket', 'Auto-Print Seat Ticket'],
     ['floor_alert_unverified_seats', 'Unverified Tournament Seat Alerts'],
   ];
@@ -230,6 +392,9 @@ export function validateTabletOps(raw) {
   }
   if (raw.table_background !== undefined && tabletBackground(raw.table_background) !== raw.table_background) {
     return 'Invalid Table Background';
+  }
+  if (raw.table_theme !== undefined && !isTabletTheme(raw.table_theme)) {
+    return 'Invalid Table Theme';
   }
   if (raw.default_tablet_language !== undefined) {
     if (typeof raw.default_tablet_language !== 'string') {
@@ -407,14 +572,6 @@ export function quietHoursSelfOnlyUpdate(updates) {
     return { mode: 'map', keys: Object.keys(updates.staff_quiet_hours), map: updates.staff_quiet_hours };
   }
   return null;
-}
-
-function isTwilioConfigured() {
-  return Boolean(
-    process.env.TWILIO_ACCOUNT_SID &&
-      process.env.TWILIO_AUTH_TOKEN &&
-      (process.env.TWILIO_PHONE_NUMBER || process.env.TWILIO_MESSAGING_SERVICE_SID)
-  );
 }
 
 function settingLabel(key) {
@@ -615,8 +772,8 @@ function validateSettingsPayload(updates) {
 
   if (updates.default_announcer_voice !== undefined && updates.default_announcer_voice !== null) {
     const v = String(updates.default_announcer_voice).trim().toLowerCase();
-    if (!['gideon', 'helena', 'fraser'].includes(v)) {
-      return 'Default Announcer Voice Must Be Gideon, Helena, Or Fraser';
+    if (!VALID_ANNOUNCER_VOICES.includes(v)) {
+      return 'Default Announcer Voice Must Be Gideon, Helena, Fraser, Or Mateo';
     }
   }
 
@@ -624,11 +781,127 @@ function validateSettingsPayload(updates) {
     if (typeof updates.auto_pause_rules !== 'object' || Array.isArray(updates.auto_pause_rules)) {
       return 'Auto-Pause Rules Must Be An Object';
     }
-    for (const k of ['on_final_table', 'on_final_level_end', 'on_emergency']) {
-      if (updates.auto_pause_rules[k] !== undefined && typeof updates.auto_pause_rules[k] !== 'boolean') {
+    const r = updates.auto_pause_rules;
+    for (const k of ['on_final_table', 'on_final_level_end', 'on_emergency', 'on_late_reg_close', 'on_bubble']) {
+      if (r[k] !== undefined && typeof r[k] !== 'boolean') {
         return 'Auto-Pause Rule Flags Must Be True Or False';
       }
     }
+    if (r.redraw_at_players !== undefined) {
+      if (!Array.isArray(r.redraw_at_players) || r.redraw_at_players.length > 6) {
+        return 'Redraw Player Counts Must Be An Array Of Up To 6 Values';
+      }
+      for (const item of r.redraw_at_players) {
+        const n = Number(item);
+        if (typeof item === 'boolean' || item === '' || item === null || !Number.isInteger(n) || n < 2 || n > 99) {
+          return 'Redraw Player Counts Must Be Integers Between 2 And 99';
+        }
+      }
+    }
+    if (r.stop_at_players_pct !== undefined && r.stop_at_players_pct !== null && r.stop_at_players_pct !== '') {
+      const pct = Number(r.stop_at_players_pct);
+      if (typeof r.stop_at_players_pct === 'boolean' || !Number.isFinite(pct) || (pct !== 0 && (pct < 1 || pct > 50))) {
+        return 'Day 1 Stop Player Percentage Must Be 0 Or Between 1 And 50';
+      }
+    }
+    if (r.stop_at_level !== undefined && r.stop_at_level !== null && r.stop_at_level !== '') {
+      const lvl = Number(r.stop_at_level);
+      if (typeof r.stop_at_level === 'boolean' || !Number.isInteger(lvl) || (lvl !== 0 && (lvl < 1 || lvl > 100))) {
+        return 'Day 1 Stop Level Must Be 0 Or An Integer Between 1 And 100';
+      }
+    }
+  }
+
+  if (updates.custom_pa_clips !== undefined && updates.custom_pa_clips !== null) {
+    if (!Array.isArray(updates.custom_pa_clips) || updates.custom_pa_clips.length > 8) {
+      return 'Custom PA Clips Must Be A List Of Up To 8 Audio Clips';
+    }
+    const seenClipIds = new Set();
+    for (const clip of updates.custom_pa_clips) {
+      if (!clip || typeof clip !== 'object' || Array.isArray(clip)) {
+        return 'Each Custom PA Clip Must Be An Object';
+      }
+      const cid = typeof clip.id === 'string' ? clip.id.trim() : '';
+      const clabel = typeof clip.label === 'string' ? clip.label.trim() : '';
+      if (!cid || cid.length > 64) {
+        return 'Each Custom PA Clip Requires An ID Up To 64 Characters';
+      }
+      if (seenClipIds.has(cid)) {
+        return 'Duplicate Custom PA Clip IDs Are Not Allowed';
+      }
+      seenClipIds.add(cid);
+      if (!clabel || clabel.length > 80) {
+        return 'Each Custom PA Clip Requires A Label Up To 80 Characters';
+      }
+      if (!isValidCustomPaClipUrl(clip.url)) {
+        return 'Custom PA Clip URL Must Start With https:// Or /audio/ And End In .mp3, .wav, .ogg, Or .m4a';
+      }
+    }
+  }
+
+  if (updates.voice_by_tournament_type !== undefined && updates.voice_by_tournament_type !== null) {
+    if (typeof updates.voice_by_tournament_type !== 'object' || Array.isArray(updates.voice_by_tournament_type)) {
+      return 'Voice Routing By Tournament Type Must Be An Object';
+    }
+    for (const [k, val] of Object.entries(updates.voice_by_tournament_type)) {
+      const cleanKey = String(k || '').trim().toLowerCase();
+      if (!VALID_VOICE_TOURNAMENT_TYPES.includes(cleanKey)) {
+        return `Unsupported Tournament Type For Voice Routing: ${k}`;
+      }
+      if (val === null || val === '') continue;
+      const cleanVoice = typeof val === 'string' ? val.trim().toLowerCase() : '';
+      if (!VALID_ANNOUNCER_VOICES.includes(cleanVoice)) {
+        return 'Mapped Tournament Announcer Voice Must Be Gideon, Helena, Fraser, Or Mateo';
+      }
+    }
+  }
+
+  if (updates.voice_by_zone !== undefined && updates.voice_by_zone !== null) {
+    if (typeof updates.voice_by_zone !== 'object' || Array.isArray(updates.voice_by_zone)) {
+      return 'Voice Routing By Zone Must Be An Object';
+    }
+    const zoneEntries = Object.entries(updates.voice_by_zone);
+    if (zoneEntries.length > 32) {
+      return 'Voice Routing Supports Up To 32 TV Zones';
+    }
+    for (const [zoneName, val] of zoneEntries) {
+      const cleanZone = String(zoneName || '').trim();
+      if (!cleanZone || cleanZone.length > 60) {
+        return 'Zone Name For Voice Routing Must Be 1 To 60 Characters';
+      }
+      if (val === null || val === '') continue;
+      const cleanVoice = typeof val === 'string' ? val.trim().toLowerCase() : '';
+      if (!VALID_ANNOUNCER_VOICES.includes(cleanVoice)) {
+        return 'Mapped Zone Announcer Voice Must Be Gideon, Helena, Fraser, Or Mateo';
+      }
+    }
+  }
+
+  if (updates.pa_chime_preset !== undefined && updates.pa_chime_preset !== null) {
+    const chime = typeof updates.pa_chime_preset === 'string' ? updates.pa_chime_preset.trim().toLowerCase() : '';
+    if (!VALID_PA_CHIME_PRESETS.includes(chime)) {
+      return 'PA Chime Preset Must Be None, Classic Chime, WSOP Bell, Or Soft Gong';
+    }
+  }
+
+  if (updates.pa_eq_preset !== undefined && updates.pa_eq_preset !== null) {
+    const eq = typeof updates.pa_eq_preset === 'string' ? updates.pa_eq_preset.trim().toLowerCase() : '';
+    if (!VALID_PA_EQ_PRESETS.includes(eq)) {
+      return 'PA EQ Preset Must Be Standard, Crowded Room, Or Large Hall';
+    }
+  }
+
+  if (updates.pa_schedule !== undefined && updates.pa_schedule !== null) {
+    if (!Array.isArray(updates.pa_schedule)) {
+      return 'PA Schedule Must Be A List';
+    }
+  }
+
+  if (updates.feeder_move_text_enabled !== undefined && typeof updates.feeder_move_text_enabled !== 'boolean') {
+    return 'Feeder Move Texts Must Be On Or Off';
+  }
+  if (updates.shot_clock_couple_pause !== undefined && typeof updates.shot_clock_couple_pause !== 'boolean') {
+    return 'Shot Clock Couple Pause Must Be True Or False';
   }
 
   if (updates.member_card_auto_print_on_enroll !== undefined && typeof updates.member_card_auto_print_on_enroll !== 'boolean') {
@@ -686,6 +959,15 @@ function validateSettingsPayload(updates) {
       const stationsErr = validateDeskStations(updates.desk_customization.desk_stations);
       if (stationsErr) return stationsErr;
     }
+    // Who may merge waitlist games: only role names the role guard knows.
+    if (updates.desk_customization && updates.desk_customization.mergeRoles !== undefined) {
+      const mergeRolesErr = mergeRolesError(updates.desk_customization.mergeRoles);
+      if (mergeRolesErr) return mergeRolesErr;
+    }
+    // Feeder list order: the database reads this value on every seat move (commander_seat_time_after_move).
+    if (updates.desk_customization && !isFeederOrder(updates.desk_customization.feederOrder)) {
+      return 'Feeder Order Must Be Original Or Reseat';
+    }
   }
 
   return null;
@@ -703,13 +985,20 @@ function hydrateExtendedSettings(row) {
     : {};
   const hasKioskExitPin = Boolean(ext.kiosk_exit_pin);
   const hasCloudPrntToken = Boolean(ext.cloudprnt_token_hash);
+  const hasStreamDeckToken = Boolean(ext.stream_deck_token_hash);
 
-  // Never expose plaintext kiosk_exit_pin or cloudprnt_token_hash on GET/PUT responses
+  // Never expose plaintext kiosk_exit_pin, cloudprnt_token_hash, or stream_deck_token_hash on GET/PUT responses
   if (Object.prototype.hasOwnProperty.call(ext, 'kiosk_exit_pin')) {
     delete ext.kiosk_exit_pin;
   }
   if (Object.prototype.hasOwnProperty.call(ext, 'cloudprnt_token_hash')) {
     delete ext.cloudprnt_token_hash;
+  }
+  if (Object.prototype.hasOwnProperty.call(ext, 'stream_deck_token_hash')) {
+    delete ext.stream_deck_token_hash;
+  }
+  if (Object.prototype.hasOwnProperty.call(ext, 'stream_deck_token')) {
+    delete ext.stream_deck_token;
   }
   if (base.desk_customization && typeof base.desk_customization === 'object') {
     const { report_presets: _omitReportPresets, ...cleanCustom } = custom;
@@ -789,14 +1078,23 @@ function hydrateExtendedSettings(row) {
     publish_membership_plans: ext.publish_membership_plans === true,
     pos_print_settings: ext.pos_print_settings ? normalizeVenuePosPrintSettings(ext.pos_print_settings) : null,
     has_cloudprnt_token: hasCloudPrntToken,
-    default_announcer_voice: ['gideon', 'helena', 'fraser'].includes(String(ext.default_announcer_voice || '').trim().toLowerCase())
+    has_stream_deck_token: hasStreamDeckToken,
+    default_announcer_voice: VALID_ANNOUNCER_VOICES.includes(String(ext.default_announcer_voice || '').trim().toLowerCase())
       ? String(ext.default_announcer_voice).trim().toLowerCase()
       : 'gideon',
-    auto_pause_rules: {
-      on_final_table: ext.auto_pause_rules?.on_final_table === true,
-      on_final_level_end: ext.auto_pause_rules?.on_final_level_end === true,
-      on_emergency: ext.auto_pause_rules?.on_emergency === true,
-    },
+    auto_pause_rules: normalizeAutoPauseRules(ext.auto_pause_rules),
+    custom_pa_clips: normalizeCustomPaClips(ext.custom_pa_clips),
+    voice_by_tournament_type: normalizeVoiceByTournamentType(ext.voice_by_tournament_type),
+    voice_by_zone: normalizeVoiceByZone(ext.voice_by_zone),
+    pa_chime_preset: VALID_PA_CHIME_PRESETS.includes(String(ext.pa_chime_preset ?? custom.pa_chime_preset ?? '').trim().toLowerCase())
+      ? String(ext.pa_chime_preset ?? custom.pa_chime_preset).trim().toLowerCase()
+      : 'classic_chime',
+    pa_eq_preset: VALID_PA_EQ_PRESETS.includes(String(ext.pa_eq_preset ?? custom.pa_eq_preset ?? '').trim().toLowerCase())
+      ? String(ext.pa_eq_preset ?? custom.pa_eq_preset).trim().toLowerCase()
+      : 'standard',
+    pa_schedule: sanitizePaSchedule(ext.pa_schedule ?? custom.pa_schedule),
+    shot_clock_couple_pause: Boolean(ext.shot_clock_couple_pause ?? custom.shot_clock_couple_pause ?? false),
+    feeder_move_text_enabled: ext.feeder_move_text_enabled === true,
     staff_theme_prefs: (custom.staff_theme_prefs && typeof custom.staff_theme_prefs === 'object' && !Array.isArray(custom.staff_theme_prefs))
       ? custom.staff_theme_prefs
       : {},
@@ -1055,6 +1353,7 @@ export default async function handler(req, res) {
             return res.status(500).json({ success: false, error: 'Failed To Rotate CloudPRNT Token' });
           }
           clearVenueSettingsCache(staff.venue_id);
+          invalidateDeviceRevocationCache(staff.venue_id);
           const origin = String(process.env.COMMANDER_PUBLIC_ORIGIN || 'https://commander.smarter.poker').replace(/\/+$/, '');
           return res.status(200).json({
             success: true,
@@ -1062,6 +1361,57 @@ export default async function handler(req, res) {
               token,
               cloudprnt_url: `${origin}/api/commander/print-jobs/cloudprnt?venue_id=${staff.venue_id}&token=${encodeURIComponent(token)}`,
               pos_print_settings: nextPos,
+            },
+          });
+        }
+        if (action === 'rotate_stream_deck_token') {
+          const token = `sd_${crypto.randomBytes(24).toString('base64url')}`;
+          const tokenHash = crypto.createHash('sha256').update(token, 'utf8').digest('hex');
+          const { data: existingRow, error: existingErr } = await supabase
+            .from('commander_venue_settings')
+            .select('desk_customization')
+            .eq('venue_id', staff.venue_id)
+            .maybeSingle();
+          if (existingErr) {
+            return res.status(500).json({ success: false, error: 'Failed To Load Venue Settings' });
+          }
+          const curDesk = existingRow?.desk_customization && typeof existingRow.desk_customization === 'object'
+            ? existingRow.desk_customization
+            : {};
+          const curTc = curDesk.tc_config && typeof curDesk.tc_config === 'object'
+            ? { ...curDesk.tc_config }
+            : {};
+          delete curTc.stream_deck_token;
+          const nextDesk = {
+            ...curDesk,
+            tc_config: {
+              ...curTc,
+              stream_deck_token_hash: tokenHash,
+            },
+          };
+          const { error: saveErr } = await supabase
+            .from('commander_venue_settings')
+            .upsert(
+              {
+                venue_id: staff.venue_id,
+                desk_customization: nextDesk,
+                updated_at: new Date().toISOString(),
+                updated_by: staff.id,
+              },
+              { onConflict: 'venue_id' }
+            );
+          if (saveErr) {
+            return res.status(500).json({ success: false, error: 'Failed To Rotate Stream Deck Token' });
+          }
+          clearVenueSettingsCache(staff.venue_id);
+          invalidateDeviceRevocationCache(staff.venue_id);
+          const origin = String(process.env.COMMANDER_PUBLIC_ORIGIN || 'https://commander.smarter.poker').replace(/\/+$/, '');
+          return res.status(200).json({
+            success: true,
+            data: {
+              token,
+              has_stream_deck_token: true,
+              stream_deck_url_template: `${origin}/api/commander/tournaments/{tournamentId}/stream-deck`,
             },
           });
         }
@@ -1085,22 +1435,19 @@ export default async function handler(req, res) {
             ? `+1${cleaned}`
             : `+${cleaned}`;
 
-        const twilioMod = await import('twilio');
-        const twilioFactory = twilioMod.default || twilioMod;
-        const client = twilioFactory(process.env.TWILIO_ACCOUNT_SID, process.env.TWILIO_AUTH_TOKEN);
-        const msgParams = {
+        const sent = await sendSMS(
           to,
-          body: 'Club Commander Test SMS: Your room SMS notifications are configured and working.',
-        };
-        if (process.env.TWILIO_MESSAGING_SERVICE_SID) {
-          msgParams.messagingServiceSid = process.env.TWILIO_MESSAGING_SERVICE_SID;
-        } else {
-          msgParams.from = process.env.TWILIO_PHONE_NUMBER;
+          'Club Commander Test SMS: Your room SMS notifications are configured and working.',
+        );
+        if (!sent?.success) {
+          return res.status(502).json({
+            success: false,
+            error: sent?.reason || 'Failed To Send Test SMS',
+          });
         }
-        const sent = await client.messages.create(msgParams);
         return res.status(200).json({
           success: true,
-          data: { sid: sent?.sid || null, to },
+          data: { sid: sent?.messageId || null, to },
           message: 'Test SMS Sent Successfully',
         });
       }
@@ -1274,11 +1621,11 @@ export default async function handler(req, res) {
                 ? currentDesk.tablet_ops
                 : {};
             const normalizedIncomingTabletOps = {};
+            if (incomingTabletOps.table_theme !== undefined) {
+              normalizedIncomingTabletOps.table_theme = tabletTheme(incomingTabletOps.table_theme);
+            }
             if (incomingTabletOps.table_background !== undefined) {
               normalizedIncomingTabletOps.table_background = tabletBackground(incomingTabletOps.table_background);
-            }
-            if (incomingTabletOps.allow_freeroll_tablet_walkup_reg !== undefined) {
-              normalizedIncomingTabletOps.allow_freeroll_tablet_walkup_reg = Boolean(incomingTabletOps.allow_freeroll_tablet_walkup_reg);
             }
             if (incomingTabletOps.auto_print_seat_ticket !== undefined) {
               normalizedIncomingTabletOps.auto_print_seat_ticket = Boolean(incomingTabletOps.auto_print_seat_ticket);
@@ -1426,18 +1773,45 @@ export default async function handler(req, res) {
             }
             if (extKey === 'default_announcer_voice') {
               const v = String(updates[extKey] || '').trim().toLowerCase();
-              nextTcConfig[extKey] = ['gideon', 'helena', 'fraser'].includes(v) ? v : 'gideon';
+              nextTcConfig[extKey] = VALID_ANNOUNCER_VOICES.includes(v) ? v : 'gideon';
               continue;
             }
             if (extKey === 'auto_pause_rules') {
-              const r = updates[extKey] && typeof updates[extKey] === 'object' && !Array.isArray(updates[extKey])
-                ? updates[extKey]
-                : {};
-              nextTcConfig[extKey] = {
-                on_final_table: r.on_final_table === true,
-                on_final_level_end: r.on_final_level_end === true,
-                on_emergency: r.on_emergency === true,
-              };
+              nextTcConfig[extKey] = normalizeAutoPauseRules(updates[extKey]);
+              continue;
+            }
+            if (extKey === 'custom_pa_clips') {
+              nextTcConfig[extKey] = normalizeCustomPaClips(updates[extKey]);
+              continue;
+            }
+            if (extKey === 'voice_by_tournament_type') {
+              nextTcConfig[extKey] = normalizeVoiceByTournamentType(updates[extKey]);
+              continue;
+            }
+            if (extKey === 'voice_by_zone') {
+              nextTcConfig[extKey] = normalizeVoiceByZone(updates[extKey]);
+              continue;
+            }
+            if (extKey === 'pa_chime_preset') {
+              const chime = String(updates[extKey] || '').trim().toLowerCase();
+              nextTcConfig[extKey] = VALID_PA_CHIME_PRESETS.includes(chime) ? chime : 'classic_chime';
+              continue;
+            }
+            if (extKey === 'pa_eq_preset') {
+              const eq = String(updates[extKey] || '').trim().toLowerCase();
+              nextTcConfig[extKey] = VALID_PA_EQ_PRESETS.includes(eq) ? eq : 'standard';
+              continue;
+            }
+            if (extKey === 'pa_schedule') {
+              nextTcConfig[extKey] = sanitizePaSchedule(updates[extKey]);
+              continue;
+            }
+            if (extKey === 'feeder_move_text_enabled') {
+              nextTcConfig[extKey] = updates[extKey] === true;
+              continue;
+            }
+            if (extKey === 'shot_clock_couple_pause') {
+              nextTcConfig[extKey] = Boolean(updates[extKey]);
               continue;
             }
             if (FLOOR_ALERT_KEYS.has(extKey)) {
@@ -1524,7 +1898,7 @@ export default async function handler(req, res) {
 
         const venueProfileRequested = Boolean(
           updates.venue_profile && typeof updates.venue_profile === 'object'
-          && Object.keys(normalizeVenueProfilePatch(updates.venue_profile)).length > 0
+          && Object.keys(buildExtendedVenueProfilePatch(updates.venue_profile)).length > 0
         );
         if (existingRow && !venueProfileRequested && changedSettingsKeys(existingRow, filtered).length === 0) {
           markNoVenueChange(res);
@@ -1680,7 +2054,7 @@ export default async function handler(req, res) {
         // Optional venue profile update (scoped strictly to staff.venue_id)
         let updatedVenue = null;
         if (updates.venue_profile && typeof updates.venue_profile === 'object') {
-          const venuePatch = normalizeVenueProfilePatch(updates.venue_profile);
+          const venuePatch = buildExtendedVenueProfilePatch(updates.venue_profile);
           if (Object.keys(venuePatch).length > 0) {
             const { data: vData, error: vErr } = await supabase
               .from('poker_venues')
@@ -1693,8 +2067,14 @@ export default async function handler(req, res) {
               return res.status(500).json({ success: false, error: 'Failed To Update Venue Profile' });
             }
             updatedVenue = venueProfileForDesk(vData, staff.venue_id);
-            if (venuePatch.timezone) {
-              clearVenueTimeZoneCache();
+            await mirrorVenueProfileToSocialPage(supabase, staff.venue_id, {
+              ...venuePatch,
+              ...(venuePatch.about !== undefined || venuePatch.tagline !== undefined
+                ? { about: vData?.about ?? null, tagline: vData?.tagline ?? null }
+                : {}),
+            }).catch(() => {});
+            if ('timezone' in venuePatch || 'state' in venuePatch) {
+              clearVenueTimeZoneCache(staff.venue_id);
             }
           }
         }

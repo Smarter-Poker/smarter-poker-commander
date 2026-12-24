@@ -9,6 +9,7 @@ import { readActiveReceiptVenueBrand } from '../../../../src/lib/commander/recei
  */
 import CommanderMetricCard from '../../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { returnToPreviousPage } from '../../../../src/lib/commander/returnToPreviousPage';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
@@ -25,7 +26,12 @@ import {
     FileJson, FileSpreadsheet, Scale, X, Share2, ExternalLink, ClipboardCheck
 } from 'lucide-react';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
-import { getStaffData } from '../../../../src/lib/commander/clientAuth';
+import { getStaffData, getVenueId } from '../../../../src/lib/commander/clientAuth';
+import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../../../src/lib/commander/hardwareWedge';
+import { playScanTone, recordScanTelemetry } from '../../../../src/lib/commander/scanFeedback';
+import { formatTournamentCurrency } from '../../../../src/lib/commander/tournamentAnalytics';
+import { mysteryPayouts } from '../../../../src/lib/commander/mysteryPayouts';
+import MysteryPayoutTotals from '../../../../src/components/commander/MysteryPayoutTotals';
 import CagePayoutsCard from '../../../../src/components/commander/tournaments/CagePayoutsCard';
 import { isEntryPaid, entryPayoutStatus } from '../../../../src/lib/commander/payoutPayments';
 import { assessW2G, entryTotalInvested, W2G_NET_THRESHOLD } from '../../../../src/lib/commander/taxEvents';
@@ -38,6 +44,27 @@ import {
 } from '../../../../src/lib/commander/receiptTemplates';
 import { SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
 import { buildAccountingGlJournalCsv } from '../../../../src/lib/commander/tournamentOperationsWave3';
+import { computePostEventStructureAutoTune } from '../../../../src/lib/commander/tournamentAnalytics';
+import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
+import { recordedDealAmount } from '../../../../src/lib/commander/recordedDeal';
+
+const Wave4TdOperationsPanels = dynamic(
+    () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
+    { ssr: false }
+);
+const Wave5TdOperationsPanels = dynamic(
+    () => import('../../../../src/components/commander/td/Wave5TdOperationsPanels'),
+    { ssr: false }
+);
+const Wave6TdOperationsPanels = dynamic(
+    () => import('../../../../src/components/commander/td/Wave6TdOperationsPanels'),
+    { ssr: false }
+);
+
+const TdLeagueContextStrip = dynamic(
+    () => import('../../../../src/components/commander/leagues/TdLeagueContextStrip'),
+    { ssr: false }
+);
 
 const NAV_ITEMS = [
     { key: 'control', label: 'Control', path: '' },
@@ -147,6 +174,7 @@ export default function TDResults() {
     const [confirmFinalize, setConfirmFinalize] = useState(false);
     const [exportOpen, setExportOpen] = useState(false);
     const [toast, setToast] = useState(null);
+    const [focusedEntryTrigger, setFocusedEntryTrigger] = useState(null);
     const [closeoutChecks, setCloseoutChecks] = useState({
         entries: false,
         payouts: false,
@@ -264,9 +292,7 @@ export default function TDResults() {
     const dealTable = useMemo(() => {
         const deal = payoutData?.final_payouts;
         if (!Array.isArray(deal) || deal.length === 0) return null;
-        const map = {};
-        deal.forEach((p, i) => { map[Number(p.position || i + 1)] = Number(p.amount) || 0; });
-        return map;
+        return deal;
     }, [payoutData]);
 
     const seatPositions = useMemo(() => {
@@ -281,7 +307,7 @@ export default function TDResults() {
     const seatValue = Number(payoutData?.seat_value) || 0;
 
     const wonSeatAt = useCallback((position, entry) => {
-        if (dealTable && dealTable[position] !== undefined) return false;
+        if (dealTable && recordedDealAmount(dealTable, { entry_id: entry?.id, player_id: entry?.player_id, position }) !== null) return false;
         if (entry?.metadata?.won_seat) return true;
         return seatPositions.has(Number(position));
     }, [dealTable, seatPositions]);
@@ -292,8 +318,8 @@ export default function TDResults() {
             .sort((a, b) => a.finish_position - b.finish_position)
             .map(e => ({
                 position: e.finish_position,
-                player_name: e.profiles?.display_name || e.player_name || 'Player',
-                amount: Number(e.payout_amount) || dealTable?.[e.finish_position] || 0,
+                player_name: entryPlayerName(e),
+                amount: Number(e.payout_amount) || recordedDealAmount(dealTable, { entry_id: e.id, player_id: e.player_id, position: e.finish_position }) || 0,
                 entry_id: e.id,
                 player_id: e.player_id || null,
                 rebuys: e.rebuy_count || 0,
@@ -317,7 +343,11 @@ export default function TDResults() {
                 return {
                     position: slot.position,
                     player_name: slot.player_name || entry.player_name || 'Player',
-                    amount: dealTable?.[slot.position] ?? (Number(slot.amount) || 0),
+                    // The money a deal saved to play for goes with 1st place.
+                    amount: dealTable
+                        ? (recordedDealAmount(dealTable, slot) ?? (Number(entry.payout_amount) || 0))
+                            + (slot.position === 1 ? Number(payoutData?.saved_for_first) || 0 : 0)
+                        : (Number(slot.amount) || 0),
                     entry_id: slot.entry_id || null,
                     player_id: slot.player_id || null,
                     rebuys: entry.rebuy_count || 0,
@@ -351,20 +381,29 @@ export default function TDResults() {
             net: assessment.net
         })), [standings]);
 
+    const isMystery = (tournament?.tournament_type || payoutData?.tournament_type) === 'mystery_bounty';
+    const mysteryRows = useMemo(() => isMystery ? mysteryPayouts(liveEntries) : [], [isMystery, liveEntries]);
     const bountyStandings = useMemo(() => {
+        if (isMystery) return [];
         if (!(Number(payoutData?.bounty_pool) > 0)) return [];
         return liveEntries
             .map(e => ({
                 entry_id: e.id,
-                player_name: e.profiles?.display_name || e.player_name || 'Player',
+                player_name: entryPlayerName(e),
                 knockouts: Number(e.bounties_collected) || 0,
                 winnings: Number(e.bounty_winnings ?? e.metadata?.bounty_winnings) || 0
             }))
             .filter(r => r.knockouts > 0 || r.winnings > 0)
             .sort((a, b) => b.winnings - a.winnings || b.knockouts - a.knockouts);
-    }, [liveEntries, payoutData]);
+    }, [isMystery, liveEntries, payoutData]);
 
-    const totalBountyWinnings = bountyStandings.reduce((s, r) => s + r.winnings, 0);
+    const totalBountyWinnings = isMystery
+        ? mysteryRows.reduce((s, r) => s + r.bounty_winnings, 0)
+        : bountyStandings.reduce((s, r) => s + r.winnings, 0);
+    const mysteryTotal = mysteryRows.reduce((sum, r) => sum + Math.round(r.total_payout * 100), 0) / 100;
+    const mysteryMoney = amount => formatTournamentCurrency(amount, tournament?.settings?.currency, {
+        decimals: Number.isInteger(amount) ? 0 : 2
+    });
     const winner = standings.find(r => r.position === 1) || null;
     const totalPaid = standings.reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
     const isCompleted = tournament?.status === 'completed';
@@ -374,6 +413,69 @@ export default function TDResults() {
         () => standings.filter(r => Number(r.amount) > 0),
         [standings]
     );
+
+    // Scan Finisher Member Card QR -> Immediately Open Their Cage Payout Sheet
+    useEffect(() => {
+        if (!tournamentId) return undefined;
+        const onHardwareScan = async (event) => {
+            if (event?.defaultPrevented) return;
+            const parsed = event?.detail;
+            if (!isMemberCardScan(parsed)) return;
+            const code = parsed.code || parsed.raw;
+            const vid = tournament?.venue_id || getVenueId();
+            if (!code || !vid) return;
+            event.preventDefault();
+            try {
+                const res = await commanderFetch('/api/commander/members/scan', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ qr_code: code, venue_id: vid, record_visit: false }),
+                });
+                const json = await readJson(res);
+                const member = apiData(json).member;
+                if (!res.ok || !json?.success || !member?.id) {
+                    playScanTone('error');
+                    setToast({ type: 'error', text: extractError(json, 'Member Card Not Recognized') });
+                    return;
+                }
+                const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim();
+                const normName = fullName.toLowerCase();
+                const targetIds = new Set([member.id, member.user_id].filter(Boolean).map(String));
+                const matched = cageRows.find((r) => (
+                    (r.player_id && targetIds.has(String(r.player_id))) ||
+                    (normName && String(r.player_name || '').trim().toLowerCase() === normName)
+                ));
+                if (!matched?.entry_id) {
+                    playScanTone('alert');
+                    setToast({ type: 'error', text: `${fullName} Does Not Have A Payable Finish In This Event` });
+                    return;
+                }
+                if (matched.projected) {
+                    playScanTone('alert');
+                    setToast({ type: 'error', text: `${fullName}'s Payout Is Still Provisional - Finalize Standings First` });
+                    return;
+                }
+                playScanTone('success');
+                setFocusedEntryTrigger({ id: matched.entry_id, nonce: Date.now() });
+                recordScanTelemetry({
+                    venueId: vid,
+                    eventType: 'payout_qr_scan',
+                    message: `Results Payout QR Focus: ${fullName} (${ordinal(matched.position)} · ${formatMoney(matched.amount)})`,
+                    memberId: member.id,
+                    metadata: { tournament_id: tournamentId, entry_id: matched.entry_id },
+                });
+                setToast({
+                    type: 'success',
+                    text: `Opened Payout Sheet For ${fullName} (${ordinal(matched.position)} · ${formatMoney(matched.amount)})`,
+                });
+            } catch {
+                playScanTone('error');
+                setToast({ type: 'error', text: 'Could Not Verify Finisher Card' });
+            }
+        };
+        window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+        return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    }, [tournamentId, tournament?.venue_id, cageRows]);
 
     // ── Finalize ──────────────────────────────────────────────────────────
     const finalize = async () => {
@@ -709,7 +811,11 @@ export default function TDResults() {
             r.projected ? 'Yes' : 'No'
         ].map(csvCell).join(','));
 
-        const csv = header + rows.join('\n') + '\n';
+        const totals = mysteryRows.length ? [
+            ['Player', 'Entries', 'Table Bounties', 'Finish Prize', 'Total Payout'],
+            ...mysteryRows.map(r => [r.player_name, r.entries, r.bounty_winnings, r.finish_prize, r.total_payout])
+        ].map(row => row.map(csvCell).join(',')).join('\n') : '';
+        const csv = header + rows.join('\n') + '\n' + (totals ? '\n' + totals + '\n' : '');
         const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -892,6 +998,17 @@ export default function TDResults() {
 
                 <div className="max-w-2xl mx-auto px-4 py-4 space-y-4">
 
+                    {tournament && (
+                        <TdLeagueContextStrip
+                            tournament={tournament}
+                            mode="results"
+                            fieldSize={liveEntries.length}
+                            payingPlaces={asArray(payoutData?.calculated_payouts).length || 3}
+                            playersRemaining={playersRemaining}
+                            standings={standings}
+                        />
+                    )}
+
                     {/* Champion */}
                     <div className="bg-gradient-to-br from-[#0A1829] to-[#132A42] border border-[#5A7590] rounded-xl p-5 text-center">
                         <Trophy className="w-8 h-8 text-[#F2F7FF] mx-auto mb-2" />
@@ -974,7 +1091,9 @@ export default function TDResults() {
                     {/* Money summary */}
                     <div className="grid grid-cols-2 gap-3">
                         <SummaryCard label="Prize Pool" value={formatMoney(payoutData?.prize_pool)} color="#F2F7FF" />
-                        <SummaryCard label="Total Awarded" value={formatMoney(totalPaid)} color="#F2F7FF" />
+                        <SummaryCard label="Total Awarded" value={isMystery
+                            ? mysteryMoney(mysteryTotal)
+                            : formatMoney(totalPaid)} color="#F2F7FF" />
                         <SummaryCard label="Collected" value={formatMoney(payoutData?.collected_pool)} />
                         <SummaryCard
                             label="Overlay"
@@ -994,7 +1113,7 @@ export default function TDResults() {
                         {Number(payoutData?.bounty_pool) > 0 && (
                             <>
                                 <SummaryCard label="Bounty Pool" value={formatMoney(payoutData?.bounty_pool)} color="#F2F7FF" />
-                                <SummaryCard label="Bounties Paid" value={formatMoney(totalBountyWinnings)} color="#F2F7FF" />
+                                <SummaryCard label="Bounties Paid" value={isMystery ? mysteryMoney(totalBountyWinnings) : formatMoney(totalBountyWinnings)} color="#F2F7FF" />
                             </>
                         )}
                     </div>
@@ -1047,12 +1166,14 @@ export default function TDResults() {
                         <CagePayoutsCard
                             tournamentId={tournamentId}
                             rows={cageRows}
+                            focusedEntryTrigger={focusedEntryTrigger}
                             setToast={setToast}
                             onRefresh={async () => { broadcastChange('tournaments'); await fetchAll(); }}
                         />
                     </div>
 
                     {/* Bounty winnings */}
+                    {isMystery && <MysteryPayoutTotals rows={mysteryRows} currency={tournament?.settings?.currency} />}
                     {bountyStandings.length > 0 && (
                         <div className="bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
                             <div className="px-4 py-2 border-b border-[#445E77] flex items-center justify-between">
@@ -1141,6 +1262,41 @@ export default function TDResults() {
                                 </div>
                             ))}
                         </div>
+                    </div>
+
+                    {/* Wave 4: Post-Event Structure Auto-Tuner Debrief */}
+                    <div className="no-print">
+                        <Wave4TdOperationsPanels
+                            mode="results"
+                            tournamentId={tournamentId}
+                            tournament={tournament}
+                            entries={liveEntries}
+                            onToast={setToast}
+                        />
+                    </div>
+
+                    {/* Wave 5: 1-Click Hendon Mob CSV / GPI JSON Official Results & Winner Media Pack */}
+                    <div className="no-print">
+                        <Wave5TdOperationsPanels
+                            mode="results"
+                            tournamentId={tournamentId}
+                            tournament={tournament}
+                            entries={liveEntries}
+                            venueName={tournament?.venue_name || 'Poker Room'}
+                            onToast={setToast}
+                        />
+                    </div>
+
+                    {/* Wave 6: 1-Click Festival Compliance & CPA Audit Binder */}
+                    <div className="no-print">
+                        <Wave6TdOperationsPanels
+                            mode="results"
+                            tournamentId={tournamentId}
+                            tournament={tournament}
+                            entries={liveEntries}
+                            venueName={tournament?.venue_name || 'Poker Room'}
+                            onToast={setToast}
+                        />
                     </div>
 
                     {/* Post-Tournament Closeout Checklist */}

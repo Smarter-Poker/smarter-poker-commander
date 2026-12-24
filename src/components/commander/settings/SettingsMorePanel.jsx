@@ -4,10 +4,13 @@
  */
 import dynamic from 'next/dynamic';
 import { ChevronRight } from 'lucide-react';
+import { homeHostCanOpen } from '../../../lib/home-games/hostScope';
 
 const ScannerHardwarePanel = dynamic(() => import('./ScannerHardwarePanel'), { ssr: false });
+const DistributionHealthCard = dynamic(() => import('../DistributionHealthCard'), { ssr: false });
 
-const RELATED_PAGES = [
+export const RELATED_PAGES = [
+  { label: 'QR Code & Poster Kit', sub: 'Printable Lobby Standees, Waitlist QR And Poker Near Me Links', href: '/commander/qr-code' },
   { label: 'Membership Plans', sub: 'Pricing For Daily, Weekly, Monthly And Yearly Access', href: '/commander/membership-plans' },
   { label: 'Game Types', sub: 'Games, Stakes, Buy-Ins And Rake', href: '/commander/game-types' },
   { label: 'Room Presets', sub: 'Saved Room Setups For A Quick Start', href: '/commander/room-presets' },
@@ -22,11 +25,15 @@ const RELATED_PAGES = [
   { label: 'System Info', sub: 'Version, Diagnostics And Health Checks', href: '/commander/system-info' },
 ];
 
-export default function SettingsMorePanel({ router, linkGridClass, linkTileClass }) {
+// A Home Game host is offered only pages their plan opens, as in the sidebar
+// and the command palette.
+export const relatedPages = (homeHost) => (homeHost ? RELATED_PAGES.filter((item) => homeHostCanOpen(item.href)) : RELATED_PAGES);
+
+export default function SettingsMorePanel({ router, linkGridClass, linkTileClass, homeHost = false }) {
   return (
     <>
       <div className={linkGridClass}>
-        {RELATED_PAGES.map((item) => (
+        {relatedPages(homeHost).map((item) => (
           <button
             type="button"
             key={item.href}
@@ -41,6 +48,7 @@ export default function SettingsMorePanel({ router, linkGridClass, linkTileClass
           </button>
         ))}
       </div>
+      <DistributionHealthCard />
       <ScannerHardwarePanel />
     </>
   );

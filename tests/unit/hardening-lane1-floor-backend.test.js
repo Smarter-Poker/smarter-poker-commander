@@ -241,7 +241,6 @@ function seedBase(overrides = {}) {
           tablet_ops: {
             default_tablet_language: 'en',
             idle_tablet_dim_minutes: 15,
-            allow_freeroll_tablet_walkup_reg: false,
             auto_print_seat_ticket: false,
             unverified_alert_minutes: 10,
             floor_alert_unverified_seats: true,
@@ -296,11 +295,21 @@ function seedBase(overrides = {}) {
   return db;
 }
 
-function broadcastPayloads() {
+function allBroadcasts() {
   return broadcastFetchSpy.mock.calls.map(([, init]) => {
     const parsed = JSON.parse(init.body);
     return parsed.messages?.[0] || parsed;
   });
+}
+
+// Table tablets and TD screens (commander-table-sync-<venue>). Dealer writes
+// also signal the wall TVs on their own channel: see tvBroadcasts().
+function broadcastPayloads() {
+  return allBroadcasts().filter((m) => !String(m.topic || '').startsWith('commander-tv-venue-'));
+}
+
+function tvBroadcasts() {
+  return allBroadcasts().filter((m) => String(m.topic || '').startsWith('commander-tv-venue-'));
 }
 
 beforeEach(() => {
@@ -758,7 +767,7 @@ describe('Lane 1.3: tvPairing, displays/status, readiness-check, floorAttention 
 // 4. dealer-scan.js (A1-H1 + A1-H4)
 // ============================================================================
 describe('Lane 1.4: pages/api/tables/dealer-scan.js (A1-H1, A1-H4)', () => {
-  it('returns 422 DEALER_RECORD_NOT_FOUND before closing outgoing rotation, compensates on insert failure, syncs current_status, and counts status=reserved', async () => {
+  it('returns 422 DEALER_RECORD_NOT_FOUND on a failed roster write before closing outgoing rotation, compensates on insert failure, syncs current_status, and counts status=reserved', async () => {
     const now = Date.now();
     const db = seedBase({
       commander_dealer_rotations: [
@@ -779,18 +788,35 @@ describe('Lane 1.4: pages/api/tables/dealer-scan.js (A1-H1, A1-H4)', () => {
     });
     const tok1 = mintTablet(VENUE_A, 1, 2);
 
-    // 1. Staff badge with NO active commander_dealers row -> 422 DEALER_RECORD_NOT_FOUND, outgoing rotation untouched!
+    // 1. Verified staff badge with NO commander_dealers row whose roster enrolment cannot be
+    //    written -> 422 DEALER_RECORD_NOT_FOUND, outgoing rotation untouched! (Since 2026-12-22 a
+    //    verified employee is enrolled on scan; only a failed roster write refuses.)
+    const origFrom = db.client.from;
+    let failRosterInsert = true;
+    db.client.from = (table) => {
+      const b = origFrom(table);
+      if (table === 'commander_dealers' && failRosterInsert) {
+        b.insert = () => ({
+          select: () => ({
+            maybeSingle: async () => ({ data: null, error: { code: 'XX000', message: 'roster write refused' } }),
+          }),
+        });
+      }
+      return b;
+    };
+    const dealerCountBefore = db.tables.commander_dealers.length;
     const missingDealer = await call(dealerScanHandler, {
       method: 'POST',
       headers: { 'x-device-credential': tok1 },
       body: { qr_code: 'DEALER-42-UMA', table_number: 1 },
     });
+    failRosterInsert = false;
     expect(missingDealer.statusCode).toBe(422);
     expect(missingDealer.body.code).toBe('DEALER_RECORD_NOT_FOUND');
+    expect(db.tables.commander_dealers.length).toBe(dealerCountBefore);
     expect(db.tables.commander_dealer_rotations[0].ended_at).toBeNull();
 
     // 2. Rotation insert fails with 23505 -> 409 AND compensates outgoing rotation back to ended_at: null!
-    const origFrom = db.client.from;
     let failInsertOnce = true;
     db.client.from = (table) => {
       const b = origFrom(table);
@@ -959,7 +985,6 @@ describe('Lane 1.6: pages/api/settings.js (tablet_ops validation, shallow merge 
           tablet_ops: {
             default_tablet_language: 'es',
             idle_tablet_dim_minutes: 25,
-            allow_freeroll_tablet_walkup_reg: true,
             auto_print_seat_ticket: true,
             unverified_alert_minutes: 12,
           },
@@ -979,7 +1004,6 @@ describe('Lane 1.6: pages/api/settings.js (tablet_ops validation, shallow merge 
     expect(desk.tablet_ops).toEqual({
       default_tablet_language: 'es',
       idle_tablet_dim_minutes: 25,
-      allow_freeroll_tablet_walkup_reg: true,
       auto_print_seat_ticket: true,
       unverified_alert_minutes: 12,
       floor_alert_unverified_seats: true,
@@ -1087,6 +1111,9 @@ describe('Lane 1.7: resolveAuditActor, broadcastTableSync parity & push-string T
       action: 'dealer_swap',
     });
     expect(broadcastPayloads().map((m) => m.payload.table_number)).toEqual([1, 2]);
+    // 2026-12-22: the same write reaches the wall TVs, once, on the channel they listen to.
+    expect(tvBroadcasts()).toHaveLength(1);
+    expect(tvBroadcasts()[0]).toMatchObject({ event: 'dealer_rotation', payload: { event: 'dealer_rotation', reason: 'dealer_swap' } });
 
     // 3. dealers/undo-push POST (Path-2 owner -> FK-safe audit + broadcastTableSync)
     broadcastFetchSpy.mockClear();
@@ -1142,6 +1169,7 @@ describe('Lane 1.7: resolveAuditActor, broadcastTableSync parity & push-string T
     });
     expect(pushRes.statusCode).toBe(200);
     expect(broadcastPayloads().at(-1)?.payload).toMatchObject({ reason: 'dealer_push_string' });
+    expect(tvBroadcasts().at(-1)).toMatchObject({ event: 'dealer_rotation', payload: { reason: 'dealer_push_string' } });
 
     // 6. dealers/rotation POST -> broadcastTableSync
     broadcastFetchSpy.mockClear();
@@ -1152,6 +1180,7 @@ describe('Lane 1.7: resolveAuditActor, broadcastTableSync parity & push-string T
     });
     expect(rotPost.statusCode).toBe(201);
     expect(broadcastPayloads().at(-1)?.payload).toMatchObject({ table_number: 1, reason: 'dealer_rotation_recorded' });
+    expect(tvBroadcasts().at(-1)).toMatchObject({ event: 'dealer_rotation', payload: { reason: 'dealer_rotation_recorded' } });
 
     // 7. dealers/rotations POST -> broadcastTableSync
     broadcastFetchSpy.mockClear();
@@ -1162,6 +1191,7 @@ describe('Lane 1.7: resolveAuditActor, broadcastTableSync parity & push-string T
     });
     expect(rotsPost.statusCode).toBe(201);
     expect(broadcastPayloads().at(-1)?.payload).toMatchObject({ table_number: 1, reason: 'dealer_rotation_assign' });
+    expect(tvBroadcasts().at(-1)).toMatchObject({ event: 'dealer_rotation', payload: { reason: 'dealer_rotation_assign' } });
 
     // 8. dealers/push-string GET strips employee_id for TV callers, preserves for staff!
     db.tables.commander_dealer_rotations = [];

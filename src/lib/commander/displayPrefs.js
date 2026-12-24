@@ -250,6 +250,10 @@ export function sanitizeTvTelemetry(raw, nowIso = new Date().toISOString()) {
     ? Math.round(driftNum)
     : null;
 
+  const gapNum = Number(raw.frame_gap_ms);
+  const frameGapMs = raw.frame_gap_ms != null && Number.isFinite(gapNum) && gapNum >= 0 ? Math.min(60000, Math.round(gapNum)) : null;
+  const motion = ['full', 'lite'].includes(raw.motion) ? raw.motion : '';
+  const gpu = typeof raw.gpu === 'string' ? raw.gpu.replace(/[^\w .,()/+-]/g, '').trim().slice(0, 60) : '';
   const fpsNum = raw.fps !== undefined && raw.fps !== null && raw.fps !== '' ? Number(raw.fps) : NaN;
   const fps = Number.isFinite(fpsNum) && fpsNum >= 0 && fpsNum <= 240 ? Number(fpsNum.toFixed(1)) : null;
   const heapNum = raw.heap_mb !== undefined && raw.heap_mb !== null && raw.heap_mb !== '' ? Number(raw.heap_mb) : NaN;
@@ -318,6 +322,9 @@ export function sanitizeTvTelemetry(raw, nowIso = new Date().toISOString()) {
     ...(announcerVoice ? { announcer_voice: announcerVoice } : {}),
     ...(lastAnnouncementAt ? { last_announcement_at: lastAnnouncementAt } : {}),
     ...(fps !== null ? { fps } : {}),
+    ...(frameGapMs !== null ? { frame_gap_ms: frameGapMs } : {}),
+    ...(motion ? { motion } : {}),
+    ...(gpu ? { gpu } : {}),
     ...(heapMb !== null ? { heap_mb: heapMb } : {}),
     ...(wsReconnects !== null ? { ws_reconnects: wsReconnects } : {}),
     ...(apiP95Ms !== null ? { api_p95_ms: apiP95Ms } : {}),
@@ -395,6 +402,18 @@ export function classifyTvHealth(device, nowMs = Date.now()) {
   if (tele.wake_lock === 'none' || tele.wake_lock === 'failed') {
     degraded = true;
     warnings.push('Wake Lock Off');
+  }
+  if (tele.receiver?.conflict && nowMs - Date.parse(tele.receiver.conflict) < 120000) {
+    degraded = true;
+    warnings.push('Possible Duplicate TV Sessions');
+  }
+  if (tele.screen_ready === false) {
+    degraded = true;
+    warnings.push('Waiting For Screen Report');
+  }
+  if (tele.health_status === 'degraded') {
+    degraded = true;
+    warnings.push('Receiver Performance Degraded');
   }
   if (tele.hdmi_connected === false) {
     degraded = true;

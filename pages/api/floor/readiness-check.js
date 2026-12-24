@@ -130,6 +130,11 @@ export function evaluateTabletFleet({
     const staleMs = Number.isFinite(lastSeenMs) ? Math.max(0, now - lastSeenMs) : null;
     const isOnline = staleMs !== null && staleMs <= OFFLINE_THRESHOLD_MS;
     const lowBattery = batteryPct !== null && batteryPct <= LOW_BATTERY_PCT_THRESHOLD && batteryCharging !== true;
+    const rawCamPerm = cfg.telemetry?.camera_permission ?? cfg.camera_permission ?? null;
+    const cameraPermission = typeof rawCamPerm === 'string' && rawCamPerm.trim() ? rawCamPerm.trim().toLowerCase() : null;
+    const cameraDenied = cameraPermission === 'denied' || cameraPermission === 'unavailable';
+    const camMetrics = cfg.telemetry?.camera_metrics && typeof cfg.telemetry.camera_metrics === 'object' ? cfg.telemetry.camera_metrics : null;
+    const slowCamera = Boolean(camMetrics && ((typeof camMetrics.avg_decode_ms === 'number' && camMetrics.avg_decode_ms > 900) || (typeof camMetrics.error_count === 'number' && camMetrics.error_count >= 3)));
     const pingRec = pings[String(hb.table_number)] || null;
 
     byKey.set(hb.pairing_id, {
@@ -144,6 +149,10 @@ export function evaluateTabletFleet({
       battery_pct: batteryPct,
       battery_charging: batteryCharging,
       low_battery: lowBattery,
+      camera_permission: cameraPermission,
+      camera_denied: cameraDenied,
+      ...(camMetrics ? { camera_metrics: camMetrics } : {}),
+      slow_camera: slowCamera,
       ping_requested_at: pingRec?.ping_requested_at || null,
     });
   }
@@ -169,6 +178,11 @@ export function evaluateTabletFleet({
 
     const batteryPct = parseBatteryPct(entry);
     const batteryCharging = parseBatteryCharging(entry);
+    const rawCamPerm = entry.telemetry?.camera_permission ?? entry.camera_permission ?? null;
+    const cameraPermission = typeof rawCamPerm === 'string' && rawCamPerm.trim() ? rawCamPerm.trim().toLowerCase() : null;
+    const cameraDenied = cameraPermission === 'denied' || cameraPermission === 'unavailable';
+    const camMetrics = entry.telemetry?.camera_metrics && typeof entry.telemetry.camera_metrics === 'object' ? entry.telemetry.camera_metrics : null;
+    const slowCamera = Boolean(camMetrics && ((typeof camMetrics.avg_decode_ms === 'number' && camMetrics.avg_decode_ms > 900) || (typeof camMetrics.error_count === 'number' && camMetrics.error_count >= 3)));
     const lastSeenMs = entry.last_heartbeat ? Date.parse(entry.last_heartbeat) : NaN;
     const staleMs = Number.isFinite(lastSeenMs) ? Math.max(0, now - lastSeenMs) : null;
     const isOnline = staleMs !== null && staleMs <= OFFLINE_THRESHOLD_MS;
@@ -187,6 +201,10 @@ export function evaluateTabletFleet({
       battery_pct: batteryPct,
       battery_charging: batteryCharging,
       low_battery: lowBattery,
+      camera_permission: cameraPermission,
+      camera_denied: cameraDenied,
+      ...(camMetrics ? { camera_metrics: camMetrics } : {}),
+      slow_camera: slowCamera,
       ping_requested_at: pingRec?.ping_requested_at || null,
     });
   }
@@ -196,12 +214,16 @@ export function evaluateTabletFleet({
   const online = details.filter((d) => d.is_online).length;
   const offline = totalPaired - online;
   const lowBattery = details.filter((d) => d.low_battery).length;
+  const cameraDeniedCount = details.filter((d) => d.camera_denied).length;
+  const slowCameraCount = details.filter((d) => d.slow_camera).length;
 
   return {
     total_paired: totalPaired,
     online,
     offline,
     low_battery: lowBattery,
+    camera_denied: cameraDeniedCount,
+    slow_camera: slowCameraCount,
     details,
   };
 }
@@ -216,6 +238,8 @@ export function computeOverallStatus({ dbLatencyMs, webpushConfigured, staffHasP
     || !roomOpen
     || tablets.offline > 0
     || tablets.low_battery > 0
+    || tablets.camera_denied > 0
+    || tablets.slow_camera > 0
   ) {
     return 'warn';
   }

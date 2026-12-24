@@ -1,3 +1,5 @@
+import { lateRegistrationIsOpen } from '../../../../src/lib/commander/registrationWindow';
+import { clockMysteryInventory } from '../../../../src/lib/commander/clockMysteryInventory';
 import { venueDisplayBrand } from '../../../../src/lib/commander/venueDisplayBrand';
 /**
  * Floor View API
@@ -19,9 +21,10 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { collectedPrizePool, collectedBountyPool, bountyPortionPerEntry } from './payout';
 import { entryBountyValue, entryBountyWinnings } from '../../../../src/lib/commander/tournamentBounty';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
-import { advanceOverdueLevel, endOverdueBreak, computeTotalPausedMs } from './clock';
+import { advanceOverdueLevel, endOverdueBreak, computeTotalPausedMs, getVenueAnnouncerConfig } from './clock';
 import { isLiveEntry } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
+import { isTableSeatPaid } from '../../../../src/lib/commander/tournamentEntryPaid';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { readTournamentRows } from '../../../../src/lib/commander/readTournamentRows';
 import { lateRegistrationFeed } from '../../../../src/lib/commander/clockExtras';
@@ -30,6 +33,11 @@ import {
   resolveTableTabletCaller,
   extractEntryVerificationFields,
 } from '../../../../src/lib/commander/tableTabletAuth';
+import {
+  evaluateTdaPenaltyAndRuling,
+} from '../../../../src/lib/commander/tournamentOperationsWave8';
+import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
+import { prizePoolCounts } from '../../../../src/lib/commander/prizePoolCounts';
 
 let _supabase = null;
 function getSupabase() {
@@ -63,7 +71,8 @@ const TOURNAMENT_COLUMNS = [
 const ENTRY_COLUMNS = [
   'id', 'player_id', 'player_name', 'status', 'table_number', 'seat_number',
   'current_chips', 'rebuy_count', 'addon_taken', 'finish_position', 'eliminated_at',
-  'payout_amount', 'payout_status', 'paid_at', 'registered_at', 'created_at', 'metadata', 'bounties_collected'
+  'payout_amount', 'payout_status', 'paid_at', 'registered_at', 'created_at', 'metadata', 'bounties_collected',
+  'payment_method', 'cashier_staff_id'
 ].join(', ');
 
 // bounty_value/bounty_winnings arrive with migration
@@ -425,7 +434,7 @@ export default async function handler(req, res) {
         ? [...new Set(entries.map(e => e.player_id).filter(Boolean))]
         : [];
       const wantsPreset = include?.has('preset');
-      const [profilesRes, dbTablesRes, presetRes] = await Promise.all([
+      const [profilesRes, dbTablesRes, presetRes, announcerConfig] = await Promise.all([
         playerIds.length > 0
           ? getSupabase()
               .from('profiles')
@@ -445,6 +454,7 @@ export default async function handler(req, res) {
         wantsPreset
           ? loadScreenClockPreset(getSupabase(), tournament, { columns: 'id,theme,display_options', tvPresetId: typeof req.query.tv_preset === 'string' ? req.query.tv_preset : null })
           : Promise.resolve({ row: undefined }),
+        getVenueAnnouncerConfig(tournament.venue_id, getSupabase()),
       ]);
 
       if (dbTablesRes.error) return res.status(503).json({ success: false, error: 'Table Configuration Unavailable' });
@@ -485,7 +495,7 @@ export default async function handler(req, res) {
             const wave4 = extractWave4SeatFlags(e);
             return {
               entry_id: e.id,
-              player_name: e.metadata?.ticket_name || avatarMap[e.player_id]?.display_name || e.player_name,
+              player_name: entryPlayerName(e, avatarMap[e.player_id]?.display_name),
               seat_number: e.seat_number,
               current_chips: e.current_chips,
               rebuy_count: e.rebuy_count || 0,
@@ -497,6 +507,7 @@ export default async function handler(req, res) {
               verified_at: ver.verified_at,
               ...(!isDeviceCaller ? { verified_by: ver.verified_by } : {}),
               pending_verification: ver.pending_verification,
+              seat_paid: isTableSeatPaid(e, tournament),
               incoming_move: wave4.incoming_move,
               incoming_move_from: wave4.incoming_move_from,
               absent_marked: wave4.absent_marked,
@@ -540,19 +551,16 @@ export default async function handler(req, res) {
       // and applied the guarantee: the advertised pool is max(collected, guarantee),
       // TableCaptain-style, so overlays display correctly.
       // Cancelled entries never paid (their money row is reversed), so they
-      // must not count toward the pool. Alternates DID pay at sign-up.
+      // must not count toward the pool, and neither does an alternate until
+      // they are seated (prizePoolCounts.js, the one rule).
       // 2026-08-21 fix: the bounty slice of a bounty/PKO buy-in is bounty
       // money, never prize money (house rule: charge = buyin + fee,
       // prize = buyin - bounty). Counting the whole buy-in as prize pool
       // double counted every bounty event. collectedPrizePool is the one
       // definition shared with payout.js, eliminate.js and clock.js.
-      const paidEntryCount = entries.filter(e => e.status !== 'cancelled').length;
-      const collectedPool = collectedPrizePool(tournament, {
-        entries: paidEntryCount, rebuys: totalRebuys, addons: totalAddons
-      });
-      const bountyPool = collectedBountyPool(tournament, {
-        entries: paidEntryCount, rebuys: totalRebuys
-      });
+      const poolCounts = prizePoolCounts(entries);
+      const collectedPool = collectedPrizePool(tournament, poolCounts);
+      const bountyPool = collectedBountyPool(tournament, poolCounts);
       const bountyPerEntry = bountyPortionPerEntry(tournament);
       const prizePool = tournament.actual_prizepool ||
         Math.max(collectedPool, tournament.guaranteed_pool || 0);
@@ -560,9 +568,8 @@ export default async function handler(req, res) {
 
       // Use the same playing level as registration, including during breaks.
       const lateRegLevels = tournament.late_registration_levels || 0;
+      const lateRegOpen = lateRegistrationIsOpen(tournament);
       const currentLevelNumber = displayPlayLevelNumber(tournament.blind_structure, tournament.current_level);
-      const lateRegOpen = tournament.status === 'running' &&
-        currentLevelNumber <= lateRegLevels;
 
       // Seat conflicts: two live players holding the same table + seat. The
       // floor has to know, otherwise the first the room hears about it is two
@@ -578,7 +585,7 @@ export default async function handler(req, res) {
         if (!e.table_number || !e.seat_number) continue;
         const key = `${e.table_number}:${e.seat_number}`;
         if (!seatOccupants.has(key)) seatOccupants.set(key, []);
-        seatOccupants.get(key).push(avatarMap[e.player_id]?.display_name || e.player_name);
+        seatOccupants.get(key).push(entryPlayerName(e, avatarMap[e.player_id]?.display_name));
       }
       const seatConflicts = [];
       for (const [key, names] of seatOccupants) {
@@ -708,7 +715,7 @@ export default async function handler(req, res) {
         const wave4 = extractWave4SeatFlags(e);
         return {
             entry_id: e.id,
-            player_name: e.metadata?.ticket_name || avatarMap[e.player_id]?.display_name || e.player_name,
+            player_name: entryPlayerName(e, avatarMap[e.player_id]?.display_name),
             ...(e.metadata?.member_id ? { member_id: e.metadata.member_id } : {}),
             user_id: e.player_id,
             status: e.status,
@@ -730,6 +737,7 @@ export default async function handler(req, res) {
             payout_amount: e.payout_amount,
             registered_at: e.registered_at || e.created_at,
             queue_position: alternatePositions.get(e.id),
+            ...(e.status === 'alternate' ? { seat_paid: isTableSeatPaid(e, tournament) } : {}),
             avatar_url: avatarMap[e.player_id]?.avatar_url || undefined,
             // Bounty state, only for tournaments that actually pay knockouts.
             // The TD needs the head value to read a PKO knockout out loud, and
@@ -757,7 +765,11 @@ export default async function handler(req, res) {
       // Each section is attached only when the caller asked for it. A caller
       // that passed no ?include gets every section, byte for byte what this
       // route has always returned.
-      const data = {};
+      const data = {
+        defaultAnnouncerVoice: announcerConfig.defaultAnnouncerVoice,
+        voiceRouting: announcerConfig.voiceRouting,
+        customPaClips: announcerConfig.customPaClips,
+      };
 
       data.tournament = {
             id: tournament.id,
@@ -808,6 +820,9 @@ export default async function handler(req, res) {
             resume_time: tournament.resume_time || null,
       };
 
+      if (isDeviceCaller && want('clock') && tournament.tournament_type === 'mystery_bounty') {
+        data.mystery_inventory = clockMysteryInventory(tournamentSettings);
+      }
       if (want('clock')) data.clock = {
             current_level: currentLevel,
             // Break rows share the array with playing levels, so the index is not
@@ -850,7 +865,7 @@ export default async function handler(req, res) {
       };
 
       if (want('stats')) data.stats = {
-            total_entries: paidEntryCount,
+            total_entries: poolCounts.entries,
             // Field count: bagged players are still in the tournament. This is
             // the number the TD reads out, the number eliminate.js derives a
             // finish position from, and the number the payout screen sizes the
@@ -899,7 +914,7 @@ export default async function handler(req, res) {
             ...(want('stacks') && !isDeviceCaller ? {
               player_stacks: remainingEntries
                 .filter(e => e.current_chips > 0)
-                .map(e => ({ name: avatarMap[e.player_id]?.display_name || e.player_name, chips: e.current_chips }))
+                .map(e => ({ name: entryPlayerName(e, avatarMap[e.player_id]?.display_name), chips: e.current_chips }))
             } : {})
       };
 
@@ -910,6 +925,8 @@ export default async function handler(req, res) {
             on_break: clockState?.on_break || false,
             // B-30: manual break countdown (null for a structure break row).
             break_ends_at: clockState?.on_break ? (clockState.break_ends_at || null) : null,
+            estimated_resume_at: tournament.status === 'paused' ? (clockState?.estimated_resume_at || null) : null,
+            final_hands: clockState?.final_hands || null,
             final_table: tournament.status === 'final_table' || clockState?.final_table === true || clockState?.pre_break_status === 'final_table',
             seat_conflicts: isDeviceCaller
               ? seatConflicts.filter((c) => Number(c.table_number) === Number(caller.tableNumber))
@@ -922,8 +939,11 @@ export default async function handler(req, res) {
       // are staff-only (omitted for paired single-table devices).
       if (!isDeviceCaller && want('alternates')) data.alternates = alternateQueue.map((e, i) => ({
             entry_id: e.id,
-            player_name: e.metadata?.ticket_name || avatarMap[e.player_id]?.display_name || e.player_name,
-            queue_position: i + 1
+            player_name: entryPlayerName(e, avatarMap[e.player_id]?.display_name),
+            avatar_url: avatarMap[e.player_id]?.avatar_url || undefined,
+            queue_position: i + 1,
+            waiting_since: e.registered_at || e.created_at || null,
+            seat_paid: isTableSeatPaid(e, tournament)
       }));
 
       if (!isDeviceCaller && want('entries')) {
@@ -941,7 +961,7 @@ export default async function handler(req, res) {
             .slice(0, 20)
             .map(e => ({
               entry_id: e.id,
-              player_name: e.metadata?.ticket_name || avatarMap[e.player_id]?.display_name || e.player_name,
+              player_name: entryPlayerName(e, avatarMap[e.player_id]?.display_name),
               finish_position: e.finish_position,
               eliminated_at: e.eliminated_at,
               payout_amount: e.payout_amount
@@ -953,6 +973,21 @@ export default async function handler(req, res) {
         if (presetRes.row !== undefined) data.preset = presetRes.row;
         if (presetRes.rule) data.preset_rule = { source: presetRes.rule.source, next_change_ms: presetRes.rule.next_change_ms };
       }
+
+      // Wave 8 telemetry: live TDA penalty orbit countdown for both staff and paired table tablets
+      const wave8State = (tournamentSettings.wave8_state && typeof tournamentSettings.wave8_state === 'object' && !Array.isArray(tournamentSettings.wave8_state))
+        ? tournamentSettings.wave8_state
+        : {};
+      const rawTdaPenalties = Array.isArray(wave8State.tda_penalties) ? wave8State.tda_penalties : [];
+      const scopedTdaPenalties = isDeviceCaller
+        ? rawTdaPenalties.filter((p) => p && Number(p.table_number) === Number(caller.tableNumber))
+        : rawTdaPenalties;
+      const tdaTablePlayers = isDeviceCaller
+        ? (Number(tableConfigs[caller.tableNumber]) || Number(tournamentSettings.table_max) || 9)
+        : (Number(tournamentSettings.table_max) || 9);
+      data.wave8_telemetry = {
+        tda_rulings: evaluateTdaPenaltyAndRuling(scopedTdaPenalties, { table_players: tdaTablePlayers }),
+      };
 
       const responseBody = { success: true, data };
       return res.status(200).json(responseBody);

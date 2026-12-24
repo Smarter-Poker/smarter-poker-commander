@@ -5,15 +5,17 @@ import clockStyles from '../../../styles/ClockGallery.module.css';
  * Configure, pair, and launch TV displays for wireless HDMI transmitters
  * Table Captain 1:1+ TV Device Pairing, Live Heartbeat Monitor & Remote Rotation Manager
  */
+import { copyText } from '../../../src/lib/commander/copyText';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Monitor, Tv, ExternalLink, Copy, CheckCircle2, Clock, Users, Trophy,
-  Megaphone, Loader2, Timer, Wifi, WifiOff, Plus, Trash2, RefreshCw,
+  Megaphone, Loader2, Timer, Plus, Trash2, RefreshCw,
   LayoutGrid, Sparkles, Sliders, Radio, XCircle, RotateCw, ShieldAlert,
-  Volume2, VolumeX, Smartphone, Cast, Globe, Eye, Play, Pause
+  Volume2, Globe, Eye, Play, Pause, Search, Camera, RotateCcw,
+  Minimize2, Maximize2, ArrowLeft
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
@@ -22,22 +24,25 @@ import SEOHead from '../../../src/components/seo/SEOHead';
 import { getVenueId } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/commanderFetch';
 import PageBar from '../../../src/components/commander/shared/PageBar';
+import CobaltWorkspace from '../../../src/components/commander/shared/CobaltWorkspace';
+import cobaltStyles from '../../../src/components/commander/displays/CobaltDisplayControls.module.css';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { clockScreenStatus } from '../../../src/lib/commander/clockScreenStatus';
 import { buildScreenUrl } from '../../../src/hooks/useDisplayHeartbeat';
 import { tableDisplayName } from '../../../src/lib/commander/tableLabel';
 import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
 import { takeoverMsLeft } from '../../../src/lib/commander/takeoverExpiry';
-import { ROTATION_SCREEN_OPTIONS, displayModeOptions } from '../../../src/lib/commander/displayHubOptions';
-import { SendToTvControl, TvScheduleEditor, modeLabel } from '../../../src/components/commander/displays/TvDeviceControls';
-import { isTvDevice, standardFor } from '../../../src/lib/commander/tvSchedule';
+import TvFleetCards, { TvFloorPlan } from '../../../src/components/commander/displays/TvFleetCards';
+import LiveTvHome from '../../../src/components/commander/displays/LiveTvHome';
+import { fleetStatus } from '../../../src/lib/commander/tvFleetStatus';
+import { SendToTvControl, modeLabel } from '../../../src/components/commander/displays/TvDeviceControls';
+import { isTvDevice } from '../../../src/lib/commander/tvSchedule';
 import useVenueTimeZone from '../../../src/hooks/useVenueTimeZone';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
-import { MANAGER_ROLES, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
+import { DISPLAY_ROLES, MANAGER_ROLES, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { isTournamentDirector } from '../../../src/lib/commander/tournamentRoles';
 import { SatinButton, SatinChip, SatinPanel } from '../../../src/components/commander/shared/Satin';
 import {
-  tvVersionStatus,
   isTvVersionOutdated,
   saveDisplayPrefs,
   classifyTvHealth,
@@ -49,6 +54,7 @@ import {
 import { STANDARD_TV_ZONES, deviceZoneOf, tvZoneLabel } from '../../../src/lib/commander/tvZones';
 import { BILINGUAL_TV_OPTIONS, normalizeBilingualTvMode } from '../../../src/lib/commander/tvBilingual';
 import { COMMANDER_HEALTH_PATH, extractVerifiedHealthVersion } from '../../../src/lib/commander/versionSkew';
+import { parseLeagueConfig } from '../../../src/lib/commander/leagueConfig';
 import { broadcastTvSignal } from '../../../src/lib/commander/tvRealtime';
 import WaitlistThemeSwatchPreview from '../../../src/components/commander/displays/WaitlistThemeSwatchPreview';
 import PublicEmbedSnippetCard from '../../../src/components/commander/displays/PublicEmbedSnippetCard';
@@ -57,11 +63,9 @@ import TvSponsorManagerPanel from '../../../src/components/commander/displays/Tv
 import TvDistanceSimulatorModal from '../../../src/components/commander/displays/TvDistanceSimulatorModal';
 import TvWallTemplatesModal from '../../../src/components/commander/displays/TvWallTemplatesModal';
 import TvCommissioningWizard from '../../../src/components/commander/displays/TvCommissioningWizard';
-import TvAudioProfileEditor from '../../../src/components/commander/displays/TvAudioProfileEditor';
-import TvClockLayoutEditor from '../../../src/components/commander/displays/TvClockLayoutEditor';
 import TvWallGridOverview from '../../../src/components/commander/displays/TvWallGridOverview';
-import TvCardPhaseBControls from '../../../src/components/commander/displays/TvCardPhaseBControls';
-import { degradedReasonLabel } from '../../../src/lib/commander/tvLiveProof';
+import TvDeviceCard from '../../../src/components/commander/displays/TvDeviceCard';
+import TvReadinessBanner from '../../../src/components/commander/displays/TvReadinessBanner';
 
 const ClockPresetStudio = dynamic(
   () => import('../clock-setup').then(module => module.ClockPresetStudio),
@@ -142,6 +146,14 @@ const TvDiagnosticsDrawer = dynamic(
   () => import('../../../src/components/commander/displays/TvDiagnosticsDrawer'),
   { ssr: false }
 );
+const TvBulkRemoveOfflineModal = dynamic(
+  () => import('../../../src/components/commander/displays/TvBulkRemoveOfflineModal'),
+  { ssr: false }
+);
+const TvRecentActivityPanel = dynamic(
+  () => import('../../../src/components/commander/displays/TvRecentActivityPanel'),
+  { ssr: false }
+);
 
 const DISPLAY_STEPS = [
   {
@@ -151,7 +163,7 @@ const DISPLAY_STEPS = [
   },
   {
     title: 'Pair Room TVs',
-    body: 'Use Pair TV Device To Search For Waiting Smart TVs On Your Room Network, Connect By 6-Character TV Code, Cast Wirelessly To Chromecast Or Google TV, Or Scan A One-Time QR Code.',
+    body: 'Use Pair TV Device To Search For Waiting Fire Sticks On Your Room Network, Connect By 6-Character TV Code, Or Scan A One-Time QR Code.',
   },
   {
     title: 'Send A Screen To A TV',
@@ -215,6 +227,8 @@ export default function DisplayManagement() {
 
   const [venueId, setVenueId] = useState(null);
   const [tournaments, setTournaments] = useState([]);
+  const [leagues, setLeagues] = useState([]);
+  const [selectedLeagueId, setSelectedLeagueId] = useState('');
   const [tables, setTables] = useState([]);
   const [devices, setDevices] = useState([]);
   const [screenFeed, setScreenFeed] = useState({ updatedAt: null, unavailable: false });
@@ -239,6 +253,8 @@ export default function DisplayManagement() {
   const [paMessage, setPaMessage] = useState('');
   const [paBusy, setPaBusy] = useState(false);
   const [highlightedDeviceId, setHighlightedDeviceId] = useState('');
+  // The everyday view is LiveTvHome. Every other control on this page is behind its Settings button.
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [serverVersion, setServerVersion] = useState('');
   const [reloadingOutdated, setReloadingOutdated] = useState(false);
   const [showLiveWallPreviews, setShowLiveWallPreviews] = useState(false);
@@ -255,11 +271,24 @@ export default function DisplayManagement() {
   });
 
   // Pair new TV device state
+  const [pairByCode, setPairByCode] = useState(false);
   const [showPairForm, setShowPairForm] = useState(false);
   const [pairTargetDevice, setPairTargetDevice] = useState(null);
   const [updatingDeviceId, setUpdatingDeviceId] = useState(null);
   const [selectedZoneFilter, setSelectedZoneFilter] = useState('');
   const [takeoverTargetZone, setTakeoverTargetZone] = useState('');
+  const [roomOpen, setRoomOpen] = useState(true);
+  const [deviceTypeFilter, setDeviceTypeFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [deviceSearch, setDeviceSearch] = useState('');
+  const [deviceSort, setDeviceSort] = useState('custom');
+  const [compactCards, setCompactCards] = useState(false);
+  const [showBulkRemoveModal, setShowBulkRemoveModal] = useState(false);
+  const [lastRemovedDevice, setLastRemovedDevice] = useState(null);
+  const [undoRemoveBusy, setUndoRemoveBusy] = useState(false);
+  const [identifyAllBusy, setIdentifyAllBusy] = useState(false);
+  const [captureAllProofBusy, setCaptureAllProofBusy] = useState(false);
+  const undoRemoveTimerRef = useRef(null);
   // Lane 2 (2026-12-11): Send To TV, Reset All TVs, Save As Standard.
   const timeZone = useVenueTimeZone();
   const [staff, setStaff] = useState(null);
@@ -273,11 +302,12 @@ export default function DisplayManagement() {
 
   // Auto-open Pair TV panel when a staff phone scans a TV's pairing QR code.
   useEffect(() => {
-    if (queryPairCode) {
+    if (queryPairCode || claimTvCode || claimTvDeviceId) {
+      setPairByCode(!queryPairCode);
       setPairTargetDevice(null);
       setShowPairForm(true);
     }
-  }, [queryPairCode]);
+  }, [queryPairCode, claimTvCode, claimTvDeviceId]);
 
   useEffect(() => {
     try {
@@ -293,6 +323,14 @@ export default function DisplayManagement() {
       setStaff(null);
       setStaffRole(null);
     }
+    try {
+      if (typeof window !== 'undefined' && window.localStorage?.getItem('commander_displays_compact_cards') === '1') {
+        setCompactCards(true);
+      }
+    } catch { /* ignore */ }
+    return () => {
+      if (undoRemoveTimerRef.current) clearTimeout(undoRemoveTimerRef.current);
+    };
   }, []);
 
   useEffect(() => {
@@ -335,12 +373,13 @@ export default function DisplayManagement() {
     }
     const opts = signal ? { signal } : {};
     try {
-      const [tournJson, tablesJson, displaysJson, statusJson, takeoverJson] = await Promise.all([
+      const [tournJson, tablesJson, displaysJson, statusJson, takeoverJson, leaguesJson] = await Promise.all([
         commanderFetchJSON(`/api/commander/tournaments?venue_id=${vid}&status=current_future&limit=500`, opts).catch(() => null),
         commanderFetchJSON(`/api/commander/tables?venue_id=${vid}`, opts).catch(() => null),
         commanderFetchJSON(`/api/commander/displays?venue_id=${vid}`, opts).catch(() => null),
         commanderFetchJSON(`/api/commander/displays/status?venue_id=${vid}`, opts).catch(() => null),
         commanderFetchJSON(`/api/commander/displays/takeover?venue_id=${vid}`, opts).catch(() => null),
+        commanderFetchJSON(`/api/commander/leagues?venue_id=${vid}&status=active&limit=20`, opts).catch(() => null),
       ]);
 
       if (signal?.aborted || read < appliedRead.current) return;
@@ -356,12 +395,26 @@ export default function DisplayManagement() {
           setTvAutomation(normalizeTvAutomation(td.tv_automation));
         }
         setLastFleetSnapshot(td.last_fleet_snapshot || null);
+        if (typeof td.room_open === 'boolean') {
+          setRoomOpen(td.room_open);
+        }
       }
 
       if (tournJson?.success) {
         const d = apiData(tournJson);
         const list = asArray(d.tournaments).length > 0 ? asArray(d.tournaments) : asArray(tournJson.data);
         setTournaments(list);
+      }
+
+      if (leaguesJson?.success) {
+        const ld = apiData(leaguesJson);
+        const rawLeagues = asArray(ld.leagues).length > 0 ? asArray(ld.leagues) : asArray(leaguesJson.leagues);
+        const realLeagues = rawLeagues.filter((l) => l?.id && !parseLeagueConfig(l.scoring_system).practice);
+        setLeagues(realLeagues);
+        setSelectedLeagueId((prev) => {
+          if (prev && realLeagues.some((l) => String(l.id) === String(prev))) return prev;
+          return realLeagues[0]?.id || '';
+        });
       }
 
       if (tablesJson?.success) {
@@ -420,18 +473,16 @@ export default function DisplayManagement() {
   };
 
   const copyUrl = async (url, successText = 'Clean TV URL Copied To Clipboard') => {
-    try {
-      if (navigator?.clipboard?.writeText) {
-        await navigator.clipboard.writeText(url);
-        setCopied(url);
-        setToast({ type: 'success', text: successText });
-        setTimeout(() => setCopied(null), 2000);
-        return;
-      }
-      throw new Error('Clipboard Unavailable');
-    } catch {
-      setToast({ type: 'error', text: 'Clipboard Blocked On Non-HTTPS Origin - Copy URL Manually' });
+    const ok = await copyText(url);
+    if (ok) {
+      setCopied(url);
+      setToast({ type: 'success', text: successText });
+      setTimeout(() => setCopied(null), 2000);
+    } else {
+      setCopied(null);
+      setToast({ type: 'error', text: 'Clipboard Unavailable. Copy Manually.' });
     }
+    return ok;
   };
 
   const openDisplay = (path) => {
@@ -869,11 +920,100 @@ export default function DisplayManagement() {
     }
   };
 
+  // Rebind a TV that lost its pairing to its existing record: same name, screen and settings.
+  const handleReconnectTv = async (dev, code) => {
+    if (!venueId || !dev?.device_id) return false;
+    try {
+      const res = await commanderFetch('/api/commander/displays/pair', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          code,
+          device_id: `tv-${String(code).toLowerCase()}`,
+          device_name: dev.device_name || '',
+          replace_device_id: dev.device_id,
+          inherit_replaced_settings: true,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, 'Could Not Reconnect This TV. Check The Code On The TV And Try Again.') });
+        if (res.status === 409) await fetchData();
+        return false;
+      }
+      setToast({ type: 'success', text: 'TV Reconnected. Its Screen Opens In A Few Seconds.' });
+      broadcastChange('displays');
+      broadcastTvSignal(venueId, 'config', { pair_code: code });
+      await fetchData();
+      return true;
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Reconnecting TV' });
+      return false;
+    }
+  };
+
+  // Add A TV: the code on the TV plus the channel it should show.
+  const handleAddTv = async ({ code, mode, eventId, name, screens }) => {
+    if (!venueId) return false;
+    const taken = new Set(devices.map((d) => String(d.device_name || '').trim().toLowerCase()));
+    let label = name;
+    for (let n = 2; taken.has(label.toLowerCase()); n += 1) label = `${name} ${n}`;
+    try {
+      const res = await commanderFetch('/api/commander/displays/pair', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          code,
+          device_id: `tv-${code.toLowerCase()}`,
+          device_name: label,
+          display_mode: mode,
+          ...(mode === 'clock' && eventId ? { clock_tournament_id: eventId } : {}),
+          ...(mode === 'rotation' && screens ? { rotation_screens: screens } : {}),
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, 'That Code Did Not Work. Check The TV And Try Again.') });
+        return false;
+      }
+      setToast({ type: 'success', text: 'TV Added. It Turns On In A Few Seconds.' });
+      clearPairingQueryParams();
+      broadcastChange('displays');
+      broadcastTvSignal(venueId, 'config', { pair_code: code });
+      await fetchData();
+      return true;
+    } catch {
+      setToast({ type: 'error', text: 'No Connection. Try Again.' });
+      return false;
+    }
+  };
+
+  const handleChangeChannel = (dev, mode, eventId = null, screens = null) => handleUpdateDeviceConfig(
+    dev.device_id,
+    {
+      display_mode: mode,
+      clock_tournament_id: mode === 'clock' ? eventId : null,
+      // Rotating always says what it rotates: the mode alone replayed whatever short list was saved.
+      ...(mode === 'rotation' && screens ? { rotation_screens: screens } : {}),
+    },
+    'Channel Changed'
+  );
+
+  // A command only reaches a TV that is checking in. Say so instead of reporting it sent.
+  const tvIsReachable = (dev) => fleetStatus(dev, screenFeed.unavailable, timeZone).state !== 'Offline';
+  const NOT_REACHABLE_TEXT = 'This TV Is Not Connected, So Nothing Was Sent. Open Commander TV On Its Fire Stick, Or Press Reconnect And Enter The Code On The TV.';
+
   const handleForceReloadTv = async (dev) => {
+    if (!tvIsReachable(dev)) {
+      setToast({ type: 'error', text: NOT_REACHABLE_TEXT });
+      return;
+    }
     await handleUpdateDeviceConfig(
       dev.device_id,
       { force_reload: true },
-      `Force Reload Sent To ${dev.device_name || dev.device_id}`
+      `Reloading ${dev.device_name || dev.device_id} Now`
     );
   };
 
@@ -908,13 +1048,15 @@ export default function DisplayManagement() {
 
   const CONFLICT_TOAST = 'Modified By Another Manager. Refreshing Device Settings.';
   const isConcurrentConflict = (res, json) =>
-    res?.status === 409 || json?.error?.code === 'CONCURRENT_MODIFICATION';
+    (res?.status === 409 && json?.error?.code !== 'TV_LOCKED') || json?.error?.code === 'CONCURRENT_MODIFICATION';
 
   const handleUpdateDeviceConfig = async (deviceId, updates, successText = 'TV Display Configuration Updated') => {
     if (deviceInFlight.current) return;
     deviceInFlight.current = true;
     setUpdatingDeviceId(deviceId);
     const matchedDev = devices.find((d) => d.device_id === deviceId);
+    const versioned = Number.isInteger(matchedDev?.assignment_version)
+      && (updates.assignment_locked !== undefined || updates.display_mode !== undefined);
     const payload = matchedDev?.updated_at && !Object.prototype.hasOwnProperty.call(updates, 'expected_updated_at')
       ? { ...updates, expected_updated_at: matchedDev.updated_at }
       : updates;
@@ -922,7 +1064,7 @@ export default function DisplayManagement() {
       const res = await commanderFetch(`/api/commander/displays/${encodeURIComponent(deviceId)}/config`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(versioned ? { ...payload, expected_assignment_version: matchedDev.assignment_version } : payload),
       });
       const json = await res.json().catch(() => null);
       if (isConcurrentConflict(res, json)) {
@@ -954,6 +1096,10 @@ export default function DisplayManagement() {
   };
 
   const handleIdentifyTv = async (dev) => {
+    if (!tvIsReachable(dev)) {
+      setToast({ type: 'error', text: NOT_REACHABLE_TEXT });
+      return;
+    }
     await handleUpdateDeviceConfig(
       dev.device_id,
       { identify: true },
@@ -1045,13 +1191,61 @@ export default function DisplayManagement() {
     );
   };
 
-  const focusDeviceCard = (deviceId) => {
-    if (typeof document === 'undefined' || !deviceId) return;
-    const el = document.getElementById(`tv-card-${deviceId}`);
-    if (el && typeof el.scrollIntoView === 'function') {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  const swapScreens = async (first, second) => {
+    if (!second || deviceInFlight.current) return;
+    const ok = await requestConfirm({
+      title: 'Swap TV Screens',
+      message: `Swap ${first.device_name || first.device_id} (${modeLabel(first.display_mode)}) And ${second.device_name || second.device_id} (${modeLabel(second.display_mode)})? Hardware Settings Stay In Place.`,
+      confirmLabel: 'Swap Screens',
+    });
+    if (!ok || deviceInFlight.current) return;
+    deviceInFlight.current = true;
+    setUpdatingDeviceId(first.device_id);
+    try {
+      const res = await commanderFetch('/api/commander/displays/zones', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, action: 'swap_screens', first: first.id, second: second.id,
+          first_version: first.assignment_version, second_version: second.assignment_version }),
+      });
+      const json = await res.json();
+      if (res.ok && json?.success) {
+        setToast({ type: 'success', text: 'Screen Assignments Swapped. Check Both Reports.' });
+        broadcastChange('displays');
+        for (const dev of [first, second]) broadcastTvSignal(venueId, 'config', { device_id: dev.device_id });
+      } else setToast({ type: 'error', text: extractError(json, 'Could Not Swap Screens') });
+    } catch {
+      setToast({ type: 'error', text: 'Swap Unconfirmed. Check Both Assignments Before Retrying.' });
+    } finally {
+      await fetchData();
+      deviceInFlight.current = false;
+      setUpdatingDeviceId(null);
     }
   };
+
+  const focusDeviceCard = (deviceId) => {
+    if (typeof document === 'undefined' || !deviceId) return;
+    setAdvancedOpen(true);
+    setSelectedZoneFilter('');
+    setDeviceTypeFilter('all');
+    setStatusFilter('all');
+    setDeviceSearch('');
+    setHighlightedDeviceId(deviceId);
+    // Two frames: the folded section has to open before its card can be scrolled to.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const el = document.getElementById(`tv-card-${deviceId}`);
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }));
+  };
+
+  const wantsAdvanced = router.query.advanced === '1' || Boolean(focusDeviceParam);
+  useEffect(() => {
+    if (wantsAdvanced || lastRemovedDevice) { setAdvancedOpen(true); return; }
+    // Links to one of the detailed sections open Settings; the TV list itself is the everyday view.
+    const hash = typeof window !== 'undefined' ? window.location.hash : '';
+    if (hash.startsWith('#display-') && hash !== '#display-devices') setAdvancedOpen(true);
+  }, [wantsAdvanced, lastRemovedDevice]);
 
   // A schedule save answers its own editor (inline result) as well as a toast.
   const patchDeviceQuiet = async (deviceId, updates) => {
@@ -1187,6 +1381,13 @@ export default function DisplayManagement() {
     }
   };
 
+  const closeSettings = () => {
+    setLastRemovedDevice(null);
+    setAdvancedOpen(false);
+    window.scrollTo(0, 0);
+    router.replace('/commander/displays', undefined, { shallow: true }).catch(() => {});
+  };
+
   const clearPairingQueryParams = useCallback(() => {
     if (queryPairCode || claimTvCode || claimTvDeviceId) {
       router.replace('/commander/displays', undefined, { shallow: true }).catch(() => {});
@@ -1264,14 +1465,16 @@ export default function DisplayManagement() {
     }
   };
 
-  const handleRemoveDevice = async (deviceId, deviceName) => {
+  const handleRemoveDevice = async (deviceId, deviceName, isTv = true) => {
     const ok = await requestConfirm({
       title: 'Remove TV Device',
-      message: `Remove ${deviceName || deviceId}? Its Playlist And Assignment Are Deleted. The TV Keeps Showing Its Current Screen Until It Is Paired Again.`,
-      confirmLabel: 'Remove Device',
+      message: `Permanently Remove ${deviceName || deviceId} From This Room? Its Saved Settings, Playlist, And Signed Access Are Deleted Immediately.`,
+      confirmLabel: isTv ? 'Remove TV' : 'Remove Device',
       destructive: true,
+      timeoutMs: 30000,
     });
     if (!ok) return;
+    const removedSnapshot = devices.find((d) => d.device_id === deviceId) || null;
     setUpdatingDeviceId(deviceId);
     try {
       const res = await commanderFetch(`/api/commander/displays/${encodeURIComponent(deviceId)}/config`, {
@@ -1280,7 +1483,38 @@ export default function DisplayManagement() {
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.success) {
         setToast({ type: 'error', text: extractError(json, 'Failed To Remove TV Device') });
+        if (res.status === 404) {
+          setDevices((prev) => prev.filter((d) => d.device_id !== deviceId));
+          await fetchData();
+        }
       } else {
+        setDevices((prev) => {
+          const remaining = prev.filter((d) => d.device_id !== deviceId);
+          if (selectedZoneFilter) {
+            const hasRemainingInZone = remaining.some((d) => {
+              const z = deviceZoneOf(d);
+              return selectedZoneFilter === '__unassigned__' ? !z : z === selectedZoneFilter;
+            });
+            if (!hasRemainingInZone) setSelectedZoneFilter('');
+          }
+          return remaining;
+        });
+        if (diagnosticsDeviceId === deviceId) setDiagnosticsDeviceId('');
+        if (commissioningDevice?.device_id === deviceId) setCommissioningDevice(null);
+        if (pairTargetDevice?.device_id === deviceId) {
+          setPairTargetDevice(null);
+          setShowPairForm(false);
+        }
+        if (highlightedDeviceId === deviceId) setHighlightedDeviceId('');
+        if (removedSnapshot) {
+          if (undoRemoveTimerRef.current) clearTimeout(undoRemoveTimerRef.current);
+          setLastRemovedDevice(removedSnapshot);
+          undoRemoveTimerRef.current = setTimeout(() => {
+            setLastRemovedDevice(null);
+          }, 15000);
+        }
+        broadcastChange('displays');
+        if (venueId) broadcastTvSignal(venueId, 'config', { device_id: deviceId, removed: true, unpaired: true });
         setToast({ type: 'success', text: `${deviceName || 'Display'} Removed` });
         await fetchData();
       }
@@ -1289,6 +1523,122 @@ export default function DisplayManagement() {
     } finally {
       setUpdatingDeviceId(null);
     }
+  };
+
+  const handleUndoRemoveDevice = async () => {
+    if (!lastRemovedDevice || !venueId || undoRemoveBusy) return;
+    setUndoRemoveBusy(true);
+    const snap = lastRemovedDevice;
+    try {
+      const res = await commanderFetch('/api/commander/displays', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          device_id: snap.device_id,
+          device_name: snap.device_name || snap.device_id,
+          device_type: snap.device_type || 'tv',
+          display_mode: snap.display_mode || 'rotation',
+          rotation_screens: asArray(snap.rotation_screens).length > 0 ? asArray(snap.rotation_screens) : ['waitlist', 'high_hand', 'promotions'],
+          rotation_interval: Number(snap.rotation_interval) || 30,
+          clock_tournament_id: snap.clock_tournament_id || null,
+          restore_config: snap.config && typeof snap.config === 'object' ? snap.config : undefined,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, 'Failed To Restore Removed TV') });
+      } else {
+        if (undoRemoveTimerRef.current) clearTimeout(undoRemoveTimerRef.current);
+        setLastRemovedDevice(null);
+        broadcastChange('displays');
+        setToast({ type: 'success', text: `${snap.device_name || snap.device_id} Restored` });
+        await fetchData();
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Restoring Removed TV' });
+    } finally {
+      setUndoRemoveBusy(false);
+    }
+  };
+
+  const handleBulkRemoved = async (removedIds = []) => {
+    const idSet = new Set(asArray(removedIds));
+    setDevices((prev) => prev.filter((d) => !idSet.has(d.device_id)));
+    if (diagnosticsDeviceId && idSet.has(diagnosticsDeviceId)) setDiagnosticsDeviceId('');
+    if (commissioningDevice && idSet.has(commissioningDevice.device_id)) setCommissioningDevice(null);
+    if (pairTargetDevice && idSet.has(pairTargetDevice.device_id)) {
+      setPairTargetDevice(null);
+      setShowPairForm(false);
+    }
+    if (highlightedDeviceId && idSet.has(highlightedDeviceId)) setHighlightedDeviceId('');
+    await fetchData();
+  };
+
+  const handleIdentifyAllTvs = async () => {
+    if (!venueId || identifyAllBusy || !canOperateTakeovers) return;
+    setIdentifyAllBusy(true);
+    try {
+      const res = await commanderFetch('/api/commander/displays/takeover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, action: 'identify_all' }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, 'Failed To Identify All TVs') });
+      } else {
+        const count = Number(apiData(json).targeted) || tvList.length;
+        broadcastTvSignal(venueId, 'identify', { duration_ms: 10000 });
+        setToast({ type: 'success', text: `Identify Flash Sent To ${count} Room ${count === 1 ? 'TV' : 'TVs'}` });
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Identifying All TVs' });
+    } finally {
+      setIdentifyAllBusy(false);
+    }
+  };
+
+  const handleCaptureAllProof = async () => {
+    if (!venueId || captureAllProofBusy || !canOperateTakeovers) return;
+    setCaptureAllProofBusy(true);
+    try {
+      const res = await commanderFetch('/api/commander/displays/takeover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, action: 'capture_all_proof' }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, 'Failed To Capture Live Proofs') });
+      } else {
+        const count = Number(apiData(json).targeted) || 0;
+        broadcastTvSignal(venueId, 'config', { proof_requested: true });
+        setToast({
+          type: 'success',
+          text: count > 0
+            ? `Live Proof Requested From ${count} Online ${count === 1 ? 'TV' : 'TVs'}`
+            : 'No Online TVs Available For Live Proof Capture',
+        });
+        setTimeout(() => { fetchData(); }, 3500);
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Requesting Live Proofs' });
+    } finally {
+      setCaptureAllProofBusy(false);
+    }
+  };
+
+  const handleToggleCompactCards = () => {
+    setCompactCards((prev) => {
+      const next = !prev;
+      try {
+        if (typeof window !== 'undefined') {
+          window.localStorage?.setItem('commander_displays_compact_cards', next ? '1' : '0');
+        }
+      } catch { /* ignore */ }
+      return next;
+    });
   };
 
   const toggleDeviceScreen = (dev, screenVal) => {
@@ -1300,15 +1650,118 @@ export default function DisplayManagement() {
     handleUpdateDeviceConfig(dev.device_id, { rotation_screens: next });
   };
 
+  const handleReorderPlaylist = (dev, fromIndex, delta) => {
+    const current = [...asArray(dev.rotation_screens)];
+    const toIndex = fromIndex + delta;
+    if (fromIndex < 0 || toIndex < 0 || toIndex >= current.length) return;
+    const [moved] = current.splice(fromIndex, 1);
+    current.splice(toIndex, 0, moved);
+    handleUpdateDeviceConfig(
+      dev.device_id,
+      { rotation_screens: current },
+      `${dev.device_name || 'TV'} Slide Order Updated`
+    );
+  };
+
   const combinedTournamentId = selectedTournamentId || activeTournaments[0]?.id || '';
   const onlineCount = devices.filter(d => d.is_online).length;
   const offlineCount = devices.length - onlineCount;
   const tvList = devices.filter(isTvDevice);
-  const outdatedTvCount = tvList.filter(d => isTvVersionOutdated(d.config?.telemetry?.app_version, serverVersion)).length;
+  const tabletCount = devices.length - tvList.length;
+  const outdatedTvCount = tvList.filter(d => isTvVersionOutdated(d.config?.telemetry?.build_sha || d.config?.telemetry?.app_version, serverVersion)).length;
   const outdatedApkCount = tvList.filter(d => isFireTvApkOutdated(d.config?.telemetry?.native_app_version)).length;
   const canaryTvCount = tvList.filter(d => d.config?.is_canary === true).length;
   const canOperateTakeovers = !staffRole || SUPERVISOR_ROLES.includes(staffRole);
   const canResetTvs = !staffRole || MANAGER_ROLES.includes(staffRole);
+  const canManageDisplays = !staffRole || DISPLAY_ROLES.includes(staffRole);
+
+  const visibleDevices = useMemo(() => {
+    const q = deviceSearch.trim().toLowerCase();
+    const filtered = devices.filter((dev) => {
+      if (selectedZoneFilter) {
+        const z = deviceZoneOf(dev);
+        if (selectedZoneFilter === '__unassigned__' ? Boolean(z) : z !== selectedZoneFilter) return false;
+      }
+      const tvFlag = isTvDevice(dev);
+      if (deviceTypeFilter === 'tv' && !tvFlag) return false;
+      if (deviceTypeFilter === 'tablet' && tvFlag) return false;
+      if (statusFilter === 'online' && !dev.is_online) return false;
+      if (statusFilter === 'offline' && dev.is_online) return false;
+      if (statusFilter === 'degraded' && classifyTvHealth(dev).status !== 'degraded') return false;
+      if (statusFilter === 'outdated') {
+        const sha = dev.config?.telemetry?.build_sha || dev.config?.telemetry?.app_version || '';
+        const isOut = isTvVersionOutdated(sha, serverVersion) || isFireTvApkOutdated(dev.config?.telemetry?.native_app_version);
+        if (!tvFlag || !isOut) return false;
+      }
+      if (q) {
+        const hay = `${dev.device_name || ''} ${dev.device_id || ''} ${dev.config?.location_note || ''} ${dev.config?.zone || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const sorted = [...filtered];
+    const orderNum = (d, fallbackIdx) => (
+      Number.isFinite(Number(d?.config?.sort_order)) ? Number(d.config.sort_order) : 10000 + fallbackIdx
+    );
+    const baseIndex = new Map(devices.map((d, i) => [d.device_id, i]));
+    if (deviceSort === 'custom') {
+      sorted.sort((a, b) => orderNum(a, baseIndex.get(a.device_id) || 0) - orderNum(b, baseIndex.get(b.device_id) || 0));
+    } else if (deviceSort === 'online') {
+      sorted.sort((a, b) => Number(Boolean(b.is_online)) - Number(Boolean(a.is_online)) || String(a.device_name || a.device_id).localeCompare(String(b.device_name || b.device_id)));
+    } else if (deviceSort === 'offline') {
+      sorted.sort((a, b) => Number(Boolean(a.is_online)) - Number(Boolean(b.is_online)) || String(a.device_name || a.device_id).localeCompare(String(b.device_name || b.device_id)));
+    } else if (deviceSort === 'name') {
+      sorted.sort((a, b) => String(a.device_name || a.device_id).localeCompare(String(b.device_name || b.device_id)));
+    } else if (deviceSort === 'last_seen') {
+      sorted.sort((a, b) => (Date.parse(b.last_heartbeat || '') || 0) - (Date.parse(a.last_heartbeat || '') || 0));
+    }
+    return sorted;
+  }, [devices, selectedZoneFilter, deviceTypeFilter, statusFilter, deviceSearch, deviceSort, serverVersion]);
+
+  const hasActiveDeviceFilter = Boolean(
+    selectedZoneFilter || deviceTypeFilter !== 'all' || statusFilter !== 'all' || deviceSearch.trim()
+  );
+
+  const handleClearDeviceFilters = () => {
+    setSelectedZoneFilter('');
+    setDeviceTypeFilter('all');
+    setStatusFilter('all');
+    setDeviceSearch('');
+  };
+
+  const handleReorderDevice = async (deviceId, direction) => {
+    if (hasActiveDeviceFilter) return;
+    const idx = visibleDevices.findIndex((d) => d.device_id === deviceId);
+    const swapIdx = idx + direction;
+    if (idx < 0 || swapIdx < 0 || swapIdx >= visibleDevices.length) return;
+    const reordered = [...visibleDevices];
+    const [moved] = reordered.splice(idx, 1);
+    reordered.splice(swapIdx, 0, moved);
+    const orderUpdates = reordered
+      .map((dev, i) => ({ dev, nextOrder: i + 1 }))
+      .filter(({ dev, nextOrder }) => Number(dev?.config?.sort_order) !== nextOrder);
+    if (orderUpdates.length === 0) return;
+    setUpdatingDeviceId(deviceId);
+    try {
+      await Promise.all(
+        orderUpdates.map((item) =>
+          commanderFetch(`/api/commander/displays/${encodeURIComponent(item.dev.device_id)}/config`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sort_order: item.nextOrder }),
+          })
+        )
+      );
+      setDeviceSort('custom');
+      setToast({ type: 'success', text: 'TV Wall Order Saved' });
+      await fetchData();
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Saving TV Wall Order' });
+    } finally {
+      setUpdatingDeviceId(null);
+    }
+  };
   const formatSeen = (iso) => {
     const t = iso ? new Date(iso) : null;
     if (!t || Number.isNaN(t.getTime())) return null;
@@ -1331,6 +1784,8 @@ export default function DisplayManagement() {
     },
   });
 
+  const simpleView = !clockOnly && !advancedOpen;
+
   return (
     <CommanderLayout title={clockOnly ? 'Tournament Clocks' : 'TV Displays'} backHref={clockOnly ? '/commander/dashboard?card=tournaments' : '/commander/dashboard?card=displays'}>
       <SEOHead
@@ -1338,30 +1793,42 @@ export default function DisplayManagement() {
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
+      <CobaltWorkspace section="displays" navigation={!clockOnly && advancedOpen} className={cobaltStyles.workspace}>
+        {simpleView && (
+          <LiveTvHome devices={tvList} events={activeTournaments} timeZone={timeZone} loading={loading}
+            unavailable={screenFeed.unavailable} busy={Boolean(updatingDeviceId)} editable={canManageDisplays}
+            initialCode={claimTvCode || queryPairCode}
+            onChannel={handleChangeChannel} onAdd={handleAddTv} onReconnect={handleReconnectTv}
+            onSettings={() => { setAdvancedOpen(true); window.scrollTo(0, 0); }} onAddClosed={clearPairingQueryParams} />
+        )}
+        {!clockOnly && !simpleView && (
+          <div className="px-4 pt-2">
+            <SatinButton variant="primary" size="lg" className="inline-flex min-h-[52px] items-center gap-2 px-5 text-base font-bold" onClick={closeSettings}>
+              <ArrowLeft size={20} aria-hidden="true" /> Back To Live TVs
+            </SatinButton>
+          </div>
+        )}
 
-        <PageBar
+        {!simpleView && <PageBar
           title={clockOnly ? "Tournament Clocks" : "Display Management"}
           summary={clockOnly ? 'Create Clock Presets, Preview Events And Manage Tournament Screens.' : 'Choose A Screen, Preview It, Or Copy Its TV Link. Pair A Device To Control It Remotely.'}
           steps={clockOnly ? CLOCK_STEPS : DISPLAY_STEPS}
           className="px-4 pt-2 pb-1"
         >
-          {!clockOnly && venueId && <AutomationPauseBanner venueId={venueId} staff={staff} onNotify={setToast} />}
-        </PageBar>
+          {!clockOnly && <nav aria-label="TV Display Sections" className="grid grid-cols-2 sm:grid-cols-4 gap-2 w-full">
+            {[
+              ['display-devices', 'My TVs', Tv],
+              ['display-boards', 'Screens', Monitor],
+              ['display-automation', 'Automation', Timer],
+              ['display-settings', 'Settings', LayoutGrid],
+            ].map(([id, label, Icon]) => (
+              <a key={id} href={`#${id}`} data-variant="secondary" className="cmd-satin-btn flex items-center justify-center gap-1.5 text-center text-xs font-semibold min-h-[44px] px-1">
+                <Icon size={16} aria-hidden="true" />{label}
+              </a>
+            ))}
+          </nav>}
+        </PageBar>}
 
-        {!clockOnly && <nav aria-label="TV Display Sections" className="mx-4 mb-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-          {[
-            ['Connected Devices', '#display-devices', 'Pair TVs And Set Playlists'],
-            ['Room Screens', '#display-boards', 'Waitlist, Announcements And More'],
-            ['Tournament Clocks', '#display-clocks', 'Find A Clock By Event'],
-            ['Combined Screens', '#display-combined', 'Show Multiple Boards Together'],
-          ].map(([label, href, description]) => (
-            <a key={href} href={href} className="rounded-xl border border-[#445E77] bg-[#0A1829] px-4 py-3 focus-visible:outline focus-visible:outline-[#1054AE]">
-              <span className="block font-bold text-[#F2F7FF]">{label}</span>
-              <span className="block text-xs text-[#BDD0E2]">{description}</span>
-            </a>
-          ))}
-        </nav>}
         {toast && (
           <div className="fixed top-24 right-4 left-4 sm:left-auto sm:max-w-sm z-[9999]">
             <div role={toast.type === 'success' ? 'status' : 'alert'} className={`rounded-xl px-4 py-3 text-sm font-semibold border bg-[#0A1829] shadow-2xl ${
@@ -1374,9 +1841,595 @@ export default function DisplayManagement() {
           </div>
         )}
 
+        {!simpleView && <>
         {!clockOnly && <>
-        {/* Room-Wide TV Takeover & Fleet Control */}
+        {(activeEmergency?.id || activeTakeover?.id) && <a href="#display-automation" className="block px-4 pb-3 font-semibold">{activeEmergency?.id ? 'Emergency Notice Active' : 'Takeover Active'} · Room-Wide TV Controls</a>}
+        {/* Connected TVs & Devices — Table Captain Device Pairing & Remote Playlist Manager */}
         <div className="px-4 pb-4">
+          <div id="display-devices" className="scroll-mt-24 flex flex-wrap items-center justify-between gap-2 mb-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider">
+                Connected TVs &amp; Devices
+              </h2>
+              <div data-cobalt-metrics="" className="flex flex-wrap gap-2 text-xs text-[#BDD0E2] font-semibold">
+                {loading ? 'Loading...' : screenFeed.unavailable ? 'Device Status Unavailable' : <>
+                  <span>{tvList.length} Paired {tvList.length === 1 ? 'TV' : 'TVs'}</span>
+                  {tabletCount > 0 && <span>{tabletCount} Other {tabletCount === 1 ? 'Device' : 'Devices'}</span>}
+                  <span>{onlineCount}/{devices.length} Online</span>
+                  {offlineCount > 0 && <span data-testid="tv-offline-count" className="text-[#FFAAAA]">{offlineCount} Offline</span>}
+                  {outdatedTvCount > 0 && <span>TV Updates Available ({outdatedTvCount})</span>}
+                </>}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <SatinButton variant="secondary"
+                onClick={() => fetchData()}
+                className="px-2.5 py-1.5 rounded-lg text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5 active:bg-[#1B3753]"
+                aria-label="Refresh Devices"
+              >
+                <RefreshCw className="w-3.5 h-3.5" /> Refresh
+              </SatinButton>
+              <SatinButton variant="primary"
+                aria-expanded={showPairForm}
+                disabled={!canManageDisplays}
+                title={!canManageDisplays ? 'Display Management Requires Owner, Manager, Floor, Or Brush Role' : undefined}
+                onClick={() => {
+                  if (showPairForm && !pairTargetDevice) {
+                    setShowPairForm(false);
+                    clearPairingQueryParams();
+                  } else {
+                    setPairByCode(false);
+                    setPairTargetDevice(null);
+                    setShowPairForm(true);
+                  }
+                }}
+                className="px-3 py-1.5 rounded-lg text-white text-xs font-semibold flex items-center gap-1.5 active:bg-[#0A4AA8]"
+              >
+                <Plus className="w-3.5 h-3.5" /> Pair TV Device
+              </SatinButton>
+            </div>
+          </div>
+
+          {showPairForm && (
+            <div className="mb-3">
+              {!pairTargetDevice && (
+                <div className="mb-2 space-y-2">
+                  <p className="text-sm text-[#BDD0E2]">Open Commander TV On Each Fire Stick. Use Its Own Code To Add A Separate TV.</p>
+                  <div className="flex flex-wrap gap-2">
+                    <SatinChip selected={!pairByCode} onClick={() => setPairByCode(false)}>Find A TV</SatinChip>
+                    <SatinChip selected={pairByCode} onClick={() => setPairByCode(true)}>Enter TV Code</SatinChip>
+                  </div>
+                </div>
+              )}
+              {pairByCode && !pairTargetDevice ? (
+                <PairTvByCodeBar activeTournaments={activeTournaments}
+                  venueId={venueId}
+                  devices={devices}
+                  initialCode={claimTvCode}
+                  initialDeviceId={claimTvDeviceId}
+                  onPaired={async () => {
+                    clearPairingQueryParams();
+                    await fetchData();
+                  }}
+                  onCommission={(pairedDev) => setCommissioningDevice(pairedDev)}
+                  onToast={setToast}
+                  onCopy={copyUrl}
+                />
+              ) : (
+                <TvPairingPanel
+                  venueId={venueId}
+                  baseUrl={getBaseUrl()}
+                  existingDeviceCount={devices.length}
+                  activeTournaments={activeTournaments}
+                  initialCode={queryPairCode}
+                  targetDevice={pairTargetDevice}
+                  onClose={() => {
+                    setShowPairForm(false);
+                    setPairTargetDevice(null);
+                    clearPairingQueryParams();
+                  }}
+                  onPaired={async () => {
+                    clearPairingQueryParams();
+                    await fetchData();
+                  }}
+                  onCopyUrl={copyUrl}
+                  onToast={setToast}
+                />
+              )}
+            </div>
+          )}
+
+          {tvList.length > 0 && <TvFleetCards devices={tvList} tournaments={tournaments} active={activeTournaments}
+            tables={tables} timeZone={timeZone} unavailable={screenFeed.unavailable} busy={Boolean(updatingDeviceId)}
+            manager={MANAGER_ROLES.includes(staffRole)} editable={canManageDisplays} formatSeen={formatSeen}
+            focus={focusDeviceCard} identify={handleIdentifyTv} diagnose={setDiagnosticsDeviceId}
+            capture={handleRequestLiveProof} update={handleUpdateDeviceConfig} swap={swapScreens}
+            reload={handleForceReloadTv} reconnect={handleReconnectTv} />}
+          {!loading && !screenFeed.unavailable && tvList.length < 2 && (
+            <p className="text-sm mb-3 text-[#BDD0E2]">Missing A TV? A Standalone Clock Link Does Not Pair A Fire Stick. Open Commander TV Or commander.smarter.poker/tv On That Stick And Pair Its Own Code.</p>
+          )}
+          <section id="display-settings" data-testid="tv-advanced" className="scroll-mt-24 mb-3" aria-label="Advanced TV Settings">
+          <TvFloorPlan devices={tvList} tables={tables} focus={focusDeviceCard} />
+          <details className="cmd-hub-group mb-3" data-testid="tv-tools">
+            <summary className="cursor-pointer py-2 font-semibold text-sm">Wall Previews &amp; Device Tools</summary>
+            <div className="flex flex-wrap items-center gap-2">
+              {tvList.length > 0 && (
+                <SatinButton
+                  variant={showLiveWallPreviews ? 'primary' : 'secondary'}
+                  size="sm"
+                  data-testid="toggle-live-wall-previews"
+                  aria-pressed={showLiveWallPreviews}
+                  onClick={() => setShowLiveWallPreviews((v) => !v)}
+                  className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                  {showLiveWallPreviews ? 'Hide Live Wall Previews' : 'Show Live Wall Previews'}
+                </SatinButton>
+              )}
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                data-testid="open-distance-simulator-btn"
+                onClick={() => setShowDistanceSim(true)}
+                className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+              >
+                <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                Distance Legibility Preview
+              </SatinButton>
+              {canResetTvs && (
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  data-testid="open-wall-templates-btn"
+                  disabled={!venueId}
+                  onClick={() => setShowWallTemplates(true)}
+                  className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
+                  Wall Templates
+                </SatinButton>
+              )}
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                disabled={outdatedTvCount === 0 || reloadingOutdated || !venueId}
+                title={outdatedTvCount === 0 ? 'All Paired TVs Are Running The Current Build' : `Reload ${outdatedTvCount} Outdated TVs`}
+                onClick={handleReloadOutdatedTvs}
+                className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+              >
+                <RotateCw className={`w-3.5 h-3.5 ${reloadingOutdated ? 'animate-spin' : ''}`} aria-hidden="true" />
+                Reload Outdated TVs{outdatedTvCount > 0 ? ` (${outdatedTvCount})` : ''}
+              </SatinButton>
+              {tvList.length > 0 && (
+                <>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    data-testid="identify-all-tvs-btn"
+                    disabled={identifyAllBusy || !venueId || !canOperateTakeovers}
+                    title={!canOperateTakeovers ? 'Owners, Managers, And Floor Supervisors Only' : 'Flash Every Room TV With Its Name For 10 Seconds'}
+                    onClick={handleIdentifyAllTvs}
+                    className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    {identifyAllBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Tv className="w-3.5 h-3.5" aria-hidden="true" />}
+                    {identifyAllBusy ? 'Identifying...' : 'Identify All TVs'}
+                  </SatinButton>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    data-testid="capture-all-proofs-btn"
+                    disabled={captureAllProofBusy || onlineCount === 0 || !venueId || !canOperateTakeovers}
+                    title={!canOperateTakeovers ? 'Owners, Managers, And Floor Supervisors Only' : 'Capture Live Proof From Every Online TV'}
+                    onClick={handleCaptureAllProof}
+                    className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    {captureAllProofBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Camera className="w-3.5 h-3.5" aria-hidden="true" />}
+                    {captureAllProofBusy ? 'Capturing...' : 'Capture All Proofs'}
+                  </SatinButton>
+                </>
+              )}
+              {canResetTvs && offlineCount > 0 && (
+                <SatinButton
+                  variant="danger"
+                  size="sm"
+                  data-testid="open-bulk-remove-offline-btn"
+                  disabled={!venueId}
+                  onClick={() => setShowBulkRemoveModal(true)}
+                  className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  {`Remove Offline TVs (${offlineCount})`}
+                </SatinButton>
+              )}
+            </div>
+
+            {devices.length > 0 && (
+              <TvWallGridOverview
+                devices={devices}
+                venueId={venueId}
+                serverVersion={serverVersion}
+                selectedZone={selectedZoneFilter}
+                onSelectZone={setSelectedZoneFilter}
+                onIdentify={handleIdentifyTv}
+                onFocusDevice={focusDeviceCard}
+                onRemove={(dev) => handleRemoveDevice(dev.device_id, dev.device_name, true)}
+                onReloadCanary={() => handleRemoteReloadAll({ canaryOnly: true })}
+                onStaggeredReload={() => handleRemoteReloadAll({ staggerSeconds: 3 })}
+                canOperateReloads={canOperateTakeovers}
+                canManageDisplays={canManageDisplays}
+                busy={Boolean(takeoverBusy) || Boolean(updatingDeviceId)}
+              />
+            )}
+          </details>
+
+          {lastRemovedDevice && (
+            <div
+              role="status"
+              data-testid="tv-undo-remove-banner"
+              className="mb-3 rounded-xl border border-[#1054AE] bg-[#0A1829] px-4 py-3 flex flex-wrap items-center justify-between gap-2.5"
+            >
+              <p className="text-xs font-semibold text-[#F2F7FF]">
+                {`Removed: ${lastRemovedDevice.device_name || lastRemovedDevice.device_id} · Restore Saved Settings Within 15 Seconds?`}
+              </p>
+              <div className="flex items-center gap-2">
+                <SatinButton
+                  variant="primary"
+                  size="sm"
+                  disabled={undoRemoveBusy}
+                  data-testid="tv-undo-remove-btn"
+                  onClick={handleUndoRemoveDevice}
+                  className="min-h-[36px] px-3 text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  {undoRemoveBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />}
+                  {undoRemoveBusy ? 'Restoring...' : 'Undo Restore'}
+                </SatinButton>
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  disabled={undoRemoveBusy}
+                  data-testid="tv-undo-dismiss-btn"
+                  onClick={() => {
+                    if (undoRemoveTimerRef.current) clearTimeout(undoRemoveTimerRef.current);
+                    setLastRemovedDevice(null);
+                  }}
+                  className="min-h-[36px] px-2.5 text-xs font-semibold"
+                >
+                  Dismiss
+                </SatinButton>
+              </div>
+            </div>
+          )}
+
+          {showLiveWallPreviews && tvList.length > 0 && (
+            <div
+              data-testid="live-wall-preview-grid"
+              className="mb-4 rounded-xl border border-[#445E77] bg-[#040D18] p-4 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#BDD0E2]">
+                  Live Wall Previews · Muted Read-Only
+                </p>
+                <span className="text-xs text-[#9FB3C8]">
+                  Showing {tvList.length} {tvList.length === 1 ? 'Paired TV' : 'Paired TVs'}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                {tvList.map((dev) => {
+                  const devScreens = asArray(dev.rotation_screens);
+                  const devMode = dev.display_mode || 'rotation';
+                  const activeSlug = dev.reported_screen && dev.reported_screen !== 'rotation'
+                    ? dev.reported_screen
+                    : (devMode === 'rotation' ? (devScreens[0] || 'waitlist') : devMode);
+                  const basePreviewPath = buildScreenUrl(
+                    activeSlug,
+                    null,
+                    venueId,
+                    dev.clock_tournament_id,
+                    dev.config?.stream_overlay || null
+                  ) || `/commander/displays/waitlist${venueId ? `?venue_id=${encodeURIComponent(venueId)}` : ''}`;
+                  const previewSrc = `${basePreviewPath}${basePreviewPath.includes('?') ? '&' : '?'}preview=1&muted=1`;
+                  return (
+                    <div
+                      key={`preview-${dev.device_id}`}
+                      data-testid="live-wall-preview-card"
+                      className="rounded-xl border border-[#445E77] bg-[#0A1829] overflow-hidden"
+                    >
+                      <div className="px-3 py-2 border-b border-[#445E77]/60 flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-white truncate">
+                          {dev.device_name || dev.device_id}
+                        </span>
+                        <span className="text-[11px] font-semibold text-[#BDD0E2] shrink-0">
+                          {modeLabel(activeSlug)}
+                        </span>
+                      </div>
+                      <div className="relative w-full aspect-video bg-[#040D18] overflow-hidden">
+                        <iframe
+                          src={previewSrc}
+                          title={`Live Preview: ${dev.device_name || dev.device_id}`}
+                          loading="lazy"
+                          sandbox="allow-same-origin allow-scripts"
+                          className="w-full h-full border-0 pointer-events-none"
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {(outdatedTvCount > 0 || outdatedApkCount > 0) && (
+            <div
+              role="status"
+              data-testid="tv-version-drift-banner"
+              className="mb-3 rounded-xl border border-[#1054AE]/60 bg-[#0A1829] px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+            >
+              <div className="text-xs text-[#F2F7FF] space-y-0.5">
+                <p className="font-bold">
+                  Fleet Version Drift Detected
+                  {outdatedTvCount > 0 ? ` · ${outdatedTvCount} ${outdatedTvCount === 1 ? 'TV' : 'TVs'} Behind Current Web Build` : ''}
+                  {outdatedApkCount > 0 ? ` · ${outdatedApkCount} Fire TV ${outdatedApkCount === 1 ? 'Stick' : 'Sticks'} Behind Kiosk APK V${PUBLISHED_FIRETV_APK_VERSION}` : ''}
+                </p>
+                <p className="text-[#9FB3C8]">
+                  Test On Canary First Or Run A Staggered Rolling Reload So All Room Screens Stay In Sync.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {canaryTvCount > 0 && (
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={Boolean(takeoverBusy) || !canOperateTakeovers}
+                    onClick={() => handleRemoteReloadAll({ canaryOnly: true })}
+                    className="min-h-[38px] px-3 text-xs font-semibold"
+                  >
+                    Canary Reload
+                  </SatinButton>
+                )}
+                {outdatedTvCount > 0 && (
+                  <>
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
+                      disabled={Boolean(takeoverBusy) || !canOperateTakeovers}
+                      onClick={() => handleRemoteReloadAll({ staggerSeconds: 3 })}
+                      className="min-h-[38px] px-3 text-xs font-semibold"
+                    >
+                      Staggered Reload (3s)
+                    </SatinButton>
+                    <SatinButton
+                      variant="primary"
+                      size="sm"
+                      disabled={reloadingOutdated || !venueId}
+                      onClick={handleReloadOutdatedTvs}
+                      className="min-h-[38px] px-3 text-xs font-bold"
+                    >
+                      {reloadingOutdated ? 'Reloading...' : `Update ${outdatedTvCount} Outdated`}
+                    </SatinButton>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          {devices.length > 0 && (
+            <TvReadinessBanner
+              devices={devices}
+              serverVersion={serverVersion}
+              roomOpen={roomOpen}
+              reloadingOutdated={reloadingOutdated}
+              onFilterStatus={(nextStatus) => setStatusFilter(nextStatus)}
+              onReloadOutdated={handleReloadOutdatedTvs}
+              onCommissionNext={(dev) => setCommissioningDevice(dev)}
+              onFocusDevice={focusDeviceCard}
+              onScrollToApkGuide={() => {
+                if (typeof document !== 'undefined') {
+                  document.getElementById('firetv-kiosk-setup')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }
+              }}
+            />
+          )}
+
+          {devices.length > 0 && (
+            <details open={devices.length > 1 || hasActiveDeviceFilter}
+              data-testid="tv-fleet-toolbar"
+              className="cmd-hub-group mb-3 rounded-xl border border-[#445E77]/80 bg-[#0A1829] p-3 space-y-2.5"
+            >
+              <summary className="cursor-pointer text-sm font-semibold">Search, Filter &amp; Sort</summary>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="relative flex-1 min-w-[200px] max-w-sm">
+                  <Search className="w-3.5 h-3.5 text-[#9FB3C8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+                  <input
+                    type="text"
+                    value={deviceSearch}
+                    onChange={(e) => setDeviceSearch(e.target.value)}
+                    data-testid="tv-search-input"
+                    aria-label="Search Connected TVs And Devices"
+                    placeholder="Search By TV Name, ID, Or Location..."
+                    className="w-full pl-8 pr-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-xs text-[#F2F7FF] placeholder:text-[#7F97B0] min-h-[38px]"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-1.5 text-xs text-[#BDD0E2]">
+                    <span>Sort:</span>
+                    <select
+                      aria-label="Sort Connected Devices"
+                      data-testid="tv-sort-select"
+                      value={deviceSort}
+                      onChange={(e) => setDeviceSort(e.target.value)}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-semibold text-white min-h-[38px]"
+                    >
+                      <option value="custom">Custom Wall Order</option>
+                      <option value="online">Online First</option>
+                      <option value="offline">Offline First</option>
+                      <option value="name">Name A–Z</option>
+                      <option value="last_seen">Last Seen</option>
+                    </select>
+                  </label>
+                  <SatinButton
+                    variant={compactCards ? 'primary' : 'secondary'}
+                    size="sm"
+                    data-testid="toggle-compact-cards-btn"
+                    aria-pressed={compactCards}
+                    onClick={handleToggleCompactCards}
+                    className="min-h-[38px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    {compactCards ? <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" /> : <Minimize2 className="w-3.5 h-3.5" aria-hidden="true" />}
+                    {compactCards ? 'Expand Cards' : 'Compact Cards'}
+                  </SatinButton>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#445E77]/40">
+                <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter By Device Type">
+                  <SatinChip
+                    selected={deviceTypeFilter === 'all'}
+                    data-testid="filter-type-all"
+                    onClick={() => setDeviceTypeFilter('all')}
+                    className="min-h-[32px] px-2.5 text-[11px] font-semibold"
+                  >
+                    {`All (${devices.length})`}
+                  </SatinChip>
+                  <SatinChip
+                    selected={deviceTypeFilter === 'tv'}
+                    data-testid="filter-type-tv"
+                    onClick={() => setDeviceTypeFilter('tv')}
+                    className="min-h-[32px] px-2.5 text-[11px] font-semibold"
+                  >
+                    {`Wall TVs (${tvList.length})`}
+                  </SatinChip>
+                  {tabletCount > 0 && (
+                    <SatinChip
+                      selected={deviceTypeFilter === 'tablet'}
+                      data-testid="filter-type-tablet"
+                      onClick={() => setDeviceTypeFilter('tablet')}
+                      className="min-h-[32px] px-2.5 text-[11px] font-semibold"
+                    >
+                      {`Tablets (${tabletCount})`}
+                    </SatinChip>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter By Device Status">
+                  {[
+                    { value: 'all', label: 'All Status' },
+                    { value: 'online', label: 'Online' },
+                    { value: 'offline', label: 'Offline' },
+                    { value: 'degraded', label: 'Degraded' },
+                    { value: 'outdated', label: 'Needs Update' },
+                  ].map((opt) => (
+                    <SatinChip
+                      key={opt.value}
+                      selected={statusFilter === opt.value}
+                      data-testid={`filter-status-${opt.value}`}
+                      onClick={() => setStatusFilter(opt.value)}
+                      className="min-h-[32px] px-2.5 text-[11px] font-semibold"
+                    >
+                      {opt.label}
+                    </SatinChip>
+                  ))}
+                  {hasActiveDeviceFilter && (
+                    <SatinButton
+                      variant="ghost"
+                      size="sm"
+                      data-testid="clear-device-filters-btn"
+                      onClick={handleClearDeviceFilters}
+                      className="min-h-[32px] px-2.5 text-[11px] font-semibold"
+                    >
+                      Clear Filters
+                    </SatinButton>
+                  )}
+                </div>
+              </div>
+            </details>
+          )}
+
+          {loading && devices.length === 0 ? (
+            <p role="status" className="text-sm text-[#BDD0E2]">Loading Devices</p>
+          ) : screenFeed.unavailable && devices.length === 0 ? (
+            <p role="status" className="text-sm text-[#BDD0E2]">Device Status Unavailable. Use Refresh To Try Again.</p>
+          ) : devices.length === 0 ? (
+            <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <Sliders className="w-5 h-5 text-[#F2F7FF] shrink-0" />
+                <div>
+                  <p className="text-sm font-semibold text-white">No Paired TV Devices Yet</p>
+                  <p className="text-xs text-[#BDD0E2]">Pair HDMI Sticks Or Room TVs To Track Online Heartbeats And Push Playlist Changes Remotely.</p>
+                </div>
+              </div>
+            </div>
+          ) : visibleDevices.length === 0 ? (
+            <div
+              data-testid="tv-filter-empty-state"
+              className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 flex flex-wrap items-center justify-between gap-3"
+            >
+              <div>
+                <p className="text-sm font-semibold text-white">No Devices Match Current Filters</p>
+                <p className="text-xs text-[#BDD0E2]">Clear Your Search Or Status Filter To View All Paired Room Devices.</p>
+              </div>
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                onClick={handleClearDeviceFilters}
+                className="min-h-[38px] px-3 text-xs font-semibold"
+              >
+                Clear Filters
+              </SatinButton>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {screenFeed.unavailable && <p role="status" className="text-sm text-[#BDD0E2]">Device Status Unavailable. Showing Last Known Status.</p>}
+              {visibleDevices.map((dev, idx) => (
+                <TvDeviceCard
+                  key={dev.device_id}
+                  dev={dev}
+                  allDevices={devices}
+                  venueId={venueId}
+                  baseUrl={getBaseUrl()}
+                  timeZone={timeZone}
+                  serverVersion={serverVersion}
+                  highlighted={highlightedDeviceId === dev.device_id}
+                  updatingDeviceId={updatingDeviceId}
+                  requestingProofId={requestingProofId}
+                  compactCards={compactCards}
+                  canManageDisplays={canManageDisplays}
+                  canMoveUp={!hasActiveDeviceFilter && idx > 0}
+                  canMoveDown={!hasActiveDeviceFilter && idx < visibleDevices.length - 1}
+                  formatSeen={formatSeen}
+                  onMoveOrder={handleReorderDevice}
+                  onRequestLiveProof={handleRequestLiveProof}
+                  onCommission={(d) => setCommissioningDevice(d)}
+                  onConnect={(d) => {
+                    setPairTargetDevice(d);
+                    setShowPairForm(true);
+                  }}
+                  onIdentify={handleIdentifyTv}
+                  onForceReload={handleForceReloadTv}
+                  onCopyUrl={copyUrl}
+                  onUpdateConfig={handleUpdateDeviceConfig}
+                  onToggleScreen={toggleDeviceScreen}
+                  onReorderPlaylist={handleReorderPlaylist}
+                  onUnpairStick={handleUnpairStick}
+                  onReplaceStick={handleReplaceStick}
+                  onRemoveDevice={handleRemoveDevice}
+                  onCalibrate={handleCalibrateTv}
+                  onTestAudio={handleTestAudioTv}
+                  onHardRepair={handleHardRepairTv}
+                  onCloneFrom={handleCloneFromTv}
+                  onOpenDiagnostics={(d) => setDiagnosticsDeviceId(d.device_id)}
+                  onPatchQuiet={patchDeviceQuiet}
+                />
+              ))}
+            </div>
+          )}
+
+          <TvRecentActivityPanel venueId={venueId} formatSeen={formatSeen} />
+          </section>
+        </div>
+
+        {/* Room-Wide TV Takeover & Fleet Control */}
+        <div id="display-automation" className="scroll-mt-24 px-4 pb-4">
+          {venueId && <AutomationPauseBanner venueId={venueId} staff={staff} onNotify={setToast} />}
           <details className="cmd-hub-group bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-3">
             <summary className="cursor-pointer font-bold text-[#F2F7FF]">Room-Wide TV Controls {activeEmergency?.id && <span className="text-[#EF4444]">· Emergency Notice Active</span>} {activeTakeover?.id && <span className="text-[#F2F7FF]">· Takeover Active</span>}</summary>
             {activeEmergency?.id && (
@@ -1921,7 +2974,7 @@ export default function DisplayManagement() {
                   value={paMessage}
                   disabled={!venueId || paBusy || !canOperateTakeovers}
                   onChange={(e) => setPaMessage(e.target.value)}
-                  placeholder="Type A Floor Announcement To Speak Over Room TVs..."
+                  placeholder="Announcement For Room TVs"
                   className="flex-1 min-w-[220px] px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-xs text-[#F2F7FF] min-h-[44px]"
                 />
                 <SatinButton
@@ -1985,840 +3038,24 @@ export default function DisplayManagement() {
           </details>
         </div>
 
-        {/* Connected TVs & Devices — Table Captain Device Pairing & Remote Playlist Manager */}
-        <div className="px-4 pb-4">
-          <div id="display-devices" className="scroll-mt-24 flex flex-wrap items-center justify-between gap-2 mb-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider">
-                Connected TVs &amp; Devices
-              </h2>
-              <span className="text-xs px-2 py-0.5 rounded-full bg-[#132A42] text-[#F2F7FF] font-semibold">
-                {onlineCount}/{devices.length} Online
-              </span>
-              {devices.length > 0 && offlineCount > 0 && (
-                <span data-testid="tv-offline-count" className="text-xs px-2 py-0.5 rounded-full bg-[#EF4444]/15 border border-[#EF4444]/50 text-[#EF4444] font-semibold">
-                  {offlineCount} Offline
-                </span>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {tvList.length > 0 && (
-                <SatinButton
-                  variant={showLiveWallPreviews ? 'primary' : 'secondary'}
-                  size="sm"
-                  data-testid="toggle-live-wall-previews"
-                  aria-pressed={showLiveWallPreviews}
-                  onClick={() => setShowLiveWallPreviews((v) => !v)}
-                  className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
-                >
-                  <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                  {showLiveWallPreviews ? 'Hide Live Wall Previews' : 'Show Live Wall Previews'}
-                </SatinButton>
-              )}
-              <SatinButton
-                variant="secondary"
-                size="sm"
-                data-testid="open-distance-simulator-btn"
-                onClick={() => setShowDistanceSim(true)}
-                className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
-              >
-                <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                Distance Legibility Preview
-              </SatinButton>
-              {canResetTvs && (
-                <SatinButton
-                  variant="secondary"
-                  size="sm"
-                  data-testid="open-wall-templates-btn"
-                  disabled={!venueId}
-                  onClick={() => setShowWallTemplates(true)}
-                  className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
-                >
-                  <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
-                  Wall Templates
-                </SatinButton>
-              )}
-              <SatinButton
-                variant="secondary"
-                size="sm"
-                disabled={outdatedTvCount === 0 || reloadingOutdated || !venueId}
-                title={outdatedTvCount === 0 ? 'All Paired TVs Are Running The Current Build' : `Reload ${outdatedTvCount} Outdated TVs`}
-                onClick={handleReloadOutdatedTvs}
-                className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
-              >
-                <RotateCw className={`w-3.5 h-3.5 ${reloadingOutdated ? 'animate-spin' : ''}`} aria-hidden="true" />
-                Reload Outdated TVs{outdatedTvCount > 0 ? ` (${outdatedTvCount})` : ''}
-              </SatinButton>
-              <SatinButton variant="secondary"
-                onClick={() => fetchData()}
-                className="px-2.5 py-1.5 rounded-lg text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5 active:bg-[#1B3753]"
-                aria-label="Refresh Devices"
-              >
-                <RefreshCw className="w-3.5 h-3.5" /> Refresh
-              </SatinButton>
-              <SatinButton variant="primary"
-                onClick={() => {
-                  if (showPairForm && !pairTargetDevice) {
-                    setShowPairForm(false);
-                  } else {
-                    setPairTargetDevice(null);
-                    setShowPairForm(true);
-                  }
-                }}
-                className="px-3 py-1.5 rounded-lg text-white text-xs font-semibold flex items-center gap-1.5 active:bg-[#0A4AA8]"
-              >
-                <Plus className="w-3.5 h-3.5" /> Pair TV Device
-              </SatinButton>
-            </div>
-          </div>
-
-          <PairTvByCodeBar
+        <details className="cmd-hub-group px-4 pb-3" data-testid="tv-wall-zones-group" open>
+          <summary className="cursor-pointer py-2 font-semibold text-sm">Multi-TV Wall Zones</summary>
+          <TvWallZonesPanel
             venueId={venueId}
-            initialCode={claimTvCode}
-            initialDeviceId={claimTvDeviceId}
-            onPaired={async () => {
-              clearPairingQueryParams();
-              await fetchData();
-            }}
-            onCommission={(pairedDev) => setCommissioningDevice(pairedDev)}
+            tvList={tvList}
+            onUpdated={fetchData}
             onToast={setToast}
-            onCopy={copyUrl}
           />
-
-          {showLiveWallPreviews && tvList.length > 0 && (
-            <div
-              data-testid="live-wall-preview-grid"
-              className="mb-4 rounded-xl border border-[#445E77] bg-[#040D18] p-4 space-y-3"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs font-bold uppercase tracking-wider text-[#BDD0E2]">
-                  Live Wall Previews · Muted Read-Only
-                </p>
-                <span className="text-xs text-[#9FB3C8]">
-                  Showing {tvList.length} {tvList.length === 1 ? 'Paired TV' : 'Paired TVs'}
-                </span>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                {tvList.map((dev) => {
-                  const devScreens = asArray(dev.rotation_screens);
-                  const devMode = dev.display_mode || 'rotation';
-                  const activeSlug = dev.reported_screen && dev.reported_screen !== 'rotation'
-                    ? dev.reported_screen
-                    : (devMode === 'rotation' ? (devScreens[0] || 'waitlist') : devMode);
-                  const basePreviewPath = buildScreenUrl(
-                    activeSlug,
-                    null,
-                    venueId,
-                    dev.clock_tournament_id,
-                    dev.config?.stream_overlay || null
-                  ) || `/commander/displays/waitlist${venueId ? `?venue_id=${encodeURIComponent(venueId)}` : ''}`;
-                  const previewSrc = `${basePreviewPath}${basePreviewPath.includes('?') ? '&' : '?'}preview=1&muted=1`;
-                  return (
-                    <div
-                      key={`preview-${dev.device_id}`}
-                      data-testid="live-wall-preview-card"
-                      className="rounded-xl border border-[#445E77] bg-[#0A1829] overflow-hidden"
-                    >
-                      <div className="px-3 py-2 border-b border-[#445E77]/60 flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-white truncate">
-                          {dev.device_name || dev.device_id}
-                        </span>
-                        <span className="text-[11px] font-semibold text-[#BDD0E2] shrink-0">
-                          {modeLabel(activeSlug)}
-                        </span>
-                      </div>
-                      <div className="relative w-full aspect-video bg-[#040D18] overflow-hidden">
-                        <iframe
-                          src={previewSrc}
-                          title={`Live Preview: ${dev.device_name || dev.device_id}`}
-                          loading="lazy"
-                          sandbox="allow-same-origin allow-scripts"
-                          className="w-full h-full border-0 pointer-events-none"
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {showPairForm && (
-            <TvPairingPanel
-              venueId={venueId}
-              baseUrl={getBaseUrl()}
-              existingDeviceCount={devices.length}
-              activeTournaments={activeTournaments}
-              initialCode={queryPairCode}
-              targetDevice={pairTargetDevice}
-              onClose={() => {
-                setShowPairForm(false);
-                setPairTargetDevice(null);
-                clearPairingQueryParams();
-              }}
-              onPaired={async () => {
-                clearPairingQueryParams();
-                await fetchData();
-              }}
-              onCopyUrl={copyUrl}
-              onToast={setToast}
-            />
-          )}
-
-          {(outdatedTvCount > 0 || outdatedApkCount > 0) && (
-            <div
-              role="status"
-              data-testid="tv-version-drift-banner"
-              className="mb-3 rounded-xl border border-[#1054AE]/60 bg-[#0A1829] px-4 py-3 flex flex-wrap items-center justify-between gap-3"
-            >
-              <div className="text-xs text-[#F2F7FF] space-y-0.5">
-                <p className="font-bold">
-                  Fleet Version Drift Detected
-                  {outdatedTvCount > 0 ? ` · ${outdatedTvCount} ${outdatedTvCount === 1 ? 'TV' : 'TVs'} Behind Current Web Build` : ''}
-                  {outdatedApkCount > 0 ? ` · ${outdatedApkCount} Fire TV ${outdatedApkCount === 1 ? 'Stick' : 'Sticks'} Behind Kiosk APK V${PUBLISHED_FIRETV_APK_VERSION}` : ''}
-                </p>
-                <p className="text-[#9FB3C8]">
-                  Test On Canary First Or Run A Staggered Rolling Reload So All Room Screens Stay In Sync.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {canaryTvCount > 0 && (
-                  <SatinButton
-                    variant="secondary"
-                    size="sm"
-                    disabled={Boolean(takeoverBusy) || !canOperateTakeovers}
-                    onClick={() => handleRemoteReloadAll({ canaryOnly: true })}
-                    className="min-h-[38px] px-3 text-xs font-semibold"
-                  >
-                    Canary Reload
-                  </SatinButton>
-                )}
-                {outdatedTvCount > 0 && (
-                  <>
-                    <SatinButton
-                      variant="secondary"
-                      size="sm"
-                      disabled={Boolean(takeoverBusy) || !canOperateTakeovers}
-                      onClick={() => handleRemoteReloadAll({ staggerSeconds: 3 })}
-                      className="min-h-[38px] px-3 text-xs font-semibold"
-                    >
-                      Staggered Reload (3s)
-                    </SatinButton>
-                    <SatinButton
-                      variant="primary"
-                      size="sm"
-                      disabled={reloadingOutdated || !venueId}
-                      onClick={handleReloadOutdatedTvs}
-                      className="min-h-[38px] px-3 text-xs font-bold"
-                    >
-                      {reloadingOutdated ? 'Reloading...' : `Update ${outdatedTvCount} Outdated`}
-                    </SatinButton>
-                  </>
-                )}
-              </div>
-            </div>
-          )}
-
-          {devices.length > 0 && (
-            <TvWallGridOverview
-              devices={devices}
-              venueId={venueId}
-              serverVersion={serverVersion}
-              selectedZone={selectedZoneFilter}
-              onSelectZone={setSelectedZoneFilter}
-              onIdentify={handleIdentifyTv}
-              onFocusDevice={focusDeviceCard}
-              onReloadCanary={() => handleRemoteReloadAll({ canaryOnly: true })}
-              onStaggeredReload={() => handleRemoteReloadAll({ staggerSeconds: 3 })}
-              canOperateReloads={canOperateTakeovers}
-              busy={Boolean(takeoverBusy) || Boolean(updatingDeviceId)}
-            />
-          )}
-
-          {loading && devices.length === 0 ? (
-            <p role="status" className="text-sm text-[#BDD0E2]">Loading Devices</p>
-          ) : screenFeed.unavailable && devices.length === 0 ? (
-            <p role="status" className="text-sm text-[#BDD0E2]">Device Status Unavailable. Use Refresh To Try Again.</p>
-          ) : devices.length === 0 ? (
-            <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <Sliders className="w-5 h-5 text-[#F2F7FF] shrink-0" />
-                <div>
-                  <p className="text-sm font-semibold text-white">No Paired TV Devices Yet</p>
-                  <p className="text-xs text-[#BDD0E2]">Pair HDMI Sticks Or Room TVs To Track Online Heartbeats And Push Playlist Changes Remotely.</p>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-2">
-              {screenFeed.unavailable && <p role="status" className="text-sm text-[#BDD0E2]">Device Status Unavailable. Showing Last Known Status.</p>}
-              {devices
-                .filter((dev) => {
-                  if (!selectedZoneFilter) return true;
-                  const z = deviceZoneOf(dev);
-                  return selectedZoneFilter === '__unassigned__' ? !z : z === selectedZoneFilter;
-                })
-                .map(dev => {
-                const isBusy = Boolean(updatingDeviceId);
-                const isTv = ['tv', 'monitor', 'projector'].includes(dev.device_type);
-                const screens = asArray(dev.rotation_screens);
-                const mode = dev.display_mode || 'rotation';
-                const devicePath = isTv && buildScreenUrl(
-                  mode === 'rotation' ? (screens[0] || 'waitlist') : mode,
-                  dev.device_id,
-                  venueId,
-                  dev.clock_tournament_id,
-                  dev.config?.stream_overlay || null
-                );
-                const telemetry = dev.config?.telemetry && typeof dev.config.telemetry === 'object' ? dev.config.telemetry : null;
-                const reportedSha = telemetry?.build_sha || telemetry?.app_version || '';
-                const shortSha = reportedSha ? String(reportedSha).slice(0, 8) : '';
-                const renderedScreenLabel = telemetry?.rendered_screen || dev.reported_screen || dev.display_mode || '';
-                const verState = tvVersionStatus(reportedSha, serverVersion);
-                const tvHealth = classifyTvHealth(dev);
-                const tvZone = deviceZoneOf(dev);
-                const tvOrient = String(dev.config?.orientation || telemetry?.orientation || 'landscape').toLowerCase() === 'portrait' ? 'portrait' : 'landscape';
-                const audioChimesOn = dev.config?.audio_chimes === true;
-                const voiceCalloutsOn = dev.config?.voice_callouts === true;
-                const primaryAudioOn = dev.config?.primary_audio === true;
-                const secondaryAudioMuted = dev.config?.primary_audio_only === true && !primaryAudioOn;
-                const wallZoneLabel = typeof dev.config?.wall_zone === 'string' ? dev.config.wall_zone.trim() : '';
-                const uptimePct = Number.isFinite(Number(telemetry?.uptime_pct)) ? Number(telemetry.uptime_pct) : null;
-                const degradedText = degradedReasonLabel(telemetry?.degraded_reason || dev.config?.last_proof?.degraded_reason);
-                const lastProof = dev.config?.last_proof && typeof dev.config.last_proof === 'object' ? dev.config.last_proof : null;
-                const isCommissioned = Boolean(dev.config?.commissioned_at);
-                return (
-                  <div
-                    key={dev.device_id}
-                    id={`tv-card-${dev.device_id}`}
-                    data-tv-focused={highlightedDeviceId === dev.device_id ? '1' : undefined}
-                    className={`bg-[#0A1829] rounded-xl border p-4 space-y-3 ${
-                      highlightedDeviceId === dev.device_id
-                        ? 'border-2 border-[#1054AE] ring-2 ring-[#1054AE]/50'
-                        : 'border-[#445E77]'
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span
-                          className={`w-3 h-3 rounded-full shrink-0 ${
-                            tvHealth.status === 'degraded'
-                              ? 'bg-[#1054AE]'
-                              : dev.is_online
-                                ? 'bg-[#0C55C0]'
-                                : 'bg-[#EF4444]'
-                          }`}
-                          aria-label={tvHealth.status === 'degraded' ? 'Degraded' : (dev.is_online ? 'Online' : 'Offline')}
-                        />
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="text-sm font-bold text-white truncate">{dev.device_name || dev.device_id}</p>
-                            {isTv && tvHealth.status === 'degraded' && (
-                              <span
-                                data-testid={`tv-degraded-badge-${dev.device_id}`}
-                                className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#1054AE]/20 border border-[#1054AE]/60 text-[#F2F7FF]"
-                              >
-                                Degraded
-                              </span>
-                            )}
-                            {isTv && tvZone && (
-                              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#132A42] border border-[#445E77]/60 text-[#BDD0E2]">
-                                {tvZoneLabel(tvZone)}
-                              </span>
-                            )}
-                            {isTv && dev.config?.is_canary === true && (
-                              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#1054AE]/15 border border-[#1054AE]/50 text-[#F2F7FF]">
-                                Canary
-                              </span>
-                            )}
-                            {isTv && tvHealth.warnings.map((warn) => (
-                              <span key={warn} className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#1054AE]/15 text-[#F2F7FF]">
-                                {warn}
-                              </span>
-                            ))}
-                            {isTv && verState === 'current' && (
-                              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#1054AE]/15 border border-[#1054AE]/45 text-[#F2F7FF]">
-                                Current
-                              </span>
-                            )}
-                            {isTv && verState === 'outdated' && (
-                              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#EF4444]/15 border border-[#EF4444]/50 text-[#EF4444]">
-                                Update Available
-                              </span>
-                            )}
-                            {isTv && (renderedScreenLabel || shortSha) && (
-                              <span
-                                data-testid="tv-screen-sha-badge"
-                                className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-[#132A42] border border-[#445E77]/70 text-[#DCE8F5]"
-                              >
-                                {renderedScreenLabel ? `Screen: ${renderedScreenLabel.startsWith('/') ? renderedScreenLabel : modeLabel(renderedScreenLabel)}` : 'Screen: Unknown'}
-                                {shortSha ? ` | SHA: ${shortSha}` : ''}
-                              </span>
-                            )}
-                            {isTv && telemetry?.is_fire_tv === true && (
-                              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#132A42] border border-[#445E77] text-[#F2F7FF]">
-                                Fire TV
-                              </span>
-                            )}
-                            {isTv && typeof telemetry?.is_fullscreen === 'boolean' && (
-                              <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${
-                                telemetry.is_fullscreen
-                                  ? 'bg-[#1054AE]/15 border-[#1054AE]/45 text-[#F2F7FF]'
-                                  : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
-                              }`}>
-                                {telemetry.is_fullscreen ? 'Fullscreen' : 'Windowed'}
-                              </span>
-                            )}
-                            {isTv && telemetry?.wake_lock && telemetry.wake_lock !== 'none' && (
-                              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#040D18] border border-[#354D66] text-[#BDD0E2]">
-                                Awake: {telemetry.wake_lock}
-                              </span>
-                            )}
-                            {isTv && primaryAudioOn && (
-                              <span
-                                data-testid="tv-primary-audio-badge"
-                                className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#1054AE]/20 border border-[#1054AE] text-[#F2F7FF]"
-                              >
-                                Primary Audio
-                              </span>
-                            )}
-                            {isTv && secondaryAudioMuted && (
-                              <span
-                                data-testid="tv-secondary-muted-badge"
-                                className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#040D18] border border-[#445E77] text-[#9FB3C8]"
-                              >
-                                Secondary Audio Muted
-                              </span>
-                            )}
-                            {isTv && wallZoneLabel && (
-                              <span
-                                data-testid="tv-wall-zone-badge"
-                                className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#132A42] border border-[#1054AE]/60 text-[#F2F7FF]"
-                              >
-                                {wallZoneLabel}
-                              </span>
-                            )}
-                            {isTv && isCommissioned && (
-                              <span
-                                data-testid="tv-commissioned-badge"
-                                className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#1054AE]/20 border border-[#1054AE] text-[#F2F7FF]"
-                              >
-                                Commissioned
-                              </span>
-                            )}
-                            {isTv && uptimePct !== null && (
-                              <span
-                                data-testid="tv-uptime-badge"
-                                className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-[#040D18] border border-[#445E77] text-[#F2F7FF]"
-                              >
-                                Uptime {uptimePct}%
-                              </span>
-                            )}
-                            {isTv && degradedText && (
-                              <span
-                                data-testid="tv-degraded-pill"
-                                className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#2A0A0A] border border-[#EF4444]/70 text-[#EF4444]"
-                              >
-                                {degradedText}
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-xs text-[#BDD0E2] flex flex-wrap items-center gap-1.5">
-                            {dev.is_online
-                              ? <><Wifi className="w-3.5 h-3.5 text-[#F2F7FF]" /> Online</>
-                              : <><WifiOff className="w-3.5 h-3.5 text-[#EF4444]" /> <span className="text-[#EF4444] font-semibold">{formatSeen(dev.last_heartbeat) ? `Offline Since ${formatSeen(dev.last_heartbeat)}` : 'Offline: Never Connected'}</span></>}
-                            <span>&middot;</span>
-                            <span className="font-mono">{dev.device_id}</span>
-                            {telemetry?.viewport && (
-                              <>
-                                <span>&middot;</span>
-                                <span className="font-mono text-[#F2F7FF]">
-                                  {telemetry.viewport}{telemetry.stage_scale ? ` (${Math.round(Number(telemetry.stage_scale) * 100)}%)` : ''}
-                                </span>
-                              </>
-                            )}
-                            {(dev.reported_screen || dev.display_mode) && (
-                              <>
-                                <span>&middot;</span>
-                                <span className="text-[#9FB3C8]">Route: {modeLabel(dev.reported_screen || dev.display_mode)}</span>
-                              </>
-                            )}
-                          </p>
-                          {isTv && lastProof && (
-                            <p
-                              data-testid="tv-live-proof-badge"
-                              className="text-[11px] text-[#DCE8F5] mt-1 flex flex-wrap items-center gap-1.5"
-                            >
-                              <span className="font-bold text-[#F2F7FF]">Live Proof:</span>
-                              <span>{lastProof.title || lastProof.screen}</span>
-                              {lastProof.captured_at && (
-                                <span className="text-[#9FB3C8]">· {formatSeen(lastProof.captured_at)}</span>
-                              )}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {isTv && (
-                          <SatinButton
-                            variant="secondary"
-                            size="sm"
-                            disabled={isBusy || Boolean(requestingProofId)}
-                            data-testid={`live-proof-btn-${dev.device_id}`}
-                            onClick={() => handleRequestLiveProof(dev)}
-                            aria-label={`Capture Live Proof From ${dev.device_name || dev.device_id}`}
-                            className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
-                          >
-                            <Eye className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
-                            {requestingProofId === dev.device_id ? 'Capturing...' : 'Live Proof'}
-                          </SatinButton>
-                        )}
-                        {isTv && (
-                          <SatinButton
-                            variant="secondary"
-                            size="sm"
-                            disabled={isBusy}
-                            data-testid={`commission-tv-btn-${dev.device_id}`}
-                            onClick={() => setCommissioningDevice(dev)}
-                            aria-label={`Commission ${dev.device_name || dev.device_id}`}
-                            className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
-                            Commission TV
-                          </SatinButton>
-                        )}
-                        {isTv && (
-                          <SatinButton
-                            variant="secondary"
-                            size="sm"
-                            disabled={isBusy}
-                            onClick={() => {
-                              setPairTargetDevice(dev);
-                              setShowPairForm(true);
-                            }}
-                            aria-label={`Connect Or Cast ${dev.device_name || dev.device_id}`}
-                            className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
-                          >
-                            <Cast className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
-                            Connect / Cast
-                          </SatinButton>
-                        )}
-                        {isTv && (
-                          <SatinButton
-                            variant="secondary"
-                            size="sm"
-                            disabled={isBusy}
-                            onClick={() => handleIdentifyTv(dev)}
-                            aria-label={`Identify ${dev.device_name || dev.device_id}`}
-                            className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
-                          >
-                            <Tv className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
-                            Identify TV
-                          </SatinButton>
-                        )}
-                        {isTv && (
-                          <SatinButton
-                            variant="secondary"
-                            size="sm"
-                            disabled={isBusy}
-                            onClick={() => handleForceReloadTv(dev)}
-                            aria-label={`Force Reload ${dev.device_name || dev.device_id}`}
-                            className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
-                          >
-                            <RotateCw className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
-                            Force Reload
-                          </SatinButton>
-                        )}
-                        {devicePath && <button type="button" className="px-3 py-2 rounded-lg border border-[#445E77] text-xs font-semibold text-[#F2F7FF]" onClick={() => copyUrl(getBaseUrl() + devicePath)} aria-label={`Copy Device Link For ${dev.device_name || dev.device_id}`}>Copy Device Link</button>}
-                        <select
-                          aria-label={`Assign Display Mode For ${dev.device_name || dev.device_id}`}
-                          value={dev.display_mode || 'rotation'}
-                          disabled={isBusy}
-                          onChange={e => handleUpdateDeviceConfig(dev.device_id, { display_mode: e.target.value })}
-                          className="px-2.5 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-semibold text-white"
-                        >
-                          {displayModeOptions(dev.display_mode).map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
-                        </select>
-                        <select
-                          aria-label={`Rotation Interval For ${dev.device_name || dev.device_id}`}
-                          value={dev.rotation_interval || 30}
-                          disabled={isBusy}
-                          onChange={e => handleUpdateDeviceConfig(dev.device_id, { rotation_interval: Number(e.target.value) })}
-                          className="px-2 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-semibold text-[#F2F7FF]"
-                        >
-                          <option value={15}>15s</option>
-                          <option value={30}>30s</option>
-                          <option value={45}>45s</option>
-                          <option value={60}>60s</option>
-                        </select>
-                        {isTv && (
-                          <SatinButton
-                            variant="secondary"
-                            size="sm"
-                            disabled={isBusy}
-                            data-testid={`unpair-stick-btn-${dev.device_id}`}
-                            onClick={() => handleUnpairStick(dev)}
-                            aria-label={`Unpair Stick For ${dev.device_name || dev.device_id}`}
-                            className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
-                          >
-                            <WifiOff className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
-                            Unpair Stick
-                          </SatinButton>
-                        )}
-                        <SatinButton variant="danger"
-                          onClick={() => handleRemoveDevice(dev.device_id, dev.device_name)}
-                          disabled={isBusy}
-                          className="p-2 rounded-lg text-[#EF4444] active:bg-[#EF4444]/25 disabled:opacity-50"
-                          aria-label={`Remove ${dev.device_name || dev.device_id}`}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </SatinButton>
-                      </div>
-                    </div>
-
-                    {dev.display_mode === 'rotation' && (
-                      <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[#445E77]/40">
-                        <span className="text-xs text-[#BDD0E2] mr-1">Playlist:</span>
-                        {ROTATION_SCREEN_OPTIONS.map(opt => {
-                          const on = screens.includes(opt.value);
-                          return (
-                            <SatinButton variant={on ? 'primary' : 'secondary'}
-                              key={opt.value}
-                              disabled={isBusy}
-                              onClick={() => toggleDeviceScreen(dev, opt.value)}
-                              aria-pressed={on}
-                              className={`px-2.5 py-1 rounded-md text-xs font-semibold border ${
-                                on
-                                  ? 'border-[#1054AE] text-[#F2F7FF]'
-                                  : 'border-[#445E77]/60 text-[#7F97B0]'
-                              }`}
-                            >
-                              {opt.label}
-                            </SatinButton>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    {isTv && (() => {
-                      const std = standardFor(dev);
-                      return (
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#445E77]/40">
-                          <span className="text-xs text-[#BDD0E2]">Standard: {std.saved ? modeLabel(std.display_mode) : 'Default Playlist (Not Saved)'}</span>
-                          <SatinButton variant="secondary"
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => handleUpdateDeviceConfig(dev.device_id, { save_as_standard: true }, `${dev.device_name || 'TV'} Standard Saved: ${modeLabel(dev.display_mode || 'rotation')}`)}
-                            className="px-2.5 py-1.5 rounded-lg border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-50"
-                            aria-label={`Save Current Screen As Standard For ${dev.device_name || dev.device_id}`}
-                          >
-                            {updatingDeviceId === dev.device_id && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                            Save As Standard
-                          </SatinButton>
-                        </div>
-                      );
-                    })()}
-
-                    {isTv && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#445E77]/40">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-xs text-[#BDD0E2] inline-flex items-center gap-1">
-                            <Smartphone className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
-                            Orientation:
-                          </span>
-                          <SatinChip
-                            selected={tvOrient === 'landscape'}
-                            disabled={isBusy}
-                            onClick={() => handleUpdateDeviceConfig(dev.device_id, { orientation: 'landscape' }, `${dev.device_name || 'TV'} Set To Landscape 16:9`)}
-                            aria-label={`Set ${dev.device_name || dev.device_id} To Landscape 16:9`}
-                            className="min-h-[44px] px-3 text-xs font-semibold"
-                          >
-                            Landscape 16:9
-                          </SatinChip>
-                          <SatinChip
-                            selected={tvOrient === 'portrait'}
-                            disabled={isBusy}
-                            onClick={() => handleUpdateDeviceConfig(dev.device_id, { orientation: 'portrait' }, `${dev.device_name || 'TV'} Set To Portrait 9:16`)}
-                            aria-label={`Set ${dev.device_name || dev.device_id} To Portrait 9:16`}
-                            className="min-h-[44px] px-3 text-xs font-semibold"
-                          >
-                            Portrait 9:16
-                          </SatinChip>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <SatinChip
-                            selected={audioChimesOn}
-                            disabled={isBusy}
-                            onClick={() => handleUpdateDeviceConfig(dev.device_id, { audio_chimes: !audioChimesOn }, `${dev.device_name || 'TV'} Audio Chimes ${!audioChimesOn ? 'Enabled' : 'Disabled'}`)}
-                            aria-label={`Toggle Audio Chimes For ${dev.device_name || dev.device_id}`}
-                            className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
-                          >
-                            {audioChimesOn ? <Volume2 className="w-3.5 h-3.5" aria-hidden="true" /> : <VolumeX className="w-3.5 h-3.5" aria-hidden="true" />}
-                            Audio Chimes
-                          </SatinChip>
-                          <SatinChip
-                            selected={voiceCalloutsOn}
-                            disabled={isBusy}
-                            onClick={() => handleUpdateDeviceConfig(dev.device_id, { voice_callouts: !voiceCalloutsOn }, `${dev.device_name || 'TV'} Voice Callouts ${!voiceCalloutsOn ? 'Enabled' : 'Disabled'}`)}
-                            aria-label={`Toggle Voice Callouts For ${dev.device_name || dev.device_id}`}
-                            className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
-                          >
-                            {voiceCalloutsOn ? <Volume2 className="w-3.5 h-3.5" aria-hidden="true" /> : <VolumeX className="w-3.5 h-3.5" aria-hidden="true" />}
-                            Voice Callouts
-                          </SatinChip>
-                          <SatinChip
-                            selected={primaryAudioOn}
-                            disabled={isBusy}
-                            onClick={() => handleUpdateDeviceConfig(
-                              dev.device_id,
-                              { primary_audio: !primaryAudioOn },
-                              !primaryAudioOn
-                                ? `${dev.device_name || 'TV'} Set As Primary Audio TV`
-                                : `${dev.device_name || 'TV'} Primary Audio Lock Cleared`
-                            )}
-                            aria-label={`Toggle Primary Audio TV For ${dev.device_name || dev.device_id}`}
-                            className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
-                          >
-                            {primaryAudioOn ? <Volume2 className="w-3.5 h-3.5" aria-hidden="true" /> : <VolumeX className="w-3.5 h-3.5" aria-hidden="true" />}
-                            Primary Audio TV
-                          </SatinChip>
-                        </div>
-                      </div>
-                    )}
-
-                    {isTv && (() => {
-                      const tvRot = Number(dev.config?.rotation_deg) === 90 ? 90 : Number(dev.config?.rotation_deg) === 270 ? 270 : 0;
-                      const tvOverscan = Number(dev.config?.overscan_pct) || 0;
-                      const tvTheme = dev.config?.theme_override === 'light'
-                        ? 'light'
-                        : dev.config?.theme_override === 'dark'
-                          ? 'dark'
-                          : 'follow';
-                      const tvTextScale = [100, 112, 125].includes(Number(dev.config?.text_scale)) ? Number(dev.config.text_scale) : 100;
-                      return (
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#445E77]/40">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-xs text-[#BDD0E2] mr-1">TV Rotation:</span>
-                            {[
-                              { deg: 0, label: '0° Normal' },
-                              { deg: 90, label: '90° CW' },
-                              { deg: 270, label: '270° CCW' },
-                            ].map((opt) => (
-                              <SatinChip
-                                key={opt.deg}
-                                selected={tvRot === opt.deg}
-                                disabled={isBusy}
-                                onClick={() => handleUpdateDeviceConfig(
-                                  dev.device_id,
-                                  { rotation_deg: opt.deg },
-                                  `${dev.device_name || 'TV'} Rotation Set To ${opt.label}`
-                                )}
-                                aria-label={`Rotate ${dev.device_name || dev.device_id} ${opt.label}`}
-                                className="min-h-[38px] px-2.5 text-xs font-semibold"
-                              >
-                                {opt.label}
-                              </SatinChip>
-                            ))}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5" data-tv-theme-override="">
-                            <span className="text-xs text-[#BDD0E2] mr-1">Screen Theme:</span>
-                            {[
-                              { value: 'follow', label: 'Room Default' },
-                              { value: 'dark', label: 'Dark' },
-                              { value: 'light', label: 'Light' },
-                            ].map((opt) => (
-                              <SatinChip
-                                key={opt.value}
-                                selected={tvTheme === opt.value}
-                                disabled={isBusy}
-                                onClick={() => handleUpdateDeviceConfig(
-                                  dev.device_id,
-                                  { theme_override: opt.value },
-                                  `${dev.device_name || 'TV'} Screen Theme Set To ${opt.label}`
-                                )}
-                                aria-label={`Set ${dev.device_name || dev.device_id} Screen Theme To ${opt.label}`}
-                                className="min-h-[38px] px-2.5 text-xs font-semibold"
-                              >
-                                {opt.label}
-                              </SatinChip>
-                            ))}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-xs text-[#BDD0E2] mr-1">Text Scale:</span>
-                            {[100, 112, 125].map((pct) => (
-                              <SatinChip
-                                key={pct}
-                                selected={tvTextScale === pct}
-                                disabled={isBusy}
-                                onClick={() => handleUpdateDeviceConfig(
-                                  dev.device_id,
-                                  { text_scale: pct },
-                                  `${dev.device_name || 'TV'} Text Scale Set To ${pct}%`
-                                )}
-                                aria-label={`Set ${dev.device_name || dev.device_id} Text Scale To ${pct}%`}
-                                className="min-h-[38px] px-2.5 text-xs font-semibold"
-                              >
-                                {pct}%
-                              </SatinChip>
-                            ))}
-                          </div>
-                          <label className="inline-flex items-center gap-2 text-xs text-[#BDD0E2]">
-                            <span>Overscan Inset:</span>
-                            <select
-                              aria-label={`Overscan Safe Area For ${dev.device_name || dev.device_id}`}
-                              value={tvOverscan}
-                              disabled={isBusy}
-                              onChange={(e) => handleUpdateDeviceConfig(
-                                dev.device_id,
-                                { overscan_pct: Number(e.target.value) },
-                                `${dev.device_name || 'TV'} Overscan Set To ${e.target.value}%`
-                              )}
-                              className="px-2 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-semibold text-[#FFFFFF]"
-                            >
-                              {[0, 1, 2, 2.5, 3, 4, 5].map((pct) => (
-                                <option key={pct} value={pct}>{pct === 0 ? '0% Default' : `${pct}%`}</option>
-                              ))}
-                            </select>
-                          </label>
-                        </div>
-                      );
-                    })()}
-
-                    {isTv && (
-                      <TvCardPhaseBControls
-                        device={dev}
-                        allDevices={devices}
-                        disabled={isBusy}
-                        onUpdate={handleUpdateDeviceConfig}
-                        onCalibrate={handleCalibrateTv}
-                        onTestAudio={handleTestAudioTv}
-                        onHardRepair={handleHardRepairTv}
-                        onCloneFrom={handleCloneFromTv}
-                        onOpenDiagnostics={(d) => setDiagnosticsDeviceId(d.device_id)}
-                        onReplaceStick={handleReplaceStick}
-                      />
-                    )}
-                    {isTv && <TvAudioProfileEditor device={dev} disabled={isBusy} onSave={patchDeviceQuiet} />}
-                    {isTv && <TvClockLayoutEditor device={dev} disabled={isBusy} onSave={patchDeviceQuiet} />}
-                    {isTv && <TvScheduleEditor device={dev} timeZone={timeZone} disabled={isBusy} onSave={patchDeviceQuiet} />}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        <TvWallZonesPanel
-          venueId={venueId}
-          tvList={tvList}
-          onUpdated={fetchData}
-          onToast={setToast}
-        />
+        </details>
 
         <FireTvSetupAndQuickStartPanel onCopy={copyUrl} devices={devices} venueId={venueId} baseUrl={getBaseUrl()} />
 
         {/* Waitlist Display */}
         <div id="display-boards" className="scroll-mt-24 px-4 pb-3" data-tour="dsp-first">
+          <nav className="flex gap-2 mb-4 flex-wrap">
+            <a href="#display-clocks" className="cmd-satin-btn px-3 py-2">Tournament Clocks</a>
+            <a href="#display-combined" className="cmd-satin-btn px-3 py-2">Combined Screens</a>
+          </nav>
           <h2 className="text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">
             Waitlist Display
           </h2>
@@ -2967,7 +3204,7 @@ export default function DisplayManagement() {
               const name = d.device_name || d.device_id;
               const assignedName = d.assigned_event?.name || tournaments.find(t => t.id === d.clock_tournament_id)?.name;
               const reportedName = d.reported_event?.name || tournaments.find(t => t.id === d.reported_tournament_id)?.name;
-              const reported = d.reported_screen === 'clock' ? (reportedName || 'Tournament Clock') : d.reported_screen;
+              const reported = ['clock','live_clock'].includes(d.reported_screen) ? (reportedName || 'Tournament Clock') : d.reported_screen;
               const status = clockScreenStatus(d, Date.now());
               const path = buildScreenUrl('clock', d.device_id, venueId, d.clock_tournament_id);
               return (
@@ -2975,17 +3212,31 @@ export default function DisplayManagement() {
                   <h3 className="font-semibold">{name} · {screenFeed.unavailable ? 'Last Known Status' : status === 'Screen Offline' ? 'Offline' : 'Online'}</h3>
                   <p className="text-sm">Last Connected {d.last_heartbeat ? new Date(d.last_heartbeat).toLocaleString() : 'never'}</p>
                   <p className="text-sm">Last Reported Screen: {reported || 'No Screen Reported'}{d.reported_at ? ' · ' + new Date(d.reported_at).toLocaleString() : ''}</p>
-                  {d.display_mode === 'clock' && d.clock_tournament_id && <p role="status" className="text-sm">{screenFeed.unavailable ? 'Event Could Not Be Verified' : status} · {assignedName || 'Assigned Tournament'}</p>}
+                  {['clock','live_clock'].includes(d.display_mode) && <p role="status" className="text-sm">{screenFeed.unavailable ? 'Event Could Not Be Verified' : status} · {d.display_mode === 'clock' && d.clock_tournament_id ? assignedName || 'Assigned Tournament' : 'Auto-Follow'}</p>}
                   <div className="flex flex-wrap items-center gap-3">
-                    <label className="min-w-0 flex-1 basis-52 text-sm">Assigned Event <select aria-label={`Assigned Event For ${name}`} className="block rounded-lg mt-1 w-full bg-[#0A1829] text-white p-2" value={d.display_mode === 'clock' ? d.clock_tournament_id || '' : ''} disabled={Boolean(updatingDeviceId)}
-                      onChange={e => handleUpdateDeviceConfig(d.device_id, { display_mode: e.target.value ? 'clock' : 'rotation', clock_tournament_id: e.target.value || null })}>
+                    <label className="min-w-0 flex-1 basis-52 text-sm">Assigned Event <select aria-label={`Assigned Event For ${name}`} className="block rounded-lg mt-1 w-full bg-[#0A1829] text-white p-2" value={d.display_mode === 'live_clock' ? 'live_clock' : d.display_mode === 'clock' ? d.clock_tournament_id || 'live_clock' : ''} disabled={Boolean(updatingDeviceId) || !canManageDisplays || d.assignment_locked}
+                      onChange={e => handleUpdateDeviceConfig(d.device_id, e.target.value === 'live_clock' ? { display_mode: 'live_clock', clock_tournament_id: null } : { display_mode: e.target.value ? 'clock' : 'rotation', clock_tournament_id: e.target.value || null })}>
                       <option value="">No Assigned Event</option>
+                      <option value="live_clock">Auto-Follow</option>
                       {d.clock_tournament_id && !activeTournaments.some(t => t.id === d.clock_tournament_id) && <option value={d.clock_tournament_id}>{assignedName || 'Assigned Tournament'}</option>}
                       {activeTournaments.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
                     </select></label>
                     {d.display_mode === 'clock' && d.clock_tournament_id && (
                       <SatinButton size="sm" onClick={() => copyUrl(getBaseUrl() + path)}>{copied === getBaseUrl() + path ? 'Copied' : 'Copy TV Link'}</SatinButton>
                     )}
+                    <SatinButton
+                      variant="danger"
+                      size="sm"
+                      disabled={Boolean(updatingDeviceId) || !canManageDisplays}
+                      title={!canManageDisplays ? 'Display Management Requires Owner, Manager, Floor, Or Brush Role' : undefined}
+                      data-testid={`clock-remove-tv-btn-${d.device_id}`}
+                      aria-label={`Remove ${name}`}
+                      onClick={() => handleRemoveDevice(d.device_id, d.device_name, true)}
+                      className="min-h-[36px] px-3 text-xs font-semibold flex items-center gap-1.5"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      Remove TV
+                    </SatinButton>
                   </div>
                 </SatinPanel>
               );
@@ -3166,6 +3417,59 @@ export default function DisplayManagement() {
               onCopy={copyUrl}
               onOpen={openDisplay}
               color="#1054AE"
+            />
+            <DisplayCard
+              icon={Trophy}
+              title="League Standings TV"
+              description="Pinned Single-League 10ft TV Wallboard With Championship Cut Line, Prize Ladder & Secondary Award Leaders"
+              url={
+                selectedLeagueId
+                  ? `${getBaseUrl()}/commander/displays/leaderboard?league_id=${encodeURIComponent(selectedLeagueId)}`
+                  : `${getBaseUrl()}/commander/displays/leaderboard`
+              }
+              path={
+                selectedLeagueId
+                  ? `/commander/displays/leaderboard?league_id=${encodeURIComponent(selectedLeagueId)}`
+                  : '/commander/displays/leaderboard'
+              }
+              venueId={venueId}
+              copied={copied}
+              onCopy={copyUrl}
+              onOpen={openDisplay}
+              color="#1054AE"
+              extraAction={
+                <div className="flex flex-wrap items-center gap-2">
+                  {leagues.length > 0 && (
+                    <select
+                      aria-label="Select League For TV Display"
+                      data-testid="displays-league-tv-picker"
+                      value={selectedLeagueId}
+                      onChange={(e) => setSelectedLeagueId(e.target.value)}
+                      className="h-9 px-2.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF]"
+                    >
+                      {leagues.map((lg) => (
+                        <option key={lg.id} value={lg.id}>
+                          {lg.name}{lg.season ? ` (${lg.season})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  {selectedLeagueId && (
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
+                      type="button"
+                      onClick={() =>
+                        openDisplay(`/commander/displays/league-embed?league_id=${encodeURIComponent(selectedLeagueId)}`)
+                      }
+                      className="h-9 px-3 text-xs font-semibold whitespace-nowrap flex items-center gap-1.5"
+                    >
+                      <Globe className="w-3.5 h-3.5" aria-hidden="true" />
+                      Website Embed
+                    </SatinButton>
+                  )}
+                </div>
+              }
             />
           </div>
         </div>
@@ -3350,15 +3654,16 @@ export default function DisplayManagement() {
         </div>
 
         {/* Custom Venue Flyer, F&B Special & Sponsor Ad Slides */}
-        <TvSlidesManager venueId={venueId} onToast={setToast} />
+        <TvSlidesManager key={venueId} venueId={venueId} onToast={setToast} />
 
         {/* Sponsor & Break Revenue Ad Slots */}
-        <TvSponsorManagerPanel venueId={venueId} onToast={setToast} canViewReport={!staffRole || MANAGER_ROLES.includes(staffRole)} />
+        <TvSponsorManagerPanel key={`sponsors-${venueId}`} venueId={venueId} onToast={setToast} canViewReport={!staffRole || MANAGER_ROLES.includes(staffRole)} />
 
         {/* Public Website Embed Widget & Promo Links */}
         <PublicEmbedSnippetCard venueId={venueId} origin={getBaseUrl()} copied={copied} onCopy={copyUrl} />
         </>}
-      </div>
+        </>}
+      </CobaltWorkspace>
       {showDistanceSim && (
         <TvDistanceSimulatorModal open={true} onClose={() => setShowDistanceSim(false)} />
       )}
@@ -3394,6 +3699,18 @@ export default function DisplayManagement() {
           onCaptureProof={handleRequestLiveProof}
           onHardRepair={handleHardRepairTv}
           onReplaceStick={handleReplaceStick}
+          onRemove={canManageDisplays ? (dev) => handleRemoveDevice(dev.device_id, dev.device_name, true) : undefined}
+        />
+      )}
+      {showBulkRemoveModal && venueId && (
+        <TvBulkRemoveOfflineModal
+          open={true}
+          venueId={venueId}
+          devices={devices}
+          formatSeen={formatSeen}
+          onClose={() => setShowBulkRemoveModal(false)}
+          onRemoved={handleBulkRemoved}
+          onToast={setToast}
         />
       )}
       <ConfirmDialog />

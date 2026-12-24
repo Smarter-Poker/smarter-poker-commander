@@ -10,7 +10,7 @@ import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { refuseIfDayClosed } from '../../../../../src/lib/commander/closedDayGuard';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
 import { denyUnlessRole, CASHIER_ROLES } from '../../../../../src/lib/commander/roleGuard';
-import { recordFinancialRollbackFailure } from '../../../../../src/lib/commander/rollbackAudit';
+import { readOperationId } from '../../../../../src/lib/commander/operationId';
 
 let _supabase = null;
 function getSupabase() {
@@ -79,7 +79,8 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: 'Valid Session Action Required' });
       }
 
-      if (!['active', 'paused', 'meal_break'].includes(session.status)) {
+      // For added time the database checks this, after it looks for an earlier answer.
+      if (action !== 'add_time' && !['active', 'paused', 'meal_break'].includes(session.status)) {
         return res.status(400).json({ success: false, error: 'Session Is Not Active' });
       }
 
@@ -169,120 +170,40 @@ export default async function handler(req, res) {
           return res.status(400).json({ success: false, error: 'Minutes Must Be Between 1 And 1440' });
         }
 
-        // 2026-12-10 (lane CMD-C). Whether added minutes come off the
-        // member's prepaid balance used to be the request's choice. The page
-        // deducts whenever the session is a prepaid one (it was started with
-        // allocated minutes) or the member holds prepaid minutes; that rule
-        // is now worked out here from the stored rows, so a request cannot
-        // add prepaid time to a prepaid session for nothing. A member with no
-        // prepaid minutes on a pay-as-you-go session is not deducted, as
-        // before (the added minutes only move the time-up alert).
-        let mustDeduct = false;
-        if (session.member_id) {
-          if (Number(session.time_allocated_minutes) > 0) {
-            mustDeduct = true;
-          } else {
-            const { data: memberRow, error: memberErr } = await getSupabase()
-              .from('commander_members')
-              .select('id, time_balance_minutes')
-              .eq('id', session.member_id)
-              .eq('venue_id', session.venue_id)
-              .maybeSingle();
-            if (memberErr) {
-              console.warn('[time-billing] member balance lookup error:', memberErr.message || memberErr);
-              return res.status(503).json({ success: false, error: 'Could Not Read The Member Balance, Try Again' });
-            }
-            mustDeduct = Number(memberRow?.time_balance_minutes) > 0;
-          }
+        // 2026-12-23: the minutes left the card and joined the session in two
+        // calls with no name for the press, so pressing again after a lost
+        // answer did both twice. commander_add_session_time does both in one
+        // transaction under the press's own operation id; a repeat gets the
+        // first answer back. The database also decides whether the minutes
+        // come off the card (a prepaid session, or a member who holds prepaid
+        // time), so a request cannot add prepaid time for nothing.
+        const operationId = readOperationId(req);
+        if (!operationId) {
+          return res.status(400).json({ success: false, code: 'OPERATION_REQUIRED', error: 'Refresh Time Billing Before Adding Time' });
         }
-
-        let deductedPrepaid = false;
-        if ((deduct_prepaid || mustDeduct) && session.member_id) {
-          const { error: deductErr } = await getSupabase().rpc('commander_adjust_member_balances', {
-            p_member_id: session.member_id,
-            p_comp_delta: 0,
-            p_time_delta: -requestedMinutes,
-            p_earned_delta: 0,
-            p_redeemed_delta: 0,
-          });
-          if (deductErr) {
-            if (deductErr.code === 'P0001') {
-              return res.status(400).json({ success: false, error: 'Insufficient Prepaid Time Balance' });
-            }
-            console.warn('Prepaid time deduct error:', deductErr);
-            return res.status(500).json({ success: false, error: 'Internal Server Error' });
-          }
-          deductedPrepaid = true;
-        }
-
-        const { data: newAddedMinutes, error: addErr } = await getSupabase().rpc('commander_adjust_session_added_minutes', {
-          p_session_id: id,
-          p_delta: requestedMinutes,
+        const { data: added, error: addErr } = await getSupabase().rpc('commander_add_session_time', {
+          p_venue: session.venue_id,
+          p_session: id,
+          p_minutes: requestedMinutes,
+          p_operation: operationId,
+          p_deduct: Boolean(deduct_prepaid),
+          p_actor: staff?.id || null,
+          p_actor_name: staff?.display_name || 'Staff',
         });
-
         if (addErr) {
-          // Roll back prepaid deduction if session update failed
-          let rollbackFailed = false;
-          if (deductedPrepaid && session.member_id) {
-            try {
-              const { error: rollbackError } = await getSupabase().rpc('commander_adjust_member_balances', {
-                p_member_id: session.member_id,
-                p_comp_delta: 0,
-                p_time_delta: requestedMinutes,
-                p_earned_delta: 0,
-                p_redeemed_delta: 0,
-              });
-              if (rollbackError) {
-                rollbackFailed = true;
-                await recordFinancialRollbackFailure(getSupabase(), {
-                  route: 'time-billing/sessions/[id]',
-                  action: 'time_session_add_time_rollback_failed',
-                  venueId: session.venue_id,
-                  staffId: staff?.id || null,
-                  actorName: staff?.display_name || null,
-                  memberId: session.member_id,
-                  sessionId: id,
-                  minutes: requestedMinutes,
-                  error: rollbackError,
-                });
-              }
-            } catch (rbErr) {
-              rollbackFailed = true;
-              await recordFinancialRollbackFailure(getSupabase(), {
-                route: 'time-billing/sessions/[id]',
-                action: 'time_session_add_time_rollback_failed',
-                venueId: session.venue_id,
-                staffId: staff?.id || null,
-                actorName: staff?.display_name || null,
-                memberId: session.member_id,
-                sessionId: id,
-                minutes: requestedMinutes,
-                error: rbErr,
-              });
-            }
-          }
+          if (addErr.code === 'P0001') return res.status(400).json({ success: false, error: 'Insufficient Prepaid Time Balance' });
+          if (addErr.code === '22023') return res.status(400).json({ success: false, error: addErr.message });
+          if (addErr.code === 'P0002') return res.status(404).json({ success: false, error: 'Session Not Found' });
+          if (addErr.code === '23505') return res.status(409).json({ success: false, error: 'This Request Was Already Used For Another Change' });
           console.warn('Add time session error:', addErr);
-          if (rollbackFailed) {
-            return res.status(500).json({
-              success: false,
-              rollback_failed: true,
-              error: 'Failed To Add Session Time And Member Balance Rollback Could Not Be Confirmed. Supervisor Reconciliation Required.',
-            });
-          }
           return res.status(500).json({ success: false, error: 'Internal Server Error' });
         }
 
-        const { data: refreshed, error: refreshedErr } = await getSupabase()
-          .from('commander_table_sessions')
-          .select('*')
-          .eq('id', id)
-          .maybeSingle();
-        if (refreshedErr) console.error('[time-billing/sessions/id] refreshed session lookup failed:', refreshedErr.message || refreshedErr);
-
         return res.status(200).json({
           success: true,
-          data: refreshed || { ...session, time_added_minutes: newAddedMinutes },
-          deducted_prepaid: deductedPrepaid,
+          data: added.session,
+          deducted_prepaid: added.deducted === true,
+          replayed: added.replayed === true,
         });
       }
     }

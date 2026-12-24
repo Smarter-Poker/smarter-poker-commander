@@ -17,7 +17,9 @@ import {
   computeOptimalDealerPush,
 } from '../../../src/lib/commander/dealerFairness';
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
+import { dealersInPool } from '../../../src/lib/commander/dealerPool';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { broadcastDealerRotationSync } from '../../../src/lib/commander/dealerRotationSync';
 
 let _supabase = null;
 function getSupabase() {
@@ -229,11 +231,12 @@ async function handleGet(req, res, staff) {
     const todayStartIso = businessDayStartISO(nowDate, timeZone, rolloverHour);
     const policy = buildPolicyOverride(req.query);
 
-    const { dealers, rotations, tables, games, activeTables } = await loadVenueFairnessContext(
+    const { dealers: roster, rotations, tables, games, activeTables } = await loadVenueFairnessContext(
       sb,
       venueId,
       todayStartIso
     );
+    const dealers = await dealersInPool(sb, venueId, roster);
 
     const metrics = computeDealerFairnessMetrics({
       dealers,
@@ -308,11 +311,12 @@ async function handlePost(req, res, staff) {
     const todayStartIso = businessDayStartISO(nowDate, timeZone, rolloverHour);
     const policy = buildPolicyOverride(requestedPolicy);
 
-    const { dealers, rotations, tables, games, activeTables } = await loadVenueFairnessContext(
+    const { dealers: roster, rotations, tables, games, activeTables } = await loadVenueFairnessContext(
       sb,
       venueId,
       todayStartIso
     );
+    const dealers = await dealersInPool(sb, venueId, roster);
 
     const metrics = computeDealerFairnessMetrics({
       dealers,
@@ -345,7 +349,8 @@ async function handlePost(req, res, staff) {
     }
 
     // apply_push: validate assignments and mandatory breaks against live venue records
-    const dealerById = new Map(dealers.map((d) => [String(d.id), d]));
+    // (the whole roster: a supervisor may place any staff member by hand)
+    const dealerById = new Map(roster.map((d) => [String(d.id), d]));
     const tableById = new Map(tables.map((t) => [String(t.id), t]));
     const tableByNumber = new Map(tables.map((t) => [String(t.table_number), t]));
 
@@ -453,6 +458,20 @@ async function handlePost(req, res, staff) {
       }
     }
 
+    // Older tablets record a down by table number only.
+    if (affectedTableNumbers.length > 0) {
+      const { error: endNumberErr } = await sb
+        .from('commander_dealer_rotations')
+        .update({ ended_at: nowIso })
+        .eq('venue_id', venueId)
+        .in('table_number', affectedTableNumbers)
+        .is('ended_at', null);
+      if (endNumberErr) {
+        console.error('[dealers/fairness] End table number rotations error:', endNumberErr.message || endNumberErr);
+        throw endNumberErr;
+      }
+    }
+
     if (validatedAssignments.length > 0) {
       const newRows = validatedAssignments.map((a) => ({
         venue_id: venueId,
@@ -480,6 +499,22 @@ async function handlePost(req, res, staff) {
           }
         }
         throw insertErr;
+      }
+
+      // A dealer moved off a table and given no new one goes back in line. Left
+      // "dealing" with no table, they were in nobody's list.
+      const displacedIds = [...new Set(activeRotations
+        .filter((r) => previouslyOpenRotationIds.includes(r.id) && r.dealer_id && !affectedDealerSet.has(String(r.dealer_id)))
+        .map((r) => r.dealer_id))];
+      if (displacedIds.length > 0) {
+        const { error: displacedErr } = await sb
+          .from('commander_dealers')
+          .update({ current_status: 'available', break_started_at: null })
+          .eq('venue_id', venueId)
+          .in('id', displacedIds);
+        if (displacedErr) {
+          console.error('[dealers/fairness] Free displaced dealers error:', displacedErr.message || displacedErr);
+        }
       }
 
       const assignedIds = validatedAssignments.map((a) => a.dealer_id);
@@ -512,6 +547,7 @@ async function handlePost(req, res, staff) {
       breakDealerIds,
       policy: metrics.policy,
     });
+    await broadcastDealerRotationSync({ venueId, reason: 'dealer_fair_push' });
 
     return res.status(200).json({
       success: true,

@@ -13,9 +13,11 @@ import tableHeading from '../../src/components/commander/tables/TableSessionHead
 import FloorTableNumber from '../../src/components/commander/tables/FloorTableNumber';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
+const MysteryChestOverlay = dynamic(() => import('../../src/components/commander/MysteryChestOverlay'), { ssr: false });
+import Head from 'next/head';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { Loader2, Battery, BatteryCharging, BatteryLow, Wifi, WifiOff, Camera, CameraOff, Printer } from 'lucide-react';
+import { Loader2, Battery, BatteryCharging, BatteryLow, Wifi, WifiOff, Camera, CameraOff, Printer, Tablet, ScanLine } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip, SatinPanel } from '../../src/components/commander/shared/Satin';
@@ -28,23 +30,72 @@ import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import BackgroundPicker, { useTabletBackground } from '../../src/components/commander/tablets/BackgroundPicker';
 import { tabletRoomStyle } from '../../src/lib/commander/tabletBackground';
+import { tabletTheme } from '../../src/lib/commander/tabletTheme';
+import TabletFeltIdentity from '../../src/components/commander/tablets/TabletFeltIdentity';
+import useTabletPlayerPress from '../../src/hooks/useTabletPlayerPress';
 import SeatPortrait from '../../src/components/commander/tablets/SeatPortrait';
 import { computeSeatPositions } from '../../src/components/commander/tablets/landscapeSeats';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../src/components/commander/shared/ClubArenaTable';
 import { apiData, asArray, readJson, apiError } from '../../src/lib/commander/apiShape';
+import { saveCashChipCount } from '../../src/lib/commander/saveCashChipCount';
+import { cashClockUrgent } from '../../src/lib/commander/cashClockUrgent';
+import { tabletHaptic } from '../../src/lib/commander/tabletFeedback';
 import { playSuccess } from '../../src/lib/commander/soundEngine';
 import { floorAttentionRows, floorFeeds } from '../../src/lib/commander/floorAttention';
 import useLastGoodData from '../../src/lib/commander/useLastGoodData';
 import FloorDataStatus from '../../src/components/commander/shared/FloorDataStatus';
 import { floorOperationKey, finishFloorOperation } from '../../src/lib/commander/floorOperationKey';
+import { alternatesWaitingNotice } from '../../src/lib/commander/alternatesNotice';
 import {
     useFloorWriteRecovery,
     FloorWriteRecoveryBanner,
     isNetworkInterruptionError,
 } from '../../src/lib/commander/floorReconnectRecovery';
 import { supabase } from '../../src/lib/supabase';
-import { HARDWARE_SCAN_EVENT } from '../../src/lib/commander/hardwareWedge';
+import { HARDWARE_SCAN_EVENT, classifyHardwareScan, isStaffBadgeScan } from '../../src/lib/commander/hardwareWedge';
+import { cameraFailureText, hardwareSeatScan } from '../../src/lib/commander/seatScanInput';
 import { formatTableMoveSlip, autoPrintReceipt } from '../../src/lib/commander/receiptTemplates';
+import {
+    DEVICE_CREDENTIAL_HEADER,
+    clearDeviceCredential,
+    getDeviceCredential,
+    storeDeviceCredential,
+} from '../../src/lib/commander/tabletCredentialClient';
+import {
+    exitTabletFullscreen,
+    requestTabletFullscreen,
+} from '../../src/lib/commander/tabletQuickPair';
+import {
+    IPAD_PWA_HINT_DISMISSED_KEY,
+    computeFleetHealthAlerts,
+    computeScheduledDimLevel,
+    createTabletTabGuard,
+    detectWeakCharger,
+    formatDealerDownMinutes,
+    readTabletDimLevel,
+    shouldShowIpadPwaInstallHint,
+    triggerTabletScanFeedback,
+    writeTabletDimLevel,
+} from '../../src/lib/commander/tabletKioskGuards';
+import { startNfcBadgeListener } from '../../src/lib/commander/nfcBadgeReader';
+import TabletKioskErrorBoundary from '../../src/components/commander/tablets/TabletKioskErrorBoundary';
+import { listPendingActions, removePendingAction, retryPendingAction } from '../../src/lib/commander/offlineActionQueue';
+import {
+    acquireTabletCameraStream,
+    computeAdaptiveScanDelayMs,
+    formatCameraError,
+    recordCameraScanMetric,
+} from '../../src/lib/commander/cameraErrors';
+import { collectTabletTelemetry } from '../../src/lib/commander/tabletTelemetry';
+import {
+    getPreferredTabletCameraFacing,
+    playScanTone,
+    setPreferredTabletCameraFacing,
+} from '../../src/lib/commander/scanFeedback';
+import {
+    enqueuePendingAction,
+    isNetworkWriteError,
+} from '../../src/lib/commander/offlineActionQueue';
 
 const TableTabletModals = dynamic(
     () => import('../../src/components/commander/tablets/TableTabletModals'),
@@ -72,6 +123,14 @@ const TableDirectiveModal = dynamic(
 );
 const FleetPairingQrSheetModal = dynamic(
     () => import('../../src/components/commander/tablets/FleetPairingQrSheetModal'),
+    { ssr: false }
+);
+const TabletQuickPairModal = dynamic(
+    () => import('../../src/components/commander/tablets/TabletQuickPairModal'),
+    { ssr: false }
+);
+const TabletKioskEnhancementsModal = dynamic(
+    () => import('../../src/components/commander/tablets/TabletKioskEnhancementsModal'),
     { ssr: false }
 );
 
@@ -339,12 +398,7 @@ export function getTimerColor(seconds) {
 // Uses navigator.vibrate() where supported (Android tablets).
 // On iOS, audio cues go through the shared soundEngine singleton.
 function haptic(intensity = 'medium') {
-    try {
-        const ms = intensity === 'light' ? 10 : intensity === 'heavy' ? 50 : 25;
-        if (typeof navigator !== 'undefined' && navigator.vibrate) {
-            navigator.vibrate(ms);
-        }
-    } catch (e) { console.warn("[table-tablets.js]", e); }
+    tabletHaptic(intensity === 'light' ? 10 : intensity === 'heavy' ? 50 : 25);
 }
 
 export default function TableTabletsPage() {
@@ -370,10 +424,29 @@ export default function TableTabletsPage() {
     const [scanError, setScanError] = useState('');
     const [dealerScanSubmitting, setDealerScanSubmitting] = useState(false);
     const [manualDealerCode, setManualDealerCode] = useState('');
+    const [dealerCameraFacing, setDealerCameraFacing] = useState(() => getPreferredTabletCameraFacing('user'));
+    const [dealerTorchSupported, setDealerTorchSupported] = useState(false);
+    const [dealerTorchOn, setDealerTorchOn] = useState(false);
+    const [dealerCameraPaused, setDealerCameraPaused] = useState(false);
+    const [undoingDealerPush, setUndoingDealerPush] = useState(false);
     const [manualSeatCode, setManualSeatCode] = useState('');
     const [seatCameraFacing, setSeatCameraFacing] = useState('environment');
-    const [addTimeModal, setAddTimeModal] = useState(null); // { tableNumber, seatNumber, playerName }
-    const [addTimeMinutes, setAddTimeMinutes] = useState('60');
+    const dealerCameraSessionRef = useRef(0);
+    const dealerModalOpenRef = useRef(false);
+    dealerModalOpenRef.current = Boolean(scanningTable);
+    const dealerMountedRef = useRef(true);
+    useEffect(() => {
+        dealerMountedRef.current = true;
+        import('../../src/lib/commander/registerQrFallback')
+            .then((m) => m.prewarmQrDecoderOnIdle?.())
+            .catch(() => {});
+        return () => {
+            dealerMountedRef.current = false;
+            dealerCameraSessionRef.current += 1;
+            if (scanIntervalRef.current) { clearTimeout(scanIntervalRef.current); scanIntervalRef.current = null; }
+            if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
+        };
+    }, []);
     const [crossTableMoveFor, setCrossTableMoveFor] = useState(null); // { seat, player_name, tableNumber, isTourn, entryId, tournId }
     const [highHandModal, setHighHandModal] = useState(false);
     const [hhPlayerName, setHhPlayerName] = useState('');
@@ -404,6 +477,8 @@ export default function TableTabletsPage() {
     const [showAssignPanel, setShowAssignPanel] = useState(false);
     const [showReadinessModal, setShowReadinessModal] = useState(false);
     const [showPairingQrSheet, setShowPairingQrSheet] = useState(false);
+    const [quickPairMode, setQuickPairMode] = useState(null); // null | 'pick' | 'qr'
+    const [claimingTable, setClaimingTable] = useState(null);
     const [powerModeBusy, setPowerModeBusy] = useState('');
     const [runnerRequestsByTable, setRunnerRequestsByTable] = useState({});
     const [runnerActionId, setRunnerActionId] = useState(null);
@@ -426,6 +501,38 @@ export default function TableTabletsPage() {
     const lockedTable = tableLock?.table_number;
     const fullscreenTable = resolveTabletSelection(tables, tableLock || selectedTable, venueId);
     const [showPinModal, setShowPinModal] = useState(false);
+    const [duplicateTabActive, setDuplicateTabActive] = useState(false);
+    const [showIpadPwaHint, setShowIpadPwaHint] = useState(false);
+    const [resyncingFleet, setResyncingFleet] = useState(false);
+    const [idleScreenSaverActive, setIdleScreenSaverActive] = useState(false);
+    const [fleetToolsTab, setFleetToolsTab] = useState(null); // null | 'roll_call' | 'activity' | 'ipad_kiosk'
+    const [dimLevel, setDimLevel] = useState(100);
+    const [portraitWarning, setPortraitWarning] = useState(false);
+    const [offlineQueueCount, setOfflineQueueCount] = useState(0);
+    const [offlineQueueDrawerOpen, setOfflineQueueDrawerOpen] = useState(false);
+    const [offlineQueueItems, setOfflineQueueItems] = useState([]);
+    const [retryingOfflineQueue, setRetryingOfflineQueue] = useState(false);
+    const [unclockedDealerPrompt, setUnclockedDealerPrompt] = useState(null);
+    const [outgoingNextFlash, setOutgoingNextFlash] = useState(null);
+    const [assetTags, setAssetTags] = useState({});
+    const [dimSchedule, setDimSchedule] = useState(null);
+    const [nfcReady, setNfcReady] = useState(false);
+    const tabGuardRef = useRef(null);
+    const prevChargingByTableRef = useRef({});
+    const batterySamplesByTableRef = useRef({});
+    const outgoingFlashTimerRef = useRef(null);
+    const lastScheduledDimRef = useRef(null);
+    const showOutgoingNextFlash = useCallback((dealerName, nextLabel) => {
+        if (outgoingFlashTimerRef.current) clearTimeout(outgoingFlashTimerRef.current);
+        setOutgoingNextFlash({ dealerName, nextLabel });
+        outgoingFlashTimerRef.current = setTimeout(() => {
+            outgoingFlashTimerRef.current = null;
+            setOutgoingNextFlash(null);
+        }, 5000);
+    }, []);
+    useEffect(() => () => {
+        if (outgoingFlashTimerRef.current) clearTimeout(outgoingFlashTimerRef.current);
+    }, []);
     const [pinValue, setPinValue] = useState('');
     const [pinError, setPinError] = useState('');
     const [pinLoading, setPinLoading] = useState(false);
@@ -438,6 +545,7 @@ export default function TableTabletsPage() {
     }, [showPinModal]);
     // Player interactions (fullscreen mode)
     const [showPlayerMenu, setShowPlayerMenu] = useState(null); // { number, taken, tableNumber }
+    const playerPress = useTabletPlayerPress(JSON.stringify([venueId, fullscreenTable?.id, fullscreenTable?.table_number]));
     const [playerActionLoading, setPlayerActionLoading] = useState(false);
     const [toast, setToast] = useState(null);
 
@@ -454,12 +562,18 @@ export default function TableTabletsPage() {
     const scannerGenRef = useRef(0);
     const seatScannerTimeoutRef = useRef(null);
     const handleSeatScanRef = useRef(null);
+    // What the seat scan window shows: the camera's own state, the last refusal
+    // and whether a scan is being checked. All of it stays inside the window.
+    const [seatCamera, setSeatCamera] = useState({ state: 'starting', message: '' });
+    const seatCameraFailedRef = useRef(false);
+    const [seatScanError, setSeatScanError] = useState('');
+    const [seatScanBusy, setSeatScanBusy] = useState(false);
+    const seatScanSessionRef = useRef(0);
+    // A refused card still held to the camera must not resubmit itself.
+    const seatRefusedCodeRef = useRef({ code: '', lastSeen: 0 });
     const [movingPlayer, setMovingPlayer] = useState(null); // { seat, player_name, tableNumber }
     // Shot Clock (tournament per-hand decision timer)
-    const [shotClockSeconds, setShotClockSeconds] = useState(null);
     const [shotClockCollapsed, setShotClockCollapsed] = useState(false);
-    const shotClockRef = useRef(null);
-    const shotClockVoiceFired = useRef(false);
     // Call Floor state
     const [callFloorSending, setCallFloorSending] = useState(false);
     const [callFloorStatus, setCallFloorStatus] = useState(null);
@@ -554,10 +668,7 @@ export default function TableTabletsPage() {
             // Full reset when closing fullscreen
             setCallFloorStatus(null);
             setCallFloorId(null);
-            if (shotClockRef.current) { clearInterval(shotClockRef.current); shotClockRef.current = null; }
-            setShotClockSeconds(null);
             setShotClockCollapsed(false);
-            shotClockVoiceFired.current = false;
             setShowPlayerMenu(null);
             setMovingPlayer(null);
             setChipCountInput(null);
@@ -572,10 +683,7 @@ export default function TableTabletsPage() {
                 || prevTournamentRef.current !== fullscreenTable.tournament_id)) {
                 setCallFloorStatus(null);
                 setCallFloorId(null);
-                if (shotClockRef.current) { clearInterval(shotClockRef.current); shotClockRef.current = null; }
-                setShotClockSeconds(null);
                 setShotClockCollapsed(false);
-                shotClockVoiceFired.current = false;
                 setShowPlayerMenu(null);
                 setMovingPlayer(null);
                 setChipCountInput(null);
@@ -585,10 +693,36 @@ export default function TableTabletsPage() {
         }
     }, [fullscreenTable, lockedTournamentId]);
 
+    const isTableScreenActive = Boolean(lockedTable || fullscreenTable);
+    // The table is a dark surface even when the staff dashboard follows the
+    // light theme. Keep the iPad status area in sync through focus and theme
+    // changes, without changing the staff member's saved theme.
+    useEffect(() => {
+        if (!isTableScreenActive) return;
+        const root = document.documentElement;
+        const tint = document.querySelector('meta[name="theme-color"]');
+        root.setAttribute('data-tablet-fullscreen', '');
+        let restoreTint = tint?.content;
+        const dark = '#040D18';
+        const keepTableTint = () => {
+            if (!tint || tint.content === dark) return;
+            restoreTint = tint.content;
+            tint.content = dark;
+        };
+        keepTableTint();
+        const observer = new MutationObserver(keepTableTint);
+        if (tint) observer.observe(tint, { attributes: true, attributeFilter: ['content'] });
+        return () => {
+            observer.disconnect();
+            root.removeAttribute('data-tablet-fullscreen');
+            if (tint) tint.content = root.dataset.sdTheme === 'dark' ? dark : restoreTint;
+        };
+    }, [isTableScreenActive]);
+
     // ── Body scroll lock when fullscreen is active ──
     // Prevents iOS rubber-band overscroll from revealing the page underneath
     useEffect(() => {
-        if (!fullscreenTable && !lockedTable) return;
+        if (!isTableScreenActive) return;
         const orig = document.body.style.overflow;
         document.body.style.overflow = 'hidden';
         // Also prevent touch-move on body to stop pull-to-refresh / overscroll on tablets
@@ -607,43 +741,127 @@ export default function TableTabletsPage() {
             document.documentElement.style.overscrollBehavior = '';
             document.body.style.overscrollBehavior = '';
         };
-    }, [fullscreenTable, lockedTable]);
+    }, [isTableScreenActive]);
 
     // ── Cleanup camera streams on unmount - prevents tablet camera resource leaks ──
+    const dealerCloseTimerRef = useRef(null);
+    const handleDealerScanRef = useRef(null);
     useEffect(() => {
         return () => {
             scannerGenRef.current += 1;
+            if (dealerCloseTimerRef.current) { clearTimeout(dealerCloseTimerRef.current); dealerCloseTimerRef.current = null; }
             if (seatScannerTimeoutRef.current) { clearTimeout(seatScannerTimeoutRef.current); seatScannerTimeoutRef.current = null; }
-            if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
-            if (seatScannerStreamRef.current) { seatScannerStreamRef.current.getTracks().forEach(t => t.stop()); seatScannerStreamRef.current = null; }
-            if (scanIntervalRef.current) { clearInterval(scanIntervalRef.current); scanIntervalRef.current = null; }
-            if (typeof seatScanIntervalRef !== 'undefined' && seatScanIntervalRef?.current) { clearInterval(seatScanIntervalRef.current); seatScanIntervalRef.current = null; }
+            if (streamRef.current) {
+                streamRef.current.getTracks().forEach((t) => { try { t.onended = null; } catch { /* ignore */ } try { t.stop(); } catch { /* ignore */ } });
+                streamRef.current = null;
+            }
+            if (seatScannerStreamRef.current) {
+                seatScannerStreamRef.current.getTracks().forEach((t) => { try { t.onended = null; } catch { /* ignore */ } try { t.stop(); } catch { /* ignore */ } });
+                seatScannerStreamRef.current = null;
+            }
+            if (scanIntervalRef.current) { clearTimeout(scanIntervalRef.current); scanIntervalRef.current = null; }
+            if (typeof seatScanIntervalRef !== 'undefined' && seatScanIntervalRef?.current) { clearTimeout(seatScanIntervalRef.current); seatScanIntervalRef.current = null; }
         };
     }, []);
 
-    // Browser back/navigation prevention when locked
+    // Browser back/navigation prevention + kiosk lock marker when locked
     useEffect(() => {
-        if (!lockedTable) return;
+        if (typeof document !== 'undefined') {
+            if (lockedTable) {
+                document.documentElement.dataset.tabletKioskLocked = '1';
+            } else {
+                delete document.documentElement.dataset.tabletKioskLocked;
+            }
+            if (typeof window !== 'undefined') {
+                window.dispatchEvent(new Event('commander:tablet-lock-change'));
+            }
+        }
+        if (!lockedTable) return undefined;
+        try {
+            if (typeof window !== 'undefined' && window.location?.search && window.history?.replaceState) {
+                window.history.replaceState(null, '', window.location.pathname);
+            }
+        } catch { /* ignore history API errors */ }
         const handleBeforeUnload = (e) => { e.preventDefault(); e.returnValue = ''; };
-        const handlePopState = (e) => { window.history.pushState(null, '', window.location.href); };
+        const handlePopState = () => { window.history.pushState(null, '', window.location.href); };
         window.addEventListener('beforeunload', handleBeforeUnload);
         window.addEventListener('popstate', handlePopState);
         window.history.pushState(null, '', window.location.href);
         return () => {
             window.removeEventListener('beforeunload', handleBeforeUnload);
             window.removeEventListener('popstate', handlePopState);
+            if (typeof document !== 'undefined') {
+                delete document.documentElement.dataset.tabletKioskLocked;
+            }
+            if (typeof window !== 'undefined') {
+                window.dispatchEvent(new Event('commander:tablet-lock-change'));
+            }
         };
     }, [lockedTable]);
 
-    // Lock a table
-    const lockToTable = (tableNumber) => {
-        const lock = { table_number: tableNumber, venue_id: venueId, id: fullscreenTable?.id };
+    const applyLocalTableLock = useCallback((tableNumber, pairingMeta = null) => {
+        const matched = tables.find((t) => Number(t.table_number ?? t.number) === Number(tableNumber)) || fullscreenTable;
+        const lock = {
+            table_number: Number(tableNumber),
+            venue_id: venueId,
+            id: matched?.id ?? fullscreenTable?.id ?? null,
+            ...(pairingMeta?.pairing_id ? { pairing_id: pairingMeta.pairing_id } : {}),
+            ...(pairingMeta?.device_id ? { device_id: pairingMeta.device_id } : {}),
+        };
         try {
             localStorage.setItem('tablet_locked_table', JSON.stringify(lock));
             setTableLock(lock);
+            if (matched) setFullscreenTable(matched);
+            requestTabletFullscreen().catch(() => {});
+            return true;
         } catch {
             setToast({ type: 'error', text: 'Could Not Lock Tablet' });
+            return false;
         }
+    }, [tables, fullscreenTable, venueId]);
+
+    const openTableFullscreen = useCallback((table) => {
+        requestTabletFullscreen().catch(() => {});
+        setFullscreenTable(table);
+    }, []);
+
+    // Keep paired tablet marked Online in the Fleet Registry while locked
+    useEffect(() => {
+        if (!lockedTable || !venueId) return undefined;
+        const sendHeartbeat = async () => {
+            if (typeof document !== 'undefined' && document.hidden) return;
+            const token = getDeviceCredential(venueId, lockedTable);
+            if (!token) return;
+            try {
+                const res = await fetch('/api/commander/dealer/device-token', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        [DEVICE_CREDENTIAL_HEADER]: token,
+                    },
+                    body: JSON.stringify({
+                        action: 'heartbeat',
+                        table_number: Number(lockedTable),
+                        telemetry: collectTabletTelemetry({ syncMode: 'live', wakeLock: true }),
+                    }),
+                });
+                if (res.status === 401) {
+                    const j = await res.json().catch(() => null);
+                    const code = j?.error?.code;
+                    if (code === 'DEVICE_CREDENTIAL_REVOKED' || code === 'DEVICE_CREDENTIAL_INVALID') {
+                        clearDeviceCredential(venueId, lockedTable);
+                    }
+                }
+            } catch { /* non-fatal periodic heartbeat */ }
+        };
+        sendHeartbeat();
+        const timer = setInterval(sendHeartbeat, 45000);
+        return () => clearInterval(timer);
+    }, [lockedTable, venueId]);
+
+    const onUnlockCleanupRef = useRef(null);
+    const onUnlockCleanup = (verifiedManagerStaff) => {
+        onUnlockCleanupRef.current?.(verifiedManagerStaff);
     };
 
     // Unlock with PIN
@@ -670,18 +888,23 @@ export default function TableTabletsPage() {
                         return;
                     }
                     playSuccess();
+                    if (typeof triggerTabletScanFeedback === 'function') triggerTabletScanFeedback('success');
                     setTableLock(null);
                     setFullscreenTable(null);
                     setShowPinModal(false);
                     setPinValue('');
+                    if (typeof onUnlockCleanup === 'function') onUnlockCleanup(apiData(json).staff);
                 } else {
+                    if (typeof triggerTabletScanFeedback === 'function') triggerTabletScanFeedback('error');
                     setPinError('Owner, Manager, Or Admin PIN Required');
                 }
             } else {
+                if (typeof triggerTabletScanFeedback === 'function') triggerTabletScanFeedback('error');
                 setPinError(apiError(json, 'Invalid PIN'));
             }
         } catch {
             if (attempt !== unlockRead.current) return;
+            if (typeof triggerTabletScanFeedback === 'function') triggerTabletScanFeedback('error');
             setPinError('Network Error - Try Again');
         }
         setPinLoading(false);
@@ -734,6 +957,7 @@ export default function TableTabletsPage() {
                     }
 
                     // Fetch tournament entries - one floor-view call per unique tournament_id
+                    const tournamentsRead = new Set();
                     const uniqueTournaments = [...new Set(tournTbls.map(t => t.tournament_id).filter(Boolean))];
                     await Promise.all(uniqueTournaments.map(async (tid) => {
                         try {
@@ -750,11 +974,19 @@ export default function TableTabletsPage() {
                             if (validSignal?.aborted || tableRead.current !== readId) return;
                             const fPayload = apiData(fJson);
                             if (fJson?.success && Array.isArray(fPayload.tables)) {
+                                const hydratedTournament = fPayload.tournament
+                                    ? {
+                                        ...fPayload.tournament,
+                                        wave8_telemetry: fPayload?.wave8_telemetry || fPayload.tournament?.wave8_telemetry || null,
+                                    }
+                                    : (fPayload?.wave8_telemetry ? { wave8_telemetry: fPayload.wave8_telemetry } : fPayload.tournament);
+                                tournamentsRead.add(tid);
                                 fPayload.tables.forEach(ft => {
                                     if (!Array.isArray(ft?.players)) return;
                                     tournamentEntriesByTable[`${tid}:${ft.table_number}`] = {
                                         tournament_id: tid,
-                                        tournament: fPayload.tournament,
+                                        tournament: hydratedTournament,
+                                        wave8_telemetry: fPayload?.wave8_telemetry || null,
                                         stats: fPayload.stats,
                                         players: ft.players || [] };
                                 });
@@ -777,7 +1009,7 @@ export default function TableTabletsPage() {
                                 ...t,
                                 _tournamentData: tData.tournament,
                                 _tournamentStats: tData.stats,
-                                seats: tData.players.map(p => {
+                                seats: tData.players.filter(p => p.seat_paid !== false).map(p => {
                                     const entryStatus = p.status || 'active';
                                     const verified = typeof p.verified === 'boolean'
                                         ? p.verified
@@ -806,6 +1038,12 @@ export default function TableTabletsPage() {
                             };
                         }
 
+                        // The floor view lists only tables with players, so a table
+                        // it answered for and left out has nobody seated yet.
+                        if (isTournamentTable(t) && tournamentsRead.has(t.tournament_id)) {
+                            return { ...t, seats: [] };
+                        }
+
                         // A missing roster is not an empty table. Keep the floor tools
                         // available, but don't offer made-up seats for scans or moves.
                         const tableSessions = sessionsByTable[tNum];
@@ -823,6 +1061,12 @@ export default function TableTabletsPage() {
                                 membership_tier: s.membership_tier,
                                 membership_status: s.membership_status,
                                 membership_expires: s.membership_expires,
+                                membership_required: s.membership_required,
+                                membership_valid: s.membership_valid,
+                                membership_check_status: s.membership_check_status,
+                                has_time_clock: s.has_time_clock,
+                                current_chips: s.current_chips,
+                                occupancy_id: s.occupancy_id,
                                 time_remaining: s.time_remaining,
                                 time_balance_minutes: s.time_balance_minutes,
                                 is_low: s.is_low,
@@ -870,7 +1114,7 @@ export default function TableTabletsPage() {
                     if (r.table_number && !r.ended_at) {
                         map[r.table_number] = {
                             name: r.dealer_name || r.commander_dealers?.name || 'Dealer',
-                            avatar_url: r.commander_dealers?.photo_url || null,
+                            avatar_url: r.dealer_photo_url || null,
                             dealer_id: r.dealer_id || r.commander_dealers?.id || null
                         };
                     }
@@ -902,7 +1146,19 @@ export default function TableTabletsPage() {
                     if (number != null && number !== '') (map[String(number)] ||= []).push(device);
                 }
             }
-            const merged = tokenJson?.success ? mergeDeviceTokenTelemetry(map, apiData(tokenJson)) : map;
+            const tokenPayload = tokenJson?.success ? apiData(tokenJson) : null;
+            const merged = tokenPayload ? mergeDeviceTokenTelemetry(map, tokenPayload) : map;
+            if (tokenPayload?.asset_tags && typeof tokenPayload.asset_tags === 'object') {
+                setAssetTags(tokenPayload.asset_tags);
+            }
+            if (tokenPayload?.dim_schedule && typeof tokenPayload.dim_schedule === 'object') {
+                setDimSchedule(tokenPayload.dim_schedule);
+                const scheduledLvl = computeScheduledDimLevel(tokenPayload.dim_schedule);
+                if (scheduledLvl && scheduledLvl !== lastScheduledDimRef.current) {
+                    lastScheduledDimRef.current = scheduledLvl;
+                    setDimLevel(scheduledLvl);
+                }
+            }
             setRegistryError(false);
             setDisplayStatus(merged);
             return merged;
@@ -1478,7 +1734,39 @@ export default function TableTabletsPage() {
         try {
             channel = supabase
                 .channel(`commander-table-sync-${venueId}`)
-                .on('broadcast', { event: 'table_sync' }, () => {
+                .on('broadcast', { event: 'table_sync' }, (msg) => {
+                    const payload = msg?.payload || {};
+                    if (payload?.reason === 'fleet_sleep') {
+                        if (tableLock?.table_number) setIdleScreenSaverActive(true);
+                        return;
+                    }
+                    if (payload?.reason === 'fleet_wake') {
+                        setIdleScreenSaverActive(false);
+                        return;
+                    }
+                    if (payload?.reason === 'dim_schedule_updated') {
+                        lastScheduledDimRef.current = null;
+                        fetchDisplayStatus();
+                        return;
+                    }
+                    if (payload?.reason === 'fleet_resync') {
+                        const targetTbl = Number(payload?.table_number || 0);
+                        const myLockedNum = Number(tableLock?.table_number || 0);
+                        if (!targetTbl || !myLockedNum || targetTbl === myLockedNum) {
+                            if (payload?.reload_idle === true && myLockedNum && fullscreenTable) {
+                                const seatsNow = asArray(fullscreenTable.seats).filter((s) => s && (s.player_name || s.member_id || s.player_id)).length;
+                                const gameNow = getTableGame(fullscreenTable);
+                                if (seatsNow === 0 && (!gameNow || gameNow.status === 'closed') && typeof window !== 'undefined') {
+                                    window.location.reload();
+                                    return;
+                                }
+                            }
+                            fetchAll();
+                            fetchDisplayStatus();
+                            fetchDirectives();
+                        }
+                        return;
+                    }
                     fetchAll();
                 })
                 .subscribe();
@@ -1490,14 +1778,406 @@ export default function TableTabletsPage() {
                 try { supabase.removeChannel(channel); } catch { /* ignore cleanup error */ }
             }
         };
-    }, [venueId, fetchAll]);
+    }, [venueId, fetchAll, fetchDisplayStatus, fetchDirectives, tableLock]);
+
+    // Duplicate-tab guard + iPadOS Add-To-Home-Screen hint detection + local glare dimmer + orientation guard
+    useEffect(() => {
+        setShowIpadPwaHint(shouldShowIpadPwaInstallHint());
+        setDimLevel(readTabletDimLevel());
+        const guard = createTabletTabGuard({
+            onDuplicateChange: (isDup) => setDuplicateTabActive(Boolean(isDup)),
+        });
+        tabGuardRef.current = guard;
+        const syncOrientation = () => {
+            if (typeof window === 'undefined') return;
+            const isNarrowPortrait = window.innerHeight > window.innerWidth && window.innerWidth < 1024;
+            setPortraitWarning(Boolean(isNarrowPortrait));
+        };
+        syncOrientation();
+        window.addEventListener('resize', syncOrientation);
+        window.addEventListener('orientationchange', syncOrientation);
+        return () => {
+            guard.destroy();
+            tabGuardRef.current = null;
+            window.removeEventListener('resize', syncOrientation);
+            window.removeEventListener('orientationchange', syncOrientation);
+        };
+    }, []);
+
+    // Track offline action queue count for visible indicator on locked kiosk view
+    useEffect(() => {
+        if (!venueId || typeof window === 'undefined') { setOfflineQueueCount(0); return undefined; }
+        const syncCount = () => {
+            try {
+                const list = listPendingActions(venueId);
+                setOfflineQueueCount(Array.isArray(list) ? list.length : 0);
+            } catch {
+                setOfflineQueueCount(0);
+            }
+        };
+        syncCount();
+        const timer = setInterval(syncCount, 8000);
+        window.addEventListener('online', syncCount);
+        window.addEventListener('offline', syncCount);
+        return () => {
+            clearInterval(timer);
+            window.removeEventListener('online', syncCount);
+            window.removeEventListener('offline', syncCount);
+        };
+    }, [venueId]);
 
     // Memoized modal callbacks so 1-second timer ticks never reset modal effects
     const closeReadinessModal = useCallback(() => setShowReadinessModal(false), []);
     const closeDirectiveModal = useCallback(() => setDirectiveModalTarget(null), []);
     const closePairingQrSheet = useCallback(() => setShowPairingQrSheet(false), []);
+    const closeQuickPairModal = useCallback(() => setQuickPairMode(null), []);
+    const openQrScannerModal = useCallback(() => setQuickPairMode('qr'), []);
     const refreshDisplayStatus = useCallback(() => fetchDisplayStatus(), [fetchDisplayStatus]);
     const openDirectiveForTable = useCallback((tNum) => setDirectiveModalTarget(tNum), []);
+
+    // One-tap open-table claim: atomically verifies table is open, pairs this device,
+    // enters native fullscreen, and immediately PIN-locks this tablet to that table.
+    const claimTableForThisDevice = useCallback(async (tableNumber) => {
+        const parsedNum = Number(tableNumber);
+        if (!venueId || !Number.isInteger(parsedNum) || parsedNum < 1) return false;
+        setClaimingTable(parsedNum);
+        try {
+            const existingToken = getDeviceCredential(venueId, parsedNum);
+            const prevTableNum = Number(tableLock?.table_number || 0);
+            const prevToken = (prevTableNum > 0 && prevTableNum !== parsedNum)
+                ? getDeviceCredential(venueId, prevTableNum)
+                : '';
+            const headers = { 'Content-Type': 'application/json' };
+            if (existingToken) headers[DEVICE_CREDENTIAL_HEADER] = existingToken;
+            if (prevToken) headers['x-previous-device-credential'] = prevToken;
+            const res = await commanderFetch('/api/commander/dealer/device-token', {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({
+                    action: 'claim_table',
+                    table_number: parsedNum,
+                    venue_id: venueId,
+                }),
+            });
+            const json = await parseApiResponse(res);
+            if (res.ok && json.success) {
+                const payload = apiData(json);
+                if (prevToken && prevTableNum > 0 && prevTableNum !== parsedNum) {
+                    clearDeviceCredential(venueId, prevTableNum);
+                }
+                const mintedToken = String(payload?.token || payload?.device_token || '').trim();
+                if (mintedToken) {
+                    storeDeviceCredential(venueId, mintedToken, payload?.expires_at || null, parsedNum);
+                }
+                applyLocalTableLock(parsedNum, {
+                    pairing_id: payload?.pairing_id || null,
+                    device_id: payload?.device_id || null,
+                });
+                setQuickPairMode(null);
+                setShowAssignPanel(false);
+                playSuccess();
+                setToast({ type: 'success', text: `This Device Is Now Locked To Table ${parsedNum}` });
+                fetchDisplayStatus();
+                return true;
+            }
+            setToast({
+                type: 'error',
+                text: apiError(json, `Could Not Assign This Device To Table ${parsedNum}`),
+            });
+            fetchDisplayStatus();
+            return false;
+        } catch {
+            setToast({ type: 'error', text: 'Network Error Assigning Tablet - Try Again' });
+            return false;
+        } finally {
+            setClaimingTable(null);
+        }
+    }, [venueId, applyLocalTableLock, fetchDisplayStatus]);
+
+    // In-app Pairing QR scan: redeems signed 15-minute pairing code exclusively for this tablet,
+    // enters fullscreen, and immediately PIN-locks to that table without leaving the web app.
+    const redeemQrPairingForThisDevice = useCallback(async ({ tableNumber, pairingCode, scannedVenueId } = {}) => {
+        const parsedNum = Number(tableNumber);
+        if (!pairingCode || !Number.isInteger(parsedNum) || parsedNum < 1) return false;
+        setClaimingTable(parsedNum);
+        try {
+            const targetVenue = venueId || scannedVenueId || undefined;
+            const existingToken = targetVenue ? getDeviceCredential(targetVenue, parsedNum) : '';
+            const headers = { 'Content-Type': 'application/json' };
+            if (existingToken) headers[DEVICE_CREDENTIAL_HEADER] = existingToken;
+            const res = await fetch('/api/commander/dealer/device-token', {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({
+                    action: 'redeem_pairing_code',
+                    pairing_code: pairingCode,
+                    table_number: parsedNum,
+                    exclusive: true,
+                    ...(targetVenue ? { venue_id: targetVenue } : {}),
+                }),
+            });
+            const json = await parseApiResponse(res);
+            if (res.ok && json.success) {
+                const payload = apiData(json);
+                const mintedToken = String(payload?.device_token || payload?.token || payload?.credential || '').trim();
+                const resolvedVenue = payload?.venue_id || targetVenue;
+                if (mintedToken && resolvedVenue) {
+                    storeDeviceCredential(resolvedVenue, mintedToken, payload?.expires_at || null, parsedNum);
+                }
+                applyLocalTableLock(parsedNum, {
+                    pairing_id: payload?.pairing_id || null,
+                    device_id: payload?.device_id || null,
+                });
+                setQuickPairMode(null);
+                setShowAssignPanel(false);
+                playSuccess();
+                setToast({ type: 'success', text: `Tablet Paired & Locked To Table ${parsedNum}` });
+                fetchDisplayStatus();
+                return true;
+            }
+            setToast({
+                type: 'error',
+                text: apiError(json, `Could Not Pair Table ${parsedNum}`),
+            });
+            fetchDisplayStatus();
+            return false;
+        } catch {
+            setToast({ type: 'error', text: 'Network Error Pairing Tablet - Try Again' });
+            return false;
+        } finally {
+            setClaimingTable(null);
+        }
+    }, [venueId, applyLocalTableLock, fetchDisplayStatus]);
+
+    // Lock from inside FullscreenTableChrome: claim exclusively on server & PIN-lock
+    const lockToTable = useCallback((tableNumber) => {
+        claimTableForThisDevice(tableNumber);
+    }, [claimTableForThisDevice]);
+
+    // Unlock with Manager Badge Scan (USB/Bluetooth QR wedge while Unlock modal is open)
+    const handleBadgeUnlock = useCallback(async (qrCode) => {
+        const cleanCode = String(qrCode || '').trim();
+        if (!cleanCode || !venueId) return;
+        const attempt = ++unlockRead.current;
+        setPinLoading(true);
+        setPinError('');
+        try {
+            const res = await commanderFetch('/api/commander/staff/verify-pin', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ qr_code: cleanCode, venue_id: venueId, purpose: 'unlock_tablet' }),
+            });
+            const json = await parseApiResponse(res);
+            if (attempt !== unlockRead.current) return;
+            if (json.success && apiData(json).valid === true && String(apiData(json).staff?.venue_id) === String(venueId)) {
+                const role = apiData(json).staff.role;
+                if (role === 'owner' || role === 'manager' || role === 'admin') {
+                    try {
+                        localStorage.removeItem('tablet_locked_table');
+                    } catch {
+                        triggerTabletScanFeedback('error');
+                        setPinError('Could Not Unlock Tablet');
+                        setPinLoading(false);
+                        return;
+                    }
+                    playSuccess();
+                    triggerTabletScanFeedback('success');
+                    setTableLock(null);
+                    setFullscreenTable(null);
+                    setShowPinModal(false);
+                    setPinValue('');
+                    if (typeof onUnlockCleanup === 'function') onUnlockCleanup(apiData(json).staff);
+                } else {
+                    triggerTabletScanFeedback('error');
+                    setPinError('Owner, Manager, Or Admin Badge Required');
+                }
+            } else {
+                triggerTabletScanFeedback('error');
+                setPinError(apiError(json, 'Invalid Manager Badge'));
+            }
+        } catch {
+            if (attempt !== unlockRead.current) return;
+            triggerTabletScanFeedback('error');
+            setPinError('Network Error - Try Again');
+        }
+        setPinLoading(false);
+    }, [venueId]);
+
+    // Manager 1-tap takeover of a dead/offline (>5 min) tablet position
+    const takeoverOfflineTable = useCallback(async (tableNumber) => {
+        const parsedNum = Number(tableNumber);
+        if (!venueId || !Number.isInteger(parsedNum) || parsedNum < 1) return false;
+        setClaimingTable(parsedNum);
+        try {
+            const res = await commanderFetch('/api/commander/dealer/device-token', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: 'takeover_offline',
+                    table_number: parsedNum,
+                    venue_id: venueId,
+                }),
+            });
+            const json = await parseApiResponse(res);
+            if (res.ok && json.success) {
+                const payload = apiData(json);
+                const mintedToken = String(payload?.token || payload?.device_token || '').trim();
+                if (mintedToken) {
+                    storeDeviceCredential(venueId, mintedToken, payload?.expires_at || null, parsedNum);
+                }
+                applyLocalTableLock(parsedNum, {
+                    pairing_id: payload?.pairing_id || null,
+                    device_id: payload?.device_id || null,
+                });
+                setQuickPairMode(null);
+                setShowAssignPanel(false);
+                playSuccess();
+                setToast({ type: 'success', text: `Took Over Offline Table ${parsedNum} And Locked This Device` });
+                fetchDisplayStatus();
+                return true;
+            }
+            setToast({
+                type: 'error',
+                text: apiError(json, `Could Not Take Over Table ${parsedNum}`),
+            });
+            fetchDisplayStatus();
+            return false;
+        } catch {
+            setToast({ type: 'error', text: 'Network Error Taking Over Offline Table' });
+            return false;
+        } finally {
+            setClaimingTable(null);
+        }
+    }, [venueId, applyLocalTableLock, fetchDisplayStatus]);
+
+    // Manager 1-tap replacement of an active/broken tablet (no 5-minute offline wait)
+    const replaceActiveTable = useCallback(async (tableNumber) => {
+        const parsedNum = Number(tableNumber);
+        if (!venueId || !Number.isInteger(parsedNum) || parsedNum < 1) return false;
+        setClaimingTable(parsedNum);
+        try {
+            const res = await commanderFetch('/api/commander/dealer/device-token', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: 'replace_active',
+                    table_number: parsedNum,
+                    venue_id: venueId,
+                }),
+            });
+            const json = await parseApiResponse(res);
+            if (res.ok && json.success) {
+                const payload = apiData(json);
+                const mintedToken = String(payload?.token || payload?.device_token || '').trim();
+                if (mintedToken) {
+                    storeDeviceCredential(venueId, mintedToken, payload?.expires_at || null, parsedNum);
+                }
+                applyLocalTableLock(parsedNum, {
+                    pairing_id: payload?.pairing_id || null,
+                    device_id: payload?.device_id || null,
+                });
+                setQuickPairMode(null);
+                setShowAssignPanel(false);
+                playSuccess();
+                setToast({ type: 'success', text: `Replaced Active Table ${parsedNum} Tablet And Locked This Device` });
+                fetchDisplayStatus();
+                return true;
+            }
+            setToast({
+                type: 'error',
+                text: apiError(json, `Could Not Replace Table ${parsedNum} Tablet`),
+            });
+            fetchDisplayStatus();
+            return false;
+        } catch {
+            setToast({ type: 'error', text: 'Network Error Replacing Active Tablet' });
+            return false;
+        } finally {
+            setClaimingTable(null);
+        }
+    }, [venueId, applyLocalTableLock, fetchDisplayStatus]);
+
+    // Manager 1-tap remote fleet refresh across all paired tablets via Realtime
+    const handleResyncFleet = useCallback(async (tableNumber = null, { reloadIdle = false } = {}) => {
+        if (!venueId || resyncingFleet) return;
+        setResyncingFleet(true);
+        try {
+            const res = await commanderFetch('/api/commander/dealer/device-token', {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: 'resync_fleet',
+                    venue_id: venueId,
+                    ...(tableNumber ? { table_number: Number(tableNumber) } : {}),
+                    ...(reloadIdle ? { reload_idle: true } : {}),
+                }),
+            });
+            const json = await parseApiResponse(res);
+            if (res.ok && json.success) {
+                setToast({
+                    type: 'success',
+                    text: reloadIdle
+                        ? 'Update Signal Sent To All Idle Tablets'
+                        : tableNumber
+                            ? `Re-Sync Sent To Table ${tableNumber} Tablet`
+                            : 'Re-Sync Sent To All Paired Tablets',
+                });
+                fetchAll();
+                fetchDisplayStatus();
+            } else {
+                setToast({ type: 'error', text: apiError(json, 'Could Not Re-Sync Tablets') });
+            }
+        } catch {
+            setToast({ type: 'error', text: 'Network Error Sending Fleet Re-Sync' });
+        } finally {
+            setResyncingFleet(false);
+        }
+    }, [venueId, resyncingFleet, fetchAll, fetchDisplayStatus]);
+
+    // Release this device's pairing when a manager unlocks the tablet with their PIN.
+    // Retries server DELETE before clearing local credential so a transient Wi-Fi blip
+    // cannot orphan the table as Taken for 30 days.
+    onUnlockCleanupRef.current = (verifiedManagerStaff) => {
+        const prevLock = tableLock;
+        exitTabletFullscreen().catch(() => {});
+        if (!prevLock?.table_number || !venueId) return;
+        const unlockedTable = Number(prevLock.table_number);
+        const revokeBody = prevLock.device_id
+            ? { device_id: prevLock.device_id, table_number: unlockedTable, venue_id: venueId }
+            : prevLock.pairing_id
+                ? { device_id: prevLock.pairing_id, table_number: unlockedTable, venue_id: venueId }
+                : null;
+        if (revokeBody) {
+            const headers = { 'Content-Type': 'application/json' };
+            if (verifiedManagerStaff?.sig) {
+                headers['x-staff-session'] = JSON.stringify(verifiedManagerStaff);
+            }
+            const attemptRevoke = async (attemptsLeft) => {
+                try {
+                    const res = await commanderFetch('/api/commander/dealer/device-token', {
+                        method: 'DELETE',
+                        headers,
+                        body: JSON.stringify(revokeBody),
+                    });
+                    if (res.ok) {
+                        clearDeviceCredential(venueId, unlockedTable);
+                        fetchDisplayStatus();
+                        return;
+                    }
+                } catch { /* retry below */ }
+                if (attemptsLeft > 0) {
+                    setTimeout(() => { attemptRevoke(attemptsLeft - 1); }, 800);
+                } else {
+                    setToast({ type: 'error', text: `Table ${unlockedTable} Unlocked Locally - Tap Unpair If Still Marked Taken` });
+                    fetchDisplayStatus();
+                }
+            };
+            attemptRevoke(2);
+        } else {
+            clearDeviceCredential(venueId, unlockedTable);
+            fetchDisplayStatus();
+        }
+    };
 
     // 1-second tick for live countdown display.
     // 2026-08-19: the tick now pauses while the page is hidden (tablet screen off
@@ -1512,7 +2192,13 @@ export default function TableTabletsPage() {
         const stop = () => { if (tick != null) { clearInterval(tick); tick = null; } };
         const onVisibility = () => {
             if (typeof document !== 'undefined' && document.hidden) { stop(); }
-            else { setTickCounter(c => c + 1); start(); }
+            else {
+                setTickCounter(c => c + 1);
+                start();
+                // Silent state & device-status refresh when waking from iPad sleep
+                fetchAll();
+                fetchDisplayStatus();
+            }
         };
         if (typeof document === 'undefined' || !document.hidden) start();
         if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
@@ -1649,7 +2335,15 @@ export default function TableTabletsPage() {
     );
 
     // Dealer scan functions
+    const clearDealerCloseTimer = () => {
+        if (dealerCloseTimerRef.current) {
+            clearTimeout(dealerCloseTimerRef.current);
+            dealerCloseTimerRef.current = null;
+        }
+    };
+
     const openDealerScan = (tableNumber) => {
+        clearDealerCloseTimer();
         setScanningTable(tableNumber);
         setScanResult(null);
         setScanError('');
@@ -1657,6 +2351,7 @@ export default function TableTabletsPage() {
     };
 
     const closeDealerScan = () => {
+        clearDealerCloseTimer();
         stopDealerCamera();
         setScanningTable(null);
         setScanResult(null);
@@ -1664,92 +2359,273 @@ export default function TableTabletsPage() {
         setManualDealerCode('');
     };
 
-    const startDealerCamera = async () => {
+    const startDealerCamera = async (preferredFacing) => {
+        const targetFacing = typeof preferredFacing === 'string' && preferredFacing ? preferredFacing : dealerCameraFacing;
+        stopDealerCamera();
+        const sessionId = ++dealerCameraSessionRef.current;
         dealerScanSubmitRef.current = false; // fresh scan session
         setScanError('');
-        // Mount the video element FIRST by setting camera active before acquiring stream
-        setScanCameraActive(true);
+        setDealerCameraPaused(false);
+        setDealerTorchOn(false);
+        setDealerTorchSupported(false);
         try {
-            const stream = await navigator.mediaDevices.getUserMedia({
-                video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
-            });
+            const stream = await acquireTabletCameraStream(targetFacing);
+            if (!dealerMountedRef.current || !dealerModalOpenRef.current || dealerCameraSessionRef.current !== sessionId) {
+                try { stream.getTracks().forEach(t => t.stop()); } catch { /* ignore */ }
+                return;
+            }
             streamRef.current = stream;
-            // Wait for video element to mount (callback ref will attach stream)
-            // Poll for up to 2 seconds
-            let attempts = 0;
-            const waitForVideo = () => {
-                if (videoRef.current) {
-                    videoRef.current.srcObject = stream;
-                    videoRef.current.play().catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
-                } else if (attempts < 20) {
-                    attempts++;
-                    setTimeout(waitForVideo, 100);
-                    return;
-                }
-                // Start cross-browser QR detection (native BarcodeDetector + lazy zxing-wasm fallback for iPad Safari)
-                Promise.all([
+
+            const videoTrack = stream.getVideoTracks?.()[0];
+            if (videoTrack) {
+                videoTrack.onended = () => {
+                    if (dealerMountedRef.current && dealerModalOpenRef.current && streamRef.current === stream) {
+                        setDealerCameraPaused(true);
+                    }
+                };
+                const caps = typeof videoTrack.getCapabilities === 'function' ? videoTrack.getCapabilities() : null;
+                setDealerTorchSupported(Boolean(caps && caps.torch));
+            }
+
+            // Load cross-browser QR decoder (native BarcodeDetector + lazy zxing-wasm fallback for iPad Safari)
+            let decodeQrFromSource = null;
+            try {
+                const [{ ensureQrFallbackInstalled }, qrMod] = await Promise.all([
                     import('../../src/lib/commander/registerQrFallback'),
                     import('../../src/lib/commander/qrDecode'),
-                ]).then(([{ ensureQrFallbackInstalled }, { decodeQrFromSource }]) => {
-                    ensureQrFallbackInstalled();
-                    const interval = setInterval(async () => {
-                        if (!videoRef.current || videoRef.current.readyState < 2) return;
+                ]);
+                if (!dealerMountedRef.current || !dealerModalOpenRef.current || dealerCameraSessionRef.current !== sessionId) {
+                    try { stream.getTracks().forEach(t => t.stop()); } catch { /* ignore */ }
+                    if (streamRef.current === stream) streamRef.current = null;
+                    return;
+                }
+                ensureQrFallbackInstalled();
+                decodeQrFromSource = qrMod.decodeQrFromSource;
+            } catch {
+                if (dealerMountedRef.current && dealerCameraSessionRef.current === sessionId) {
+                    setScanError('Camera QR Auto-Detect Is Unsupported On This Browser. Enter Employee Code Or QR Manually Below.');
+                }
+            }
+
+            setScanCameraActive(true);
+
+            if (typeof decodeQrFromSource === 'function') {
+                const scanStartedAt = Date.now();
+                const scheduleDealerDetect = () => {
+                    if (!dealerMountedRef.current || !streamRef.current || dealerCameraSessionRef.current !== sessionId) return;
+                    const delay = computeAdaptiveScanDelayMs(Date.now() - scanStartedAt, {
+                        hidden: typeof document !== 'undefined' && document.hidden,
+                    });
+                    if (delay === null) {
+                        scanIntervalRef.current = setTimeout(scheduleDealerDetect, 600);
+                        return;
+                    }
+                    scanIntervalRef.current = setTimeout(async () => {
+                        if (!dealerMountedRef.current || !streamRef.current || dealerCameraSessionRef.current !== sessionId) return;
+                        const videoEl = videoRef.current;
+                        if (!videoEl || videoEl.readyState < 2) {
+                            scheduleDealerDetect();
+                            return;
+                        }
                         try {
-                            const decoded = await decodeQrFromSource(videoRef.current);
+                            const decoded = await decodeQrFromSource(videoEl);
+                            if (!dealerMountedRef.current || !streamRef.current || dealerCameraSessionRef.current !== sessionId) return;
                             if (decoded?.ok && decoded.value) {
                                 if (dealerScanSubmitRef.current) return;
                                 dealerScanSubmitRef.current = true;
                                 stopDealerCamera();
                                 handleDealerScan(decoded.value, { fromCamera: true });
+                                return;
                             }
                         } catch (e) { console.warn('[table-tablets.js]', e); }
-                    }, 260);
-                    scanIntervalRef.current = interval;
-                }).catch(() => {
-                    setScanError('Camera QR Auto-Detect Is Unsupported On This Browser. Enter Employee Code Or QR Manually Below.');
-                });
-            };
-            waitForVideo();
+                        scheduleDealerDetect();
+                    }, delay);
+                };
+                scheduleDealerDetect();
+            }
+        } catch (err) {
+            if (dealerMountedRef.current && dealerCameraSessionRef.current === sessionId) {
+                setScanCameraActive(false);
+                setScanError(formatCameraError(err, { manualHint: 'Enter Employee Code Or QR Manually Below.' }));
+            }
+        }
+    };
+
+    const toggleDealerCamera = () => {
+        const nextFacing = dealerCameraFacing === 'user' ? 'environment' : 'user';
+        setDealerCameraFacing(nextFacing);
+        setPreferredTabletCameraFacing(nextFacing);
+        if (scanCameraActive) {
+            startDealerCamera(nextFacing);
+        }
+    };
+
+    const toggleDealerTorch = async () => {
+        const track = streamRef.current?.getVideoTracks?.()[0];
+        if (!track || !dealerTorchSupported) return;
+        const next = !dealerTorchOn;
+        try {
+            await track.applyConstraints({ advanced: [{ torch: next }] });
+            setDealerTorchOn(next);
         } catch {
-            setScanCameraActive(false);
-            setScanError('Camera Access Denied. Please Check Permissions.');
+            setDealerTorchSupported(false);
         }
     };
 
     const stopDealerCamera = () => {
-        if (scanIntervalRef.current) { clearInterval(scanIntervalRef.current); scanIntervalRef.current = null; }
-        if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
+        dealerCameraSessionRef.current += 1;
+        if (scanIntervalRef.current) { clearTimeout(scanIntervalRef.current); scanIntervalRef.current = null; }
+        if (streamRef.current) {
+            streamRef.current.getTracks().forEach((t) => {
+                try { t.onended = null; } catch { /* ignore */ }
+                try { t.stop(); } catch { /* ignore */ }
+            });
+            streamRef.current = null;
+        }
+        if (videoRef.current) {
+            try { videoRef.current.srcObject = null; } catch { /* ignore */ }
+        }
+        setDealerTorchOn(false);
+        setDealerTorchSupported(false);
+        setDealerCameraPaused(false);
         setScanCameraActive(false);
     };
 
-    const handleDealerScan = async (qrCode, { fromCamera = false } = {}) => {
-        if (!fromCamera && dealerScanSubmitRef.current) return;
+    const handleDealerScan = async (qrCode, opts = {}) => {
+        const normalizedOpts = typeof opts === 'number'
+            ? { tableNumberOverride: opts, fromCamera: true }
+            : (opts && typeof opts === 'object' ? opts : {});
+        const { fromCamera = false, tableNumberOverride = null, confirmReplace = false } = normalizedOpts;
+        const targetTable = tableNumberOverride ?? scanningTable;
+        if (!fromCamera && !confirmReplace && dealerScanSubmitRef.current) return;
+        clearDealerCloseTimer();
         dealerScanSubmitRef.current = true;
         setDealerScanSubmitting(true);
         setScanError('');
         setScanResult(null);
+        const payload = {
+            venue_id: venueId,
+            qr_code: qrCode,
+            table_number: targetTable,
+            guard_recent_swap: true,
+            ...(confirmReplace ? { confirm_replace: true } : {}),
+            scan_source: fromCamera ? 'camera_native' : 'manual_code',
+        };
         try {
             const res = await commanderFetch('/api/commander/dealer/scan-in', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ venue_id: venueId, qr_code: qrCode, table_number: scanningTable }) });
+                body: JSON.stringify(payload) });
             const data = await parseApiResponse(res);
             if (data.success) {
+                playScanTone('success');
+                triggerTabletScanFeedback('success');
+                const scanPayload = apiData(data);
+                if (scanPayload?.clocked_in === false && scanPayload?.staff_id) {
+                    setUnclockedDealerPrompt({
+                        staff_id: scanPayload.staff_id,
+                        dealer_name: scanPayload?.dealer?.name || scanPayload?.dealer_name || 'Dealer',
+                    });
+                } else {
+                    setUnclockedDealerPrompt(null);
+                }
+                if (scanPayload?.previous_dealer_ended && scanPayload?.outgoing_next_assignment?.label) {
+                    showOutgoingNextFlash(scanPayload.previous_dealer_ended, scanPayload.outgoing_next_assignment.label);
+                }
                 setScanResult({
                     dealer_name: data.data?.dealer?.name || data.data?.dealer_name || 'Dealer',
-                    table_number: data.data?.table_number || scanningTable });
+                    table_number: data.data?.table_number || targetTable,
+                    already_active: Boolean(data.data?.already_active),
+                    previous_dealer_ended: data.data?.previous_dealer_ended || null,
+                    push_string_warning: data.data?.push_string_warning || null,
+                    queued: false,
+                });
                 fetchAll();
                 broadcastChange('dealers');
                 broadcastChange('tables');
-                setTimeout(() => closeDealerScan(), 3000);
+                dealerCloseTimerRef.current = setTimeout(() => {
+                    dealerCloseTimerRef.current = null;
+                    closeDealerScan();
+                }, data.data?.push_string_warning ? 6000 : 4000);
+            } else if (res.status === 409 && data?.code === 'RECENT_DEALER_SWAP') {
+                playScanTone('error');
+                triggerTabletScanFeedback('error');
+                setScanError(data?.error || 'Current Dealer Just Scanned In. Confirm Replacement.');
+                setScanResult({
+                    recent_swap_prompt: true,
+                    qr_code: qrCode,
+                    table_number: targetTable,
+                    current_dealer_name: data?.current_dealer_name || 'Current Dealer',
+                    seconds_ago: data?.seconds_ago || 1,
+                });
+            } else if (res.status === 403 && data?.code === 'BADGE_REVOKED') {
+                playScanTone('error');
+                triggerTabletScanFeedback('error');
+                setScanError('This Dealer Badge Was Revoked Or Reissued. Use The Current Printed Badge.');
             } else {
+                playScanTone('error');
+                triggerTabletScanFeedback('error');
                 setScanError(apiError(data, 'Failed To Assign Dealer'));
             }
-        } catch {
-            setScanError('Network Error');
+        } catch (err) {
+            if (venueId && isNetworkWriteError(err)) {
+                enqueuePendingAction(venueId, {
+                    url: '/api/commander/dealer/scan-in',
+                    method: 'POST',
+                    body: payload,
+                    label: `Dealer Scan-In Table ${targetTable}`,
+                });
+                playScanTone('success');
+                triggerTabletScanFeedback('success');
+                setScanResult({
+                    dealer_name: 'Dealer Scan Queued',
+                    table_number: targetTable,
+                    queued: true,
+                });
+                dealerCloseTimerRef.current = setTimeout(() => {
+                    dealerCloseTimerRef.current = null;
+                    closeDealerScan();
+                }, 3500);
+            } else {
+                playScanTone('error');
+                triggerTabletScanFeedback('error');
+                setScanError('Network Error');
+            }
         } finally {
             dealerScanSubmitRef.current = false;
             setDealerScanSubmitting(false);
+        }
+    };
+    handleDealerScanRef.current = handleDealerScan;
+
+    const handleUndoDealerPush = async () => {
+        if (undoingDealerPush || !venueId) return;
+        clearDealerCloseTimer();
+        setUndoingDealerPush(true);
+        setScanError('');
+        try {
+            const res = await commanderFetch('/api/commander/dealers/undo-push', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ venue_id: venueId }),
+            });
+            const data = await parseApiResponse(res);
+            if (data.success) {
+                setToast({ type: 'success', text: 'Dealer Push Undone' });
+                fetchAll();
+                broadcastChange('dealers');
+                broadcastChange('tables');
+                closeDealerScan();
+            } else {
+                const msg = apiError(data, 'Unable To Undo Dealer Push');
+                setScanError(msg);
+                setToast({ type: 'error', text: msg });
+            }
+        } catch {
+            setScanError('Network Error');
+            setToast({ type: 'error', text: 'Network Error' });
+        } finally {
+            setUndoingDealerPush(false);
         }
     };
 
@@ -1807,37 +2683,6 @@ export default function TableTabletsPage() {
         setTrayBusy('');
     };
 
-    const handleTrayDealerBreak = async (tableNum) => {
-        const currentDealerInfo = dealerMap[tableNum];
-        if (!currentDealerInfo?.dealer_id) {
-            setToast({ type: 'error', text: 'Scan A Dealer Into This Table First' });
-            return;
-        }
-        setTrayBusy('dealer_break');
-        try {
-            const res = await commanderFetch('/api/commander/dealers/rotations', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    venue_id: venueId,
-                    dealer_id: currentDealerInfo.dealer_id,
-                    action: 'break'
-                })
-            });
-            const json = await parseApiResponse(res);
-            if (json.success) {
-                setToast({ type: 'success', text: apiData(json).message || `${currentDealerInfo.name} Sent To Break` });
-                broadcastChange('dealers');
-                fetchAll();
-            } else {
-                setToast({ type: 'error', text: json.error || 'Dealer Break Failed' });
-            }
-        } catch {
-            setToast({ type: 'error', text: 'Network Error' });
-        }
-        setTrayBusy('');
-    };
-
     const submitTrayHighHand = async () => {
         if (!fullscreenTable || !hhPlayerName.trim() || !hhDescription.trim()) return;
         const tNum = fullscreenTable.table_number || fullscreenTable.number;
@@ -1870,32 +2715,44 @@ export default function TableTabletsPage() {
         setHhBusy(false);
     };
 
-    const submitAddTimeModal = async () => {
-        if (!addTimeModal) return;
-        const mins = parseInt(addTimeMinutes, 10);
-        if (!mins || isNaN(mins) || mins <= 0) {
-            setToast({ type: 'error', text: 'Enter A Valid Number Of Minutes' });
-            return;
-        }
-        const json = await callSessionAction(addTimeModal.tableNumber, addTimeModal.seatNumber, 'add_time', { minutes: mins });
-        if (json.success) {
-            setToast({ type: 'success', text: `Added ${mins} Min For ${apiData(json).player_name || addTimeModal.playerName}` });
-            setAddTimeModal(null);
-            fetchAll();
-        } else {
-            setToast({ type: 'error', text: json.error || 'Failed To Add Time' });
-        }
+    const updateCashChipCount = async (menu, chipCount) => {
+        const saved = await saveCashChipCount(commanderFetch, {
+            venueId, tableNumber: menu.tableNumber,
+            player: { ...menu.taken, seat_number: menu.number }, chipCount,
+        });
+        broadcastChange('tables');
+        fetchAll();
+        return saved;
     };
 
     // ── Player action handlers (for fullscreen mode) ──
     const callSessionAction = async (tableNumber, seatNumber, action, extra = {}) => {
+        // These are the menu snapshots, never the current occupant at this position.
+        const selected = [showPlayerMenu, movingPlayer?.seat, crossTableMoveFor?.seat]
+            .find((seat) => Number(seat?.tableNumber) === Number(tableNumber) && Number(seat?.number) === Number(seatNumber));
+        const player = selected?.taken;
+        if (!(player?.is_untimed_seat ? player.occupancy_id : player?.session_id)) {
+            return { success: false, error: 'Player Changed. Reopen The Player Menu And Try Again.' };
+        }
         setPlayerActionLoading(true);
         try {
-const res = await commanderFetch('/api/commander/dealer/session-action', {
+            const payload = {
+                ...extra, table_number: tableNumber, seat_number: seatNumber, venue_id: venueId, action,
+                expected_session_id: player.is_untimed_seat ? null : player.session_id,
+                expected_occupancy_id: player.is_untimed_seat ? player.occupancy_id : null,
+            };
+            const moveOperation = `cash-move-${tableNumber}-${seatNumber}`;
+            if (action === 'move') {
+                // The transaction carries the latest locked chip count, not this menu's count.
+                delete payload.expected_chip_count;
+                payload.request_id = floorOperationKey(venueId, moveOperation, payload);
+            }
+            const res = await commanderFetch('/api/commander/dealer/session-action', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ table_number: tableNumber, seat_number: seatNumber, venue_id: venueId, action, ...extra }) });
+                body: JSON.stringify(payload) });
             const json = await parseApiResponse(res);
+            if (res.ok && json.success && action === 'move') finishFloorOperation(venueId, moveOperation);
             if (json.success) broadcastChange('tables'); // <== NEW FIX: Sync player actions across floor
             setPlayerActionLoading(false);
             return json;
@@ -1906,6 +2763,12 @@ const res = await commanderFetch('/api/commander/dealer/session-action', {
     };
 
     const removePlayer = async (tableNumber, seatNumber) => {
+        const player = Number(showPlayerMenu?.tableNumber) === Number(tableNumber) && Number(showPlayerMenu?.number) === Number(seatNumber)
+            ? showPlayerMenu.taken : null;
+        if (!(player?.is_untimed_seat ? player.occupancy_id : player?.session_id)) {
+            setToast({ type: 'error', text: 'Player Changed. Reopen The Player Menu And Try Again.' });
+            return;
+        }
         // Unseating credits unused minutes back to the member and writes a comp
         // row, so a double-tap is a real money event. setPlayerActionLoading is
         // React state and does not flip until the next render; this ref does.
@@ -1916,7 +2779,11 @@ const res = await commanderFetch('/api/commander/dealer/session-action', {
 const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ table_number: tableNumber, seat_number: seatNumber, venue_id: venueId }) });
+                body: JSON.stringify({
+                    table_number: tableNumber, seat_number: seatNumber, venue_id: venueId,
+                    expected_session_id: player.is_untimed_seat ? null : player.session_id,
+                    expected_occupancy_id: player.is_untimed_seat ? player.occupancy_id : null,
+                }) });
             const json = await parseApiResponse(res);
             if (json.success) {
                 setToast({ type: 'success', text: `${apiData(json).player_name} Removed · ${apiData(json).unused_minutes_returned}m Returned` });
@@ -1932,18 +2799,18 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
     };
 
     // ── Tournament-specific actions ──
-    const bustTournamentPlayer = async (tournamentId, entryId, playerName) => {
+    const bustTournamentPlayer = async (tournamentId, entryId, playerName, knockout = null) => {
         setPlayerActionLoading(true);
-const headers = { 'Content-Type': 'application/json' };
+        const headers = { 'Content-Type': 'application/json' };
         try {
             const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/eliminate`, {
                 method: 'POST', headers,
-                body: JSON.stringify({ entry_id: entryId }) });
+                body: JSON.stringify(knockout || { entry_id: entryId }) });
             const json = await parseApiResponse(res);
             if (json.success) {
                 // 2026-08-20 fix: eliminate answers { success, data: {...} }. These
                 // four fields were read off the top level, so finish position and
-                // payout never rendered, and auto_break / promoted_alternate - the
+                // payout never rendered, and auto_break / alternates_waiting - the
                 // two things the floor MUST see - were discarded entirely.
                 const d = json.data || {};
                 const pos = d.finishPosition ? ` - Finished ${formatOrdinal(d.finishPosition)}` : '';
@@ -1951,9 +2818,7 @@ const headers = { 'Content-Type': 'application/json' };
                 setToast({ type: 'success', text: `${playerName} Eliminated${pos}${payout}` });
                 setLastBustedEntry({ tournament_id: tournamentId, entry_id: entryId, player_name: playerName });
                 const noticeLines = [];
-                if (d.promoted_alternate) {
-                    noticeLines.push(`Alternate ${d.promoted_alternate.player_name} Was Seated At Table ${d.promoted_alternate.table_number}, Seat ${d.promoted_alternate.seat_number}.`);
-                }
+                if (d.alternates_waiting) noticeLines.push(alternatesWaitingNotice(d.alternates_waiting));
                 if (d.auto_break && d.auto_break.executed) {
                     const ab = d.auto_break;
                     const moved = Number(ab.players_moved || 0);
@@ -2295,26 +3160,57 @@ const headers = { 'Content-Type': 'application/json' };
             seatScannerTimeoutRef.current = null;
         }
         if (seatScanIntervalRef.current) {
-            clearInterval(seatScanIntervalRef.current);
+            clearTimeout(seatScanIntervalRef.current);
             seatScanIntervalRef.current = null;
         }
         if (seatScannerStreamRef.current) {
-            seatScannerStreamRef.current.getTracks().forEach(t => t.stop());
+            seatScannerStreamRef.current.getTracks().forEach((t) => {
+                try { t.onended = null; } catch { /* ignore */ }
+                try { t.stop(); } catch { /* ignore */ }
+            });
             seatScannerStreamRef.current = null;
+        }
+        if (seatScannerVideoRef.current) {
+            try { seatScannerVideoRef.current.srcObject = null; } catch { /* ignore */ }
         }
     }, []);
 
     const closeSeatScanner = useCallback(() => {
         stopSeatScannerMedia();
+        seatScanSessionRef.current += 1;
+        seatSubmitRef.current = false;
+        setSeatScanBusy(false);
+        setSeatScanError('');
         setSeatScanner(null);
     }, [stopSeatScannerMedia]);
 
     const handleSeatScan = async (qrData, tableNumber, seatNumber) => {
-        // Previously this cleared playerActionLoading at the end without ever
-        // setting it, so seat-in showed no busy state and could re-enable
-        // buttons belonging to a different in-flight action.
+        if (!qrData || !tableNumber) return;
+        const trimmedCode = String(qrData).trim();
+        if (isStaffBadgeScan(classifyHardwareScan(trimmedCode))) {
+            closeSeatScanner();
+            seatSubmitRef.current = false;
+            setScanningTable(tableNumber);
+            await handleDealerScan(trimmedCode, { fromCamera: true, tableNumberOverride: tableNumber });
+            return;
+        }
+        // The window stays open until the server answers. It used to close first,
+        // so a refusal was a four second toast behind nothing.
+        const session = seatScanSessionRef.current;
+        const stillOpen = () => seatScanSessionRef.current === session;
+        const refuse = (message) => {
+            if (!stillOpen()) {
+                setToast({ type: 'error', text: message });
+                return;
+            }
+            seatRefusedCodeRef.current = { code: trimmedCode, lastSeen: Date.now() };
+            setSeatScanError(message);
+            if (!seatCameraFailedRef.current) startSeatScannerCamera(tableNumber, seatNumber, seatCameraFacing);
+        };
+        stopSeatScannerMedia();
+        setSeatScanError('');
+        setSeatScanBusy(true);
         setPlayerActionLoading(true);
-        closeSeatScanner();
         try {
             const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                 method: 'POST',
@@ -2325,51 +3221,57 @@ const headers = { 'Content-Type': 'application/json' };
                 const payload = apiData(json);
                 const targetTable = tables.find(t => (t.table_number || t.number) === tableNumber);
                 const isTournScan = payload.mode === 'tournament' || (targetTable && isTournamentTable(targetTable));
+                const seatedAt = payload.seat_number || seatNumber;
+                if (stillOpen()) closeSeatScanner();
                 setToast({
                     type: 'success',
                     text: isTournScan
-                        ? `${payload.player_name} Seated & Verified At S${seatNumber}`
-                        : `${payload.player_name} Seated At S${seatNumber}`,
+                        ? `${payload.player_name} Verified At S${seatedAt}`
+                        : `${payload.player_name} Seated At S${seatedAt}`,
                 });
                 broadcastChange('tables');
                 if (isTournScan) broadcastChange('tournaments');
                 fetchAll();
             } else {
-                setToast({ type: 'error', text: apiError(json, 'Could Not Seat Player') });
+                refuse(apiError(json, 'Could Not Seat Player'));
             }
         } catch {
-            setToast({ type: 'error', text: 'Network Error' });
+            refuse('Network Error. Check The Seat, Then Scan Again.');
         } finally {
-            // Release the scan guard so a declined/failed scan can be retried.
-            seatSubmitRef.current = false;
             setPlayerActionLoading(false);
+            if (stillOpen()) {
+                seatSubmitRef.current = false;
+                setSeatScanBusy(false);
+            }
         }
     };
     handleSeatScanRef.current = handleSeatScan;
 
-    const startSeatScannerCamera = useCallback((tableNumber, seatNumber, facingMode) => {
+    const startSeatScannerCamera = useCallback((tableNumber, seatNumber, facingMode, { retry = false } = {}) => {
         stopSeatScannerMedia();
         const gen = scannerGenRef.current;
+        seatCameraFailedRef.current = false;
+        setSeatCamera({ state: 'starting', message: '' });
         // Wait for the modal + video element to mount before acquiring camera
         seatScannerTimeoutRef.current = setTimeout(async () => {
             seatScannerTimeoutRef.current = null;
             if (scannerGenRef.current !== gen) return;
             try {
-                const stream = await navigator.mediaDevices.getUserMedia({
-                    video: { facingMode, width: { ideal: 640 }, height: { ideal: 480 } }
-                });
+                const stream = await acquireTabletCameraStream(facingMode);
                 // If scanner was closed or flipped while getUserMedia was pending, release tracks immediately
                 if (scannerGenRef.current !== gen) {
-                    stream.getTracks().forEach(t => t.stop());
+                    stream.getTracks().forEach((t) => { try { t.onended = null; } catch { /* ignore */ } t.stop(); });
                     return;
                 }
                 seatScannerStreamRef.current = stream;
+                setSeatCamera({ state: 'live', message: '' });
+                const seatScanStartMs = Date.now();
                 // Poll for video element mount (up to 2s)
                 let attempts = 0;
                 const waitForVideo = () => {
                     if (scannerGenRef.current !== gen) {
                         if (seatScannerStreamRef.current === stream) {
-                            stream.getTracks().forEach(t => t.stop());
+                            stream.getTracks().forEach((t) => { try { t.onended = null; } catch { /* ignore */ } t.stop(); });
                             seatScannerStreamRef.current = null;
                         }
                         return;
@@ -2389,32 +3291,64 @@ const headers = { 'Content-Type': 'application/json' };
                     ]).then(([{ ensureQrFallbackInstalled }, { decodeQrFromSource }]) => {
                         if (scannerGenRef.current !== gen) return;
                         ensureQrFallbackInstalled();
-                        seatScanIntervalRef.current = setInterval(async () => {
+                        const scheduleSeatDetect = async () => {
                             if (scannerGenRef.current !== gen) return;
                             if (!seatScannerStreamRef.current || !seatScannerVideoRef.current) return;
-                            if (seatScannerVideoRef.current.readyState < 2) return;
-                            try {
-                                const decoded = await decodeQrFromSource(seatScannerVideoRef.current);
-                                if (scannerGenRef.current !== gen) return;
-                                if (decoded?.ok && decoded.value) {
-                                    if (seatSubmitRef.current) return;
-                                    seatSubmitRef.current = true;
-                                    handleSeatScanRef.current?.(decoded.value, tableNumber, seatNumber);
-                                }
-                            } catch (e) { console.warn('[table-tablets.js]', e); }
-                        }, 260);
+                            const delay = computeAdaptiveScanDelayMs(Date.now() - seatScanStartMs, {
+                                hidden: typeof document !== 'undefined' && document.hidden,
+                            });
+                            if (delay === null) {
+                                seatScanIntervalRef.current = setTimeout(scheduleSeatDetect, 600);
+                                return;
+                            }
+                            if (seatScannerVideoRef.current.readyState >= 2) {
+                                try {
+                                    const t0 = typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
+                                    const decoded = await decodeQrFromSource(seatScannerVideoRef.current);
+                                    if (scannerGenRef.current !== gen) return;
+                                    if (decoded?.ok && decoded.value) {
+                                        if (decoded.via === 'native') {
+                                            const t1 = typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
+                                            recordCameraScanMetric({ engine: 'native', decodeMs: Math.max(0, Math.round(t1 - t0)) });
+                                        }
+                                        if (seatSubmitRef.current) return;
+                                        const refused = seatRefusedCodeRef.current;
+                                        const seenAt = Date.now();
+                                        if (refused.code === String(decoded.value).trim() && seenAt - refused.lastSeen < 1500) {
+                                            refused.lastSeen = seenAt;
+                                        } else {
+                                            seatSubmitRef.current = true;
+                                            handleSeatScanRef.current?.(decoded.value, tableNumber, seatNumber);
+                                            return;
+                                        }
+                                    }
+                                } catch (e) { console.warn('[table-tablets.js]', e); }
+                            }
+                            if (scannerGenRef.current === gen && seatScannerStreamRef.current) {
+                                seatScanIntervalRef.current = setTimeout(scheduleSeatDetect, delay);
+                            }
+                        };
+                        seatScanIntervalRef.current = setTimeout(scheduleSeatDetect, 180);
                     }).catch(() => {});
                 };
                 waitForVideo();
-            } catch {
+            } catch (err) {
                 if (scannerGenRef.current !== gen) return;
-                setToast({ type: 'error', text: 'Camera Unavailable - Enter Member Number Or QR Below' });
+                seatCameraFailedRef.current = true;
+                setSeatCamera({
+                    state: 'error',
+                    message: cameraFailureText(formatCameraError(err, { manualHint: 'Scan Or Type The Code Below.' }), retry),
+                });
             }
         }, 300);
     }, [stopSeatScannerMedia]);
 
     const openSeatScanner = (tableNumber, seatNumber) => {
         seatSubmitRef.current = false; // fresh scan session
+        seatScanSessionRef.current += 1;
+        seatRefusedCodeRef.current = { code: '', lastSeen: 0 };
+        setSeatScanBusy(false);
+        setSeatScanError('');
         setManualSeatCode('');
         const targetTable = tables.find(t => (t.table_number || t.number) === tableNumber);
         setSeatScanner({
@@ -2433,21 +3367,211 @@ const headers = { 'Content-Type': 'application/json' };
         startSeatScannerCamera(seatScanner.tableNumber, seatScanner.seatNumber, nextFacing);
     }, [seatScanner, seatCameraFacing, startSeatScannerCamera]);
 
+    const retrySeatCamera = useCallback(() => {
+        if (!seatScanner) return;
+        startSeatScannerCamera(seatScanner.tableNumber, seatScanner.seatNumber, seatCameraFacing, { retry: true });
+    }, [seatScanner, seatCameraFacing, startSeatScannerCamera]);
+
+    // The + on an open seat in the table list: open that table and the scan for
+    // that exact seat together. The rest of the card still just opens the table.
+    const openSeatFromList = (event, table, seatNumber) => {
+        event.preventDefault();
+        event.stopPropagation();
+        haptic('light');
+        openTableFullscreen(table);
+        openSeatScanner(table.table_number || table.number, seatNumber);
+    };
+
     // USB / Bluetooth hardware wedge listener while Seat Scanner modal is open
     useEffect(() => {
         if (!seatScanner || typeof window === 'undefined') return undefined;
         const onHardwareScan = (event) => {
-            const parsed = event?.detail;
-            if (!parsed || (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id' && parsed.kind !== 'raw_scan')) return;
-            const code = String(parsed.code || parsed.raw || '').trim();
-            if (!code || seatSubmitRef.current) return;
+            const scan = hardwareSeatScan(event?.detail);
+            if (!scan) return;
             event.preventDefault();
+            if (seatSubmitRef.current) return;
+            if (scan.refusal) { setSeatScanError(scan.refusal); return; }
             seatSubmitRef.current = true;
-            handleSeatScanRef.current?.(code, seatScanner.tableNumber, seatScanner.seatNumber);
+            handleSeatScanRef.current?.(scan.code, seatScanner.tableNumber, seatScanner.seatNumber);
         };
         window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
         return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
     }, [seatScanner]);
+
+    // USB / Bluetooth hardware wedge listener while Dealer Scan-In modal is open
+    // (accepts both STAFF- badges AND employee player CMD-/CMDV2. cards hands-free)
+    useEffect(() => {
+        if (!scanningTable || typeof window === 'undefined') return undefined;
+        const onHardwareScan = (event) => {
+            const parsed = event?.detail;
+            if (!parsed || (parsed.kind !== 'staff_badge' && parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id' && parsed.kind !== 'raw_scan')) return;
+            const code = String(parsed.code || parsed.raw || '').trim();
+            if (!code || dealerScanSubmitRef.current) return;
+            event.preventDefault();
+            handleDealerScanRef.current?.(code, { fromCamera: false });
+        };
+        window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+        return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    }, [scanningTable]);
+
+    // USB / Bluetooth hardware wedge listener while Manager PIN Unlock modal is open
+    // Allows a manager/owner/admin to scan their staff badge or linked player card to unlock.
+    useEffect(() => {
+        if (!showPinModal || typeof window === 'undefined') return undefined;
+        const onHardwareScan = (event) => {
+            const parsed = event?.detail;
+            if (!parsed || (parsed.kind !== 'staff_badge' && parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id' && parsed.kind !== 'raw_scan')) return;
+            const code = String(parsed.code || parsed.raw || '').trim();
+            if (!code || pinLoading) return;
+            event.preventDefault();
+            handleBadgeUnlock(code);
+        };
+        window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+        return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    }, [showPinModal, pinLoading, handleBadgeUnlock]);
+
+    // Always-listening hands-free dealer push-in on locked table screen:
+    // If a USB/Bluetooth scanner emits a STAFF- badge while locked with no modal open,
+    // push the dealer in directly without requiring a tap on the dealer puck.
+    useEffect(() => {
+        const lockedNum = Number(lockedTable);
+        if (!Number.isInteger(lockedNum) || lockedNum < 1 || !venueId || typeof window === 'undefined') return undefined;
+        const anyModalOpen = Boolean(
+            showPinModal || scanningTable || seatScanner || quickPairMode !== null
+            || showPlayerMenu || highHandModal || crossTableMoveFor
+        );
+        if (anyModalOpen) return undefined;
+        const onHardwareScan = async (event) => {
+            const parsed = event?.detail;
+            if (!parsed || (!isStaffBadgeScan(parsed) && parsed.source !== 'web_nfc')) return;
+            const code = String(parsed.code || parsed.raw || '').trim();
+            if (!code || dealerScanSubmitRef.current) return;
+            event.preventDefault();
+            dealerScanSubmitRef.current = true;
+            try {
+                const res = await commanderFetch('/api/commander/dealer/scan-in', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ venue_id: venueId, qr_code: code, table_number: lockedNum }),
+                });
+                const json = await parseApiResponse(res);
+                if (json.success) {
+                    playScanTone('success');
+                    triggerTabletScanFeedback('success');
+                    const scanPayload = apiData(json);
+                    const dName = scanPayload?.dealer?.name || 'Dealer';
+                    setToast({ type: 'success', text: `${dName} Scanned In At Table ${lockedNum}` });
+                    if (scanPayload?.clocked_in === false && scanPayload?.staff_id) {
+                        setUnclockedDealerPrompt({ staff_id: scanPayload.staff_id, dealer_name: dName });
+                    }
+                    if (scanPayload?.previous_dealer_ended && scanPayload?.outgoing_next_assignment?.label) {
+                        showOutgoingNextFlash(scanPayload.previous_dealer_ended, scanPayload.outgoing_next_assignment.label);
+                    }
+                    fetchAll();
+                    broadcastChange('dealers');
+                    broadcastChange('tables');
+                } else {
+                    playScanTone('error');
+                    triggerTabletScanFeedback('error');
+                    setToast({ type: 'error', text: apiError(json, 'Could Not Scan Dealer In') });
+                }
+            } catch {
+                playScanTone('error');
+                triggerTabletScanFeedback('error');
+            } finally {
+                dealerScanSubmitRef.current = false;
+            }
+        };
+        window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+        let nfcStop = () => {};
+        startNfcBadgeListener({
+            onScan: (code) => {
+                if (typeof window !== 'undefined' && code) {
+                    window.dispatchEvent(new CustomEvent(HARDWARE_SCAN_EVENT, {
+                        detail: { kind: 'staff_badge', code, raw: code, source: 'web_nfc' },
+                    }));
+                }
+            },
+        }).then((handle) => {
+            if (handle?.supported) setNfcReady(true);
+            if (typeof handle?.stop === 'function') nfcStop = handle.stop;
+        }).catch(() => {});
+        return () => {
+            window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+            nfcStop();
+        };
+    }, [lockedTable, venueId, showPinModal, scanningTable, seatScanner, quickPairMode, showPlayerMenu, highHandModal, crossTableMoveFor, fetchAll]);
+
+    // Idle / closed-table screen saver: dims OLED/LCD if locked table has 0 seated
+    // players and no active game for 15+ minutes; tap anywhere to wake immediately.
+    useEffect(() => {
+        if (!lockedTable || !fullscreenTable || typeof window === 'undefined') {
+            setIdleScreenSaverActive(false);
+            return undefined;
+        }
+        const seatsOccupied = asArray(fullscreenTable.seats).filter((s) => s && (s.player_name || s.member_id || s.player_id)).length;
+        const liveGame = getTableGame(fullscreenTable);
+        const isClosedAndEmpty = seatsOccupied === 0 && (!liveGame || liveGame.status === 'closed');
+        if (!isClosedAndEmpty) {
+            setIdleScreenSaverActive(false);
+            return undefined;
+        }
+        const IDLE_TIMEOUT_MS = 15 * 60 * 1000;
+        let timer = setTimeout(() => setIdleScreenSaverActive(true), IDLE_TIMEOUT_MS);
+        const resetIdle = () => {
+            setIdleScreenSaverActive(false);
+            clearTimeout(timer);
+            timer = setTimeout(() => setIdleScreenSaverActive(true), IDLE_TIMEOUT_MS);
+        };
+        window.addEventListener('pointerdown', resetIdle, { passive: true });
+        window.addEventListener('keydown', resetIdle);
+        return () => {
+            clearTimeout(timer);
+            window.removeEventListener('pointerdown', resetIdle);
+            window.removeEventListener('keydown', resetIdle);
+        };
+    }, [lockedTable, fullscreenTable]);
+
+    const fleetHealthAlerts = useMemo(() => {
+        const nowMs = Date.now();
+        const weakChargerTables = new Set();
+        if (displayStatus && typeof displayStatus === 'object') {
+            for (const [key, rawEntry] of Object.entries(displayStatus)) {
+                const entry = Array.isArray(rawEntry) ? rawEntry[0] : rawEntry;
+                const tNum = Number(entry?.table_number ?? key);
+                const pct = entry?.telemetry?.battery_pct ?? entry?.battery_pct;
+                const chg = entry?.telemetry?.battery_charging ?? entry?.battery_charging;
+                if (Number.isInteger(tNum) && typeof chg === 'boolean' && Number.isFinite(Number(pct))) {
+                    const samples = (batterySamplesByTableRef.current[tNum] || []).slice(-11);
+                    if (chg) {
+                        samples.push({ ts: nowMs, batteryPct: Number(pct), charging: true });
+                        batterySamplesByTableRef.current[tNum] = samples;
+                        if (detectWeakCharger(samples).isWeak) weakChargerTables.add(tNum);
+                    } else {
+                        batterySamplesByTableRef.current[tNum] = [];
+                    }
+                }
+            }
+        }
+        const result = computeFleetHealthAlerts(displayStatus, nowMs, {
+            prevChargingByTable: prevChargingByTableRef.current,
+            weakChargerTables,
+            assetTagsByTable: assetTags,
+        });
+        if (displayStatus && typeof displayStatus === 'object') {
+            const nextMap = { ...prevChargingByTableRef.current };
+            for (const [key, rawEntry] of Object.entries(displayStatus)) {
+                const entry = Array.isArray(rawEntry) ? rawEntry[0] : rawEntry;
+                const tNum = Number(entry?.table_number ?? key);
+                const chg = entry?.telemetry?.battery_charging ?? entry?.battery_charging;
+                if (Number.isInteger(tNum) && typeof chg === 'boolean') {
+                    nextMap[tNum] = chg;
+                }
+            }
+            prevChargingByTableRef.current = nextMap;
+        }
+        return result;
+    }, [displayStatus, assetTags]);
 
     // ── Renders a single table visualization (reused in grid and fullscreen) ──
     const renderTableVisual = (table, isFullscreen = false) => {
@@ -2472,41 +3596,31 @@ const headers = { 'Content-Type': 'application/json' };
         const nameMaxWidth = sp(isFullscreen ? 140 : 110, 40);
 
         return (
-            <div className={isFullscreen ? "tt-landscape" : "tt-landscape tt-mini"} data-dark-surface="true" style={clubArenaRoomStyle({ ...(isFullscreen ? { backgroundColor: 'transparent', backgroundImage: 'none', } : tabletRoomStyle(background.current)), position: 'relative', width: '100%', paddingBottom: '64%', overflow: isFullscreen ? 'visible' : 'hidden', borderRadius: isFullscreen ? 0 : 12 })}>
+            <div className={isFullscreen ? "tt-landscape tt-premium" : "tt-landscape tt-mini tt-premium"} data-tablet-theme={tabletTheme(background.theme)} data-dark-surface="true" style={clubArenaRoomStyle({ ...(isFullscreen || background.current === 'black-diamond' ? { backgroundColor: 'transparent', backgroundImage: 'none', } : tabletRoomStyle(background.current)), position: 'relative', width: '100%', paddingBottom: '64%', overflow: isFullscreen ? 'visible' : 'hidden', borderRadius: isFullscreen ? 0 : 12 })}>
                 <div className={SEAT_BOX_CLASS} style={{ ...SEAT_BOX_STYLE, position: 'absolute', top: 0, left: 0, right: 0, aspectRatio: '1 / 1', marginTop: '-18%' }}>
                     {/* Club Arena table skin (felt + rail) */}
-                    <ClubArenaTableFelt />
+                    <ClubArenaTableFelt tabletTheme={tabletTheme(background.theme)} />
 
                     {/* Game info in center */}
                     <div className="ca-seat-center" style={{
                         position: 'absolute', top: '50%', left: '50%',
                         transform: 'translate(-50%, -50%)', zIndex: 5, textAlign: 'center' }}>
-                        <div style={{ fontSize: sp(isFullscreen ? 16 : 13, 9), fontWeight: 600, color: 'rgba(255,255,255,0.5)', textTransform: 'uppercase', letterSpacing: 1.5, marginBottom: 4 }}>
-                            {venueName || ''}{venueName ? ' · ' : ''}TABLE {tNum}
-                        </div>
-                        {isTournamentTable(table) && (table.tournament?.name || table._tournamentData?.name) && (
-                            <div style={{ fontSize: sp(isFullscreen ? 16 : 12, 9), fontWeight: 900, color: '#F2F7FF', letterSpacing: 0.5, marginBottom: 4, textShadow: '0 0 12px rgba(16, 84, 174,0.3)' }}>
-                                {table.tournament?.name || table._tournamentData?.name}
-                            </div>
-                        )}
-                        <div style={{ fontSize: sp(isFullscreen ? 22 : 18, 12), fontWeight: 800, color: 'rgba(255,255,255,0.85)', letterSpacing: 0.5 }}>
-                            {isTournamentTable(table) && !game?.game_type && !table.game_type ? 'Tournament' : getFullGameName(game?.game_type || table.game_type)}
-                        </div>
-                        {!isTourn && <div style={{ fontSize: sp(isFullscreen ? 20 : 16, 10), color: 'rgba(255,255,255,0.7)', marginTop: 2, fontWeight: 700 }}>
-                            {formatStakes(game?.stakes || table.stakes)}
-                        </div>}
+                        <TabletFeltIdentity venueName={venueName} isTournament={isTourn}
+                            tournament={table._tournamentData || table.tournament}
+                            gameName={getFullGameName(game?.game_type || table.game_type)}
+                            stakes={formatStakes(game?.stakes || table.stakes)} />
                         {table._seatsUnavailable && (
                             <div role="status">
                                 <p>Could Not Load Table Tablets</p>
                                 {isFullscreen && <SatinButton variant="secondary" size="md" onClick={() => fetchAll()}>Retry</SatinButton>}
                             </div>
                         )}
-                        {!table._seatsUnavailable && isFullscreen && !lockedTable && seatArr.some(s => !s.taken) && (
-                            <SatinButton variant="primary" size="lg" onClick={() => openSeatScanner(tNum, seatArr.find(s => !s.taken).number)}>
-                                Open Camera
+                        {!table._seatsUnavailable && isFullscreen && !lockedTable && (
+                            <SatinButton className="tt-center-camera" variant="secondary" size="sm" onClick={() => openSeatScanner(tNum, isTourn ? null : seatArr.find(s => !s.taken)?.number || 1)}>
+                                {isTourn ? 'Verify Player' : 'Open Camera'}
                             </SatinButton>
                         )}
-                        {table.table_purpose && (
+                        {!isTourn && table.table_purpose === 'must_move' && (
                             <div style={{ fontSize: sp(isFullscreen ? 11 : 9, 8), fontWeight: 800, marginTop: 6, padding: '2px 10px', borderRadius: 4, display: 'inline-block', letterSpacing: 1.5, textTransform: 'uppercase', background: isTournamentTable(table) ? 'rgba(16, 84, 174,0.25)' : table.table_purpose === 'must_move' ? 'rgba(16, 84, 174,0.3)' : 'rgba(16, 84, 174,0.25)', color: '#F2F7FF', border: `1px solid ${isTournamentTable(table) ? 'rgba(16, 84, 174,0.5)' : table.table_purpose === 'must_move' ? 'rgba(16, 84, 174,0.5)' : 'rgba(16, 84, 174,0.4)'}` }}>
                                 {isTournamentTable(table) ? 'Tournament' : table.table_purpose === 'must_move' ? 'Must Move' : 'Main Game'}
                             </div>
@@ -2519,6 +3633,15 @@ const headers = { 'Content-Type': 'application/json' };
                         return (
                             <div
                                 className={seatClass(50, 'ca-seat--dealer')}
+                                role={isFullscreen ? 'button' : undefined}
+                                tabIndex={isFullscreen ? 0 : undefined}
+                                aria-label={isFullscreen ? 'Scan Dealer In' : undefined}
+                                onKeyDown={isFullscreen ? (e) => {
+                                    if (e.key !== 'Enter' && e.key !== ' ') return;
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    if (!e.repeat) e.currentTarget.click();
+                                } : undefined}
                                 onClick={isFullscreen ? (e) => { e.stopPropagation(); haptic(); openDealerScan(tNum); } : undefined}
                                 style={{
                                     position: 'absolute', top: dealerPos.top, left: dealerPos.left,
@@ -2538,8 +3661,16 @@ const headers = { 'Content-Type': 'application/json' };
                                     <div className="ca-seat__avatar" style={clubArenaDealerPuckStyle(avatarSize)}>
                                         <SeatPortrait player={dealerMap[tNum]} />
                                     </div>
-                                    {/* Name + DEALER label */}
+                                    {/* Name + DEALER label + live down timer */}
                                     <div className="ca-seat__text" style={{ overflow: 'hidden' }}>
+                                        {(() => {
+                                            const downInfo = formatDealerDownMinutes(dealerMap[tNum]?.started_at);
+                                            return (
+                                                <span className="tt-dealer-label" style={downInfo?.overdue ? { color: '#F2F7FF', fontWeight: 900 } : undefined}>
+                                                    Dealer{downInfo ? ` · ${downInfo.label}` : ''}
+                                                </span>
+                                            );
+                                        })()}
                                         <div className="ca-seat__name" style={{
                                             fontSize, fontWeight: 600, lineHeight: 1.2,
                                             color: '#F2F7FF',
@@ -2565,26 +3696,47 @@ const headers = { 'Content-Type': 'application/json' };
                         const isIncomingMove = isOccupied && isTourn && Boolean(seat.taken?.incoming_move);
                         const isBlindedOff = isOccupied && isTourn && Boolean(seat.taken?.absent_marked);
                         const fullName = seat.taken?.player_name || '';
-                        const memberActive = seat.taken?.membership_status === 'active';
+                        const membershipRequired = !isTourn && seat.taken?.membership_required === true;
+                        const memberActive = membershipRequired && seat.taken?.membership_valid === true;
 
+                        // An open tournament seat is sold at the cage; nobody is added from the table.
+                        const seatForSale = isOccupied || !isTourn;
+                        const seatOpensFromList = !isFullscreen && !isOccupied && !isTourn && !movingPlayer;
+                        const seatActs = seatOpensFromList || (isFullscreen && (seatForSale || Boolean(movingPlayer)));
                         const leftPct = parseFloat(pos.left);
                         const badgeTransform = 'translate(-50%, -50%)';
                         const badgeDirection = 'column';
 
                         // Timer computation - live 1-second countdown (FREEZE when paused/meal_break)
-                        let timerText = null, timerColor = null;
+                        let timerText = null, timerColor = null, timerUrgent = false;
                         const isPausedOrBreak = seat.taken?.session_status === 'paused' || seat.taken?.session_status === 'meal_break';
-                        if (isOccupied && seat.taken) {
+                        if (isOccupied && !isTourn && seat.taken?.has_time_clock === true) {
                             if (seat.taken.time_remaining != null) {
                                 const rem = isPausedOrBreak ? Math.max(0, seat.taken.time_remaining) : adjustTime(seat.taken.time_remaining);
                                 timerText = rem <= 0 ? 'EXPIRED' : (isPausedOrBreak ? `Paused ${formatTime(rem)}` : formatTime(rem));
                                 timerColor = isPausedOrBreak ? '#9FB3C8' : getTimerColor(rem);
+                                timerUrgent = cashClockUrgent(seat.taken, rem);
                             }
                         }
 
                         return (
                             <div key={seat.number}
                                 className={seatClass(leftPct)} data-seat={seat.number}
+                                data-empty={!isOccupied ? 'true' : undefined}
+                                {...playerPress(`${tNum}:${seat.number}`, () => { haptic('light'); setShowPlayerMenu({ ...seat, tableNumber: tNum }); }, !isFullscreen || !isOccupied || Boolean(movingPlayer))}
+                                role={seatActs ? 'button' : undefined}
+                                tabIndex={seatActs ? 0 : undefined}
+                                aria-haspopup={(isOccupied && isFullscreen) || seatOpensFromList ? 'dialog' : undefined}
+                                aria-label={seatOpensFromList ? `Table ${tNum} Seat ${seat.number} Open - Scan A Player In` : isFullscreen ? `Seat ${seat.number} ${fullName || 'Open Seat'}${isOccupied ? ', Hold For Player Menu' : ''}` : undefined}
+                                onKeyDown={isFullscreen ? (e) => {
+                                    if (e.target !== e.currentTarget || !['Enter', ' '].includes(e.key)) return;
+                                    e.preventDefault();
+                                    if (isOccupied) setShowPlayerMenu({ ...seat, tableNumber: tNum });
+                                    else if (seatForSale) openSeatScanner(tNum, seat.number);
+                                } : seatOpensFromList ? (e) => {
+                                    if (e.target !== e.currentTarget || !['Enter', ' '].includes(e.key)) return;
+                                    openSeatFromList(e, table, seat.number);
+                                } : undefined}
                                 onClick={isFullscreen ? () => {
                                     haptic('light');
                                     if (movingPlayer && !isOccupied) {
@@ -2618,21 +3770,22 @@ const headers = { 'Content-Type': 'application/json' };
                                     }
                                     if (movingPlayer && isOccupied) { setToast({ type: 'error', text: 'Seat Occupied - Pick An Empty Seat' }); return; }
                                     if (isOccupied) setShowPlayerMenu({ ...seat, tableNumber: tNum });
-                                    else openSeatScanner(tNum, seat.number);
-                                } : undefined}
+                                    else if (seatForSale) openSeatScanner(tNum, seat.number);
+                                } : seatOpensFromList ? (e) => openSeatFromList(e, table, seat.number) : undefined}
                                 style={{
                                     position: 'absolute', top: pos.top, left: pos.left,
                                     transform: badgeTransform, zIndex: 2,
-                                    cursor: isFullscreen ? 'pointer' : 'default',
+                                    cursor: seatActs ? 'pointer' : 'default',
                                     display: 'flex', flexDirection: badgeDirection, alignItems: 'center', gap: sp(8, 3),
                                     background: 'rgba(36,37,38,0.9)',
                                     borderRadius: sp(12, 6),
                                     padding: `${sp(5, 2)} ${sp(10, 4)} ${sp(5, 2)} ${sp(5, 2)}`,
                                     border: `2px solid ${isOccupied
-                                        ? (isPendingVerify ? 'rgba(239, 68, 68, 0.85)' : memberActive ? 'rgba(16, 84, 174,0.7)' : seat.taken?.membership_status ? 'rgba(239,68,68,0.5)' : 'rgba(16, 84, 174,0.5)')
+                                        ? (isPendingVerify ? 'rgba(239, 68, 68, 0.85)' : memberActive ? 'rgba(16, 84, 174,0.7)' : membershipRequired ? 'rgba(239,68,68,0.5)' : 'rgba(16, 84, 174,0.5)')
                                         : 'rgba(62,64,66,0.6)'}`,
                                     backdropFilter: 'blur(6px)',
                                     minWidth: sp(isFullscreen ? 80 : 70, 30) }}>
+                                <span className="tt-seat-number" aria-hidden="true">{seat.number}</span>
                                 {/* Avatar circle */}
                                 <div className="ca-seat__avatar" style={{
                                     position: 'relative',
@@ -2642,13 +3795,13 @@ const headers = { 'Content-Type': 'application/json' };
                                         ? 'var(--sd-cobalt, #1054AE)'
                                         : 'rgba(255,255,255,0.06)',
                                     border: `2px solid ${isOccupied
-                                        ? (isPendingVerify ? '#EF4444' : memberActive ? '#1054AE' : seat.taken?.membership_status ? '#EF4444' : '#1054AE')
+                                        ? (isPendingVerify ? '#EF4444' : memberActive ? '#1054AE' : membershipRequired ? '#EF4444' : '#1054AE')
                                         : 'rgba(62,64,66,0.5)'}`,
                                     overflow: 'visible' }}>
                                     {isOccupied ? (
                                         <SeatPortrait player={seat.taken} seat={seat.number} />
-                                    ) : (
-                                        <span style={{ fontSize: sp(isFullscreen ? 18 : 16, 8), fontWeight: 600, color: movingPlayer && isFullscreen ? '#F2F7FF' : '#BDD0E2' }}>{seat.number}</span>
+                                    ) : seatForSale && (
+                                        <span className="tt-open-plus" aria-hidden="true">+</span>
                                     )}
                                     {/* Missed Blinds Sticker - overlays top-right of avatar without clipping */}
                                     {isOccupied && (seat.taken?.missed_blinds || 0) > 0 && (
@@ -2673,11 +3826,11 @@ const headers = { 'Content-Type': 'application/json' };
                                         color: isOccupied ? '#F2F7FF' : (movingPlayer && isFullscreen ? '#F2F7FF' : '#BDD0E2'),
                                         overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                                         maxWidth: nameMaxWidth, position: 'relative' }}>
-                                        {isOccupied ? fullName : (movingPlayer && isFullscreen ? 'Move Here' : 'Open')}
+                                        {isOccupied ? fullName : (movingPlayer && isFullscreen ? 'Move Here' : 'Open Seat')}
 
                                     </div>
                                     {/* Tournament Chip Count */}
-                                    {isOccupied && isTourn && seat.taken?.current_chips != null && (
+                                    {isOccupied && seat.taken?.current_chips != null && (
                                         <div className="ca-seat__meta" style={{
                                             fontSize: sp(isFullscreen ? 12 : 11, 8),
                                             fontWeight: 700,
@@ -2787,16 +3940,16 @@ const headers = { 'Content-Type': 'application/json' };
                                         </div>
                                     )}
                                     {!isOccupied && isFullscreen && (
-                                        <div className="ca-seat__meta" style={{ fontSize: sp(10, 8), color: movingPlayer ? 'rgba(16, 84, 174,0.6)' : 'rgba(255,255,255,0.25)' }}>{movingPlayer ? 'Tap To Confirm' : 'Tap To Seat'}</div>
+                                        <div className="ca-seat__meta tt-open-hint" style={{ fontSize: sp(10, 8) }}>{movingPlayer ? 'Tap To Confirm' : isTourn ? 'Sold At The Cage' : 'Tap To Seat'}</div>
                                     )}
                                     {timerText && (
-                                        <div className="ca-seat__meta" style={{
+                                        <div className="ca-seat__meta tt-cash-time" data-urgent={timerUrgent} style={{
                                             fontSize: sp(isFullscreen ? 13 : 12, 8), fontWeight: 700, color: timerColor,
                                             fontFamily: 'monospace', lineHeight: 1.2 }}>
                                             {timerText}
                                         </div>
                                     )}
-                                    {isOccupied && seat.taken?.time_balance_minutes > 0 && (
+                                    {isOccupied && seat.taken?.has_time_clock === true && seat.taken?.time_balance_minutes > 0 && (
                                         <div className="ca-seat__meta" style={{ fontSize: sp(isFullscreen ? 11 : 10, 8), color: '#F2F7FF', fontWeight: 600 }}>
                                             {Math.floor(seat.taken.time_balance_minutes)}m Balance
                                         </div>
@@ -2875,32 +4028,609 @@ const headers = { 'Content-Type': 'application/json' };
         );
     };
 
-    return (
-        <CommanderLayout title="Table Tablets | Commander" backHref="/commander/dashboard?card=floor">
-            <SEOHead title="Commander - Table Tablets" description="Dealer tablet view for all tables." noindex={true} />
-            {lockedTable ? (
-                <div data-dark-surface="true" style={{ position: 'fixed', inset: 0, zIndex: 9998, display: 'grid', placeItems: 'center', background: '#061321', color: '#F2F7FF' }}>
-                    {!fullscreenTable && (
+    const sharedOverlays = (
+        <>
+            {fullscreenTable && (
+                <MysteryChestOverlay role="table" released={!fullscreenTable.tournament_id}
+                    tournamentId={(fullscreenTable._tournamentData || fullscreenTable.tournament)?.tournament_type === 'mystery_bounty' ? fullscreenTable.tournament_id : null}
+                    tableNumber={Number(fullscreenTable.table_number || fullscreenTable.number)} venueId={venueId} request={commanderFetch} />
+            )}
+            <InlineStyle css={`
+        @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        button:hover { border-color: rgba(16, 84, 174,0.4) !important; }
+        @keyframes pulse { from { transform: scale(1); opacity: 1; } to { transform: scale(1.08); opacity: 0.85; } }
+      `} />
+
+            {/* ── FULLSCREEN TABLE POPUP (lazy-loaded via TabletFleetPanels) ── */}
+            {fullscreenTable && (
+                <FullscreenTableChrome
+                    key={JSON.stringify([venueId, fullscreenTable.id, fullscreenTable.table_number, fullscreenTable.tournament_id])}
+                    roomStyle={background.current && background.current !== 'black-diamond' ? tabletRoomStyle(background.current) : undefined}
+                    theme={background.theme}
+                    venueName={venueName}
+                    headerGameName={(() => {
+                        const type = fullscreenTable._tournamentData?.game_type || fullscreenTable.tournament?.game_type || getTableGame(fullscreenTable)?.game_type || fullscreenTable.game_type;
+                        return typeof type === 'string' && type.trim() ? getFullGameName(type) : '';
+                    })()}
+                    fullscreenTable={fullscreenTable}
+                    lockedTable={lockedTable}
+                    isTournamentTable={isTournamentTable}
+                    haptic={haptic}
+                    lockToTable={lockToTable}
+                    setFullscreenTable={setFullscreenTable}
+                    setShowPinModal={setShowPinModal}
+                    setPinValue={setPinValue}
+                    setPinError={setPinError}
+                    callFloorId={callFloorId}
+                    callFloorStatus={callFloorStatus}
+                    callFloorSending={callFloorSending}
+                    setCallFloorSending={setCallFloorSending}
+                    setCallFloorStatus={setCallFloorStatus}
+                    setCallFloorId={setCallFloorId}
+                    prevTableNumRef={prevTableNumRef}
+                    venueId={venueId}
+                    commanderFetchFn={commanderFetch}
+                    parseApiResponse={parseApiResponse}
+                    broadcastChange={broadcastChange}
+                    setToast={setToast}
+                    trayBusy={trayBusy}
+                    highHandModal={highHandModal}
+                    hhBusy={hhBusy}
+                    sendTrayFloorCall={sendTrayFloorCall}
+                    sendTrayFoodRequest={sendTrayFoodRequest}
+                    setHhPlayerName={setHhPlayerName}
+                    setHhDescription={setHhDescription}
+                    setHighHandModal={setHighHandModal}
+                    showTournamentClock={showTournamentClock}
+                    lockedTournamentId={lockedTournamentId}
+                    setLockedTournamentId={setLockedTournamentId}
+                    setShowTournamentClock={setShowTournamentClock}
+                    shotClockCollapsed={shotClockCollapsed}
+                    setShotClockCollapsed={setShotClockCollapsed}
+                    toast={toast}
+                    onPrintMoveSlip={handlePrintMoveSlip}
+                    movingPlayer={movingPlayer}
+                    setMovingPlayer={setMovingPlayer}
+                    adjustTime={adjustTime}
+                    onStacksSaved={() => {
+                        broadcastChange('tournaments');
+                        broadcastChange('tables');
+                        fetchAll();
+                    }}
+                    renderTableVisual={renderTableVisual}
+                />
+            )}
+
+            {quickPairMode !== null && (
+                <TabletQuickPairModal
+                    open={quickPairMode !== null}
+                    initialMode={quickPairMode}
+                    tables={tables}
+                    venueId={venueId}
+                    venueName={venueName}
+                    displayStatus={displayStatus}
+                    registryError={registryError}
+                    claimingTable={claimingTable}
+                    onClaimTable={claimTableForThisDevice}
+                    onTakeoverOfflineTable={canManageFleet ? takeoverOfflineTable : null}
+                    onReplaceActiveTable={canManageFleet ? replaceActiveTable : null}
+                    onRedeemQrPairing={redeemQrPairingForThisDevice}
+                    onRefreshStatus={refreshDisplayStatus}
+                    onClose={closeQuickPairModal}
+                />
+            )}
+
+            {showReadinessModal && (
+                <FloorReadinessDiagnosticModal
+                    open={showReadinessModal}
+                    onClose={closeReadinessModal}
+                    venueId={venueId}
+                    onPingTable={canManageFleet ? pingTableTablet : null}
+                />
+            )}
+
+            {showPairingQrSheet && (
+                <FleetPairingQrSheetModal
+                    open={showPairingQrSheet}
+                    tables={tables}
+                    venueId={venueId}
+                    venueName={venueName}
+                    onClose={closePairingQrSheet}
+                    setToast={setToast}
+                />
+            )}
+
+            {fleetToolsTab !== null && (
+                <TabletKioskEnhancementsModal
+                    open={fleetToolsTab !== null}
+                    initialTab={fleetToolsTab}
+                    venueId={venueId}
+                    venueName={venueName}
+                    tables={tables}
+                    displayStatus={displayStatus}
+                    fleetAlerts={fleetHealthAlerts}
+                    assetTags={assetTags}
+                    dimSchedule={dimSchedule}
+                    onPingTable={canManageFleet ? pingTableTablet : null}
+                    onRefreshStatus={refreshDisplayStatus}
+                    onResyncFleet={canManageFleet ? handleResyncFleet : null}
+                    onClose={() => setFleetToolsTab(null)}
+                />
+            )}
+
+            {directiveModalTarget !== null && (
+                <TableDirectiveModal
+                    open={directiveModalTarget !== null}
+                    initialTargetTable={directiveModalTarget === 'all' ? null : directiveModalTarget}
+                    tables={tables}
+                    activeDirectives={activeDirectives}
+                    sending={sendingDirective}
+                    dismissingId={dismissingDirectiveId}
+                    onSendDirective={sendFloorDirective}
+                    onDismissDirective={dismissFloorDirective}
+                    onClose={closeDirectiveModal}
+                />
+            )}
+
+            {(showPlayerMenu || tournamentNotice || restoreConfirm || seatScanner || crossTableMoveFor || highHandModal || scanningTable || showPinModal) && (
+                <TableTabletModals
+                    haptic={haptic}
+                    tables={tables}
+                    showPlayerMenu={showPlayerMenu}
+                    setShowPlayerMenu={setShowPlayerMenu}
+                    playerActionLoading={playerActionLoading}
+                    setMovingPlayer={setMovingPlayer}
+                    setCrossTableMoveFor={setCrossTableMoveFor}
+                    requestConfirm={requestConfirm}
+                    bustTournamentPlayer={bustTournamentPlayer}
+                    rebuyTournamentPlayer={rebuyTournamentPlayer}
+                    addonTournamentPlayer={addonTournamentPlayer}
+                    restoreTournamentEntry={restoreTournamentEntry}
+                    updateTournamentChipCount={updateTournamentChipCount}
+                    onVerifyTournamentPlayer={handleVerifyFromPlayerMenu}
+                    onMarkAbsentTournamentPlayer={handleMarkAbsentFromPlayerMenu}
+                    runnerRequests={runnerRequestsByTable[activeModalTableNum] || []}
+                    onCompleteRunnerRequest={handleCompleteRunnerRequest}
+                    runnerActionId={runnerActionId}
+                    removePlayer={removePlayer}
+                    callSessionAction={callSessionAction}
+                    onUpdateCashChipCount={updateCashChipCount}
+                    fetchAll={fetchAll}
+                    setToast={setToast}
+                    lastBustedEntry={lastBustedEntry}
+                    chipCountInput={chipCountInput}
+                    setChipCountInput={setChipCountInput}
+                    tournamentNotice={tournamentNotice}
+                    setTournamentNotice={setTournamentNotice}
+                    restoreConfirm={restoreConfirm}
+                    setRestoreConfirm={setRestoreConfirm}
+                    seatScanner={seatScanner}
+                    seatScannerVideoRef={seatScannerVideoRef}
+                    seatCameraFacing={seatCameraFacing}
+                    onToggleSeatCamera={toggleSeatCamera}
+                    manualSeatCode={manualSeatCode}
+                    setManualSeatCode={setManualSeatCode}
+                    handleSeatScan={handleSeatScan}
+                    seatSubmitRef={seatSubmitRef}
+                    seatCamera={seatCamera}
+                    onRetrySeatCamera={retrySeatCamera}
+                    seatScanError={seatScanError}
+                    seatScanBusy={seatScanBusy}
+                    closeSeatScanner={closeSeatScanner}
+                    crossTableMoveFor={crossTableMoveFor}
+                    moveTournamentPlayer={moveTournamentPlayer}
+                    highHandModal={highHandModal}
+                    setHighHandModal={setHighHandModal}
+                    hhPlayerName={hhPlayerName}
+                    setHhPlayerName={setHhPlayerName}
+                    hhDescription={hhDescription}
+                    setHhDescription={setHhDescription}
+                    hhBusy={hhBusy}
+                    submitTrayHighHand={submitTrayHighHand}
+                    scanningTable={scanningTable}
+                    closeDealerScan={closeDealerScan}
+                    scanResult={scanResult}
+                    scanError={scanError}
+                    scanCameraActive={scanCameraActive}
+                    videoRef={videoRef}
+                    streamRef={streamRef}
+                    stopDealerCamera={stopDealerCamera}
+                    startDealerCamera={startDealerCamera}
+                    dealerCameraFacing={dealerCameraFacing}
+                    onToggleDealerCamera={toggleDealerCamera}
+                    dealerTorchSupported={dealerTorchSupported}
+                    dealerTorchOn={dealerTorchOn}
+                    onToggleDealerTorch={toggleDealerTorch}
+                    dealerCameraPaused={dealerCameraPaused}
+                    onUndoDealerPush={handleUndoDealerPush}
+                    undoingDealerPush={undoingDealerPush}
+                    manualDealerCode={manualDealerCode}
+                    setManualDealerCode={setManualDealerCode}
+                    handleDealerScan={handleDealerScan}
+                    dealerScanSubmitting={dealerScanSubmitting}
+                    showPinModal={showPinModal}
+                    setShowPinModal={setShowPinModal}
+                    pinValue={pinValue}
+                    setPinValue={setPinValue}
+                    pinError={pinError}
+                    setPinError={setPinError}
+                    pinLoading={pinLoading}
+                    handleUnlockAttempt={handleUnlockAttempt}
+                />
+            )}
+            <ConfirmDialog />
+        </>
+    );
+
+    if (isTableScreenActive) {
+        const lockedTableNum = Number(lockedTable || fullscreenTable?.table_number || fullscreenTable?.number || 0);
+        const dimOpacity = dimLevel === 50 ? 0.45 : dimLevel === 75 ? 0.22 : 0;
+        return (
+            <TabletKioskErrorBoundary>
+            <div
+                data-kiosk-locked={lockedTable ? 'true' : 'false'}
+                style={{
+                    minHeight: '100dvh',
+                    width: '100%',
+                    userSelect: 'none',
+                    WebkitUserSelect: 'none',
+                    WebkitTouchCallout: 'none',
+                    overscrollBehavior: 'none',
+                    touchAction: 'manipulation',
+                }}
+            >
+                <SEOHead title="Commander - Table Tablets" description="Dealer tablet view for all tables." noindex={true} />
+                <Head>
+                    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+                </Head>
+                {lockedTable && !fullscreenTable && (
+                    <div data-dark-surface="true" style={{ position: 'fixed', inset: 0, zIndex: 9998, display: 'grid', placeItems: 'center', background: '#061321', color: '#F2F7FF' }}>
                         <div>
                             {loading ? <p role="status">Loading Tables</p> : (
                                 <LoadError message={loadError || 'Table Is Unavailable In This Room'} onRetry={() => fetchAll()} />
                             )}
                             <SatinButton variant="secondary" size="lg" onClick={() => { setPinValue(''); setPinError(''); setShowPinModal(true); }}>Unlock</SatinButton>
                         </div>
-                    )}
-                </div>
-            ) : (
+                    </div>
+                )}
+                {sharedOverlays}
+                {/* Local Glare Dimmer Mask */}
+                {dimOpacity > 0 && (
+                    <div
+                        data-testid="tablet-glare-dimmer-mask"
+                        aria-hidden="true"
+                        style={{
+                            position: 'fixed',
+                            inset: 0,
+                            zIndex: 2147482000,
+                            background: `rgba(0, 0, 0, ${dimOpacity})`,
+                            pointerEvents: 'none',
+                        }}
+                    />
+                )}
+                {/* Compact Glare Dimmer + Offline Queue Pill on Locked Table */}
+                {lockedTable && (
+                    <div style={{ position: 'fixed', bottom: 12, left: 12, zIndex: 2147482500, display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <SatinButton
+                            variant="ghost"
+                            size="sm"
+                            data-testid="tablet-glare-dimmer-btn"
+                            onClick={() => {
+                                const next = dimLevel === 100 ? 75 : dimLevel === 75 ? 50 : 100;
+                                setDimLevel(writeTabletDimLevel(next));
+                            }}
+                            style={{ minHeight: 36, fontSize: 11, fontWeight: 700, background: 'rgba(6, 19, 33, 0.85)', border: '1px solid #2A4560' }}
+                        >
+                            Dim {dimLevel}%
+                        </SatinButton>
+                        {nfcReady && (
+                            <span
+                                data-testid="locked-nfc-ready-pill"
+                                style={{
+                                    padding: '6px 10px',
+                                    borderRadius: 999,
+                                    fontSize: 11,
+                                    fontWeight: 800,
+                                    background: 'rgba(6, 19, 33, 0.88)',
+                                    border: '1px solid #1054AE',
+                                    color: '#F2F7FF',
+                                }}
+                            >
+                                NFC Ready
+                            </span>
+                        )}
+                        {offlineQueueCount > 0 && (
+                            <SatinButton
+                                variant="primary"
+                                size="sm"
+                                data-testid="locked-offline-queue-pill"
+                                onClick={() => {
+                                    let items = [];
+                                    try {
+                                        const listed = listPendingActions(venueId);
+                                        items = Array.isArray(listed) ? listed : [];
+                                    } catch {
+                                        items = [];
+                                    }
+                                    setOfflineQueueItems(items);
+                                    setOfflineQueueDrawerOpen((v) => !v);
+                                }}
+                                style={{
+                                    minHeight: 34,
+                                    borderRadius: 999,
+                                    fontSize: 11,
+                                    fontWeight: 800,
+                                }}
+                            >
+                                {offlineQueueCount} Queued Offline
+                            </SatinButton>
+                        )}
+                    </div>
+                )}
+                {!lockedTable && offlineQueueCount > 0 && (
+                    <div style={{ position: 'fixed', bottom: 12, left: 12, zIndex: 2147482799 }}>
+                        <SatinButton
+                            variant="primary"
+                            size="sm"
+                            data-testid="unlocked-offline-queue-pill"
+                            onClick={() => {
+                                let items = [];
+                                try {
+                                    const listed = listPendingActions(venueId);
+                                    items = Array.isArray(listed) ? listed : [];
+                                } catch {
+                                    items = [];
+                                }
+                                setOfflineQueueItems(items);
+                                setOfflineQueueDrawerOpen((v) => !v);
+                            }}
+                            style={{ minHeight: 34, borderRadius: 999, fontSize: 11, fontWeight: 800 }}
+                        >
+                            {offlineQueueCount} Queued Offline
+                        </SatinButton>
+                    </div>
+                )}
+                {/* Offline Queue & Conflict Drawer */}
+                {offlineQueueDrawerOpen && (
+                    <div
+                        role="region"
+                        aria-label="Offline Queue Log"
+                        data-testid="offline-queue-drawer"
+                        style={{
+                            position: 'fixed',
+                            bottom: 58,
+                            left: 12,
+                            zIndex: 2147482800,
+                            width: 320,
+                            maxWidth: 'calc(100vw - 24px)',
+                            padding: 12,
+                            borderRadius: 12,
+                            background: '#0A1829',
+                            border: '2px solid #1054AE',
+                            color: '#F2F7FF',
+                            boxShadow: '0 10px 28px rgba(0, 0, 0, 0.65)',
+                        }}
+                    >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 6 }}>
+                            <span style={{ fontSize: 12, fontWeight: 800 }}>Offline Queue &amp; Sync Log ({offlineQueueItems.length})</span>
+                            <div style={{ display: 'flex', gap: 6 }}>
+                                {offlineQueueItems.length > 0 && (
+                                    <SatinButton
+                                        variant="primary"
+                                        size="sm"
+                                        disabled={retryingOfflineQueue}
+                                        data-testid="offline-queue-retry-now-btn"
+                                        onClick={async () => {
+                                            if (retryingOfflineQueue || !venueId) return;
+                                            setRetryingOfflineQueue(true);
+                                            try {
+                                                for (const item of offlineQueueItems) {
+                                                    if (item?.id) await retryPendingAction(venueId, item.id).catch(() => {});
+                                                }
+                                                const remaining = listPendingActions(venueId);
+                                                const safeList = Array.isArray(remaining) ? remaining : [];
+                                                setOfflineQueueItems(safeList);
+                                                setOfflineQueueCount(safeList.length);
+                                            } finally {
+                                                setRetryingOfflineQueue(false);
+                                            }
+                                        }}
+                                        style={{ minHeight: 30, fontSize: 11 }}
+                                    >
+                                        {retryingOfflineQueue ? 'Retrying...' : 'Retry Now'}
+                                    </SatinButton>
+                                )}
+                                <SatinButton variant="ghost" size="sm" onClick={() => setOfflineQueueDrawerOpen(false)} style={{ minHeight: 30, fontSize: 11 }}>
+                                    Close
+                                </SatinButton>
+                            </div>
+                        </div>
+                        {offlineQueueItems.length === 0 ? (
+                            <div style={{ fontSize: 11, color: '#BDD0E2' }}>All Offline Actions Synced.</div>
+                        ) : (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 180, overflowY: 'auto' }}>
+                                {offlineQueueItems.map((it, idx) => (
+                                    <div key={it.id || idx} style={{ padding: '6px 8px', borderRadius: 8, background: '#061220', border: '1px solid #2A4560', fontSize: 11, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                                        <div style={{ minWidth: 0 }}>
+                                            <div style={{ fontWeight: 700, color: '#F2F7FF' }}>{it.label || it.type || 'Queued Action'}</div>
+                                            <div style={{ color: it.lastError ? '#FCA5A5' : '#BDD0E2' }}>
+                                                {it.lastError ? `Error: ${it.lastError}` : 'Waiting For Connection'}
+                                            </div>
+                                        </div>
+                                        {it.id && (
+                                            <SatinButton
+                                                variant="ghost"
+                                                size="sm"
+                                                onClick={() => {
+                                                    removePendingAction(venueId, it.id);
+                                                    const remaining = listPendingActions(venueId);
+                                                    const safeList = Array.isArray(remaining) ? remaining : [];
+                                                    setOfflineQueueItems(safeList);
+                                                    setOfflineQueueCount(safeList.length);
+                                                }}
+                                                style={{ minHeight: 28, fontSize: 11, flexShrink: 0 }}
+                                            >
+                                                Discard
+                                            </SatinButton>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                )}
+                {/* Outgoing Dealer Next Table / Break Flash */}
+                {outgoingNextFlash && (
+                    <div
+                        role="status"
+                        data-testid="outgoing-dealer-next-banner"
+                        style={{
+                            position: 'fixed',
+                            top: 64,
+                            left: '50%',
+                            transform: 'translateX(-50%)',
+                            zIndex: 2147482800,
+                            padding: '10px 18px',
+                            borderRadius: 12,
+                            background: '#1054AE',
+                            border: '2px solid #F2F7FF',
+                            color: '#F2F7FF',
+                            fontSize: 14,
+                            fontWeight: 900,
+                            boxShadow: '0 10px 28px rgba(0, 0, 0, 0.6)',
+                        }}
+                    >
+                        Outgoing: {outgoingNextFlash.dealerName} → Next: {outgoingNextFlash.nextLabel}
+                    </div>
+                )}
+                {/* Unclocked-In Dealer 1-Tap Clock-In Prompt */}
+                {unclockedDealerPrompt && (
+                    <div
+                        role="status"
+                        data-testid="unclocked-dealer-banner"
+                        style={{
+                            position: 'fixed',
+                            top: 14,
+                            left: '50%',
+                            transform: 'translateX(-50%)',
+                            zIndex: 2147482800,
+                            padding: '10px 14px',
+                            borderRadius: 12,
+                            background: '#0A1829',
+                            border: '2px solid #1054AE',
+                            color: '#F2F7FF',
+                            fontSize: 13,
+                            fontWeight: 700,
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 10,
+                            boxShadow: '0 10px 28px rgba(0, 0, 0, 0.6)',
+                        }}
+                    >
+                        {/* A clock-in takes the badge and then the PIN at the Time Clock
+                            (owner rule 2026-12-22), so the table tablet says where to go
+                            and never opens a shift by itself. */}
+                        <span data-testid="unclocked-dealer-instruction">
+                            {unclockedDealerPrompt.dealer_name} Is Not Clocked In Yet. Clock In At The Time Clock: Scan Badge, Then Enter PIN.
+                        </span>
+                        <SatinButton variant="ghost" size="sm" onClick={() => setUnclockedDealerPrompt(null)} style={{ minHeight: 36 }}>
+                            Dismiss
+                        </SatinButton>
+                    </div>
+                )}
+                {/* Portrait Orientation Guard */}
+                {portraitWarning && lockedTable && (
+                    <div
+                        role="status"
+                        data-testid="tablet-portrait-orientation-guard"
+                        style={{
+                            position: 'fixed',
+                            bottom: 12,
+                            right: 12,
+                            zIndex: 2147482600,
+                            padding: '8px 12px',
+                            borderRadius: 10,
+                            background: 'rgba(10, 24, 41, 0.94)',
+                            border: '1px solid #1054AE',
+                            color: '#F2F7FF',
+                            fontSize: 12,
+                            fontWeight: 700,
+                        }}
+                    >
+                        Rotate Tablet To Landscape For Best Table View
+                    </div>
+                )}
+                {idleScreenSaverActive && lockedTable && (
+                    <div
+                        role="button"
+                        tabIndex={0}
+                        data-testid="tablet-idle-screensaver"
+                        onClick={() => setIdleScreenSaverActive(false)}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                setIdleScreenSaverActive(false);
+                            }
+                        }}
+                        style={{
+                            position: 'fixed',
+                            inset: 0,
+                            zIndex: 2147483000,
+                            background: 'rgba(2, 6, 12, 0.94)',
+                            color: '#BDD0E2',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: 10,
+                            cursor: 'pointer',
+                        }}
+                    >
+                        <span style={{ fontSize: 32, fontWeight: 900, letterSpacing: 1.5, color: '#F2F7FF' }}>
+                            Table {lockedTableNum || ''}
+                        </span>
+                        <span style={{ fontSize: 14, fontWeight: 700, color: '#9FB3C8' }}>
+                            Table Closed · Tap Anywhere To Wake
+                        </span>
+                    </div>
+                )}
+            </div>
+            </TabletKioskErrorBoundary>
+        );
+    }
+
+    return (
+        <CommanderLayout title="Table Tablets | Commander" backHref="/commander/dashboard?card=floor">
+            <SEOHead title="Commander - Table Tablets" description="Dealer tablet view for all tables." noindex={true} />
             <div style={{ minHeight: '100vh', background: '#061321', color: '#F2F7FF', fontFamily: 'var(--sd-type, system-ui, -apple-system, sans-serif)' }}>
                 <div style={{ maxWidth: 1200, margin: '0 auto', padding: '16px' }}>
 
                     {/* Header */}
                     <PageBar
                         title="Table Tablets"
-                        summary="The Dealer Tablet For Every Table. Tap A Table To Expand Its Controls. Tablet Assignment Gives Each Table A Unique URL: Open It In The Tablet Browser And That Table Shows Fullscreen. Tablets Register Themselves And Show As Online While The Page Is Open."
+                        summary="Assign This Tablet To An Open Table With One Tap Or Scan Its Pairing QR Code. Once Assigned, This Device Enters Full Screen And Locks With Manager PIN."
                         status={loading ? 'Loading Tables' : loadError ? 'Tables Unavailable' : `${tables.length} Tables · ${activeTables.length} Active`}
                         style={{ marginBottom: 16 }}
                     >
                         <nav aria-label="Tablet Management" className="tt-menu">
+                            <SatinButton
+                                variant="primary"
+                                size="lg"
+                                onClick={() => setQuickPairMode('pick')}
+                                data-testid="open-quick-pair-btn"
+                                style={{ minHeight: 44 }}
+                            >
+                                Assign This Tablet
+                            </SatinButton>
+                            <SatinButton
+                                variant="secondary"
+                                size="lg"
+                                onClick={() => setQuickPairMode('qr')}
+                                data-testid="open-qr-scanner-btn"
+                                style={{ minHeight: 44 }}
+                            >
+                                Scan Table QR
+                            </SatinButton>
                             <SatinButton variant={showAssignPanel ? 'secondary' : 'primary'} size="lg"
                                 pressed={!showAssignPanel} onClick={() => setShowAssignPanel(false)}>Live Tables</SatinButton>
                             <SatinButton variant={showAssignPanel ? 'primary' : 'secondary'} size="lg"
@@ -2953,6 +4683,25 @@ const headers = { 'Content-Type': 'application/json' };
                                     >
                                         {powerModeBusy === 'wake' ? 'Waking...' : 'Wake All'}
                                     </SatinButton>
+                                    <SatinButton
+                                        variant="secondary"
+                                        size="md"
+                                        disabled={resyncingFleet}
+                                        onClick={() => handleResyncFleet(null)}
+                                        data-testid="fleet-resync-nav-btn"
+                                        style={{ minHeight: 44 }}
+                                    >
+                                        {resyncingFleet ? 'Re-Syncing...' : 'Re-Sync Fleet'}
+                                    </SatinButton>
+                                    <SatinButton
+                                        variant="secondary"
+                                        size="md"
+                                        onClick={() => setFleetToolsTab('roll_call')}
+                                        data-testid="fleet-tools-nav-btn"
+                                        style={{ minHeight: 44 }}
+                                    >
+                                        Fleet Tools
+                                    </SatinButton>
                                 </>
                             )}
                             <SatinButton
@@ -2966,11 +4715,143 @@ const headers = { 'Content-Type': 'application/json' };
                             {canUnpair && !lockedTable && (
                                 <SatinButton variant={showBackgrounds ? 'primary' : 'secondary'} size="lg"
                                     aria-expanded={showBackgrounds} onClick={() => setShowBackgrounds(!showBackgrounds)}>
-                                    Table Backgrounds
+                                    Table Designs
                                 </SatinButton>
                             )}
                         </nav>
                     </PageBar>
+
+                    {/* Duplicate-Tab Guard Banner */}
+                    {duplicateTabActive && (
+                        <div
+                            role="alert"
+                            data-testid="duplicate-tab-banner"
+                            style={{
+                                marginBottom: 12,
+                                padding: '10px 14px',
+                                borderRadius: 10,
+                                background: 'rgba(16, 84, 174, 0.2)',
+                                border: '1px solid rgba(16, 84, 174, 0.6)',
+                                color: '#F2F7FF',
+                                fontSize: 13,
+                                fontWeight: 700,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 10,
+                                flexWrap: 'wrap',
+                            }}
+                        >
+                            <span>Another Table Tablet Tab Is Open On This Device - Close Extra Tabs To Avoid Camera Conflicts.</span>
+                            <SatinButton
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => tabGuardRef.current?.takeOverTab?.()}
+                                style={{ minHeight: 40 }}
+                            >
+                                Use This Tab
+                            </SatinButton>
+                        </div>
+                    )}
+
+                    {/* iPadOS Safari Add-To-Home-Screen Kiosk Hint */}
+                    {showIpadPwaHint && (
+                        <div
+                            role="status"
+                            data-testid="ipad-pwa-install-hint"
+                            style={{
+                                marginBottom: 12,
+                                padding: '10px 14px',
+                                borderRadius: 10,
+                                background: 'rgba(16, 84, 174, 0.18)',
+                                border: '1px solid rgba(16, 84, 174, 0.55)',
+                                color: '#F2F7FF',
+                                fontSize: 13,
+                                fontWeight: 700,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 10,
+                                flexWrap: 'wrap',
+                            }}
+                        >
+                            <span>For True Full-Screen Mode Without The Safari Address Bar, Tap Share Then Add To Home Screen.</span>
+                            <SatinButton
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => {
+                                    setShowIpadPwaHint(false);
+                                    try { sessionStorage.setItem(IPAD_PWA_HINT_DISMISSED_KEY, '1'); } catch { /* ignore */ }
+                                }}
+                                style={{ minHeight: 40 }}
+                            >
+                                Dismiss
+                            </SatinButton>
+                        </div>
+                    )}
+
+                    {/* Proactive Low-Battery, Weak Charger, Unplugged Cord, Stale Version & Offline Fleet Alert Strip */}
+                    {(fleetHealthAlerts.lowBattery.length > 0 || fleetHealthAlerts.weakCharger?.length > 0 || fleetHealthAlerts.offline.length > 0 || fleetHealthAlerts.unplugged.length > 0 || fleetHealthAlerts.staleVersion.length > 0) && (
+                        <div
+                            role="status"
+                            data-testid="fleet-health-alert-strip"
+                            style={{
+                                marginBottom: 12,
+                                padding: '10px 14px',
+                                borderRadius: 10,
+                                background: 'rgba(239, 68, 68, 0.16)',
+                                border: '1px solid rgba(248, 113, 113, 0.55)',
+                                color: '#FCA5A5',
+                                fontSize: 12,
+                                fontWeight: 700,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 10,
+                                flexWrap: 'wrap',
+                            }}
+                        >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                                {fleetHealthAlerts.lowBattery.length > 0 && (
+                                    <span>
+                                        Low Battery: {fleetHealthAlerts.lowBattery.map((item) => `Table ${item.tableNumber} (${item.batteryPct}%)`).join(', ')}
+                                    </span>
+                                )}
+                                {fleetHealthAlerts.weakCharger?.length > 0 && (
+                                    <span>
+                                        Weak Charger: {fleetHealthAlerts.weakCharger.map((item) => `Table ${item.tableNumber}${item.assetTag ? ` (${item.assetTag})` : ''}`).join(', ')}
+                                    </span>
+                                )}
+                                {fleetHealthAlerts.unplugged.length > 0 && (
+                                    <span>
+                                        Unplugged: {fleetHealthAlerts.unplugged.map((item) => `Table ${item.tableNumber}`).join(', ')}
+                                    </span>
+                                )}
+                                {fleetHealthAlerts.offline.length > 0 && (
+                                    <span>
+                                        Offline Tablets: {fleetHealthAlerts.offline.map((item) => `Table ${item.tableNumber}`).join(', ')}
+                                    </span>
+                                )}
+                                {fleetHealthAlerts.staleVersion.length > 0 && (
+                                    <span>
+                                        Update Available: {fleetHealthAlerts.staleVersion.map((item) => `Table ${item.tableNumber}`).join(', ')}
+                                    </span>
+                                )}
+                            </div>
+                            {canManageFleet && (
+                                <SatinButton
+                                    variant="secondary"
+                                    size="sm"
+                                    disabled={resyncingFleet}
+                                    data-testid="fleet-resync-all-btn"
+                                    onClick={() => handleResyncFleet(null)}
+                                    style={{ minHeight: 40 }}
+                                >
+                                    {resyncingFleet ? 'Re-Syncing...' : 'Re-Sync All Tablets'}
+                                </SatinButton>
+                            )}
+                        </div>
+                    )}
                     {canUnpair && !lockedTable && showBackgrounds && (
                         <BackgroundPicker key={venueId} {...background} close={() => setShowBackgrounds(false)} />
                     )}
@@ -3034,6 +4915,9 @@ const headers = { 'Content-Type': 'application/json' };
                                 pingTimestamps={pingTimestamps}
                                 pingingTable={pingingTable}
                                 activeDirectives={activeDirectives}
+                                claimingTable={claimingTable}
+                                onClaimTable={claimTableForThisDevice}
+                                onOpenQrScanner={openQrScannerModal}
                                 onCopyUrl={copyTabletUrl}
                                 onRefreshStatus={refreshDisplayStatus}
                                 onRevokeDevice={revokeDeviceTablet}
@@ -3082,7 +4966,7 @@ const headers = { 'Content-Type': 'application/json' };
                                             return (
                                                 <div key={table.id || tNum}
                                                     data-dark-surface="true"
-                                                    onClick={() => setFullscreenTable(table)}
+                                                    onClick={() => openTableFullscreen(table)}
                                                     style={{
                                                         background: 'var(--sd-navy)', boxShadow: 'var(--sd-panel-depth)', border: '1px solid #527698', borderRadius: 16,
                                                         cursor: 'pointer', overflow: 'hidden', transition: 'border-color 0.2s, transform 0.2s' }}>
@@ -3146,7 +5030,7 @@ const headers = { 'Content-Type': 'application/json' };
                                             return (
                                                 <div key={table.id || tNum}
                                                     data-dark-surface="true"
-                                                    onClick={() => setFullscreenTable(table)}
+                                                    onClick={() => openTableFullscreen(table)}
                                                     style={{
                                                         background: 'var(--sd-navy)', boxShadow: 'var(--sd-panel-depth)', border: '1px solid #527698', borderRadius: 16,
                                                         cursor: 'pointer', overflow: 'hidden', transition: 'border-color 0.2s, transform 0.2s' }}>
@@ -3215,7 +5099,7 @@ const headers = { 'Content-Type': 'application/json' };
                                                 <SatinButton
                                                     variant="card"
                                                     key={table.id || tNum}
-                                                    onClick={() => setFullscreenTable(table)}
+                                                    onClick={() => openTableFullscreen(table)}
                                                     style={{
                                                         width: '100%', minHeight: 44, padding: '14px 12px', textAlign: 'left',
                                                         display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'stretch',
@@ -3267,187 +5151,9 @@ const headers = { 'Content-Type': 'application/json' };
                     )}
                 </div>
             </div>
-            )}
 
-            <InlineStyle css={`
-        @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-        button:hover { border-color: rgba(16, 84, 174,0.4) !important; }
-        @keyframes fullscreenIn { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
-        @keyframes pulse { from { transform: scale(1); opacity: 1; } to { transform: scale(1.08); opacity: 0.85; } }
-      `} />
-
-            {/* ── FULLSCREEN TABLE POPUP (lazy-loaded via TabletFleetPanels) ── */}
-            {fullscreenTable && (
-                <FullscreenTableChrome
-                    key={JSON.stringify([venueId, fullscreenTable.id, fullscreenTable.table_number, fullscreenTable.tournament_id])}
-                    roomStyle={tabletRoomStyle(background.current)}
-                    fullscreenTable={fullscreenTable}
-                    lockedTable={lockedTable}
-                    isTournamentTable={isTournamentTable}
-                    haptic={haptic}
-                    lockToTable={lockToTable}
-                    setFullscreenTable={setFullscreenTable}
-                    setShowPinModal={setShowPinModal}
-                    setPinValue={setPinValue}
-                    setPinError={setPinError}
-                    callFloorId={callFloorId}
-                    callFloorStatus={callFloorStatus}
-                    callFloorSending={callFloorSending}
-                    setCallFloorSending={setCallFloorSending}
-                    setCallFloorStatus={setCallFloorStatus}
-                    setCallFloorId={setCallFloorId}
-                    prevTableNumRef={prevTableNumRef}
-                    venueId={venueId}
-                    commanderFetchFn={commanderFetch}
-                    parseApiResponse={parseApiResponse}
-                    broadcastChange={broadcastChange}
-                    setToast={setToast}
-                    trayBusy={trayBusy}
-                    sendTrayFloorCall={sendTrayFloorCall}
-                    sendTrayFoodRequest={sendTrayFoodRequest}
-                    handleTrayDealerBreak={handleTrayDealerBreak}
-                    setHhPlayerName={setHhPlayerName}
-                    setHhDescription={setHhDescription}
-                    setHighHandModal={setHighHandModal}
-                    showTournamentClock={showTournamentClock}
-                    lockedTournamentId={lockedTournamentId}
-                    setLockedTournamentId={setLockedTournamentId}
-                    setShowTournamentClock={setShowTournamentClock}
-                    shotClockSeconds={shotClockSeconds}
-                    setShotClockSeconds={setShotClockSeconds}
-                    shotClockCollapsed={shotClockCollapsed}
-                    setShotClockCollapsed={setShotClockCollapsed}
-                    shotClockRef={shotClockRef}
-                    shotClockVoiceFired={shotClockVoiceFired}
-                    toast={toast}
-                    onPrintMoveSlip={handlePrintMoveSlip}
-                    movingPlayer={movingPlayer}
-                    setMovingPlayer={setMovingPlayer}
-                    adjustTime={adjustTime}
-                    onStacksSaved={() => {
-                        broadcastChange('tournaments');
-                        broadcastChange('tables');
-                        fetchAll();
-                    }}
-                    renderTableVisual={renderTableVisual}
-                />
-            )}
-
-            {showReadinessModal && (
-                <FloorReadinessDiagnosticModal
-                    open={showReadinessModal}
-                    onClose={closeReadinessModal}
-                    venueId={venueId}
-                    onPingTable={canManageFleet ? pingTableTablet : null}
-                />
-            )}
-
-            {showPairingQrSheet && (
-                <FleetPairingQrSheetModal
-                    open={showPairingQrSheet}
-                    tables={tables}
-                    venueId={venueId}
-                    venueName={venueName}
-                    onClose={closePairingQrSheet}
-                    setToast={setToast}
-                />
-            )}
-
-            {directiveModalTarget !== null && (
-                <TableDirectiveModal
-                    open={directiveModalTarget !== null}
-                    initialTargetTable={directiveModalTarget === 'all' ? null : directiveModalTarget}
-                    tables={tables}
-                    activeDirectives={activeDirectives}
-                    sending={sendingDirective}
-                    dismissingId={dismissingDirectiveId}
-                    onSendDirective={sendFloorDirective}
-                    onDismissDirective={dismissFloorDirective}
-                    onClose={closeDirectiveModal}
-                />
-            )}
-
-            {(showPlayerMenu || tournamentNotice || restoreConfirm || seatScanner || addTimeModal || crossTableMoveFor || highHandModal || scanningTable || showPinModal) && (
-                <TableTabletModals
-                    haptic={haptic}
-                    tables={tables}
-                    showPlayerMenu={showPlayerMenu}
-                    setShowPlayerMenu={setShowPlayerMenu}
-                    playerActionLoading={playerActionLoading}
-                    setMovingPlayer={setMovingPlayer}
-                    setCrossTableMoveFor={setCrossTableMoveFor}
-                    requestConfirm={requestConfirm}
-                    bustTournamentPlayer={bustTournamentPlayer}
-                    rebuyTournamentPlayer={rebuyTournamentPlayer}
-                    addonTournamentPlayer={addonTournamentPlayer}
-                    restoreTournamentEntry={restoreTournamentEntry}
-                    updateTournamentChipCount={updateTournamentChipCount}
-                    onVerifyTournamentPlayer={handleVerifyFromPlayerMenu}
-                    onMarkAbsentTournamentPlayer={handleMarkAbsentFromPlayerMenu}
-                    runnerRequests={runnerRequestsByTable[activeModalTableNum] || []}
-                    onCompleteRunnerRequest={handleCompleteRunnerRequest}
-                    runnerActionId={runnerActionId}
-                    removePlayer={removePlayer}
-                    callSessionAction={callSessionAction}
-                    fetchAll={fetchAll}
-                    setToast={setToast}
-                    lastBustedEntry={lastBustedEntry}
-                    chipCountInput={chipCountInput}
-                    setChipCountInput={setChipCountInput}
-                    setAddTimeMinutes={setAddTimeMinutes}
-                    setAddTimeModal={setAddTimeModal}
-                    tournamentNotice={tournamentNotice}
-                    setTournamentNotice={setTournamentNotice}
-                    restoreConfirm={restoreConfirm}
-                    setRestoreConfirm={setRestoreConfirm}
-                    seatScanner={seatScanner}
-                    seatScannerVideoRef={seatScannerVideoRef}
-                    seatCameraFacing={seatCameraFacing}
-                    onToggleSeatCamera={toggleSeatCamera}
-                    manualSeatCode={manualSeatCode}
-                    setManualSeatCode={setManualSeatCode}
-                    handleSeatScan={handleSeatScan}
-                    seatSubmitRef={seatSubmitRef}
-                    closeSeatScanner={closeSeatScanner}
-                    addTimeModal={addTimeModal}
-                    addTimeMinutes={addTimeMinutes}
-                    submitAddTimeModal={submitAddTimeModal}
-                    crossTableMoveFor={crossTableMoveFor}
-                    moveTournamentPlayer={moveTournamentPlayer}
-                    highHandModal={highHandModal}
-                    setHighHandModal={setHighHandModal}
-                    hhPlayerName={hhPlayerName}
-                    setHhPlayerName={setHhPlayerName}
-                    hhDescription={hhDescription}
-                    setHhDescription={setHhDescription}
-                    hhBusy={hhBusy}
-                    submitTrayHighHand={submitTrayHighHand}
-                    scanningTable={scanningTable}
-                    closeDealerScan={closeDealerScan}
-                    scanResult={scanResult}
-                    scanError={scanError}
-                    scanCameraActive={scanCameraActive}
-                    videoRef={videoRef}
-                    streamRef={streamRef}
-                    stopDealerCamera={stopDealerCamera}
-                    startDealerCamera={startDealerCamera}
-                    manualDealerCode={manualDealerCode}
-                    setManualDealerCode={setManualDealerCode}
-                    handleDealerScan={handleDealerScan}
-                    dealerScanSubmitting={dealerScanSubmitting}
-                    showPinModal={showPinModal}
-                    setShowPinModal={setShowPinModal}
-                    pinValue={pinValue}
-                    setPinValue={setPinValue}
-                    pinError={pinError}
-                    setPinError={setPinError}
-                    pinLoading={pinLoading}
-                    handleUnlockAttempt={handleUnlockAttempt}
-                />
-            )}
-
-      {!lockedTable && <FloorQuickJumpBar tables={tables} />}
-      <ConfirmDialog />
+            {sharedOverlays}
+            {!lockedTable && <FloorQuickJumpBar tables={tables} />}
     </CommanderLayout>
     );
 }

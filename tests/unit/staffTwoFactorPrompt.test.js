@@ -10,21 +10,28 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createElement as h } from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 vi.mock('../../src/lib/supabase', () => ({ supabase: { auth: {} } }));
 vi.mock('../../src/lib/commander/commanderFetch', () => ({ commanderFetch: vi.fn() }));
 
-const { default: StaffTwoFactorPrompt, shouldPrompt, promptDay, PROMPT_KEY_PREFIX } = await import('../../src/components/commander/security/StaffTwoFactorPrompt.jsx');
+const { default: StaffTwoFactorPrompt, shouldPrompt, declinePrompt, promptDay, PROMPT_KEY_PREFIX, DECLINED_METADATA_KEY } = await import('../../src/components/commander/security/StaffTwoFactorPrompt.jsx');
 
 function memoryStore() {
   const m = new Map();
   return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), m };
 }
-function client({ userId = 'u1', verified = false } = {}) {
+function client({ userId = 'u1', verified = false, account = {}, failSave = false, failRead = false } = {}) {
+  const user = () => userId ? { id: userId, user_metadata: { ...account } } : null;
   return {
     auth: {
-      getSession: async () => ({ data: { session: userId ? { user: { id: userId } } : null } }),
+      getSession: async () => ({ data: { session: userId ? { user: { id: userId, user_metadata: {} } } : null } }),
+      getUser: vi.fn(async () => ({ data: { user: user() }, error: failRead ? new Error('offline') : null })),
+      updateUser: vi.fn(async ({ data }) => {
+        if (failSave) return { error: new Error('offline') };
+        Object.assign(account, data);
+        return { data: { user: user() }, error: null };
+      }),
       mfa: {
         listFactors: async () => ({ data: { all: verified ? [{ id: 'f', factor_type: 'totp', status: 'verified' }] : [] }, error: null }),
         enroll: async () => ({ data: { id: 'f-new', totp: { qr_code: '<svg/>', secret: 'ABCDEFGHIJKLMNOP' } }, error: null }),
@@ -89,5 +96,102 @@ describe('StaffTwoFactorPrompt', () => {
       expect((await shouldPrompt({ ...c, store: memoryStore(), now: NOW })).show).toBe(false);
     }
     expect(role).not.toHaveBeenCalled();
+  });
+
+  it('No persists on the account and suppresses tomorrow on a fresh device, but not another account', async () => {
+    const account = { unrelated: 'preserve' };
+    const firstClient = client({ account });
+    render(h(StaffTwoFactorPrompt, { client: firstClient, store: memoryStore(), now: NOW, role: async () => 'owner', pathname: '/commander/dashboard', delayMs: 0 }));
+    fireEvent.click(await screen.findByRole('button', { name: 'No' }));
+    await waitFor(() => expect(screen.queryByTestId('staff-two-factor-prompt')).toBeNull());
+    expect(firstClient.auth.updateUser).toHaveBeenCalledTimes(1);
+    expect(firstClient.auth.updateUser).toHaveBeenCalledWith({ data: { [DECLINED_METADATA_KEY]: 'u1' } });
+    expect(account).toEqual({ unrelated: 'preserve', [DECLINED_METADATA_KEY]: 'u1' });
+    const nextDay = () => new Date('2026-12-12T18:00:00Z');
+    const fresh = { store: memoryStore(), now: nextDay, role: async () => 'owner', pathname: '/commander/dashboard' };
+    expect((await shouldPrompt({ ...fresh, client: client({ account }) })).show).toBe(false);
+    expect((await shouldPrompt({ ...fresh, client: client({ userId: 'u2' }) })).show).toBe(true);
+  });
+
+  it('ignores a dismissal marker belonging to a different account', async () => {
+    const c = client({ userId: 'u2', account: { [DECLINED_METADATA_KEY]: 'u1' } });
+    expect((await shouldPrompt({ client: c, store: memoryStore(), now: NOW, role: async () => 'cashier' })).show).toBe(true);
+  });
+
+  it('Later does not save an opt-out and prompts again the next Chicago day', async () => {
+    const c = client();
+    const store = memoryStore();
+    const props = { client: c, store, now: NOW, role: async () => 'owner', pathname: '/commander/dashboard', delayMs: 0 };
+    render(h(StaffTwoFactorPrompt, props));
+    fireEvent.click(await screen.findByRole('button', { name: 'Later' }));
+    expect(c.auth.updateUser).not.toHaveBeenCalled();
+    expect((await shouldPrompt({ ...props, now: () => new Date('2026-12-12T18:00:00Z') })).show).toBe(true);
+  });
+
+  it('does not silently claim a permanent opt-out if saving fails', async () => {
+    const c = client({ failSave: true });
+    render(h(StaffTwoFactorPrompt, { client: c, store: memoryStore(), now: NOW, role: async () => 'owner', pathname: '/commander/dashboard', delayMs: 0 }));
+    fireEvent.click(await screen.findByRole('button', { name: 'No' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Could Not Save Your Choice. Try Again.');
+    expect(screen.getByRole('button', { name: 'No' }).disabled).toBe(false);
+  });
+
+  it('never writes the preference to a different signed-in account', async () => {
+    const c = client({ userId: 'u2' });
+    await expect(declinePrompt(c, 'u1')).rejects.toThrow();
+    expect(c.auth.updateUser).not.toHaveBeenCalled();
+  });
+
+  it('does not nag when the authoritative account preference cannot be read', async () => {
+    const c = client({ failRead: true });
+    expect((await shouldPrompt({ client: c, store: memoryStore(), now: NOW, role: async () => 'owner' })).show).toBe(false);
+  });
+
+  it('a manual menu request still opens setup after the user declined', async () => {
+    const c = client({ account: { [DECLINED_METADATA_KEY]: 'u1' } });
+    const props = { client: c, store: memoryStore(), now: NOW, role: async () => 'cashier', pathname: '/commander/cashier', delayMs: 0 };
+    const view = render(h(StaffTwoFactorPrompt, props));
+    await tick();
+    expect(screen.queryByTestId('staff-two-factor-prompt')).toBeNull();
+    view.rerender(h(StaffTwoFactorPrompt, { ...props, openRequest: 1 }));
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+    expect(c.auth.updateUser).not.toHaveBeenCalled();
+  });
+
+  it('manual-only host does not consume the daily reminder or perform an automatic auth read', async () => {
+    const c = client();
+    const store = memoryStore();
+    const role = vi.fn(async () => 'owner');
+    const props = { client: c, store, now: NOW, role, pathname: '/commander/waitlist/desk', delayMs: 0, reminderEnabled: false };
+    const view = render(h(StaffTwoFactorPrompt, props));
+    await tick();
+    expect(c.auth.getUser).not.toHaveBeenCalled();
+    expect(role).not.toHaveBeenCalled();
+    expect(store.m.size).toBe(0);
+    view.rerender(h(StaffTwoFactorPrompt, { ...props, openRequest: 1 }));
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+    expect(store.m.size).toBe(0);
+    expect(c.auth.updateUser).not.toHaveBeenCalled();
+  });
+
+  it('does not confirm permanent dismissal from an invalid or unacknowledged response', async () => {
+    for (const response of [null, { data: [] }, { data: { user: null } }, { data: { user: { id: 'u1', user_metadata: {} } } }]) {
+      const c = client();
+      c.auth.updateUser.mockResolvedValueOnce(response);
+      await expect(declinePrompt(c, 'u1')).rejects.toThrow('Two-Factor Reminder Preference Could Not Be Saved');
+    }
+  });
+
+  it('a retry after a lost save response recognizes the already persisted choice without another write', async () => {
+    const account = {};
+    const c = client({ account });
+    c.auth.updateUser.mockImplementationOnce(async ({ data }) => {
+      Object.assign(account, data);
+      throw new Error('lost response');
+    });
+    await expect(declinePrompt(c, 'u1')).rejects.toThrow();
+    await expect(declinePrompt(c, 'u1')).resolves.toBeUndefined();
+    expect(c.auth.updateUser).toHaveBeenCalledTimes(1);
+    expect(account[DECLINED_METADATA_KEY]).toBe('u1');
   });
 });

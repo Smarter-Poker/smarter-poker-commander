@@ -18,6 +18,7 @@
  */
 import { commanderFetch } from './commanderFetch';
 import { readJson } from './apiShape';
+import { offlineWriteContext } from './offlineContext';
 
 export const PENDING_ACTIONS_PREFIX = 'commander_pending_actions_v1:';
 export const PENDING_ACTIONS_EVENT = 'commander-pending-actions-change';
@@ -27,11 +28,18 @@ export const PENDING_ACTION_TTL_MS = 24 * 60 * 60 * 1000;
 export const SENSITIVE_HEADER_KEYS = Object.freeze([
   'authorization',
   'x-staff-session',
+  'x-device-credential',
   'x-staff-override',
   'x-approver-pin',
   'x-approver-qr',
   'cookie',
   'x-csrf-token',
+]);
+
+const PIN_OVERRIDE_HEADER_SET = new Set([
+  'x-staff-override',
+  'x-approver-pin',
+  'x-approver-qr',
 ]);
 
 export const SENSITIVE_BODY_KEYS = Object.freeze([
@@ -74,10 +82,15 @@ function hasLocalStorage() {
 function sanitizeHeaders(headers) {
   const safeHeaders = {};
   let stripped = false;
+  let pinStripped = false;
   if (headers && typeof headers === 'object') {
     for (const [k, v] of Object.entries(headers)) {
-      if (SENSITIVE_HEADER_SET.has(String(k).toLowerCase())) {
-        if (v !== undefined && v !== null && v !== '') stripped = true;
+      const lower = String(k).toLowerCase();
+      if (SENSITIVE_HEADER_SET.has(lower)) {
+        if (v !== undefined && v !== null && v !== '') {
+          stripped = true;
+          if (PIN_OVERRIDE_HEADER_SET.has(lower)) pinStripped = true;
+        }
         continue;
       }
       if (typeof v === 'string') {
@@ -85,7 +98,7 @@ function sanitizeHeaders(headers) {
       }
     }
   }
-  return { safeHeaders, stripped };
+  return { safeHeaders, stripped, pinStripped };
 }
 
 function sanitizeBodyDeep(value) {
@@ -302,16 +315,19 @@ export function enqueuePendingAction(venueId, {
   const headerSanitized = sanitizeHeaders(headers);
   const bodySanitized = sanitizeBodyDeep(body === undefined ? null : body);
 
+  const staffContext = offlineWriteContext();
   const record = {
     id: generateId(),
     venueId: String(venueId).trim(),
+    // Who saved it: another person's session must never send it as their own.
+    ...(staffContext ? { staffContext } : {}),
     url: url.trim(),
     method: String(method || 'POST').toUpperCase(),
     body: bodySanitized.safeBody,
     headers: headerSanitized.safeHeaders,
     idempotencyKey: trimmedKey,
     label: typeof label === 'string' && label.trim() ? label.trim().slice(0, 140) : 'Pending Action',
-    requiresPinReauth: Boolean(requiresPinReauth || headerSanitized.stripped || bodySanitized.stripped),
+    requiresPinReauth: Boolean(requiresPinReauth || headerSanitized.pinStripped || bodySanitized.stripped),
     createdAt: Date.now(),
     lastError: null,
   };
@@ -368,6 +384,9 @@ export async function retryPendingAction(venueId, id, fetchImplOrOptions = comma
   const item = items.find((entry) => entry.id === id);
   if (!item) {
     return { ok: false, status: 404, error: 'Pending Action Not Found', item: null };
+  }
+  if (item.staffContext && item.staffContext !== offlineWriteContext()) {
+    return { ok: false, status: 403, error: 'Saved By Another Staff Member. They Must Sign In To Send It, Or Discard It.', item };
   }
 
   let fetcher = commanderFetch;

@@ -9,6 +9,8 @@
  * - PIN-gated switch to Dealer Mode (/commander/dealer/[tableNumber]) — never exposes unguarded staff write actions or triggers 401 login redirects
  */
 import { useState, useEffect, useRef, useCallback } from 'react';
+import dynamic from 'next/dynamic';
+const MysteryChestOverlay = dynamic(() => import('../../../src/components/commander/MysteryChestOverlay'), { ssr: false });
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
@@ -44,6 +46,11 @@ import { useTabletKioskGuard } from '../../../src/lib/commander/tabletKioskGuard
 import TabletStatusStrip, { getTabletCopy, readStoredTabletLang, writeStoredTabletLang } from '../../../src/components/commander/tablets/TabletStatusStrip';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import { STAFF_PIN_ENTRY_MAX } from '../../../src/lib/commander/staffPinRules';
+
+const PlayerTableLeaguesDrawer = dynamic(
+  () => import('../../../src/components/commander/player/PlayerTableLeaguesDrawer'),
+  { ssr: false }
+);
 
 function formatCountdown(seconds) {
   if (seconds === null || seconds === undefined) return '--:--';
@@ -171,8 +178,17 @@ function PlayerTable() {
   // Read-only Player Info modal (shows timer + quick service request for that seat)
   const [selectedPlayer, setSelectedPlayer] = useState(null);
 
+  const rawPlaqueSeat = router.query?.seat;
+  const parsedPlaqueSeat = parseInt(Array.isArray(rawPlaqueSeat) ? rawPlaqueSeat[0] : rawPlaqueSeat, 10);
+  const queryPlaqueSeat = Number.isInteger(parsedPlaqueSeat) && parsedPlaqueSeat >= 1 && parsedPlaqueSeat <= 10
+    ? String(parsedPlaqueSeat)
+    : '';
+  const [plaqueSeatUnlocked, setPlaqueSeatUnlocked] = useState(false);
+  const lockedPlaqueSeat = queryPlaqueSeat && !plaqueSeatUnlocked ? queryPlaqueSeat : '';
+
   // Table-Side Service & Runner Order Quick Drawer
   const [serviceModalOpen, setServiceModalOpen] = useState(false);
+  const [leaguesDrawerOpen, setLeaguesDrawerOpen] = useState(false);
   const [serviceSeat, setServiceSeat] = useState('');
   const [serviceType, setServiceType] = useState('food');
   const [payWithComps, setPayWithComps] = useState(false);
@@ -189,6 +205,13 @@ function PlayerTable() {
   const [conciergeRequests, setConciergeRequests] = useState([]);
   const [conciergePendingCount, setConciergePendingCount] = useState(0);
 
+  // Lock & pre-select player seat when launched from a Per-Seat Table QR Plaque (?seat=N)
+  useEffect(() => {
+    if (!lockedPlaqueSeat) return;
+    setServiceSeat(lockedPlaqueSeat);
+    setConciergeSeat(lockedPlaqueSeat);
+  }, [lockedPlaqueSeat]);
+
   // A draft for one occupant must not follow a chair to another occupant.
   const priorRoster = useRef(players);
   useEffect(() => {
@@ -200,16 +223,16 @@ function PlayerTable() {
     );
     if (changed(serviceSeat)) {
       setServiceModalOpen(false);
-      setServiceSeat('');
+      setServiceSeat(lockedPlaqueSeat || '');
       setServiceNotes('');
       setPayWithComps(false);
     }
     if (changed(conciergeSeat)) {
-      setConciergeSeat('');
+      setConciergeSeat(lockedPlaqueSeat || '');
       setConciergeNote('');
       setConciergeAmount('');
     }
-  }, [players, serviceSeat, conciergeSeat]);
+  }, [players, serviceSeat, conciergeSeat, lockedPlaqueSeat]);
 
   // PIN-Gated Switch To Dealer Mode Or In-Place Tablet Pairing
   const [pinModalOpen, setPinModalOpen] = useState(false);
@@ -217,6 +240,7 @@ function PlayerTable() {
   // Escape closes the topmost dialog (QA wave 2 A18).
   useEscapeToClose([
     [pinModalOpen, () => setPinModalOpen(false)],
+    [leaguesDrawerOpen, () => setLeaguesDrawerOpen(false)],
     [serviceModalOpen, () => setServiceModalOpen(false)],
     [selectedPlayer, () => setSelectedPlayer(null)],
   ]);
@@ -318,6 +342,7 @@ function PlayerTable() {
     setConciergePendingCount(0);
     setSelectedPlayer(null);
     setServiceModalOpen(false);
+    setLeaguesDrawerOpen(false);
     setPinModalOpen(false);
     setPinValue('');
     setRemoteRevoked({
@@ -1044,6 +1069,8 @@ function PlayerTable() {
 
   return (
     <>
+      {table && <MysteryChestOverlay role="display" released={!table.tournament_id} venueId={effectiveVenueId} tableNumber={tableNumber}
+        tournamentId={table.tournament_type === 'mystery_bounty' ? table.tournament_id : null} />}
       <SEOHead
         title={`Table ${tableNumber || ''} - Player Display | Club Commander`}
         description="Read-Only Player Table Display With Live Timers, High Hand, And Service Requests."
@@ -1069,7 +1096,7 @@ function PlayerTable() {
           }
         }}
         style={kioskRootStyle}
-        className="relative h-screen bg-[#040D18] text-[#F2F7FF] font-sans select-none overflow-hidden flex flex-col">
+        className="relative h-screen bg-[#040D18] text-[#F2F7FF] font-sans select-none overflow-y-auto lg:overflow-hidden flex flex-col">
 
         {!remoteRevoked && <>
         <div onClick={(e) => e.stopPropagation()} className="flex-shrink-0">
@@ -1088,11 +1115,11 @@ function PlayerTable() {
         </div>
 
         {/* Header */}
-        <div className="bg-[#0C55C0] px-6 py-3 flex items-center justify-between flex-shrink-0">
+        <div className="cmd-device-band bg-[#0C55C0] px-3 lg:px-6 py-3 flex flex-col lg:flex-row lg:items-center gap-2 justify-between flex-shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <h1 className="text-2xl font-bold text-white">Table {tableNumber}</h1>
+            <h1 className="text-xl lg:text-2xl font-bold text-white shrink-0">Table {tableNumber}</h1>
             <span className="text-sm text-white/85 truncate">
-              {venueName ? `${venueName} · ` : ''}{String(table?.game_type || 'NLH').toUpperCase()} {table?.stakes || ''} · {players.length}/{maxSeats}
+              {venueName ? `${venueName} · ` : ''}{table?.game_title || `${String(table?.game_type || 'NLH').toUpperCase()} ${table?.stakes || ''}`} · {players.length}/{maxSeats}
             </span>
             {!isTexas && (
               <span className="text-xs bg-white/20 px-2 py-0.5 rounded-full uppercase tracking-wider font-semibold">
@@ -1105,8 +1132,8 @@ function PlayerTable() {
               </span>
             )}
           </div>
-          <div className="flex items-center gap-3">
-            <p className="text-2xl font-mono font-bold tabular-nums text-white">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-xl lg:text-2xl font-mono font-bold tabular-nums text-white">
               {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
             </p>
             <SatinButton variant="secondary"
@@ -1122,7 +1149,7 @@ function PlayerTable() {
         </div>
 
         {/* Dealer + High Hand + Player Service Bar */}
-        <div className="cmd-device-band bg-[#0A1829] border-b border-[#445E77] px-5 py-2.5 flex items-center justify-between gap-4 flex-shrink-0">
+        <div className="cmd-device-band bg-[#0A1829] border-b border-[#445E77] px-3 lg:px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
           <div className="flex items-center gap-4 min-w-0">
             <div className="flex items-center gap-2.5">
               <div className={`w-9 h-9 rounded-full flex items-center justify-center border-2 ${dealer ? 'bg-[#1054AE]/20 border-[#1054AE]/60 text-[#F2F7FF]' : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'} font-bold text-sm`}>
@@ -1148,24 +1175,43 @@ function PlayerTable() {
             )}
           </div>
 
-          <div className="flex items-center gap-2 flex-shrink-0">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap w-full lg:w-auto items-stretch gap-2">
+            {lockedPlaqueSeat && (
+              <SatinButton variant="secondary"
+                type="button"
+                data-testid="player-plaque-seat-lock"
+                onClick={(e) => { e.stopPropagation(); setPlaqueSeatUnlocked(true); }}
+                className="px-3 py-2 rounded-lg border border-[#1054AE] text-xs font-bold text-[#F2F7FF]"
+              >
+                Seat {lockedPlaqueSeat} Locked
+              </SatinButton>
+            )}
             <SatinButton variant="secondary"
               type="button"
-              onClick={(e) => { e.stopPropagation(); setServiceType('food'); setServiceSeat(''); setPayWithComps(false); setServiceModalOpen(true); }}
+              data-testid="player-tablet-leagues-btn"
+              onClick={(e) => { e.stopPropagation(); setLeaguesDrawerOpen(true); }}
+              className="px-3.5 py-2 rounded-lg border border-[#1054AE]/60 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 active:bg-[#1B3753]"
+            >
+              <Trophy className="w-4 h-4 text-[#F2F7FF]" />
+              {tabletLang === 'es' ? 'Ligas De Póker' : 'Poker Leagues'}
+            </SatinButton>
+            <SatinButton variant="secondary"
+              type="button"
+              onClick={(e) => { e.stopPropagation(); setServiceType('food'); setServiceSeat(lockedPlaqueSeat || ''); setPayWithComps(false); setServiceModalOpen(true); }}
               className="px-3.5 py-2 rounded-lg border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 active:bg-[#1B3753]"
             >
               <UtensilsCrossed className="w-4 h-4 text-[#F2F7FF]" /> {copy.foodAndDrink}
             </SatinButton>
             <SatinButton variant="primary"
               type="button"
-              onClick={(e) => { e.stopPropagation(); setServiceType('chips'); setServiceSeat(''); setPayWithComps(false); setServiceModalOpen(true); }}
+              onClick={(e) => { e.stopPropagation(); setServiceType('chips'); setServiceSeat(lockedPlaqueSeat || ''); setPayWithComps(false); setServiceModalOpen(true); }}
               className="px-3.5 py-2 rounded-lg text-xs font-semibold text-white flex items-center gap-1.5 active:bg-[#0A4AA8]"
             >
               <Coins className="w-4 h-4" /> {copy.chipRunner}
             </SatinButton>
             <SatinButton variant="primary"
               type="button"
-              onClick={(e) => { e.stopPropagation(); setServiceType('floor'); setServiceSeat(''); setPayWithComps(false); setServiceModalOpen(true); }}
+              onClick={(e) => { e.stopPropagation(); setServiceType('floor'); setServiceSeat(lockedPlaqueSeat || ''); setPayWithComps(false); setServiceModalOpen(true); }}
               className="px-3.5 py-2 rounded-lg border border-[#1054AE]/50 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 active:bg-[#1B3753]"
             >
               <Gavel className="w-4 h-4" /> {copy.tableService}
@@ -1195,9 +1241,9 @@ function PlayerTable() {
         )}
 
         {/* Main: Read-Only Seat Map + Table-Side QR Concierge Card */}
-        <div className="flex-1 flex flex-col lg:flex-row items-center justify-center gap-4 px-5 py-3 overflow-y-auto lg:overflow-hidden">
+        <div className="shrink-0 lg:flex-1 flex flex-col lg:flex-row items-center justify-center gap-4 px-3 lg:px-5 py-3 lg:overflow-hidden">
           <div className="flex-1 w-full flex items-center justify-center min-w-0">
-          <div className="relative w-full max-w-2xl" style={{ aspectRatio: '16/10' }}>
+          <div className="cmd-player-map relative w-full max-w-2xl" style={{ aspectRatio: '16/10' }}>
             {/* Table felt */}
             <div className="absolute inset-[10%] rounded-[50%] bg-[var(--cmd-surface-2)] border-2 border-[#1054AE]/40" />
 
@@ -1205,7 +1251,7 @@ function PlayerTable() {
             <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-center">
               <p className="text-base font-bold text-white/75 uppercase tracking-[0.25em]">Table {tableNumber}</p>
               <p className="text-xs text-[#F2F7FF]/70 font-semibold mt-1">
-                {String(table?.game_type || 'NLH').toUpperCase()} {table?.stakes || ''}
+                {table?.game_title || `${String(table?.game_type || 'NLH').toUpperCase()} ${table?.stakes || ''}`}
               </p>
             </div>
 
@@ -1226,7 +1272,7 @@ function PlayerTable() {
               const missedBlinds = Number(player?.missed_blinds) || 0;
 
               return (
-                <div key={pos.seat} className="absolute flex flex-col items-center"
+                <div key={pos.seat} className="cmd-player-seat absolute flex flex-col items-center"
                   style={{ left: `${pos.x}%`, top: `${pos.y}%`, transform: 'translate(-50%, -50%)' }}>
                   {!player ? (
                     <div className="w-16 h-16 rounded-full bg-white/5 border border-[#445E77]/60 flex flex-col items-center justify-center" aria-label={`Seat ${pos.seat} Open`}>
@@ -1357,7 +1403,8 @@ function PlayerTable() {
               <div className="flex flex-wrap gap-1">
                 <SatinButton variant={conciergeSeat === '' ? 'primary' : 'secondary'}
                   type="button"
-                  onClick={() => setConciergeSeat('')}
+                  disabled={Boolean(lockedPlaqueSeat)}
+                  onClick={() => { if (!lockedPlaqueSeat) setConciergeSeat(''); }}
                   className={`px-2 py-1 rounded-md text-[11px] font-bold border ${
                     conciergeSeat === ''
                       ? 'border-[#1054AE] text-white'
@@ -1370,7 +1417,8 @@ function PlayerTable() {
                   <SatinButton variant={conciergeSeat === s ? 'primary' : 'secondary'}
                     key={s}
                     type="button"
-                    onClick={() => setConciergeSeat(conciergeSeat === s ? '' : s)}
+                    disabled={Boolean(lockedPlaqueSeat) && String(lockedPlaqueSeat) !== s}
+                    onClick={() => { if (!lockedPlaqueSeat) setConciergeSeat(conciergeSeat === s ? '' : s); }}
                     className={`px-2 py-1 rounded-md text-[11px] font-bold border ${
                       conciergeSeat === s
                         ? 'border-[#1054AE] text-white'
@@ -1402,7 +1450,7 @@ function PlayerTable() {
               maxLength={140}
               value={conciergeNote}
               onChange={(e) => setConciergeNote(e.target.value)}
-              placeholder="Quick Note (Drink, Chips, Or Seat Request)..."
+              placeholder="Drink, Chips Or Seat Request"
               aria-label="Concierge Quick Note"
               className="w-full px-3 py-2 rounded-xl bg-[#040D18] border border-[#445E77] text-white text-xs placeholder-[#BDD0E2]/55 focus:outline-none focus:border-[#1054AE]"
             />
@@ -1703,8 +1751,9 @@ function PlayerTable() {
                   <SatinButton variant={serviceSeat === s ? 'primary' : 'secondary'}
                     key={s}
                     type="button"
-                    onClick={() => setServiceSeat(serviceSeat === s ? '' : s)}
-                    className={`py-2 rounded-lg text-sm font-bold border ${serviceSeat === s
+                    disabled={Boolean(lockedPlaqueSeat) && String(lockedPlaqueSeat) !== s}
+                    onClick={() => { if (!lockedPlaqueSeat) setServiceSeat(serviceSeat === s ? '' : s); }}
+                    className={`px-1.5 py-2 rounded-lg text-sm font-bold border ${serviceSeat === s
                       ? 'border-[#1054AE] text-white'
                       : 'border-[#445E77] text-[#BDD0E2]'
                       }`}
@@ -1846,6 +1895,14 @@ function PlayerTable() {
             </div>
           </div>
         </div>
+      )}
+
+      {!remoteRevoked && leaguesDrawerOpen && (
+        <PlayerTableLeaguesDrawer
+          venueId={effectiveVenueId}
+          lang={tabletLang}
+          onClose={() => setLeaguesDrawerOpen(false)}
+        />
       )}
     </>
   );

@@ -22,6 +22,7 @@ const nothing = () => null;
 // TV credential tests. Keep the actual credential store and guarded fetch.
 const deps = {
   react: React, 'react/jsx-runtime': runtime, 'next/router': { useRouter: () => router },
+  'next/dynamic': { default: () => nothing },
   'lucide-react': new Proxy({}, { get: () => nothing }),
   SEOHead: { default: nothing }, InlineStyle: { default: nothing },
   EventBus: { busEmit: { sessionStart: nothing } }, useClientNow: clock,
@@ -34,6 +35,7 @@ const deps = {
   tabletOfflineQueue: { clearTabletOfflineQueue: nothing }, offlineQueue: { clearOfflineQueue: nothing },
   tabletKioskGuard: { useTabletKioskGuard: () => ({}) }, TabletStatusStrip: { ...strip, default: nothing },
   Satin: { SatinButton: 'button' }, staffPinRules: { STAFF_PIN_ENTRY_MAX: 4 },
+  PlayerTableLeaguesDrawer: { default: nothing },
   supabase: { supabase: { channel: () => channel, removeChannel: nothing } },
 };
 const page = {};

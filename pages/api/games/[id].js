@@ -10,6 +10,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { FLOOR_ERROR_TEXT } from '../../../src/lib/commander/floorErrorMessage';
+import { broadcastDealerRotationSync } from '../../../src/lib/commander/dealerRotationSync';
 
 let _supabase = null;
 function getSupabase() {
@@ -39,6 +40,7 @@ async function closeCashGame(res, game, options = {}) {
       },
     });
   }
+  await broadcastDealerRotationSync({ venueId: game.venue_id, reason: 'game_closed' });
   return res.status(200).json({ success: true, data: { game: data, message: 'Game Closed Successfully' } });
 }
 

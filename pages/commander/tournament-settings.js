@@ -9,7 +9,7 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
     Trophy, ChevronRight, Settings, Clock, Loader2, Timer, Plus, Bookmark, X, Play, Layers,
-    Package, ArrowLeftRight, RotateCcw, Printer, Calculator, Upload, Globe, BarChart3,
+    Package, ArrowLeftRight, RotateCcw, Printer, Calculator, Upload, Globe, BarChart3, ShieldCheck, Ticket, Coins,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
@@ -25,6 +25,9 @@ import {
     computeFinancialProForma,
     parseImportedBlindStructure,
     STARTER_ROOM_PACKS,
+    JURISDICTION_COMPLIANCE_PRESETS,
+    applyJurisdictionCompliancePreset,
+    generateCrossVenueSatelliteVoucher,
 } from '../../src/lib/commander/tournamentAnalytics';
 import TemplateComparison from '../../src/components/commander/tournaments/TemplateComparison';
 import TournamentSetupReview from '../../src/components/commander/tournaments/TournamentSetupReview';
@@ -46,9 +49,18 @@ import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { apiData, asArray, apiFailed, readJson } from '../../src/lib/commander/apiShape';
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 import { addDaysToKey, businessDateKey, zonedTimeToDate, zonedParts } from '../../src/lib/commander/businessDate';
+import { SatinSwitch } from '../../src/components/commander/shared/SatinForms';
 import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
 import dynamic from 'next/dynamic';
 const TournamentToolsPanel = dynamic(() => import('../../src/components/commander/settings/TournamentToolsPanel'), { ssr: false });
+const Wave4FestivalComplianceModals = dynamic(
+    () => import('../../src/components/commander/tournaments/Wave4FestivalComplianceModals'),
+    { ssr: false }
+);
+const Wave5GovernanceModals = dynamic(
+    () => import('../../src/components/commander/tournaments/Wave5GovernanceModals'),
+    { ssr: false }
+);
 
 const DEFAULT_CUSTOM_BLINDS = [
     { level: 1, small_blind: 100, big_blind: 200, ante: 200, duration: 20 },
@@ -127,7 +139,8 @@ export default function TournamentSettingsPage() {
         field?.focus();
         setEditTarget('');
     }, [review, editTarget]);
-    const [shotClockEnabled, setShotClockEnabled] = useState(false);
+    // Null follows each template. An explicit Off must override an enabled template.
+    const [shotClockEnabled, setShotClockEnabled] = useState(null);
     const [shotClockSeconds, setShotClockSeconds] = useState(30);
     const [parentEvents, setParentEvents] = useState([]);
 
@@ -241,6 +254,11 @@ export default function TournamentSettingsPage() {
     const [analyticsLoading, setAnalyticsLoading] = useState(false);
     const [analyticsData, setAnalyticsData] = useState([]);
     const [analyticsError, setAnalyticsError] = useState('');
+    const [jurisdictionOpen, setJurisdictionOpen] = useState(false);
+    const [activeJurisdictionPreset, setActiveJurisdictionPreset] = useState('');
+    const [voucherOpen, setVoucherOpen] = useState(false);
+    const [chipVaultOpen, setChipVaultOpen] = useState(false);
+    const [masterTourOpen, setMasterTourOpen] = useState(false);
 
     const proFormaResult = useMemo(
         () => computeFinancialProForma(proFormaInput),
@@ -657,9 +675,10 @@ export default function TournamentSettingsPage() {
                     const tplSettings = (launchTemplate.settings && typeof launchTemplate.settings === 'object') ? launchTemplate.settings : {};
                     const baseSc = normalizeShotClockConfig(launchTemplate);
                     const resolvedSc = {
-                        enabled: Boolean(shotClockEnabled || baseSc.enabled),
+                        enabled: shotClockEnabled ?? baseSc.enabled,
                         seconds: shotClockEnabled ? shotClockSeconds : (baseSc.seconds || 30),
-                        time_bank_chips: baseSc.time_bank_chips || 6,
+                        time_bank_chips: baseSc.enabled ? baseSc.time_bank_chips : 6,
+                        time_bank_seconds: baseSc.time_bank_seconds,
                     };
                     return {
                         ...tplSettings,
@@ -679,6 +698,7 @@ export default function TournamentSettingsPage() {
                         fee_breakdown: launchTemplate.fee_breakdown ?? tplSettings.fee_breakdown ?? null,
                         dealer_bonus: launchTemplate.dealer_bonus ?? tplSettings.dealer_bonus ?? null,
                         early_bird_bonus: launchTemplate.early_bird_bonus ?? tplSettings.early_bird_bonus ?? null,
+                        ...(activeJurisdictionPreset ? applyJurisdictionCompliancePreset(activeJurisdictionPreset, {}) : {}),
                         ...buildShotClockSettingsPatch(resolvedSc),
                     };
                 })()
@@ -882,6 +902,7 @@ export default function TournamentSettingsPage() {
                 settings: {
                     gallery_cover: tplForm.gallery_cover || null,
                     reentry_policy: tplForm.reentry_policy || null,
+                    ...(activeJurisdictionPreset ? applyJurisdictionCompliancePreset(activeJurisdictionPreset, {}) : {}),
                 },
                 blind_structure: tplForm.blind_structure,
             };
@@ -1115,6 +1136,42 @@ export default function TournamentSettingsPage() {
                                 className="px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
                             >
                                 <Printer className="w-3.5 h-3.5" /> Print Series Brochure
+                            </SatinButton>
+                            <SatinButton
+                                variant="secondary"
+                                type="button"
+                                onClick={() => setJurisdictionOpen(true)}
+                                data-testid="open-jurisdiction-presets-btn"
+                                className="px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+                            >
+                                <ShieldCheck className="w-3.5 h-3.5" /> Jurisdiction Compliance ({JURISDICTION_COMPLIANCE_PRESETS.length})
+                            </SatinButton>
+                            <SatinButton
+                                variant="secondary"
+                                type="button"
+                                onClick={() => setVoucherOpen(true)}
+                                data-testid="open-cross-venue-voucher-btn"
+                                className="px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+                            >
+                                <Ticket className="w-3.5 h-3.5" /> Cross-Venue Satellite Voucher
+                            </SatinButton>
+                            <SatinButton
+                                variant="secondary"
+                                type="button"
+                                onClick={() => setChipVaultOpen(true)}
+                                data-testid="open-chip-vault-audit-btn"
+                                className="px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+                            >
+                                <Coins className="w-3.5 h-3.5" /> Chip Vault Audit
+                            </SatinButton>
+                            <SatinButton
+                                variant="secondary"
+                                type="button"
+                                onClick={() => setMasterTourOpen(true)}
+                                data-testid="open-master-tour-governance-btn"
+                                className="px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+                            >
+                                <ShieldCheck className="w-3.5 h-3.5" /> Master Tour Governance
                             </SatinButton>
                         </div>
 
@@ -1589,14 +1646,12 @@ export default function TournamentSettingsPage() {
                                     <p className="text-xs text-[#9FB3C8]">Per-Hand Decision Timer Visible On Dealer Tablets</p>
                                 </div>
                             </div>
-                            <SatinButton variant={shotClockEnabled ? 'danger' : 'secondary'}
-                                onClick={() => setShotClockEnabled(!shotClockEnabled)}
-                                aria-label="Toggle Shot Clock"
-                                className={`relative w-12 h-6 rounded-full transition-colors ${shotClockEnabled ? '' : ''}`}
-                            >
-                                <div className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-transform ${shotClockEnabled ? 'translate-x-[26px]' : 'translate-x-0.5'}`} />
-                            </SatinButton>
+                            <SatinSwitch label="Toggle Shot Clock" checked={shotClockEnabled === true}
+                                onChange={setShotClockEnabled} />
                         </div>
+                        {shotClockEnabled === null
+                            ? <p className="text-xs text-[#BDD0E2]">Using Template Shot Clock Settings</p>
+                            : <SatinButton variant="secondary" onClick={() => setShotClockEnabled(null)}>Use Template Shot Clock</SatinButton>}
                         {shotClockEnabled && (
                             <div className="mt-3 pt-3 border-t border-[#1E3A5F]">
                                 <p className="text-xs text-[#9FB3C8] mb-2">Decision Time</p>
@@ -1605,7 +1660,7 @@ export default function TournamentSettingsPage() {
                                         <SatinButton variant={shotClockSeconds === s ? 'danger' : 'secondary'}
                                             key={s}
                                             onClick={() => setShotClockSeconds(s)}
-                                            className={`py-2.5 rounded-lg text-sm font-semibold transition-colors ${shotClockSeconds === s
+                                            className={`px-1.5 py-2.5 rounded-lg text-sm font-semibold transition-colors ${shotClockSeconds === s
                                                 ? 'text-white'
                                                 : 'text-[#A9BDD1] hover:bg-[#132240]'
                                                 }`}
@@ -1639,6 +1694,63 @@ export default function TournamentSettingsPage() {
 
                     {/* Per-room on/off switches for the Wave 3 tournament tools */}
                     <TournamentToolsPanel />
+
+                    <Wave4FestivalComplianceModals
+                        mode="settings-dialogs"
+                        jurisdictionOpen={jurisdictionOpen}
+                        onCloseJurisdiction={() => setJurisdictionOpen(false)}
+                        selectedPresetId={activeJurisdictionPreset || 'nevada_ngc'}
+                        onApplyJurisdictionPreset={async (preset) => {
+                            try {
+                                const res = await commanderFetch('/api/commander/tournaments/templates', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({
+                                        action: 'apply_jurisdiction_preset',
+                                        preset_id: preset.id,
+                                        jurisdiction_id: preset.id,
+                                        ...(venue?.id ? { venue_id: venue.id } : {}),
+                                    }),
+                                });
+                                const json = await readJson(res);
+                                if (apiFailed(res, json)) {
+                                    setToast({
+                                        type: 'error',
+                                        text: json?.error?.message || json?.error || 'Could Not Apply Jurisdiction Compliance Preset.',
+                                    });
+                                    return;
+                                }
+                                setActiveJurisdictionPreset(preset.id);
+                                setJurisdictionOpen(false);
+                                setToast({
+                                    type: 'success',
+                                    text: `Applied ${preset.name} (${preset.jurisdiction}) Compliance Preset.`,
+                                });
+                            } catch {
+                                setToast({
+                                    type: 'error',
+                                    text: 'Could Not Apply Jurisdiction Compliance Preset.',
+                                });
+                            }
+                        }}
+                        voucherOpen={voucherOpen}
+                        onCloseVoucher={() => setVoucherOpen(false)}
+                        venueId={venue?.id}
+                        venueName={venue?.name || 'Club Commander'}
+                        parentEvents={parentEvents}
+                        onToast={setToast}
+                    />
+
+                    <Wave5GovernanceModals
+                        mode="settings-dialogs"
+                        chipVaultOpen={chipVaultOpen}
+                        onCloseChipVault={() => setChipVaultOpen(false)}
+                        masterTourOpen={masterTourOpen}
+                        onCloseMasterTour={() => setMasterTourOpen(false)}
+                        venueId={venue?.id}
+                        templates={venueTemplates}
+                        onToast={setToast}
+                    />
 
                 </div>
             </div>
@@ -1876,14 +1988,14 @@ export default function TournamentSettingsPage() {
                             <SatinButton variant="secondary"
                                 onClick={() => setLaunchTemplate(null)}
                                 disabled={creating}
-                                className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-sm font-semibold"
+                                className="flex-1 px-2 py-2.5 rounded-lg text-[#BDD0E2] text-sm font-semibold"
                             >
                                 Cancel
                             </SatinButton>
                             <SatinButton variant="primary"
                                 onClick={confirmLaunchTournament}
                                 disabled={creating || pendingCount}
-                                className="flex-1 py-2.5 rounded-lg text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+                                className="flex-1 px-2 py-2.5 rounded-lg text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
                             >
                                 {creating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
                                 {creating ? 'Saving…' : createdEvent ? 'Retry Screen Assignment' : review ? 'Schedule Tournament' : 'Review Tournament'}
@@ -2105,14 +2217,14 @@ export default function TournamentSettingsPage() {
                             <SatinButton variant="secondary"
                                 onClick={() => setEditorOpen(false)}
                                 disabled={savingTemplate}
-                                className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-sm font-semibold"
+                                className="flex-1 px-2 py-2.5 rounded-lg text-[#BDD0E2] text-sm font-semibold"
                             >
                                 Cancel
                             </SatinButton>
                             <SatinButton variant="primary"
                                 onClick={handleSaveTemplate}
                                 disabled={savingTemplate || pendingCount}
-                                className="flex-1 py-2.5 rounded-lg text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+                                className="flex-1 px-2 py-2.5 rounded-lg text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
                             >
                                 {savingTemplate ? <Loader2 className="w-4 h-4 animate-spin" /> : <Bookmark className="w-4 h-4" />}
                                 {savingTemplate ? 'Saving...' : editingTemplateId ? 'Update Template' : 'Save Venue Template'}

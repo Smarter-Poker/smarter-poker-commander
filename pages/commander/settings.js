@@ -7,18 +7,39 @@ import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
-  Save, Loader2, ChevronRight, Package, Upload, X as XIcon, Shield, Send, Plus, RefreshCw, RotateCcw, Activity,
+  Loader2, ChevronRight, Package, Upload, RefreshCw, X as XIcon,
 } from 'lucide-react';
 import { getEffectivePermissions } from '@smarter-poker/commander-shared/lib/commander/roleAccess';
-import { hasFeature } from '../../src/lib/commander/tierConfig';
+import { hasFeature, isPersonalHomeHost } from '../../src/lib/commander/tierConfig';
+import { homeHostSettingsTabs } from '../../src/lib/home-games/hostScope';
 import { SUBSCRIPTION_UPDATED_EVENT } from '../../src/lib/commander/routeGate';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import CobaltWorkspace from '../../src/components/commander/shared/CobaltWorkspace';
+import RetainedSettingsPanel from '../../src/components/commander/settings/RetainedSettingsPanel';
+const SettingsSecondarySections = dynamic(
+  () => import('../../src/components/commander/settings/SettingsSecondarySections'),
+  {
+    ssr: false,
+    loading: ({ error, retry }) => error ? (
+      <LoadError message="Failed To Load Settings" onRetry={retry} />
+    ) : (
+      <div role="status" className="flex items-center justify-center gap-2 py-12 text-sm text-[#BDD0E2]">
+        <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+        <span>Loading...</span>
+      </div>
+    ),
+  }
+);
 const PageHelp = dynamic(
   () => import('../../src/components/commander/shared/PageHelp'),
   { ssr: false }
 );
 const LoadError = dynamic(
   () => import('../../src/components/commander/shared/LoadError'),
+  { ssr: false }
+);
+const PnmDirectoryFieldsSection = dynamic(
+  () => import('../../src/components/commander/settings/PnmDirectoryFieldsSection'),
   { ssr: false }
 );
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
@@ -28,6 +49,11 @@ import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { normalizeScheduledReports } from '../../src/lib/commander/scheduledReportsConfig';
 
+// Only after a first edit, so it is not in the first load (2026-12-18).
+const SettingsSaveBar = dynamic(
+  () => import('../../src/components/commander/settings/SettingsSaveBar'),
+  { ssr: false }
+);
 const PlanBillingPanel = dynamic(
   () => import('../../src/components/commander/settings/PlanBillingPanel'),
   { ssr: false }
@@ -54,7 +80,7 @@ const SettingsTabletOpsPanel = dynamic(
 );
 import { apiData, apiFailed, apiError, asArray, isPlainObject, readJson } from '../../src/lib/commander/apiShape';
 import s from '../../src/components/commander/settings/SettingsPage.module.css';
-import { FLOOR_ALERT_SWITCHES, floorAlertSwitches, extractTabletOps, extractIdSecurity } from '../../src/lib/commander/floorAttentionConfig';
+import { floorAlertSwitches, extractTabletOps, extractIdSecurity } from '../../src/lib/commander/floorAttentionConfig';
 import {
   FLOOR_PERMISSION_KEYS,
   FLOOR_PERMISSION_LABELS,
@@ -102,13 +128,13 @@ function cacheVenueThemeAsync(cfg, timeZone = null) {
 export const SETTINGS_TABS = [
   { id: 'room', label: 'Room', title: 'Room', sub: 'Logo, Venue Details, Table Capacity, Game Defaults And House Rules',
     keys: ['default_game_type', 'default_stakes', 'max_tables', 'default_seats_per_table', 'default_starting_chips', 'late_reg_levels', 'house_rules'],
-    profile: ['name', 'phone', 'address', 'city', 'state', 'zip', 'website', 'hours'] },
+    profile: ['name', 'phone', 'address', 'city', 'state', 'zip', 'website', 'hours', 'hours_weekday', 'hours_weekend', 'tagline', 'about', 'poker_tables', 'games_offered', 'stakes_cash'] },
   { id: 'schedule', label: 'Hours & Business Day', title: 'Hours & Business Day', sub: 'Time Zone, Overnight Reporting Cutoff And The End-Of-Night Hard Stop',
     keys: ['business_day_rollover_hour', 'hard_stop_time'], profile: ['timezone'] },
   { id: 'alerts', label: 'Notifications', title: 'Notifications', sub: 'Seat-Call Texts, App Alerts, Owner Email Reports And Message Wording',
     keys: ['owner_report_emails_text', 'scheduled_reports', 'sms_cooldown_minutes', 'sms_seat_call_template', 'sms_timeout_template'], profile: [] },
   { id: 'floor', label: 'Waitlist & Floor', title: 'Waitlist & Floor', sub: 'Waitlist Rules, Public Screens, Kiosk Lock, Floor Call Categories And Needs Attention Alerts',
-    keys: ['call_timeout_minutes', 'max_waitlist_size', 'default_wait_time_per_player', 'auto_refresh_interval', 'theme_config', 'member_card_theme', 'member_card_density', 'member_card_default_copies', 'member_card_auto_print_on_enroll', 'kiosk_exit_pin', 'floor_call_types', 'floor_role_permissions', 'seat_hold_alert_minutes', 'meal_break_alert_minutes', 'runner_sla_alert_minutes', 'default_announcer_voice', 'auto_pause_rules'], profile: [] },
+    keys: ['call_timeout_minutes', 'max_waitlist_size', 'default_wait_time_per_player', 'auto_refresh_interval', 'theme_config', 'member_card_theme', 'member_card_density', 'member_card_default_copies', 'member_card_auto_print_on_enroll', 'kiosk_exit_pin', 'floor_call_types', 'floor_role_permissions', 'seat_hold_alert_minutes', 'meal_break_alert_minutes', 'runner_sla_alert_minutes', 'default_announcer_voice', 'auto_pause_rules', 'custom_pa_clips', 'voice_by_tournament_type', 'voice_by_zone', 'has_stream_deck_token'], profile: [] },
   { id: 'billing', label: 'Time Billing', title: 'Time Billing & Comps', sub: 'Hourly Rates, Comp Earn Rate, Per-Game Overrides And Bulk Time Packages',
     keys: ['venue_type', 'time_billing_rate', 'auto_comp_rate', 'game_rate_overrides', 'bulk_time_packages', 'paid_memberships_enabled', 'publish_membership_plans'], profile: [] },
   { id: 'security', label: 'Security & Approvals', title: 'Security & Approvals', sub: 'Your Two-Factor Sign In, PIN Gate For Sensitive Pages And Dollar Limits That Need A Second Sign-Off',
@@ -168,34 +194,6 @@ export function settingsValidation(settings, profile, savedProfile) {
 function sameValue(a, b) {
   return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 }
-
-const IANA_TIMEZONES = [
-  'America/New_York',
-  'America/Chicago',
-  'America/Denver',
-  'America/Phoenix',
-  'America/Los_Angeles',
-  'America/Anchorage',
-  'Pacific/Honolulu',
-  'America/Detroit',
-  'America/Indiana/Indianapolis',
-  'America/Boise',
-  'America/Puerto_Rico',
-];
-
-const TIMEZONE_LABELS = {
-  'America/New_York': 'Eastern Time',
-  'America/Chicago': 'Central Time',
-  'America/Denver': 'Mountain Time',
-  'America/Phoenix': 'Arizona Time',
-  'America/Los_Angeles': 'Pacific Time',
-  'America/Anchorage': 'Alaska Time',
-  'Pacific/Honolulu': 'Hawaii Time',
-  'America/Detroit': 'Eastern Time, Michigan',
-  'America/Indiana/Indianapolis': 'Eastern Time, Indiana',
-  'America/Boise': 'Mountain Time, Idaho',
-  'America/Puerto_Rico': 'Atlantic Time',
-};
 
 const DEFAULT_FLOOR_CALL_TYPES = ['Floor', 'Brush', 'Chip Runner', 'Security', 'Food & Drink', 'Cage'];
 
@@ -258,6 +256,51 @@ function hydrateDualApprovalThresholds(raw) {
   };
 }
 
+const VALID_SETTINGS_VOICES = ['gideon', 'helena', 'fraser', 'mateo'];
+
+function hydrateAutoPauseRules(raw) {
+  const src = isPlainObject(raw) ? raw : {};
+  const redraw = Array.isArray(src.redraw_at_players)
+    ? [...new Set(src.redraw_at_players.map(Number).filter((n) => Number.isInteger(n) && n >= 2 && n <= 99))]
+        .sort((a, b) => b - a)
+        .slice(0, 6)
+    : [];
+  const pct = Number(src.stop_at_players_pct);
+  const lvl = Number(src.stop_at_level);
+  return {
+    on_final_table: src.on_final_table === true,
+    on_final_level_end: src.on_final_level_end === true,
+    on_emergency: src.on_emergency === true,
+    on_late_reg_close: src.on_late_reg_close === true,
+    on_bubble: src.on_bubble === true,
+    redraw_at_players: redraw,
+    stop_at_players_pct: Number.isFinite(pct) && pct >= 1 && pct <= 50 ? Math.round(pct * 100) / 100 : 0,
+    stop_at_level: Number.isInteger(lvl) && lvl >= 1 && lvl <= 100 ? lvl : 0,
+  };
+}
+
+function hydrateCustomPaClips(raw) {
+  return asArray(raw)
+    .filter((c) => isPlainObject(c) && String(c.id || '').trim() && String(c.label || '').trim() && String(c.url || '').trim())
+    .slice(0, 8)
+    .map((c) => ({
+      id: String(c.id).trim().slice(0, 64),
+      label: String(c.label).trim().slice(0, 80),
+      url: String(c.url).trim(),
+    }));
+}
+
+function hydrateVoiceMap(raw) {
+  if (!isPlainObject(raw)) return {};
+  const out = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const key = String(k || '').trim();
+    const voice = String(v || '').trim().toLowerCase();
+    if (key && VALID_SETTINGS_VOICES.includes(voice)) out[key] = voice;
+  }
+  return out;
+}
+
 const DEFAULT_SETTINGS = {
   auto_refresh_interval: 30,
   default_wait_time_per_player: 15,
@@ -308,6 +351,7 @@ const DEFAULT_SETTINGS = {
   runner_sla_alert_minutes: 5,
   urgent_call_phone_alerts: true,
   urgent_call_sms_fallback: false,
+  feeder_move_text_enabled: false,
   urgent_call_owner_delegation: true,
   floor_role_permissions: DEFAULT_FLOOR_ROLE_PERMISSIONS,
   theme_config: DEFAULT_THEME_CONFIG,
@@ -322,7 +366,16 @@ const DEFAULT_SETTINGS = {
     on_final_table: false,
     on_final_level_end: false,
     on_emergency: false,
+    on_late_reg_close: false,
+    on_bubble: false,
+    redraw_at_players: [],
+    stop_at_players_pct: 0,
+    stop_at_level: 0,
   },
+  custom_pa_clips: [],
+  voice_by_tournament_type: {},
+  voice_by_zone: {},
+  has_stream_deck_token: false,
 };
 
 /**
@@ -345,6 +398,13 @@ const DEFAULT_PROFILE = {
   website: '',
   timezone: 'America/Chicago',
   hours: '',
+  hours_weekday: '',
+  hours_weekend: '',
+  tagline: '',
+  about: '',
+  poker_tables: '',
+  games_offered: '',
+  stakes_cash: '',
 };
 
 function safeWriteSecurityGate(enabled) {
@@ -540,6 +600,7 @@ export default function CommanderSettingsPage() {
       runner_sla_alert_minutes: storedOrDefault(d, 'runner_sla_alert_minutes'),
       urgent_call_phone_alerts: d.urgent_call_phone_alerts !== false,
       urgent_call_sms_fallback: d.urgent_call_sms_fallback === true,
+      feeder_move_text_enabled: d.feeder_move_text_enabled === true,
       urgent_call_owner_delegation: d.urgent_call_owner_delegation !== false,
       floor_role_permissions: hydrateFloorRolePermissions(d.floor_role_permissions),
       theme_config: isPlainObject(d.theme_config)
@@ -558,16 +619,14 @@ export default function CommanderSettingsPage() {
       member_card_auto_print_on_enroll: d.member_card_auto_print_on_enroll !== false,
       paid_memberships_enabled: d.paid_memberships_enabled !== false,
       publish_membership_plans: d.publish_membership_plans === true,
-      default_announcer_voice: ['gideon', 'helena', 'fraser'].includes(String(d.default_announcer_voice || '').toLowerCase())
+      default_announcer_voice: VALID_SETTINGS_VOICES.includes(String(d.default_announcer_voice || '').toLowerCase())
         ? String(d.default_announcer_voice).toLowerCase()
         : 'gideon',
-      auto_pause_rules: isPlainObject(d.auto_pause_rules)
-        ? {
-            on_final_table: d.auto_pause_rules.on_final_table === true,
-            on_final_level_end: d.auto_pause_rules.on_final_level_end === true,
-            on_emergency: d.auto_pause_rules.on_emergency === true,
-          }
-        : { on_final_table: false, on_final_level_end: false, on_emergency: false },
+      auto_pause_rules: hydrateAutoPauseRules(d.auto_pause_rules),
+      custom_pa_clips: hydrateCustomPaClips(d.custom_pa_clips),
+      voice_by_tournament_type: hydrateVoiceMap(d.voice_by_tournament_type),
+      voice_by_zone: hydrateVoiceMap(d.voice_by_zone),
+      has_stream_deck_token: d.has_stream_deck_token === true,
     };
     import('../../src/lib/commander/memberCardPrint')
       .then((mod) => mod.setMemberCardPrintPrefs({
@@ -592,6 +651,13 @@ export default function CommanderSettingsPage() {
       hours: typeof rawHours === 'string'
         ? rawHours
         : (rawHours ? JSON.stringify(rawHours) : ''),
+      hours_weekday: typeof vp.hours_weekday === 'string' ? vp.hours_weekday : '',
+      hours_weekend: typeof vp.hours_weekend === 'string' ? vp.hours_weekend : '',
+      tagline: typeof vp.tagline === 'string' ? vp.tagline : '',
+      about: typeof vp.about === 'string' ? vp.about : '',
+      poker_tables: vp.poker_tables != null ? String(vp.poker_tables) : '',
+      games_offered: Array.isArray(vp.games_offered) ? vp.games_offered.join(', ') : (typeof vp.games_offered === 'string' ? vp.games_offered : ''),
+      stakes_cash: Array.isArray(vp.stakes_cash) ? vp.stakes_cash.join(', ') : (typeof vp.stakes_cash === 'string' ? vp.stakes_cash : ''),
     };
     cacheVenueThemeAsync(nextSettings.theme_config, nextProfile.timezone);
 
@@ -851,16 +917,13 @@ export default function CommanderSettingsPage() {
         member_card_auto_print_on_enroll: settings.member_card_auto_print_on_enroll !== false,
         paid_memberships_enabled: settings.paid_memberships_enabled !== false,
         publish_membership_plans: settings.publish_membership_plans === true,
-        default_announcer_voice: ['gideon', 'helena', 'fraser'].includes(String(settings.default_announcer_voice || '').toLowerCase())
+        default_announcer_voice: VALID_SETTINGS_VOICES.includes(String(settings.default_announcer_voice || '').toLowerCase())
           ? String(settings.default_announcer_voice).toLowerCase()
           : 'gideon',
-        auto_pause_rules: isPlainObject(settings.auto_pause_rules)
-          ? {
-              on_final_table: settings.auto_pause_rules.on_final_table === true,
-              on_final_level_end: settings.auto_pause_rules.on_final_level_end === true,
-              on_emergency: settings.auto_pause_rules.on_emergency === true,
-            }
-          : { on_final_table: false, on_final_level_end: false, on_emergency: false },
+        auto_pause_rules: hydrateAutoPauseRules(settings.auto_pause_rules),
+        custom_pa_clips: hydrateCustomPaClips(settings.custom_pa_clips),
+        voice_by_tournament_type: hydrateVoiceMap(settings.voice_by_tournament_type),
+        voice_by_zone: hydrateVoiceMap(settings.voice_by_zone),
         venue_profile: venueProfile,
       };
       if (staff?.role === 'owner') {
@@ -1111,23 +1174,27 @@ export default function CommanderSettingsPage() {
   if (!staff || loading || (!settingsLoaded && !loadError)) {
     return (
       <CommanderLayout title={`Settings | ${venue?.name || 'Commander'}`} backHref="/commander/dashboard?card=reports">
+      <CobaltWorkspace section="reports">
         <div className="cmd-page flex items-center justify-center">
           <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
         </div>
-      </CommanderLayout>
+      </CobaltWorkspace>
+    </CommanderLayout>
     );
   }
 
   if (loadError && !settingsLoaded) {
     return (
       <CommanderLayout title={`Settings | ${venue?.name || 'Commander'}`} backHref="/commander/dashboard?card=reports">
+      <CobaltWorkspace section="reports">
         <SEOHead title="Commander - Settings" description="Club Commander Poker Room Management Tool." noindex={true} />
         <div className="cmd-page">
           <main className={s.shell}>
             <LoadError message={loadError} onRetry={() => { setLoadError(''); fetchSettings(); }} />
           </main>
         </div>
-      </CommanderLayout>
+      </CobaltWorkspace>
+    </CommanderLayout>
     );
   }
 
@@ -1137,11 +1204,75 @@ export default function CommanderSettingsPage() {
     effectivePerms.manage_settings === true &&
     ['owner', 'manager', 'admin'].includes(String(staff.role || '').toLowerCase());
   const controlsDisabled = !canManageSettings || !settingsLoaded;
-  const visibleTabs = SETTINGS_TABS.filter((t) => !t.ownerOnly || staff.role === 'owner');
+  const ownTabs = SETTINGS_TABS.filter((t) => !t.ownerOnly || staff.role === 'owner');
+  const visibleTabs = isPersonalHomeHost(staff, tierKnown, currentTier) ? homeHostSettingsTabs(ownTabs) : ownTabs;
   const currentTab = visibleTabs.find((t) => t.id === activeTab) || visibleTabs[0];
+
+  // Keep data, permissions and save handlers here while deferring unopened tabs.
+  const secondarySectionProps = {
+    AnnouncerClockSettingsPanel,
+    onStreamDeckRotated: () => {
+      lastLocalSubpanelSaveAtRef.current = Date.now();
+      setSettings((prev) => ({ ...prev, has_stream_deck_token: true }));
+    },
+    AppearanceThemePanel,
+    FLOOR_PERMISSION_ROWS,
+    FLOOR_ROLE_COLUMNS,
+    IdSecuritySettingsPanel,
+    MemberCardStickerPanel,
+    ScheduledReportsPanel,
+    SettingNumber,
+    SettingToggle,
+    SettingsTabletOpsPanel,
+    StaffTwoFactorPanel,
+    addFloorCallType,
+    canHardStop,
+    canManageSettings,
+    clearingPin,
+    controlsDisabled,
+    downloadingAuditPack,
+    handleChange,
+    handleClearKioskPin,
+    handleDownloadRegulatoryAuditPack,
+    handleProfileChange,
+    handleSendTestSms,
+    handleToggle,
+    hasKioskPin,
+    hydrateDualApprovalThresholds,
+    hydrateFloorRolePermissions,
+    idSecurityConfig,
+    idSecurityDirtyRef,
+    lastLocalSubpanelSaveAtRef,
+    newCallType,
+    router,
+    savedSnapshot,
+    saving,
+    sendWeeklyReportNow,
+    sendingTestSms,
+    setError,
+    setIdSecurityConfig,
+    setNewCallType,
+    setShowFloorReadiness,
+    setSuccess,
+    setTabletOps,
+    setTestSmsPhone,
+    settings,
+    settingsLoaded,
+    staff,
+    tabletOps,
+    tabletOpsDirtyRef,
+    testSmsPhone,
+    toggleSaving,
+    validation,
+    venueId,
+    venueProfile,
+    weeklyResult,
+    weeklySending,
+  };
 
   return (
     <CommanderLayout title={`Settings | ${venue?.name || 'Commander'}`} backHref="/commander/dashboard?card=reports">
+      <CobaltWorkspace section="reports">
       <PageHelp
         title="Settings"
         summary="How This Room Runs. Set Branding For TV Displays, Business Hours And Time Zone, Waitlist And Call Rules, Time Billing Rates And Display Colors. Changes Save For The Whole Room And Reach Every Device Within A Few Seconds."
@@ -1210,20 +1341,20 @@ export default function CommanderSettingsPage() {
 <nav aria-label="Settings Sections" className={s.rail}>
   <div role="tablist" aria-label="Settings Sections" className={s.tabs} onKeyDown={onTabListKeyDown}>
     {visibleTabs.map((tab) => (
-      <button
+      <SatinButton
         key={tab.id}
-        type="button"
+        variant={currentTab.id === tab.id ? 'primary' : 'secondary'}
         role="tab"
         id={`settings-tab-${tab.id}`}
         aria-selected={currentTab.id === tab.id}
         aria-controls={`settings-panel-${tab.id}`}
         tabIndex={currentTab.id === tab.id ? 0 : -1}
         onClick={() => selectTab(tab.id)}
-        className={`cmd-btn-secondary ${s.tab}`}
+        className={s.tab}
       >
         <span>{tab.label}</span>
         {dirtyTabs.has(tab.id) && <span className={s.dirtyDot} role="img" aria-label="Unsaved Changes" />}
-      </button>
+      </SatinButton>
     ))}
   </div>
   <p className={s.saveModel}>
@@ -1489,6 +1620,11 @@ export default function CommanderSettingsPage() {
                     className="cmd-input w-full text-sm disabled:opacity-50"
                   />
                 </div>
+                <PnmDirectoryFieldsSection
+                  venueProfile={venueProfile}
+                  handleProfileChange={handleProfileChange}
+                  controlsDisabled={controlsDisabled}
+                />
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[#445E77]">
@@ -1606,603 +1742,19 @@ export default function CommanderSettingsPage() {
             
 </div>
 <div role="tabpanel" id="settings-panel-schedule" aria-labelledby="settings-tab-schedule" hidden={currentTab.id !== 'schedule'} className="space-y-5">
-{/* P1 #2 & #3: Timezone, Business-Day Rollover & Hard-Stop Controls */}
-            <section id="business-day" className="cmd-panel scroll-mt-40">
-              <div className="p-4 border-b border-[#445E77]">
-                <div className="flex items-center gap-3">
-                  <div>
-                    <h2 className="font-semibold text-white">Time Zone &amp; Business Day</h2>
-                    <p className="text-xs text-[#BDD0E2]">
-                      {canHardStop
-                        ? 'Control Overnight Reporting Cutoffs And Automated Room Hard-Stop'
-                        : 'Control Venue Time Zone And Overnight Reporting Cutoffs'}
-                    </p>
-                  </div>
-                </div>
-              </div>
-              <div className="divide-y divide-[#445E77]">
-                <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <p className="font-medium text-white" id="venue-timezone-label">Venue Time Zone</p>
-                    <p className="text-sm text-[#BDD0E2]" id="venue-timezone-hint">Used For Business Dates, Reports, And Close-Day Cutoffs</p>
-                  </div>
-                  <select
-                    aria-labelledby="venue-timezone-label"
-                    aria-describedby="venue-timezone-hint"
-                    value={venueProfile.timezone}
-                    onChange={(e) => handleProfileChange('timezone', e.target.value)}
-                    disabled={controlsDisabled}
-                    className="cmd-input text-sm sm:w-80 disabled:opacity-50"
-                  >
-                    {!IANA_TIMEZONES.includes(venueProfile.timezone) && venueProfile.timezone && (
-                      <option value={venueProfile.timezone}>{venueProfile.timezone}</option>
-                    )}
-                    {IANA_TIMEZONES.map((tz) => (
-                      <option key={tz} value={tz}>{TIMEZONE_LABELS[tz] ? `${TIMEZONE_LABELS[tz]} (${tz})` : tz}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <SettingNumber
-                  label="Business-Day Rollover Hour (0-12)"
-                  description="Hour Overnight Poker Activity Rolls Into Next Business Day (4 = 4:00 AM)"
-                  value={settings.business_day_rollover_hour}
-                  onChange={(v) => handleChange('business_day_rollover_hour', v)}
-                  min={0}
-                  max={12}
-                  disabled={controlsDisabled}
-                />
-
-                {canHardStop && (
-                  <>
-                    <SettingToggle
-                      label="Hard-Stop Timer Enabled"
-                      description="Trigger Automated End-Of-Night Room Hard-Stop Alert"
-                      enabled={settings.hard_stop_enabled}
-                      onChange={() => handleToggle('hard_stop_enabled')}
-                      disabled={controlsDisabled || saving || toggleSaving}
-                    />
-
-                    <div className="p-4 flex items-center justify-between gap-4">
-                      <div>
-                        <p className="font-medium text-white" id="hard-stop-time-label">Hard-Stop Time</p>
-                        <p className="text-sm text-[#BDD0E2]" id="hard-stop-time-hint">Local Time When Overnight Hard-Stop Triggers</p>
-                      </div>
-                      <input
-                        type="time"
-                        aria-labelledby="hard-stop-time-label"
-                        aria-describedby="hard-stop-time-hint"
-                        value={settings.hard_stop_time}
-                        onChange={(e) => handleChange('hard_stop_time', e.target.value)}
-                        disabled={controlsDisabled || !settings.hard_stop_enabled}
-                        className="cmd-input w-36 text-center text-sm disabled:opacity-50"
-                      />
-                    </div>
-                  </>
-                )}
-              </div>
-            </section>
-
-            
+  <RetainedSettingsPanel active={currentTab.id === 'schedule'}>
+    <SettingsSecondarySections section="schedule" active={currentTab.id === 'schedule'} {...secondarySectionProps} />
+  </RetainedSettingsPanel>
 </div>
 <div role="tabpanel" id="settings-panel-alerts" aria-labelledby="settings-tab-alerts" hidden={currentTab.id !== 'alerts'} className="space-y-5">
-{/* Notifications & P1 #4: Twilio Diagnostics, Cooldown, Templates & Test SMS */}
-            <section id="notifications" className="cmd-panel scroll-mt-40">
-              <div className="p-4 border-b border-[#445E77]">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <div>
-                      <h2 className="font-semibold text-white">Text Messages &amp; Alerts</h2>
-                      <p className="text-xs text-[#BDD0E2]">Seat Calls, Push Alerts, Cooldowns, And Message Templates</p>
-                    </div>
-                  </div>
-                  <span
-                    className={`px-2.5 py-1 rounded-full text-xs font-semibold border whitespace-nowrap ${
-                      settings.twilio_configured
-                        ? 'bg-[#1054AE]/15 text-[#F2F7FF] border-[#1054AE]/30'
-                        : 'bg-[#1054AE]/10 text-[#F2F7FF] border-[#1054AE]/30'
-                    }`}
-                  >
-                    {settings.twilio_configured ? 'Texting Connected' : 'Texting Not Connected'}
-                  </span>
-                </div>
-              </div>
-              <div className="divide-y divide-[#445E77]">
-                <SettingToggle
-                  label="SMS Notifications"
-                  description="Send Text Messages When Calling Players"
-                  enabled={settings.sms_notifications_enabled}
-                  onChange={() => handleToggle('sms_notifications_enabled')}
-                  disabled={controlsDisabled || saving || toggleSaving}
-                />
-                <SettingToggle
-                  label="Push Notifications"
-                  description="Send App Notifications To Players"
-                  enabled={settings.push_notifications_enabled}
-                  onChange={() => handleToggle('push_notifications_enabled')}
-                  disabled={controlsDisabled || saving || toggleSaving}
-                />
-                <SettingToggle
-                  label="Owner Email Reports"
-                  description={settings.email_configured
-                    ? 'Email Owners A Summary Every Monday And When The Day Is Closed'
-                    : 'Email Is Not Connected Yet, So Nothing Will Be Sent'}
-                  enabled={settings.owner_email_reports_enabled !== false}
-                  onChange={() => handleToggle('owner_email_reports_enabled')}
-                  disabled={controlsDisabled || saving || toggleSaving}
-                />
-                <div className="p-4">
-                  <label htmlFor="owner-report-emails" className="block text-xs text-[#BDD0E2] mb-1">Also Send Owner Reports To (Up To 5 Emails, Separated By Commas)</label>
-                  <input
-                    id="owner-report-emails"
-                    type="text"
-                    inputMode="email"
-                    value={settings.owner_report_emails_text || ''}
-                    onChange={(e) => handleChange('owner_report_emails_text', e.target.value)}
-                    disabled={controlsDisabled}
-                    placeholder="partner@example.com"
-                    aria-invalid={Boolean(validation.owner_report_emails_text)}
-                    className="cmd-input w-full text-sm disabled:opacity-50"
-                  />
-                  {validation.owner_report_emails_text && <p className={s.fieldError}>{validation.owner_report_emails_text.text}</p>}
-                  <button
-                    type="button"
-                    onClick={sendWeeklyReportNow}
-                    disabled={controlsDisabled || weeklySending || !settings.email_configured}
-                    className="cmd-btn cmd-btn-secondary mt-3 px-4 py-2 text-sm disabled:opacity-50"
-                  >
-                    {weeklySending ? 'Sending...' : "Send Last Week's Report Now"}
-                  </button>
-                  {weeklyResult && (
-                    <p role="status" className={`mt-2 text-xs ${weeklyResult.ok ? 'text-[#F2F7FF]' : 'text-[#F87171]'}`}>{weeklyResult.text}</p>
-                  )}
-                </div>
-                <ScheduledReportsPanel
-                  value={settings.scheduled_reports}
-                  savedValue={savedSnapshot.settings.scheduled_reports}
-                  onChange={(v) => handleChange('scheduled_reports', v)}
-                  disabled={controlsDisabled}
-                  reportsOn={settings.owner_email_reports_enabled !== false}
-                  emailConfigured={Boolean(settings.email_configured)}
-                />
-                <SettingNumber
-                  label="SMS Cooldown (Minutes)"
-                  description="Minimum Minutes Between Duplicate Alerts To The Same Player"
-                  value={settings.sms_cooldown_minutes}
-                  onChange={(v) => handleChange('sms_cooldown_minutes', v)}
-                  min={1}
-                  max={60}
-                  disabled={controlsDisabled}
-                />
-                <div className="p-4 space-y-3">
-                  <div>
-                    <label htmlFor="sms-seat-call-template" className="block text-xs text-[#BDD0E2] mb-1">Seat Call SMS Template</label>
-                    <textarea
-                      id="sms-seat-call-template"
-                      rows={3}
-                      maxLength={480}
-                      value={settings.sms_seat_call_template}
-                      onChange={(e) => handleChange('sms_seat_call_template', e.target.value)}
-                      disabled={controlsDisabled}
-                      className="cmd-input w-full text-sm disabled:opacity-50"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="sms-timeout-template" className="block text-xs text-[#BDD0E2] mb-1">Call Timeout SMS Template</label>
-                    <textarea
-                      id="sms-timeout-template"
-                      rows={3}
-                      maxLength={480}
-                      value={settings.sms_timeout_template}
-                      onChange={(e) => handleChange('sms_timeout_template', e.target.value)}
-                      disabled={controlsDisabled}
-                      className="cmd-input w-full text-sm disabled:opacity-50"
-                    />
-                  </div>
-                  {canManageSettings && (
-                    <div className="pt-2 border-t border-[#445E77]">
-                      <label htmlFor="test-sms-phone" className="block text-xs text-[#BDD0E2] mb-1.5">Send Test SMS</label>
-                      {!settings.twilio_configured && (
-                        <p className="mb-2 text-xs text-[#F2F7FF]">Text Messaging Is Not Connected For This Room Yet, So A Test Cannot Be Sent.</p>
-                      )}
-                      <div className="flex flex-col sm:flex-row gap-2">
-                        <input
-                          type="tel"
-                          value={testSmsPhone}
-                          onChange={(e) => setTestSmsPhone(e.target.value)}
-                          placeholder="+1 (555) 555-5555"
-                          id="test-sms-phone"
-                          className="cmd-input flex-1 text-sm"
-                        />
-                        <SatinButton
-                          variant="primary"
-                          size="sm"
-                          onClick={handleSendTestSms}
-                          disabled={sendingTestSms || !testSmsPhone.trim() || !settings.twilio_configured}
-                          className="min-h-[44px] px-4 text-sm font-semibold flex items-center justify-center gap-2"
-                        >
-                          {sendingTestSms ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-                          Send Test SMS
-                        </SatinButton>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </section>
-
-            
+  <RetainedSettingsPanel active={currentTab.id === 'alerts'}>
+    <SettingsSecondarySections section="alerts" active={currentTab.id === 'alerts'} {...secondarySectionProps} />
+  </RetainedSettingsPanel>
 </div>
 <div role="tabpanel" id="settings-panel-floor" aria-labelledby="settings-tab-floor" hidden={currentTab.id !== 'floor'} className="space-y-5">
-{/* Waitlist */}
-            <section id="waitlist" className="cmd-panel scroll-mt-40">
-              <div className="p-4 border-b border-[#445E77]">
-                <div className="flex items-center gap-3">
-                  <h2 className="font-semibold text-white">Waitlist</h2>
-                </div>
-              </div>
-              <div className="divide-y divide-[#445E77]">
-                <SettingNumber
-                  label="Call Timeout (Minutes)"
-                  description="Time Player Has To Respond After Being Called"
-                  value={settings.call_timeout_minutes}
-                  onChange={(v) => handleChange('call_timeout_minutes', v)}
-                  min={1}
-                  max={60}
-                  disabled={controlsDisabled}
-                />
-                <SettingNumber
-                  label="Max Waitlist Size"
-                  description="Maximum Players Per Waitlist"
-                  value={settings.max_waitlist_size}
-                  onChange={(v) => handleChange('max_waitlist_size', v)}
-                  min={5}
-                  max={500}
-                  disabled={controlsDisabled}
-                />
-                <SettingNumber
-                  label="Estimated Wait Per Player (Min)"
-                  description="Used To Calculate Wait Times"
-                  value={settings.default_wait_time_per_player}
-                  onChange={(v) => handleChange('default_wait_time_per_player', v)}
-                  min={1}
-                  max={120}
-                  disabled={controlsDisabled}
-                />
-              </div>
-            </section>
-
-            {/* Display */}
-            <section id="display" className="cmd-panel scroll-mt-40">
-              <div className="p-4 border-b border-[#445E77]">
-                <div className="flex items-center gap-3">
-                  <h2 className="font-semibold text-white">Display</h2>
-                </div>
-              </div>
-              <div className="divide-y divide-[#445E77]">
-                <SettingToggle
-                  label="Show Player Names"
-                  description="Display Full Names On Public Screens"
-                  enabled={settings.show_player_names_on_display}
-                  onChange={() => handleToggle('show_player_names_on_display')}
-                  disabled={controlsDisabled || saving || toggleSaving}
-                />
-                <SettingNumber
-                  label="Auto-Refresh Interval (Sec)"
-                  description="How Often To Refresh Data"
-                  value={settings.auto_refresh_interval}
-                  onChange={(v) => handleChange('auto_refresh_interval', v)}
-                  min={5}
-                  max={300}
-                  disabled={controlsDisabled}
-                />
-                <AppearanceThemePanel
-                  themeConfig={settings.theme_config}
-                  onChangeThemeConfig={(nextCfg) => handleChange('theme_config', nextCfg)}
-                  disabled={controlsDisabled}
-                  timeZone={venueProfile.timezone}
-                />
-                <MemberCardStickerPanel
-                  settings={settings}
-                  controlsDisabled={controlsDisabled}
-                  venueName={venueProfile?.name}
-                  onChange={handleChange}
-                  onSuccess={(msg) => {
-                    setSuccess(msg);
-                    setTimeout(() => setSuccess(null), 3500);
-                  }}
-                  onError={setError}
-                />
-                <AnnouncerClockSettingsPanel
-                  settings={settings}
-                  controlsDisabled={controlsDisabled}
-                  onChange={handleChange}
-                  onError={setError}
-                />
-              </div>
-            </section>
-
-            {/* P1 #5: Kiosk Exit PIN, Floor Call Types & Per-Game Comp/Time Rate Overrides */}
-            <section id="kiosk-floor" className="cmd-panel scroll-mt-40">
-              <div className="p-4 border-b border-[#445E77]">
-                <div className="flex items-center gap-3">
-                  <div>
-                    <h2 className="font-semibold text-white">Kiosk Lock &amp; Floor Calls</h2>
-                    <p className="text-xs text-[#BDD0E2]">Configure Kiosk Exit PIN And Custom Floor Call Categories</p>
-                  </div>
-                </div>
-              </div>
-              <div className="p-4 space-y-5">
-                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                  <div>
-                    <label htmlFor="kiosk-exit-pin" className="font-medium text-white">Kiosk Exit PIN</label>
-                    <p className="text-sm text-[#BDD0E2]">Staff Enter This To Leave Self-Service Check-In Mode On A Kiosk</p>
-                    <p className={hasKioskPin ? s.fieldOk : 'mt-1 text-xs text-[#F2F7FF]'} data-kiosk-pin-state={hasKioskPin ? 'set' : 'none'}>
-                      {hasKioskPin ? 'A PIN Is Set. It Is Never Shown. Type A New One To Replace It.' : 'No PIN Set. Any Manager Sign-In Unlocks The Kiosk.'}
-                    </p>
-                  </div>
-                  <div className="shrink-0 sm:text-right">
-                    <div className="flex items-center gap-2 sm:justify-end">
-                      <input
-                        id="kiosk-exit-pin"
-                        type="password"
-                        inputMode="numeric"
-                        autoComplete="new-password"
-                        maxLength={8}
-                        value={settings.kiosk_exit_pin}
-                        onChange={(e) => handleChange('kiosk_exit_pin', e.target.value.replace(/\D/g, '').slice(0, 8))}
-                        disabled={controlsDisabled}
-                        placeholder={hasKioskPin ? 'New PIN' : '4 To 8 Digits'}
-                        aria-invalid={Boolean(validation.kiosk_exit_pin)}
-                        className="cmd-input w-36 text-center text-sm disabled:opacity-50"
-                      />
-                      {hasKioskPin && canManageSettings && (
-                        <button
-                          type="button"
-                          onClick={handleClearKioskPin}
-                          disabled={clearingPin || !settingsLoaded}
-                          className="cmd-btn cmd-btn-secondary min-h-[40px] px-3 text-xs font-semibold disabled:opacity-50"
-                        >
-                          {clearingPin ? 'Removing...' : 'Remove PIN'}
-                        </button>
-                      )}
-                    </div>
-                    {validation.kiosk_exit_pin && <p className={s.fieldError}>{validation.kiosk_exit_pin.text}</p>}
-                  </div>
-                </div>
-
-                <div className="pt-4 border-t border-[#445E77]">
-                  <p className="font-medium text-white mb-2">Floor Call Categories</p>
-                  <div className="flex flex-wrap gap-2 mb-3">
-                    {asArray(settings.floor_call_types).map((callType) => (
-                      <span
-                        key={callType}
-                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-xs font-medium text-[#F2F7FF]"
-                      >
-                        {callType}
-                        {canManageSettings && (
-                          <button
-                            type="button"
-                            aria-label={`Remove ${callType}`}
-                            onClick={() =>
-                              handleChange(
-                                'floor_call_types',
-                                settings.floor_call_types.filter((t) => t !== callType)
-                              )
-                            }
-                            className="text-[#9FB3C8] hover:text-[#EF4444]"
-                          >
-                            <XIcon className="w-3 h-3" />
-                          </button>
-                        )}
-                      </span>
-                    ))}
-                  </div>
-                  {canManageSettings && (
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        value={newCallType}
-                        onChange={(e) => setNewCallType(e.target.value)}
-                        onKeyDown={(e) => {
-                          // Enter adds the category, like the button (D-16).
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            addFloorCallType();
-                          }
-                        }}
-                        placeholder="Add Floor Call Category..."
-                        className="cmd-input flex-1 text-sm"
-                        aria-label="New Floor Call Category"
-                        maxLength={40}
-                      />
-                      <SatinButton
-                        variant="primary"
-                        size="sm"
-                        onClick={addFloorCallType}
-                        className="min-h-[44px] px-4 text-xs font-semibold flex items-center gap-1.5"
-                      >
-                        <Plus className="w-4 h-4" />
-                        Add Category
-                      </SatinButton>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </section>
-
-            {/* Needs Attention alerts: which alert types the Tables & Floor launcher and Shift Handoff show */}
-            <section id="floor-attention-alerts" className="cmd-panel scroll-mt-40">
-              <div className="p-4 border-b border-[#445E77] flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="font-semibold text-white">Needs Attention Alerts</h2>
-                  <p className="text-xs text-[#BDD0E2]">Floor Calls, Dealer Coverage And Must-Move Are Always Shown</p>
-                </div>
-                <SatinButton
-                  variant="secondary"
-                  onClick={() => setShowFloorReadiness(true)}
-                  disabled={!venueId}
-                  style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}
-                >
-                  <Activity className="w-4 h-4" aria-hidden="true" />
-                  Test Floor Readiness
-                </SatinButton>
-              </div>
-              <div className="divide-y divide-[#445E77]">
-                {FLOOR_ALERT_SWITCHES.map((item) => (
-                  <SettingToggle
-                    key={item.key}
-                    label={item.label}
-                    description={item.description}
-                    enabled={settings[item.key] !== false}
-                    onChange={() => handleToggle(item.key)}
-                    disabled={controlsDisabled || saving || toggleSaving}
-                  />
-                ))}
-                <SettingToggle
-                  label="Urgent Call Phone Alerts"
-                  description="Push An Unclaimed Urgent Floor Call To On-Shift Floor Staff After 1 Minute And To Managers After 3"
-                  enabled={settings.urgent_call_phone_alerts !== false}
-                  onChange={() => handleToggle('urgent_call_phone_alerts')}
-                  disabled={controlsDisabled || saving || toggleSaving}
-                />
-                <SettingToggle
-                  label="SMS Fallback On Escalation"
-                  description={settings.twilio_configured
-                    ? 'Send An SMS Alert To Escalation Staff If A 3-Minute Urgent Call Push Does Not Reach Anyone'
-                    : 'Text Messaging Is Not Connected Yet; Enable Once Twilio Is Connected'}
-                  enabled={settings.urgent_call_sms_fallback === true}
-                  onChange={() => handleToggle('urgent_call_sms_fallback')}
-                  disabled={controlsDisabled || saving || toggleSaving}
-                />
-                <SettingToggle
-                  label="Delegate Escalations To On-Duty Managers First"
-                  description="Alert Clocked-In Managers First At 3 Minutes Before Escalating To Off-Shift Owners"
-                  enabled={settings.urgent_call_owner_delegation !== false}
-                  onChange={() => handleToggle('urgent_call_owner_delegation')}
-                  disabled={controlsDisabled || saving || toggleSaving}
-                />
-                <SettingToggle
-                  label="Overdue Seat Hold & Meal Break Alerts"
-                  description="Flag Away Seats And Meal Breaks In Needs Attention And Pit Boss Wallboard Past Their Limit"
-                  enabled={settings.floor_alert_overdue_holds_enabled !== false}
-                  onChange={() => handleToggle('floor_alert_overdue_holds_enabled')}
-                  disabled={controlsDisabled || saving || toggleSaving}
-                />
-                <SettingNumber
-                  label="Seat Hold Alert Threshold (Minutes)"
-                  description="Minutes Before An Away Or Held Seat Triggers An Overdue Alert (5 To 120)"
-                  value={settings.seat_hold_alert_minutes}
-                  onChange={(v) => handleChange('seat_hold_alert_minutes', v)}
-                  min={5}
-                  max={120}
-                  disabled={controlsDisabled || settings.floor_alert_overdue_holds_enabled === false}
-                />
-                <SettingNumber
-                  label="Meal Break Alert Threshold (Minutes)"
-                  description="Minutes Before A Meal Break Triggers An Overdue Alert (10 To 180)"
-                  value={settings.meal_break_alert_minutes}
-                  onChange={(v) => handleChange('meal_break_alert_minutes', v)}
-                  min={10}
-                  max={180}
-                  disabled={controlsDisabled || settings.floor_alert_overdue_holds_enabled === false}
-                />
-                <SettingToggle
-                  label="Chip Runner SLA Overdue Alerts"
-                  description="Flag Active Chip Fills Past The Runner SLA Target In Needs Attention And Runner Queue"
-                  enabled={settings.floor_alert_runner_sla_enabled !== false}
-                  onChange={() => handleToggle('floor_alert_runner_sla_enabled')}
-                  disabled={controlsDisabled || saving || toggleSaving}
-                />
-                <SettingNumber
-                  label="Runner SLA Alert Threshold (Minutes)"
-                  description="Minutes Before An Undelivered Chip Fill Triggers An Overdue SLA Alert (1 To 30)"
-                  value={settings.runner_sla_alert_minutes}
-                  onChange={(v) => handleChange('runner_sla_alert_minutes', v)}
-                  min={1}
-                  max={30}
-                  disabled={controlsDisabled || settings.floor_alert_runner_sla_enabled === false}
-                />
-              </div>
-            </section>
-
-            {/* Table Tablet Operations (lazy-loaded to keep Settings first-load JS flat) */}
-            {currentTab.id === 'floor' && (
-              <SettingsTabletOpsPanel
-                key={venueId}
-                venueId={venueId}
-                initialTabletOps={tabletOps}
-                controlsDisabled={controlsDisabled}
-                canManageSettings={canManageSettings}
-                settingsLoaded={settingsLoaded}
-                onDirtyChange={(dirty) => { tabletOpsDirtyRef.current = Boolean(dirty); }}
-                onLocalSave={() => { lastLocalSubpanelSaveAtRef.current = Date.now(); }}
-                onSaved={(nextOps) => {
-                  lastLocalSubpanelSaveAtRef.current = Date.now();
-                  setTabletOps(nextOps);
-                  broadcastChange('settings');
-                }}
-              />
-            )}
-
-            {/* Floor Role Permissions matrix */}
-            <section id="floor-role-permissions" className="cmd-panel scroll-mt-40">
-              <div className="p-4 border-b border-[#445E77]">
-                <h2 className="font-semibold text-white">Floor Role Permissions</h2>
-                <p className="text-xs text-[#BDD0E2]">Choose Which Floor Actions Brush, Floor Lead, Dual-Rate And Manager Roles Can Perform</p>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-[#445E77] bg-[#040D18]/70">
-                      <th className="py-3 px-4 text-xs font-bold text-[#BDD0E2]">Action</th>
-                      {FLOOR_ROLE_COLUMNS.map((col) => (
-                        <th key={col.key} className="py-3 px-3 text-xs font-bold text-[#BDD0E2] text-center whitespace-nowrap">
-                          {col.label}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#2A4560]">
-                    {FLOOR_PERMISSION_ROWS.map((row) => {
-                      const matrix = hydrateFloorRolePermissions(settings.floor_role_permissions);
-                      return (
-                        <tr key={row.key}>
-                          <td className="py-2.5 px-4 text-sm font-medium text-white whitespace-nowrap">{row.label}</td>
-                          {FLOOR_ROLE_COLUMNS.map((col) => {
-                            const isLocked = col.locked === true;
-                            const checked = isLocked ? true : matrix[col.key]?.[row.key] === true;
-                            return (
-                              <td key={col.key} className="py-1.5 px-2 text-center">
-                                <button
-                                  type="button"
-                                  role="switch"
-                                  aria-checked={checked}
-                                  aria-label={`${col.label}: ${row.label}`}
-                                  disabled={controlsDisabled || isLocked}
-                                  onClick={() => {
-                                    if (isLocked) return;
-                                    const next = hydrateFloorRolePermissions(settings.floor_role_permissions);
-                                    next[col.key] = { ...next[col.key], [row.key]: !checked };
-                                    handleChange('floor_role_permissions', next);
-                                  }}
-                                  className={s.switch}
-                                  style={{ margin: '0 auto' }}
-                                >
-                                  <span className={s.switchTrack} aria-hidden="true">
-                                    <span className={s.switchThumb} />
-                                  </span>
-                                </button>
-                              </td>
-                            );
-                          })}
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </section>
+  <RetainedSettingsPanel active={currentTab.id === 'floor'}>
+    <SettingsSecondarySections section="floor" active={currentTab.id === 'floor'} {...secondarySectionProps} />
+  </RetainedSettingsPanel>
 </div>
 <div role="tabpanel" id="settings-panel-billing" aria-labelledby="settings-tab-billing" hidden={currentTab.id !== 'billing'} className="space-y-5">
   <div id="time-billing" className="scroll-mt-40" />
@@ -2221,225 +1773,21 @@ export default function CommanderSettingsPage() {
   )}
 </div>
 <div role="tabpanel" id="settings-panel-security" aria-labelledby="settings-tab-security" hidden={currentTab.id !== 'security'} className="space-y-5">
-            {/* Staff two-factor (2026-12-11): enrol an authenticator and confirm
-                this sign-in; the cage and staff routes ask for it once their
-                role's policy row is ON. */}
-            {currentTab.id === 'security' && <StaffTwoFactorPanel />}
-            {currentTab.id === 'security' && canManageSettings && (
-              <IdSecuritySettingsPanel
-                venueId={venueId}
-                initialIdSecurity={idSecurityConfig}
-                controlsDisabled={controlsDisabled}
-                canManageSettings={canManageSettings}
-                settingsLoaded={settingsLoaded}
-                onDirtyChange={(dirty) => { idSecurityDirtyRef.current = Boolean(dirty); }}
-                onLocalSave={() => { lastLocalSubpanelSaveAtRef.current = Date.now(); }}
-                onSaved={(nextCfg) => {
-                  lastLocalSubpanelSaveAtRef.current = Date.now();
-                  setIdSecurityConfig(nextCfg);
-                  broadcastChange('settings');
-                }}
-              />
-            )}
-{/* Security Gate Toggle (OWNER ONLY) */}
-            {staff.role === 'owner' && (
-              <section className="cmd-panel">
-                <div className="p-4 border-b border-[#445E77]">
-                  <div className="flex items-center gap-3">
-                    <div>
-                      <h2 className="font-semibold text-white">Security Gate</h2>
-                      <p className="text-xs text-[#BDD0E2]">PIN Verification For Restricted Pages (Owner Only)</p>
-                    </div>
-                  </div>
-                </div>
-                <div className="divide-y divide-[#445E77]">
-                  <SettingToggle
-                    label="Require PIN For Sensitive Pages"
-                    description="Staff, Settings, Analytics, Reports, Close Day, Exports"
-                    enabled={settings.security_gate_enabled}
-                    onChange={() => handleToggle('security_gate_enabled')}
-                    disabled={!settingsLoaded || saving || toggleSaving}
-                  />
-                  {!settings.security_gate_enabled && (
-                    <div className="px-4 py-3 bg-[#1054AE]/5">
-                      <p className="text-xs text-[#F2F7FF]">
-                        Security Gate Is Off - Restricted Pages Are Accessible Without PIN Verification
-                      </p>
-                    </div>
-                  )}
-                </div>
-              </section>
-            )}
-
-            {/* Dual-Approval Thresholds & Tamper-Evident Audit Chain */}
-            <section className="cmd-panel">
-              <div className="p-4 border-b border-[#445E77]">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <div>
-                      <h2 className="font-semibold text-white">Dual-Approval Thresholds &amp; Tamper-Evident Audit Chain</h2>
-                      <p className="text-xs text-[#BDD0E2]">
-                        Configure Dollar Thresholds Requiring Dual Staff Sign-Off And Export SHA-256 Regulatory Audit Packs
-                      </p>
-                    </div>
-                  </div>
-                  <SatinButton
-                    variant="primary"
-                    size="sm"
-                    disabled={downloadingAuditPack || !venueId}
-                    onClick={handleDownloadRegulatoryAuditPack}
-                    className="min-h-[44px] px-3.5 text-xs font-bold inline-flex items-center gap-1.5"
-                  >
-                    {downloadingAuditPack ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#F2F7FF]" aria-hidden="true" />
-                    ) : (
-                      <Shield className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
-                    )}
-                    Download Regulatory Audit Pack
-                  </SatinButton>
-                </div>
-              </div>
-              <div className="divide-y divide-[#445E77]">
-                {[
-                  {
-                    key: 'cage_fill_usd',
-                    label: 'Cage Fill USD',
-                    description: 'Minimum Chip Or Cash Fill Amount Requiring Dual Staff Authorization',
-                    min: 0,
-                    max: 1000000,
-                    step: 50,
-                  },
-                  {
-                    key: 'payout_usd',
-                    label: 'Payout USD',
-                    description: 'Minimum Cash-Out Or Tournament Payout Requiring Manager Co-Sign',
-                    min: 0,
-                    max: 1000000,
-                    step: 100,
-                  },
-                  {
-                    key: 'comp_award_usd',
-                    label: 'Comp Award USD',
-                    description: 'Minimum Manual Comp Award Requiring Supervisor Approval',
-                    min: 0,
-                    max: 100000,
-                    step: 25,
-                  },
-                  {
-                    key: 'void_adjustment_usd',
-                    label: 'Void Adjustment USD',
-                    description: 'Minimum Void, Refund, Or Manual Adjustment Requiring Dual Approval',
-                    min: 0,
-                    max: 1000000,
-                    step: 25,
-                  },
-                  {
-                    key: 'variance_tolerance_usd',
-                    label: 'Variance Tolerance USD',
-                    description: 'Maximum Cage Over/Short Variance Before Anomaly Radar Flags A Pattern',
-                    min: 0,
-                    max: 10000,
-                    step: 5,
-                  },
-                ].map((field) => {
-                  const thresholds = hydrateDualApprovalThresholds(settings.dual_approval_thresholds);
-                  return (
-                    <SettingNumber
-                      key={field.key}
-                      label={field.label}
-                      description={field.description}
-                      value={thresholds[field.key]}
-                      min={field.min}
-                      max={field.max}
-                      step={field.step}
-                      disabled={controlsDisabled}
-                      onChange={(val) =>
-                        handleChange('dual_approval_thresholds', {
-                          ...thresholds,
-                          [field.key]: val,
-                        })
-                      }
-                    />
-                  );
-                })}
-                <SettingNumber
-                  label="Manager PIN Threshold For Card Time (Minutes)"
-                  description="Manual Card Time Additions At Or Above This Limit Require A Manager PIN (15 To 14400)"
-                  value={settings.manual_time_manager_threshold_minutes}
-                  min={15}
-                  max={14400}
-                  step={15}
-                  disabled={controlsDisabled}
-                  onChange={(val) => handleChange('manual_time_manager_threshold_minutes', val)}
-                />
-                <div className="p-4 flex flex-wrap items-center justify-between gap-2 bg-[#040D18]/60">
-                  <p className="text-xs text-[#BDD0E2]">
-                    Audit Records Are Chained With SHA-256 Integrity Hashes For Gaming Commission Review.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => router.push('/commander/reports/tax-compliance')}
-                    className="text-xs font-bold text-[#F2F7FF] hover:text-white inline-flex items-center gap-1"
-                  >
-                    Open Tax &amp; Compliance Console <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-            </section>
-
-            
+  <RetainedSettingsPanel active={currentTab.id === 'security'}>
+    <SettingsSecondarySections section="security" active={currentTab.id === 'security'} {...secondarySectionProps} />
+  </RetainedSettingsPanel>
 </div>
 <div role="tabpanel" id="settings-panel-plan" aria-labelledby="settings-tab-plan" hidden={currentTab.id !== 'plan'} className="space-y-5">
 {staff?.role === 'owner' && <PlanBillingPanel />}
 </div>
 <div role="tabpanel" id="settings-panel-more" aria-labelledby="settings-tab-more" hidden={currentTab.id !== 'more'} className="space-y-5">
   {currentTab.id === 'more' && (
-    <SettingsMorePanel router={router} linkGridClass={s.linkGrid} linkTileClass={s.linkTile} />
+    <SettingsMorePanel homeHost={isPersonalHomeHost(staff, tierKnown, currentTier)} router={router} linkGridClass={s.linkGrid} linkTileClass={s.linkTile} />
   )}
 </div>
 {canManageSettings && settingsLoaded && isDirty && (
-  <div className={s.saveBar} role="region" aria-label="Unsaved Changes">
-    <div className="min-w-0">
-      <p className={s.saveBarText}>You Have Unsaved Changes</p>
-      <p className={s.saveBarSub}>
-        {validationList.length > 0
-          ? `Fix ${validationList.length} Field${validationList.length === 1 ? '' : 's'} Before Saving: ${validationList[0].text}`
-          : 'Nothing Changes For The Room Until You Save.'}
-      </p>
-    </div>
-    <div className="flex flex-wrap items-center gap-2">
-      {validationList.length > 0 && validationList[0].tab !== activeTab && (
-        <SatinButton
-          variant="secondary"
-          size="sm"
-          onClick={() => selectTab(validationList[0].tab)}
-          className="min-h-[44px] px-3.5 text-xs font-semibold"
-        >
-          Show Me
-        </SatinButton>
-      )}
-      <SatinButton
-        variant="secondary"
-        size="sm"
-        onClick={handleDiscardChanges}
-        disabled={saving || toggleSaving}
-        className="min-h-[44px] flex items-center gap-1.5 px-3.5 text-xs font-semibold"
-      >
-        <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-        Discard Changes
-      </SatinButton>
-      <SatinButton
-        variant="primary"
-        size="sm"
-        onClick={handleSave}
-        disabled={saving || toggleSaving || validationList.length > 0}
-        className="min-h-[44px] flex items-center gap-1.5 px-5 text-xs font-bold"
-      >
-        {saving ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Save className="w-4 h-4" aria-hidden="true" />}
-        {saving ? 'Saving...' : 'Save Changes'}
-      </SatinButton>
-    </div>
-  </div>
+  <SettingsSaveBar problems={validationList} activeTab={activeTab} onShow={selectTab} onDiscard={handleDiscardChanges}
+    onSave={handleSave} saving={saving} busy={saving || toggleSaving} />
 )}
 </div>
 </div>
@@ -2453,6 +1801,7 @@ export default function CommanderSettingsPage() {
           />
         )}
       </>
+    </CobaltWorkspace>
     </CommanderLayout>
   );
 }

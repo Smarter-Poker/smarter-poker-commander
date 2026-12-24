@@ -259,7 +259,6 @@ function seedRoom(overrides = {}) {
           tablet_ops: {
             default_tablet_language: 'es',
             idle_tablet_dim_minutes: 20,
-            allow_freeroll_tablet_walkup_reg: true,
             auto_print_seat_ticket: true,
             unverified_alert_minutes: 10,
           },
@@ -773,6 +772,10 @@ describe('1. pages/api/dealer/device-token.js (Telemetry, Revoke Broadcast, Flee
 // ---------------------------------------------------------------------------
 describe('2. pages/api/dealer/tablet-data.js (Wave 4 Feeds & VIEW_PUBLIC PII Stripping)', () => {
   it('returns tournament moves, runner_requests, high_hand_ticker, tablet_ops and strips PII on VIEW_PUBLIC', async () => {
+    // Two minutes after Chicago midnight, a three-minute-old move is recent
+    // but a high hand from the same instant belongs to the previous day.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-21T06:02:00Z'));
     const now = Date.now();
     const recentIso = new Date(now - 3 * MIN).toISOString();
     const staleIso = new Date(now - 25 * MIN).toISOString();
@@ -847,6 +850,17 @@ describe('2. pages/api/dealer/tablet-data.js (Wave 4 Feeds & VIEW_PUBLIC PII Str
       ],
       commander_high_hands: [
         {
+          id: 'hh-previous-day',
+          venue_id: VENUE_A,
+          player_name: 'Prior Winner',
+          hand_rank: 'Royal Flush',
+          prize_amount: 900,
+          table_number: 1,
+          status: 'verified',
+          verified_at: recentIso,
+          created_at: recentIso,
+        },
+        {
           id: 'hh-1',
           venue_id: VENUE_A,
           player_name: 'Charlie Clark',
@@ -854,8 +868,8 @@ describe('2. pages/api/dealer/tablet-data.js (Wave 4 Feeds & VIEW_PUBLIC PII Str
           prize_amount: 500,
           table_number: 1,
           status: 'verified',
-          verified_at: recentIso,
-          created_at: recentIso,
+          verified_at: '2026-12-21T06:01:00Z',
+          created_at: '2026-12-21T06:00:00Z',
         },
       ],
     });
@@ -902,10 +916,10 @@ describe('2. pages/api/dealer/tablet-data.js (Wave 4 Feeds & VIEW_PUBLIC PII Str
       prize_amount: 500,
     });
     expect(d.tablet_ops).toEqual({
+      table_theme: 'cobalt-edge',
       table_background: 'black-diamond',
       default_tablet_language: 'es',
       idle_tablet_dim_minutes: 20,
-      allow_freeroll_tablet_walkup_reg: true,
       auto_print_seat_ticket: true,
       unverified_alert_minutes: 10,
     });
@@ -1009,10 +1023,10 @@ describe('2. pages/api/dealer/tablet-data.js (Wave 4 Feeds & VIEW_PUBLIC PII Str
 
     // Helper defaults check
     expect(normalizeTabletOps(null)).toEqual({
+      table_theme: 'cobalt-edge',
       table_background: 'black-diamond',
       default_tablet_language: 'en',
       idle_tablet_dim_minutes: 15,
-      allow_freeroll_tablet_walkup_reg: false,
       auto_print_seat_ticket: false,
       unverified_alert_minutes: 10,
     });
@@ -1102,10 +1116,16 @@ describe('3. pages/api/tables/dealer-scan.js (One-Tap Badge Push-In & Handoff Su
     const activeNew = db.tables.commander_dealer_rotations.find((r) => r.dealer_id === UUID_DEALER_2 && r.ended_at === null);
     expect(activeNew).toBeTruthy();
     expect(activeNew.table_number).toBe(1);
-    // Broadcast fired
-    expect(broadcastPayloads().at(-1)?.payload).toMatchObject({
+    // Broadcast fired: the table tablets, then (2026-12-22) the wall TVs.
+    const sent = broadcastPayloads();
+    const isTv = (m) => String(m.topic || '').startsWith('commander-tv-venue-');
+    expect(sent.filter((m) => !isTv(m)).at(-1)?.payload).toMatchObject({
       table_number: 1,
       reason: 'dealer_push_in',
+    });
+    expect(sent.filter(isTv).at(-1)).toMatchObject({
+      event: 'dealer_rotation',
+      payload: { event: 'dealer_rotation', reason: 'dealer_push_in' },
     });
   });
 });
@@ -1422,10 +1442,11 @@ describe('5. Floor Attention Escalations (unverified_tournament_seat, tablet_low
 // 6. SettingsTabletOpsPanel + settings.js dynamic mount & sibling-preserving PUT
 // ---------------------------------------------------------------------------
 describe('6. SettingsTabletOpsPanel & pages/commander/settings.js', () => {
-  it('mounts SettingsTabletOpsPanel dynamically in settings.js, renders all 5 Title Case controls, and preserves desk_customization siblings on PUT', async () => {
+  it('mounts SettingsTabletOpsPanel dynamically in settings.js, renders all 4 Title Case controls, and preserves desk_customization siblings on PUT', async () => {
     const settingsSrc = readFileSync(join(ROOT, 'pages/commander/settings.js'), 'utf8');
     expect(settingsSrc).toMatch(/dynamic\(\s*\(\)\s*=>\s*import\(['"]\.\.\/\.\.\/src\/components\/commander\/settings\/SettingsTabletOpsPanel['"]\)/);
-    expect(settingsSrc).toContain("<SettingsTabletOpsPanel");
+    expect(settingsSrc).toContain('SettingsTabletOpsPanel,');
+    expect(readFileSync(join(ROOT, 'src/components/commander/settings/SettingsSecondarySections.jsx'), 'utf8')).toContain('<SettingsTabletOpsPanel');
 
     const panelSrc = readFileSync(join(ROOT, 'src/components/commander/settings/SettingsTabletOpsPanel.jsx'), 'utf8');
     expect(panelSrc).not.toContain('\u2014'); // zero em-dashes
@@ -1434,7 +1455,6 @@ describe('6. SettingsTabletOpsPanel & pages/commander/settings.js', () => {
     const html = renderToStaticMarkup(
       React.createElement(SettingsTabletOpsPanel, {
         initialTabletOps: {
-          allow_freeroll_tablet_walkup_reg: true,
           unverified_alert_minutes: 12,
           auto_print_seat_ticket: false,
           idle_tablet_dim_minutes: 30,
@@ -1444,7 +1464,7 @@ describe('6. SettingsTabletOpsPanel & pages/commander/settings.js', () => {
         settingsLoaded: true,
       })
     );
-    expect(html).toContain('Allow Free-Roll Walk-Up QR Registration On Paired Tablets ($0 Events Only)');
+    expect(html).not.toContain('Walk-Up');
     expect(html).toContain('Unverified Tournament Seat Alert (Minutes)');
     expect(html).toContain('Auto-Print Seat Ticket On Cage Tournament Registration');
     expect(html).toContain('Idle Table Tablet Dim Delay (Minutes)');
@@ -1453,7 +1473,7 @@ describe('6. SettingsTabletOpsPanel & pages/commander/settings.js', () => {
     expect(html).toContain('Español');
 
     expect(normalizeTabletOpsConfig({ unverified_alert_minutes: 2, idle_tablet_dim_minutes: 500, default_tablet_language: 'fr' })).toEqual({
-      allow_freeroll_tablet_walkup_reg: false,
+      table_theme: 'cobalt-edge',
       unverified_alert_minutes: 10,
       auto_print_seat_ticket: false,
       idle_tablet_dim_minutes: 15,
@@ -1470,7 +1490,6 @@ describe('6. SettingsTabletOpsPanel & pages/commander/settings.js', () => {
       body: {
         desk_customization: {
           tablet_ops: {
-            allow_freeroll_tablet_walkup_reg: false,
             unverified_alert_minutes: 15,
             auto_print_seat_ticket: true,
             idle_tablet_dim_minutes: 25,
@@ -1482,7 +1501,6 @@ describe('6. SettingsTabletOpsPanel & pages/commander/settings.js', () => {
     expect(putRes.statusCode).toBe(200);
     const storedDesk = db.tables.commander_venue_settings[0].desk_customization;
     expect(storedDesk.tablet_ops).toEqual({
-      allow_freeroll_tablet_walkup_reg: false,
       unverified_alert_minutes: 15,
       auto_print_seat_ticket: true,
       idle_tablet_dim_minutes: 25,
@@ -1549,5 +1567,55 @@ describe('Club tablet preference write isolation', () => {
     expect((await put({idle_tablet_dim_minutes: 40, default_tablet_language: 'en'})).statusCode).toBe(409);
     expect(db.tables.commander_venue_settings[0].desk_customization.tablet_ops)
       .toMatchObject({table_background: 'sapphire', default_tablet_language: 'es', idle_tablet_dim_minutes: 20});
+  });
+
+  it('persists all five table designs and rejects unsupported values without changing other settings', async () => {
+    const db = seedRoom();
+    const originalDesk = structuredClone(db.tables.commander_venue_settings[0].desk_customization);
+    const designs = ['cobalt-edge', 'midnight-reserve', 'arena-command', 'emerald-club', 'arctic-steel'];
+    for (const design of designs) {
+      const result = await put({ table_theme: design });
+      expect(result.statusCode).toBe(200);
+      expect(result.body.data.desk_customization.tablet_ops.table_theme).toBe(design);
+      expect(db.tables.commander_venue_settings[0].desk_customization).toEqual({
+        ...originalDesk,
+        tablet_ops: { ...originalDesk.tablet_ops, table_theme: design },
+      });
+    }
+    for (const value of ['old-theme', '../arena-command', 'toString', null, {}, ['cobalt-edge']]) {
+      expect((await put({ table_theme: value })).statusCode).toBe(400);
+      expect(db.tables.commander_venue_settings[0].desk_customization.tablet_ops.table_theme).toBe('arctic-steel');
+    }
+  });
+
+  it('preserves a concurrent background edit while saving the design and delivers the choice to tablet readers', async () => {
+    const db = seedRoom();
+    const rpc = db.rpcHandlers.fn_commander_desk_patch;
+    db.rpcHandlers.fn_commander_desk_patch = (args) => {
+      if (args.p_path[0] === 'tablet_ops') {
+        deskPatch(db, { p_venue_id: VENUE_A, p_path: ['tablet_ops', 'table_background'], p_value: 'walnut' });
+      }
+      return rpc(args);
+    };
+    const saved = await put({ table_theme: 'midnight-reserve' });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.body.data.desk_customization.tablet_ops).toMatchObject({ table_theme: 'midnight-reserve', table_background: 'walnut' });
+    const read = await call(tabletDataHandler, {
+      method: 'GET', headers: await staffHeader(MGR_A), query: { table: '1', venue_id: String(VENUE_A) },
+    });
+    expect(read.statusCode).toBe(200);
+    expect(read.body.data.tablet_ops).toMatchObject({ table_theme: 'midnight-reserve', table_background: 'walnut' });
+  });
+
+  it('keeps venue design changes manager-scoped and never writes defaults on an ordinary tablet read', async () => {
+    const db = seedRoom();
+    expect((await put({ table_theme: 'emerald-club' }, VENUE_B)).statusCode).toBe(409);
+    expect((await put({ table_theme: 'emerald-club' }, VENUE_A, DEALER_A)).statusCode).toBe(403);
+    const read = await call(tabletDataHandler, {
+      method: 'GET', headers: await staffHeader(MGR_A), query: { table: '1', venue_id: String(VENUE_A) },
+    });
+    expect(read.statusCode).toBe(200);
+    expect(read.body.data.tablet_ops.table_theme).toBe('cobalt-edge');
+    expect(db.tables.commander_venue_settings[0].desk_customization.tablet_ops.table_theme).toBeUndefined();
   });
 });

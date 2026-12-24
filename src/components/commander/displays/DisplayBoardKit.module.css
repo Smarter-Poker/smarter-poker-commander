@@ -1,0 +1,135 @@
+/* Shared pieces of the Promotions & Displays boards (announcements, promotions,
+   leaderboard): the one-line ticker rail, the slide position dots, the staff
+   preview toolbar and the player picture. Materials come from the satin
+   tokens; nothing here paints its own blue. */
+
+/* ---- Ticker rail: one line, moving sideways, never cut through the middle ---- */
+.ticker { flex: 0 0 auto; min-width: 0; overflow: hidden; }
+.ticker > div {
+  height: var(--board-ticker-h, 58px) !important;
+  padding: 0 !important;
+  justify-content: flex-start !important;
+}
+.ticker > div > div {
+  position: static !important;
+  flex-direction: row !important;
+  align-items: center;
+  width: max-content;
+  height: 100%;
+  animation: boardTickerSlide var(--board-ticker-secs, 60s) linear infinite !important;
+  will-change: transform;
+}
+.ticker > div > div > span {
+  flex: 0 0 auto;
+  width: auto !important;
+  padding: 0 72px 0 24px !important;
+  white-space: nowrap !important;
+  word-break: normal !important;
+  text-align: left !important;
+  line-height: 1.2;
+}
+@keyframes boardTickerSlide { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ticker > div > div { animation: none !important; }
+}
+
+/* ---- Slide position: a row of dots, the live one a bar that fills ---- */
+.dots { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 2px; min-width: 0; }
+.dot {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  border-radius: 10px;
+}
+.dot[aria-current='true'] { width: 56px; }
+.dot:focus-visible { outline: 2px solid var(--sd-ice, #f2f7ff); outline-offset: -2px; }
+.dotMark {
+  position: relative;
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: #55718c;
+  box-shadow: inset 0 1px 0 #ffffff59, 0 2px 4px #0009;
+  transition: width .25s ease;
+}
+.dot:hover .dotMark { filter: brightness(1.35); }
+.dot[aria-current='true'] .dotMark { width: 44px; }
+.dotFill {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  background: linear-gradient(180deg, #fff, #bdd0e2);
+}
+.dotFill[data-timed='true'] { animation: boardDotFill var(--board-dot-ms, 8000ms) linear forwards; }
+@keyframes boardDotFill { from { transform: scaleX(.08); } to { transform: scaleX(1); } }
+@media (prefers-reduced-motion: reduce) { .dotFill[data-timed='true'] { animation: none; } }
+.position { font: 800 18px/1 var(--font-inter, sans-serif); font-variant-numeric: tabular-nums; color: var(--sd-silver, #bdd0e2); white-space: nowrap; padding-inline: 6px; }
+
+/* ---- Player picture: a real photo or the illustrated avatar, never a letter ---- */
+.photo {
+  position: relative;
+  flex: 0 0 auto;
+  display: block;
+  width: var(--photo-size, 56px);
+  height: var(--photo-size, 56px);
+  border-radius: 999px;
+  overflow: hidden;
+  background: #040d18;
+  box-shadow: 0 0 0 2px var(--photo-ring, #445e77), inset 0 1px 0 #ffffff26, 0 4px 10px #000b;
+}
+.photo img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center 18%; }
+/* The illustrated avatars are drawn to the waist; bring the face up to portrait size. */
+.photo[data-player-photo='illustrated'] { background: radial-gradient(circle at 50% 30%, #2b4c6e, #0a1829 75%); }
+.photo[data-player-photo='illustrated'] img { transform: scale(1.75); transform-origin: 50% 12%; }
+
+/* ---- Staff preview toolbar: its own band under the board header ---- */
+/* Hidden until the staff tools mount: a room TV and an embedded wall preview
+   never mount them, so neither ever shows this band. */
+.staffBar { display: none; }
+.staffBar:has(:global([data-cobalt-display-preview])) {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  min-width: 0;
+  padding: 10px clamp(12px, 2vw, 32px);
+  background: var(--sd-navy, #0a1829);
+  border-bottom: 1px solid var(--sd-line, #445e77);
+  box-shadow: var(--sd-panel-depth, 0 8px 18px #0008);
+  position: relative;
+  z-index: 40;
+}
+.staffLabel { font: 800 12px/1.2 var(--font-inter, sans-serif); letter-spacing: .12em; text-transform: uppercase; color: var(--sd-silver, #bdd0e2); }
+.staffGroup { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.staffSpacer { flex: 1 1 0; min-width: 0; }
+.staffBar :is(button, summary, a) { min-height: 44px; }
+.staffChips { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, auto); gap: 6px; min-width: 0; }
+.staffChips > button { justify-content: center; text-align: center; min-width: 0; padding-inline: 14px; font-size: 14px; font-weight: 800; white-space: nowrap; }
+
+/* A desktop preview draws the 1920 stage scaled down; the staff keys are
+   drawn larger in stage units so they stay a usable size on a laptop. */
+:global([data-tv-stage-canvas='scaled']) .staffBar { padding: 14px 32px; gap: 12px 18px; }
+:global([data-tv-stage-canvas='scaled']) .staffBar :is(button, summary, a) { min-height: 64px !important; font-size: 21px !important; padding-inline: 18px !important; }
+:global([data-tv-stage-canvas='scaled']) .staffBar svg { width: 26px; height: 26px; }
+:global([data-tv-stage-canvas='scaled']) .staffLabel { font-size: 17px; }
+:global([data-tv-stage-canvas='scaled']) .staffChips { gap: 8px; }
+:global([data-tv-stage-canvas='scaled']) .staffBar nav { zoom: 1.6; }
+
+@media (max-width: 640px) {
+  .staffBar { padding: 10px 12px; }
+  .staffGroup { flex: 1 1 100%; }
+  .staffChips { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); width: 100%; }
+  .staffChips > button { white-space: normal; line-height: 1.2; padding-inline: 8px; }
+  .staffSpacer { display: none; }
+}
+
+@media print { .staffBar, .dots, .ticker { display: none; } }

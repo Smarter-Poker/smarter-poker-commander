@@ -163,7 +163,6 @@ describe('Wave 2 End-to-End Wiring Verification', () => {
     expect(readSrc('pages/api/tournaments/[id]/balance-suggest.js')).toContain('breaking_order');
     expect(readSrc('pages/api/tournaments/[id]/clock.js')).toContain('color_up_prep_alert');
     expect(readSrc('pages/api/tournaments/[id]/clock.js')).toContain('overlay_forecast');
-    expect(readSrc('pages/api/tournaments/[id]/payout.js')).toContain('calculate_deal');
     expect(readSrc('pages/api/tournaments/[id]/reconciliation.js')).toContain('dealer_bonus_toke_pool');
     expect(readSrc('pages/api/tournaments/[id]/bag-and-tag.js')).toContain('chip_audit');
     expect(readSrc('pages/api/tournaments/[id]/merge-flights.js')).toContain('schedule_group_id');

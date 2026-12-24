@@ -1,15 +1,20 @@
 /**
- * Lazy-Loaded Must-Move Side Columns for /commander/waitlist/desk
+ * Lazy-Loaded Feeder Lists for /commander/waitlist/desk
  *
  * Extracted via next/dynamic({ ssr: false }) so rooms without active must-move
  * feeder tables do not pay for this JSX or its icons/SatinButton in First-Load JS.
+ *
+ * One list per table that feeders move straight to. The list is every movable
+ * player on those feeder tables in the order they sat down, so two feeders of
+ * one main game share a single line and the longest-seated player is next.
+ * Nothing here is stored: it is read from GET /games/must-move-status.
  */
 import { ArrowRight, ArrowRightLeft, Loader2 } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
 import { titleCase } from '../../../lib/commander/formatters';
+import { feederLists } from '../../../lib/commander/waitlistMerge';
 
 export default function WaitlistMustMoveColumns({
-  mmTables,
   chain,
   custom: c,
   accentText,
@@ -25,18 +30,19 @@ export default function WaitlistMustMoveColumns({
 
   return (
     <>
-      {mmTables.map((mmGame) => {
-        const seats = Array.isArray(mmGame.seats) ? mmGame.seats : [];
-        const targetGame = chain.find((g) => String(g.id) === String(mmGame.move_target_game_id)) || chain[0];
-        const targetOpenSeats = Array.isArray(targetGame?.open_seats)
+      {feederLists(chain).filter(list => list.rows.length > 0).map(({ target: targetGame, rows }) => {
+        const targetOpenSeats = Array.isArray(targetGame.open_seats)
           ? targetGame.open_seats.length
-          : (targetGame ? Math.max(0, (targetGame.max_seats || 9) - (targetGame.player_count || 0)) : 0);
-        const canMove = targetOpenSeats > 0 && seats.length > 0 && targetGame;
-        const nextPlayer = seats[0] || null;
+          : Math.max(0, (targetGame.max_seats || 9) - (targetGame.player_count || 0));
+        const canMove = targetOpenSeats > 0;
+        const next = rows[0];
+        const feederTables = [...new Set(rows.map(row => row.table_number))].sort((a, b) => a - b);
+        const moving = rows.some(row => moveLoading === row.game.id);
 
         return (
           <div
-            key={`mm-${mmGame.id}`}
+            key={`mm-${targetGame.id}`}
+            data-feeder-list={targetGame.table_number}
             style={{
               minWidth: 0,
               border: `3px solid ${c.accentColor}44`,
@@ -56,16 +62,16 @@ export default function WaitlistMustMoveColumns({
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', marginBottom: '2px' }}>
                 <ArrowRightLeft size={14} color={accentText} />
                 <span style={{ fontSize: '12px', fontWeight: 800, color: accentText, letterSpacing: '0.5px', textTransform: 'uppercase' }}>
-                  Must-Move List
+                  Feeder List
                 </span>
               </div>
               <div style={{ fontSize: '11px', color: `${c.textColor}88`, fontWeight: 700 }}>
-                T{mmGame.table_number} → T{targetGame?.table_number ?? '?'}
+                {feederTables.map(number => 'T' + number).join(' · ')} → T{targetGame.table_number ?? '?'} · By Time Seated
               </div>
             </div>
 
             <div style={{ flex: 1, overflow: 'auto' }}>
-              {seats.map((seat, idx) => {
+              {rows.map(({ seat, table_number: tableNumber }, idx) => {
                 const isNext = idx === 0;
                 return (
                   <div
@@ -106,11 +112,9 @@ export default function WaitlistMustMoveColumns({
                       }}>
                         {titleCase(seat.player_name || 'Unknown')}
                       </span>
-                      {seat.seated_at && (
-                        <span style={{ fontSize: '10px', color: '#9FB3C8' }}>
-                          {mmTimeAgo(seat.seated_at)}
-                        </span>
-                      )}
+                      <span style={{ fontSize: '10px', color: '#9FB3C8' }}>
+                        {[`T${tableNumber} Seat ${seat.seat_number}`, seat.seated_at ? mmTimeAgo(seat.seated_at) : ''].filter(Boolean).join(' · ')}
+                      </span>
                     </span>
                     {isNext && (
                       <span style={{
@@ -131,14 +135,14 @@ export default function WaitlistMustMoveColumns({
               })}
             </div>
 
-            {canMove && nextPlayer && (
+            {canMove && next && (
               <div style={{ padding: '6px 8px', borderTop: `1px solid ${c.accentColor}22` }}>
                 <SatinButton
                   variant="primary"
                   size="sm"
                   type="button"
-                  disabled={moveLoading === mmGame.id}
-                  onClick={() => onMoveMustMove(mmGame, targetGame)}
+                  disabled={moving}
+                  onClick={() => onMoveMustMove(next.game, targetGame)}
                   className="w-full"
                   style={{
                     padding: '8px 6px',
@@ -146,11 +150,10 @@ export default function WaitlistMustMoveColumns({
                     fontWeight: 800,
                     letterSpacing: '0.3px',
                     textTransform: 'uppercase',
-                    minHeight: 32,
                   }}
                 >
-                  {moveLoading === mmGame.id ? <Loader2 size={12} className="animate-spin" /> : <ArrowRight size={12} />}
-                  Move → T{targetGame?.table_number}
+                  {moving ? <Loader2 size={12} className="animate-spin" /> : <ArrowRight size={12} />}
+                  Move {titleCase(next.seat.player_name || 'Player')} → T{targetGame.table_number}
                 </SatinButton>
               </div>
             )}

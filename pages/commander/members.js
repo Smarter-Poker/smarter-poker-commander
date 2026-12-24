@@ -1,6 +1,5 @@
 import { membershipPlanStatus } from '../../src/lib/commander/memberDefaults';
 import dynamic from 'next/dynamic';
-import { warmOfflineDesk } from '../../src/lib/commander/warmOfflineDesk';
 /**
  * Club Commander - Members Page
  * Full member management: list, search, quick status filters, sort, CSV import/export,
@@ -17,11 +16,9 @@ import {
   Users, UserPlus, ScanLine, Search, Filter, ChevronDown, User,
   Clock, Loader2, DollarSign, Upload, Download,
   ExternalLink, ArrowUpDown, ShieldAlert, Check, AlertCircle, X, Usb, ArrowUp, ArrowDown, QrCode,
-  Printer, Copy, Activity, CreditCard, ShieldCheck,
+  Printer, Copy, Activity, CreditCard, ShieldCheck, Award,
 } from 'lucide-react';
 import { parseAamva, looksLikeAamva } from '@smarter-poker/commander-shared/lib/idscan/aamva.mjs';
-import { decodePdf417FromCandidates } from '@smarter-poker/commander-shared/lib/idscan/pdf417.mjs';
-import { readLicenceFace, hasFaceReader } from '@smarter-poker/commander-shared/lib/idscan/licenceFace.mjs';
 import {
   DEFAULT_BAUD_RATE,
   isWebSerialSupported,
@@ -31,21 +28,28 @@ import {
 } from '@smarter-poker/commander-shared/lib/idscan/serialScanner.mjs';
 import {
   isWebUsbSupported,
-  renderM280FrameToCanvases,
-  decodeM280FlatbedFrame,
   getSharedFlatbedScanner,
 } from '@smarter-poker/commander-shared/lib/idscan/m280Flatbed.mjs';
 import { applyFlatbedAutoTrigger } from '../../src/lib/commander/flatbedAutoTrigger';
 import { recordScannerTelemetryEvent, scanClockNow } from '../../src/lib/commander/scannerHealthTelemetry';
-import {
-  encodeEphemeralIdCanvas,
-  encodeIdPortraitPhoto,
-} from '@smarter-poker/commander-shared/lib/idscan/ephemeralIdImage.mjs';
+import { readFlatbedId } from '../../src/lib/commander/flatbedIdScan';
+import { readIdSecurityFromSettings } from '../../src/lib/commander/idSecurityConfig';
+import { saveMemberIdEntry } from '../../src/lib/commander/memberIdSave';
+import { countVideoInputs } from '../../src/lib/commander/memberIdScannerEntry';
+const IdMatchChooserDialog = dynamic(() => import('../../src/components/commander/members/IdMatchChooserDialog'), { ssr: false });
+const MemberIdScannerModal = dynamic(() => import('../../src/components/commander/members/MemberIdScannerModal'), { ssr: false });
 const AddMemberModal = dynamic(() => import('../../src/components/commander/members/AddMemberModal'), { ssr: false });
 import ScanMemberModal from '../../src/components/commander/members/ScanMemberModal';
+const BulkBonusDialog = dynamic(() => import('../../src/components/commander/members/BulkBonusDialog'), { ssr: false });
+// Register the lazy WASM QR decoder before the Scan button can open its camera.
+import '../../src/lib/commander/registerQrFallback';
 import useDebounce from '../../src/hooks/useDebounce';
 import Pagination from '../../src/components/commander/shared/Pagination';
 const MemberDetailPanel = dynamic(() => import('../../src/components/commander/members/MemberDetailPanel'), { ssr: false });
+// Managers only, loaded when opened: the duplicate scan reads the whole roster.
+const DuplicateMembersPanel = dynamic(() => import('../../src/components/commander/members/DuplicateMembersPanel'), { ssr: false });
+import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
+import { replaceLostMemberCard } from '../../src/lib/commander/memberLostCard';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
@@ -66,13 +70,24 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { apiData, apiError, asArray, readJson } from '../../src/lib/commander/apiShape';
+import { ticketSummary } from '../../src/lib/commander/ticketScan';
 import { collectMemberExport, readMemberPage } from '../../src/lib/commander/memberDirectory';
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
+import { earnedTierCells, earnedTierFilterOptions, indexMemberTiers } from '../../src/lib/commander/earnedTierTools';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
 import { qrImageUrl } from '../../src/lib/commander/qrSymbol';
-import { HARDWARE_SCAN_EVENT, classifyHardwareScan, isDriverLicenseScan } from '../../src/lib/commander/hardwareWedge';
-import { consumePendingAamvaMember, playScanTone } from '../../src/lib/commander/scanFeedback';
+import {
+  HARDWARE_SCAN_EVENT,
+  classifyHardwareScan,
+  isDriverLicenseScan,
+  isWorldHubProfileScan,
+} from '../../src/lib/commander/hardwareWedge';
+import {
+  consumePendingIdScan,
+  consumePendingWorldHubProfile,
+  playScanTone,
+} from '../../src/lib/commander/scanFeedback';
 
 const TIER_COLORS = {
   daily: '#1054AE',
@@ -191,11 +206,16 @@ export default function MembersPage() {
   const [linkedFilter, setLinkedFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('');
   const [tierFilter, setTierFilter] = useState('');
+  const [earnedTierFilter, setEarnedTierFilter] = useState('');
+  const [showBulkBonus, setShowBulkBonus] = useState(false);
   const [sortBy, setSortBy] = useState('created_at');
   const [sortDir, setSortDir] = useState('desc');
   const [showFilters, setShowFilters] = useState(false);
 
   const [showTools, setShowTools] = useState(false);
+  const [showDuplicates, setShowDuplicates] = useState(false);
+  const { requestConfirm, ConfirmDialog } = useConfirmAction();
+  const replacingCardRef = useRef(false);
   const [showPrefillQrModal, setShowPrefillQrModal] = useState(false);
   const [copiedPrefillUrl, setCopiedPrefillUrl] = useState(false);
   const [hardwareStatus, setHardwareStatus] = useState(() => (
@@ -215,6 +235,7 @@ export default function MembersPage() {
     linkedFilter !== 'all',
     Boolean(statusFilter),
     Boolean(tierFilter),
+    Boolean(earnedTierFilter),
     testData !== 'all',
   ].filter(Boolean).length;
 
@@ -250,17 +271,23 @@ export default function MembersPage() {
   const flatbedScannerRef = useRef(null);
   const flatbedDecodingRef = useRef(false);
   const showAddModalRef = useRef(false);
+  showAddModalRef.current = showAddModal;
+  const showScanModalRef = useRef(false);
+  showScanModalRef.current = showScanModal;
   const idLookupBusyRef = useRef(false);
+  // More than one record could match a scanned ID: staff choose.
+  const [idMatchChoice, setIdMatchChoice] = useState(null); // { candidates, scannedName, addNew }
+  // Plugged-in scanner / by-hand ID window for the member open in the panel.
+  const [idScannerMember, setIdScannerMember] = useState(null);
+  const [idScannerNoCamera, setIdScannerNoCamera] = useState(false);
+  const idWindowOpenRef = useRef(false);
+  idWindowOpenRef.current = Boolean(idScannerMember || idMatchChoice);
+  // The club's own age rule, from Settings. Null until read: never guess it.
+  const [minimumAge, setMinimumAge] = useState(null);
 
   useEffect(() => { showAddModalRef.current = showAddModal; }, [showAddModal]);
 
-  useEffect(() => {
-    busEmit.sessionStart('commander-members');
-    warmOfflineDesk([
-      () => import('../../src/components/commander/members/AddMemberModal'),
-      () => import('../../src/lib/commander/offlineDesk'),
-    ]);
-  }, []);
+  useEffect(() => { busEmit.sessionStart('commander-members'); }, []);
 
   useEffect(() => {
     if (!toast) return;
@@ -290,6 +317,7 @@ export default function MembersPage() {
           setLinkedFilter(view.linkedFilter || 'all');
           setStatusFilter(view.statusFilter);
           setTierFilter(view.tierFilter);
+          setEarnedTierFilter(view.earnedTierFilter || '');
           setTestData(view.testData);
           setSortBy(view.sortBy);
           setSortDir(view.sortDir);
@@ -311,13 +339,13 @@ export default function MembersPage() {
     const remember = () => {
       previousDirectoryView = {
         key: entryKey.current, staffId: staff.id || staff.user_id, venueId: staff.venue_id,
-        searchInput, quickFilter, complianceFilter, linkedFilter, statusFilter, tierFilter, testData,
+        searchInput, quickFilter, complianceFilter, linkedFilter, statusFilter, tierFilter, earnedTierFilter, testData,
         sortBy, sortDir, showFilters, page, scrollY: window.scrollY,
       };
     };
     router.events.on('routeChangeStart', remember);
     return () => router.events.off('routeChangeStart', remember);
-  }, [router.events, staff, searchInput, quickFilter, complianceFilter, linkedFilter, statusFilter, tierFilter, testData, sortBy, sortDir, showFilters, page]);
+  }, [router.events, staff, searchInput, quickFilter, complianceFilter, linkedFilter, statusFilter, tierFilter, earnedTierFilter, testData, sortBy, sortDir, showFilters, page]);
 
   const buildMembersParams = useCallback((override = {}) => {
     const params = new URLSearchParams({
@@ -353,10 +381,11 @@ export default function MembersPage() {
     if (statusFilter) params.set('status', statusFilter);
     if (params.get('status') === 'active') params.set('current_plan', 'true');
     if (tierFilter) params.set('tier', tierFilter);
+    if (earnedTierFilter) params.set('earned_tier', earnedTierFilter);
     if (linkedFilter === 'linked' || linkedFilter === 'unlinked') params.set('linked', linkedFilter);
 
     return params;
-  }, [venueId, page, sortBy, sortDir, search, testData, quickFilter, complianceFilter, canViewIdDocuments, linkedFilter, statusFilter, tierFilter]);
+  }, [venueId, page, sortBy, sortDir, search, testData, quickFilter, complianceFilter, canViewIdDocuments, linkedFilter, statusFilter, tierFilter, earnedTierFilter]);
 
   const membersKey = venueId && staff
     ? [`/api/commander/members?${buildMembersParams().toString()}`, staff.id || staff.user_id, staff.role]
@@ -374,6 +403,39 @@ export default function MembersPage() {
   );
   const members = memberPage?.members;
   const total = memberPage?.total;
+
+  // Earned rewards program (labels for the Earned Tier filter and CSV columns).
+  const { data: rewardsProgram } = useSWR(
+    venueId && staff ? [`/api/commander/memberships/rewards?venue_id=${encodeURIComponent(venueId)}`, staff.id || staff.user_id] : null,
+    async ([url]) => {
+      const res = await commanderFetch(url);
+      const json = await readJson(res);
+      if (!res.ok || json?.success === false) return null;
+      const data = apiData(json);
+      return data?.configured ? data.rules : null;
+    },
+    { revalidateOnFocus: false, shouldRetryOnError: false, dedupingInterval: 60000 }
+  );
+  const earnedTierOptions = earnedTierFilterOptions(rewardsProgram);
+
+  const collectFilteredMembers = useCallback(() => collectMemberExport(async (exportPage, limit) => {
+    // Use the visible search term even if the 300ms display debounce is pending.
+    const params = buildMembersParams({ page: exportPage, limit, search: searchInput });
+    const res = await commanderFetch(`/api/commander/members?${params}`);
+    const json = await readJson(res);
+    if (!res.ok || json?.success === false) throw new Error(extractErrText(json, 'Could Not Load Members'));
+    return readMemberPage(json);
+  }), [buildMembersParams, searchInput]);
+
+  const directoryFilterSummary = useCallback(() => ({
+    quick_filter: quickFilter,
+    compliance_filter: complianceFilter || 'none',
+    linked: linkedFilter,
+    status: statusFilter || 'all',
+    tier: tierFilter || 'all',
+    earned_tier: earnedTierFilter || 'all',
+    has_search: Boolean(searchInput.trim()),
+  }), [quickFilter, complianceFilter, linkedFilter, statusFilter, tierFilter, earnedTierFilter, searchInput]);
 
   useEffect(() => {
     if (restoreScroll.current === null || !members?.length || loading) return;
@@ -485,10 +547,36 @@ export default function MembersPage() {
     if (idLookupBusyRef.current) return false;
     idLookupBusyRef.current = true;
     try {
+      const scannedName = `${fields.first_name || ''} ${fields.last_name || ''}`.trim();
+      const openAddMember = () => {
+        setIdMatchChoice(null);
+        setSelectedMember(null);
+        setShowScanModal(false);
+        setOpenAddWithScanner(false);
+        setPendingScannedId({
+          fields,
+          meta,
+          source: 'scanner',
+          ...(idImages ? { idImages } : {}),
+          ...(extra?.portraitPhotoUrl ? { portraitPhotoUrl: extra.portraitPhotoUrl } : {}),
+          ...(extra?.portraitQuality ? { portraitQuality: extra.portraitQuality } : {}),
+          ...(extra?.flatbedSide ? { flatbedSide: extra.flatbedSide } : {}),
+        });
+        setShowAddModal(true);
+        setToast({
+          type: 'success',
+          text: scannedName ? `New ID Scanned: ${scannedName}` : 'New ID Scanned - Review Member Details',
+        });
+      };
       let match;
       try {
         match = await identifyScannedMember(venueId, fields);
       } catch (err) {
+        if (err?.candidates?.length) {
+          setShowScanModal(false);
+          setIdMatchChoice({ candidates: err.candidates, scannedName, addNew: openAddMember });
+          return true;
+        }
         setToast({ type: 'error', text: err?.message || ID_LOOKUP_FAILED });
         return false;
       }
@@ -499,24 +587,7 @@ export default function MembersPage() {
         return true;
       }
 
-      setSelectedMember(null);
-      setShowScanModal(false);
-      setOpenAddWithScanner(false);
-      setPendingScannedId({
-        fields,
-        meta,
-        source: 'scanner',
-        ...(idImages ? { idImages } : {}),
-        ...(extra?.portraitPhotoUrl ? { portraitPhotoUrl: extra.portraitPhotoUrl } : {}),
-        ...(extra?.portraitQuality ? { portraitQuality: extra.portraitQuality } : {}),
-        ...(extra?.flatbedSide ? { flatbedSide: extra.flatbedSide } : {}),
-      });
-      setShowAddModal(true);
-      const scannedName = `${fields.first_name || ''} ${fields.last_name || ''}`.trim();
-      setToast({
-        type: 'success',
-        text: scannedName ? `New ID Scanned: ${scannedName}` : 'New ID Scanned - Review Member Details',
-      });
+      openAddMember();
       return true;
     } finally {
       idLookupBusyRef.current = false;
@@ -550,7 +621,6 @@ export default function MembersPage() {
     if (!flatbed || flatbedDecodingRef.current) return;
     flatbedDecodingRef.current = true;
     setFlatbedDecoding(true);
-    let rgbaSnapshot = null;
     const scanStartedAt = scanClockNow();
     const logFlatbed = (ev) => recordScannerTelemetryEvent({
       scanner_type: 'eseek_m280',
@@ -558,28 +628,20 @@ export default function MembersPage() {
       ...ev,
     });
     try {
-      const frame = await flatbed.captureRawFrame();
-      if (!frame || !frame.ok) {
-        if (frame && !frame.busy && frame.error) {
-          setToast({ type: 'error', text: frame.error });
-          logFlatbed({ hardware_error: true, error_code: frame.error });
-        }
-        return;
-      }
-      rgbaSnapshot = frame.rgba ? new Uint8ClampedArray(frame.rgba) : null;
       try {
         await Promise.all([
           import('../../src/lib/idscan/registerPdf417Fallback'),
           import('../../src/lib/idscan/registerFaceReader'),
         ]);
       } catch { /* native BarcodeDetector may still succeed */ }
-      const decoded = await decodeM280FlatbedFrame(frame, {
-        decodePdf417FromCandidates,
-        parseAamva,
-        readLicenceFace,
-        hasFaceReader,
-      });
-      if (!decoded.ok) {
+      const scan = await readFlatbedId(flatbed);
+      if (scan.reason === 'busy') return;
+      if (scan.reason === 'hardware') {
+        setToast({ type: 'error', text: scan.error });
+        logFlatbed({ hardware_error: true, error_code: scan.error });
+        return;
+      }
+      if (!scan.ok) {
         logFlatbed({ success: false, method: 'barcode', error_code: 'no_id_detected' });
         setToast({
           type: 'error',
@@ -587,57 +649,15 @@ export default function MembersPage() {
         });
         return;
       }
-      let flatbedImages = null;
-      let portraitPhotoUrl = null;
-      const isBackMrzIdCard = Boolean(
-        (decoded.detectedSide === 'back' && decoded.mode === 'mrz')
-        || (decoded.fields?.id_type === 'id_card' && (decoded.mode === 'mrz' || decoded.meta?.source === 'mrz'))
-      );
-      const detectedSide = isBackMrzIdCard
-        ? 'back'
-        : (decoded.detectedSide || ((decoded.via === 'face' || decoded.mode === 'face') ? 'front' : 'back'));
-      const sideKey = (!isBackMrzIdCard && (detectedSide === 'front' || detectedSide === 'passport' || decoded.via === 'face' || decoded.mode === 'face'))
-        ? 'front'
-        : 'back';
-      if (rgbaSnapshot && frame.width > 0 && frame.height > 0) {
-        const rendered = renderM280FrameToCanvases(
-          rgbaSnapshot,
-          frame.width,
-          frame.height,
-          frame.info,
-        );
-        if (rendered) {
-          try {
-            const frontCanvas = (sideKey === 'front' && decoded.orientation === 'rotated180' && rendered.rotated180Canvas)
-              ? rendered.rotated180Canvas
-              : rendered.croppedCanvas;
-            const encoded = encodeEphemeralIdCanvas(frontCanvas);
-            if (encoded) {
-              flatbedImages = { [sideKey]: encoded };
-            }
-            if (sideKey === 'front') {
-              portraitPhotoUrl = encodeIdPortraitPhoto(frontCanvas);
-            }
-          } finally {
-            rendered.dispose();
-          }
-        }
-      }
-      logFlatbed({
-        success: true,
-        method: (decoded.mode === 'mrz' || decoded.meta?.source === 'mrz') ? 'mrz' : (sideKey === 'front' ? 'ocr' : 'barcode'),
-      });
-      await handleScannedIdFields(decoded.fields, decoded.meta || {}, flatbedImages, {
-        portraitPhotoUrl,
-        portraitQuality: decoded.portraitQuality || null,
-        flatbedSide: sideKey,
+      logFlatbed({ success: true, method: scan.method });
+      await handleScannedIdFields(scan.fields, scan.meta, scan.images, {
+        portraitPhotoUrl: scan.portraitPhotoUrl,
+        portraitQuality: scan.portraitQuality,
+        flatbedSide: scan.sideKey,
       });
     } finally {
       flatbedDecodingRef.current = false;
       setFlatbedDecoding(false);
-      if (rgbaSnapshot) {
-        try { rgbaSnapshot.fill(0); } catch (_err) { /* ignore */ }
-      }
     }
   }, [handleScannedIdFields]);
 
@@ -731,12 +751,6 @@ export default function MembersPage() {
     }
   }, [serialSupported, anyScannerConnected, canCreateMember]);
 
-  // Lazily register cross-browser zxing-wasm camera QR fallback when ScanMemberModal opens
-  useEffect(() => {
-    if (!showScanModal) return;
-    import('../../src/lib/commander/registerQrFallback').catch(() => {});
-  }, [showScanModal]);
-
   const [batchPrinting, setBatchPrinting] = useState(false);
 
   // Keep a fresh 15-minute brief-outage offline QR verification snapshot synced
@@ -801,7 +815,7 @@ export default function MembersPage() {
       const res = await commanderFetch('/api/commander/members/scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ qr_code: raw, venue_id: venueId }),
+        body: JSON.stringify({ qr_code: raw, venue_id: venueId, accept_ticket: true }),
       });
       const json = await readJson(res).catch(() => null);
       // Only fall back to the local offline cache when the backend is genuinely unreachable
@@ -816,8 +830,43 @@ export default function MembersPage() {
         return;
       }
       const payload = apiData(json);
+      if (payload.ticket && !payload.member) {
+        setToast({ type: 'success', text: ticketSummary(payload.ticket) });
+        return;
+      }
       const scanned = payload.member;
       const milestonesAwarded = asArray(payload.milestones_awarded);
+      // Mirror check-in welcome & digital pass QR to any paired counter Desk Display (best-effort, zero first-load impact)
+      if (scanned?.id && typeof window !== 'undefined') {
+        commanderFetch(`/api/commander/desk-display/pair?venue_id=${encodeURIComponent(venueId)}`)
+          .then((pr) => (pr.ok ? readJson(pr) : null))
+          .then(async (pJson) => {
+            const pair = apiData(pJson)?.device || apiData(pJson);
+            if (!pair?.channel_key) return;
+            const [{ createDeskDisplayChannel, makeDeskSessionNonce }, supaMod] = await Promise.all([
+              import('../../src/lib/commander/deskDisplayMirror'),
+              import('../../src/lib/supabase').catch(() => ({})),
+            ]);
+            const ch = createDeskDisplayChannel({
+              venueId,
+              channelKey: pair.channel_key,
+              supabase: supaMod?.supabase || null,
+            });
+            ch.sendSnapshot({
+              mode: 'checkin',
+              session_nonce: makeDeskSessionNonce(),
+              venue_name: venueName || staff?.venue_name || '',
+              first_name: scanned.first_name || '',
+              last_name: scanned.last_name || '',
+              member_number: scanned.member_number || '',
+              membership_tier: scanned.membership_tier || '',
+              membership_status: scanned.membership_status || 'active',
+              digital_pass_url: payload.digital_pass_url || scanned.digital_pass_url || '',
+            });
+            setTimeout(() => { try { ch.close(); } catch { /* ignore */ } }, 1500);
+          })
+          .catch(() => {});
+      }
       const winbackRedeemed = payload.winback_redeemed || null;
       if (scanned) {
         const scannedName = `${scanned.first_name || ''} ${scanned.last_name || ''}`.trim() || 'Member';
@@ -870,18 +919,40 @@ export default function MembersPage() {
   }, [venueId, fetchMembers, router]);
 
   // Consume ephemeral AAMVA walk-in handoff when navigated via ?add_from_id=1 from another page
+  const addFromIdHandledRef = useRef(false);
   useEffect(() => {
-    if (!staff || !router.isReady || String(router.query?.add_from_id || '') !== '1') return;
-    const fields = consumePendingAamvaMember(staff);
-    if (fields && canCreateMember) {
+    if (!staff || !router.isReady) return;
+    if (String(router.query?.add_from_id || '') !== '1') { addFromIdHandledRef.current = false; return; }
+    if (addFromIdHandledRef.current) return; // the scan is handed over once; a re-run is not a timeout
+    addFromIdHandledRef.current = true;
+    const waitingScan = consumePendingIdScan(staff);
+    if (!waitingScan || !canCreateMember) {
+      setToast({ type: 'error', text: waitingScan ? 'Member Enrollment Is Not Available For Your Role' : 'That Scan Timed Out. Scan The ID Again.' });
+    } else {
       setSelectedMember(null);
       setShowScanModal(false);
       setOpenAddWithScanner(false);
-      setPendingScannedId({ fields, meta: {}, source: 'scanner' });
+      setPendingScannedId(waitingScan);
       setShowAddModal(true);
     }
     router.replace('/commander/members', undefined, { shallow: true }).catch(() => {});
   }, [router.isReady, router.query?.add_from_id, router, staff, canCreateMember]);
+
+  const [pendingWorldHubProfile, setPendingWorldHubProfile] = useState(null);
+
+  // Consume ephemeral World Hub profile QR handoff when navigated via ?link_hub_profile=1
+  useEffect(() => {
+    if (!staff || !router.isReady || String(router.query?.link_hub_profile || '') !== '1') return;
+    const profile = consumePendingWorldHubProfile(staff);
+    if (profile && canCreateMember) {
+      setSelectedMember(null);
+      setShowScanModal(false);
+      setOpenAddWithScanner(false);
+      setPendingWorldHubProfile(profile);
+      setShowAddModal(true);
+    }
+    router.replace('/commander/members', undefined, { shallow: true }).catch(() => {});
+  }, [router.isReady, router.query?.link_hub_profile, router, staff, canCreateMember]);
 
   const [batchPrintingCards, setBatchPrintingCards] = useState(false);
   const [pickupVerifyMode, setPickupVerifyMode] = useState(false);
@@ -963,6 +1034,7 @@ export default function MembersPage() {
     if (!venueId) return undefined;
     const onHardwareScan = async (event) => {
       if (event?.defaultPrevented) return;
+      if (showAddModalRef.current || showScanModalRef.current || idWindowOpenRef.current) return;
       const parsed = event?.detail;
       if (!parsed) return;
       if (isDriverLicenseScan(parsed) && parsed.raw) {
@@ -971,7 +1043,46 @@ export default function MembersPage() {
         handleScannedIdRecordRef.current?.(parsed.raw);
         return;
       }
-      if (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id') return;
+      if (isWorldHubProfileScan(parsed)) {
+        const ref = String(parsed.profileRef || parsed.code || '').trim();
+        if (!ref) return;
+        event.preventDefault();
+        try {
+          const res = await commanderFetch(
+            `/api/commander/members/profiles-search?q=${encodeURIComponent(ref)}&venue_id=${encodeURIComponent(venueId)}&limit=5`
+          );
+          const json = await readJson(res);
+          const profiles = asArray(apiData(json).profiles);
+          const lower = ref.toLowerCase();
+          const match = profiles.find((p) => (
+            String(p.id || '').toLowerCase() === lower || String(p.username || '').toLowerCase() === lower
+          )) || profiles[0];
+          if (!res.ok || !json?.success || !match) {
+            playScanTone('error');
+            setToast({ type: 'error', text: 'Smarter.Poker Profile Not Found' });
+            return;
+          }
+          if (match.linked_member?.id) {
+            playScanTone('success');
+            router.push(`/commander/members/${encodeURIComponent(match.linked_member.id)}`);
+            return;
+          }
+          if (canCreateMember) {
+            playScanTone('success');
+            setPendingWorldHubProfile(match);
+            setShowAddModal(true);
+            setToast({ type: 'success', text: `Linked Smarter.Poker Profile: ${match.display_full_name || match.full_name || match.display_name || match.username}` });
+          } else {
+            playScanTone('error');
+            setToast({ type: 'error', text: 'Member Enrollment Is Not Available For Your Role' });
+          }
+        } catch {
+          playScanTone('error');
+          setToast({ type: 'error', text: 'Could Not Look Up Smarter.Poker Profile' });
+        }
+        return;
+      }
+      if (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id' && parsed.kind !== 'staff_badge') return;
       const code = parsed.code || parsed.raw;
       if (!code) return;
       event.preventDefault();
@@ -1025,7 +1136,7 @@ export default function MembersPage() {
     }
     if (!venueId || wedgeScanning || trimmed === lastAutoScannedRef.current) return undefined;
     const parsed = classifyHardwareScan(trimmed);
-    if (parsed.kind !== 'member_card' || !parsed.code) return undefined;
+    if ((parsed.kind !== 'member_card' && parsed.kind !== 'staff_badge') || !parsed.code) return undefined;
     const t = setTimeout(() => {
       if (lastAutoScannedRef.current === trimmed) return;
       lastAutoScannedRef.current = trimmed;
@@ -1078,31 +1189,29 @@ export default function MembersPage() {
     // A new check-in starts clean: the previous member's league strip must
     // never sit under someone else's check-in (or a failed one).
     setCheckinLeague(null);
-    // Offline desk (2026-12-13): a check-in made while the internet is down is
-    // saved on this device and replays with the same operation ID, which the
-    // server dedupes, so the visit is counted once.
-    const operationId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : null;
-    const queueOffline = async () => {
-      const { queueOfflineCheckin, shortName } = await import('../../src/lib/commander/offlineDesk');
-      const label = shortName(m.first_name, m.last_name);
-      const queued = await queueOfflineCheckin({ memberId: m.id, operationId, name: label });
-      setToast(queued.ok
-        ? { type: 'success', text: `Check-In Saved Offline: ${label}. Will Sync When Reconnected.` }
-        : { type: 'error', text: queued.error });
-      if (queued.ok) setShowScanModal(false);
+    // The server counts this ID once, so a check-in saved offline after a lost
+    // answer is still one visit.
+    const operationId = globalThis.crypto?.randomUUID?.();
+    const saveOffline = async () => {
+      const { queueOfflineCheckin } = await import('../../src/lib/commander/offlineEnqueue');
+      const saved = await queueOfflineCheckin(m, operationId);
+      setToast(saved.ok
+        ? { type: 'success', text: 'Offline: Check-In Saved, Will Sync When Reconnected' }
+        : { type: 'error', text: saved.error });
+      if (saved.ok) setShowScanModal(false);
     };
     try {
-      if (operationId && typeof navigator !== 'undefined' && navigator.onLine === false) return await queueOffline();
+      if (navigator.onLine === false) return await saveOffline();
       let res;
       try {
         res = await commanderFetch('/api/commander/members/checkin', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ member_id: m.id, ...(operationId ? { operation_id: operationId } : {}) }),
+          body: JSON.stringify({ member_id: m.id, operation_id: operationId }),
         });
-      } catch (netErr) {
-        if (operationId && netErr?.name === 'TypeError') return await queueOffline();
-        throw netErr;
+      } catch (err) {
+        if (err?.name === 'TypeError') return await saveOffline();
+        throw err;
       }
       const json = await readJson(res);
       if (!res.ok || !json?.success) {
@@ -1140,9 +1249,9 @@ export default function MembersPage() {
 
   const handleScanWaitlist = useCallback((m) => {
     if (!m) return;
-    const memberName = `${m.first_name || ''} ${m.last_name || ''}`.trim();
     setShowScanModal(false);
-    router.push(`/commander/waitlist/desk?member=${encodeURIComponent(memberName)}&member_id=${m.id}`);
+    // The desk loads the member (name and phone) by id; no name in the address.
+    router.push(`/commander/waitlist/desk?member_id=${encodeURIComponent(m.id)}`);
   }, [router]);
 
   const handleScanViewProfile = useCallback((m) => {
@@ -1153,9 +1262,8 @@ export default function MembersPage() {
 
   const handleScanCashier = useCallback((m) => {
     if (!m) return;
-    const memberName = `${m.first_name || ''} ${m.last_name || ''}`.trim();
     setShowScanModal(false);
-    router.push(`/commander/cashier?action=addtime&member=${encodeURIComponent(memberName)}&member_id=${m.id}`);
+    router.push(`/commander/cashier?action=addtime&member_id=${encodeURIComponent(m.id)}`);
   }, [router]);
 
   const handleMemberSynced = useCallback((member) => {
@@ -1164,6 +1272,35 @@ export default function MembersPage() {
     void fetchMembers();
     broadcastChange('members');
   }, [fetchMembers]);
+
+  // Lost / Stolen Card from the Member Detail panel (vendor MemberDetailPanel
+  // shows the key only when this handler is passed). Reissuing revokes the
+  // old QR at once, so it is confirmed first and never retried on its own.
+  const handleReplaceLostCard = useCallback(async (m) => {
+    if (!m?.id || replacingCardRef.current) return;
+    const name = `${m.first_name || ''} ${m.last_name || ''}`.trim() || 'This Member';
+    const confirmed = await requestConfirm({
+      title: 'Replace Lost Or Stolen Card?',
+      message: `Issue A New Card For ${name}? The Old Card Stops Working Immediately And Any Scan Of It Shows A Revoked Alert.`,
+      confirmLabel: 'Revoke And Issue New Card',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
+    replacingCardRef.current = true;
+    try {
+      const result = await replaceLostMemberCard(commanderFetch, m.id);
+      if (!result.ok) {
+        setToast({ type: 'error', text: result.error });
+        return;
+      }
+      const updated = { ...m, ...(result.member || {}), qr_code: result.member?.qr_code || result.newQr || m.qr_code };
+      setSelectedMember((prev) => (prev && prev.id === updated.id ? { ...prev, ...updated } : prev));
+      handleMemberSynced(updated);
+      setToast({ type: 'success', text: `Old Card Revoked. New Card Issued (${result.newQr}). Print The New Card.` });
+    } finally {
+      replacingCardRef.current = false;
+    }
+  }, [requestConfirm, handleMemberSynced]);
 
   const handleMemberCreated = (newMember) => {
     if (!newMember?.id) return;
@@ -1200,6 +1337,7 @@ export default function MembersPage() {
         const settingsData = apiData(json);
         if (active && settingsData && Object.keys(settingsData).length > 0) {
           setCardPrintPrefs(hydrateMemberCardPrefsFromSettings(settingsData));
+          setMinimumAge(readIdSecurityFromSettings(settingsData).minimum_age);
         }
       })
       .catch(() => {});
@@ -1450,6 +1588,31 @@ export default function MembersPage() {
     handleMemberSynced(updatedMember);
   };
 
+  const handleOpenIdScanner = async (m) => {
+    if (!m?.id) return;
+    const cameras = await countVideoInputs();
+    setIdScannerNoCamera(cameras === 0);
+    setIdScannerMember(m);
+  };
+
+  const handleSaveScannedId = async (patch, { idImages, portraitPhotoUrl } = {}) => {
+    const target = idScannerMember;
+    if (!target?.id) return { ok: false, error: 'This Member Is No Longer Open. Open The Member And Scan Again.' };
+    const outcome = await saveMemberIdEntry(target.id, patch, {
+      idImages,
+      photoUrl: target.photo_url ? null : portraitPhotoUrl,
+    });
+    if (Object.keys(outcome.memberPatch).length > 0) {
+      handleMemberUpdated({ ...target, ...outcome.memberPatch });
+      broadcastChange('members');
+    }
+    if (outcome.ok) {
+      setIdScannerMember(null);
+      setToast({ type: 'success', text: outcome.imagesSaved ? 'ID And Pictures Saved To Club Database' : 'ID Details Saved To Club Database' });
+    }
+    return outcome;
+  };
+
   const toggleSort = (col) => {
     setPage(1);
     if (sortBy === col) {
@@ -1465,14 +1628,7 @@ export default function MembersPage() {
     if (!venueId || exporting || !canManageMembers) return;
     setExporting(true);
     try {
-      const list = await collectMemberExport(async (exportPage, limit) => {
-        // Use the visible search term even if the 300ms display debounce is pending.
-        const params = buildMembersParams({ page: exportPage, limit, search: searchInput });
-        const res = await commanderFetch(`/api/commander/members?${params}`);
-        const json = await readJson(res);
-        if (!res.ok || json?.success === false) throw new Error(extractErrText(json, 'Export Failed'));
-        return readMemberPage(json);
-      });
+      const list = await collectFilteredMembers();
       if (list.length === 0) {
         setToast({ type: 'error', text: 'No Members To Export' });
         return;
@@ -1486,14 +1642,7 @@ export default function MembersPage() {
           venue_id: venueId,
           row_count: list.length,
           format: 'csv',
-          filters: {
-            quick_filter: quickFilter,
-            compliance_filter: complianceFilter || 'none',
-            linked: linkedFilter,
-            status: statusFilter || 'all',
-            tier: tierFilter || 'all',
-            has_search: Boolean(searchInput.trim()),
-          },
+          filters: directoryFilterSummary(),
         }),
       });
       const auditJson = await readJson(auditRes);
@@ -1505,10 +1654,20 @@ export default function MembersPage() {
         return;
       }
 
+      // Earned tier and points: one venue-wide read, never one request per member.
+      let tierIndex = null;
+      if (rewardsProgram) {
+        const tiersRes = await commanderFetch(`/api/commander/memberships/member-tiers?venue_id=${encodeURIComponent(venueId)}`);
+        const tiersJson = await readJson(tiersRes);
+        if (!tiersRes.ok || tiersJson?.success === false) throw new Error(extractErrText(tiersJson, 'Could Not Load Earned Tiers For Export'));
+        tierIndex = indexMemberTiers(apiData(tiersJson)?.members);
+      }
+
       const headers = [
         'Member Number', 'First Name', 'Last Name', 'Phone', 'Email',
         'Tier', 'Account Status', 'Membership Expires', 'Time Balance (Minutes)',
         'Comp Balance', 'Total Visits', 'DOB', 'Notes',
+        ...(rewardsProgram ? ['Earned Tier', 'Reward Points'] : []),
       ];
       const lines = [headers.map(escapeCsvCell).join(',')];
       for (const m of list) {
@@ -1526,6 +1685,7 @@ export default function MembersPage() {
           m.total_visits ?? 0,
           m.date_of_birth || '',
           m.notes || '',
+          ...(rewardsProgram ? earnedTierCells(tierIndex, rewardsProgram, m.id) : []),
         ].map(escapeCsvCell).join(','));
       }
 
@@ -1590,7 +1750,7 @@ export default function MembersPage() {
                     <UserPlus className="w-4 h-4" /> Add Member
                   </SatinButton>
                 )}
-                <SatinButton variant="secondary" aria-expanded={showTools} aria-controls="member-tools" onClick={() => setShowTools(!showTools)}>
+                <SatinButton variant="secondary" aria-expanded={showTools} aria-controls="member-tools" onClick={() => setShowTools(!showTools)} className="gap-1 px-2 py-2 text-sm font-medium">
                   More Tools <ChevronDown aria-hidden="true" size={16} />
                 </SatinButton>
               </div>
@@ -1614,6 +1774,29 @@ export default function MembersPage() {
                       className="gap-1.5 px-3 py-2 text-sm font-medium"
                     >
                       {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Export CSV
+                    </SatinButton>
+                  )}
+                  {canManageMembers && (
+                    <SatinButton
+                      variant="secondary"
+                      pressed={showDuplicates}
+                      data-testid="members-duplicates-btn"
+                      aria-controls="members-duplicates"
+                      onClick={() => setShowDuplicates((v) => !v)}
+                      className="gap-1.5 px-3 py-2 text-sm font-medium"
+                    >
+                      <Users className="w-4 h-4" /> Duplicate Members
+                    </SatinButton>
+                  )}
+                  {canManageMembers && rewardsProgram && (
+                    <SatinButton
+                      variant="secondary"
+                      data-testid="members-bulk-bonus-btn"
+                      onClick={() => setShowBulkBonus(true)}
+                      disabled={!total}
+                      className="gap-1.5 px-3 py-2 text-sm font-medium"
+                    >
+                      <Award className="w-4 h-4" /> Grant Bonus Points
                     </SatinButton>
                   )}
                   <SatinButton
@@ -1686,6 +1869,11 @@ export default function MembersPage() {
 
             {/* Directory search and filters */}
             <div className="max-w-6xl mx-auto px-4 py-4 space-y-3">
+              {canManageMembers && showDuplicates && venueId && (
+                <div id="members-duplicates">
+                  <DuplicateMembersPanel venueId={venueId} />
+                </div>
+              )}
               {/* Unified Desk Hardware Ready Status Bar */}
               <div
                 data-testid="desk-hardware-ready-bar"
@@ -1861,7 +2049,8 @@ export default function MembersPage() {
                     value={searchInput}
                     onChange={(e) => setSearchInput(e.target.value)}
                     onKeyDown={handleSearchKeyDown}
-                    placeholder="Search By Name, Number, Phone, Email, Or Scan QR Code..."
+                    aria-label="Search By Name, Number, Phone, Email, Or Scan QR Code"
+                    placeholder="Search By Name"
                     className="w-full pl-10 pr-4 py-2.5 bg-[#0A1829] border border-[#445E77] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none placeholder-[#9FB3C8]"
                   />
                 </div>
@@ -1920,6 +2109,19 @@ export default function MembersPage() {
                       <option value="vip">Legacy VIP Access</option>
                     </select>
                   </label>
+                  {earnedTierOptions.length > 0 && (
+                    <label>Earned Tier
+                      <select
+                        aria-label="Filter By Earned Tier"
+                        data-testid="members-earned-tier-filter"
+                        value={earnedTierFilter}
+                        onChange={(e) => { setEarnedTierFilter(e.target.value); setPage(1); }}
+                      >
+                        <option value="">All Earned Tiers</option>
+                        {earnedTierOptions.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                      </select>
+                    </label>
+                  )}
                   <label className="cmd-member-mobile-sort">Sort Order
                     <select aria-label="Sort Order" value={`${sortBy}:${sortDir}`} onChange={event => {
                       const [field, direction] = event.target.value.split(':');
@@ -1951,7 +2153,7 @@ export default function MembersPage() {
                   {filterCount > 0 && (
                     <SatinButton
                       variant="ghost"
-                      onClick={() => { setStatusFilter(''); setTierFilter(''); setQuickFilter('all'); setComplianceFilter(''); setLinkedFilter('all'); setTestData('all'); setPage(1); }}
+                      onClick={() => { setStatusFilter(''); setTierFilter(''); setEarnedTierFilter(''); setQuickFilter('all'); setComplianceFilter(''); setLinkedFilter('all'); setTestData('all'); setPage(1); }}
                       className="px-3 py-2 text-sm font-medium"
                     >
                       Clear Filters
@@ -2267,6 +2469,7 @@ export default function MembersPage() {
             onClose={() => {
               setShowAddModal(false);
               setPendingScannedId(null);
+              setPendingWorldHubProfile(null);
               setOpenAddWithScanner(false);
             }}
             onSubmit={handleMemberCreated}
@@ -2274,12 +2477,14 @@ export default function MembersPage() {
             onOpenExistingMember={(existing) => {
               setShowAddModal(false);
               setPendingScannedId(null);
+              setPendingWorldHubProfile(null);
               setOpenAddWithScanner(false);
               if (existing) openMemberDetail(existing);
             }}
             onHandoffNavigate={(url) => {
               setShowAddModal(false);
               setPendingScannedId(null);
+              setPendingWorldHubProfile(null);
               setOpenAddWithScanner(false);
               setTimeout(() => {
                 router.push(url).catch(() => {});
@@ -2288,6 +2493,7 @@ export default function MembersPage() {
             venueId={venueId}
             venueName={venueName}
             initialIdData={pendingScannedId}
+            initialWorldHubProfile={pendingWorldHubProfile}
             initialOpenScanner={openAddWithScanner}
           />
         )}
@@ -2350,6 +2556,23 @@ export default function MembersPage() {
             </div>
           </div>
         </SatinDialog>
+        {showBulkBonus && (
+          <BulkBonusDialog
+            venueId={venueId}
+            memberCount={Number(total || 0)}
+            collectMemberIds={async () => (await collectFilteredMembers()).map((m) => m.id)}
+            filters={directoryFilterSummary()}
+            onClose={() => setShowBulkBonus(false)}
+            onGranted={(result) => {
+              setShowBulkBonus(false);
+              setToast({
+                type: 'success',
+                text: `Granted ${Number(result.points || 0).toLocaleString()} Points To ${Number(result.granted || 0).toLocaleString()} Members${result.skipped ? ` (${result.skipped} Restricted Skipped)` : ''}`,
+              });
+              broadcastChange('members');
+            }}
+          />
+        )}
         <ScanMemberModal
           isOpen={showScanModal}
           onClose={() => setShowScanModal(false)}
@@ -2364,8 +2587,31 @@ export default function MembersPage() {
             return lookupOfflineQr(venueId, rawCode);
           }}
         />
+        {idMatchChoice && (
+          <IdMatchChooserDialog
+            candidates={idMatchChoice.candidates}
+            scannedName={idMatchChoice.scannedName}
+            onChoose={(m) => { setIdMatchChoice(null); openMemberDetail(m); }}
+            onAddNew={canCreateMember ? idMatchChoice.addNew : undefined}
+            onClose={() => setIdMatchChoice(null)}
+          />
+        )}
+        {idScannerMember && (
+          <MemberIdScannerModal
+            isOpen
+            onClose={() => setIdScannerMember(null)}
+            onSave={handleSaveScannedId}
+            onCheckCamera={() => countVideoInputs()}
+            openedBecauseNoCamera={idScannerNoCamera}
+            currentIdType={idScannerMember.id_type || ''}
+            hasIdNumberOnFile={Boolean(idScannerMember.id_number || idScannerMember.id_number_masked || idScannerMember.has_id_on_file)}
+            memberName={`${idScannerMember.first_name || ''} ${idScannerMember.last_name || ''}`.trim()}
+            minimumAge={minimumAge}
+          />
+        )}
         {selectedMember && (
           <MemberDetailPanel
+            onOpenIdScanner={canCreateMember ? handleOpenIdScanner : undefined}
             member={selectedMember}
             venueName={venueName}
             canResendInvite={hasRole(staff, CASHIER_VIEW_ROLES)}
@@ -2376,6 +2622,7 @@ export default function MembersPage() {
             cardTheme={cardPrintPrefs.theme}
             onClose={closeMemberDetail}
             onUpdate={handleMemberUpdated}
+            onReplaceLostCard={canCreateMember ? handleReplaceLostCard : undefined}
             onPrintCard={async (m, opts) => {
               try {
                 const prefs = getMemberCardPrintPrefs();
@@ -2437,6 +2684,8 @@ export default function MembersPage() {
             onReleaseFaceReader={handleReleaseFaceReader}
           />
         )}
+
+        <ConfirmDialog />
 
         {/* Toast */}
         {toast && (

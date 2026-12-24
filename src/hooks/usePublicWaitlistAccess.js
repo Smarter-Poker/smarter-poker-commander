@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { waitlistGameKey } from '../lib/commander/waitlistGameChoices';
+import { PUBLIC_WAITLIST_POLL_MS } from '../lib/requestPace/publicRoomBudget.mjs';
 
 const deskOnly = { mode: 'desk' };
 
@@ -36,7 +37,7 @@ export function usePublicWaitlistDetails(venueId, profile) {
       if (!controller.signal.aborted && request === latest) setAccess({ room, ...details });
     }
     refresh();
-    const timer = setInterval(refresh, 30000);
+    const timer = setInterval(refresh, PUBLIC_WAITLIST_POLL_MS);
     return () => { controller.abort(); clearInterval(timer); };
   }, [room]);
   return room && access?.room === room ? access : deskOnly;

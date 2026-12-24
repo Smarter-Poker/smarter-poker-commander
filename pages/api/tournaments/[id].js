@@ -18,6 +18,7 @@ import { structureRejection, normalizeStructure } from '../../../src/lib/command
 // byte-identical private version, imported by nothing and free to drift - so a
 // rule tightened on create would simply not apply on update.
 import { validateTournamentPayload } from '../../../src/lib/commander/tournamentPayload';
+import { hasTournamentShotClockSettings, tournamentShotClockSettingsPatch, tournamentShotClockTransitionError } from '../../../src/lib/commander/tournamentShotClock';
 import { denyNonDirector } from '../../../src/lib/commander/tournamentRoles';
 import { validateSettingsPatch, applyTournamentSettingsPatch } from '../../../src/lib/commander/tournamentSettingsPatch';
 import { fetchTournamentToolSwitches } from '../../../src/lib/commander/tournamentToolSwitches';
@@ -27,6 +28,7 @@ import { isPreStart, refundTournamentMoney } from '../../../src/lib/commander/to
 const ACTIVE_TOURNAMENT_STATUSES = ['running', 'paused', 'final_table'];
 const CANCEL_PRE_START_ROLES = [...MANAGER_ROLES, 'dualrate'];
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { isPublicTournamentRow } from '../../../src/lib/commander/publicVisibility';
 
 let _supabase = null;
 function getSupabase() {
@@ -55,6 +57,8 @@ export default async function handler(req, res) {
   try {
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
     }
 
     const _g = await guardWriteStaff(req, res); if (!_g) return;
@@ -97,7 +101,7 @@ async function getTournament(req, res, id) {
       .from('commander_tournaments')
       .select(`
         *,
-        poker_venues (id, name, address, city, state),
+        poker_venues (id, name, address, city, state, timezone, is_active, is_suppressed, canonical_venue_id),
         commander_tournament_entries (
           id,
           player_id,
@@ -125,6 +129,10 @@ async function getTournament(req, res, id) {
     const staffCheck = await verifyStaffSession(req);
     const isVenueStaff = !!(staffCheck && staffCheck.staff &&
       String(staffCheck.staff.venue_id) === String(tournament.venue_id));
+
+    if (!isVenueStaff && !isPublicTournamentRow(tournament)) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+    }
 
     if (isVenueStaff) {
       res.setHeader('Cache-Control', 'private, no-store');
@@ -210,7 +218,7 @@ async function updateTournament(req, res, id, staff) {
     // client-sent settings blob cannot clobber the live clock state)
     const { data: existing, error: fetchError } = await getSupabase()
       .from('commander_tournaments')
-      .select('venue_id, status, max_entries, settings')
+      .select('venue_id, tournament_type, status, actual_start, max_entries, settings, updated_at')
       .eq('id', id)
       .maybeSingle();
 
@@ -238,6 +246,9 @@ async function updateTournament(req, res, id, staff) {
       }
       if (result.conflict) {
         return res.status(409).json({ success: false, error: { code: 'SETTINGS_CHANGED', message: 'The Tournament Kept Changing. Nothing Was Saved, Please Try Again' } });
+      }
+      if (result.error?.code === 'SHOT_CLOCK_LOCKED') {
+        return res.status(409).json({ success: false, error: { code: result.error.code, message: result.error.message } });
       }
       if (result.error) throw result.error;
       await logAction({ action: 'update_tournament_settings', category: 'tournament' }, {
@@ -374,20 +385,65 @@ async function updateTournament(req, res, id, staff) {
     // must never clobber the live clock, so the stored clock_state is carried
     // over into any client-sent settings blob.
     if (updates.settings !== undefined) {
+      const shotClockError = tournamentShotClockTransitionError(existing, updates.settings);
+      if (shotClockError) {
+        return res.status(409).json({ success: false, error: { code: shotClockError.code, message: shotClockError.message } });
+      }
+      if (updates.settings && typeof updates.settings === 'object' && !Array.isArray(updates.settings)) {
+        updates.settings = tournamentShotClockSettingsPatch(existing.settings, updates.settings);
+      }
       const storedClockState = (existing.settings || {}).clock_state;
       if (updates.settings && typeof updates.settings === 'object' && storedClockState !== undefined) {
         updates.settings = { ...updates.settings, clock_state: storedClockState };
       }
     }
 
-    const { data: tournament, error } = await getSupabase()
+    // This appearance setting has its own audited settings_patch. A general
+    // settings form left open on another tablet must not revert a later pick.
+    const mysterySettingsWrite = existing.tournament_type === 'mystery_bounty' && updates.settings !== undefined;
+    if (mysterySettingsWrite) {
+      if (!updates.settings || typeof updates.settings !== 'object' || Array.isArray(updates.settings)) {
+        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Settings Must Be An Object' } });
+      }
+      if (existing.settings?.mystery_chest_theme != null) {
+        updates.settings.mystery_chest_theme = existing.settings.mystery_chest_theme;
+      } else {
+        delete updates.settings.mystery_chest_theme;
+      }
+    }
+    const checkRevision = mysterySettingsWrite || hasTournamentShotClockSettings(updates.settings);
+    let write = getSupabase()
       .from('commander_tournaments')
       .update(updates)
-      .eq('id', id)
+      .eq('id', id);
+    // Starting the event must win over a stale attempt to opt it into a shot
+    // clock. The caller reloads a conflicting form instead of overwriting it.
+    if (checkRevision) write = existing.updated_at == null
+      ? write.is('updated_at', null)
+      : write.eq('updated_at', existing.updated_at);
+    const { data: tournament, error } = await write
       .select()
       .maybeSingle();
 
     if (error) throw error;
+    if (checkRevision && !tournament) {
+      return res.status(409).json({ success: false, error: { code: 'TOURNAMENT_CHANGED', message: 'The Tournament Changed. Reload Its Settings And Try Again' } });
+    }
+
+    if (updates.broadcast_to_smarter === true && tournament?.status !== 'cancelled') {
+      try {
+        const { error: venueFlagErr } = await getSupabase()
+          .from('poker_venues')
+          .update({ has_tournaments: true })
+          .eq('id', existing.venue_id)
+          .neq('has_tournaments', true);
+        if (venueFlagErr) {
+          console.warn('[tournaments/[id]] has_tournaments sync warning:', venueFlagErr.message || venueFlagErr);
+        }
+      } catch (venueFlagErr) {
+        console.warn('[tournaments/[id]] has_tournaments sync warning:', venueFlagErr?.message || venueFlagErr);
+      }
+    }
 
     // Audit log (guard: .maybeSingle() can return null even without error)
     await logAction({ action: isCancelling ? 'cancel_tournament' : 'update_tournament', category: 'tournament' }, {

@@ -6,14 +6,21 @@
  */
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaffSecondFactor, verifyManagerSession } from '../../../src/lib/commander/auth';
+import {
+  guardStaffSecondFactor,
+  invalidateCommanderStaffCache,
+  verifyManagerSession,
+} from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
+import { isDealerEligibleRole } from '../../../src/lib/commander/staffQrResolver';
+import { escapeIlikeExact } from '../../../src/lib/commander/memberQrLookup';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { validateNewStaffPin } from '../../../src/lib/commander/staffPinRules';
 import { permissionChangeRefusal } from '../../../src/lib/commander/staffPermissionRules';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { broadcastDealerRotationSync } from '../../../src/lib/commander/dealerRotationSync';
 
 let _supabase = null;
 function getSupabase() {
@@ -100,7 +107,7 @@ async function handlePatch(req, res, id) {
 
     const { data: target, error: fetchError } = await getSupabase()
       .from('commander_staff')
-      .select('id, venue_id, role, permissions, user_id, linked_user_id, display_name, qr_code, member_id')
+      .select('id, venue_id, role, permissions, is_active, user_id, linked_user_id, display_name, qr_code, member_id')
       .eq('id', id)
       .maybeSingle();
 
@@ -173,14 +180,35 @@ async function handlePatch(req, res, id) {
         });
       }
 
+      invalidateCommanderStaffCache({
+        staffId: id,
+        userId: target.user_id || target.linked_user_id,
+        venueId: target.venue_id,
+      });
+
       if (target.member_id) {
-        const { error: memberSyncError } = await getSupabase()
+        const { data: linkedMem, error: linkedMemErr } = await getSupabase()
           .from('commander_members')
-          .update({ qr_code: nextQrCode })
+          .select('id, member_type, qr_code, previous_qr_codes')
           .eq('id', target.member_id)
-          .eq('venue_id', target.venue_id);
-        if (memberSyncError) {
-          console.warn('[staff] member badge QR sync error (non-fatal):', memberSyncError.message || memberSyncError);
+          .eq('venue_id', target.venue_id)
+          .maybeSingle();
+        if (linkedMemErr) {
+          console.warn('[staff] linked member read error (non-fatal):', linkedMemErr.message || linkedMemErr);
+        } else if (linkedMem && linkedMem.member_type === 'employee') {
+          // Only overwrite qr_code on auto-created employee-only rows (never clobber a player's CMD- card)
+          const priorCodes = Array.isArray(linkedMem.previous_qr_codes) ? linkedMem.previous_qr_codes : [];
+          const nextPrior = linkedMem.qr_code && !priorCodes.includes(linkedMem.qr_code)
+            ? [...priorCodes, linkedMem.qr_code]
+            : priorCodes;
+          const { error: memberSyncError } = await getSupabase()
+            .from('commander_members')
+            .update({ qr_code: nextQrCode, previous_qr_codes: nextPrior })
+            .eq('id', target.member_id)
+            .eq('venue_id', target.venue_id);
+          if (memberSyncError) {
+            console.warn('[staff] member badge QR sync error (non-fatal):', memberSyncError.message || memberSyncError);
+          }
         }
       }
 
@@ -225,6 +253,41 @@ async function handlePatch(req, res, id) {
         success: false,
         error: { code: 'FORBIDDEN', message: 'Only Owners Can Modify Or Assign Owner Accounts' }
       });
+    }
+
+    // The same refusal DELETE makes: nobody locks themselves out by saving
+    // their own row with Active Status off (2026-12-23).
+    if (is_active === false && String(authResult.staff?.id) === String(id)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'You Cannot Deactivate Your Own Staff Account' }
+      });
+    }
+
+    // A venue always keeps an owner who can sign in: the last active one
+    // cannot be given another role (nobody left could give it back).
+    if (target.role === 'owner' && role && role !== 'owner') {
+      const { data: otherOwners, error: ownersError } = await getSupabase()
+        .from('commander_staff')
+        .select('id')
+        .eq('venue_id', target.venue_id)
+        .eq('role', 'owner')
+        .eq('is_active', true)
+        .neq('id', id)
+        .limit(1);
+      if (ownersError) {
+        console.warn('Commander staff owner check error:', ownersError);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Failed To Update Staff Member' }
+        });
+      }
+      if (!otherOwners?.length) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'LAST_OWNER', message: 'Add Another Owner Before Changing This Role' }
+        });
+      }
     }
 
     // 2026-12-08: a manager could switch any permission on for any row,
@@ -325,8 +388,135 @@ async function handlePatch(req, res, id) {
       });
     }
 
+    invalidateCommanderStaffCache({
+      staffId: id,
+      userId: staff?.user_id || staff?.linked_user_id || target.user_id || target.linked_user_id,
+      venueId: target.venue_id,
+    });
+
+    // Keep commander_dealers & auto-created employee member rows synchronized
+    // whenever staff active status, role, or display_name changes.
+    if (staff && (updates.is_active !== undefined || updates.role !== undefined || updates.display_name !== undefined)) {
+      try {
+        const sb = getSupabase();
+        const staffName = String(staff.display_name || target.display_name || '').trim();
+        if (staff.is_active === false) {
+          const { error: deactEmpErr } = await sb
+            .from('commander_dealers')
+            .update({ is_active: false })
+            .eq('venue_id', target.venue_id)
+            .eq('employee_id', id);
+          if (deactEmpErr) console.warn('[staff] deactivate dealer by employee_id warning:', deactEmpErr.message || deactEmpErr);
+          const uid = staff.user_id || staff.linked_user_id;
+          if (uid) {
+            const { error: deactUserErr } = await sb
+              .from('commander_dealers')
+              .update({ is_active: false })
+              .eq('venue_id', target.venue_id)
+              .eq('user_id', uid);
+            if (deactUserErr) console.warn('[staff] deactivate dealer by user_id warning:', deactUserErr.message || deactUserErr);
+          }
+          if (staff.member_id) {
+            const { error: suspMemErr } = await sb
+              .from('commander_members')
+              .update({ membership_status: 'suspended' })
+              .eq('id', staff.member_id)
+              .eq('venue_id', target.venue_id)
+              .eq('member_type', 'employee');
+            if (suspMemErr) console.warn('[staff] suspend employee member warning:', suspMemErr.message || suspMemErr);
+          }
+        } else if (staff.is_active !== false && isDealerEligibleRole(staff.role) && staffName) {
+          const { data: existingDealers, error: findDealerErr } = await sb
+            .from('commander_dealers')
+            .select('id, name, is_active')
+            .eq('venue_id', target.venue_id)
+            .eq('employee_id', id)
+            .limit(1);
+          if (findDealerErr) {
+            console.warn('[staff] dealer sync lookup warning:', findDealerErr.message || findDealerErr);
+          } else if (existingDealers?.[0]) {
+            const { error: updDealerErr } = await sb
+              .from('commander_dealers')
+              .update({ is_active: true, name: staffName, user_id: staff.user_id || staff.linked_user_id || null })
+              .eq('id', existingDealers[0].id)
+              .eq('venue_id', target.venue_id);
+            if (updDealerErr) console.warn('[staff] dealer sync update warning:', updDealerErr.message || updDealerErr);
+          } else {
+            const { data: byName, error: byNameErr } = await sb
+              .from('commander_dealers')
+              .select('id')
+              .eq('venue_id', target.venue_id)
+              .ilike('name', escapeIlikeExact(staffName))
+              .limit(1);
+            if (byNameErr) {
+              console.warn('[staff] dealer name lookup warning:', byNameErr.message || byNameErr);
+            } else if (byName?.[0]) {
+              const { error: linkDealerErr } = await sb
+                .from('commander_dealers')
+                .update({ is_active: true, employee_id: id, user_id: staff.user_id || staff.linked_user_id || null })
+                .eq('id', byName[0].id)
+                .eq('venue_id', target.venue_id);
+              if (linkDealerErr) console.warn('[staff] dealer link warning:', linkDealerErr.message || linkDealerErr);
+            } else {
+              const { error: insDealerErr } = await sb
+                .from('commander_dealers')
+                .insert({
+                  venue_id: target.venue_id,
+                  name: staffName,
+                  user_id: staff.user_id || staff.linked_user_id || null,
+                  employee_id: id,
+                  skill_level: 3,
+                  certified_games: ['nlh'],
+                  is_active: true,
+                });
+              if (insDealerErr) console.warn('[staff] dealer create warning:', insDealerErr.message || insDealerErr);
+            }
+          }
+          if (updates.is_active === true && staff.member_id) {
+            const { error: reactMemErr } = await sb
+              .from('commander_members')
+              .update({ membership_status: 'active' })
+              .eq('id', staff.member_id)
+              .eq('venue_id', target.venue_id)
+              .eq('member_type', 'employee');
+            if (reactMemErr) console.warn('[staff] reactivate employee member warning:', reactMemErr.message || reactMemErr);
+          }
+        } else if (updates.role !== undefined && !isDealerEligibleRole(staff.role)) {
+          // Role demoted to a non-dealer role (e.g., cashier/security): deactivate linked dealer roster row
+          const { error: demoteEmpErr } = await sb
+            .from('commander_dealers')
+            .update({ is_active: false })
+            .eq('venue_id', target.venue_id)
+            .eq('employee_id', id);
+          if (demoteEmpErr) console.warn('[staff] demote dealer by employee_id warning:', demoteEmpErr.message || demoteEmpErr);
+          const demoteUid = staff.user_id || staff.linked_user_id;
+          if (demoteUid) {
+            const { error: demoteUserErr } = await sb
+              .from('commander_dealers')
+              .update({ is_active: false })
+              .eq('venue_id', target.venue_id)
+              .eq('user_id', demoteUid);
+            if (demoteUserErr) console.warn('[staff] demote dealer by user_id warning:', demoteUserErr.message || demoteUserErr);
+          }
+          if (staffName) {
+            const { error: demoteNameErr } = await sb
+              .from('commander_dealers')
+              .update({ is_active: false })
+              .eq('venue_id', target.venue_id)
+              .is('employee_id', null)
+              .ilike('name', escapeIlikeExact(staffName));
+            if (demoteNameErr) console.warn('[staff] demote dealer by name warning:', demoteNameErr.message || demoteNameErr);
+          }
+        }
+      } catch (syncErr) {
+        console.warn('[staff] dealer/member sync warning (non-critical):', syncErr?.message || syncErr);
+      }
+    }
+
     if (authResult.staff) {
-      await logAction(AuditActions.STAFF_UPDATE, {
+      // Switching somebody off is a removal in the log, whichever button did it.
+      const removed = updates.is_active === false && target.is_active !== false;
+      await logAction(removed ? AuditActions.STAFF_REMOVE : AuditActions.STAFF_UPDATE, {
         venueId: target.venue_id,
         staffId: authResult.staff.id,
         targetId: id,
@@ -337,6 +527,9 @@ async function handlePatch(req, res, id) {
       });
     }
 
+    if (updates.is_active === false || updates.role !== undefined) {
+      await broadcastDealerRotationSync({ venueId: target.venue_id, reason: 'staff_roster_changed' });
+    }
     return res.status(200).json({
       success: true,
       data: { staff: sanitizeStaffRow(staff, updatingPin) }
@@ -418,6 +611,44 @@ async function handleDelete(req, res, id) {
       });
     }
 
+    invalidateCommanderStaffCache({
+      staffId: id,
+      userId: staff?.user_id || staff?.linked_user_id,
+      venueId: target.venue_id,
+    });
+
+    // Deactivate linked commander_dealers & auto-created employee-only member row
+    // so terminated staff can never scan in as dealer via stale roster/badge rows.
+    try {
+      const sb = getSupabase();
+      const { error: deactEmpErr } = await sb
+        .from('commander_dealers')
+        .update({ is_active: false })
+        .eq('venue_id', target.venue_id)
+        .eq('employee_id', id);
+      if (deactEmpErr) console.warn('[staff] delete dealer deactivate warning:', deactEmpErr.message || deactEmpErr);
+      const uid = staff?.user_id || staff?.linked_user_id;
+      if (uid) {
+        const { error: deactUserErr } = await sb
+          .from('commander_dealers')
+          .update({ is_active: false })
+          .eq('venue_id', target.venue_id)
+          .eq('user_id', uid);
+        if (deactUserErr) console.warn('[staff] delete dealer user_id deactivate warning:', deactUserErr.message || deactUserErr);
+      }
+      if (staff?.member_id) {
+        const { error: suspMemErr } = await sb
+          .from('commander_members')
+          .update({ membership_status: 'suspended' })
+          .eq('id', staff.member_id)
+          .eq('venue_id', target.venue_id)
+          .eq('member_type', 'employee');
+        if (suspMemErr) console.warn('[staff] delete suspend employee member warning:', suspMemErr.message || suspMemErr);
+      }
+    } catch (deactErr) {
+      console.warn('[staff] delete cascade warning (non-critical):', deactErr?.message || deactErr);
+    }
+
     if (authResult.staff) {
       await logAction(AuditActions.STAFF_REMOVE, {
         venueId: target.venue_id,
@@ -429,6 +660,7 @@ async function handleDelete(req, res, id) {
       });
     }
 
+    await broadcastDealerRotationSync({ venueId: target.venue_id, reason: 'staff_deactivated' });
     return res.status(200).json({
       success: true,
       data: { staff: sanitizeStaffRow(staff), message: 'Staff Member Deactivated' }

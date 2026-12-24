@@ -7,6 +7,7 @@
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
+const MysteryChestOverlay = dynamic(() => import('../../../../src/components/commander/MysteryChestOverlay'), { ssr: false });
 import { returnToPreviousPage } from '../../../../src/lib/commander/returnToPreviousPage';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
@@ -14,6 +15,18 @@ import { SatinButton, SatinDialog } from '../../../../src/components/commander/s
 
 const MysteryBountyDrawer = dynamic(
     () => import('../../../../src/components/commander/td/MysteryBountyDrawer'),
+    { ssr: false }
+);
+const TdLeagueContextStrip = dynamic(
+    () => import('../../../../src/components/commander/leagues/TdLeagueContextStrip'),
+    { ssr: false }
+);
+const Wave4TdOperationsPanels = dynamic(
+    () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
+    { ssr: false }
+);
+const Wave5TdOperationsPanels = dynamic(
+    () => import('../../../../src/components/commander/td/Wave5TdOperationsPanels'),
     { ssr: false }
 );
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
@@ -25,13 +38,20 @@ import {
     Trophy, Users, DollarSign, LayoutGrid, Monitor,
     Save, RefreshCw, Loader2, FileText,
     ChevronDown, AlertTriangle, Handshake, X, Coins, Ticket, Printer, ExternalLink,
-    Copy, Check, CheckCircle2, Plus, Trash2, RotateCcw, Download
+    Copy, Check, CheckCircle2, Plus, Trash2, RotateCcw, Download, Pause, Play
 } from 'lucide-react';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { calculateICM, calculateChipChop, formatPrize } from '../../../../src/lib/commander/icm-utils';
-import { calculateIcmDeal } from '../../../../src/lib/commander/tournamentAnalytics';
+import {
+    calculateIcmDeal,
+    reconcileSplitTenderSettlement,
+    buildTaxComplianceFormsSummary,
+    buildBustToCashConversionOffer,
+} from '../../../../src/lib/commander/tournamentAnalytics';
 import { calculateSatellitePayouts } from '../../../../src/lib/commander/tournamentOperationsWave3';
 import { roundPayoutsToDenomination } from '../../../../src/lib/commander/payoutRounding';
+import { mysteryPayouts } from '../../../../src/lib/commander/mysteryPayouts';
+import MysteryPayoutTotals from '../../../../src/components/commander/MysteryPayoutTotals';
 import CagePayoutsCard from '../../../../src/components/commander/tournaments/CagePayoutsCard';
 import { isEntryPaid, entryPayoutStatus } from '../../../../src/lib/commander/payoutPayments';
 import { assessW2G, entryTotalInvested, W2G_NET_THRESHOLD } from '../../../../src/lib/commander/taxEvents';
@@ -41,6 +61,8 @@ import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../..
 import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../../../src/lib/commander/hardwareWedge';
 import { playScanTone, recordScanTelemetry } from '../../../../src/lib/commander/scanFeedback';
 import { getVenueId } from '../../../../src/lib/commander/clientAuth';
+import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
+import { recordedDealAmount } from '../../../../src/lib/commander/recordedDeal';
 
 const NAV_ITEMS = [
     { key: 'control', label: 'Control', path: '' },
@@ -99,6 +121,8 @@ export default function TDPayouts() {
     const [denomination, setDenomination] = useState(null);
     const [savingDenom, setSavingDenom] = useState(false);
     const [downloadingTaxPacket, setDownloadingTaxPacket] = useState(false);
+    const [clockPaused, setClockPaused] = useState(false);
+    const [clockToggleBusy, setClockToggleBusy] = useState(false);
 
     const [toast, setToast] = useState(null);
     const [scannedPayoutEntryId, setScannedPayoutEntryId] = useState(null);
@@ -115,25 +139,35 @@ export default function TDPayouts() {
         const safeOpts = signal instanceof AbortSignal ? { signal } : {};
         try {
             const denomParam = denomination === null ? '' : `&denomination=${denomination}`;
-            const [payoutRes, tournamentRes, entriesRes] = await Promise.all([
+            const [payoutRes, tournamentRes, entriesRes, clockRes] = await Promise.all([
                 commanderFetch(`/api/commander/tournaments/${tournamentId}/payout?mode=calculate${denomParam}`, safeOpts),
                 commanderFetch(`/api/commander/tournaments/${tournamentId}`, safeOpts).catch(() => null),
                 commanderFetch(`/api/commander/tournaments/${tournamentId}/entries`, safeOpts).catch(() => null),
+                commanderFetch(`/api/commander/tournaments/${tournamentId}/clock`, safeOpts).catch(() => null),
             ]);
 
-            const [json, tJson, entriesJson] = await Promise.all([
+            const [json, tJson, entriesJson, clockJson] = await Promise.all([
                 readJson(payoutRes),
                 tournamentRes ? readJson(tournamentRes) : Promise.resolve(null),
                 entriesRes ? readJson(entriesRes) : Promise.resolve(null),
+                clockRes ? readJson(clockRes) : Promise.resolve(null),
             ]);
 
+            let loadedStatus = null;
             if (tJson && !apiFailed(tournamentRes, tJson)) {
                 const tData = apiData(tJson);
                 const tObj = asObject(tData.tournament && typeof tData.tournament === 'object' ? tData.tournament : tData);
                 if (tObj.id || tObj.name) {
                     setTournamentInfo(tObj);
-                    setTournamentStatus(tObj.status || null);
+                    loadedStatus = tObj.status || null;
+                    setTournamentStatus(loadedStatus);
                 }
+            }
+            if (clockJson && clockRes?.ok && clockJson?.success) {
+                const cInfo = asObject(apiData(clockJson).clock);
+                setClockPaused(Boolean(cInfo.isPaused || loadedStatus === 'paused'));
+            } else if (loadedStatus) {
+                setClockPaused(loadedStatus === 'paused');
             }
 
             if (entriesJson && !apiFailed(entriesRes, entriesJson)) {
@@ -151,14 +185,12 @@ export default function TDPayouts() {
                     setDenomination(Number(payload.denomination) || 1);
                 }
                 const initial = {};
+                // A recorded share belongs to the player, not to the place: the
+                // deal lists players in chip order, so reading it by place put
+                // one player's money against another once the finish differed.
                 asArray(payload.calculated_payouts).forEach(p => {
-                    initial[p.position] = p.amount;
+                    initial[p.position] = p.recorded_amount ?? recordedDealAmount(payload.final_payouts, p) ?? p.amount;
                 });
-                if (Array.isArray(payload.final_payouts)) {
-                    payload.final_payouts.forEach(p => {
-                        initial[p.position] = p.amount;
-                    });
-                }
                 setOverrides(initial);
             }
         } catch (err) {
@@ -189,15 +221,10 @@ export default function TDPayouts() {
         if (!tournamentId) return;
         setSavingDenom(true);
         try {
-            const currentRes = await commanderFetch(`/api/commander/tournaments/${tournamentId}`, {}).catch(() => null);
-            const currentJson = currentRes ? await readJson(currentRes) : null;
-            const currentData = apiData(currentJson);
-            const existingTournament = asObject(currentData.tournament || currentData);
-            const existingSettings = asObject(existingTournament.settings);
             const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}`, {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ settings: { ...existingSettings, payout_denomination: next } })
+                body: JSON.stringify({ settings_patch: { payout_denomination: next } })
             });
             const json = await readJson(res);
             if (!res.ok || !json?.success) {
@@ -273,6 +300,70 @@ export default function TDPayouts() {
         router.push(`/commander/td/${tournamentId}${path}`);
     };
 
+    const isClockCurrentlyPaused = Boolean(clockPaused || tournamentStatus === 'paused');
+
+    const handleToggleDealClock = useCallback(async () => {
+        if (!tournamentId || clockToggleBusy) return;
+        const action = isClockCurrentlyPaused ? 'resume' : 'pause';
+        setClockToggleBusy(true);
+        try {
+            const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/clock`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action,
+                    ...(action === 'pause'
+                        ? {
+                            reason: 'ICM / Deal Discussion',
+                            pause_reason: 'ICM / Deal Discussion',
+                            client_paused_at: new Date().toISOString(),
+                            idempotency_key: `payouts-deal-${tournamentId}-${Date.now()}`,
+                        }
+                        : {}),
+                }),
+            });
+            const json = await readJson(res);
+            if (!res.ok || !json?.success) {
+                setToast({
+                    type: 'error',
+                    text: extractError(json, `Could Not ${action === 'pause' ? 'Pause' : 'Resume'} Tournament Clock.`),
+                });
+                return;
+            }
+            const nextPaused = action === 'pause';
+            setClockPaused(nextPaused);
+            if (nextPaused) {
+                setTournamentStatus('paused');
+                const vid = tournamentInfo?.venue_id || getVenueId();
+                if (vid) {
+                    commanderFetch('/api/commander/displays/takeover', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            action: 'announce_audio',
+                            venue_id: vid,
+                            clip_key: 'deal_discussion',
+                            message: 'Clock Paused For Deal Discussion.',
+                            chime: true,
+                        }),
+                    }).catch(() => {});
+                }
+            } else if (tournamentStatus === 'paused') {
+                setTournamentStatus('running');
+            }
+            broadcastChange('tournaments');
+            setToast({
+                type: 'success',
+                text: nextPaused ? 'Clock Paused For Deal Discussion.' : 'Tournament Clock Resumed.',
+            });
+        } catch (err) {
+            console.warn('Deal clock toggle error:', err);
+            setToast({ type: 'error', text: 'Could Not Update Tournament Clock.' });
+        } finally {
+            setClockToggleBusy(false);
+        }
+    }, [tournamentId, clockToggleBusy, isClockCurrentlyPaused, tournamentInfo?.venue_id, tournamentStatus]);
+
     const handleDownloadTournamentTaxPacket = async () => {
         if (!tournamentId || downloadingTaxPacket) return;
         setDownloadingTaxPacket(true);
@@ -323,9 +414,9 @@ export default function TDPayouts() {
         .map(e => ({
             entry_id: e.id,
             player_id: e.player_id || null,
-            member_id: e.member_id || null,
+            member_id: e.member_id || e.metadata?.member_id || null,
             tournament_name: tournamentInfo?.name || 'Tournament',
-            player_name: e.profiles?.display_name || e.player_name || 'Player',
+            player_name: entryPlayerName(e),
             position: Number(e.payout_position) || Number(e.finish_position) || null,
             amount: Number(e.payout_amount) || 0,
             invested: entryTotalInvested(tournamentInfo, e),
@@ -465,9 +556,10 @@ export default function TDPayouts() {
             ? bountyPerEntry * ((Number(calcData?.total_entries) || 0) + (Number(calcData?.total_rebuys) || 0))
             : 0);
     const isBountyEvent = effectiveBountyPool > 0 || isPKO || isMysteryBounty || tournamentType === 'bounty';
+    const mysteryRows = useMemo(() => isMysteryBounty ? mysteryPayouts(entries) : [], [isMysteryBounty, entries]);
     const totalBountiesPaid = useMemo(
-        () => (entries || []).reduce((sum, e) => sum + (Number(e.bounty_winnings ?? e.metadata?.bounty_winnings) || 0), 0),
-        [entries]
+        () => (isMysteryBounty ? mysteryRows : entries).reduce((sum, e) => sum + (Number(e.bounty_winnings ?? e.metadata?.bounty_winnings) || 0), 0),
+        [isMysteryBounty, mysteryRows, entries]
     );
     const backHref = tournamentId ? `/commander/td/${tournamentId}` : '/commander/tournaments';
 
@@ -509,6 +601,7 @@ export default function TDPayouts() {
 
     return (
         <CommanderLayout title="Payouts" backHref={backHref}>
+      {isMysteryBounty && <MysteryChestOverlay tournamentId={tournamentId} role="director" request={commanderFetch} />}
             <SEOHead title="TD Payouts" noindex={true} />
             <div className="min-h-screen bg-[#040D18] pb-24">
                 {/* Header */}
@@ -529,6 +622,24 @@ export default function TDPayouts() {
                                 {diff > 0 ? `+${formatMoney(diff)} Over` : `${formatMoney(Math.abs(diff))} Short`}
                             </span>
                         )}
+                        {!['completed', 'cancelled'].includes(String(tournamentStatus || '').toLowerCase()) && (
+                            <SatinButton
+                                variant={isClockCurrentlyPaused ? 'primary' : 'danger'}
+                                onClick={handleToggleDealClock}
+                                disabled={clockToggleBusy}
+                                data-testid="payouts-deal-clock-toggle"
+                                className="min-h-[44px] px-3 py-2 rounded-xl text-white text-xs font-semibold flex items-center gap-1.5 active:scale-95 disabled:opacity-50"
+                            >
+                                {clockToggleBusy ? (
+                                    <Loader2 className="w-4 h-4 animate-spin" />
+                                ) : isClockCurrentlyPaused ? (
+                                    <Play className="w-4 h-4" />
+                                ) : (
+                                    <Pause className="w-4 h-4" />
+                                )}
+                                {isClockCurrentlyPaused ? 'Resume Clock' : 'Pause Clock For Deal Discussion'}
+                            </SatinButton>
+                        )}
                         <SatinButton variant="secondary" onClick={() => setShowDealCalc(true)}
                             className="min-h-[44px] px-3 py-2 rounded-xl text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5 active:scale-95">
                             <Handshake className="w-4 h-4" /> ICM Deal
@@ -542,6 +653,18 @@ export default function TDPayouts() {
                 </PageBar>
 
                 <div className="max-w-2xl mx-auto px-4 py-4 space-y-4">
+                    {tournamentInfo && (
+                        <TdLeagueContextStrip
+                            tournament={tournamentInfo}
+                            mode="payouts"
+                            fieldSize={calcData?.total_entries || entries.length}
+                            payingPlaces={asArray(calcData?.calculated_payouts).length || 3}
+                            playersRemaining={
+                                entries.filter((e) => ['seated', 'active', 'bagged'].includes(e?.status) && !e?.finish_position).length
+                            }
+                        />
+                    )}
+
                     {/* Prize Pool Summary */}
                     <div className="grid grid-cols-3 gap-3">
                         <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-3 text-center">
@@ -688,11 +811,13 @@ export default function TDPayouts() {
                                 {isPKO
                                     ? `Starting Head Bounty ${formatMoney(calcData.pko_starting_bounty || bountyPerEntry)} Held Out Of Main Ladder (50% Cash Knockout, 50% Added To Eliminator Head).`
                                     : isMysteryBounty
-                                        ? 'Mystery Bounty Pool Is Held Separately From The Regular Payout Ladder And Paid Via Envelope Draws.'
+                                        ? <><span>Bounty Winnings</span> · <span>Paid At Table</span></>
                                         : `Held Out Of The Regular Prize Pool And Paid On Knockouts (${formatMoney(bountyPerEntry)} Per Entry).`}
                             </p>
                         </div>
                     )}
+
+                    {isMysteryBounty && <MysteryPayoutTotals rows={mysteryRows} currency={tournamentInfo?.settings?.currency} />}
 
                     {/* Denomination Rounding */}
                     <div className="bg-[#0A1829] rounded-xl border border-[#445E77] px-4 py-3">
@@ -818,6 +943,11 @@ export default function TDPayouts() {
                                     {formatMoney(totalOverridden)}
                                 </span>
                             </div>
+                            {Number(calcData?.saved_for_first) > 0 && (
+                                <p className="text-xs text-[#BDD0E2] mt-1">
+                                    Plus {formatMoney(calcData.saved_for_first)} Saved To Play For 1st Place. It Is Paid To Whoever Wins.
+                                </p>
+                            )}
                             {Math.abs(diff) > 0 && (
                                 <p className="text-xs text-[#BDD0E2] mt-1">
                                     {diff > 0 ? `${formatMoney(diff)} Over Prize Pool` : `${formatMoney(Math.abs(diff))} Remaining`}
@@ -833,7 +963,7 @@ export default function TDPayouts() {
                                 <div className="flex items-center gap-2">
                                     <AlertTriangle className="w-4 h-4 text-[#EF4444] flex-shrink-0" />
                                     <h3 className="text-xs font-bold text-[#EF4444] uppercase tracking-wider">
-                                        W-2G Required (Net Over {formatMoney(W2G_NET_THRESHOLD)})
+                                        W-2G Required (Net {formatMoney(W2G_NET_THRESHOLD)} Or More)
                                     </h3>
                                 </div>
                                 <div className="flex items-center gap-2 flex-wrap justify-end">
@@ -882,6 +1012,28 @@ export default function TDPayouts() {
                             </p>
                         </div>
                     )}
+
+                    {/* Wave 4: ITM Bust-to-Cage Express Queue, Split-Tender Payouts & IRS Form W-2G / 1042-S / 5754 Split */}
+                    <Wave4TdOperationsPanels
+                        mode="payouts"
+                        tournamentId={tournamentId}
+                        tournament={tournamentInfo}
+                        cageRows={cageRows}
+                        onFocusEntry={(eid) => setScannedPayoutEntryId({ id: String(eid), nonce: Date.now() })}
+                        onRefresh={async () => { await fetchPayouts(); broadcastChange('tournaments'); }}
+                        onToast={setToast}
+                    />
+
+                    {/* Wave 5: Final-Table Deal / Chop Negotiation Suite & Form 5754 Action-Swap Registry */}
+                    <Wave5TdOperationsPanels
+                        mode="payouts"
+                        tournamentId={tournamentId}
+                        tournament={tournamentInfo}
+                        entries={entries}
+                        remainingPayouts={calcData?.payouts || []}
+                        wave5DealData={calcData}
+                        onToast={setToast}
+                    />
 
                     {/* Cage window: money actually leaving the drawer */}
                     <CagePayoutsCard
@@ -957,6 +1109,9 @@ export default function TDPayouts() {
                         calcData={calcData}
                         overrides={overrides}
                         setToast={setToast}
+                        isClockPaused={isClockCurrentlyPaused}
+                        clockToggleBusy={clockToggleBusy}
+                        onToggleDealClock={handleToggleDealClock}
                         onClose={() => setShowDealCalc(false)}
                         onApplied={async () => { await fetchPayouts(); broadcastChange('tournaments'); }}
                     />
@@ -1021,7 +1176,7 @@ const DEAL_MODES = [
 
 const SAVE_FOR_FIRST_PRESETS = [0, 5, 10];
 
-function DealCalculator({ tournamentId, tournamentName, tournamentInfo, calcData, overrides, setToast, onClose, onApplied }) {
+function DealCalculator({ tournamentId, tournamentName, tournamentInfo, calcData, overrides, setToast, isClockPaused, clockToggleBusy, onToggleDealClock, onClose, onApplied }) {
     const [players, setPlayers] = useState(null);
     const [mode, setMode] = useState('icm');
     const [moneyInput, setMoneyInput] = useState('');
@@ -1065,7 +1220,9 @@ function DealCalculator({ tournamentId, tournamentName, tournamentInfo, calcData
                 setPlayers(remaining);
                 const slots = asArray(calcData?.calculated_payouts).filter(p => p.position <= remaining.length);
                 const prefill = slots.reduce((sum, p) => sum + (overrides?.[p.position] !== undefined ? overrides[p.position] : (p.amount || 0)), 0);
-                setMoneyInput(prefill > 0 ? String(Math.round(prefill)) : '');
+                // A deal made again before 1st is decided splits the saved money too.
+                const pool = prefill + (Number(calcData?.saved_for_first) || 0);
+                setMoneyInput(pool > 0 ? String(Math.round(pool)) : '');
             } catch (err) {
                 console.warn('Deal calc floor fetch:', err);
                 if (!cancelled) setPlayers([]);
@@ -1123,12 +1280,10 @@ function DealCalculator({ tournamentId, tournamentName, tournamentInfo, calcData
         if (n === 0 || money <= 0) return [];
         const base = (dealCalc.players || []).map((p) => Number(p.dealAmount) || 0);
         if (dealDenomination > 1 && base.length > 0) {
-            const withReserve = base.map((a, i) => a + (i === 0 ? reserve : 0));
-            const rounded = roundPayoutsToDenomination(withReserve, money, dealDenomination).amounts;
-            return rounded.map((a, i) => a - (i === 0 ? reserve : 0));
+            return roundPayoutsToDenomination(base, chopAmount, dealDenomination).amounts;
         }
         return base;
-    }, [n, money, dealCalc.players, dealDenomination, reserve]);
+    }, [n, money, chopAmount, dealCalc.players, dealDenomination]);
 
     const amounts = (players || []).map((_, i) => (
         customAmounts[i] !== undefined ? customAmounts[i] : (calculatedAmounts[i] || 0)
@@ -1137,7 +1292,6 @@ function DealCalculator({ tournamentId, tournamentName, tournamentInfo, calcData
     const allocatedChopSum = amounts.reduce((s, a) => s + (Number(a) || 0), 0);
     const poolVariance = allocatedChopSum - chopAmount;
     const poolSumValid = money > 0 && poolVariance === 0;
-    const paidAmounts = amounts.map((a, i) => (Number(a) || 0) + (i === 0 ? reserve : 0));
 
     const canApply = n > 0 && money > 0 && poolSumValid && !applying && players.every(p => p.entry_id);
 
@@ -1205,7 +1359,7 @@ td.date { width: 14%; }
   </thead>
   <tbody>${rowsHtml}</tbody>
 </table>
-<p class="terms">By Signing Above, Each Player Agrees To The Prize Pool Distribution Shown Above As Full And Final Settlement Of The Chopped Prize Pool${reserve > 0 ? `, With $${reserve.toLocaleString()} (${saveForFirstPct}%) Saved To Be Played Out For 1st Place` : ''}. ${dealDenomination > 1 ? `Amounts Are Rounded To $${dealDenomination.toLocaleString()} Notes And Match Cage Payouts.` : 'Amounts Match Exact Cage Payouts.'} All Payouts Over $5,000 Net Profit Are Subject To IRS W-2G Tax Reporting.</p>
+<p class="terms">By Signing Above, Each Player Agrees To The Prize Pool Distribution Shown Above As Full And Final Settlement Of The Chopped Prize Pool${reserve > 0 ? `, With $${reserve.toLocaleString()} (${saveForFirstPct}%) Saved To Be Played Out For 1st Place` : ''}. ${dealDenomination > 1 ? `Amounts Are Rounded To $${dealDenomination.toLocaleString()} Notes And Match Cage Payouts.` : 'Amounts Match Exact Cage Payouts.'} All Payouts Of $5,000 Or More Net Profit Are Subject To IRS W-2G Tax Reporting.</p>
 <div class="td-sign">
   <div>Tournament Director Signature</div>
   <div>Floor / Cage Witness Signature</div>
@@ -1226,36 +1380,27 @@ td.date { width: 14%; }
                 player_name: p.name,
                 chips: p.chips,
                 position: i + 1,
-                amount: paidAmounts[i] || 0,
-                deal_amount: amounts[i] || 0,
+                amount: amounts[i] || 0,
             }));
-            let res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/payout`, {
-                method: 'POST',
+            // One request: the shares, what was agreed, and the money left to
+            // play for are recorded together or refused together.
+            const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/payout`, {
+                method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    action: 'apply_deal',
-                    mode,
-                    save_for_first_pct: saveForFirstPct,
-                    saved_for_first: reserve,
-                    denomination: dealDenomination,
                     payouts,
-                    deal_payouts: payouts,
+                    deal_only: true,
+                    denomination: dealDenomination,
+                    deal: { mode, saved_for_first: reserve },
                 }),
             });
-            let json = await readJson(res);
-            // Graceful fallback to legacy PUT if server only accepts PUT deal_only
-            if (!res.ok && res.status === 400) {
-                res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/payout`, {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ payouts, deal_only: true, denomination: dealDenomination }),
-                });
-                json = await readJson(res);
-            }
+            const json = await readJson(res);
             if (res.ok && json?.success) {
                 const payload = apiData(json);
                 const adj = asArray(payload.rounding_adjustments);
-                if (adj.length > 0) {
+                if (payload.deal_recorded === false) {
+                    setToast({ type: 'error', text: payload.message || 'The Deal Was Not Fully Recorded. Apply It Again.' });
+                } else if (adj.length > 0) {
                     const denom = payload.denomination || 1;
                     const detail = adj
                         .map(a => `${ordinal(a.position)} ${formatMoney(a.from)} To ${formatMoney(a.to)}`)
@@ -1301,11 +1446,29 @@ td.date { width: 14%; }
                             <p className="text-xs text-[#9FB3C8]">{n} Player{n === 1 ? '' : 's'} Remaining</p>
                         </div>
                     </div>
-                    <SatinButton variant="secondary" onClick={onClose} disabled={applying} aria-label="Close Deal Calculator"
-                        className="w-11 h-11 rounded-full flex items-center justify-center active:bg-[#0D192E]">
-                        <X className="w-5 h-5 text-[#F2F7FF]" />
-                    </SatinButton>
+                        <SatinButton variant="secondary" onClick={onClose} disabled={applying} aria-label="Close Deal Calculator"
+                            className="w-11 h-11 rounded-full flex items-center justify-center active:bg-[#0D192E]">
+                            <X className="w-5 h-5 text-[#F2F7FF]" />
+                        </SatinButton>
                 </div>
+                {onToggleDealClock && (
+                    <div className="px-5 py-2.5 border-b border-[#445E77] flex items-center justify-between gap-2 flex-wrap">
+                        <span className="text-xs font-semibold text-[#BDD0E2]">
+                            {isClockPaused ? 'Clock Frozen For Deal Discussion' : 'Pause Tournament Clock While Negotiating Chop'}
+                        </span>
+                        <SatinButton
+                            variant={isClockPaused ? 'primary' : 'danger'}
+                            size="sm"
+                            disabled={clockToggleBusy}
+                            data-testid="deal-modal-clock-toggle"
+                            onClick={onToggleDealClock}
+                            className="min-h-[36px] px-3 rounded-lg text-white text-xs font-bold flex items-center gap-1.5"
+                        >
+                            {clockToggleBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : isClockPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+                            {isClockPaused ? 'Resume Clock' : 'Pause Clock For Deal Discussion'}
+                        </SatinButton>
+                    </div>
+                )}
 
                 <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
                     {players === null ? (
@@ -1381,7 +1544,7 @@ td.date { width: 14%; }
                                 {players.map((p, i) => {
                                     const agreedAmt = amounts[i] || 0;
                                     const invested = entryTotalInvested(tournamentInfo, p);
-                                    const rowW2g = assessW2G({ grossPayout: agreedAmt + (i === 0 ? reserve : 0), totalInvested: invested });
+                                    const rowW2g = assessW2G({ grossPayout: agreedAmt, totalInvested: invested });
                                     return (
                                         <div key={p.entry_id || `${p.name}-${i}`} className="px-3.5 py-3 flex items-center gap-3">
                                             <span className="w-7 h-7 rounded-full bg-[#0D192E] text-[#F2F7FF] flex items-center justify-center text-xs font-bold flex-shrink-0">{i + 1}</span>
@@ -1426,7 +1589,7 @@ td.date { width: 14%; }
 
                             {reserve > 0 && (
                                 <p className="text-xs text-[#F2F7FF]">
-                                    Plus {formatMoney(reserve)} ({saveForFirstPct}%) Saved To Play For 1st Place.
+                                    Plus {formatMoney(reserve)} ({saveForFirstPct}%) Saved To Play For 1st Place. It Is Paid To Whoever Wins.
                                 </p>
                             )}
 
@@ -1494,7 +1657,7 @@ function InlineDealCalculatorPanel({ tournamentName, entries, calcData, override
             .filter(e => !e.finish_position && ['active', 'seated', 'bagged'].includes(e.status))
             .map((e, idx) => ({
                 id: String(e.id || `live-${idx}`),
-                name: e.profiles?.display_name || e.player_name || `Player ${idx + 1}`,
+                name: entryPlayerName(e, undefined, `Player ${idx + 1}`),
                 chips: Math.max(0, Number(e.current_chips) || 0)
             }))
             .sort((a, b) => b.chips - a.chips);

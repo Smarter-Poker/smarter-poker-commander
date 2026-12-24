@@ -20,6 +20,7 @@ import { useConfirmAction } from '../../../../src/components/commander/shared/Co
 import { Save, Plus, Trash2, Clock, DollarSign, Coffee, Loader2, Settings, Check, ArrowLeft, AlertTriangle, AlertCircle, ShieldCheck, BookmarkPlus, Vault } from 'lucide-react';
 import { validateBlindStructure, normalizeStructure } from '../../../../src/lib/commander/structureValidation';
 import BlindStructureEditor from '../../../../src/components/commander/tournaments/BlindStructureEditor';
+import MysteryChestThemePicker from '../../../../src/components/commander/MysteryChestThemePicker';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { getStaffSession } from '../../../../src/lib/commander/clientAuth';
@@ -30,6 +31,7 @@ import { apiData, asArray, asObject, readJson } from '../../../../src/lib/comman
 import useVenueTimeZone from '../../../../src/hooks/useVenueTimeZone';
 import { tournamentStartLabel } from '../../../../src/lib/commander/tournamentSchedule';
 import { SatinPanel, SatinButton } from '../../../../src/components/commander/shared/Satin';
+import { tournamentShotClockEnableLocked } from '../../../../src/lib/commander/tournamentShotClock';
 import {
   normalizeShotClockConfig,
   buildShotClockSettingsPatch,
@@ -38,6 +40,8 @@ import {
   PAYOUT_CURVE_PRESETS,
   getDefaultRedrawLevels,
   getDefaultPayoutPreset,
+  JURISDICTION_COMPLIANCE_PRESETS,
+  applyJurisdictionCompliancePreset,
 } from '../../../../src/lib/commander/tournamentAnalytics';
 
 function parseKeepApartGroupsInput(raw) {
@@ -403,6 +407,7 @@ export default function TournamentSettings() {
   const [shotClockEnabled, setShotClockEnabled] = useState(false);
   const [shotClockSeconds, setShotClockSeconds] = useState(30);
   const [shotClockTimeBanks, setShotClockTimeBanks] = useState(6);
+  const [shotClockTimeBankSeconds, setShotClockTimeBankSeconds] = useState(30);
   const [tableMax, setTableMax] = useState(9);
   const [currency, setCurrency] = useState('USD');
   const [payoutPreset, setPayoutPreset] = useState('flat_club_daily');
@@ -423,6 +428,11 @@ export default function TournamentSettings() {
   const [lowStackBbWarning, setLowStackBbWarning] = useState('10');
   const [satelliteTargetSeatCost, setSatelliteTargetSeatCost] = useState('');
   const [keepApartGroupsInput, setKeepApartGroupsInput] = useState('');
+  const [jurisdictionPreset, setJurisdictionPreset] = useState('');
+  const [freerollMinCashHours, setFreerollMinCashHours] = useState('0');
+  const [freerollDiscountTierHours, setFreerollDiscountTierHours] = useState('0');
+  const [freerollStrictOnly, setFreerollStrictOnly] = useState(false);
+  const [bubbleProtectionEnabled, setBubbleProtectionEnabled] = useState(false);
   const [settingsBlob, setSettingsBlob] = useState({});
   const [payoutDenomination, setPayoutDenomination] = useState(5);
   const [bountyAmount, setBountyAmount] = useState('');
@@ -541,6 +551,7 @@ export default function TournamentSettings() {
       setShotClockEnabled(normSc.enabled);
       setShotClockSeconds(normSc.seconds);
       setShotClockTimeBanks(normSc.time_bank_chips);
+      setShotClockTimeBankSeconds(normSc.time_bank_seconds);
       const hydratedTableMax = Number(blob.table_max) || 9;
       setTableMax(hydratedTableMax);
       setCurrency(blob.currency || 'USD');
@@ -579,6 +590,19 @@ export default function TournamentSettings() {
       const satSeatCost = blob.target_seat_cost ?? blob.satellite_target_seat_cost ?? blob.satellite?.seat_value;
       setSatelliteTargetSeatCost(satSeatCost != null ? String(satSeatCost) : '');
       setKeepApartGroupsInput(formatKeepApartGroupsInput(blob.keep_apart_groups));
+      setJurisdictionPreset(blob.jurisdiction_preset || '');
+      setFreerollMinCashHours(
+        blob.freeroll_qualification?.min_cash_hours != null
+          ? String(blob.freeroll_qualification.min_cash_hours)
+          : '0'
+      );
+      setFreerollDiscountTierHours(
+        blob.freeroll_qualification?.discount_tier_hours != null
+          ? String(blob.freeroll_qualification.discount_tier_hours)
+          : '0'
+      );
+      setFreerollStrictOnly(Boolean(blob.freeroll_qualification?.strict_qualification_only));
+      setBubbleProtectionEnabled(Boolean(blob.bubble_protection_enabled));
       setPayoutDenomination(
         blob.payout_denomination === undefined || blob.payout_denomination === null
           ? 5
@@ -750,6 +774,7 @@ export default function TournamentSettings() {
       enabled: shotClockEnabled,
       seconds: shotClockSeconds,
       time_bank_chips: shotClockTimeBanks,
+      time_bank_seconds: shotClockTimeBankSeconds,
     }));
 
     const safeTableMax = Math.max(6, Math.min(10, parseInt(tableMax, 10) || 9));
@@ -806,6 +831,19 @@ export default function TournamentSettings() {
       if (next.satellite_target_seat_cost !== undefined) delete next.satellite_target_seat_cost;
     }
     next.keep_apart_groups = parseKeepApartGroupsInput(keepApartGroupsInput);
+
+    if (jurisdictionPreset) {
+      Object.assign(next, applyJurisdictionCompliancePreset(jurisdictionPreset, {}));
+    } else if (next.jurisdiction_preset !== undefined) {
+      delete next.jurisdiction_preset;
+    }
+    next.freeroll_qualification = {
+      ...(next.freeroll_qualification || {}),
+      min_cash_hours: Math.max(0, parseFloat(freerollMinCashHours) || 0),
+      discount_tier_hours: Math.max(0, parseFloat(freerollDiscountTierHours) || 0),
+      strict_qualification_only: Boolean(freerollStrictOnly),
+    };
+    next.bubble_protection_enabled = Boolean(bubbleProtectionEnabled);
 
     const denom = Number(payoutDenomination) || 1;
     next.payout_denomination = denom > 1 ? denom : 1;
@@ -984,6 +1022,7 @@ export default function TournamentSettings() {
     setShotClockEnabled(tplSc.enabled);
     setShotClockSeconds(tplSc.seconds);
     setShotClockTimeBanks(tplSc.time_bank_chips);
+    setShotClockTimeBankSeconds(tplSc.time_bank_seconds);
 
     const nextTableMax = Number(tpl.table_max ?? tplSettings.table_max ?? 9) || 9;
     setTableMax(nextTableMax);
@@ -1008,6 +1047,19 @@ export default function TournamentSettings() {
     setEarlyBirdCutoffLevel(eb?.cutoff_level != null ? String(eb.cutoff_level) : '1');
     const tr = tpl.tda_rules || tplSettings.tda_rules || null;
     setBbaPrecedence(tr?.bba_precedence === 'ante_first' ? 'ante_first' : 'bb_first');
+    setJurisdictionPreset(tplSettings.jurisdiction_preset || '');
+    setFreerollMinCashHours(
+      tplSettings.freeroll_qualification?.min_cash_hours != null
+        ? String(tplSettings.freeroll_qualification.min_cash_hours)
+        : '0'
+    );
+    setFreerollDiscountTierHours(
+      tplSettings.freeroll_qualification?.discount_tier_hours != null
+        ? String(tplSettings.freeroll_qualification.discount_tier_hours)
+        : '0'
+    );
+    setFreerollStrictOnly(Boolean(tplSettings.freeroll_qualification?.strict_qualification_only));
+    setBubbleProtectionEnabled(Boolean(tplSettings.bubble_protection_enabled));
     if (tplSettings.payout_denomination != null) {
       setPayoutDenomination(Number(tplSettings.payout_denomination) || 1);
     }
@@ -1151,6 +1203,7 @@ export default function TournamentSettings() {
   const levelCount = levels.filter(l => !l.is_break).length;
   const breakCount = levels.filter(l => l.is_break).length;
   const hasPaidEntries = (tournament?.current_entries || 0) > 0;
+  const shotClockEnableLocked = tournamentShotClockEnableLocked(tournament);
   const backHref = id ? `/commander/td/${id}` : '/commander/tournaments';
 
   if (loading) {
@@ -1542,7 +1595,7 @@ export default function TournamentSettings() {
               </div>
 
               {/* Visual Blind Structure Editor (Structure Analytics Bar + Apply BBA + +5 Auto-Extend + Duration Scaler + Color-Up Tags) */}
-              <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3">
+              <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 max-md:[&_button]:min-h-11 max-md:[&_td_button]:min-w-11 max-md:[&_td_button]:shrink-0">
                 <BlindStructureEditor
                   structure={levels}
                   onChange={(next) => setLevels(withSequentialLevels(next))}
@@ -1608,7 +1661,7 @@ export default function TournamentSettings() {
                     { value: 100, label: '$100' },
                   ].map(d => (
                     <SatinButton variant={Number(payoutDenomination) === d.value ? 'primary' : 'secondary'} type="button" key={d.value} onClick={() => setPayoutDenomination(d.value)}
-                      className={`h-11 rounded-lg text-sm font-medium ${Number(payoutDenomination) === d.value ? 'text-white' : 'text-[#BDD0E2]'
+                      className={`px-1.5 h-11 rounded-lg text-sm font-medium ${Number(payoutDenomination) === d.value ? 'text-white' : 'text-[#BDD0E2]'
                         }`}>{d.label}</SatinButton>
                   ))}
                 </div>
@@ -1630,6 +1683,21 @@ export default function TournamentSettings() {
                     placeholder={tournamentType === 'pko' ? String(Math.floor(Number(buyinAmount || 0) / 2)) : '25'}
                     className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none" />
                 </div>
+              )}
+
+              {tournament.tournament_type === 'mystery_bounty' && tournament.id === id && (
+                <MysteryChestThemePicker
+                  key={id}
+                  tournamentId={id}
+                  value={tournament.settings?.mystery_chest_theme}
+                  disabled={saving}
+                  onSaved={(theme) => {
+                    setTournament((prev) => prev?.id === id
+                      ? { ...prev, settings: { ...prev.settings, mystery_chest_theme: theme } }
+                      : prev);
+                    broadcastChange('tournaments');
+                  }}
+                />
               )}
 
               {/* Satellite */}
@@ -1698,10 +1766,12 @@ export default function TournamentSettings() {
                     <div className="flex items-center justify-between gap-2">
                       <div>
                         <span className="text-sm font-medium text-white block">Table-Tablet Shot Clock</span>
-                        <span className="text-xs text-[#9FB3C8]">Per-Hand Decision Timer On Table Tablets (Not Wall TVs)</span>
+                        <span className="text-xs text-[#9FB3C8]">{shotClockEnableLocked ? 'Shot Clock Must Be Enabled Before The Tournament Starts' : 'Per-Hand Decision Timer On Table Tablets'}</span>
                       </div>
                       <SatinButton variant={shotClockEnabled ? 'primary' : 'secondary'} type="button" onClick={() => setShotClockEnabled(!shotClockEnabled)}
                         aria-label="Toggle Table-Tablet Shot Clock"
+                        pressed={shotClockEnabled}
+                        disabled={shotClockEnableLocked}
                         className="w-12 h-6 rounded-full transition-colors flex-shrink-0">
                         <div className={`w-5 h-5 rounded-full bg-white transition-transform ${shotClockEnabled ? 'translate-x-6' : 'translate-x-0.5'}`} />
                       </SatinButton>
@@ -1715,7 +1785,7 @@ export default function TournamentSettings() {
                             onChange={(e) => setShotClockSeconds(parseInt(e.target.value, 10) || 30)}
                             className="w-full px-2.5 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-white"
                           >
-                            {[15, 20, 30, 45, 60].map((s) => (
+                            {[...new Set([10, 15, 20, 30, 45, 60, 90, 120, shotClockSeconds])].sort((a, b) => a - b).map((s) => (
                               <option key={s} value={s}>{s} Seconds</option>
                             ))}
                           </select>
@@ -1730,6 +1800,19 @@ export default function TournamentSettings() {
                             onChange={(e) => setShotClockTimeBanks(Math.max(0, Math.min(20, parseInt(e.target.value, 10) || 0)))}
                             className="w-full px-2.5 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-white text-center"
                           />
+                        </div>
+                        <div className="col-span-2">
+                          <label className="text-[11px] text-[#9FB3C8] block mb-1" htmlFor="shot-clock-time-bank-seconds">Seconds Per Time Bank</label>
+                          <select
+                            id="shot-clock-time-bank-seconds"
+                            value={shotClockTimeBankSeconds}
+                            onChange={(e) => setShotClockTimeBankSeconds(Number(e.target.value))}
+                            className="w-full px-2.5 py-1.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-white"
+                          >
+                            {[...new Set([10, 15, 20, 30, 45, 60, 90, 120, shotClockTimeBankSeconds])].sort((a, b) => a - b).map((s) => (
+                              <option key={s} value={s}>{s} Seconds</option>
+                            ))}
+                          </select>
                         </div>
                       </div>
                     )}
@@ -1750,7 +1833,7 @@ export default function TournamentSettings() {
                           variant={Number(tableMax) === n ? 'primary' : 'secondary'}
                           type="button"
                           onClick={() => setTableMax(n)}
-                          className="h-9 rounded-lg text-xs font-semibold text-white"
+                          className="px-1.5 h-9 rounded-lg text-xs font-semibold text-white"
                         >
                           {n}
                         </SatinButton>
@@ -2035,6 +2118,106 @@ export default function TournamentSettings() {
                     placeholder={"Alex Smith, Jamie Smith\nChris Lee, Pat Lee"}
                     className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-[#F2F7FF]"
                   />
+                </div>
+              </div>
+
+              {/* Wave 4 Compliance Profile, Freeroll Cash-Hours Qualification & Bubble Protection */}
+              <div className="bg-[#0A1829] rounded-xl p-4 border border-[#1E3A5F] space-y-4">
+                <div>
+                  <span className="text-sm font-semibold text-[#F2F7FF] block">
+                    Jurisdiction Compliance, Freeroll Cash-Hours Gate &amp; Stone-Bubble Protection
+                  </span>
+                  <span className="text-xs text-[#A9BDD1]">
+                    Configure Regulatory Receipt Disclosures, Automated Cash-Hours Qualification For Freerolls, And Early-Bird Bubble Protection.
+                  </span>
+                </div>
+
+                <div>
+                  <label htmlFor="jurisdiction-compliance-profile" className="text-xs text-[#A9BDD1] block mb-1">
+                    Jurisdiction Compliance Profile
+                  </label>
+                  <select
+                    id="jurisdiction-compliance-profile"
+                    value={jurisdictionPreset}
+                    onChange={(e) => setJurisdictionPreset(e.target.value)}
+                    className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-[#F2F7FF]"
+                  >
+                    <option value="">Standard House Rules (Default)</option>
+                    {JURISDICTION_COMPLIANCE_PRESETS.map((preset) => (
+                      <option key={preset.id} value={preset.id}>
+                        {preset.name} ({preset.jurisdiction}) · {preset.feeLabel}
+                      </option>
+                    ))}
+                  </select>
+                  {jurisdictionPreset && (() => {
+                    const found = JURISDICTION_COMPLIANCE_PRESETS.find((p) => p.id === jurisdictionPreset);
+                    return found ? (
+                      <p className="text-[11px] text-[#A9BDD1] mt-1.5">
+                        {found.receiptDisclosure}
+                      </p>
+                    ) : null;
+                  })()}
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+                  <div>
+                    <label htmlFor="freeroll-min-cash-hours" className="text-xs text-[#A9BDD1] block mb-1">
+                      Freeroll Min Cash Hours (Full Tier)
+                    </label>
+                    <input
+                      id="freeroll-min-cash-hours"
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      value={freerollMinCashHours}
+                      onChange={(e) => setFreerollMinCashHours(e.target.value)}
+                      className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-[#F2F7FF]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="freeroll-discount-hours" className="text-xs text-[#A9BDD1] block mb-1">
+                      Discount Tier Cash Hours (Partial)
+                    </label>
+                    <input
+                      id="freeroll-discount-hours"
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      value={freerollDiscountTierHours}
+                      onChange={(e) => setFreerollDiscountTierHours(e.target.value)}
+                      className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-[#F2F7FF]"
+                    />
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-[#0D192E] border border-[#1E3A5F] flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#F2F7FF]">Strict Qualification Only</span>
+                    <SatinButton
+                      variant={freerollStrictOnly ? 'primary' : 'secondary'}
+                      size="sm"
+                      type="button"
+                      onClick={() => setFreerollStrictOnly((v) => !v)}
+                      aria-pressed={freerollStrictOnly}
+                    >
+                      {freerollStrictOnly ? 'Strict' : 'Fallback Paid'}
+                    </SatinButton>
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-lg bg-[#0D192E] border border-[#1E3A5F] flex items-center justify-between gap-3">
+                  <div>
+                    <span className="text-xs font-semibold text-[#F2F7FF] block">Early-Bird Stone-Bubble Protection</span>
+                    <span className="text-[11px] text-[#A9BDD1]">
+                      Refunds Buy-In Seat Voucher If An Early-Bird Or Online Pre-Registered Entrant Busts On The Exact Stone Bubble.
+                    </span>
+                  </div>
+                  <SatinButton
+                    variant={bubbleProtectionEnabled ? 'primary' : 'secondary'}
+                    size="sm"
+                    type="button"
+                    onClick={() => setBubbleProtectionEnabled((v) => !v)}
+                    aria-pressed={bubbleProtectionEnabled}
+                  >
+                    {bubbleProtectionEnabled ? 'Enabled' : 'Disabled'}
+                  </SatinButton>
                 </div>
               </div>
 
