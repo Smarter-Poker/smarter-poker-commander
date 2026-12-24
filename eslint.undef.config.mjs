@@ -12,6 +12,7 @@
  * REQUIRED CI step. Anything it flags is a ReferenceError waiting for a user.
  * Keep it green; do not add exceptions here - fix the code.
  */
+import { fileURLToPath } from 'node:url';
 import globals from 'globals';
 import reactHooks from 'eslint-plugin-react-hooks';
 import importPlugin from 'eslint-plugin-import';
@@ -44,7 +45,18 @@ export default [
       },
     },
     linterOptions: { reportUnusedDisableDirectives: 'off' },
+    settings: {
+      'import/resolver': { [fileURLToPath(new URL('./scripts/ci/eslint-shared-resolver.cjs', import.meta.url))]: {} },
+      'import/parsers': { espree: ['.js', '.jsx', '.mjs'] },
+      'import/ignore': ['node_modules'],
+    },
     rules: {
+      // 2026-12-24: one branch removed splitTournamentsByStaleness while another,
+      // already published, had started to import it. Git merged them cleanly, both
+      // branches were green, and the build only warns: the import is undefined and
+      // the screen answers "Could Not Reach The Server". A name that the other
+      // file does not export fails here.
+      'import/named': 'error',
       'no-undef': 'error',
       // 2026-12-07: `no-undef` does not look inside JSX tags. A menu row
       // written as <ClubNavItem> in a file that never imported it passed this

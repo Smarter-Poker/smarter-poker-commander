@@ -35,3 +35,18 @@ axe-core 4.11.4, eslint-config-next 16.5.3. next 16.5.2 carries security fixes.
 A branch merged into another that then shipped was reported as lost work
 (#872). The alarm now asks whether its tip is inside any merged pull request.
 Test: `orphanWatchdogRetired.test.js`.
+
+## An import of a name that is gone
+
+Found while testing #870 and #871 together: one removed
+`splitTournamentsByStaleness` while the other had started to import it. Git
+merged them cleanly, both were green, and the build passed; Add Member then
+answered "Could Not Reach The Server" when a tournament entry was added. The
+owning branch fixed its side. `import/named` now blocks in `lint:undef`, and
+`scripts/ci/eslint-shared-resolver.cjs` lets it read the shared package.
+Test: `missingImport.law.test.js`.
+
+## System Info size
+
+The page sat exactly on its first-load limit. Its support file and the two keys
+that make it now load with the details panel (`supportDiagnostics.js`).
