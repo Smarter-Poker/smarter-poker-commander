@@ -140,7 +140,7 @@ export default function TvWallZonesPanel({
               key={zoneName}
               selected={selectedZone === zoneName}
               onClick={() => setSelectedZone(zoneName)}
-              className="min-h-[38px] px-3 text-xs font-bold"
+              className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-bold"
             >
               {zoneName}
             </SatinChip>
@@ -167,7 +167,7 @@ export default function TvWallZonesPanel({
                 disabled={Boolean(busyKey) || !venueId}
                 data-testid={`zone-preset-${preset.id}`}
                 onClick={() => handleApplyPreset(preset)}
-                className="min-h-[40px] w-full text-xs font-bold"
+                className="min-h-[44px] sm:min-h-[40px] w-full text-xs font-bold"
               >
                 Apply To {selectedZone}
               </SatinButton>
@@ -199,7 +199,7 @@ export default function TvWallZonesPanel({
                   setSelectedZone(clean);
                   setCustomZoneInput('');
                 }}
-                className="min-h-[36px] px-3 text-xs font-semibold"
+                className="min-h-[44px] sm:min-h-[36px] px-3 text-xs font-semibold"
               >
                 Add Zone
               </SatinButton>

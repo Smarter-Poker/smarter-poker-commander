@@ -257,7 +257,7 @@ export default function TableVibes() {
             <SatinButton variant="secondary"
               onClick={() => fetchVibes()}
               aria-label="Refresh Table Vibes"
-              className="w-10 h-10 rounded-xl border border-[#445E77] flex items-center justify-center text-[#BDD0E2] active:bg-[#1B3753]"
+              className="w-11 h-11 sm:w-10 sm:h-10 rounded-xl border border-[#445E77] flex items-center justify-center text-[#BDD0E2] active:bg-[#1B3753]"
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             </SatinButton>

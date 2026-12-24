@@ -1507,7 +1507,8 @@ export default function TDRegisterPlayer() {
                             <SatinButton variant="secondary"
                                 onClick={() => setLastResult(null)}
                                 aria-label="Dismiss"
-                                style={{ width: 32, height: 32, padding: 0, borderRadius: 8, border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                className="w-11 h-11 sm:w-8 sm:h-8 flex-shrink-0"
+                                style={{ padding: 0, borderRadius: 8, border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                                 <X size={14} color="#BDD0E2" />
                             </SatinButton>
                         </div>

@@ -678,8 +678,8 @@ td.num, th.num { text-align: right; }
                             <span
                                 className="px-2 py-0.5 rounded-full text-[11px] font-bold"
                                 style={{
-                                    background: floorCageRadar.healthy ? '#132240' : '#EF4444',
-                                    color: floorCageRadar.healthy ? '#F2F7FF' : '#F2F7FF',
+                                    background: floorCageRadar.healthy ? '#132240' : '#DC2626',
+                                    color: '#FFFFFF',
                                 }}
                             >
                                 {floorCageRadar.healthy ? 'Cage & Floor In Sync' : `${floorCageRadar.totalCount} Open Flag${floorCageRadar.totalCount === 1 ? '' : 's'}`}

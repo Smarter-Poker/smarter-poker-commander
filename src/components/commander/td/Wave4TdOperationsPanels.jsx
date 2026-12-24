@@ -300,8 +300,8 @@ export function TdClockWave4Panel({
           <span
             className="px-2 py-0.5 rounded text-[11px] font-bold"
             style={{
-              background: paceTelemetry.overflowAlert ? '#EF4444' : '#0D192E',
-              color: '#F2F7FF',
+              background: paceTelemetry.overflowAlert ? '#DC2626' : '#0D192E',
+              color: '#FFFFFF',
               border: '1px solid #1E3A5F',
             }}
           >
@@ -1083,8 +1083,8 @@ export function TdPayoutsWave4Section({
             <span
               className="px-2 py-0.5 rounded text-[11px] font-bold"
               style={{
-                background: taxSummary.requiresForm5754 ? '#EF4444' : '#0D192E',
-                color: '#F2F7FF',
+                background: taxSummary.requiresForm5754 ? '#DC2626' : '#0D192E',
+                color: '#FFFFFF',
               }}
             >
               {taxSummary.requiresForm5754 ? 'IRS Form 5754 Required' : 'Single-Recipient Filing'}
@@ -1268,8 +1268,8 @@ export function TdReportsWave4Section({
           <span
             className="px-2 py-0.5 rounded text-[11px] font-bold"
             style={{
-              background: bountyReconciliation.balanced ? '#0D192E' : '#EF4444',
-              color: '#F2F7FF',
+              background: bountyReconciliation.balanced ? '#0D192E' : '#DC2626',
+              color: '#FFFFFF',
             }}
           >
             {bountyReconciliation.balanced
@@ -1605,8 +1605,8 @@ export function TdRegisterWave4Panel({
             <span
               className="px-2 py-0.5 rounded text-[11px] font-bold"
               style={{
-                background: qualification.qualified ? '#1054AE' : '#EF4444',
-                color: '#F2F7FF',
+                background: qualification.qualified ? '#1054AE' : '#DC2626',
+                color: '#FFFFFF',
               }}
             >
               {qualification.tier === 'full_freeroll'

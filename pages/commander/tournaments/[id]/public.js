@@ -2333,7 +2333,8 @@ export default function TournamentPublic() {
                           data-testid={`pulse-${cat.key}-star-${star}`}
                           aria-label={`Rate ${cat.label} ${star} Out Of 5`}
                           onClick={() => { cat.setValue(star); setPulseSubmitted(false); }}
-                          style={{ flex: 1, minHeight: 34, padding: '4px 6px', fontSize: 12, fontWeight: 900 }}
+                          className="min-h-[44px] sm:min-h-[34px]"
+                          style={{ flex: 1, padding: '4px 6px', fontSize: 12, fontWeight: 900 }}
                         >
                           {star}★
                         </SatinButton>
@@ -2721,7 +2722,7 @@ export default function TournamentPublic() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#1054AE' : '#EF4444',
+          background: toast.type === 'success' ? '#1054AE' : '#DC2626',
           color: '#FFFFFF', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

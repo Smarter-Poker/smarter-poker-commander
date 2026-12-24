@@ -2674,7 +2674,7 @@ export default function MembersPage() {
           <div
             role="status"
             className="fixed bottom-6 right-6 z-50 px-4 py-3 rounded-xl text-white text-sm font-semibold shadow-2xl flex items-center gap-2 max-w-sm"
-            style={{ background: toast.type === 'success' ? '#1054AE' : '#EF4444' }}
+            style={{ background: toast.type === 'success' ? '#1054AE' : '#DC2626' }}
           >
             {toast.type === 'success' ? <Check className="w-4 h-4 flex-shrink-0" /> : <AlertCircle className="w-4 h-4 flex-shrink-0" />}
             <span>{toast.text}</span>

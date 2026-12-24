@@ -2936,7 +2936,7 @@ export default function PrintStation() {
                     {route.failover_used && (
                       <span
                         className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase"
-                        style={{ background: '#EF4444', color: '#F2F7FF' }}
+                        style={{ background: '#DC2626', color: '#FFFFFF' }}
                       >
                         Auto-Failover
                       </span>

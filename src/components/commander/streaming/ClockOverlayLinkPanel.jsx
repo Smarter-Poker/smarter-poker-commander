@@ -108,7 +108,7 @@ export default function ClockOverlayLinkPanel({ tournaments = [], tournamentId =
       ) : (
         <div className="flex flex-wrap gap-2" role="group" aria-label="Overlay Tiles" data-testid="clock-overlay-tiles">
           {OVERLAY_TILE_CHOICES.map(t => (
-            <SatinChip key={t.id} selected={tiles.includes(t.id)} onClick={() => toggleTile(t.id)} className="min-h-[40px] px-3 text-xs font-semibold">
+            <SatinChip key={t.id} selected={tiles.includes(t.id)} onClick={() => toggleTile(t.id)} className="min-h-[44px] sm:min-h-[40px] px-3 text-xs font-semibold">
               {t.label}
             </SatinChip>
           ))}
@@ -126,7 +126,7 @@ export default function ClockOverlayLinkPanel({ tournaments = [], tournamentId =
           {position === 'corner' && (
             <div className="flex flex-wrap gap-2 mt-2" role="group" aria-label="Overlay Corner">
               {OVERLAY_CORNERS.map(c => (
-                <SatinChip key={c} selected={corner === c} onClick={() => setCorner(c)} className="min-h-[40px] px-3 text-xs font-semibold">{CORNER_LABELS[c]}</SatinChip>
+                <SatinChip key={c} selected={corner === c} onClick={() => setCorner(c)} className="min-h-[44px] sm:min-h-[40px] px-3 text-xs font-semibold">{CORNER_LABELS[c]}</SatinChip>
               ))}
             </div>
           )}

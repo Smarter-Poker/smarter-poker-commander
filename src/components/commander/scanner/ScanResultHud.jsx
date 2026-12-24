@@ -295,7 +295,7 @@ export default function ScanResultHud({ hud, onDismiss, onAction, onSecondaryAct
             onClick={toggleSound}
             aria-label={soundOn ? 'Mute Scanner Chime' : 'Enable Scanner Chime'}
             title={soundOn ? 'Mute Scanner Chime' : 'Enable Scanner Chime'}
-            className="w-8 h-8 p-0 flex items-center justify-center"
+            className="w-11 h-11 sm:w-8 sm:h-8 p-0 flex items-center justify-center"
           >
             {soundOn ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
           </SatinButton>
@@ -306,7 +306,7 @@ export default function ScanResultHud({ hud, onDismiss, onAction, onSecondaryAct
             onClick={onDismiss}
             aria-label="Dismiss Scan Notice"
             title="Dismiss Scan Notice"
-            className="w-8 h-8 p-0 flex items-center justify-center"
+            className="w-11 h-11 sm:w-8 sm:h-8 p-0 flex items-center justify-center"
           >
             <X className="w-4 h-4" />
           </SatinButton>

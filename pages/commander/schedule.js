@@ -1012,7 +1012,7 @@ export default function StaffSchedule() {
           <div
             role="status"
             className="no-print fixed top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl text-sm font-semibold text-white shadow-xl"
-            style={{ background: toast.type === 'success' ? '#1054AE' : '#EF4444' }}
+            style={{ background: toast.type === 'success' ? '#1054AE' : '#DC2626' }}
           >
             {toast.msg}
           </div>

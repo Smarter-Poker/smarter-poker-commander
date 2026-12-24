@@ -28,7 +28,8 @@
   /* Shared ConfirmModal supplies the semantic variant as its inline fill.
      Use only the confirm keys within that component's modal backdrop. */
   body.cmd-sd:has([data-staff-workspace]) [role="dialog"][aria-modal="true"][style*="inset:"] button:is(
-    [style*="background:#ef4444" i], [style*="background: #ef4444" i], [style*="background: rgb(239, 68, 68)"]
+    [style*="background:#ef4444" i], [style*="background: #ef4444" i], [style*="background: rgb(239, 68, 68)"],
+    [style*="background:#dc2626" i], [style*="background: #dc2626" i], [style*="background: rgb(220, 38, 38)"]
   ) {
     background-image: var(--sd-danger-key) !important;
     box-shadow: var(--sd-key-depth);

@@ -1646,7 +1646,8 @@ export default function MustMoveManager() {
                                 type="button"
                                 disabled={!chosenParent || actionLoading === ug.id}
                                 onClick={() => linkMustMove(ug.id, chosenParent)}
-                                style={{ height: 36, padding: '0 14px', borderRadius: 6, color: '#FFFFFF', border: 'none', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                                className="min-h-[44px] sm:min-h-[36px]"
+                                style={{ padding: '0 14px', borderRadius: 6, color: '#FFFFFF', border: 'none', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5 }}
                               >
                                 {actionLoading === ug.id ? <Loader2 size={13} className="animate-spin" /> : <Link2 size={13} />}
                                 Link To Chain

@@ -377,7 +377,7 @@ export default function WaitlistQrActionBar({
               setStatusMsg('');
             }}
             aria-label="Close Waitlist QR Bar"
-            className="w-8 h-8 p-0 flex items-center justify-center"
+            className="w-11 h-11 sm:w-8 sm:h-8 p-0 flex items-center justify-center"
           >
             <X className="w-4 h-4" />
           </SatinButton>

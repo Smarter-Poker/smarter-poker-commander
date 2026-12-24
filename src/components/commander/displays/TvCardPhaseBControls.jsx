@@ -94,7 +94,7 @@ export default function TvCardPhaseBControls({
               { is_canary: !isCanary },
               `${name} ${!isCanary ? 'Marked As Canary TV' : 'Removed From Canary Group'}`
             )}
-            className="min-h-[36px] px-2.5 text-xs font-semibold inline-flex items-center gap-1.5"
+            className="min-h-[44px] sm:min-h-[36px] px-2.5 text-xs font-semibold inline-flex items-center gap-1.5"
           >
             <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
             Canary TV
@@ -202,7 +202,7 @@ export default function TvCardPhaseBControls({
                 { sync_playlist: !syncPlaylist },
                 `${name} Playlist Phase Lock ${!syncPlaylist ? 'Enabled' : 'Disabled'}`
               )}
-              className="min-h-[36px] px-2.5 text-xs font-semibold inline-flex items-center gap-1.5"
+              className="min-h-[44px] sm:min-h-[36px] px-2.5 text-xs font-semibold inline-flex items-center gap-1.5"
             >
               <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
               Sync Wall Flips
@@ -243,7 +243,7 @@ export default function TvCardPhaseBControls({
             data-testid={`tv-calibrate-btn-${device.device_id}`}
             aria-label={`Show Overscan Calibration Grid On ${name}`}
             onClick={() => onCalibrate?.(device)}
-            className="min-h-[36px] px-2.5 text-xs font-semibold inline-flex items-center gap-1.5"
+            className="min-h-[44px] sm:min-h-[36px] px-2.5 text-xs font-semibold inline-flex items-center gap-1.5"
           >
             <Grid className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
             Alignment Grid
@@ -257,7 +257,7 @@ export default function TvCardPhaseBControls({
             data-testid={`tv-test-audio-btn-${device.device_id}`}
             aria-label={`Play Remote Audio Test Chime On ${name}`}
             onClick={() => onTestAudio?.(device)}
-            className="min-h-[36px] px-2.5 text-xs font-semibold inline-flex items-center gap-1.5"
+            className="min-h-[44px] sm:min-h-[36px] px-2.5 text-xs font-semibold inline-flex items-center gap-1.5"
           >
             <Volume2 className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
             Test Audio
@@ -271,7 +271,7 @@ export default function TvCardPhaseBControls({
             data-testid={`tv-hard-repair-btn-${device.device_id}`}
             aria-label={`Clear Cache And Hard Repair ${name}`}
             onClick={() => onHardRepair?.(device)}
-            className="min-h-[36px] px-2.5 text-xs font-semibold inline-flex items-center gap-1.5"
+            className="min-h-[44px] sm:min-h-[36px] px-2.5 text-xs font-semibold inline-flex items-center gap-1.5"
           >
             <Wrench className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
             Hard Repair Cache
@@ -286,7 +286,7 @@ export default function TvCardPhaseBControls({
               data-testid={`tv-diagnostics-btn-${device.device_id}`}
               aria-label={`Open Remote Diagnostics For ${name}`}
               onClick={() => onOpenDiagnostics(device)}
-              className="min-h-[36px] px-2.5 text-xs font-semibold inline-flex items-center gap-1.5"
+              className="min-h-[44px] sm:min-h-[36px] px-2.5 text-xs font-semibold inline-flex items-center gap-1.5"
             >
               <Activity className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
               Diagnostics
@@ -302,7 +302,7 @@ export default function TvCardPhaseBControls({
               data-testid={`tv-replace-stick-btn-${device.device_id}`}
               aria-label={`Replace Hardware Stick For ${name}`}
               onClick={() => onReplaceStick(device)}
-              className="min-h-[36px] px-2.5 text-xs font-semibold inline-flex items-center gap-1.5"
+              className="min-h-[44px] sm:min-h-[36px] px-2.5 text-xs font-semibold inline-flex items-center gap-1.5"
             >
               <RefreshCw className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
               Replace Stick

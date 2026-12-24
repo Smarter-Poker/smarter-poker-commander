@@ -1875,7 +1875,7 @@ export default function TDTablesMap() {
                   })()}
                 </div>
                 <SatinButton variant="secondary" onClick={() => setSelectedTable(null)} aria-label="Close Table Details"
-                  className="w-10 h-10 rounded-full flex items-center justify-center active:bg-[#1B3753]">
+                  className="w-11 h-11 sm:w-10 sm:h-10 rounded-full flex items-center justify-center active:bg-[#1B3753]">
                   <X className="w-5 h-5 text-[#F2F7FF]" />
                 </SatinButton>
               </div>
@@ -2014,7 +2014,7 @@ export default function TDTablesMap() {
                         <div className="flex gap-1">
                           <SatinButton variant="secondary"
                             onClick={() => router.push(`/commander/td/${tournamentId}/players?move=${player.entry_id}`)}
-                            className="w-10 h-10 rounded-lg flex items-center justify-center active:bg-[#1B3753]"
+                            className="w-11 h-11 sm:w-10 sm:h-10 rounded-lg flex items-center justify-center active:bg-[#1B3753]"
                             title="Move Player"
                           >
                             <ArrowRightLeft className="w-4 h-4 text-[#BDD0E2]" />
@@ -2022,7 +2022,7 @@ export default function TDTablesMap() {
                           <SatinButton variant="danger"
                             onClick={() => handleEliminate(player.entry_id, player.player_name)}
                             disabled={actionLoading === player.entry_id}
-                            className="w-10 h-10 rounded-lg flex items-center justify-center active:bg-[#EF4444]/20 disabled:opacity-50"
+                            className="w-11 h-11 sm:w-10 sm:h-10 rounded-lg flex items-center justify-center active:bg-[#EF4444]/20 disabled:opacity-50"
                             title="Eliminate"
                           >
                             {actionLoading === player.entry_id
@@ -2082,7 +2082,7 @@ export default function TDTablesMap() {
                 <SatinButton variant="secondary" onClick={() => { setBalanceSuggestion(null); setBalanceFailures([]); }}
                   disabled={balanceExecuting}
                   aria-label="Close Balance Sheet"
-                  className="w-10 h-10 rounded-full flex items-center justify-center active:bg-[#1B3753] disabled:opacity-50 flex-shrink-0">
+                  className="w-11 h-11 sm:w-10 sm:h-10 rounded-full flex items-center justify-center active:bg-[#1B3753] disabled:opacity-50 flex-shrink-0">
                   <X className="w-5 h-5 text-[#F2F7FF]" />
                 </SatinButton>
               </div>
@@ -2248,7 +2248,7 @@ export default function TDTablesMap() {
                 <SatinButton variant="secondary" onClick={closeConflictSheet}
                   disabled={conflictExecuting}
                   aria-label="Close Conflict Repair"
-                  className="w-10 h-10 rounded-full flex items-center justify-center active:bg-[#1B3753] disabled:opacity-50 flex-shrink-0">
+                  className="w-11 h-11 sm:w-10 sm:h-10 rounded-full flex items-center justify-center active:bg-[#1B3753] disabled:opacity-50 flex-shrink-0">
                   <X className="w-5 h-5 text-[#F2F7FF]" />
                 </SatinButton>
               </div>
@@ -2446,7 +2446,7 @@ export default function TDTablesMap() {
                   </p>
                 </div>
                 <SatinButton variant="secondary" onClick={() => setLastBreakReceipts(null)} aria-label="Close Seat-Change Cards"
-                  className="w-10 h-10 rounded-full flex items-center justify-center active:bg-[#1B3753]">
+                  className="w-11 h-11 sm:w-10 sm:h-10 rounded-full flex items-center justify-center active:bg-[#1B3753]">
                   <X className="w-5 h-5 text-[#F2F7FF]" />
                 </SatinButton>
               </div>
@@ -2514,7 +2514,7 @@ export default function TDTablesMap() {
         <div style={{
           position: 'fixed', top: 18, right: 16, left: 'auto', width: 'calc(100% - 32px)', zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#1054AE' : '#EF4444',
+          background: toast.type === 'success' ? '#1054AE' : '#DC2626',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

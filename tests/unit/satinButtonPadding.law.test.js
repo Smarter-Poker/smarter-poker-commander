@@ -150,7 +150,7 @@ describe('satin key words', () => {
       if (!(d.prop in TEXT)) return;
       for (const selector of d.parent.selectors || []) if (isKey(selector) && specificity(selector)[0] > 0) strong.push(`${d.prop} ${selector}`);
     });
-    expect(strong.filter((s) => !/^color .*\[aria-pressed="true"\]/.test(s))).toEqual([
+    expect(strong.filter((s) => !/^color .*(\[aria-pressed="true"\]|\.cmd-satin-badge)/.test(s))).toEqual([
       'font-weight .cmd-satin-btn[data-variant="primary"]', 'font-weight .cmd-satin-btn[data-variant="danger"]',
     ]);
   });
@@ -176,5 +176,38 @@ describe('satin key words', () => {
       if (d.value === '44px' && d.parent.parent.type === 'atrule' && d.parent.parent.params === '(max-width: 639px)') tall.push(d.parent.selector);
     });
     expect(tall).toEqual(expect.arrayContaining([':where(.cmd-satin-btn)', ':where(.cmd-satin-btn[data-size="sm"])', ':where(.cmd-satin-chip)']));
+  });
+
+  it('no key on a staff page or a phone page sets a height under 44px without a wider screen in front of it', () => {
+    // Screens that are never a phone, whose own fixed layout sizes the keys.
+    const DEVICE = [
+      [/^pages\/commander\/displays\/(?!index|l-bar)|displays\/(SplitClockDisplay|DisplayPreviewBackButton)/, 'TV screens'],
+      [/^pages\/commander\/(dealer|tablet)\/|commander\/tablets\/(?!TabletFleetPanels|FleetPairingQrSheetModal|TabletQuickPairModal)/, 'table and dealer tablets'],
+      [/^pages\/commander\/(td\/\[tournamentId\]\/clock|tournaments\/\[id\]\/clock-display)\.js$/, 'clock consoles'],
+    ];
+    const files = execFileSync('git', ['ls-files', 'pages/commander', 'src'], { cwd: ROOT, encoding: 'utf8' }).split('\n')
+      .filter((f) => /\.jsx?$/.test(f) && !DEVICE.some(([where]) => where.test(f)));
+    const short = [];
+    for (const file of files) {
+      const src = read(file);
+      for (const m of src.matchAll(/<Satin(?:Button|Chip)\b/g)) {
+        let i = m.index;
+        for (let depth = 0; i < src.length; i += 1) {
+          if (src[i] === '{') depth += 1;
+          else if (src[i] === '}') depth -= 1;
+          else if (src[i] === '>' && depth === 0 && src[i - 1] !== '=') break;
+        }
+        const tag = src.slice(m.index, i);
+        // A 48px wide on and off switch is a drawn control, not a key with words.
+        if (/(?<![\w:-])w-12 h-[67](?!\w)/.test(tag)) continue;
+        const classes = [...tag.matchAll(/(?<![\w:-])(min-h|h)-(?:\[(\d+)px\]|(\d+)(?![\w./]))/g)]
+          .map(([, prop, px, step]) => ({ prop, px: px ? Number(px) : step * 4 }));
+        const floor = classes.some((c) => c.prop === 'min-h' && c.px >= 44);
+        const low = classes.filter((c) => c.px > 0 && c.px < 44 && !floor);
+        const inline = [...tag.matchAll(/\b(?:minHeight|height): *['"]?(\d+)/g)].filter((h) => Number(h[1]) > 0 && Number(h[1]) < 44);
+        if (low.length || inline.length) short.push(`${file}:${src.slice(0, m.index).split('\n').length}`);
+      }
+    }
+    expect(short).toEqual([]);
   });
 });

@@ -229,7 +229,7 @@ export default function TvAudioProfileEditor({ device, disabled, onSave }) {
             variant="primary"
             size="sm"
             disabled={disabled || saving}
-            className="min-h-[38px] px-3 text-xs font-bold inline-flex items-center gap-1.5"
+            className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-bold inline-flex items-center gap-1.5"
           >
             {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
             {saving ? 'Saving...' : 'Save Audio Profile'}

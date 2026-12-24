@@ -219,7 +219,7 @@ export default function TvDeviceCard({
                     disabled={isBusy || !nameDraft.trim()}
                     data-testid={`save-rename-tv-btn-${dev.device_id}`}
                     aria-label={`Save Name For ${displayName}`}
-                    className="min-h-[32px] px-2.5 text-xs font-semibold inline-flex items-center gap-1"
+                    className="min-h-[44px] sm:min-h-[32px] px-2.5 text-xs font-semibold inline-flex items-center gap-1"
                   >
                     <Check className="w-3.5 h-3.5" aria-hidden="true" />
                     Save
@@ -229,7 +229,7 @@ export default function TvDeviceCard({
                     size="sm"
                     onClick={() => setEditingName(false)}
                     aria-label="Cancel Rename"
-                    className="min-h-[32px] px-2 text-xs font-semibold"
+                    className="min-h-[44px] sm:min-h-[32px] px-2 text-xs font-semibold"
                   >
                     <X className="w-3.5 h-3.5" aria-hidden="true" />
                   </SatinButton>
@@ -247,7 +247,7 @@ export default function TvDeviceCard({
                     data-testid={`rename-tv-btn-${dev.device_id}`}
                     aria-label={`Rename ${displayName}`}
                     onClick={startRename}
-                    className="min-h-[28px] px-2 text-[11px] font-semibold inline-flex items-center gap-1"
+                    className="min-h-[44px] sm:min-h-[28px] px-2 text-[11px] font-semibold inline-flex items-center gap-1"
                   >
                     <Pencil className="w-3 h-3" aria-hidden="true" />
                     Rename
@@ -318,7 +318,7 @@ export default function TvDeviceCard({
                   title="Browser Audio Is Locked On This TV. Click To Trigger An Audio Test Chime."
                   aria-label={`Audio Locked On ${displayName}. Test Audio`}
                   onClick={() => onTestAudio?.(dev)}
-                  className="min-h-[26px] px-2 text-[11px] font-bold inline-flex items-center gap-1"
+                  className="min-h-[44px] sm:min-h-[26px] px-2 text-[11px] font-bold inline-flex items-center gap-1"
                 >
                   <VolumeX className="w-3 h-3" aria-hidden="true" />
                   Audio Locked
@@ -444,7 +444,7 @@ export default function TvDeviceCard({
                     type="submit"
                     disabled={isBusy}
                     data-testid={`save-location-note-btn-${dev.device_id}`}
-                    className="min-h-[30px] px-2.5 text-xs font-semibold inline-flex items-center gap-1"
+                    className="min-h-[44px] sm:min-h-[30px] px-2.5 text-xs font-semibold inline-flex items-center gap-1"
                   >
                     <Check className="w-3 h-3" aria-hidden="true" />
                     Save Note
@@ -454,7 +454,7 @@ export default function TvDeviceCard({
                     size="sm"
                     onClick={() => setEditingLocation(false)}
                     aria-label="Cancel Location Note"
-                    className="min-h-[30px] px-2 text-xs font-semibold"
+                    className="min-h-[44px] sm:min-h-[30px] px-2 text-xs font-semibold"
                   >
                     <X className="w-3 h-3" aria-hidden="true" />
                   </SatinButton>
@@ -502,7 +502,7 @@ export default function TvDeviceCard({
               title={roleHint || `Move ${displayName} Earlier In Wall Order`}
               aria-label={`Move ${displayName} Earlier In Wall Order`}
               onClick={() => onMoveOrder(dev.device_id, -1)}
-              className="min-h-[34px] px-2"
+              className="min-h-[44px] sm:min-h-[34px] px-2"
             >
               <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
             </SatinButton>
@@ -514,7 +514,7 @@ export default function TvDeviceCard({
               title={roleHint || `Move ${displayName} Later In Wall Order`}
               aria-label={`Move ${displayName} Later In Wall Order`}
               onClick={() => onMoveOrder(dev.device_id, 1)}
-              className="min-h-[34px] px-2"
+              className="min-h-[44px] sm:min-h-[34px] px-2"
             >
               <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
             </SatinButton>
@@ -861,7 +861,7 @@ export default function TvDeviceCard({
                       `${dev.device_name || 'TV'} Rotation Set To ${opt.label}`
                     )}
                     aria-label={`Rotate ${displayName} ${opt.label}`}
-                    className="min-h-[38px] px-2.5 text-xs font-semibold"
+                    className="min-h-[44px] sm:min-h-[38px] px-2.5 text-xs font-semibold"
                   >
                     {opt.label}
                   </SatinChip>
@@ -884,7 +884,7 @@ export default function TvDeviceCard({
                       `${dev.device_name || 'TV'} Screen Theme Set To ${opt.label}`
                     )}
                     aria-label={`Set ${displayName} Screen Theme To ${opt.label}`}
-                    className="min-h-[38px] px-2.5 text-xs font-semibold"
+                    className="min-h-[44px] sm:min-h-[38px] px-2.5 text-xs font-semibold"
                   >
                     {opt.label}
                   </SatinChip>
@@ -903,7 +903,7 @@ export default function TvDeviceCard({
                       `${dev.device_name || 'TV'} Text Scale Set To ${pct}%`
                     )}
                     aria-label={`Set ${displayName} Text Scale To ${pct}%`}
-                    className="min-h-[38px] px-2.5 text-xs font-semibold"
+                    className="min-h-[44px] sm:min-h-[38px] px-2.5 text-xs font-semibold"
                   >
                     {pct}%
                   </SatinChip>

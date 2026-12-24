@@ -1180,8 +1180,8 @@ export default function TDControlCenter() {
               <span
                 className="px-2 py-0.5 rounded-full text-[11px] font-bold"
                 style={{
-                  background: floorCageRadar.healthy ? '#132240' : '#EF4444',
-                  color: floorCageRadar.healthy ? '#F2F7FF' : '#F2F7FF',
+                  background: floorCageRadar.healthy ? '#132240' : '#DC2626',
+                  color: '#FFFFFF',
                 }}
               >
                 {floorCageRadar.healthy ? 'All Clear' : `${floorCageRadar.totalCount} Exception${floorCageRadar.totalCount === 1 ? '' : 's'}`}
@@ -1852,7 +1852,7 @@ export default function TDControlCenter() {
                 variant="secondary"
                 onClick={() => setShowActivityLog(false)}
                 aria-label="Close Activity Log"
-                className="w-10 h-10 rounded-full flex items-center justify-center"
+                className="w-11 h-11 sm:w-10 sm:h-10 rounded-full flex items-center justify-center"
               >
                 <X className="w-5 h-5 text-white" />
               </SatinButton>
@@ -2125,7 +2125,7 @@ export default function TDControlCenter() {
         <div style={{
           position: 'fixed', top: 18, right: 16, left: 'auto', width: 'calc(100% - 32px)', zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#1054AE' : '#EF4444',
+          background: toast.type === 'success' ? '#1054AE' : '#DC2626',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

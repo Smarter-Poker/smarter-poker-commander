@@ -131,7 +131,7 @@ export default function TvDistanceSimulatorModal({ open = true, onClose }) {
                   selected={screenInches === size}
                   data-testid={`sim-size-${size}`}
                   onClick={() => setScreenInches(size)}
-                  className="min-h-[38px] px-3 text-xs font-bold"
+                  className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-bold"
                 >
                   {size}&quot; TV
                 </SatinChip>
@@ -148,7 +148,7 @@ export default function TvDistanceSimulatorModal({ open = true, onClose }) {
                   selected={distanceFeet === dist}
                   data-testid={`sim-distance-${dist}`}
                   onClick={() => setDistanceFeet(dist)}
-                  className="min-h-[38px] px-3 text-xs font-bold"
+                  className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-bold"
                 >
                   {dist} Ft
                 </SatinChip>
@@ -164,7 +164,7 @@ export default function TvDistanceSimulatorModal({ open = true, onClose }) {
                   key={s.id}
                   selected={sampleId === s.id}
                   onClick={() => selectSample(s)}
-                  className="min-h-[36px] px-2.5 text-[11px] font-bold"
+                  className="min-h-[44px] sm:min-h-[36px] px-2.5 text-[11px] font-bold"
                 >
                   {s.label}
                 </SatinChip>

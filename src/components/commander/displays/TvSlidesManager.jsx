@@ -250,7 +250,7 @@ export default function TvSlidesManager({ venueId, onToast }) {
               <SatinChip
                 selected={draft.active !== false}
                 onClick={() => setDraft((p) => ({ ...p, active: p.active === false }))}
-                className="min-h-[36px] px-3 text-xs font-semibold"
+                className="min-h-[44px] sm:min-h-[36px] px-3 text-xs font-semibold"
               >
                 {draft.active !== false ? 'Active' : 'Paused'}
               </SatinChip>
