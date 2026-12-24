@@ -260,7 +260,7 @@ export default async function handler(req, res) {
           venue_id: venue.id,
           venue_name: venue.name || 'Club Commander',
           // Only offer pre-signing when the club asks for a waiver at enrollment.
-          waiver: waiver && waiver.required ? { version: waiver.version, text: waiver.text } : null,
+          waiver: waiver && waiver.required && waiver.method !== 'paper' ? { version: waiver.version, text: waiver.text } : null,
         },
       });
     }

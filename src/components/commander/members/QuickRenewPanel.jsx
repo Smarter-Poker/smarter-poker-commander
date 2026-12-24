@@ -23,6 +23,7 @@ import { CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMe
 import { pricedMembershipTiers, autoPrintThermalReceipt } from '../cashier/cashierUtils';
 import { useMembershipQuote } from '../cashier/useMembershipQuote';
 import { SatinButton, SatinPanel } from '../shared/Satin';
+import MembershipFormButton from './MembershipFormButton';
 
 const PIN_RE = /^\d{4,6}$/;
 const RENEW_METHODS = CASH_TX_PAYMENT_METHOD_OPTIONS.filter((m) => m.value !== 'comp');
@@ -269,9 +270,12 @@ export default function QuickRenewPanel({ venueId, member, scan, venueLogoUrl, o
           {waiverDue && (
             <label className="flex items-start gap-2 text-[11px] text-[#F2F7FF]">
               <input type="checkbox" checked={waiverAccepted} onChange={(e) => setWaiverAccepted(e.target.checked)} className="mt-0.5" />
-              <span>The Player Read And Accepted The Current Club Waiver</span>
+              <span>{check.waiver_method === 'paper'
+                ? `The Player Signed The Printed Form, Version ${check.waiver_version}`
+                : 'The Player Read And Accepted The Current Club Waiver'}</span>
             </label>
           )}
+          {waiverDue && check.waiver_method !== 'screen' && <MembershipFormButton member={member} label="Print Form For This Player" />}
         </div>
       )}
 

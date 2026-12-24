@@ -32,7 +32,6 @@ const { default: staffPrefillHandler } = await import('../../pages/api/members/p
 const { validatePrefillSignature, deskWaiverFromPrefillRow } = await import('../../src/lib/commander/prefillWaiverServer.js');
 const {
   PREFILL_WAIVER_MAX_DATA_URL,
-  DEFAULT_WAIVER_SUMMARY,
   prefillSignerMatches,
   prefillWaiverToDeskPayload,
   resolveWaiverText,
@@ -165,8 +164,8 @@ describe('Public pre-fill page API with a pre-signed waiver', () => {
 
     setupDb({ commander_venue_settings: [settingsRow({ waiver_text: '' })] });
     const rules = await call(publicPrefillHandler, { method: 'GET', query: { venue: String(VENUE_ID) } });
-    expect(rules.body.data.waiver.text).toBe('No angle shooting.');
-    expect(resolveWaiverText({ waiver_text: '' }, '')).toBe(DEFAULT_WAIVER_SUMMARY);
+    expect(rules.body.data.waiver.text).toContain('No angle shooting.');
+    expect(resolveWaiverText({ waiver_text: '' }, '')).toContain('10. RELEASE OF LIABILITY.');
 
     setupDb({ commander_venue_settings: [settingsRow({ require_waiver_on_enroll: false })] });
     const off = await call(publicPrefillHandler, { method: 'GET', query: { venue: String(VENUE_ID) } });

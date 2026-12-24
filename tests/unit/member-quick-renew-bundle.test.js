@@ -11,9 +11,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { harness, call, staffHeader, staffRow, installPinLimiter } from './helpers/w2cHarness';
 import { waiverVersionFor } from '../../src/lib/commander/clubWaiver';
-import { DEFAULT_WAIVER_SUMMARY } from '../../src/lib/commander/prefillWaiver';
+import { resolveWaiverText } from '../../src/lib/commander/prefillWaiver';
 
-const V3 = waiverVersionFor('v3', DEFAULT_WAIVER_SUMMARY);
+const V3 = waiverVersionFor('v3', resolveWaiverText({}, ''));
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));

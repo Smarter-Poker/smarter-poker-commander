@@ -255,7 +255,7 @@ export function sanitizeDeskSnapshot(raw) {
     require_waiver: src.require_waiver !== false,
     waiver_version: cleanString(src.waiver_version, 32) || 'v1',
     waiver_text: typeof src.waiver_text === 'string'
-      ? src.waiver_text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]+/g, '').slice(0, 4000)
+      ? src.waiver_text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]+/g, '').slice(0, 12000)
       : '',
     waiver_signed: src.waiver_signed === true,
     selfie_photo_saved: src.selfie_photo_saved === true,

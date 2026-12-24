@@ -3,8 +3,8 @@
  *
  * The version a player signs is the club's own label plus a fingerprint of the
  * exact words: "v1-3fa9c21b". Staff type the label; nobody has to remember to
- * change it. Editing the waiver, or the house rules shown when a club has no
- * waiver of its own, on any screen or straight in the database, makes a new
+ * change it. Editing the waiver, or the house rules or minimum age that go into the
+ * standard agreement of a club with none of its own, on any screen or straight in the database, makes a new
  * version, so a signature can never count for words the player did not see.
  *
  * Server only (node:crypto). Every route that shows, compares or stores a
@@ -32,6 +32,7 @@ export function clubWaiver(settingsRow) {
   const text = resolveWaiverText(idSecurity, settingsRow?.house_rules);
   return {
     required: idSecurity.require_waiver_on_enroll !== false,
+    method: idSecurity.waiver_method,
     version: waiverVersionFor(idSecurity.waiver_version, text),
     text,
   };

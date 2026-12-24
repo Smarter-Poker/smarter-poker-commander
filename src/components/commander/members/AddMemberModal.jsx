@@ -92,8 +92,9 @@ import { toBundleAddonRequest, bundleAmountDue } from '../../../lib/commander/me
 import { buildBundleReceiptTx, buildBundleEntryTicket, printBundleEntryTicket } from '../../../lib/commander/memberBundleReceipts';
 import useDeskDisplayLink from '../../../lib/commander/useDeskDisplayLink';
 import { makeDeskSessionNonce, counterSignatureToWaiverPayload } from '../../../lib/commander/deskDisplayMirror';
-import { prefillSignerMatches, prefillWaiverToDeskPayload } from '../../../lib/commander/prefillWaiver';
+import { prefillSignerMatches, prefillWaiverToDeskPayload, resolveWaiverText } from '../../../lib/commander/prefillWaiver';
 import PrefillWaiverStatus from './PrefillWaiverStatus';
+import PaperAgreementStep from './PaperAgreementStep';
 import { HARDWARE_SCAN_EVENT, isWorldHubProfileScan } from '../../../lib/commander/hardwareWedge';
 
 const SCANNER_BAUD_PREF_KEY = 'commander_id_scanner_baud';
@@ -101,7 +102,6 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PIN_ENTRY_RE = /^\d{4,6}$/;
 const ID_UPLOAD_RETRY_DELAYS_MS = Object.freeze([1500, 4000]);
 const MIN_WAIVER_STROKE_PX = 24;
-const DEFAULT_WAIVER_SUMMARY = 'By Signing Below, The Member Confirms They Meet The Club Minimum Age Requirement, Agrees To Follow All Posted House Rules And Floor Rulings, And Consents To Private Club ID Verification For Membership Compliance.';
 
 function isDuplicateMemberExpiredOrInactive(existing) {
   if (!existing || typeof existing !== 'object') return false;
@@ -463,6 +463,7 @@ export default function AddMemberModal({
 
   // Step 3: Digital Club Rules & Membership Waiver Signature Pad (RAM-only)
   const [waiverAccepted, setWaiverAccepted] = useState(false);
+  const [paperChosen, setPaperChosen] = useState(false);
   const [waiverHasInk, setWaiverHasInk] = useState(false);
   const [waiverCapturedInMemory, setWaiverCapturedInMemory] = useState(false);
   const waiverCanvasRef = useRef(null);
@@ -604,10 +605,13 @@ export default function AddMemberModal({
   const prefillPresigned = Boolean(
     prefillWaiver && prefillWaiver.status === 'signed' && waiverAccepted && waiverCapturedInMemory,
   );
+  // Where this player signs. A signature already made on their phone stands.
+  const signOnPaper = requireWaiver && !prefillPresigned
+    && (idSecurity.waiver_method === 'paper' || (idSecurity.waiver_method === 'both' && paperChosen));
   const step3Ready = Boolean(
     selectedPlan &&
     selectedPlan.price > 0 &&
-    (!requireWaiver || (waiverAccepted && (waiverHasInk || waiverCapturedInMemory)))
+    (!requireWaiver || (waiverAccepted && (signOnPaper || waiverHasInk || waiverCapturedInMemory)))
   );
   const step4Ready = Boolean(
     step3Ready &&
@@ -696,7 +700,7 @@ export default function AddMemberModal({
         cancelAnimationFrame(rafId);
       }
     };
-  }, [step, requireWaiver, prefillPresigned]);
+  }, [step, requireWaiver, prefillPresigned, signOnPaper]);
 
   const clearPendingIdImages = useCallback(() => {
     pendingIdImagesRef.current = null;
@@ -1788,9 +1792,12 @@ export default function AddMemberModal({
       }
       if (requireWaiver) {
         if (!waiverAccepted) {
-          setError('Member Must Agree To Club Rules & Membership Terms Before Continuing');
+          setError(signOnPaper
+            ? 'Confirm The Player Signed The Printed Form Before Continuing'
+            : 'Member Must Agree To Club Rules & Membership Terms Before Continuing');
           return false;
         }
+        if (signOnPaper) return true;
         if (waiverHasInk && (waiverCanvasDirtyRef.current || !pendingWaiverSigRef.current)) {
           const encoded = waiverCanvasRef.current
             ? encodeWaiverSignatureCanvas(waiverCanvasRef.current)
@@ -2022,6 +2029,7 @@ export default function AddMemberModal({
           } : {}),
           ...(requireWaiver ? {
             waiver_accepted: Boolean(waiverAccepted),
+            waiver_method: signOnPaper ? 'paper' : 'screen',
             waiver_version: idSecurity.waiver_version || 'v1',
             waiver_signer_name: prefillPresigned
               ? prefillWaiver.signerName
@@ -2034,9 +2042,10 @@ export default function AddMemberModal({
       const data = await res.json().catch(() => null);
 
       if (!res.ok || !data?.success) {
-        if (data?.code === 'WAIVER_VERSION_CHANGED' || data?.code === 'WAIVER_SIGNER_MISMATCH') {
+        if (data?.code === 'WAIVER_METHOD_CHANGED' || data?.code === 'WAIVER_VERSION_CHANGED' || data?.code === 'WAIVER_SIGNER_MISMATCH') {
           clearWaiverSignature();
           setWaiverAccepted(false);
+          if (data.waiver?.method) setIdSecurity((prev) => ({ ...prev, waiver_method: data.waiver.method }));
           if (data.waiver?.current_version) {
             setIdSecurity((prev) => ({ ...prev, waiver_version: data.waiver.current_version, waiver_text: data.waiver.current_text || '' }));
           }
@@ -2519,7 +2528,7 @@ export default function AddMemberModal({
     sessionNonce: deskSessionNonce,
     onResponse: handleDeskResponse,
   });
-  const deskWaiverText = idSecurity.waiver_text.trim() || houseRules.trim() || DEFAULT_WAIVER_SUMMARY;
+  const deskWaiverText = resolveWaiverText(idSecurity, houseRules);
   const deskSnapshot = useMemo(() => {
     const base = {
       venue_name: venueClubName || '',
@@ -2541,7 +2550,7 @@ export default function AddMemberModal({
     let mode = 'review';
     if (deskSelfieRequested) mode = 'selfie';
     else if (step === 2) mode = 'details';
-    else if (step === 3 && requireWaiver) mode = 'waiver';
+    else if (step === 3 && requireWaiver && !signOnPaper) mode = 'waiver';
     return {
       ...base,
       mode,
@@ -2560,7 +2569,7 @@ export default function AddMemberModal({
     };
   }, [
     venueClubName, venueReceiptLogo, deskSessionNonce, enrollmentComplete, step, deskSelfieRequested,
-    form.first_name, form.last_name, form.email, form.phone, form.photo_url, selectedPlan, requireWaiver,
+    form.first_name, form.last_name, form.email, form.phone, form.photo_url, selectedPlan, requireWaiver, signOnPaper,
     idSecurity.waiver_version, deskWaiverText, waiverCapturedInMemory, waiverHasInk, amountDueTotal,
   ]);
   const deskPublish = deskLink.publish;
@@ -4132,7 +4141,7 @@ export default function AddMemberModal({
                       </div>
 
                       <div className="max-h-28 overflow-y-auto rounded-lg bg-[#040D18] border border-[#445E77] p-2.5 text-xs text-[#BDD0E2] whitespace-pre-wrap leading-relaxed">
-                        {idSecurity.waiver_text.trim() || houseRules.trim() || DEFAULT_WAIVER_SUMMARY}
+                        {deskWaiverText}
                       </div>
 
                       <PrefillWaiverStatus
@@ -4141,7 +4150,41 @@ export default function AddMemberModal({
                         onResign={() => { clearWaiverSignature(); setWaiverAccepted(false); setError(''); }}
                       />
 
-                      {!prefillPresigned && (<>
+                      {!prefillPresigned && idSecurity.waiver_method === 'both' && (
+                        <div className="grid grid-cols-2 gap-2" role="group" aria-label="Where The Player Signs">
+                          {[[false, 'Sign On Screen'], [true, 'Sign On Paper']].map(([paper, label]) => (
+                            <SatinButton
+                              key={label}
+                              type="button"
+                              size="sm"
+                              variant={signOnPaper === paper ? 'primary' : 'secondary'}
+                              aria-pressed={signOnPaper === paper}
+                              onClick={() => { if (signOnPaper !== paper) { clearWaiverSignature(); setWaiverAccepted(false); setPaperChosen(paper); setError(''); } }}
+                              className="min-h-[44px] justify-center text-xs"
+                            >
+                              {label}
+                            </SatinButton>
+                          ))}
+                        </div>
+                      )}
+
+                      {signOnPaper && (
+                        <PaperAgreementStep
+                          member={{
+                            first_name: form.first_name, last_name: form.last_name, date_of_birth: form.date_of_birth,
+                            phone: form.phone, email: form.email, id_type: form.id_type, id_state: form.id_state, id_expiry: form.id_expiry,
+                            address: { street: form.address_street, city: form.address_city, state: form.address_state, zip: form.address_zip },
+                            plan_id: selectedPlan?.planId,
+                          }}
+                          version={idSecurity.waiver_version || 'v1'}
+                          signed={waiverAccepted}
+                          onSignedChange={(on) => { setWaiverAccepted(on); setError(''); }}
+                          hasPhoto={waiverCapturedInMemory}
+                          onPhoto={(payload) => { pendingWaiverSigRef.current = payload; setWaiverCapturedInMemory(true); }}
+                        />
+                      )}
+
+                      {!prefillPresigned && !signOnPaper && (<>
                       <label className="flex items-start gap-2.5 text-xs text-[#F2F7FF] cursor-pointer select-none">
                         <input
                           type="checkbox"

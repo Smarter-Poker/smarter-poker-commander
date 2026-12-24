@@ -14,24 +14,21 @@
  * Server-side byte validation lives in prefillWaiverServer.js.
  */
 
+import { standardMembershipAgreement } from './membershipAgreement';
+
 /** Same cap the counter iPad uses for its signature (deskDisplayMirror MAX_SIGNATURE_DATA_URL). */
 export const PREFILL_WAIVER_MAX_DATA_URL = 150000;
-
-/** Shown when the club has written neither waiver text nor house rules (same text as Add Member). */
-export const DEFAULT_WAIVER_SUMMARY = 'By Signing Below, The Member Confirms They Meet The Club Minimum Age Requirement, Agrees To Follow All Posted House Rules And Floor Rulings, And Consents To Private Club ID Verification For Membership Compliance.';
 
 export const PREFILL_PNG_DATA_URL_RE = /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/;
 
 /**
- * The waiver text a club shows: its own waiver text, else its house rules,
- * else the default summary. The same order Add Member and the counter iPad use.
+ * The agreement a club's members sign: the club's own text, or the standard
+ * membership agreement with its house rules at the end. Paper, desk, phone and
+ * counter iPad all use this one answer.
  */
 export function resolveWaiverText(idSecurity, houseRules) {
   const own = typeof idSecurity?.waiver_text === 'string' ? idSecurity.waiver_text.trim() : '';
-  if (own) return own;
-  const rules = typeof houseRules === 'string' ? houseRules.trim() : '';
-  if (rules) return rules;
-  return DEFAULT_WAIVER_SUMMARY;
+  return own || standardMembershipAgreement({ minimumAge: idSecurity?.minimum_age, houseRules });
 }
 
 function nameTokens(raw) {
