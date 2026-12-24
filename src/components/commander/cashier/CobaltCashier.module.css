@@ -200,7 +200,7 @@
   color: #ff9a9a;
 }
 .stationShift[data-shift-tone="practice"] .stationShiftActive {
-  color: #ffd27a;
+  color: #f2f7ff;
 }
 .stationShiftDrawer {
   color: #d6e6f6;
@@ -518,8 +518,8 @@
   box-shadow: 0 0 6px rgba(127, 166, 209, 0.85);
 }
 .walkupDot[data-scan-tone="scanning"] {
-  background: #ffd27a;
-  box-shadow: 0 0 7px rgba(255, 210, 122, 0.9);
+  background: #f2f7ff;
+  box-shadow: 0 0 7px rgba(242, 247, 255, 0.9);
 }
 .walkupDot[data-scan-tone="success"] {
   background: #1054AE;
@@ -896,7 +896,7 @@
 }
 .toast[data-message-type="warning"] .toastIcon {
   background-image: var(--sd-control);
-  color: #ffd27a;
+  color: #f2f7ff;
 }
 .toastText {
   flex: 1 1 auto;

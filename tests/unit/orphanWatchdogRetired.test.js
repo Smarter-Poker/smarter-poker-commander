@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 const SCRIPT = resolve('.github/scripts/orphan-work-watchdog.sh');
 
 /** A repo with two finished branches and no pull requests; `gh` is a stub. */
-function sweep(retiredFor) {
+function sweep(retiredFor, { merged = () => '', issue = '' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'orphans-'));
   const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd: join(dir, 'work'), encoding: 'utf8' }).trim();
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', join(dir, 'origin.git')]);
@@ -26,13 +26,18 @@ function sweep(retiredFor) {
     git('checkout', '-q', '-b', b, 'main'); tips[b] = commit(b); git('push', '-q', 'origin', b);
   }
   mkdirSync(join(dir, 'bin'));
-  writeFileSync(join(dir, 'bin', 'gh'), '#!/usr/bin/env bash\nexit 0\n');
+  writeFileSync(join(dir, 'bin', 'gh'), `#!/usr/bin/env bash
+echo "$@" >> '${join(dir, 'gh.log')}'
+case "$*" in *"--state merged"*) echo '${merged(tips)}' ;; "issue list"*) echo '${issue}' ;; esac
+exit 0
+`);
   chmodSync(join(dir, 'bin', 'gh'), 0o755);
   writeFileSync(join(dir, 'retired.txt'), retiredFor(tips));
-  return execFileSync('bash', [SCRIPT], {
+  const out = execFileSync('bash', [SCRIPT], {
     cwd: join(dir, 'work'), encoding: 'utf8',
     env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, GITHUB_REPOSITORY: 'x/y', RETIRED_FILE: join(dir, 'retired.txt') },
   });
+  return issue ? { out, calls: readFileSync(join(dir, 'gh.log'), 'utf8') } : out;
 }
 
 describe('a branch can be retired from the orphan report', () => {
@@ -46,6 +51,19 @@ describe('a branch can be retired from the orphan report', () => {
     const out = sweep((tips) => `old-one ${'0'.repeat(40)} on main\nlive-one ${tips['live-one']}\n`);
     expect(out).toContain('stranded: branch old-one');
     expect(out).toContain('stranded: branch live-one');
+  });
+
+  it('a branch whose tip a merged pull request ended on has shipped', () => {
+    const out = sweep(() => '', { merged: (tips) => tips['old-one'] });
+    expect(out).not.toContain('branch old-one');
+    expect(out).toContain('stranded: branch live-one');
+  });
+
+  it('an open report is rewritten, not commented on again', () => {
+    const { out, calls } = sweep(() => '', { issue: '82' });
+    expect(out).toContain('updated #82');
+    expect(calls).toContain('issue edit 82');
+    expect(calls).not.toContain('issue comment');
   });
 
   it('every line in the real file has a branch, a full commit and a reason', () => {

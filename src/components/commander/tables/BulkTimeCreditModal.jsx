@@ -256,9 +256,9 @@ export default function BulkTimeCreditModal({
         {pendingBatch && !summary && (
           <SatinPanel depth="inset" className="rounded-xl p-3 border border-[#1054AE]/60 space-y-2">
             <div className="flex items-start gap-2">
-              <AlertTriangle className="w-4 h-4 text-[#FDE68A] flex-shrink-0 mt-0.5" aria-hidden="true" />
+              <AlertTriangle className="w-4 h-4 text-[#F2F7FF] flex-shrink-0 mt-0.5" aria-hidden="true" />
               <div className="min-w-0">
-                <p className="text-xs font-bold text-[#FDE68A]">
+                <p className="text-xs font-bold text-[#F2F7FF]">
                   Previous Bulk Credit Unconfirmed - Retry Safely With Same Key Or Discard
                 </p>
                 <p className="text-[11px] text-[#BDD0E2] mt-0.5">
@@ -426,7 +426,7 @@ export default function BulkTimeCreditModal({
             )}
 
             <div className="flex items-center justify-between pt-2 border-t border-[#445E77]/60 gap-2">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#FDE68A]">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#F2F7FF]">
                 <Lock className="w-3.5 h-3.5" aria-hidden="true" /> Manager PIN Required
               </span>
               <div className="flex items-center gap-2">

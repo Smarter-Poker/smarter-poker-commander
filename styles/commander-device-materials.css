@@ -509,9 +509,9 @@
 }
 .tt-alerts > div {
   display: flex; flex: none; align-items: center; gap: 12px; padding: 5px 12px; white-space: nowrap;
-  border-radius: 9px; border: 1px solid #af8846; background: #392b18; font-variant-numeric: tabular-nums;
+  border-radius: 9px; border: 1px solid #4a99c6; background: #113655; font-variant-numeric: tabular-nums;
 }
-.tt-alerts b { color: #ffdb92; }
+.tt-alerts b { color: #f2f7ff; }
 .tt-alerts [data-urgent="true"] { background: #471526; border-color: #e35969; }
 .tt-alerts [data-urgent="true"] b { color: #ffc1c5; }
 .tt-decision { display: grid; gap: 18px; font-family: var(--sd-type,system-ui); }
