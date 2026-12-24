@@ -884,7 +884,7 @@ export default function CommanderStaffPage() {
               size="sm"
               onClick={() => setShowSettings(false)}
               aria-label="Close Staff Settings"
-              className="min-h-[36px] min-w-[36px] p-2"
+              className="min-h-[44px] sm:min-h-[36px] min-w-[36px] p-2"
             >
               <X className="w-5 h-5 text-[#BDD0E2]" aria-hidden="true" />
             </SatinButton>
@@ -1228,7 +1228,7 @@ export default function CommanderStaffPage() {
             // Above .cmd-satin-scrim (99999): Settings and Edit report here too.
             zIndex: 100001,
             padding: '12px 20px', borderRadius: 12,
-            background: toast.type === 'success' ? '#1054AE' : '#EF4444',
+            background: toast.type === 'success' ? '#1054AE' : '#DC2626',
             color: '#fff', fontSize: 13, fontWeight: 600,
             boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
             display: 'flex', alignItems: 'center', gap: 8,
@@ -1307,7 +1307,7 @@ function ResetPinModal({ staff, onClose, onSubmit }) {
           disabled={submitting}
           onClick={onClose}
           aria-label="Close Reset PIN Dialog"
-          className="min-h-[36px] min-w-[36px] p-2"
+          className="min-h-[44px] sm:min-h-[36px] min-w-[36px] p-2"
         >
           <X className="w-5 h-5 text-[#BDD0E2]" />
         </SatinButton>
@@ -1496,7 +1496,7 @@ function StaffModal({
           disabled={submitting}
           onClick={onClose}
           aria-label="Close Dialog"
-          className="min-h-[36px] min-w-[36px] p-2"
+          className="min-h-[44px] sm:min-h-[36px] min-w-[36px] p-2"
         >
           <X className="w-5 h-5 text-[#BDD0E2]" />
         </SatinButton>
@@ -1948,7 +1948,7 @@ function RotateBadgeQrModal({ staff, onClose, onConfirm }) {
           disabled={submitting}
           onClick={onClose}
           aria-label="Close Rotate Badge QR Dialog"
-          className="min-h-[36px] min-w-[36px] p-2"
+          className="min-h-[44px] sm:min-h-[36px] min-w-[36px] p-2"
         >
           <X className="w-5 h-5 text-[#BDD0E2]" aria-hidden="true" />
         </SatinButton>
@@ -2044,7 +2044,7 @@ function ChangeOwnPinModal({ onClose, onSubmit }) {
           disabled={submitting}
           onClick={onClose}
           aria-label="Close Change My PIN Dialog"
-          className="min-h-[36px] min-w-[36px] p-2"
+          className="min-h-[44px] sm:min-h-[36px] min-w-[36px] p-2"
         >
           <X className="w-5 h-5 text-[#BDD0E2]" aria-hidden="true" />
         </SatinButton>

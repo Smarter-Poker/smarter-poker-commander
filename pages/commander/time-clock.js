@@ -1078,14 +1078,14 @@ export default function TimeClock() {
                   </SatinChip>
                 ))}
               </div>
-              <button
+              <SatinButton size="sm"
                 type="button"
                 onClick={() => fetchEntries()}
-                className="min-h-11 text-xs text-[#F2F7FF] hover:underline inline-flex items-center gap-1 font-semibold"
+                className="min-h-11 text-xs"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 Refresh
-              </button>
+              </SatinButton>
             </div>
 
             {rangeMode === 'custom' && (

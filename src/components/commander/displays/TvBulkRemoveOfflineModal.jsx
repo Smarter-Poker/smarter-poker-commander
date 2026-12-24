@@ -120,7 +120,7 @@ export default function TvBulkRemoveOfflineModal({
             disabled={busy}
             onClick={onClose}
             aria-label="Close Remove Offline TVs"
-            className="min-h-[36px] px-2"
+            className="min-h-[44px] sm:min-h-[36px] px-2"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </SatinButton>
@@ -149,7 +149,7 @@ export default function TvBulkRemoveOfflineModal({
                     size="sm"
                     disabled={busy}
                     onClick={selectAll}
-                    className="min-h-[32px] px-2.5 text-xs font-semibold"
+                    className="min-h-[44px] sm:min-h-[32px] px-2.5 text-xs font-semibold"
                   >
                     Select All Offline
                   </SatinButton>
@@ -158,7 +158,7 @@ export default function TvBulkRemoveOfflineModal({
                     size="sm"
                     disabled={busy}
                     onClick={clearAll}
-                    className="min-h-[32px] px-2.5 text-xs font-semibold"
+                    className="min-h-[44px] sm:min-h-[32px] px-2.5 text-xs font-semibold"
                   >
                     Clear Selection
                   </SatinButton>
@@ -223,7 +223,7 @@ export default function TvBulkRemoveOfflineModal({
             size="sm"
             disabled={busy}
             onClick={onClose}
-            className="min-h-[40px] px-4 text-xs font-semibold"
+            className="min-h-[44px] sm:min-h-[40px] px-4 text-xs font-semibold"
           >
             Cancel
           </SatinButton>
@@ -233,7 +233,7 @@ export default function TvBulkRemoveOfflineModal({
             disabled={busy || selectedIds.length === 0}
             data-testid="confirm-bulk-remove-btn"
             onClick={handleBulkRemove}
-            className="min-h-[40px] px-4 text-xs font-bold inline-flex items-center gap-1.5"
+            className="min-h-[44px] sm:min-h-[40px] px-4 text-xs font-bold inline-flex items-center gap-1.5"
           >
             {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
             {busy ? 'Removing...' : `Remove Selected (${selectedIds.length})`}

@@ -17,15 +17,34 @@ import { PRACTICE_PIN, createPracticeRoom } from '../../../lib/commander/practic
 import { installPracticeWall } from '../../../lib/commander/practiceWall';
 import styles from './PracticeCashier.module.css';
 
-/** Ids are the ones practiceRoom.js reports in `room.done`. */
-const TASKS = Object.freeze([
-  ['buy_in', 'Sell A Cash Game Buy-In'],
-  ['cash_out', 'Cash Out Chips'],
-  ['register', 'Register A Player For A Tournament'],
-  ['cancel', 'Cancel A Registration'],
-  ['refund', 'Void Or Refund A Transaction'],
-  ['drawer', 'Open, Count And Close A Drawer'],
+/** Ids are the ones practiceRoom.js reports in `room.done`. One line per task: the window itself teaches the rest. */
+const TASK_GROUPS = Object.freeze([
+  ['Money', [
+    ['buy_in', 'Sell A Cash Game Buy-In'],
+    ['cash_out', 'Cash Out Chips'],
+    ['refund', 'Void Or Refund A Transaction'],
+    ['drawer', 'Open, Count And Close A Drawer'],
+  ]],
+  ['Players', [
+    ['register', 'Register A Player For A Tournament'],
+    ['cancel', 'Cancel A Registration'],
+    ['voucher', 'Redeem Voucher SAT-PRACTICE1'],
+    ['seat', 'Seat A Player In A Cash Game'],
+    ['card', 'Replace A Lost Card'],
+  ]],
+  ['Chips', [
+    ['fill', 'Dispatch And Sign A Chip Fill'],
+    ['preorder', 'Deliver A Chip Pre-Order'],
+    ['box', 'Use A Player Chip Box'],
+  ]],
+  ['Cage Control', [
+    ['title31', 'Reach The $3,000 Title 31 Log'],
+    ['vault', 'Save A Vault Count'],
+    ['drop', 'Reconcile A Drop Box'],
+    ['marker', 'Issue Or Repay A Marker'],
+  ]],
 ]);
+const TASKS = TASK_GROUPS.flatMap(([, tasks]) => tasks);
 
 /** Advanced drills practiceRoom.js reports in `room.bonusDone`. */
 const BONUS_DRILLS = Object.freeze([
@@ -116,32 +135,35 @@ export default function PracticeCashier({ Cashier }) {
           </div>
         </SatinPanel>
         {showTasks && (
-          <SatinPanel className={styles.tasks} data-testid="practice-tasks">
-            <ul className={styles.taskList} aria-label="Tasks To Try">
-              {TASKS.map(([id, label]) => {
-                const ticked = done.includes(id);
+          <SatinPanel className={styles.tasks} role="region" aria-label="Tasks To Try" data-testid="practice-tasks">
+            {TASK_GROUPS.map(([title, tasks]) => (
+              <section key={title} aria-label={title}>
+                <h2>{title}</h2>
+                <ul>
+                  {tasks.map(([id, label]) => {
+                    const ticked = done.includes(id);
+                    return (
+                      <li key={id} data-done={ticked || undefined}>
+                        {ticked ? <CheckCircle2 size={18} aria-hidden="true" /> : <Circle size={18} aria-hidden="true" />}
+                        <span>{label}</span>{ticked && <span className="sr-only">Done</span>}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            ))}
+            <section role="group" aria-label="Bonus Compliance Drills" data-testid="practice-bonus-drills">
+              <h2><span>Bonus Compliance Drills</span> <span>{`(${bonus.length}/${BONUS_DRILLS.length})`}</span></h2>
+              {BONUS_DRILLS.map(([id, label]) => {
+                const ticked = bonus.includes(id);
                 return (
-                  <li key={id} data-done={ticked || undefined}>
+                  <div key={id} className={styles.bonusItem} data-done={ticked || undefined}>
                     {ticked ? <CheckCircle2 size={18} aria-hidden="true" /> : <Circle size={18} aria-hidden="true" />}
                     <span>{label}</span>{ticked && <span className="sr-only">Done</span>}
-                  </li>
+                  </div>
                 );
               })}
-            </ul>
-            <div className={styles.bonusSection}>
-              <h4 className={styles.bonusHeading}><span>Bonus Compliance Drills</span> <span>({bonus.length}/4)</span></h4>
-              <div role="group" aria-label="Bonus Compliance Drills" className={styles.bonusList} data-testid="practice-bonus-drills">
-                {BONUS_DRILLS.map(([id, label]) => {
-                  const ticked = bonus.includes(id);
-                  return (
-                    <div key={id} className={styles.bonusItem} data-done={ticked || undefined}>
-                      {ticked ? <CheckCircle2 size={18} aria-hidden="true" /> : <Circle size={18} aria-hidden="true" />}
-                      <span>{label}</span>{ticked && <span className="sr-only">Done</span>}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
+            </section>
           </SatinPanel>
         )}
       </section>

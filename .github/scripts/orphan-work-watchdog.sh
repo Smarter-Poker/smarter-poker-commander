@@ -95,6 +95,17 @@ if ! OPEN_PR_HEADS=$(gh pr list --repo "$REPO" --state open --limit 200 \
   say "::error::the token needs pull-requests: read. Without the list this sweep cannot tell stranded from proposed, so it reports nothing rather than everything."
   exit 1
 fi
+# RETIRED BRANCHES (2026-12-24). The report always said "or state that it is
+# abandoned" and there was nowhere to state it, so fourteen July branches whose
+# work had long been on main were reported every run and buried the live ones.
+# .github/retired-branches.txt is that place: "<branch> <commit> <reason>". The
+# commit must still be the tip, so anything pushed to the branch later is
+# reported again.
+RETIRED_FILE="${RETIRED_FILE:-.github/retired-branches.txt}"
+is_retired() {
+  [ -f "$RETIRED_FILE" ] || return 1
+  awk -v b="$1" -v c="$2" '$1 == b && $2 == c && NF >= 3 { hit = 1 } END { exit !hit }' "$RETIRED_FILE"
+}
 MAIN_TREES=$(git log -200 --format=%T origin/main 2>/dev/null || true)
 while read -r BR LAST_EPOCH LAST; do
   [ -z "${BR:-}" ] && continue
@@ -107,12 +118,13 @@ while read -r BR LAST_EPOCH LAST; do
   if [ -n "$TREE" ] && printf '%s\n' "$MAIN_TREES" | grep -qxF "$TREE"; then
     continue  # this exact tree is on main: the content shipped under another sha
   fi
+  is_retired "$BR" "$(git rev-parse "origin/$BR" 2>/dev/null)" && continue
   [ "${LAST_EPOCH:-0}" -eq 0 ] && continue
   [ "$LAST_EPOCH" -gt "$CUTOFF" ] && continue   # author may still be working
   COUNT=$((COUNT+1))
   say "stranded: branch $BR ($AHEAD ahead, last touched $LAST, no PR)"
   ORPHANS="$ORPHANS
-- **Branch \`$BR\`** is $AHEAD commit(s) ahead of main with **no pull request**, last touched $LAST. Nothing will ever merge it. Open a PR (\`gh pr create --head $BR\`) or state that it is abandoned."
+- **Branch \`$BR\`** is $AHEAD commit(s) ahead of main with **no pull request**, last touched $LAST. Nothing will ever merge it. Open a PR (\`gh pr create --head $BR\`) or retire it with a reason in .github/retired-branches.txt."
 done <<EOF_BRANCHES
 $(git for-each-ref refs/remotes/origin --format='%(refname:lstrip=3) %(committerdate:unix) %(committerdate:iso-strict)' 2>/dev/null)
 EOF_BRANCHES

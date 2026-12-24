@@ -257,7 +257,7 @@ export default function TableVibes() {
             <SatinButton variant="secondary"
               onClick={() => fetchVibes()}
               aria-label="Refresh Table Vibes"
-              className="w-10 h-10 rounded-xl border border-[#445E77] flex items-center justify-center text-[#BDD0E2] active:bg-[#1B3753]"
+              className="w-11 h-11 sm:w-10 sm:h-10 rounded-xl border border-[#445E77] flex items-center justify-center text-[#BDD0E2] active:bg-[#1B3753]"
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             </SatinButton>
@@ -282,7 +282,7 @@ export default function TableVibes() {
                 <SatinButton variant={days === r.v ? 'primary' : 'secondary'}
                   key={r.v}
                   onClick={() => setDays(r.v)}
-                  className={`flex-1 min-h-[40px] px-2 rounded-xl border text-xs font-bold transition-colors ${
+                  className={`flex-1 min-h-[44px] sm:min-h-[40px] px-2 rounded-xl border text-xs font-bold transition-colors ${
                     days === r.v
                       ? 'border-[#1054AE] text-white'
                       : 'border-[#445E77] text-[#BDD0E2]'
@@ -296,7 +296,7 @@ export default function TableVibes() {
             <div className="flex items-center gap-2">
               <SatinButton variant={publishToTv ? 'primary' : 'secondary'}
                 onClick={togglePublishToTv}
-                className={`min-h-[40px] px-3 rounded-xl border text-xs font-bold flex items-center gap-1.5 ${
+                className={`min-h-[44px] sm:min-h-[40px] px-3 rounded-xl border text-xs font-bold flex items-center gap-1.5 ${
                   publishToTv
                     ? 'border-[#1054AE] text-[#F2F7FF]'
                     : 'border-[#445E77] text-[#BDD0E2]'
@@ -309,7 +309,7 @@ export default function TableVibes() {
               <SatinButton variant="secondary"
                 onClick={handleExportCsv}
                 disabled={vibes.length === 0}
-                className="min-h-[40px] px-3 rounded-xl border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-40"
+                className="min-h-[44px] sm:min-h-[40px] px-3 rounded-xl border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-40"
               >
                 <Download className="w-4 h-4 text-[#F2F7FF]" />
                 Export CSV

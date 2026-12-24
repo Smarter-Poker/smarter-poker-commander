@@ -801,7 +801,7 @@ export default function CommanderTablesPage() {
                               <div className={tableHeading.heading} style={{ padding: '12px 16px' }}>
                                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
                                   <button type="button" aria-label={`Tools For Table ${tNum}`} aria-expanded={isSelected}
-                                    style={{ minHeight: 44, textAlign: 'left' }}>
+                                    style={{ minHeight: 44, padding: '6px 12px', textAlign: 'left' }}>
                                     <div style={{ fontSize: 16, fontWeight: 800 }}>
                                       {(game.game_type || table.game_type || 'NLH').toUpperCase()} {game.stakes || table.stakes || ''}
                                     </div>
@@ -842,7 +842,7 @@ export default function CommanderTablesPage() {
                                     {activeCallCount > 0 && (
                                       <span style={{
                                         padding: '4px 10px', borderRadius: 20, fontSize: 11, fontWeight: 800,
-                                        background: '#EF4444', color: '#fff',
+                                        background: '#DC2626', color: '#fff',
                                         display: 'flex', alignItems: 'center', gap: 4,
                                       }}>
                                         <Bell size={12} /> Floor Call ({activeCallCount})

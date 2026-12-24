@@ -890,7 +890,7 @@ export default function Cashier() {
           onDismissFailedPrint={() => setFailedPrintTx(null)} networkRetryAttempt={networkRetryAttempt}
           retryingNetworkAttempt={retryingNetworkAttempt} onRetryNetworkAttempt={handleRetryNetworkAttempt}
           onDismissNetworkRetry={dismissNetworkRetry}
-          onClose={() => router.push('/commander/dashboard?card=staff')}
+          onClose={() => { if (!window.__cashierPractice?.outside()) router.push('/commander/dashboard?card=staff'); }}
         >
         {loading ? (
           <div className="flex items-center justify-center py-20">
@@ -951,8 +951,8 @@ export default function Cashier() {
                 showClubFeatures={showClubFeatures} onRefresh={fetchData} refreshing={refreshing}
                 drawerOverview={drawerOverview} activeStaffId={activeStaffId} onOpenDrawers={() => setShowDrawers(true)}
                 onSaveOpeningBank={handleRequestSaveOpeningBank} savingOpeningBank={savingOpeningBank}
-                onNavigateShiftHandoff={() => router.push('/commander/shift-handoff')}
-                onNavigateCloseDay={() => router.push('/commander/close-day')}
+                onNavigateShiftHandoff={() => { if (!window.__cashierPractice?.outside()) router.push('/commander/shift-handoff'); }}
+                onNavigateCloseDay={() => { if (!window.__cashierPractice?.outside()) router.push('/commander/close-day'); }}
               />
             </div>
             <PrinterHealthBanner className="mt-3" />
@@ -1108,7 +1108,7 @@ export default function Cashier() {
         {showTournamentCashOut && (
           <CashierTournamentCashOutModal key={venueId} venueId={venueId} selectedPlayer={selectedPlayer}
             onClose={() => setShowTournamentCashOut(false)} onNotify={setMessage} onPaid={fetchData}
-            onMirrorDisplay={emitCustomerDisplay} onOpenTaxConsole={() => router.push('/commander/reports/tax-compliance')} />
+            onMirrorDisplay={emitCustomerDisplay} onOpenTaxConsole={() => { if (!window.__cashierPractice?.outside()) router.push('/commander/reports/tax-compliance'); }} />
         )}
 
         {showCancelRegistration && (

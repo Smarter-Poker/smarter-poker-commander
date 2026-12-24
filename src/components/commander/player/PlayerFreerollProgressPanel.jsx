@@ -1449,7 +1449,7 @@ export default function PlayerFreerollProgressPanel({
                     aria-expanded={isBreakdownOpen}
                     onClick={() => toggleSessionBreakdown(item.id)}
                     data-testid={`freeroll-session-breakdown-toggle-${item.id}`}
-                    className="min-h-[38px] px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5"
+                    className="min-h-[44px] sm:min-h-[38px] px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5"
                   >
                     {isBreakdownOpen ? (
                       <ChevronUp className="w-4 h-4" aria-hidden="true" />
@@ -1826,7 +1826,7 @@ export default function PlayerFreerollProgressPanel({
                         variant="secondary"
                         size="sm"
                         onClick={() => handlePrintSeatVoucher(item)}
-                        className="min-h-[38px] px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5"
+                        className="min-h-[44px] sm:min-h-[38px] px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5"
                       >
                         <Printer className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Print / Save Pass</span>
@@ -1937,7 +1937,7 @@ export default function PlayerFreerollProgressPanel({
                       disabled={Boolean(busyKey)}
                       onClick={() => handleSubmitMissingHours(item)}
                       data-testid={`freeroll-submit-dispute-btn-${item.id}`}
-                      className="min-h-[42px] px-4 py-2 text-xs font-bold flex items-center gap-1.5"
+                      className="min-h-[44px] sm:min-h-[42px] px-4 py-2 text-xs font-bold flex items-center gap-1.5"
                     >
                       {busyKey === `dispute:${item.id}` ? (
                         <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />

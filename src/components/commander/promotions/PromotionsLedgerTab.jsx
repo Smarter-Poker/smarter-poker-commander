@@ -371,7 +371,7 @@ export default function PromotionsLedgerTab({ venueId, today }) {
                               title: `Felt Photo Proof - ${row.player || row.source}`,
                               subtitle: `${row.event} | ${money(row.amount)}`,
                             })}
-                            className="min-h-[36px] px-2 text-xs inline-flex items-center gap-1.5"
+                            className="min-h-[44px] sm:min-h-[36px] px-2 text-xs inline-flex items-center gap-1.5"
                           >
                             <img
                               src={row.proof_photo_url}

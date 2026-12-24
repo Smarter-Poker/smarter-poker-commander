@@ -362,7 +362,7 @@ export default function FleetPairingQrSheetModal({
               variant="secondary"
               size="sm"
               onClick={() => setSelectedTables(availableTableNumbers)}
-              style={{ minHeight: 36 }}
+              className="min-h-[44px] sm:min-h-[36px]"
             >
               Select All
             </SatinButton>
@@ -372,7 +372,7 @@ export default function FleetPairingQrSheetModal({
                   variant="ghost"
                   size="sm"
                   onClick={() => selectRange(1, 10)}
-                  style={{ minHeight: 36 }}
+                  className="min-h-[44px] sm:min-h-[36px]"
                 >
                   Tables 1 - 10
                 </SatinButton>
@@ -380,7 +380,7 @@ export default function FleetPairingQrSheetModal({
                   variant="ghost"
                   size="sm"
                   onClick={() => selectRange(11, 20)}
-                  style={{ minHeight: 36 }}
+                  className="min-h-[44px] sm:min-h-[36px]"
                 >
                   Tables 11 - 20
                 </SatinButton>
@@ -390,7 +390,7 @@ export default function FleetPairingQrSheetModal({
               variant="ghost"
               size="sm"
               onClick={() => setSelectedTables([])}
-              style={{ minHeight: 36 }}
+              className="min-h-[44px] sm:min-h-[36px]"
             >
               Clear
             </SatinButton>
@@ -403,7 +403,7 @@ export default function FleetPairingQrSheetModal({
               key={num}
               selected={selectedSet.has(num)}
               onClick={() => toggleTable(num)}
-              style={{ minHeight: 36 }}
+              className="min-h-[44px] sm:min-h-[36px]"
             >
               Table {num}
             </SatinChip>

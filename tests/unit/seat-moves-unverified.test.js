@@ -255,12 +255,13 @@ describe('two presses, one result', () => {
 
   it('Resume Day prints a card only for the chair this request gave', async () => {
     const db = seed({ entries: [player(1, null, null, { status: 'bagged' }), player(2, null, null, { status: 'bagged' })], event: { status: 'paused', is_multi_day: true, total_days: 2, current_day: 1 } });
-    beforeFirst('seated', () => Object.assign(row(1), { status: 'seated', table_number: 2, seat_number: 9 }));
+    // Table 3 is not in this draw: a random draw of the same chair for Player 2 failed 1 run in 18.
+    beforeFirst('seated', () => Object.assign(row(1), { status: 'seated', table_number: 3, seat_number: 9 }));
     const res = await post('resume-day', {});
     expect(res.body.success).toBe(false);
     expect(res.body.data).toMatchObject({ players_returned: 1, players_failed: 1 });
     expect(db.tables.commander_print_jobs.flatMap((j) => j.payload.receipts).map((r) => r.player_name)).toEqual(['Player 2']);
-    expect([row(1).table_number, row(1).seat_number]).toEqual([2, 9]);
+    expect([row(1).table_number, row(1).seat_number]).toEqual([3, 9]);
   });
 
   it('a second Resume that seats nobody prints nothing and says so', async () => {

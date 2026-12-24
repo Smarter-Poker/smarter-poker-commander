@@ -3809,7 +3809,7 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                                             position: 'absolute', top: -4, right: -4,
                                             width: sp(isFullscreen ? 22 : 18, 10), height: sp(isFullscreen ? 22 : 18, 10),
                                             borderRadius: '50%',
-                                            background: (seat.taken.missed_blinds >= 2) ? '#EF4444' : '#1054AE',
+                                            background: (seat.taken.missed_blinds >= 2) ? '#DC2626' : '#1054AE',
                                             border: '2px solid #0A1829',
                                             display: 'flex', alignItems: 'center', justifyContent: 'center',
                                             fontSize: sp(isFullscreen ? 10 : 8, 6), fontWeight: 900, color: '#fff',
@@ -4319,7 +4319,8 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                                 const next = dimLevel === 100 ? 75 : dimLevel === 75 ? 50 : 100;
                                 setDimLevel(writeTabletDimLevel(next));
                             }}
-                            style={{ minHeight: 36, fontSize: 11, fontWeight: 700, background: 'rgba(6, 19, 33, 0.85)', border: '1px solid #2A4560' }}
+                            className="min-h-[44px] sm:min-h-[36px]"
+                            style={{ fontSize: 11, fontWeight: 700, background: 'rgba(6, 19, 33, 0.85)', border: '1px solid #2A4560' }}
                         >
                             Dim {dimLevel}%
                         </SatinButton>
@@ -4355,8 +4356,8 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                                     setOfflineQueueItems(items);
                                     setOfflineQueueDrawerOpen((v) => !v);
                                 }}
+                                className="min-h-[44px] sm:min-h-[34px]"
                                 style={{
-                                    minHeight: 34,
                                     borderRadius: 999,
                                     fontSize: 11,
                                     fontWeight: 800,
@@ -4384,7 +4385,8 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                                 setOfflineQueueItems(items);
                                 setOfflineQueueDrawerOpen((v) => !v);
                             }}
-                            style={{ minHeight: 34, borderRadius: 999, fontSize: 11, fontWeight: 800 }}
+                            className="min-h-[44px] sm:min-h-[34px]"
+                            style={{ borderRadius: 999, fontSize: 11, fontWeight: 800 }}
                         >
                             {offlineQueueCount} Queued Offline
                         </SatinButton>
@@ -4435,12 +4437,13 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                                                 setRetryingOfflineQueue(false);
                                             }
                                         }}
-                                        style={{ minHeight: 30, fontSize: 11 }}
+                                        className="min-h-[44px] sm:min-h-[30px]"
+                                        style={{ fontSize: 11 }}
                                     >
                                         {retryingOfflineQueue ? 'Retrying...' : 'Retry Now'}
                                     </SatinButton>
                                 )}
-                                <SatinButton variant="ghost" size="sm" onClick={() => setOfflineQueueDrawerOpen(false)} style={{ minHeight: 30, fontSize: 11 }}>
+                                <SatinButton variant="ghost" size="sm" onClick={() => setOfflineQueueDrawerOpen(false)} className="min-h-[44px] sm:min-h-[30px]" style={{ fontSize: 11 }}>
                                     Close
                                 </SatinButton>
                             </div>
@@ -4468,7 +4471,8 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                                                     setOfflineQueueItems(safeList);
                                                     setOfflineQueueCount(safeList.length);
                                                 }}
-                                                style={{ minHeight: 28, fontSize: 11, flexShrink: 0 }}
+                                                className="min-h-[44px] sm:min-h-[28px]"
+                                                style={{ fontSize: 11, flexShrink: 0 }}
                                             >
                                                 Discard
                                             </SatinButton>
@@ -4533,7 +4537,7 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                         <span data-testid="unclocked-dealer-instruction">
                             {unclockedDealerPrompt.dealer_name} Is Not Clocked In Yet. Clock In At The Time Clock: Scan Badge, Then Enter PIN.
                         </span>
-                        <SatinButton variant="ghost" size="sm" onClick={() => setUnclockedDealerPrompt(null)} style={{ minHeight: 36 }}>
+                        <SatinButton variant="ghost" size="sm" onClick={() => setUnclockedDealerPrompt(null)} className="min-h-[44px] sm:min-h-[36px]">
                             Dismiss
                         </SatinButton>
                     </div>
@@ -4747,7 +4751,7 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                                 variant="secondary"
                                 size="sm"
                                 onClick={() => tabGuardRef.current?.takeOverTab?.()}
-                                style={{ minHeight: 40 }}
+                                className="min-h-[44px] sm:min-h-[40px]"
                             >
                                 Use This Tab
                             </SatinButton>
@@ -4783,7 +4787,7 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                                     setShowIpadPwaHint(false);
                                     try { sessionStorage.setItem(IPAD_PWA_HINT_DISMISSED_KEY, '1'); } catch { /* ignore */ }
                                 }}
-                                style={{ minHeight: 40 }}
+                                className="min-h-[44px] sm:min-h-[40px]"
                             >
                                 Dismiss
                             </SatinButton>
@@ -4845,7 +4849,7 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                                     disabled={resyncingFleet}
                                     data-testid="fleet-resync-all-btn"
                                     onClick={() => handleResyncFleet(null)}
-                                    style={{ minHeight: 40 }}
+                                    className="min-h-[44px] sm:min-h-[40px]"
                                 >
                                     {resyncingFleet ? 'Re-Syncing...' : 'Re-Sync All Tablets'}
                                 </SatinButton>
@@ -4882,7 +4886,7 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                                     size="sm"
                                     data-testid="print-move-slip-btn"
                                     onClick={() => handlePrintMoveSlip(toast.moveSlip)}
-                                    style={{ minHeight: 36 }}
+                                    className="min-h-[44px] sm:min-h-[36px]"
                                 >
                                     <Printer size={14} aria-hidden="true" /> Print Move Slip
                                 </SatinButton>

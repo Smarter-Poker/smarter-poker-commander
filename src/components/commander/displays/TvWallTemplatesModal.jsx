@@ -248,7 +248,7 @@ export default function TvWallTemplatesModal({
                 disabled={!blueprint || loading}
                 onClick={handleCopyJson}
                 data-testid="copy-wall-template-btn"
-                className="min-h-[40px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+                className="min-h-[44px] sm:min-h-[40px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
               >
                 <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                 Copy JSON
@@ -258,7 +258,7 @@ export default function TvWallTemplatesModal({
                 size="sm"
                 disabled={!blueprint || loading}
                 onClick={handleDownloadJson}
-                className="min-h-[40px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+                className="min-h-[44px] sm:min-h-[40px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
               >
                 <Download className="w-3.5 h-3.5" aria-hidden="true" />
                 Download Blueprint
@@ -286,7 +286,7 @@ export default function TvWallTemplatesModal({
               disabled={!blueprint || Boolean(busy)}
               onClick={handleSaveTemplate}
               data-testid="save-wall-template-btn"
-              className="min-h-[40px] px-3.5 text-xs font-bold inline-flex items-center gap-1.5"
+              className="min-h-[44px] sm:min-h-[40px] px-3.5 text-xs font-bold inline-flex items-center gap-1.5"
             >
               {busy === 'save' ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Save className="w-3.5 h-3.5" aria-hidden="true" />}
               Save Blueprint
@@ -319,7 +319,7 @@ export default function TvWallTemplatesModal({
                   size="sm"
                   disabled={Boolean(busy)}
                   onClick={() => handleApplyTemplate(tpl)}
-                  className="min-h-[38px] px-3 text-xs font-bold"
+                  className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-bold"
                 >
                   Apply Saved
                 </SatinButton>
@@ -385,7 +385,7 @@ export default function TvWallTemplatesModal({
               disabled={Boolean(busy) || !importJson.trim()}
               onClick={() => handleApplyTemplate(null)}
               data-testid="apply-wall-template-btn"
-              className="min-h-[42px] px-4 text-xs font-bold inline-flex items-center gap-1.5"
+              className="min-h-[44px] sm:min-h-[42px] px-4 text-xs font-bold inline-flex items-center gap-1.5"
             >
               {busy === 'apply' && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
               Apply Wall Blueprint

@@ -1117,7 +1117,7 @@ export default function TDControlCenter() {
                 <p className="text-sm font-semibold text-white truncate">{clock.clock_state.current_message.text}</p>
               </div>
               <SatinButton variant="secondary" onClick={() => setMessageModal(true)}
-                className="min-h-[36px] px-3 rounded-lg border border-[#445E77] text-[#F2F7FF] text-xs font-bold active:bg-[#1E3A5F] flex-shrink-0">
+                className="min-h-[44px] sm:min-h-[36px] px-3 rounded-lg border border-[#445E77] text-[#F2F7FF] text-xs font-bold active:bg-[#1E3A5F] flex-shrink-0">
                 Update
               </SatinButton>
             </div>
@@ -1180,8 +1180,8 @@ export default function TDControlCenter() {
               <span
                 className="px-2 py-0.5 rounded-full text-[11px] font-bold"
                 style={{
-                  background: floorCageRadar.healthy ? '#132240' : '#EF4444',
-                  color: floorCageRadar.healthy ? '#F2F7FF' : '#F2F7FF',
+                  background: floorCageRadar.healthy ? '#132240' : '#DC2626',
+                  color: '#FFFFFF',
                 }}
               >
                 {floorCageRadar.healthy ? 'All Clear' : `${floorCageRadar.totalCount} Exception${floorCageRadar.totalCount === 1 ? '' : 's'}`}
@@ -1495,7 +1495,7 @@ export default function TDControlCenter() {
                   onClick={() => fetchHandForHand()}
                   disabled={!!h4hBusy}
                   aria-label="Refresh Hand-For-Hand Tracker"
-                  className="min-h-[36px] px-2.5 rounded-lg border border-[#445E77] text-[#BDD0E2] text-xs font-bold flex items-center gap-1.5 active:bg-[#1B3753]"
+                  className="min-h-[44px] sm:min-h-[36px] px-2.5 rounded-lg border border-[#445E77] text-[#BDD0E2] text-xs font-bold flex items-center gap-1.5 active:bg-[#1B3753]"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   Sync
@@ -1852,7 +1852,7 @@ export default function TDControlCenter() {
                 variant="secondary"
                 onClick={() => setShowActivityLog(false)}
                 aria-label="Close Activity Log"
-                className="w-10 h-10 rounded-full flex items-center justify-center"
+                className="w-11 h-11 sm:w-10 sm:h-10 rounded-full flex items-center justify-center"
               >
                 <X className="w-5 h-5 text-white" />
               </SatinButton>
@@ -2125,7 +2125,7 @@ export default function TDControlCenter() {
         <div style={{
           position: 'fixed', top: 18, right: 16, left: 'auto', width: 'calc(100% - 32px)', zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#1054AE' : '#EF4444',
+          background: toast.type === 'success' ? '#1054AE' : '#DC2626',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

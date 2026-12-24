@@ -26,9 +26,14 @@ import {
   attributeFrontDeskWinBackReturn,
 } from '../../../src/lib/commander/playerMilestones';
 import { emitBlockedScanSecurityAlert } from '../../../src/lib/commander/blockedScanAlert';
-
-const recentCheckinIdempotency = new Map();
-const CHECKIN_IDEMPOTENCY_TTL_MS = 10 * 60_000;
+import {
+  isFloorRequestId,
+  invalidRequestId,
+  floorStepKey,
+  claimFloorReceipt,
+  settleFloorReceipt,
+  receiptConflict,
+} from '../../../src/lib/commander/floorOperationServer';
 
 let _supabase = null;
 function getSupabase() {
@@ -38,6 +43,17 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
+}
+
+/** Closes a claimed check-in: with what was recorded, or as failed so it may be sent again. */
+async function settleCheckin(receipt, data) {
+  if (!receipt) return;
+  try {
+    const { error } = await settleFloorReceipt(getSupabase(), receipt.venueId, receipt.key, data ? { status: 'done', data } : { status: 'failed' });
+    if (error) console.warn('[members/checkin] receipt settle warning:', error.message || error);
+  } catch (settleErr) {
+    console.warn('[members/checkin] receipt settle warning:', settleErr?.message || settleErr);
+  }
 }
 
 export default async function handler(req, res) {
@@ -55,14 +71,21 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
+    // A check-in that carries an ID (`operation_id`, or the older
+    // `idempotency_key`) is claimed in commander_floor_operation_receipts, so a
+    // check-in sent again after a lost answer is one visit on every server
+    // instance. `visit` holds what was recorded, for a failure after that.
+    let receipt = null;
+    let visit = null;
     try {
-      const { member_id, idempotency_key, station_id } = req.body || {};
+      const { member_id, operation_id, idempotency_key, station_id } = req.body || {};
       if (!member_id) {
         return res.status(400).json({ success: false, error: 'Member ID Is Required' });
       }
       const cleanIdempotencyKey = typeof idempotency_key === 'string' && idempotency_key.trim()
         ? idempotency_key.trim().slice(0, 128)
         : '';
+      if (operation_id != null && !isFloorRequestId(operation_id)) return invalidRequestId(res);
 
       const nowIso = new Date().toISOString();
       const { data: currentMember, error: readError } = await getSupabase()
@@ -87,21 +110,10 @@ export default async function handler(req, res) {
         return;
       }
 
-      // Venue + member scoped idempotency replay check (MUST execute AFTER denyCrossVenue)
-      const scopedIdempotencyKey = cleanIdempotencyKey
-        ? `${currentMember.venue_id}:${currentMember.id}:${cleanIdempotencyKey}`
-        : '';
-      if (scopedIdempotencyKey) {
-        const nowCheck = Date.now();
-        const prev = recentCheckinIdempotency.get(scopedIdempotencyKey);
-        if (prev && nowCheck - prev.at <= CHECKIN_IDEMPOTENCY_TTL_MS) {
-          return res.status(200).json({
-            success: true,
-            idempotent_replay: true,
-            data: prev.payload,
-          });
-        }
-      }
+      // Venue + member scoped receipt ID (MUST be derived AFTER denyCrossVenue)
+      const scopedIdempotencyKey = operation_id || (cleanIdempotencyKey
+        ? floorStepKey(`${currentMember.venue_id}:${currentMember.id}:${cleanIdempotencyKey}`, 'member_checkin')
+        : null);
 
       if (isPendingKioskMembership(currentMember)) return res.status(403).json({ success: false, code: 'MEMBERSHIP_PAYMENT_REQUIRED', error: 'Please Pay For Your Membership At The Desk Before Checking In' });
       const status = (currentMember.membership_status || '').toLowerCase();
@@ -214,7 +226,18 @@ export default async function handler(req, res) {
         });
       }
 
+      // Claimed after every refusal above, so a replay obeys today's rules too.
+      if (scopedIdempotencyKey) {
+        const claim = await claimFloorReceipt(getSupabase(), currentMember.venue_id, scopedIdempotencyKey, 'member_checkin', { member_id: String(member_id) });
+        if (claim.state === 'replay') {
+          return res.status(200).json({ success: true, idempotent_replay: true, data: claim.result?.data || {} });
+        }
+        if (claim.state !== 'claimed') return receiptConflict(res, claim);
+        receipt = { venueId: currentMember.venue_id, key: scopedIdempotencyKey };
+      }
+
       const member = await recordMemberVisit(getSupabase(), currentMember, nowIso);
+      visit = { member_id, checked_in_at: nowIso, total_visits: member.total_visits };
 
       // Log check-in event (non-fatal if table doesn't exist; never call .catch() directly on query builder)
       try {
@@ -295,13 +318,7 @@ export default async function handler(req, res) {
         anniversary_bonus_awarded: anniversary?.awarded ? Number(anniversary.points || 0) : 0,
         host_alerted: Boolean(hostAlert),
       };
-      if (scopedIdempotencyKey) {
-        recentCheckinIdempotency.set(scopedIdempotencyKey, { at: Date.now(), payload: responsePayload });
-        if (recentCheckinIdempotency.size > 500) {
-          const oldest = recentCheckinIdempotency.keys().next().value;
-          if (oldest) recentCheckinIdempotency.delete(oldest);
-        }
-      }
+      await settleCheckin(receipt, responsePayload);
 
       return res.status(200).json({
         success: true,
@@ -309,6 +326,9 @@ export default async function handler(req, res) {
       });
     } catch (err) {
       console.warn('Check-in error:', err);
+      // A visit already recorded settles the receipt as done, so the same
+      // check-in sent again answers from it instead of counting twice.
+      await settleCheckin(receipt, visit);
       return res.status(500).json({ success: false, error: 'Internal Server Error' });
     }
   } catch (err) {

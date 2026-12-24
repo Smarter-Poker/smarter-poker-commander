@@ -9,6 +9,8 @@ import { POKER_TOURNAMENT_NET_THRESHOLD, isReportable, backupWithholdingAmount }
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import useTournamentRealtime from '../../../hooks/useTournamentRealtime';
 import { signCashierReceiptUrl } from './cashierUtils';
+import { practiceOn } from './cashierPageBasics';
+import { staysInPractice } from './staysInPractice';
 import styles from './CobaltCashier.module.css';
 
 function tournamentLabel(tournament) {
@@ -113,7 +115,8 @@ export default function CashierTournamentCashOutModal({ venueId, selectedPlayer,
     loadPayouts(controller.signal);
     return () => { controller.abort(); payoutRequest.current += 1; };
   }, [loadPayouts]);
-  useTournamentRealtime(selectedEventId || null, () => loadPayouts());
+  // A practice event exists in this tab only: nothing to subscribe to.
+  useTournamentRealtime(practiceOn() ? null : selectedEventId || null, () => loadPayouts());
 
   const allRows = payouts.venueId === venueId && payouts.eventId === selectedEventId ? payouts.rows : [];
   const rows = useMemo(() => selectedPlayer && !showAllPlayers
@@ -241,6 +244,7 @@ export default function CashierTournamentCashOutModal({ venueId, selectedPlayer,
                         className="px-3 py-1.5 shrink-0"
                         data-testid="cashier-open-w2g-console"
                         onClick={() => {
+                          if (staysInPractice()) return;
                           onClose?.();
                           if (typeof onOpenTaxConsole === 'function') onOpenTaxConsole();
                           else if (typeof window !== 'undefined') window.location.assign('/commander/reports/tax-compliance');

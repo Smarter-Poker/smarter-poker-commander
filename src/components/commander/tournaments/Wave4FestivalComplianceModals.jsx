@@ -206,8 +206,8 @@ export function FestivalMasterHubSection({
               <span
                 className="px-2 py-0.5 rounded-full text-[11px] font-bold"
                 style={{
-                  background: capacityReport.hasConflicts ? '#EF4444' : '#0D192E',
-                  color: '#F2F7FF',
+                  background: capacityReport.hasConflicts ? '#DC2626' : '#0D192E',
+                  color: '#FFFFFF',
                   border: '1px solid #1E3A5F',
                 }}
               >

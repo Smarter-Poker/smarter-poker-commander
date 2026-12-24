@@ -1,7 +1,7 @@
 /** Void or Refund: the original first, then its paired record and slip. */
 import { noteBody } from '../../../lib/commander/cashMemberTag';
 import { CLUB_CHANGED } from '../../../lib/commander/clubConfirmation';
-import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { cageFetch as commanderFetch } from '../../../lib/commander/cageFetch';
 import { readJson, apiData } from '../../../lib/commander/apiShape';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { formatCurrency, buildStaffOverrideHeaders, extractErrorMessage } from './cashierPageBasics';

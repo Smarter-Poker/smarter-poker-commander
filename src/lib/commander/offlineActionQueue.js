@@ -18,6 +18,7 @@
  */
 import { commanderFetch } from './commanderFetch';
 import { readJson } from './apiShape';
+import { offlineWriteContext } from './offlineContext';
 
 export const PENDING_ACTIONS_PREFIX = 'commander_pending_actions_v1:';
 export const PENDING_ACTIONS_EVENT = 'commander-pending-actions-change';
@@ -314,9 +315,12 @@ export function enqueuePendingAction(venueId, {
   const headerSanitized = sanitizeHeaders(headers);
   const bodySanitized = sanitizeBodyDeep(body === undefined ? null : body);
 
+  const staffContext = offlineWriteContext();
   const record = {
     id: generateId(),
     venueId: String(venueId).trim(),
+    // Who saved it: another person's session must never send it as their own.
+    ...(staffContext ? { staffContext } : {}),
     url: url.trim(),
     method: String(method || 'POST').toUpperCase(),
     body: bodySanitized.safeBody,
@@ -380,6 +384,9 @@ export async function retryPendingAction(venueId, id, fetchImplOrOptions = comma
   const item = items.find((entry) => entry.id === id);
   if (!item) {
     return { ok: false, status: 404, error: 'Pending Action Not Found', item: null };
+  }
+  if (item.staffContext && item.staffContext !== offlineWriteContext()) {
+    return { ok: false, status: 403, error: 'Saved By Another Staff Member. They Must Sign In To Send It, Or Discard It.', item };
   }
 
   let fetcher = commanderFetch;

@@ -93,7 +93,7 @@ export default function CloseDayTokePoolCard({ venueId, date }) {
           <button
             type="button"
             onClick={() => load()}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-xs font-medium text-[#F2F7FF]"
+            className="min-h-[44px] inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-xs font-medium text-[#F2F7FF]"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             Refresh
@@ -102,7 +102,7 @@ export default function CloseDayTokePoolCard({ venueId, date }) {
             type="button"
             disabled={!summary || dealers.length === 0}
             onClick={exportCsv}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#166FE5] text-xs font-semibold text-white disabled:opacity-40"
+            className="min-h-[44px] inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#166FE5] text-xs font-semibold text-white disabled:opacity-40"
           >
             <Download className="w-3.5 h-3.5" />
             Toke CSV

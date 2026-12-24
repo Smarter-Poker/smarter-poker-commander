@@ -97,7 +97,7 @@ export default function TvRecentActivityPanel({ venueId = null, formatSeen }) {
             disabled={loading}
             data-testid="refresh-tv-activity-btn"
             onClick={loadActivity}
-            className="min-h-[32px] px-2.5 text-xs font-semibold inline-flex items-center gap-1.5"
+            className="min-h-[44px] sm:min-h-[32px] px-2.5 text-xs font-semibold inline-flex items-center gap-1.5"
           >
             {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />}
             Refresh

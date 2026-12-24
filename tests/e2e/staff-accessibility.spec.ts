@@ -16,6 +16,11 @@
  *  - touch targets: at 390px every primary staff control (the masthead's
  *    help key, page bar and toolbar keys) is at least 44x44 CSS px.
  *
+ * Two checks read the satin keys: none has its words against its edge, and none
+ * shows words at a size, weight, line height or colour that neither the standard
+ * nor its own caller chose. The room is a busy one (populatedRoom.ts), so the
+ * keys inside rows are drawn and checked too.
+ *
  * There is no allow-list. Every serious or critical violation found when this
  * spec was written (2026-12-11) was fixed in the same change (see the
  * changelog), so anything it reports is new and fails the build (CLAUDE.md
@@ -25,7 +30,8 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
-import { DYNAMIC_STAFF_ROUTES, fakeRoom, flushSatinKeys, settle, staffRoutes, unlockIfGated } from './staffDeviceFixtures';
+import { DYNAMIC_STAFF_ROUTES, fakeRoom, flushSatinKeys, settle, staffRoutes, unlockIfGated, unstandardKeyWords } from './staffDeviceFixtures';
+import { populatedRoom } from './populatedRoom';
 
 test.use({ serviceWorkers: 'block', video: 'off' });
 
@@ -109,7 +115,7 @@ test.describe('staff accessibility', () => {
       test(`axe, focus and touch targets at ${size.width}px (group ${group + 1}/${ROUTE_GROUPS})`, async ({ page, context, baseURL }, info) => {
         test.setTimeout(8 * 60_000);
         await page.setViewportSize(size);
-        await fakeRoom(context, baseURL);
+        await fakeRoom(context, baseURL, populatedRoom);
         const allRoutes = [...(await staffRoutes()), ...DYNAMIC_STAFF_ROUTES];
         const routes = allRoutes.filter((_, i) => i % ROUTE_GROUPS === group);
         // Everything found, kept with the test output for triage.
@@ -125,11 +131,13 @@ test.describe('staff accessibility', () => {
             const focus = size.width === 1440 ? await invisibleFocus(page) : [];
             const small = size.width === 390 ? await smallTargets(page) : [];
             const flush = size.width === 1440 ? await flushSatinKeys(page) : [];
-            report.push({ route, width: size.width, findings, focus, small, flush });
+            const words = await unstandardKeyWords(page);
+            report.push({ route, width: size.width, findings, focus, small, flush, words });
             expect.soft(findings, `${where}: serious or critical axe violations`).toEqual([]);
             expect.soft(focus, `${where}: keyboard focus is visible`).toEqual([]);
             expect.soft(small, `${where}: primary controls are at least 44x44`).toEqual([]);
             expect.soft(flush, `${where}: satin keys whose words touch their own edge`).toEqual([]);
+            expect.soft(words, `${where}: satin keys whose words are not the standard size, weight, leading or colour`).toEqual([]);
           });
         }
         writeFileSync(info.outputPath('accessibility-report.json'), JSON.stringify(report, null, 2));

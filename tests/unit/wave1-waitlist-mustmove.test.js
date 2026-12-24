@@ -436,7 +436,7 @@ describe('UI P0 & P1 Contracts on Waitlist Desk and Must-Move Pages', () => {
     expect(deskSrc).not.toMatch(/\balert\(/);
     expect(deskSrc).not.toMatch(/\bconfirm\(/);
     expect(deskSrc).toContain('<ConfirmDialog />');
-    expect(deskSrc).toMatch(/dynamic\(\(\) => import\('\.\.\/\.\.\/\.\.\/src\/components\/commander\/waitlist\/AddPlayerModal'\)/);
+    expect(deskSrc).toMatch(/dynamic\(\(\) => import\((?:\/\* webpackChunkName: "[\w-]+" \*\/ )?'\.\.\/\.\.\/\.\.\/src\/components\/commander\/waitlist\/AddPlayerModal'\)/);
     expect(deskSrc).toMatch(/dynamic\(\(\) => import\('\.\.\/\.\.\/\.\.\/src\/components\/commander\/waitlist\/TableChangeDrawer'\)/);
     expect(deskSrc).toMatch(/useCommanderSync\(venueId, \(\) => fetchData\(\)/);
     expect(deskSrc).toContain('initialCustomRef');

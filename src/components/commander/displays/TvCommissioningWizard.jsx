@@ -214,7 +214,7 @@ export default function TvCommissioningWizard({
                 disabled={busy}
                 data-testid="flash-calibration-grid-btn"
                 onClick={() => handleToggleGrid(true)}
-                className="min-h-[42px] px-4 text-xs font-bold inline-flex items-center gap-1.5"
+                className="min-h-[44px] sm:min-h-[42px] px-4 text-xs font-bold inline-flex items-center gap-1.5"
               >
                 {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
                 Flash Calibration Grid
@@ -225,7 +225,7 @@ export default function TvCommissioningWizard({
                   size="sm"
                   disabled={busy}
                   onClick={() => handleToggleGrid(false)}
-                  className="min-h-[42px] px-3 text-xs font-semibold"
+                  className="min-h-[44px] sm:min-h-[42px] px-3 text-xs font-semibold"
                 >
                   Hide Grid
                 </SatinButton>
@@ -241,7 +241,7 @@ export default function TvCommissioningWizard({
                     disabled={busy}
                     data-testid={`commissioning-overscan-${pct}`}
                     onClick={() => handleOverscanChange(pct)}
-                    className="min-h-[38px] px-3 text-xs font-bold"
+                    className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-bold"
                   >
                     {pct === 0 ? '0% Full' : `${pct}%`}
                   </SatinChip>
@@ -255,7 +255,7 @@ export default function TvCommissioningWizard({
                 disabled={busy}
                 data-testid="commissioning-next-step-1"
                 onClick={() => setStep(2)}
-                className="min-h-[42px] px-4 text-xs font-bold"
+                className="min-h-[44px] sm:min-h-[42px] px-4 text-xs font-bold"
               >
                 Continue To Audio Check
               </SatinButton>
@@ -284,7 +284,7 @@ export default function TvCommissioningWizard({
                 disabled={busy}
                 data-testid="commissioning-test-audio-btn"
                 onClick={handleTestAudio}
-                className="min-h-[42px] px-4 text-xs font-bold inline-flex items-center gap-1.5"
+                className="min-h-[44px] sm:min-h-[42px] px-4 text-xs font-bold inline-flex items-center gap-1.5"
               >
                 {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
                 Set Primary Audio &amp; Test Pulse
@@ -300,7 +300,7 @@ export default function TvCommissioningWizard({
                 variant="secondary"
                 size="sm"
                 onClick={() => setStep(1)}
-                className="min-h-[42px] px-3.5 text-xs font-semibold"
+                className="min-h-[44px] sm:min-h-[42px] px-3.5 text-xs font-semibold"
               >
                 Back
               </SatinButton>
@@ -309,7 +309,7 @@ export default function TvCommissioningWizard({
                 size="sm"
                 data-testid="commissioning-next-step-2"
                 onClick={() => setStep(3)}
-                className="min-h-[42px] px-4 text-xs font-bold"
+                className="min-h-[44px] sm:min-h-[42px] px-4 text-xs font-bold"
               >
                 Continue To Final Sign-Off
               </SatinButton>
@@ -353,7 +353,7 @@ export default function TvCommissioningWizard({
                 variant="secondary"
                 size="sm"
                 onClick={() => setStep(2)}
-                className="min-h-[42px] px-3.5 text-xs font-semibold"
+                className="min-h-[44px] sm:min-h-[42px] px-3.5 text-xs font-semibold"
               >
                 Back
               </SatinButton>
@@ -363,7 +363,7 @@ export default function TvCommissioningWizard({
                 disabled={busy}
                 data-testid="commissioning-complete-btn"
                 onClick={handleFinishCommissioning}
-                className="min-h-[42px] px-4 text-xs font-bold inline-flex items-center gap-1.5"
+                className="min-h-[44px] sm:min-h-[42px] px-4 text-xs font-bold inline-flex items-center gap-1.5"
               >
                 {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <CheckCircle2 className="w-4 h-4" aria-hidden="true" />}
                 Mark TV Commissioned

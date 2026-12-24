@@ -13,6 +13,7 @@ import {
   Unlock,
 } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
+import LostAnswerNotice from '../shared/LostAnswer';
 import { asObject } from '../../../lib/commander/apiShape';
 import { formatDateKey } from '../../../lib/commander/businessDate';
 import { ADJUSTMENT_CATEGORIES } from '../../../lib/commander/accountingPeriodLock';
@@ -48,6 +49,7 @@ export function CloseDayLockAndAdjustments({ ctx }) {
     setAdjReason,
     adjustmentError,
     savingAdjustment,
+    lostAdjustment,
     restoreOffer,
     setRestoreOffer,
     restoring,
@@ -204,6 +206,7 @@ export function CloseDayLockAndAdjustments({ ctx }) {
               className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white placeholder-[#93A9C0]"
             />
           </label>
+          <LostAnswerNotice lost={lostAdjustment} />
           {adjustmentError && (
             <p role="alert" className="text-xs font-semibold text-[#EF4444]">{adjustmentError}</p>
           )}

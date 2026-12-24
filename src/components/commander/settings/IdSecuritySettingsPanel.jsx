@@ -488,7 +488,7 @@ export default function IdSecuritySettingsPanel({
                 aria-pressed={config.id_retention_days === opt.value}
                 data-testid={`id-retention-choice-${opt.value === null ? 'keep' : opt.value}`}
                 onClick={() => updateField('id_retention_days', opt.value)}
-                className="min-h-[42px] px-3.5 text-xs font-semibold"
+                className="min-h-[44px] sm:min-h-[42px] px-3.5 text-xs font-semibold"
               >
                 {opt.label}
               </SatinChip>
@@ -521,7 +521,7 @@ export default function IdSecuritySettingsPanel({
               type="button"
               disabled={auditLoading}
               onClick={loadRetentionAudit}
-              className="min-h-[40px] px-3 text-xs"
+              className="min-h-[44px] sm:min-h-[40px] px-3 text-xs"
             >
               {auditLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />}
               Refresh
@@ -600,7 +600,7 @@ export default function IdSecuritySettingsPanel({
                       type="button"
                       disabled={purging}
                       onClick={() => setPurgeConfirmOpen(false)}
-                      className="min-h-[40px] px-3 text-xs"
+                      className="min-h-[44px] sm:min-h-[40px] px-3 text-xs"
                     >
                       Cancel
                     </SatinButton>
@@ -611,7 +611,7 @@ export default function IdSecuritySettingsPanel({
                       disabled={purging}
                       data-testid="id-retention-purge-confirm-button"
                       onClick={() => handleExecuteRetentionPurge({ isContinuation: false })}
-                      className="min-h-[40px] px-4 text-xs font-bold"
+                      className="min-h-[44px] sm:min-h-[40px] px-4 text-xs font-bold"
                     >
                       {purging ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
                       Confirm Permanent Purge
@@ -642,7 +642,7 @@ export default function IdSecuritySettingsPanel({
                       data-testid="id-retention-purge-continue-button"
                       disabled={purging || !/^\d{4,6}$/.test(purgePin.trim())}
                       onClick={() => handleExecuteRetentionPurge({ isContinuation: true })}
-                      className="min-h-[40px] px-3.5 text-xs font-bold"
+                      className="min-h-[44px] sm:min-h-[40px] px-3.5 text-xs font-bold"
                     >
                       {purging ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
                       {purging ? 'Purging...' : `Continue Next Batch (${progressRemainingLabel})`}
@@ -656,7 +656,7 @@ export default function IdSecuritySettingsPanel({
                         setPurgeProgress(null);
                         setPurgePin('');
                       }}
-                      className="min-h-[40px] px-3 text-xs"
+                      className="min-h-[44px] sm:min-h-[40px] px-3 text-xs"
                     >
                       Done
                     </SatinButton>

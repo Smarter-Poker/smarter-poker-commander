@@ -55,6 +55,13 @@ export function formatMoney(val) {
   return `${sign}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+/** Whose cash it is. An open drawer says only what it opened with: its count is still to come, blind. */
+export function drawerLine(d) {
+  return d.status === 'closed'
+    ? `Drawer Closed, ${formatMoney(d.counted_cash)} Counted, ${formatMoney(d.variance)} Difference`
+    : `Drawer Open, ${formatMoney(d.opening_cash)} Opening Cash`;
+}
+
 export function formatSignedMoney(val) {
   const n = Number(val);
   if (!Number.isFinite(n)) return '$0.00';
@@ -131,6 +138,7 @@ export function buildShiftHandoffPrintHtml(h) {
     <tr><td>Manual Card Time Adjustments (Count / Added / Deducted / Reversed / Net)</td><td class="val">${escapeHtml(h.card_time_adjustments_snapshot.count ?? 0)} / +${escapeHtml(h.card_time_adjustments_snapshot.added_minutes ?? 0)}m / -${escapeHtml(h.card_time_adjustments_snapshot.deducted_minutes ?? 0)}m / ${escapeHtml(h.card_time_adjustments_snapshot.reversed_minutes ?? 0)}m / ${escapeHtml(formatSignedMinutes(h.card_time_adjustments_snapshot.net_minutes))}</td></tr>
     ` : ''}
   </table>
+  ${asArray(cage.drawers).length > 0 ? `<h2>Cashier Drawers</h2><table>${asArray(cage.drawers).map((d) => `<tr><td>${escapeHtml(d.staff_name)}</td><td class="val">${escapeHtml(drawerLine(d))}</td></tr>`).join('')}</table>` : ''}
   ${tables.length > 0 ? `<h2>Tables (${tables.length})</h2><table>${tables.map((t) => `<tr><td>T${escapeHtml(t.table_number)} - ${escapeHtml(t.game)}</td><td class="val">${escapeHtml(t.players)}/${escapeHtml(t.max_seats)}</td></tr>`).join('')}</table>` : ''}
   ${pausedTourneys.length > 0 ? `<h2>Paused Tournaments (${pausedTourneys.length})</h2><table>${pausedTourneys.map((pt) => `<tr><td>${escapeHtml(pt.name)} (${escapeHtml(describePausedTournamentStatus(pt))}) - ${escapeHtml(pt.pause_reason || 'No Reason Recorded')}</td><td class="val">${escapeHtml(asNumber(pt.paused_minutes, 0))}m</td></tr>`).join('')}</table>` : ''}
   ${promos.length > 0 ? `<h2>Active Promotions</h2><div class="box">${escapeHtml(promos.map((p) => p.name).join(', '))}</div>` : ''}

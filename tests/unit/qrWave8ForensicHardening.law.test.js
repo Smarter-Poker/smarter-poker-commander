@@ -130,7 +130,7 @@ describe('QR Wave 8 Forensic Hardening Laws (Zero-Regression Guarantees)', () =>
     expect(hostSrc).toContain('TITLE31_APPROACHING_MTL');
     expect(hostSrc).toContain('TITLE31_APPROACHING_CTR');
     expect(hostSrc).toContain('snap.member.is_banned || snap.member.self_excluded');
-    expect(hostSrc).toContain('enqueueIdbMutation');
+    expect(hostSrc).toContain('queueOfflineCheckin(snap.member)');
 
     const hudSrc = readRepo('src/components/commander/scanner/ScanResultHud.jsx');
     expect(hudSrc).toContain("'MEMBER_BANNED'");

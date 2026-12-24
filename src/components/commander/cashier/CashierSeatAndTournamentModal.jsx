@@ -27,7 +27,7 @@ import { cashierPlayerAlerts } from '../../../lib/commander/cashierVenueMode';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import { X, Loader2, Armchair, Trophy, Printer, RefreshCw } from 'lucide-react';
-import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { cageFetch as commanderFetch, cageOffline, OFFLINE_CAGE_TEXT } from '../../../lib/commander/cageFetch';
 import { apiData, readJson } from '../../../lib/commander/apiShape';
 import { getMemberCardQrPayload } from '../../../lib/commander/memberCardQr';
 import { classifyHardwareScan, extractSatelliteVoucherToken } from '../../../lib/commander/hardwareWedge';
@@ -51,6 +51,7 @@ import {
   WALK_UP_NAME_MIN_CHARS, memberSearchRefusal, newRegistrationKey, registrationEntrant, registrationAttemptSignature, entrantFor, makeIdemKey,
 } from './cashierRegistrationRules';
 import { extractErrorMessage } from './cashierUtils';
+import { staysInPractice } from './staysInPractice';
 import { isIdExpiredStop, idExpiredOverrideFields } from './expiredIdStopClient';
 import { scanSignal } from './cashierScanSignal';
 import { useTitle31Watch } from './useTitle31Watch';
@@ -493,6 +494,8 @@ export default function CashierSeatAndTournamentModal({
     }
     const isWalkUp = !selectedPlayer;
     if (registerInFlightRef.current) return;
+    // Stopped before the attempt's stored key is touched: an earlier press may still be owed an answer.
+    if (cageOffline()) { setErrorMsg(OFFLINE_CAGE_TEXT); return; }
     registerInFlightRef.current = true;
     setSubmitting(true);
     setErrorMsg('');
@@ -911,6 +914,7 @@ export default function CashierSeatAndTournamentModal({
                 variant="secondary"
                 size="lg"
                 onClick={() => {
+                  if (staysInPractice()) return;
                   onClose?.();
                   router.push('/commander/tournament-controls');
                 }}
@@ -972,6 +976,7 @@ export default function CashierSeatAndTournamentModal({
                 <SatinButton
                   variant="secondary"
                   onClick={() => {
+                    if (staysInPractice()) return;
                     onClose?.();
                     router.push('/commander/tournament-controls');
                   }}

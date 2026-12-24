@@ -1,0 +1,25 @@
+# <branch> <tip commit> <why its work needs no pull request>
+# Read by .github/scripts/orphan-work-watchdog.sh. A new commit on the branch
+# makes it reported again.
+agent/cmdfix-financial-2026-07-29 c121872a8ed2453c03d2fb6d8422426f748e4b98 on main
+agent/cmdfix-members2-2026-07-29 6e320bcf571cd185f63c8057a4f655393dac0821 on main
+agent/cmdfix-promos2-2026-07-29 b782ee2cae3b87e9743267e01fdc468b0914159c on main
+agent/cmdfix-tournaments-2026-07-29 9843a7ae88f944f366556d853d7e29c2ebca2b95 on main
+agent/cmdfix-members-dealers-2026-07-29 08eeff30f594b0c6985c5127330769ea2f201a0c same column fixes are on main in the rewritten routes
+agent/cmdfix-promotions-misc-2026-07-29 2c645e528b77b3ea35b257b2446091c527aa9d1d same column fixes are on main in the rewritten routes
+agent/cmdfix-tables2-2026-07-29 88c389f3497bd5693238a21169b802543029551c table lookup is on main in dealer-scan
+agent/cmdfix-tables-floor-2026-07-29 69e78e02d7a9b133f55ea2862125a8f8c3543ebe table-assignments route was removed; the rest is on main
+agent/cmdfix-tournaments2-2026-07-29 c5c7788f6cddecf49ba6f62a0dcfe0c9fd17fe9e squad reads are on main
+agent/commander-audit-decisions-2026-07-29 d2507b5568d24828e3622831fb6c9c26168feb6e tablet routes require staff or a device credential on main
+agent/commander-sweep-clearfixes-2026-07-29 3745eb41c6cd74251d91dd1ac67067dc46bd15af the escrow route was removed
+agent/commander-sweep-equipment-marketplace-2026-07-29 b6d0ef8a6ff6f8b998cda517d10f6dd3f38c9761 on main; the columns exist in production
+agent/tt-console-2026-08-04 d594eaf18235d9e6346e52c80b86e65c685d7f73 tablet page was rebuilt, and time is never added from a tablet (#846)
+fix/auth-bearer-cross-subdomain ae20ac60d4e90b79009dae430ca8b340a36be6c8 bearer tokens are read by the one auth authority on main
+agent/waitlist-followup-e2e 5e7d5bb08dfeb19b34064becacaf682f8948364e #838 and #852
+agent/waitlist-followup-server ebfde8862772d363bfeff5d29eb342e28d74794e #838 and #852
+agent/waitlist-followup-floor 4c4850769d47a5323eba753351a4af7aa96194f7 #838 and #852
+agent/waitlist-followup-displays ce5924ca63598470bc5f74dbf0f5cbaf108d1cc3 #838 and #852
+codex/director-floor-and-bounty-20261213 c7a81eff9a52dc4311b691cdff4c862916719793 replaced by #577, #691, #698, #853
+fix/firetv-instant-broadcast 0f168195110f0a6a37516b35e9a6cf749f940af8 replaced by #514, #516, #808, #839
+agent/laneG/global-header-every-route dfbe02365916091b00700bc89bd4424477f19a7e header rules decided on main, #452
+agent/laneF/baby-blue-to-add-table-blue c03e182c196e9176d70eb8bdc30c9b31a0f60da0 colour standard settled by #703, #743

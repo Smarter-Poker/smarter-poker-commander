@@ -2078,7 +2078,7 @@ export default function DisplayManagement() {
                   disabled={undoRemoveBusy}
                   data-testid="tv-undo-remove-btn"
                   onClick={handleUndoRemoveDevice}
-                  className="min-h-[36px] px-3 text-xs font-bold inline-flex items-center gap-1.5"
+                  className="min-h-[44px] sm:min-h-[36px] px-3 text-xs font-bold inline-flex items-center gap-1.5"
                 >
                   {undoRemoveBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />}
                   {undoRemoveBusy ? 'Restoring...' : 'Undo Restore'}
@@ -2092,7 +2092,7 @@ export default function DisplayManagement() {
                     if (undoRemoveTimerRef.current) clearTimeout(undoRemoveTimerRef.current);
                     setLastRemovedDevice(null);
                   }}
-                  className="min-h-[36px] px-2.5 text-xs font-semibold"
+                  className="min-h-[44px] sm:min-h-[36px] px-2.5 text-xs font-semibold"
                 >
                   Dismiss
                 </SatinButton>
@@ -2181,7 +2181,7 @@ export default function DisplayManagement() {
                     size="sm"
                     disabled={Boolean(takeoverBusy) || !canOperateTakeovers}
                     onClick={() => handleRemoteReloadAll({ canaryOnly: true })}
-                    className="min-h-[38px] px-3 text-xs font-semibold"
+                    className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-semibold"
                   >
                     Canary Reload
                   </SatinButton>
@@ -2193,7 +2193,7 @@ export default function DisplayManagement() {
                       size="sm"
                       disabled={Boolean(takeoverBusy) || !canOperateTakeovers}
                       onClick={() => handleRemoteReloadAll({ staggerSeconds: 3 })}
-                      className="min-h-[38px] px-3 text-xs font-semibold"
+                      className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-semibold"
                     >
                       Staggered Reload (3s)
                     </SatinButton>
@@ -2202,7 +2202,7 @@ export default function DisplayManagement() {
                       size="sm"
                       disabled={reloadingOutdated || !venueId}
                       onClick={handleReloadOutdatedTvs}
-                      className="min-h-[38px] px-3 text-xs font-bold"
+                      className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-bold"
                     >
                       {reloadingOutdated ? 'Reloading...' : `Update ${outdatedTvCount} Outdated`}
                     </SatinButton>
@@ -2272,7 +2272,7 @@ export default function DisplayManagement() {
                     data-testid="toggle-compact-cards-btn"
                     aria-pressed={compactCards}
                     onClick={handleToggleCompactCards}
-                    className="min-h-[38px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+                    className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
                   >
                     {compactCards ? <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" /> : <Minimize2 className="w-3.5 h-3.5" aria-hidden="true" />}
                     {compactCards ? 'Expand Cards' : 'Compact Cards'}
@@ -2286,7 +2286,7 @@ export default function DisplayManagement() {
                     selected={deviceTypeFilter === 'all'}
                     data-testid="filter-type-all"
                     onClick={() => setDeviceTypeFilter('all')}
-                    className="min-h-[32px] px-2.5 text-[11px] font-semibold"
+                    className="min-h-[44px] sm:min-h-[32px] px-2.5 text-[11px] font-semibold"
                   >
                     {`All (${devices.length})`}
                   </SatinChip>
@@ -2294,7 +2294,7 @@ export default function DisplayManagement() {
                     selected={deviceTypeFilter === 'tv'}
                     data-testid="filter-type-tv"
                     onClick={() => setDeviceTypeFilter('tv')}
-                    className="min-h-[32px] px-2.5 text-[11px] font-semibold"
+                    className="min-h-[44px] sm:min-h-[32px] px-2.5 text-[11px] font-semibold"
                   >
                     {`Wall TVs (${tvList.length})`}
                   </SatinChip>
@@ -2303,7 +2303,7 @@ export default function DisplayManagement() {
                       selected={deviceTypeFilter === 'tablet'}
                       data-testid="filter-type-tablet"
                       onClick={() => setDeviceTypeFilter('tablet')}
-                      className="min-h-[32px] px-2.5 text-[11px] font-semibold"
+                      className="min-h-[44px] sm:min-h-[32px] px-2.5 text-[11px] font-semibold"
                     >
                       {`Tablets (${tabletCount})`}
                     </SatinChip>
@@ -2323,7 +2323,7 @@ export default function DisplayManagement() {
                       selected={statusFilter === opt.value}
                       data-testid={`filter-status-${opt.value}`}
                       onClick={() => setStatusFilter(opt.value)}
-                      className="min-h-[32px] px-2.5 text-[11px] font-semibold"
+                      className="min-h-[44px] sm:min-h-[32px] px-2.5 text-[11px] font-semibold"
                     >
                       {opt.label}
                     </SatinChip>
@@ -2334,7 +2334,7 @@ export default function DisplayManagement() {
                       size="sm"
                       data-testid="clear-device-filters-btn"
                       onClick={handleClearDeviceFilters}
-                      className="min-h-[32px] px-2.5 text-[11px] font-semibold"
+                      className="min-h-[44px] sm:min-h-[32px] px-2.5 text-[11px] font-semibold"
                     >
                       Clear Filters
                     </SatinButton>
@@ -2371,7 +2371,7 @@ export default function DisplayManagement() {
                 variant="secondary"
                 size="sm"
                 onClick={handleClearDeviceFilters}
-                className="min-h-[38px] px-3 text-xs font-semibold"
+                className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-semibold"
               >
                 Clear Filters
               </SatinButton>
@@ -2736,7 +2736,7 @@ export default function DisplayManagement() {
                           headline: preset.headline,
                           message: preset.message,
                         })}
-                        className="min-h-[34px] px-2.5 text-[11px] font-bold"
+                        className="min-h-[44px] sm:min-h-[34px] px-2.5 text-[11px] font-bold"
                       >
                         {preset.label}
                       </SatinChip>
@@ -2855,7 +2855,7 @@ export default function DisplayManagement() {
                     title={!canOperateTakeovers ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
                     data-testid="tv-auto-dim-closed-chip"
                     onClick={() => handleSaveTvAutomation({ auto_dim_when_room_closed: !tvAutomation.auto_dim_when_room_closed })}
-                    className="min-h-[38px] px-3 text-xs font-semibold"
+                    className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-semibold"
                   >
                     Auto-Dim When Room Closed
                   </SatinChip>
@@ -2865,7 +2865,7 @@ export default function DisplayManagement() {
                     title={!canOperateTakeovers ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
                     data-testid="tv-auto-hh-takeover-chip"
                     onClick={() => handleSaveTvAutomation({ auto_high_hand_takeover: !tvAutomation.auto_high_hand_takeover })}
-                    className="min-h-[38px] px-3 text-xs font-semibold"
+                    className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-semibold"
                   >
                     Auto High-Hand Takeover
                   </SatinChip>
@@ -2875,7 +2875,7 @@ export default function DisplayManagement() {
                     title={!canOperateTakeovers ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
                     data-testid="tv-auto-bbj-takeover-chip"
                     onClick={() => handleSaveTvAutomation({ auto_bbj_takeover: !tvAutomation.auto_bbj_takeover })}
-                    className="min-h-[38px] px-3 text-xs font-semibold"
+                    className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-semibold"
                   >
                     Auto BBJ Takeover
                   </SatinChip>
@@ -2885,7 +2885,7 @@ export default function DisplayManagement() {
                     title={!canOperateTakeovers ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
                     data-testid="tv-auto-ft-takeover-chip"
                     onClick={() => handleSaveTvAutomation({ auto_tournament_takeover: !tvAutomation.auto_tournament_takeover })}
-                    className="min-h-[38px] px-3 text-xs font-semibold"
+                    className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-semibold"
                   >
                     Auto Final Table Takeover
                   </SatinChip>
@@ -2895,7 +2895,7 @@ export default function DisplayManagement() {
                     title={!canOperateTakeovers ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
                     data-testid="tv-auto-new-game-takeover-chip"
                     onClick={() => handleSaveTvAutomation({ auto_new_game_takeover: !tvAutomation.auto_new_game_takeover })}
-                    className="min-h-[38px] px-3 text-xs font-semibold"
+                    className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-semibold"
                   >
                     Auto New Game Takeover
                   </SatinChip>
@@ -2905,7 +2905,7 @@ export default function DisplayManagement() {
                     title={!canOperateTakeovers ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
                     data-testid="tv-low-bandwidth-chip"
                     onClick={() => handleSaveTvAutomation({ low_bandwidth_mode: !tvAutomation.low_bandwidth_mode })}
-                    className="min-h-[38px] px-3 text-xs font-semibold"
+                    className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-semibold"
                   >
                     Low-Bandwidth Mode
                   </SatinChip>
@@ -2958,7 +2958,7 @@ export default function DisplayManagement() {
                       selected={paMessage === phrase}
                       disabled={!canOperateTakeovers || paBusy}
                       onClick={() => setPaMessage(phrase)}
-                      className="min-h-[32px] px-2 text-[11px] font-semibold"
+                      className="min-h-[44px] sm:min-h-[32px] px-2 text-[11px] font-semibold"
                     >
                       {phrase}
                     </SatinChip>
@@ -3003,7 +3003,7 @@ export default function DisplayManagement() {
                       data-testid="tv-undo-last-fleet-action-btn"
                       disabled={undoingFleet || Boolean(takeoverBusy) || !venueId || !canOperateTakeovers}
                       onClick={handleUndoLastFleetAction}
-                      className="min-h-[40px] px-3 py-2 rounded-lg border border-[#1054AE]/60 text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5"
+                      className="min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-lg border border-[#1054AE]/60 text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5"
                     >
                       {undoingFleet ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCw className="w-4 h-4 text-[#F2F7FF]" />}
                       {`Undo Last Fleet Action (${lastFleetSnapshot.device_count})`}
@@ -3166,7 +3166,7 @@ export default function DisplayManagement() {
                         onClick={() => handleTournamentClockToggle(t)}
                         title={toggleLabel}
                         aria-label={`${toggleLabel} For ${t.name || 'Tournament'}`}
-                        className="h-9 px-3 flex-1 md:flex-none justify-center whitespace-nowrap rounded-lg text-white text-xs font-bold flex items-center gap-1.5"
+                        className="h-11 sm:h-9 px-3 flex-1 md:flex-none justify-center whitespace-nowrap rounded-lg text-white text-xs font-bold flex items-center gap-1.5"
                       >
                         {toggleBusy ? (
                           <Loader2 className="w-4 h-4 animate-spin" />
@@ -3232,7 +3232,7 @@ export default function DisplayManagement() {
                       data-testid={`clock-remove-tv-btn-${d.device_id}`}
                       aria-label={`Remove ${name}`}
                       onClick={() => handleRemoveDevice(d.device_id, d.device_name, true)}
-                      className="min-h-[36px] px-3 text-xs font-semibold flex items-center gap-1.5"
+                      className="min-h-[44px] sm:min-h-[36px] px-3 text-xs font-semibold flex items-center gap-1.5"
                     >
                       <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                       Remove TV
@@ -3438,14 +3438,14 @@ export default function DisplayManagement() {
               onOpen={openDisplay}
               color="#1054AE"
               extraAction={
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                   {leagues.length > 0 && (
                     <select
                       aria-label="Select League For TV Display"
                       data-testid="displays-league-tv-picker"
                       value={selectedLeagueId}
                       onChange={(e) => setSelectedLeagueId(e.target.value)}
-                      className="h-9 px-2.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF]"
+                      className="h-9 min-w-0 max-w-full sm:max-w-[260px] px-2.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF]"
                     >
                       {leagues.map((lg) => (
                         <option key={lg.id} value={lg.id}>
@@ -3462,7 +3462,7 @@ export default function DisplayManagement() {
                       onClick={() =>
                         openDisplay(`/commander/displays/league-embed?league_id=${encodeURIComponent(selectedLeagueId)}`)
                       }
-                      className="h-9 px-3 text-xs font-semibold whitespace-nowrap flex items-center gap-1.5"
+                      className="h-11 sm:h-9 px-3 text-xs font-semibold whitespace-nowrap flex items-center gap-1.5"
                     >
                       <Globe className="w-3.5 h-3.5" aria-hidden="true" />
                       Website Embed
@@ -3726,8 +3726,8 @@ function DisplayCard({ icon: Icon, title, description, url, path, venueId = null
   // One row per screen: what it is on the left, the three things staff do
   // with it on the right. On a phone the actions wrap under the text.
   return (
-    <div className={`cmd-display-card bg-[#0A1829] rounded-xl border border-[#445E77] px-4 py-3 flex flex-col gap-3 ${clockCard ? 'min-w-0 break-words' : 'md:flex-row md:items-center'}`}>
-      <div className="flex items-start gap-3 flex-1 min-w-0">
+    <div className={`cmd-display-card bg-[#0A1829] rounded-xl border border-[#445E77] px-4 py-3 flex flex-col gap-3 ${clockCard ? 'min-w-0 break-words' : 'md:flex-row md:flex-wrap md:items-center'}`}>
+      <div className={`flex items-start gap-3 flex-1 min-w-0 ${clockCard ? '' : 'md:min-w-[240px]'}`}>
         <div
           className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
           style={{ backgroundColor: `${color}15` }}
@@ -3740,7 +3740,7 @@ function DisplayCard({ icon: Icon, title, description, url, path, venueId = null
           <code className="block text-[11px] text-[#7F97B0] truncate mt-1" title={effectiveUrl}>{effectiveUrl}</code>
         </div>
       </div>
-      <div className={`flex flex-wrap items-start gap-2 ${clockCard ? 'min-w-0 [&>*]:max-w-full' : 'md:flex-nowrap md:shrink-0'}`}>
+      <div className={`flex flex-wrap items-start gap-2 ${clockCard ? 'min-w-0 [&>*]:max-w-full' : 'min-w-0 max-w-full'}`}>
         {extraAction}
         {send && <SendToTvControl {...send} title={send.title || title} />}
         <SatinButton variant="secondary"
@@ -3748,7 +3748,7 @@ function DisplayCard({ icon: Icon, title, description, url, path, venueId = null
           onClick={() => onCopy(effectiveUrl)}
           title="Copy Clean Fullscreen TV URL"
           aria-label={`Copy Clean TV URL For ${title}`}
-          className="h-9 px-3 flex-1 md:flex-none justify-center whitespace-nowrap rounded-lg text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5 active:bg-[#1B3753]"
+          className="h-11 sm:h-9 px-3 flex-1 md:flex-none justify-center whitespace-nowrap rounded-lg text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5 active:bg-[#1B3753]"
         >
           {isCopied
             ? <CheckCircle2 className="w-4 h-4 text-[#F2F7FF]" />
@@ -3759,7 +3759,7 @@ function DisplayCard({ icon: Icon, title, description, url, path, venueId = null
           type="button"
           onClick={() => onOpen(previewPath)}
           title="Open With Staff Preview Controls"
-          className="h-9 px-3 flex-1 md:flex-none whitespace-nowrap rounded-lg text-[#BDD0E2] text-xs font-semibold active:bg-[#1B3753]"
+          className="h-11 sm:h-9 px-3 flex-1 md:flex-none whitespace-nowrap rounded-lg text-[#BDD0E2] text-xs font-semibold active:bg-[#1B3753]"
         >
           Preview
         </SatinButton>
@@ -3767,7 +3767,7 @@ function DisplayCard({ icon: Icon, title, description, url, path, venueId = null
           type="button"
           onClick={() => onOpen(effectivePath)}
           title="Launch Clean Fullscreen TV Display"
-          className="h-9 px-3 md:px-4 flex-1 md:flex-none justify-center whitespace-nowrap rounded-lg text-xs font-semibold flex items-center gap-1.5 active:opacity-90"
+          className="h-11 sm:h-9 px-3 md:px-4 flex-1 md:flex-none justify-center whitespace-nowrap rounded-lg text-xs font-semibold flex items-center gap-1.5 active:opacity-90"
           style={{ color: '#FFFFFF' }}
         >
           <ExternalLink className="w-4 h-4" /> Open Display

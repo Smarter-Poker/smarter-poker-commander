@@ -452,8 +452,8 @@ export function Wave6ClockLiveTelemetryBar({
             <span
               className="px-2 py-0.5 rounded text-[10px] font-bold uppercase"
               style={{
-                background: seatMeter.status === 'alternate_queue' ? '#EF4444' : '#1054AE',
-                color: '#F2F7FF',
+                background: seatMeter.status === 'alternate_queue' ? '#DC2626' : '#1054AE',
+                color: '#FFFFFF',
               }}
             >
               {seatMeter.status === 'immediate_seating'
@@ -482,8 +482,8 @@ export function Wave6ClockLiveTelemetryBar({
             <span
               className="px-2 py-0.5 rounded text-[10px] font-bold uppercase flex items-center gap-1"
               style={{
-                background: realtimeChannel.connected ? '#1054AE' : '#EF4444',
-                color: '#F2F7FF',
+                background: realtimeChannel.connected ? '#1054AE' : '#DC2626',
+                color: '#FFFFFF',
               }}
             >
               {realtimeChannel.connected ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
@@ -543,7 +543,7 @@ export function Wave6ClockLiveTelemetryBar({
           </div>
           <span
             className="px-2 py-0.5 rounded text-[11px] font-bold"
-            style={{ background: seatingAlerts.length === 0 ? '#1054AE' : '#EF4444', color: '#F2F7FF' }}
+            style={{ background: seatingAlerts.length === 0 ? '#1054AE' : '#DC2626', color: '#FFFFFF' }}
           >
             {seatingAlerts.length === 0 ? 'No Double Seats' : `${seatingAlerts.length} To Fix`}
           </span>
@@ -629,8 +629,8 @@ export function Wave6ClockLiveTelemetryBar({
             <span
               className="px-2 py-0.5 rounded text-[10px] font-bold uppercase"
               style={{
-                background: floorWalkQueue.urgent_count > 0 ? '#EF4444' : '#1054AE',
-                color: '#F2F7FF',
+                background: floorWalkQueue.urgent_count > 0 ? '#DC2626' : '#1054AE',
+                color: '#FFFFFF',
               }}
             >
               {floorWalkQueue.total_items} Queued · {floorWalkQueue.urgent_count} Urgent
@@ -740,7 +740,7 @@ export function Wave6ClockLiveTelemetryBar({
                 </span>
                 <span
                   className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase"
-                  style={{ background: rfidPreview.sanity_ok ? '#1054AE' : '#EF4444', color: '#F2F7FF' }}
+                  style={{ background: rfidPreview.sanity_ok ? '#1054AE' : '#DC2626', color: '#FFFFFF' }}
                 >
                   {rfidPreview.sanity_ok ? 'Chip Sanity OK' : 'Chip Drift Alert'}
                 </span>
@@ -1046,8 +1046,8 @@ export function Wave6ReportsIntegrityAndPulsePanel({
             <span
               className="px-2 py-0.5 rounded text-[11px] font-bold"
               style={{
-                background: ownerPnlSnapshot.net_pnl < 0 ? '#EF4444' : '#1054AE',
-                color: '#F2F7FF',
+                background: ownerPnlSnapshot.net_pnl < 0 ? '#DC2626' : '#1054AE',
+                color: '#FFFFFF',
               }}
             >
               {formatMoney(ownerPnlSnapshot.net_pnl)}

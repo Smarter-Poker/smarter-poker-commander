@@ -1239,7 +1239,7 @@ export default function MustMoveManager() {
                             </div>
 
                             {/* Card Body */}
-                            <div style={{ flex: 1, padding: '10px 12px', overflowY: 'auto', maxHeight: 320 }}>
+                            <div tabIndex={0} role="group" aria-label="Seated Players" style={{ flex: 1, padding: '10px 12px', overflowY: 'auto', maxHeight: 320 }}>
                               {isMain ? (
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                                   {/* Open Seats At Main */}
@@ -1646,7 +1646,8 @@ export default function MustMoveManager() {
                                 type="button"
                                 disabled={!chosenParent || actionLoading === ug.id}
                                 onClick={() => linkMustMove(ug.id, chosenParent)}
-                                style={{ height: 36, padding: '0 14px', borderRadius: 6, color: '#FFFFFF', border: 'none', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                                className="min-h-[44px] sm:min-h-[36px]"
+                                style={{ padding: '0 14px', borderRadius: 6, color: '#FFFFFF', border: 'none', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5 }}
                               >
                                 {actionLoading === ug.id ? <Loader2 size={13} className="animate-spin" /> : <Link2 size={13} />}
                                 Link To Chain

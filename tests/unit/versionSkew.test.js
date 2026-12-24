@@ -136,4 +136,33 @@ describe('Commander client version-skew & stale-chunk recovery', () => {
     expect(reload).toHaveBeenCalledTimes(1);
     cleanup2();
   });
+
+  it('a file that will not load reloads the page only when the server answers', async () => {
+    const listeners = new Map();
+    const reload = vi.fn();
+    const navigator = { onLine: false };
+    vi.stubGlobal('window', {
+      sessionStorage: createMemoryStorage(), location: { reload }, navigator,
+      addEventListener: (ev, fn) => listeners.set(ev, fn), removeEventListener: (ev) => listeners.delete(ev),
+    });
+    vi.stubGlobal('document', { visibilityState: 'visible', querySelector: () => null });
+    const missing = { reason: { name: 'ChunkLoadError', message: 'Loading chunk 9 failed.' }, message: 'Loading chunk 9 failed.' };
+    const health = vi.fn(async () => { throw new TypeError('Failed to fetch'); });
+    vi.stubGlobal('fetch', health);
+    installVersionSkewRecovery({ currentVersion: 'local', disablePolling: true });
+
+    // The device knows it is offline: the page stays, and nothing is asked.
+    await listeners.get('unhandledrejection')(missing);
+    await listeners.get('error')(missing);
+    expect(health).not.toHaveBeenCalled();
+    // It thinks it is online but nothing answers (Wi-Fi with no internet).
+    navigator.onLine = true;
+    await listeners.get('unhandledrejection')(missing);
+    expect(health).toHaveBeenCalledTimes(1);
+    expect(reload).not.toHaveBeenCalled();
+    // A new version is live and the old file is gone: reload, even on a 503.
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 503 })));
+    await listeners.get('error')(missing);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
 });

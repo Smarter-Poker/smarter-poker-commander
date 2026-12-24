@@ -268,7 +268,7 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
                   onClick={() =>
                     setEditTiers((prev) => [...prev, { label: 'Bonus Envelope', amount: 500, total_count: 2 }])
                   }
-                  className="text-xs font-bold text-[#F2F7FF] inline-flex items-center gap-1"
+                  className="min-h-[36px] px-2.5 text-xs font-bold text-[#F2F7FF] inline-flex items-center gap-1"
                 >
                   <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Add Tier
                 </button>

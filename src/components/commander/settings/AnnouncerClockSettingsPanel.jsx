@@ -359,7 +359,7 @@ export default function AnnouncerClockSettingsPanel({
               const ok = previewAnnouncerVoice(voiceId);
               if (!ok) onError?.('Audio Playback Unavailable In This Browser.');
             }}
-            className="min-h-[42px] px-3.5 text-xs font-bold inline-flex items-center gap-1.5"
+            className="min-h-[44px] sm:min-h-[42px] px-3.5 text-xs font-bold inline-flex items-center gap-1.5"
           >
             <Volume2 className="w-4 h-4" aria-hidden="true" />
             Preview
@@ -450,7 +450,7 @@ export default function AnnouncerClockSettingsPanel({
               size="sm"
               disabled={controlsDisabled}
               onClick={handleAddZoneVoice}
-              className="min-h-[38px] px-3 text-xs font-semibold inline-flex items-center gap-1"
+              className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-semibold inline-flex items-center gap-1"
             >
               <Plus className="w-3.5 h-3.5" aria-hidden="true" />
               Add Zone Voice
@@ -525,7 +525,7 @@ export default function AnnouncerClockSettingsPanel({
             size="sm"
             disabled={controlsDisabled || customClips.length >= 8}
             onClick={handleAddCustomClip}
-            className="min-h-[38px] px-3 text-xs font-semibold inline-flex items-center gap-1"
+            className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-semibold inline-flex items-center gap-1"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
             Add Clip
@@ -634,7 +634,7 @@ export default function AnnouncerClockSettingsPanel({
               size="sm"
               disabled={controlsDisabled}
               onClick={handleAddCustomRedraw}
-              className="min-h-[34px] px-2.5 text-xs font-semibold"
+              className="min-h-[44px] sm:min-h-[34px] px-2.5 text-xs font-semibold"
             >
               Add Count
             </SatinButton>
@@ -832,7 +832,7 @@ export default function AnnouncerClockSettingsPanel({
             disabled={controlsDisabled || scheduledAnnouncements.length >= 16}
             data-testid="settings-pa-scheduler-add"
             onClick={handleAddScheduledAnnouncement}
-            className="min-h-[38px] px-3 text-xs font-semibold inline-flex items-center gap-1"
+            className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-semibold inline-flex items-center gap-1"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
             Add Schedule
@@ -863,7 +863,7 @@ export default function AnnouncerClockSettingsPanel({
             size="sm"
             disabled={controlsDisabled || rotatingToken}
             onClick={handleRotateStreamDeckToken}
-            className="min-h-[38px] px-3.5 text-xs font-bold inline-flex items-center gap-1.5"
+            className="min-h-[44px] sm:min-h-[38px] px-3.5 text-xs font-bold inline-flex items-center gap-1.5"
           >
             <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
             {rotatingToken
@@ -876,7 +876,7 @@ export default function AnnouncerClockSettingsPanel({
             size="sm"
             data-testid="settings-download-stream-deck-profile"
             onClick={handleDownloadStreamDeckProfile}
-            className="min-h-[38px] px-3.5 text-xs font-bold inline-flex items-center gap-1.5"
+            className="min-h-[44px] sm:min-h-[38px] px-3.5 text-xs font-bold inline-flex items-center gap-1.5"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
             Download Stream Deck Profile
@@ -896,7 +896,7 @@ export default function AnnouncerClockSettingsPanel({
                 variant="primary"
                 size="sm"
                 onClick={handleCopyStreamDeckToken}
-                className="min-h-[34px] px-3 text-xs font-bold inline-flex items-center gap-1"
+                className="min-h-[44px] sm:min-h-[34px] px-3 text-xs font-bold inline-flex items-center gap-1"
               >
                 <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                 Copy Token

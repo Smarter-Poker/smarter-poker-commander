@@ -107,7 +107,7 @@ export default function HighHandsHistoryPanel({ ctx }) {
                   title: `Felt Photo Proof - ${h.player_name || 'Player'}`,
                   subtitle: h.hand_description || h.notes || formatRankBadge(h.hand_rank) || 'High Hand',
                 })}
-                className="min-h-[36px] px-2 text-xs inline-flex items-center gap-1.5"
+                className="min-h-[44px] sm:min-h-[36px] px-2 text-xs inline-flex items-center gap-1.5"
               >
                 <img src={h.proof_photo_url} alt="Felt Proof" className="w-7 h-5 object-cover rounded" />
                 <Camera className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />

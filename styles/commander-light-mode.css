@@ -839,6 +839,7 @@
     [style*="background: rgb(239, 68, 68)"], [style*="background: rgb(239, 68, 68)"] *,
     [style*="background-color: rgb(239, 68, 68)"], [style*="background-color: rgb(239, 68, 68)"] *,
     [style*="background: rgb(220, 38, 38)"], [style*="background: rgb(220, 38, 38)"] *,
+    [style*="background-color: rgb(220, 38, 38)"], [style*="background-color: rgb(220, 38, 38)"] *,
     [aria-selected="true"], [aria-selected="true"] *,
     [aria-pressed="true"]:not([data-variant="card"]), [aria-pressed="true"]:not([data-variant="card"]) *,
     .wl-card-header, .wl-card-header *

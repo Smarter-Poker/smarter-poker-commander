@@ -60,6 +60,8 @@ const CASHIER_API = [
   'pages/api/tournaments/index.js',
   'pages/api/tournaments/[id]/register.js',
   'pages/api/tournaments/player-entries.js',
+  // Pure rules moved out of the routes above (2026-12-18); the same reviews apply.
+  'src/lib/commander/cageTitle31.js', 'src/lib/commander/markerRules.js', 'src/lib/commander/chipPreorderRules.js', 'src/lib/commander/chipFillRules.js',
 ];
 
 /**
@@ -153,7 +155,7 @@ const NAME_MATCH_API = [
     why: 'Idempotent replay comparison: decides whether a repeated request is the same write, not whose data to show.' },
   { file: 'pages/api/cashier/chip-preorder.js', has: 'wantedNames.keys.has(ledgerNameKey(order.player_name))', count: 1,
     why: 'Opt-in include_name_matches=1 for pre-orders recorded with no member; marked matched_by:name and never dispensable unconfirmed.' },
-  { file: 'pages/api/cashier/title31.js', has: 'const key = ledgerNameKey(candidate)', count: 1,
+  { file: 'src/lib/commander/cageTitle31.js', has: 'const key = ledgerNameKey(candidate)', count: 1,
     why: 'Builds the set of names of ONE verified member record for the opt-in below.' },
   { file: 'pages/api/cashier/title31.js', has: 'ownerOf(row) === null && wanted.keys.has(ledgerNameKey(row.player_name))', count: 1,
     why: 'Title 31 must never under-count: rows tied to no member that carry the member record\'s name are reported apart (name_match) and in combined. Rows tied to another member are excluded by id first.' },
@@ -165,8 +167,8 @@ const NAME_MATCH_API = [
   // purpose and only ever refuses or lowers: r6MoneyAuthSecurity pins that
   // leaving the member out, or a shared name, cannot get past a cap, a ban or
   // a self-exclusion. Removing these would weaken that control.
-  { file: 'pages/api/cashier/vault-markers.js', has: 'normalizeLookupName(k) === cleanName', count: 1,
-    why: 'Credit gate, fail closed: a venue marker-limit policy keyed by name is applied when no member-id key matches. Reviewed: it can also RAISE a namesake\'s cap up to the venue hard maximum; closing that needs the venue policies re-keyed by member id (data, not code).' },
+  { file: 'src/lib/commander/markerRules.js', has: 'normalizeLookupName(', count: 3,
+    why: 'Credit gate, fail closed: the keys of the by-name outstanding total, and a venue marker-limit policy keyed by name is applied when no member-id key matches. Reviewed: it can also RAISE a namesake\'s cap up to the venue hard maximum; closing that needs the venue policies re-keyed by member id (data, not code).' },
   { file: 'pages/api/cashier/vault-markers.js', has: ".ilike('first_name'", count: 3,
     why: 'Credit gate, fail closed: every member of the venue with the typed name is checked for a ban, suspension or self-exclusion before credit is issued. The result refuses; it never attributes the marker.' },
   { file: 'pages/api/cashier/vault-markers.js', has: ".ilike('last_name'", count: 2,
@@ -175,7 +177,7 @@ const NAME_MATCH_API = [
     why: 'Credit gate, fail closed: exact re-check of the same-name candidate read (ilike is a pattern match).' },
   { file: 'pages/api/cashier/vault-markers.js', has: 'normalizeLookupName(m.player_name) === targetNorm', count: 1,
     why: 'Credit gate, fail closed: members linked to earlier markers under the typed name join the exclusion and cap checks. They are checked, never written to the new marker.' },
-  { file: 'pages/api/cashier/vault-markers.js', has: 'normalizeLookupName(', count: 4,
+  { file: 'pages/api/cashier/vault-markers.js', has: 'normalizeLookupName(', count: 2,
     why: 'Credit gate, fail closed: the remaining uses of the route\'s name normaliser (keys for the checks listed above and for the by-name outstanding total).' },
   { file: 'pages/api/cashier/vault-markers.js', has: 'rawPlayerName !== playerName ? [rawPlayerName] : []', count: 1,
     why: 'Credit gate, fail closed: the name as typed is a second key to the outstanding total held against the cap, so an alias cannot hide exposure.' },

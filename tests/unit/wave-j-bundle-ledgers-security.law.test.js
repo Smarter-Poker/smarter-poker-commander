@@ -174,7 +174,7 @@ describe('Wave J.1 — Lazy next/dynamic({ ssr: false }) Secondary Modal Bundle 
 
       const escapedFragment = importFragment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const dynamicRe = new RegExp(
-        `const\\s+${component}\\s*=\\s*dynamic\\(\\s*\\(\\)\\s*=>\\s*import\\(\\s*['"][^'"]*${escapedFragment}['"]\\s*\\)\\s*,\\s*\\{\\s*ssr:\\s*false\\s*\\}\\s*\\)`
+        `const\\s+${component}\\s*=\\s*dynamic\\(\\s*\\(\\)\\s*=>\\s*import\\(\\s*(?:/\\* webpackChunkName: "[\\w-]+" \\*/\\s*)?['"][^'"]*${escapedFragment}['"]\\s*\\)\\s*,\\s*\\{\\s*ssr:\\s*false\\s*\\}\\s*\\)`
       );
       expect(pageSrc, `${page} must wire ${component} via dynamic(..., { ssr: false })`).toMatch(dynamicRe);
 

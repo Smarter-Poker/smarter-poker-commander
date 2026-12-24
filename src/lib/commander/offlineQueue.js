@@ -64,6 +64,27 @@ const ADDITIVE_ACTION_SET = new Set(ADDITIVE_OFFLINE_ACTIONS);
 
 let activeFlushPromise = null;
 
+// ── Credentials are never written to device storage ──
+// The staff session, cookies and tokens are dropped: a replay is sent under the
+// live session of the same person (canReplayHere). A write approved by a PIN is
+// not queued at all, because it could not be sent again without that approval.
+const SESSION_HEADERS = new Set(['authorization', 'cookie', 'x-staff-session', 'x-csrf-token', 'x-device-credential']);
+const APPROVAL_KEYS = new Set(['x-staff-override', 'x-approver-pin', 'x-approver-qr', 'override_staff_session', 'staff_pin', 'approver_pin', 'approver_qr', 'manager_pin', 'owner_pin', 'pin_code', 'second_staff_pin', 'dual_custody_pin']);
+
+function carriesApproval(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+    && Object.entries(value).some(([k, v]) => APPROVAL_KEYS.has(k.toLowerCase()) && v !== undefined && v !== null && v !== '');
+}
+
+const withoutSession = (headers) => Object.fromEntries(
+  Object.entries(headers || {}).filter(([k]) => !SESSION_HEADERS.has(k.toLowerCase())),
+);
+
+// Queued items that wait for staff (a new sign-in). Memory only: the next
+// replay works them out again.
+const holds = new Map();
+const SIGN_IN_HOLD = Object.freeze({ hold: 'needs_sign_in', reason: 'Sign In Again, Then Changes Will Sync' });
+
 // Capture identity before a write starts. A late network failure can arrive
 // after the operator has already moved to another room. Lives in
 // offlineContext.js so resilientWrite can read it without loading this queue.
@@ -83,9 +104,16 @@ function readReceipts(context) {
     return Array.isArray(values) ? values : [];
   } catch { return []; }
 }
-function recordOutcome(item, outcome) {
+function recordOutcome(item, outcome, reason = null) {
   if (!item.staff_context) return;
   const receipt = { ...safeReceipt(item, outcome), resolvedAt: Date.now() };
+  if (reason) {
+    // A refused replay is never dropped silently: it stays listed as Needs
+    // Attention, with what happened, until staff dismiss it.
+    receipt.attention = true;
+    receipt.reason = String(reason).slice(0, 200);
+    if (item.label) receipt.label = String(item.label).slice(0, 80);
+  }
   try {
     const history = readReceipts(item.staff_context).filter(row => row.id !== item.id);
     window.localStorage.setItem(receiptKey(item.staff_context), JSON.stringify([receipt, ...history].slice(0, MAX_QUEUE_ITEMS)));
@@ -99,12 +127,39 @@ export async function currentClubOfflineActions() {
   if (offlineWriteContext() !== context) return [];
   const rows = new Map();
   for (const item of pending) {
-    if (canReplayHere(item)) rows.set(item.id, safeReceipt(item, 'Pending'));
+    if (!canReplayHere(item)) continue;
+    const row = safeReceipt(item, 'Pending');
+    if (item.label) row.label = String(item.label).slice(0, 80);
+    const hold = holds.get(item.id);
+    if (hold) Object.assign(row, { attention: true, hold: hold.hold, reason: hold.reason });
+    rows.set(item.id, row);
   }
   for (const receipt of readReceipts(context)) {
     if (!rows.has(receipt.id)) rows.set(receipt.id, receipt);
   }
   return [...rows.values()].sort((a,b) => (b.resolvedAt || b.queuedAt) - (a.resolvedAt || a.queuedAt));
+}
+
+/** Staff acknowledge a Needs Attention receipt (the action was already refused by the server). */
+export function dismissOfflineReceipt(id) {
+  const context = offlineWriteContext();
+  if (!context || !id) return;
+  try {
+    const next = readReceipts(context).filter((row) => row.id !== id);
+    window.localStorage.setItem(receiptKey(context), JSON.stringify(next));
+  } catch { /* storage unavailable */ }
+  dispatchQueueChange({ dismissedId: id });
+}
+
+/** Staff discard a held queued item on purpose; it is recorded, never silent. */
+export async function discardOfflineItem(id) {
+  const items = await listIdbMutations();
+  const item = items.find((row) => row.id === id);
+  if (!item || !canReplayHere(item)) return false;
+  recordOutcome(item, 'Discarded By Staff');
+  holds.delete(id);
+  await removeIdbMutation(id);
+  return true;
 }
 
 function canReplayHere(item) {
@@ -302,14 +357,18 @@ function normalizeIdbMutation(input = {}) {
       ? input.idempotencyKey.trim()
       : id);
 
+  const headers = input.headers && typeof input.headers === 'object' ? input.headers : {};
+  const body = input.body === undefined ? null : input.body;
+  if (carriesApproval(headers) || carriesApproval(body)) return null;
+
   return {
     id,
     staff_context: input.staff_context ?? offlineWriteContext(),
     idempotency_key: idempotencyKey,
     url: resolvedUrl,
     method: String(input.method || 'POST').toUpperCase(),
-    body: input.body === undefined ? null : input.body,
-    headers: input.headers && typeof input.headers === 'object' ? { ...input.headers } : {},
+    body,
+    headers: withoutSession(headers),
     label: typeof input.label === 'string' && input.label.trim() ? input.label.trim() : 'Queued Mutation',
     action_type: actionType || 'generic_mutation',
     entity_key: input.entity_key || input.entityKey || input.entity_id || input.entityId || null,
@@ -331,6 +390,10 @@ export async function enqueueIdbMutation(mutation = {}) {
   if (practiceOn()) return null;
   const normalized = normalizeIdbMutation(mutation);
   if (!normalized) return null;
+  // A full queue refuses the new entry (the screen says it was not saved)
+  // instead of pushing the oldest one out unseen.
+  const waiting = await listIdbMutations();
+  if (waiting.length >= MAX_QUEUE_ITEMS && !waiting.some((item) => item.id === normalized.id)) return null;
 
   const db = await openOfflineDatabase();
   if (db) {
@@ -365,6 +428,46 @@ export async function enqueueIdbMutation(mutation = {}) {
   return record;
 }
 
+/** Every stored mutation, expired ones too, oldest first. */
+async function readStoredMutations({ readOnly = false } = {}) {
+  const db = await openOfflineDatabase({ readOnly });
+  if (db) {
+    let all = null;
+    try {
+      all = await new Promise((resolve) => {
+        const req = db.transaction(IDB_STORE_NAME, 'readonly').objectStore(IDB_STORE_NAME).getAll();
+        req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+        req.onerror = () => resolve(null);
+      });
+    } catch { /* fall back below */ }
+    try { db.close(); } catch { /* ignore */ }
+    if (all) {
+      // An entry IndexedDB would not take is in the fallback store: it counts too.
+      const ids = new Set(all.map((item) => item?.id));
+      return [...all, ...readFallbackIdbStore().filter((item) => !ids.has(item?.id))];
+    }
+  }
+  return readFallbackIdbStore();
+}
+
+/**
+ * An entry that waited longer than the queue keeps it is never sent late and
+ * never forgotten: it leaves the queue and is listed as Needs Attention for the
+ * person who made it.
+ */
+async function expireOldMutations() {
+  const now = Date.now();
+  const stored = await readStoredMutations();
+  const fallback = readFallbackIdbStore();
+  const readable = fallback.filter((item) => typeof item?.id === 'string' && item.id.trim());
+  if (readable.length !== fallback.length) writeFallbackIdbStore(readable);
+  for (const item of stored) {
+    if (typeof item?.id !== 'string' || !item.id.trim() || filterValidIdbMutations([item], now).length) continue;
+    recordOutcome(item, 'Expired', 'Not Sent: It Waited More Than 24 Hours. Enter It Again If It Is Still Needed.');
+    await removeIdbMutation(item.id);
+  }
+}
+
 /**
  * Lists all non-expired mutations stored in the IndexedDB queue (or fallback store),
  * ordered chronologically by `queuedAt`. `readOnly` preserves expired fallback
@@ -372,39 +475,10 @@ export async function enqueueIdbMutation(mutation = {}) {
  * @returns {Promise<Array<object>>}
  */
 export async function listIdbMutations({ readOnly = false } = {}) {
-  const now = Date.now();
-  const db = await openOfflineDatabase({ readOnly });
-
-  if (db) {
-    try {
-      const all = await new Promise((resolve) => {
-        const tx = db.transaction(IDB_STORE_NAME, 'readonly');
-        const store = tx.objectStore(IDB_STORE_NAME);
-        const req = store.getAll();
-        req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
-        req.onerror = () => resolve(null);
-      });
-      try { db.close(); } catch { /* ignore */ }
-
-      if (Array.isArray(all)) {
-        const valid = filterValidIdbMutations(all, now)
-          .sort((a, b) => (Number(a.queuedAt) || 0) - (Number(b.queuedAt) || 0))
-          .slice(-MAX_QUEUE_ITEMS);
-        return valid;
-      }
-    } catch {
-      try { db.close(); } catch { /* ignore */ }
-    }
-  }
-
-  const raw = readFallbackIdbStore();
-  const valid = filterValidIdbMutations(raw, now)
+  if (!readOnly) await expireOldMutations();
+  return filterValidIdbMutations(await readStoredMutations({ readOnly }))
     .sort((a, b) => (Number(a.queuedAt) || 0) - (Number(b.queuedAt) || 0))
-    .slice(-MAX_QUEUE_ITEMS);
-  if (!readOnly && valid.length !== raw.length) {
-    writeFallbackIdbStore(valid);
-  }
-  return valid;
+    .slice(0, MAX_QUEUE_ITEMS);
 }
 
 /**
@@ -445,6 +519,7 @@ export async function removeIdbMutation(id) {
   }
 
   const removed = removedFromIdb || removedFromFallback;
+  holds.delete(targetId);
   if (removed) {
     dispatchQueueChange({ removedId: targetId });
   }
@@ -689,6 +764,7 @@ export function enqueueOfflineAction({
  */
 export function clearOfflineQueue() {
   memoryIdbFallback = [];
+  holds.clear();
   if (typeof window !== 'undefined') {
     try {
       window.localStorage.removeItem(STORAGE_KEY);
@@ -718,7 +794,28 @@ export function clearOfflineQueue() {
 }
 
 function isPermanentClientError(status) {
-  return status >= 400 && status < 500 && status !== 408 && status !== 429;
+  return status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429;
+}
+
+async function readRefusal(res, status) {
+  let json = null;
+  try { json = typeof res?.clone === 'function' ? await res.clone().json() : await res?.json?.(); } catch { json = null; }
+  const err = json?.error;
+  const text = typeof err === 'string' ? err : (err?.message || json?.message || '');
+  return {
+    code: json?.code || err?.code || null,
+    text: text || `The Server Refused This Change (${status})`,
+  };
+}
+
+/**
+ * One replay at a time on this device: every open tab hears the connection
+ * return, and two of them must not send the same entry together. The second
+ * waits, then finds the queue already empty.
+ */
+function oneReplayAtATime(run) {
+  const locks = typeof navigator !== 'undefined' ? navigator.locks : null;
+  return typeof locks?.request === 'function' ? locks.request('commander-offline-replay', run) : run();
 }
 
 /**
@@ -736,22 +833,30 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
   if (practiceOn()) return { flushed: 0, failed: 0, remaining: 0 };
   if (activeFlushPromise) return activeFlushPromise;
 
-  const runner = (async () => {
+  const runner = oneReplayAtATime(async () => {
     const idbSnapshot = await listIdbMutations();
     const legacySnapshot = getPendingOfflineActions();
     if (idbSnapshot.length === 0 && legacySnapshot.length === 0) {
-      return { flushed: 0, failed: 0, remaining: 0 };
+      return { flushed: 0, failed: 0, held: 0, signInRequired: false, remaining: 0 };
     }
 
     const fetcher = typeof fetchImpl === 'function' ? fetchImpl : commanderFetch;
     const processedIdbIds = new Set();
     let flushed = 0;
     let failed = 0;
+    let held = 0;
+    let signInRequired = false;
 
-    // 1. Drain IndexedDB / IDB-fallback mutations
+    // 1. Drain IndexedDB / IDB-fallback mutations, oldest first. Replays need
+    //    the staff session that queued them; without one nothing is sent.
     for (const item of idbSnapshot) {
       processedIdbIds.add(item.id);
       if (!canReplayHere(item)) continue;
+      if (signInRequired) {
+        holds.set(item.id, SIGN_IN_HOLD);
+        held += 1;
+        continue;
+      }
       const resolvedUrl = resolveOfflineActionUrl(item.action_type, item.url);
       if (!resolvedUrl) {
         recordOutcome(item, 'Invalid Destination');
@@ -780,23 +885,37 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
           send = deviceCredentialFetch(item.body.venue_id, item.body.table_number);
         }
         if (practiceOn()) break;
+        // Asked again just before sending: staff may have changed meanwhile.
+        if (!canReplayHere(item)) continue;
         const res = await send(resolvedUrl, init);
         const status = Number(res?.status);
         const isSuccess = Boolean(res?.ok) || (status >= 200 && status < 300);
 
         if (isSuccess) {
+          holds.delete(item.id);
           recordOutcome(item, 'Synced');
           flushed += 1;
           await removeIdbMutation(item.id);
+        } else if (status === 401) {
+          // The session expired: keep everything and ask staff to sign in.
+          signInRequired = true;
+          holds.set(item.id, SIGN_IN_HOLD);
+          held += 1;
         } else if (isPermanentClientError(status) && !practiceOn()) {
-          recordOutcome(item, 'Rejected (' + status + ')');
+          const refusal = await readRefusal(res, status);
           failed += 1;
+          // The first send is still being recorded: ask again later.
+          if (refusal.code === 'REQUEST_IN_PROGRESS') continue;
+          recordOutcome(item, 'Rejected (' + status + ')', refusal.text);
+          holds.delete(item.id);
           await removeIdbMutation(item.id);
         } else {
           failed += 1;
         }
-      } catch {
+      } catch (err) {
         failed += 1;
+        // No connection again: what is left waits, still in order.
+        if (err?.name === 'TypeError') break;
       }
     }
 
@@ -835,7 +954,7 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
           recordOutcome(item, 'Synced');
           flushed += 1;
         } else if (isPermanentClientError(status) && !practiceOn()) {
-          recordOutcome(item, 'Rejected (' + status + ')');
+          recordOutcome(item, 'Rejected (' + status + ')', (await readRefusal(res, status)).text);
           failed += 1;
         } else {
           failed += 1;
@@ -857,10 +976,10 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
 
     const latestIdb = await listIdbMutations();
     const totalRemaining = latestIdb.length + finalLegacyQueue.length;
-    const result = { flushed, failed, remaining: totalRemaining };
+    const result = { flushed, failed, held, signInRequired, remaining: totalRemaining };
     dispatchQueueChange({ count: totalRemaining, ...result });
     return result;
-  })();
+  });
 
   activeFlushPromise = runner;
   try {
@@ -893,6 +1012,8 @@ const offlineQueue = {
   listIdbMutations,
   removeIdbMutation,
   getOfflineQueueStats,
+  dismissOfflineReceipt,
+  discardOfflineItem,
 };
 
 export default offlineQueue;

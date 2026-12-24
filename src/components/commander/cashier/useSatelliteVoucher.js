@@ -1,7 +1,7 @@
 /** A satellite voucher at the cage: look it up, scan it, redeem it. */
 import { useState, useCallback, useEffect } from 'react';
 import { extractSatelliteVoucherToken, isSatelliteVoucherScan, HARDWARE_SCAN_EVENT } from '../../../lib/commander/hardwareWedge';
-import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { cageFetch as commanderFetch } from '../../../lib/commander/cageFetch';
 import { readJson, apiData, asArray } from '../../../lib/commander/apiShape';
 import { playScanTone, recordScanTelemetry } from '../../../lib/commander/scanFeedback';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';

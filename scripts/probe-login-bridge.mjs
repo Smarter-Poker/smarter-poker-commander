@@ -42,6 +42,7 @@
  */
 
 import { runLoginBridgeProbe } from '../src/lib/probe/loginBridgeProbe.mjs';
+import { steadyRead } from '../src/lib/probe/steadyRead.mjs';
 import { runLoginBridgeObservation } from '../src/lib/probe/domainHealth.mjs';
 
 const report = await runLoginBridgeObservation({
@@ -55,7 +56,7 @@ const report = await runLoginBridgeObservation({
   // PROBE_LOCAL=1: the target is a `next start` of this commit in CI (see the
   // core's `local` option) - production-only rows are skipped or warnings.
   local: process.env.PROBE_LOCAL === '1',
-}, (probeOptions) => runLoginBridgeProbe(probeOptions));
+}, (probeOptions) => runLoginBridgeProbe({ fetchImpl: steadyRead(), ...probeOptions }));
 
 if (process.env.GITHUB_OUTPUT) {
   const fs = await import('node:fs');

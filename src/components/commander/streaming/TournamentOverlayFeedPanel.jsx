@@ -342,7 +342,7 @@ export default function TournamentOverlayFeedPanel({
               size="sm"
               aria-pressed={active}
               onClick={() => onToggleFlag(item.key)}
-              className="min-h-[38px] px-3 text-xs font-bold"
+              className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-bold"
             >
               {item.label}
             </SatinButton>
@@ -354,7 +354,7 @@ export default function TournamentOverlayFeedPanel({
           size="sm"
           pressed={showProjectedEta}
           onClick={() => setShowProjectedEta((v) => !v)}
-          className="min-h-[38px] px-3 text-xs font-bold"
+          className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-bold"
         >
           Projected Finish Time
         </SatinButton>
@@ -474,7 +474,7 @@ export default function TournamentOverlayFeedPanel({
               variant="secondary"
               size="sm"
               onClick={() => setShowBioJson((v) => !v)}
-              className="min-h-[36px] px-3 text-xs font-bold"
+              className="min-h-[44px] sm:min-h-[36px] px-3 text-xs font-bold"
             >
               {showBioJson ? 'Hide Feed JSON' : 'Inspect Feed JSON'}
             </SatinButton>
@@ -483,7 +483,7 @@ export default function TournamentOverlayFeedPanel({
               variant="primary"
               size="sm"
               onClick={handleCopyBroadcastJson}
-              className="min-h-[36px] px-3 text-xs font-bold"
+              className="min-h-[44px] sm:min-h-[36px] px-3 text-xs font-bold"
             >
               {copiedBioJson ? 'Copied Feed JSON' : 'Copy Feed JSON'}
             </SatinButton>
@@ -529,7 +529,7 @@ export default function TournamentOverlayFeedPanel({
                 size="sm"
                 data-testid={`copy-obs-widget-${w.key}`}
                 onClick={() => handleCopyWidgetUrl(w.key, w.url)}
-                className="min-h-[36px] px-3 text-xs font-bold shrink-0"
+                className="min-h-[44px] sm:min-h-[36px] px-3 text-xs font-bold shrink-0"
               >
                 {copiedWidgetKey === w.key ? 'Copied URL' : 'Copy URL'}
               </SatinButton>

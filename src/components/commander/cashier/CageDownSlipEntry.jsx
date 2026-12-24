@@ -18,7 +18,7 @@ import SEOHead from '../../../components/seo/SEOHead';
 import { SatinButton, SatinPanel } from '../../../components/commander/shared/Satin';
 import { SatinInput, SatinSelect } from '../../../components/commander/shared/SatinForms';
 import { getStaffSession } from '../../../lib/commander/clientAuth';
-import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { cageFetch as commanderFetch } from '../../../lib/commander/cageFetch';
 import { readJson } from '../../../lib/commander/apiShape';
 import { MANAGER_ROLES, hasRole } from '../../../lib/commander/roleGuard';
 import {

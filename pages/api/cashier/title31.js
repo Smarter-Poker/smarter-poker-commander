@@ -26,12 +26,14 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { readSnapshotRows } from '../../../src/lib/commander/cageReport';
+import {
+  TITLE31_WATCH_THRESHOLD as WATCH_THRESHOLD, aggregateAsOnePlayer, cageRow, cageTitle31Tier, ledgerNameKey, memberNamesToMatch,
+} from '../../../src/lib/commander/cageTitle31';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { normalizeMemberId, memberTagOf } from '../../../src/lib/commander/cashMemberTag';
 
 import { TITLE31_MTL_THRESHOLD, TITLE31_CTR_THRESHOLD, evaluateTitle31DailyCash } from '../../../src/lib/commander/complianceGuard';
 
-const WATCH_THRESHOLD = 2000;
 const MTL_THRESHOLD = TITLE31_MTL_THRESHOLD;
 const CTR_THRESHOLD = TITLE31_CTR_THRESHOLD;
 
@@ -45,11 +47,8 @@ function getSupabase() {
   return _supabase;
 }
 
-function roundMoney(value) {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return 0;
-  return Math.round((n + Number.EPSILON) * 100) / 100;
-}
+// Pure rules shared with the practice cashier; re-exported for the nightly check and the tests.
+export { aggregateAsOnePlayer, cageTitle31Tier, ledgerNameKey, memberNamesToMatch };
 
 const MAX_PLAYER_NAME_LENGTH = 120;
 
@@ -80,31 +79,6 @@ export const MEMBER_HISTORY_COLUMNS = 'id, type, amount, notes, created_at, void
 // and places it for every writer. These names are re-exported so the readers
 // and tests that import them from here keep working.
 export { normalizeMemberId, memberTagFor, memberTagOf, MEMBER_TAG_PATTERN } from '../../../src/lib/commander/cashMemberTag';
-
-/** A ledger name as it is compared: trimmed, single spaced, lower case. */
-export function ledgerNameKey(value) {
-  return String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
-}
-
-/**
- * The names a member's unlinked ledger rows could carry (2026-12-17). The
- * member RECORD is the source: its own first and last name, read by id, so no
- * screen has to put a name in a request address. A `player_name` the caller
- * still sends is accepted as one more name (older clients), never instead of
- * the record's. Returns { names: [text as written], keys: Set(ledgerNameKey) }.
- */
-export function memberNamesToMatch(memberRecord, suppliedName = '') {
-  const names = [];
-  const keys = new Set();
-  const own = `${memberRecord?.first_name || ''} ${memberRecord?.last_name || ''}`.trim().replace(/\s+/g, ' ');
-  for (const candidate of [own, typeof suppliedName === 'string' ? suppliedName.trim() : '']) {
-    const key = ledgerNameKey(candidate);
-    if (!key || keys.has(key)) continue;
-    keys.add(key);
-    names.push(candidate);
-  }
-  return { names, keys };
-}
 
 /** A name as an exact, case-blind PostgREST ilike pattern (no wildcards of its own). */
 export function exactNamePattern(name) {
@@ -166,41 +140,6 @@ export async function resolveLinkedMembers(supabase, venueId, rows) {
     }
   }
   return result;
-}
-
-function cageRow(p, extra = {}) {
-  return {
-    player_key: p.player_key,
-    player_id: null,
-    player_name: p.player_name,
-    cash_in: p.cash_in_usd,
-    cash_out: p.cash_out_usd,
-    total_cash: roundMoney(p.cash_in_usd + p.cash_out_usd),
-    transaction_count: p.transaction_count,
-    last_transaction_at: p.last_transaction_at,
-    structuring_review: p.structuring_review,
-    tier: cageTitle31Tier(p, p.cash_in_usd, p.cash_out_usd),
-    ...extra,
-  };
-}
-
-/** One person's Title 31 row from the rows given, or null when none count. */
-export function aggregateAsOnePlayer(rows, memberId, playerName, matchedBy) {
-  if (!rows.length) return null;
-  const day = evaluateTitle31DailyCash(rows.map((row) => ({ ...row, player_id: memberId, player_name: playerName })));
-  const p = day.players[0];
-  return p ? cageRow(p, { player_id: memberId, matched_by: matchedBy }) : null;
-}
-
-/**
- * The cage's tier for one player's day: the shared Title 31 flags
- * (complianceGuard.classifyTitle31Flags) plus the cage-only Watch tier.
- */
-export function cageTitle31Tier(flags, cashIn, cashOut) {
-  if (flags.ctr) return 'ctr';
-  if (flags.mtl) return 'mtl';
-  if (roundMoney(cashIn) >= WATCH_THRESHOLD || roundMoney(cashOut) >= WATCH_THRESHOLD) return 'watch';
-  return 'standard';
 }
 
 // Auth: STAFF - requires valid staff session (Owner JWT or PIN terminal)

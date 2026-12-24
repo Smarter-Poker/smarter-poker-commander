@@ -2,7 +2,7 @@
 import { realMemberId } from '../../../lib/commander/cashierFlow';
 import { apiData, apiFailed, readJson } from '../../../lib/commander/apiShape';
 import { busEmit } from '../../../engine/EventBus';
-import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { cageFetch as commanderFetch } from '../../../lib/commander/cageFetch';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { ATTEMPT_UNKNOWN_TEXT, ATTEMPT_RECORDED_TEXT } from '../../../lib/commander/moneyAttempt';
 import { cashTxPaymentMethodLabel } from '../../../lib/commander/paymentMethods';
@@ -91,17 +91,15 @@ export async function recordBuyIn(staff, {
       {
         actionType: 'cashier_tx',
         label: `Buy-In ${formatCurrency(amt)} (${playerName})`,
+        // One owner per sale: the key here and Retry Same Attempt. The offline
+        // queue would be a second one, sending it later without its PIN.
+        allowOfflineQueue: false,
+        fetchImpl: commanderFetch,
       }
     );
-    // A queued buy-in travels with its key: it is settled here.
-    const buyInKnown = moneyAttemptsRef.current.settle(wr.status, wr.queuedOffline || (wr.ok && wr.data?.success), attemptKey);
+    const buyInKnown = moneyAttemptsRef.current.settle(wr.status, wr.ok && wr.data?.success, attemptKey);
     trackAttempt(buyInKnown, buyInLabel, attemptKey);
     if (!buyInKnown) onNetworkRetryAvailable?.(retry);
-    if (wr.queuedOffline) {
-      setShowBuyIn(false);
-      setMessage({ type: 'warning', text: `Offline - Buy-In (${formatCurrency(amt)}, ${playerName}) Queued For Auto-Sync` });
-      return;
-    }
     const json = wr.data;
     if (wr.ok && json?.success) {
       recorded = true;

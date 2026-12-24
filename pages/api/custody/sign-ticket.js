@@ -50,7 +50,9 @@ export default async function handler(req, res) {
     if (!venueId) {
       return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
     }
-    if (body.venue_id && denyCrossVenue(res, staff, { venue_id: body.venue_id }, 'Venue')) return;
+    // A request that names a room is for that room, whatever it wrote there: 0, an empty
+    // string or 'practice' is not this session's venue either. Left out, the session's is used.
+    if (body.venue_id != null && denyCrossVenue(res, staff, { venue_id: body.venue_id }, 'Venue')) return;
 
     if (action === 'sign') {
       const ticketId = String(body.ticket_id || body.fill_id || body.seal_id || '').trim();

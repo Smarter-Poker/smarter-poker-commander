@@ -730,7 +730,7 @@ export default function StaffSchedule() {
                 <SatinButton variant="secondary"
                   type="button"
                   onClick={() => setShowCoverageConfig((prev) => !prev)}
-                  className="h-10 px-3 rounded-lg border border-[#445E77] text-xs font-semibold text-[#BDD0E2] hover:text-white inline-flex items-center gap-1.5"
+                  className="h-11 sm:h-10 px-3 rounded-lg border border-[#445E77] text-xs font-semibold text-[#BDD0E2] hover:text-white inline-flex items-center gap-1.5"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5 text-[#F2F7FF]" />
                   <span>Coverage Targets</span>
@@ -859,7 +859,7 @@ export default function StaffSchedule() {
                                 <p className="text-sm font-semibold text-white truncate max-w-[125px]">
                                   {titleCase(person.display_name || 'Staff')}
                                 </p>
-                                <p className="text-xs font-semibold" style={{ color: roleColor }}>
+                                <p className="text-xs font-semibold text-[#BDD0E2]">
                                   {formatRoleLabel(person.role)}
                                 </p>
                               </div>
@@ -1012,7 +1012,7 @@ export default function StaffSchedule() {
           <div
             role="status"
             className="no-print fixed top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl text-sm font-semibold text-white shadow-xl"
-            style={{ background: toast.type === 'success' ? '#1054AE' : '#EF4444' }}
+            style={{ background: toast.type === 'success' ? '#1054AE' : '#DC2626' }}
           >
             {toast.msg}
           </div>
@@ -1383,7 +1383,7 @@ function ShiftModal({
               variant="danger"
               disabled={saving}
               onClick={handleConfirmDelete}
-              className={`w-full h-10 text-xs font-semibold flex items-center justify-center gap-1.5 ${
+              className={`w-full h-11 sm:h-10 text-xs font-semibold flex items-center justify-center gap-1.5 ${
                 confirmDelete ? 'ring-2 ring-[#EF4444]' : ''
               }`}
             >
@@ -1515,7 +1515,7 @@ function BroadcastModal({
               variant="secondary"
               onClick={() => onSend('both')}
               disabled={broadcasting || totalShifts === 0}
-              className="w-full h-10 text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
+              className="w-full h-11 sm:h-10 text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
             >
               <span>Send Both (SMS + Email)</span>
             </SatinButton>

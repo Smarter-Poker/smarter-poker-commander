@@ -758,7 +758,7 @@ export default function MembersPage() {
     if (!venueId) return undefined;
     let active = true;
     const sync = () => {
-      import('../../src/lib/commander/offlineQrCache')
+      import(/* webpackChunkName: "qr" */ '../../src/lib/commander/offlineQrCache')
         .then((mod) => { if (active) return mod.syncOfflineQrCache(venueId, commanderFetch); })
         .catch(() => {});
     };
@@ -896,7 +896,7 @@ export default function MembersPage() {
     } catch {
       // Brief-outage fail-closed offline verification fallback (15-min TTL, bans/exclusions enforced)
       try {
-        const { lookupOfflineQr } = await import('../../src/lib/commander/offlineQrCache');
+        const { lookupOfflineQr } = await import(/* webpackChunkName: "qr" */ '../../src/lib/commander/offlineQrCache');
         const offlineRes = lookupOfflineQr(venueId, raw);
         if (offlineRes?.ok && offlineRes?.member) {
           const m = offlineRes.member;
@@ -1189,12 +1189,30 @@ export default function MembersPage() {
     // A new check-in starts clean: the previous member's league strip must
     // never sit under someone else's check-in (or a failed one).
     setCheckinLeague(null);
+    // The server counts this ID once, so a check-in saved offline after a lost
+    // answer is still one visit.
+    const operationId = globalThis.crypto?.randomUUID?.();
+    const saveOffline = async () => {
+      const { queueOfflineCheckin } = await import(/* webpackChunkName: "queue" */ '../../src/lib/commander/offlineEnqueue');
+      const saved = await queueOfflineCheckin(m, operationId);
+      setToast(saved.ok
+        ? { type: 'success', text: 'Offline: Check-In Saved, Will Sync When Reconnected' }
+        : { type: 'error', text: saved.error });
+      if (saved.ok) setShowScanModal(false);
+    };
     try {
-      const res = await commanderFetch('/api/commander/members/checkin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ member_id: m.id }),
-      });
+      if (navigator.onLine === false) return await saveOffline();
+      let res;
+      try {
+        res = await commanderFetch('/api/commander/members/checkin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ member_id: m.id, operation_id: operationId }),
+        });
+      } catch (err) {
+        if (err?.name === 'TypeError') return await saveOffline();
+        throw err;
+      }
       const json = await readJson(res);
       if (!res.ok || !json?.success) {
         setToast({ type: 'error', text: extractErrText(json, 'Check-In Failed') });
@@ -1920,7 +1938,7 @@ export default function MembersPage() {
                   data-testid="test-all-desk-hardware-button"
                   disabled={hardwareStatus.testing}
                   onClick={handleTestAllDeskHardware}
-                  className="min-h-[38px] px-3 text-xs font-semibold shrink-0"
+                  className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-semibold shrink-0"
                 >
                   {hardwareStatus.testing
                     ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
@@ -1939,7 +1957,7 @@ export default function MembersPage() {
                       setComplianceFilter((prev) => (prev === 'missing_id' ? '' : 'missing_id'));
                       setPage(1);
                     }}
-                    className="min-h-[38px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+                    className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
                   >
                     <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" /> Missing ID
                   </SatinChip>
@@ -1953,7 +1971,7 @@ export default function MembersPage() {
                     if (next === 'unlinked') setLinkedFilter('all');
                     setPage(1);
                   }}
-                  className="min-h-[38px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+                  className="min-h-[44px] sm:min-h-[38px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
                 >
                   <Users className="w-3.5 h-3.5" aria-hidden="true" /> Pending Invite
                 </SatinChip>
@@ -2565,7 +2583,7 @@ export default function MembersPage() {
           onViewProfile={handleScanViewProfile}
           onOpenCashier={handleScanCashier}
           onOfflineLookup={async (rawCode) => {
-            const { lookupOfflineQr } = await import('../../src/lib/commander/offlineQrCache');
+            const { lookupOfflineQr } = await import(/* webpackChunkName: "qr" */ '../../src/lib/commander/offlineQrCache');
             return lookupOfflineQr(venueId, rawCode);
           }}
         />
@@ -2674,7 +2692,7 @@ export default function MembersPage() {
           <div
             role="status"
             className="fixed bottom-6 right-6 z-50 px-4 py-3 rounded-xl text-white text-sm font-semibold shadow-2xl flex items-center gap-2 max-w-sm"
-            style={{ background: toast.type === 'success' ? '#1054AE' : '#EF4444' }}
+            style={{ background: toast.type === 'success' ? '#1054AE' : '#DC2626' }}
           >
             {toast.type === 'success' ? <Check className="w-4 h-4 flex-shrink-0" /> : <AlertCircle className="w-4 h-4 flex-shrink-0" />}
             <span>{toast.text}</span>

@@ -345,7 +345,7 @@ export default function MilestoneRewardsPanel({ venueId, staff, onNotify }) {
                       variant="secondary"
                       size="sm"
                       onClick={addVisitTier}
-                      className="min-h-[36px] px-2.5 text-xs font-semibold inline-flex items-center gap-1"
+                      className="min-h-[44px] sm:min-h-[36px] px-2.5 text-xs font-semibold inline-flex items-center gap-1"
                     >
                       <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                       Add Tier
@@ -389,7 +389,7 @@ export default function MilestoneRewardsPanel({ venueId, staff, onNotify }) {
                             size="sm"
                             aria-label="Remove Visit Tier"
                             onClick={() => removeVisitTier(idx)}
-                            className="mt-4 min-h-[40px] min-w-[40px] p-2"
+                            className="mt-4 min-h-[44px] sm:min-h-[40px] min-w-[40px] p-2"
                           >
                             <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                           </SatinButton>
@@ -411,7 +411,7 @@ export default function MilestoneRewardsPanel({ venueId, staff, onNotify }) {
                       variant="secondary"
                       size="sm"
                       onClick={addHoursTier}
-                      className="min-h-[36px] px-2.5 text-xs font-semibold inline-flex items-center gap-1"
+                      className="min-h-[44px] sm:min-h-[36px] px-2.5 text-xs font-semibold inline-flex items-center gap-1"
                     >
                       <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                       Add Tier
@@ -455,7 +455,7 @@ export default function MilestoneRewardsPanel({ venueId, staff, onNotify }) {
                             size="sm"
                             aria-label="Remove Hours Tier"
                             onClick={() => removeHoursTier(idx)}
-                            className="mt-4 min-h-[40px] min-w-[40px] p-2"
+                            className="mt-4 min-h-[44px] sm:min-h-[40px] min-w-[40px] p-2"
                           >
                             <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                           </SatinButton>

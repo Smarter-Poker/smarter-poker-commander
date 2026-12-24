@@ -227,7 +227,7 @@ let tabletWriteHelpersPromise = null;
 function loadTabletWriteHelpers() {
     if (!tabletWriteHelpersPromise) {
         tabletWriteHelpersPromise = Promise.all([
-            import('../../../src/lib/commander/resilientWrite'),
+            import(/* webpackChunkName: "write" */ '../../../src/lib/commander/resilientWrite'),
             import('../../../src/lib/commander/floorOperationKey'),
         ])
             .then(([rw, fk]) => ({
@@ -2595,7 +2595,7 @@ export default function TabletDisplay() {
                                                     <span style={{
                                                         position: 'absolute', top: -4, right: -4,
                                                         padding: '1px 5px', borderRadius: 999,
-                                                        background: '#EF4444', color: '#fff',
+                                                        background: '#DC2626', color: '#fff',
                                                         fontSize: sp(10, 7), fontWeight: 900,
                                                         border: '2px solid #040D18'
                                                     }}>
@@ -2809,7 +2809,7 @@ export default function TabletDisplay() {
                     <div style={{
                         position: 'absolute', top: toolsBarH + 64, left: '50%', transform: 'translateX(-50%)',
                         padding: '10px 20px', borderRadius: 12, zIndex: 30,
-                        background: toastMsg.type === 'success' ? '#1054AE' : '#EF4444',
+                        background: toastMsg.type === 'success' ? '#1054AE' : '#DC2626',
                         color: '#fff', fontSize: 14, fontWeight: 700, boxShadow: '0 8px 24px rgba(0,0,0,0.5)'
                     }}>
                         {toastMsg.text}

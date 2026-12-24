@@ -8,7 +8,7 @@
  */
 import { useEffect, useState } from 'react';
 import { SatinButton } from '../shared/Satin';
-import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { cageFetch as commanderFetch } from '../../../lib/commander/cageFetch';
 import { apiData, asArray, extractErrorMessage, readJson } from '../../../lib/commander/apiShape';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { realMemberId } from '../../../lib/commander/cashierFlow';
