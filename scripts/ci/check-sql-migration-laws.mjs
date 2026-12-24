@@ -28,6 +28,11 @@ import { fileURLToPath } from 'node:url';
 
 export const DEFAULT_CUTOFF_VERSION = '20261219040000';
 
+// Installed by 20261224033943 before law 6 existed. It was a trigger function, which no body can
+// call, and its only trigger is dropped in the same file; the live catalog named no caller on
+// 2026-12-24. Do not add a name here for a new migration: make the migration ask.
+const DROPS_ALREADY_PROVED = new Set(['public.auto_calculate_session_comps']);
+
 export const UNION_OVERSIGHT_TABLES = new Set([
   'club_members',
   'club_wallets',
@@ -406,6 +411,28 @@ export function checkMigrationLaws(sql) {
       line: lineOf(sql, (body.index ?? 0) + at),
       detail: 'Use a plain hyphen inside a function body, comments included; fn_ca_banned_copy_characters refuses this character once installed',
     });
+  }
+
+  // 6. A dropped function has no caller left. PostgreSQL does not record calls made inside a
+  // PL/pgSQL body, so DROP FUNCTION succeeds under a trigger that still calls it and the next
+  // write fails: 20260513134044 dropped calculate_session_comps and no Commander checkout could
+  // complete for seven months. The catalog of the shared database is the only place every caller
+  // is visible, so the migration asks it: name the function in a pg_proc.prosrc search that raises.
+  const defined = new Set([...masked.matchAll(new RegExp(String.raw`\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:FUNCTION|PROCEDURE)\s+(${RELATION})`, 'gi'))].map((m) => fqFunctionName(m[1])));
+  const asks = [...stripped.matchAll(/\bDO\s+(\$(?:[A-Za-z_]\w*)?\$)([\s\S]*?)\1/gi)]
+    .map((m) => m[2]).filter((body) => /\bprosrc\b/i.test(body) && /\bRAISE\s+EXCEPTION\b/i.test(body)).join('\n').replace(/\\[mMyY]/g, ' ').toLowerCase();
+  for (const m of masked.matchAll(/\bDROP\s+(?:FUNCTION|PROCEDURE|ROUTINE)\s+(?:IF\s+EXISTS\s+)?([^;]+)/gi)) {
+    for (const part of m[1].replace(/\([^)]*\)/g, '').split(',')) {
+      const rel = new RegExp(RELATION).exec(part);
+      if (!rel) continue;
+      const fn = fqFunctionName(rel[0]);
+      if (defined.has(fn) || DROPS_ALREADY_PROVED.has(fn) || new RegExp(String.raw`(?<![\w$])${fn.split('.')[1].replace(/\$/g, '\\$')}(?![\w$])`).test(asks)) continue;
+      findings.push({
+        rule: 'dropped-function-callers-unchecked',
+        line: lineOf(sql, m.index ?? 0),
+        detail: `DROP FUNCTION ${fn}: after the drop, a DO block must search pg_proc.prosrc for ${fn.split('.')[1]} and RAISE EXCEPTION if any body still calls it (docs/changelog/2026-12-24-a-dropped-function-has-no-caller-left.md)`,
+      });
+    }
   }
 
   return findings;
