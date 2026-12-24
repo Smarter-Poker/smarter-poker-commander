@@ -35,7 +35,7 @@ long_close="update public.commander_player_sessions set status='completed', chec
 "${psql[@]}" -c "$next_visit"
 if "${psql[@]}" -c "$long_close" 2>"$data/long.log"; then echo 'Expected the narrow columns to refuse a 273 hour visit' >&2; exit 1; fi
 grep -q 'numeric field overflow' "$data/long.log"
-migration='supabase/migrations/20261224050000_commander_long_visit_can_close.sql'
+migration='supabase/migrations/20261224054006_commander_long_visit_can_close.sql'
 "${psql[@]}" -f "$migration"
 proof="$(sed -n '1s/^-- @live-proof: //p' "$migration")"
 [[ "$("${psql[@]}" -c "select $proof")" = t ]]

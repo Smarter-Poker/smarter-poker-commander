@@ -6,7 +6,7 @@
 2026-12-24 no linked visit could close, so some have been open for days. Once a player had such a visit on record, every
 later close for that player was refused with "numeric field overflow".
 
-**Fix.** `supabase/migrations/20261224050000_commander_long_visit_can_close.sql` gives both columns the size `total_hours`
+**Fix.** `supabase/migrations/20261224054006_commander_long_visit_can_close.sql` gives both columns the size `total_hours`
 already has. No value changes.
 
 **Test.** `scripts/ci/test-player-visit-close.sh`: a 273 hour visit is refused before the migration and closes after it, and
