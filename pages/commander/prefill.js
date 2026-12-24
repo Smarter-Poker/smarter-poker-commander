@@ -152,7 +152,7 @@ function WaiverSignaturePad({ padRef, onInkChange, disabled }) {
           type="button"
           data-testid="prefill-waiver-clear-button"
           onClick={clear}
-          className="px-3 py-1.5 text-xs min-h-[36px]"
+          className="px-3 py-1.5 text-xs min-h-[44px]"
         >
           <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" /> Clear Signature
         </SatinButton>
