@@ -34,3 +34,9 @@ fails if copies return. Test: `noDuplicateChunks.law.test.js`.
 The amendment test waited for "Manager Sign-Off" where a closed day rightly
 says "Owner Override Sign-Off". The payout test pressed Escape while the pay
 window was still recording money, when it is meant to be ignored.
+
+## A test that failed one run in 18
+
+`seat-moves-unverified.test.js` seated Player 1 in a chair the random draw could
+also give Player 2, so checks failed by chance. Player 1 now takes a chair that
+is not in the draw.

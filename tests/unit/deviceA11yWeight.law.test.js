@@ -29,7 +29,7 @@ describe('the offline write queue loads on demand', () => {
   it('resilientWrite has no static import of the queue', () => {
     expect(rw).not.toMatch(/^import[^;]*from '\.\/offlineQueue'/m);
     expect(rw).toMatch(/^import \{ offlineWriteContext \} from '\.\/offlineContext';$/m);
-    expect(rw).toContain("import('./offlineEnqueue')");
+    expect(rw).toMatch(/import\((?:\/\* webpackChunkName: "\w+" \*\/ )?'\.\/offlineEnqueue'\)/);
     expect(read('src/lib/commander/offlineEnqueue.js')).toMatch(/export \{ enqueueIdbMutation, resolveOfflineActionUrl \} from '\.\/offlineQueue';/);
   });
 
