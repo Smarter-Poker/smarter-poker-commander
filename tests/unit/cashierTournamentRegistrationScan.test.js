@@ -207,7 +207,7 @@ describe('Cashier page lookup return path (source contract)', () => {
   it('the dialog owns its scanner: the page no longer closes it to scan', () => {
     expect(page).not.toContain('onRequestScan');
     expect(modal).not.toContain('onRequestScan');
-    expect(modal).toContain("import('./cashierDeviceActions')");
+    expect(modal).toContain('HARDWARE_SCAN_EVENT');
     expect(modal).not.toContain('Switched To Cash Game Seating');
     // Nor does it close to search by name: the hand-off prop is gone on both sides.
     expect(page).not.toContain('onRequestSearch');
@@ -217,7 +217,6 @@ describe('Cashier page lookup return path (source contract)', () => {
   it('every lookup exit returns to the flow it came from and clears the target', () => {
     expect(page).toContain("const resumePendingFlow = (outcome = 'cancelled') => {");
     expect(page).toContain('onClosePlayerSearch={closePlayerSearch}');
-    expect(page).toContain('onClick={cancelScan}');
     // The lookup target is written in three places only, and every one of them
     // takes its value from src/lib/commander/cashierFlow.js (start, settle,
     // club features switched off). The page never assigns a flow name itself.

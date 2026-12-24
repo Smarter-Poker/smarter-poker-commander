@@ -58,7 +58,8 @@ export default function CashierToolsPanel({
       ]} />
       <ToolGroup title="Cards And Printing" tools={[
         { label: 'Print New Card', Icon: Printer, onClick: on.printCard },
-        { label: nfcListening ? 'Listening NFC...' : 'NFC Tap', Icon: Nfc, onClick: onNfcTap, pressed: nfcListening },
+        // Only an Android phone or tablet can read a tapped card; a cashier computer never can.
+        ...('NDEFReader' in window ? [{ label: nfcListening ? 'Listening NFC...' : 'NFC Tap', Icon: Nfc, onClick: onNfcTap, pressed: nfcListening }] : []),
         { label: thermalConnected ? 'Thermal Print Ready' : 'Thermal Print', Icon: Printer, onClick: onThermalPrint, pressed: thermalConnected },
         // The practice room has no real station to check.
         ...(window.__cashierPractice ? [] : [{ label: 'Station Check', Icon: MonitorCheck, onClick: () => setChecking(true), pressed: checking }]),

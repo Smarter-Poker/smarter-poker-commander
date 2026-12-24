@@ -654,7 +654,6 @@ describe('4. Source Contracts — Zero Tiny Popups, Cross-Browser Camera QR & Ca
 
   it('wires cross-browser zxing-wasm camera QR fallback and removes CMD-only scanner blocks', () => {
     for (const file of [
-      'src/components/commander/cashier/cashierDeviceActions.js',
       'pages/commander/dealer/[tableNumber].js',
       'pages/commander/table-tablets.js',
       'pages/commander/displays/tables.js',

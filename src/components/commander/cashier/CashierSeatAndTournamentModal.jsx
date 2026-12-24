@@ -10,7 +10,7 @@ import { cashierPlayerAlerts } from '../../../lib/commander/cashierVenueMode';
  * board it stays on that one event; opened for a rebuy it also lists the event's
  * players, because a walk-up has no card to scan.
  *
- * Scanning stays inside the dialog: the camera renders here and a USB or
+ * Scanning stays inside the dialog: a USB or
  * Bluetooth scanner is handled here, so a scan never closes the dialog.
  * Finding a player by name or phone stays inside it too. A banned, suspended or
  * self-excluded member is listed but cannot be picked, the same refusal a card
@@ -134,10 +134,6 @@ export default function CashierSeatAndTournamentModal({
     playerEntryByTournament,
     entryLookupFailed,
     setEntryLookupVersion,
-    cameraOn,
-    videoRef,
-    startCamera,
-    stopCamera,
     nameQuery,
     setNameQuery,
     nameResults,
@@ -277,7 +273,6 @@ export default function CashierSeatAndTournamentModal({
 
   const handlePickSearchResult = (member) => {
     if (!member || memberSearchRefusal(member)) return;
-    stopCamera();
     setErrorMsg('');
     setChangingPlayer(false);
     resetNameSearch();
@@ -286,7 +281,6 @@ export default function CashierSeatAndTournamentModal({
   };
 
   const handlePickEntry = (entry) => {
-    stopCamera();
     setErrorMsg('');
     setChangingPlayer(false);
     setRosterPick({ entry, player: rosterPlayer(entry) });
@@ -695,9 +689,9 @@ export default function CashierSeatAndTournamentModal({
 
   const scanPanel = (
     <CashierPlayerLookup
-      scanInputRef={scanInputRef} videoRef={videoRef} scanInput={scanInput} setScanInput={setScanInput}
-      scanningCode={scanningCode} handleManualCodeScan={handleManualCodeScan} cameraOn={cameraOn}
-      startCamera={startCamera} stopCamera={stopCamera} nameQuery={nameQuery} setNameQuery={setNameQuery}
+      scanInputRef={scanInputRef} scanInput={scanInput} setScanInput={setScanInput}
+      scanningCode={scanningCode} handleManualCodeScan={handleManualCodeScan}
+      nameQuery={nameQuery} setNameQuery={setNameQuery}
       nameLoading={nameLoading} nameError={nameError} nameResults={nameResults}
       nameSearchedFor={nameSearchedFor} resetNameSearch={resetNameSearch} lookupByCode={lookupByCode}
       handlePickSearchResult={handlePickSearchResult} showNameSearch={!rebuying}
@@ -748,7 +742,6 @@ export default function CashierSeatAndTournamentModal({
         photoUrl={photoUrl}
         changingPlayer={changingPlayer}
         onToggleChangePlayer={() => {
-          stopCamera();
           setScanInput('');
           setChangingPlayer((prev) => !prev);
         }}

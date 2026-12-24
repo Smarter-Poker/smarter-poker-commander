@@ -73,7 +73,7 @@ export const IDLE_LOOKUP = Object.freeze({ returnTo: null });
 /**
  * How a lookup can end.
  *  - selected:        a player was chosen (search result or a card that resolved)
- *  - cancelled:       the search was closed, Escape, Stop Scanning, an empty read
+ *  - cancelled:       the search was closed, Escape, an empty read
  *  - failed:          the card was refused or could not be verified
  *  - voucher:         the read was a satellite voucher, which is a tournament entry
  *  - card_not_found:  NOT an end. The search stays open so staff can pick by hand,

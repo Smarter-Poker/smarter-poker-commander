@@ -54,6 +54,14 @@ table time, cash outs and payouts keep the full list. Old card rows stay readabl
 
 The list is `BUY_IN_PAYMENT_METHODS` in `src/lib/commander/paymentMethods.js`.
 
+## No camera on the cashier (owner, 2026-12-24: "the cashier will be a computer")
+
+Scan With Camera, the QR camera key in Find Player and the page's own camera view
+are gone, with their code. The first key now says Find Player. A handheld reader
+still works at any moment, in any window. NFC Tap shows only on a device that can
+read a tap, which a computer cannot. Kiosks, tablets and ID capture keep their cameras.
+`cobaltCashier.test.js` fails if a camera comes back to a cashier file.
+
 ## Why each one broke, and what stops it now
 
 | What was wrong | Why | What stops it |

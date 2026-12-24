@@ -1,5 +1,5 @@
-/** Find the player by card, camera, name or phone, without leaving the window. */
-import { QrCode, Loader2, Search } from 'lucide-react';
+/** Find the player by card, name or phone, without leaving the window. */
+import { Loader2, Search } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
 import { SatinInput } from '../shared/SatinForms';
 import { classifyHardwareScan } from '../../../lib/commander/hardwareWedge';
@@ -7,7 +7,7 @@ import { memberSearchRefusal } from './cashierRegistrationRules';
 import dlg from './CashierDialogs.module.css';
 
 export default function CashierPlayerLookup({
-  scanInputRef, videoRef, scanInput, setScanInput, scanningCode, handleManualCodeScan, cameraOn, startCamera, stopCamera, nameQuery, setNameQuery, nameLoading, nameError, nameResults, nameSearchedFor, resetNameSearch, lookupByCode, handlePickSearchResult, showNameSearch = true,
+  scanInputRef, scanInput, setScanInput, scanningCode, handleManualCodeScan, nameQuery, setNameQuery, nameLoading, nameError, nameResults, nameSearchedFor, resetNameSearch, lookupByCode, handlePickSearchResult, showNameSearch = true,
 }) {
   return (
     <div className={dlg.panelStack}>
@@ -27,26 +27,6 @@ export default function CashierPlayerLookup({
           {scanningCode ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Lookup'}
         </SatinButton>
       </form>
-      {cameraOn && (
-        <div
-          data-testid="cashier-seat-tourn-camera"
-          className={dlg.camera}
-        >
-          <video ref={videoRef} playsInline muted />
-          <div className={dlg.cameraAim}>
-            <div />
-          </div>
-        </div>
-      )}
-      <SatinButton
-        variant={cameraOn ? 'danger' : 'secondary'}
-        onClick={() => (cameraOn ? stopCamera() : startCamera())}
-        data-testid="cashier-seat-tourn-camera-toggle"
-        className={`${dlg.touch} ${dlg.block}`}
-      >
-        <QrCode className="w-4 h-4" aria-hidden="true" />
-        {cameraOn ? 'Stop Camera' : 'Scan With Camera'}
-      </SatinButton>
       {showNameSearch && <div className={dlg.group} data-testid="cashier-seat-tourn-find-by-name">
         <label htmlFor="cashier-seat-tourn-name-search" className={dlg.labelPlain}>
           Find By Name Or Phone

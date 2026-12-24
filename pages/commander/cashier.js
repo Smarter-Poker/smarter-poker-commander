@@ -4,7 +4,7 @@ import { CLUB_CHANGED, useConfirmationClub } from '../../src/lib/commander/clubC
  * /commander/cashier
  *
  * Operations:
- * - Scan / Search Player Card (QR wedge + camera) with persistent Selected Player strip
+ * - Scan / Search Player Card (handheld reader; the cashier is a computer, so no camera) with persistent Selected Player strip
  * - Live Daily Cage Drawer Reconciliation summary bar (zero-CLS shell + manager Opening Bank save)
  * - Cash Game Buy-In, Cash-Out, Table Chip Fill, Table Chip Credit
  * - Add Time (with rate-unavailable guard & fresh balance read)
@@ -44,7 +44,6 @@ import { cashierSnapshotKey } from '../../src/lib/commander/cashierMirror';
 const loadChipActions = () => import('../../src/components/commander/cashier/cashierChipActions');
 const loadMemberSales = () => import('../../src/components/commander/cashier/cashierMemberSales');
 const CashierMessages = dynamic(() => import('../../src/components/commander/cashier/CashierMessages'), { ssr: false });
-const CashierCameraView = dynamic(() => import('../../src/components/commander/cashier/CashierCameraView'), { ssr: false });
 const CashierRuntimeEffects = dynamic(() => import('../../src/components/commander/cashier/CashierRuntimeEffects'), { ssr: false, loading: () => null });
 const CashierTransactionLogPanel = dynamic(() => import('../../src/components/commander/cashier/CashierTransactionLogPanel'), { ssr: false });
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
@@ -137,7 +136,6 @@ export default function Cashier() {
   const [showRecentMembership, setShowRecentMembership] = useState(false);
 
   // Scanner & live USB/HID wedge feedback
-  const [scanning, setScanning] = useState(false);
   const [scanFeedback, setScanFeedback] = useState(null);
   const scanFeedbackTimerRef = useRef(null);
   const announceScanFeedback = useCallback((tone, text) => {
@@ -147,8 +145,6 @@ export default function Cashier() {
       scanFeedbackTimerRef.current = setTimeout(() => setScanFeedback(null), 4200);
     }
   }, []);
-  const videoRef = useRef(null);
-  const streamRef = useRef(null);
   const successTimerRef = useRef(null);
 
   // Modals & Drawers
@@ -287,44 +283,8 @@ export default function Cashier() {
   openPlayerSearchRef.current = openPlayerSearch;
   const closePlayerSearchRef = useRef(null);
   closePlayerSearchRef.current = closePlayerSearch;
-  const cancelScanRef = useRef(null);
-
-  // QR Scanner
-  const startScan = async () => {
-    setScanning(true);
-    try {
-      const { startCardCamera } = await loadCashierDeviceActions();
-      await startCardCamera({
-        streamRef,
-        videoRef,
-        handleScanResult: (val) => handleScanResultRef.current?.(val),
-      });
-    } catch (err) {
-      console.warn('Camera Error:', err);
-      setMessage({ type: 'error', text: 'Camera Access Denied Or Unavailable' });
-      cancelScan();
-    }
-  };
-
-  const stopScan = () => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach(t => t.stop());
-      streamRef.current = null;
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
-    setScanning(false);
-  };
-
-  const cancelScan = () => {
-    stopScan();
-    resumePendingFlow();
-  };
-  cancelScanRef.current = cancelScan;
 
   const handleScanResult = async (qrData) => {
-    stopScan();
     announceScanFeedback('scanning', 'Reading Card...');
     let devices = null;
     const signal = (outcome) => { try { devices?.signalCashierScan?.(outcome); } catch { /* feedback only */ } };
@@ -802,7 +762,6 @@ export default function Cashier() {
     .catch(() => setMessage({ type: 'error', text: 'Thermal Printer Error' }));
 
   useEffect(() => () => {
-    if (streamRef.current) streamRef.current.getTracks().forEach(t => t.stop());
     if (successTimerRef.current) clearTimeout(successTimerRef.current);
     if (scanFeedbackTimerRef.current) clearTimeout(scanFeedbackTimerRef.current);
     if (stopNfcRef.current) {
@@ -860,7 +819,7 @@ export default function Cashier() {
           setShowAddTime={setShowAddTime} setShowMembership={setShowMembership} setSelectedTime={setSelectedTime}
           setSelectedTier={setSelectedTier} pendingModalRef={pendingModalRef} setSelectedPlayer={setSelectedPlayer}
           openCashierFlow={openCashierFlow} setMessage={setMessage} setPendingVoucherToken={setPendingVoucherToken}
-          setSeatOrTournMode={setSeatOrTournMode} voidDraft={voidDraft} scanning={scanning}
+          setSeatOrTournMode={setSeatOrTournMode} voidDraft={voidDraft}
           showPlayerSearch={showPlayerSearch} showBuyIn={showBuyIn} setShowBuyIn={setShowBuyIn}
           cageOpMode={cageOpMode} setCageOpMode={setCageOpMode} showAddTime={showAddTime} showMembership={showMembership}
           seatOrTournMode={seatOrTournMode} showTournamentCashOut={showTournamentCashOut}
@@ -874,7 +833,7 @@ export default function Cashier() {
           selectedTime={selectedTime} timeOptions={TIME_OPTIONS} selectedTier={selectedTier}
           membershipTiers={MEMBERSHIP_TIERS} pinStep={pinStep} pinVerifying={pinVerifying} pinCached={pinCachedNow}
           onLockPin={lockPin} openPlayerSearchRef={openPlayerSearchRef} closePlayerSearchRef={closePlayerSearchRef}
-          cancelScanRef={cancelScanRef} selectedPlayer={selectedPlayer} mirrorEmitRef={mirrorEmitRef}
+          selectedPlayer={selectedPlayer} mirrorEmitRef={mirrorEmitRef}
           onThermalConnectedChange={handleThermalConnectedChange} onMembershipQuoteState={handleMembershipQuoteState}
           onOfflineChange={setIsOffline}
         />
@@ -906,13 +865,12 @@ export default function Cashier() {
             <CashierLiveTournaments venueId={venueId} refreshKey={`${seatOrTournMode || ''}:${showTournamentCashOut}:${showCancelRegistration}`}
               {...tournamentWindows.board} {...tournamentWindows.tournamentKeys} />
             <CobaltCashierActions
-              showClubFeatures={showClubFeatures} scanning={scanning} hasPlayer={Boolean(selectedPlayer)}
-              onScan={() => { if (scanning) cancelScan(); else openPlayerSearch(); }}
+              showClubFeatures={showClubFeatures} hasPlayer={Boolean(selectedPlayer)}
+              onFindPlayer={() => openPlayerSearch()}
               onAction={openPriorityAction}
               preorderBanner={selectedPlayer && venueId && (
                 <CashierPreorderPickupBanner venueId={venueId} venueName={venueName} selectedPlayer={selectedPlayer} onNotify={setMessage} />
               )}
-              scanCamera={scanning && <CashierCameraView videoRef={videoRef} cancelScan={cancelScan} />}
             >
               {selectedPlayer ? (
                 <CashierSelectedPlayerCard
@@ -999,7 +957,6 @@ export default function Cashier() {
         </CashierStationShell>
 
         {cageOpMode && (
-          <div hidden={scanning || undefined}>
           <CageOperationModal
             mode={cageOpMode} venueId={venueId} businessDate={businessDate}
             selectedPlayer={selectedPlayer} activeSession={activePlayerSession}
@@ -1008,7 +965,6 @@ export default function Cashier() {
             onSubmit={payload => requestPinFor({ type: 'cage_op', payload })} actionLoading={actionLoading}
             isPinCached={pinCachedNow} verifiedStaff={verifiedStaff} onLockPin={lockPin}
           />
-          </div>
         )}
 
         {(successOverlay || showPlayerSearch || showBuyIn || showAddTime || showMembership || pinStep) && (
@@ -1018,7 +974,7 @@ export default function Cashier() {
             showPlayerSearch={showPlayerSearch} searchQuery={searchQuery} setSearchQuery={setSearchQuery}
             searchResults={searchResults} searchLoading={searchLoading} searchLoadedOnce={searchLoadedOnce}
             searchError={searchError} onRetrySearch={() => executeSearch(debouncedSearchQuery)}
-            onClosePlayerSearch={closePlayerSearch} onStartScan={() => { setShowPlayerSearch(false); startScan(); }}
+            onClosePlayerSearch={closePlayerSearch}
             onScanResult={handleScanResult} onSelectMember={selectMember}
             showBuyIn={showBuyIn} selectedPlayer={selectedPlayer} activeSession={activePlayerSession}
             quickAmounts={QUICK_AMOUNTS}

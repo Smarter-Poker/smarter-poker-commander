@@ -33,8 +33,8 @@ const tournament = {
   id: TOURNAMENT_ID, venue_id: VENUE_ID, name: 'Monday Open', status: 'completed',
   scheduled_start: '2026-12-14T18:00:00Z', buyin_amount: 80, buyin_fee: 20,
 };
-const clubLabels = ['Scan Player Card', 'Add Time', 'Tournament Registration', 'Update Membership', 'Cash Game Buy In', 'Cash Out Chips', 'Tournament Cash Out'];
-const standardLabels = ['Scan Player Card', 'Tournament Registration', 'Cash Game Buy In', 'Cash Out Chips', 'Tournament Cash Out'];
+const clubLabels = ['Find Player', 'Add Time', 'Tournament Registration', 'Update Membership', 'Cash Game Buy In', 'Cash Out Chips', 'Tournament Cash Out'];
+const standardLabels = ['Find Player', 'Tournament Registration', 'Cash Game Buy In', 'Cash Out Chips', 'Tournament Cash Out'];
 
 async function cashierRoom(context: BrowserContext, baseURL: string | undefined, mode: { type: string }) {
   await fakeRoom(context, baseURL, (path) => {
@@ -196,7 +196,7 @@ for (const width of [1440, 390]) {
     await expect(page.getByLabel('Station QR Scan Default')).toHaveValue('profile_only');
     await page.getByRole('button', { name: 'More Cashier Tools', exact: true }).click();
 
-    await page.getByRole('button', { name: 'Scan Player Card', exact: true }).click();
+    await page.getByRole('button', { name: 'Find Player', exact: true }).click();
     const search = page.getByRole('textbox', { name: 'Search By Name Or Phone' });
     await search.fill('MBR-1010');
     await search.press('Enter');
@@ -250,7 +250,7 @@ for (const type of ['charity', 'casino', 'home_game']) {
     const actions = page.locator('[data-cashier-action]');
     await expect(page.locator('[data-cashier-mode="standard"]')).toBeVisible();
     expect(await actions.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')))).toEqual(standardLabels);
-    await page.getByRole('button', { name: 'Scan Player Card', exact: true }).click();
+    await page.getByRole('button', { name: 'Find Player', exact: true }).click();
     await expect(page.getByRole('button', { name: /Alex Rivera/ })).not.toContainText('Gold Member');
     await page.getByRole('button', { name: /Alex Rivera/ }).click();
     const selected = page.getByRole('region', { name: 'Selected Player Status' });
@@ -338,94 +338,31 @@ for (const width of [1440, 390]) {
   });
 }
 
-test('the camera scans inside Tournament Registration: the player is selected, the dialog stays, the camera is released', async ({ page, context, baseURL }) => {
+test('no cashier window offers a camera, and none is ever asked for', async ({ page, context, baseURL }) => {
   await cashierRoom(context, baseURL, { type: 'club' });
-  // A deterministic camera and decoder: a painted canvas stands in for the
-  // lens, and the native detector answers with the fixture member's card only
-  // once the test says the card is in front of it.
   await context.addInitScript(() => {
-    const state = { requests: 0, stops: 0, tracks: [] as MediaStreamTrack[], cardInView: false };
-    (window as unknown as Record<string, unknown>).__cashierCamera = state;
-    (window as unknown as Record<string, unknown>).BarcodeDetector = class FixtureBarcodeDetector {
-      static async getSupportedFormats() { return ['qr_code']; }
-      async detect() { return state.cardInView ? [{ rawValue: 'MBR-1010' }] : []; }
-    };
-    const getUserMedia = async () => {
-      state.requests += 1;
-      const canvas = document.createElement('canvas');
-      canvas.width = 640;
-      canvas.height = 480;
-      const ctx = canvas.getContext('2d')!;
-      let tick = 0;
-      const paint = () => {
-        ctx.fillStyle = tick % 2 === 0 ? '#101820' : '#111921';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        tick += 1;
-      };
-      paint();
-      // Repaint so the headless capture stream keeps producing frames.
-      const repaint = window.setInterval(paint, 100);
-      const stream = canvas.captureStream(15);
-      for (const track of stream.getTracks()) {
-        const stop = track.stop.bind(track);
-        track.stop = () => {
-          state.stops += 1;
-          window.clearInterval(repaint);
-          stop();
-        };
-        state.tracks.push(track);
-      }
-      return stream;
-    };
-    const mediaDevices = { getUserMedia, enumerateDevices: async () => [{ kind: 'videoinput', deviceId: 'fixture-camera', label: 'Fixture Camera' }] };
-    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, get: () => mediaDevices });
+    const seen = window as unknown as { __cameraAsked: number };
+    seen.__cameraAsked = 0;
+    const getUserMedia = async () => { seen.__cameraAsked += 1; throw new DOMException('No Camera', 'NotFoundError'); };
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, get: () => ({ getUserMedia, enumerateDevices: async () => [] }) });
   });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  const errors: string[] = [];
-  page.on('pageerror', error => errors.push(error.message));
   await page.goto('/commander/cashier', { waitUntil: 'domcontentloaded' });
   await settle(page);
   await unlockIfGated(page);
+  const camera = page.getByRole('button', { name: /camera|open scanner|QR code\)/i });
   await expect(page.locator('[data-cashier-action]')).toHaveCount(7, { timeout: 30_000 });
-
+  await expect(camera).toHaveCount(0);
+  await page.getByRole('button', { name: 'Find Player', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Search By Name Or Phone' })).toBeFocused();
+  await expect(camera).toHaveCount(0);
+  await page.getByRole('button', { name: 'Close Find Player' }).click();
   await page.getByRole('button', { name: 'Tournament Registration', exact: true }).click();
   const dialog = page.locator('[data-satin-dialog="cashier-seat-and-tournament"]');
-  await expect(dialog).toBeVisible();
-  const toggle = dialog.getByTestId('cashier-seat-tourn-camera-toggle');
-  await expect(toggle).toHaveText('Scan With Camera');
-  await toggle.click();
-
-  // The video area is inside the dialog, and the camera is live.
-  const camera = dialog.getByTestId('cashier-seat-tourn-camera');
-  await expect(camera).toBeVisible();
-  await expect(camera.locator('video')).toBeVisible();
-  await expect(toggle).toHaveText('Stop Camera');
-  await expect.poll(() => page.evaluate(() => {
-    const cam = (window as unknown as { __cashierCamera: { tracks: MediaStreamTrack[] } }).__cashierCamera;
-    return cam.tracks.length > 0 && cam.tracks.every(track => track.readyState === 'live');
-  })).toBe(true);
-  await expect(dialog.getByText('Alex Rivera')).toHaveCount(0);
-
-  // The card comes into view.
-  await page.evaluate(() => { (window as unknown as { __cashierCamera: { cardInView: boolean } }).__cashierCamera.cardInView = true; });
-  await expect(dialog.getByText('Alex Rivera')).toBeVisible({ timeout: 15_000 });
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole('heading', { name: 'Tournament Registration' })).toBeVisible();
+  await expect(dialog.getByPlaceholder('Scan QR Code Or Card Number...')).toBeVisible();
   await expect(camera).toHaveCount(0);
-
-  // Every track that was opened has been stopped.
-  const released = await page.evaluate(() => {
-    const cam = (window as unknown as { __cashierCamera: { requests: number; stops: number; tracks: MediaStreamTrack[] } }).__cashierCamera;
-    return { requests: cam.requests, stops: cam.stops, tracks: cam.tracks.length, ended: cam.tracks.every(track => track.readyState === 'ended') };
-  });
-  expect(released.requests).toBeGreaterThanOrEqual(1);
-  expect(released.tracks).toBeGreaterThanOrEqual(1);
-  expect(released.stops).toBeGreaterThanOrEqual(released.tracks);
-  expect(released.ended).toBe(true);
-  // The read did not leave for another flow.
-  await expect(page.getByRole('heading', { name: 'Add Time', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'Find Player', exact: true })).toHaveCount(0);
-  expect(errors).toEqual([]);
+  await expect(page.locator('video')).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { __cameraAsked: number }).__cameraAsked)).toBe(0);
 });
 
 for (const width of [1440, 390]) {

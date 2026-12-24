@@ -33,10 +33,6 @@ export function useRegistrationCatalogAndSearch({
   const [entryLookupFailed, setEntryLookupFailed] = useState(false);
   const [entryLookupVersion, setEntryLookupVersion] = useState(0);
 
-  const [cameraOn, setCameraOn] = useState(false);
-  const videoRef = useRef(null);
-  const streamRef = useRef(null);
-
   const [nameQuery, setNameQuery] = useState('');
   const [nameResults, setNameResults] = useState([]);
   const [nameLoading, setNameLoading] = useState(false);
@@ -147,41 +143,6 @@ export function useRegistrationCatalogAndSearch({
     };
   }, [venueId, entryLookupMemberId, entryLookupUserId, entryLookupTournamentIds, entryLookupVersion]);
 
-  const stopCamera = useCallback(() => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
-      streamRef.current = null;
-    }
-    if (videoRef.current) videoRef.current.srcObject = null;
-    setCameraOn(false);
-  }, []);
-
-  const startCamera = useCallback(async () => {
-    setErrorMsg('');
-    setCameraOn(true);
-    try {
-      const { startCardCamera, extractQrCodeValue } = await import('./cashierDeviceActions');
-      await startCardCamera({
-        streamRef,
-        videoRef,
-        handleScanResult: (raw) => {
-          stopCamera();
-          lookupByCodeRef.current?.(extractQrCodeValue(raw));
-        },
-      });
-    } catch {
-      stopCamera();
-      setErrorMsg('Camera Access Denied Or Unavailable');
-    }
-  }, [stopCamera, setErrorMsg, lookupByCodeRef]);
-
-  useEffect(() => () => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
-      streamRef.current = null;
-    }
-  }, []);
-
   useEffect(() => {
     if (!venueId) return undefined;
     const onMemberCardScan = (event) => {
@@ -191,12 +152,11 @@ export function useRegistrationCatalogAndSearch({
       const code = parsed.code || parsed.raw;
       if (!code || /^STAFF-/i.test(code)) return;
       event.preventDefault();
-      stopCamera();
       lookupByCodeRef.current?.(code);
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onMemberCardScan);
     return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onMemberCardScan);
-  }, [venueId, stopCamera, lookupByCodeRef]);
+  }, [venueId, lookupByCodeRef]);
 
   useEffect(() => {
     const term = debouncedNameQuery.trim();
@@ -256,10 +216,6 @@ export function useRegistrationCatalogAndSearch({
     playerEntryByTournament,
     entryLookupFailed,
     setEntryLookupVersion,
-    cameraOn,
-    videoRef,
-    startCamera,
-    stopCamera,
     nameQuery,
     setNameQuery,
     nameResults,

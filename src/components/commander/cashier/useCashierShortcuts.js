@@ -3,13 +3,13 @@ import { useEffect } from 'react';
 import { isHardwareWedgeBurstActive } from '../../../lib/commander/hardwareWedgeState';
 
 export function useCashierShortcuts({
-  showClubFeatures, voidDraft, scanning, showPlayerSearch, showBuyIn, setShowBuyIn, cageOpMode, setCageOpMode,
+  showClubFeatures, voidDraft, showPlayerSearch, showBuyIn, setShowBuyIn, cageOpMode, setCageOpMode,
   showAddTime, setShowAddTime, showMembership, setShowMembership, seatOrTournMode, setSeatOrTournMode,
   showTournamentCashOut, setShowTournamentCashOut, showCancelRegistration, showDrawers, showPlayerHistory, setShowPlayerHistory,
   showPrintCard, setShowPrintCard, showComplianceDrawer, setShowComplianceDrawer, showChipFillsDrawer,
   showVaultMarkersDrawer, setDualCustodyRequired, receiptPreviewTx, setReceiptPreviewTx, setBuyInAmount,
   setPayMethod, setSelectedTime, setSelectedTier, pinStep, setPinStep, pinVerifying, pinCached, onLockPin,
-  openPlayerSearchRef, closePlayerSearchRef, cancelScanRef,
+  openPlayerSearchRef, closePlayerSearchRef,
 }) {
   // Keyboard-first cage shortcuts: Esc closes modals; B=Buy-In, O=Cash-Out, R=Tournament Registration, T=Add Time, M=Membership, P=Tournament Cash Out, L=Lock PIN, /=Find Player
   useEffect(() => {
@@ -20,7 +20,6 @@ export function useCashierShortcuts({
           if (!pinVerifying) { setPinStep(false); setDualCustodyRequired(false); }
           return;
         }
-        if (scanning) { cancelScanRef.current?.(); return; }
         if (showComplianceDrawer) { setShowComplianceDrawer(false); return; }
         if (receiptPreviewTx) { setReceiptPreviewTx(null); return; }
         if (showPrintCard) { setShowPrintCard(false); return; }
@@ -38,7 +37,7 @@ export function useCashierShortcuts({
       const tag = String(e.target?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
       const anyOpen = pinStep || showComplianceDrawer || receiptPreviewTx || showPrintCard || showPlayerHistory || showPlayerSearch || cageOpMode || showBuyIn || showAddTime || showMembership || seatOrTournMode || showTournamentCashOut || showCancelRegistration || showDrawers
-        || scanning || voidDraft || showChipFillsDrawer || showVaultMarkersDrawer
+        || voidDraft || showChipFillsDrawer || showVaultMarkersDrawer
         // Any satin dialog (confirmations included) owns the keyboard while it is open.
         || Boolean(document.querySelector('[data-satin-scrim]'));
       if (anyOpen || isHardwareWedgeBurstActive()) return;
@@ -77,5 +76,5 @@ export function useCashierShortcuts({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pinStep, pinVerifying, pinCached, onLockPin, showComplianceDrawer, receiptPreviewTx, showPrintCard, showPlayerHistory, showPlayerSearch, cageOpMode, showBuyIn, showAddTime, showMembership, seatOrTournMode, showTournamentCashOut, setShowTournamentCashOut, showCancelRegistration, showDrawers, showClubFeatures, scanning, voidDraft, showChipFillsDrawer, showVaultMarkersDrawer, setBuyInAmount, setCageOpMode, setDualCustodyRequired, setPayMethod, setPinStep, setReceiptPreviewTx, setSeatOrTournMode, setSelectedTier, setSelectedTime, setShowAddTime, setShowBuyIn, setShowComplianceDrawer, setShowMembership, setShowPlayerHistory, setShowPrintCard, openPlayerSearchRef, closePlayerSearchRef, cancelScanRef]);
+  }, [pinStep, pinVerifying, pinCached, onLockPin, showComplianceDrawer, receiptPreviewTx, showPrintCard, showPlayerHistory, showPlayerSearch, cageOpMode, showBuyIn, showAddTime, showMembership, seatOrTournMode, showTournamentCashOut, setShowTournamentCashOut, showCancelRegistration, showDrawers, showClubFeatures, voidDraft, showChipFillsDrawer, showVaultMarkersDrawer, setBuyInAmount, setCageOpMode, setDualCustodyRequired, setPayMethod, setPinStep, setReceiptPreviewTx, setSeatOrTournMode, setSelectedTier, setSelectedTime, setShowAddTime, setShowBuyIn, setShowComplianceDrawer, setShowMembership, setShowPlayerHistory, setShowPrintCard, openPlayerSearchRef, closePlayerSearchRef]);
 }

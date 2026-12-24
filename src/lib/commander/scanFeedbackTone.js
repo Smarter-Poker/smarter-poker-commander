@@ -1,7 +1,7 @@
 /**
  * What a cashier scan outcome sounds and feels like.
  *
- * The cashier page's own scan path (hardware wedge and page camera, through
+ * The cashier page's own scan path (hardware wedge, through
  * handleScanResult in pages/commander/cashier.js) gave no audible or haptic
  * answer at all: a cashier looking at the player, not the screen, could not
  * tell a recognised card from a refused one. The Tournament Registration

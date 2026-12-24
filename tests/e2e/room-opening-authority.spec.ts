@@ -156,7 +156,7 @@ for (const outcome of ['server-unknown', 'transport-lost', 'invalid-success', 'm
 test('cashier lazy card parsing preserves canonical card lookup and a compliance refusal', async ({ page, context, baseURL }) => {
   const state = await fixture(page, context, baseURL);
   await page.goto('/commander/cashier');
-  await page.getByRole('button', { name: 'Scan Player Card', exact: true }).click();
+  await page.getByRole('button', { name: 'Find Player', exact: true }).click();
   const input = page.getByRole('textbox', { name: 'Search By Name Or Phone', exact: true });
   await input.fill('https://local.invalid/check-in/QR%20CODE?source=card');
   await input.press('Enter');

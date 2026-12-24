@@ -19,7 +19,7 @@ export const CASHIER_WINDOWS = {
     'useCashierPricing.js', 'useCashierLedger.js', 'cashierLedgerBadges.js', 'useCashierDeepLinks.js', 'useCashierPlayerSearch.js',
     'usePlayerHistory.js', 'useCustomerDisplayMirror.js', 'useCashierShortcuts.js',
     'useCashierMoneyAttempts.js', 'cashierMoneyRequest.js', 'useMembershipQuote.js', 'useThermalPrinterLink.js', 'CashierRuntimeEffects.jsx',
-    'CashierMessages.jsx', 'CashierCameraView.jsx', 'CashierVoidReasonDialog.jsx', 'CashierStationShell.jsx',
+    'CashierMessages.jsx', 'CashierVoidReasonDialog.jsx', 'CashierStationShell.jsx',
     'CashierSelectedPlayerCard.jsx', 'CageDrawerLoadingShell.jsx', 'CashierPlayerEntries.jsx', 'CashierUnconfirmed.jsx',
     'CashierLiveTournaments.jsx', 'useLiveTournaments.js', 'useTournamentWindows.js',
     'CashierToolsPanel.jsx', 'CashierPreorderPickupBanner.jsx', 'expiredIdStopClient.js', 'useCashierIdExpiredStop.jsx',

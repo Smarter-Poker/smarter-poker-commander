@@ -13,7 +13,7 @@ const CASHIER_HELP_STEPS = [
   },
   {
     title: '01 Scan Player Card',
-    body: 'Scan A Member Card Or Mobile Pass With Your USB Scanner Or Camera, Or Tap Open Scanner To Search By Name Or Card Number.',
+    body: 'Scan A Member Card Or Mobile Pass With The Card Reader At Any Time, Or Press Find Player To Search By Name Or Card Number.',
     target: '[data-cashier-part="scan-card"]',
   },
   {

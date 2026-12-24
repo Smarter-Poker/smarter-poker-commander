@@ -295,7 +295,7 @@ describe('3. Full-Suite Operational QR Wiring Contracts', () => {
   it('audit regressions stay permanently closed (silent serial/flatbed reconnect, shortcut burst guards, seat mirror sync on move, receipt fields, diagnostics isolation)', () => {
     expect(read('vendor/commander-shared/src/lib/idscan/serialScanner.mjs')).toContain('openPort(chosen, baudRate, { silent: true })');
     expect(read('vendor/commander-shared/src/lib/idscan/m280Flatbed.mjs')).toContain('openDevice(chosen, { silent: true })');
-    expect(read('pages/commander/cashier.js')).toContain('handleScanResultRef.current?.(val)');
+    expect(read('pages/commander/cashier.js')).toContain('handleScanResultRef.current?.(value)');
     expect(read('pages/commander/members.js')).toContain('e.currentTarget?.value');
     expect(read('pages/commander/members.js')).toContain('event?.defaultPrevented');
     expect(read('src/components/commander/cashier/CashierSecondaryModals.jsx')).toContain('e.currentTarget?.value');
