@@ -22,7 +22,7 @@ migration='supabase/migrations/20261218024235_commander_cash_rows_carry_member.s
 proof="$(sed -n '1s/^-- @live-proof: //p' "$migration")"
 [[ "$("${psql[@]}" -c "select $proof")" = t ]]
 # The rebuy and add-on as they are now installed: cash or chips (2026-12-24).
-paid='supabase/migrations/20261224190000_commander_rebuy_paid_in_chips.sql'
+paid='supabase/migrations/20261224200813_commander_rebuy_paid_in_chips.sql'
 "${psql[@]}" -f "$paid"
 paid_proof="$(sed -n '1s/^-- @live-proof: //p' "$paid")"
 [[ "$("${psql[@]}" -c "select $paid_proof")" = t ]]

@@ -64,5 +64,6 @@ The list is `BUY_IN_PAYMENT_METHODS` in `src/lib/commander/paymentMethods.js`.
 | The tournament list in Add Member would have crashed | It imported three helpers this change removed; the build only warned | It reads the Cashier's live list, and an import that does not exist now fails the build (`next.config.js`, `exportsPresence`) |
 | Players in a paused event looked unregistered; closed events were offered | Each window had its own idea of an open event | One rule, `liveTournaments.js`, answered by one route |
 
-Migration: `commander_rebuy_paid_in_chips`. Additive for callers: without the new
+Migration: `20261224200813_commander_rebuy_paid_in_chips`, installed and verified in
+production on 2026-12-24. Additive for callers: without the new
 argument both functions answer as before.
