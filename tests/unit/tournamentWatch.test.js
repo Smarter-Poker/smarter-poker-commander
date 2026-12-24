@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { runTournamentWatch, chipsIssued } from '../../src/lib/commander/tournamentWatch';
+import { runTournamentWatch } from '../../src/lib/commander/tournamentWatch';
+import { chipsIssued } from '../../src/lib/commander/chipsIssued';
 
 // Minimal read-only Supabase stand-in for the tables the watch reads.
 function fakeDb(tables) {

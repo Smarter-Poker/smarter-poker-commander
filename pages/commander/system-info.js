@@ -3,7 +3,7 @@
  * /commander/system-info
  * TC equivalent: "System Information" tile - version, diagnostics, Realtime probe, Display/Print fleet & Support Export
  */
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -60,15 +60,6 @@ function normaliseInfo(json) {
   };
 }
 
-const DEFAULT_CHECKUP_SNAPSHOT = {
-  status: 'pending',
-  readinessScore: 0,
-  passedCount: 0,
-  failedCount: 0,
-  warnedCount: 0,
-  items: [],
-};
-
 export default function SystemInfoPage() {
   useEffect(() => { busEmit.sessionStart('commander-system-info'); }, []);
   const router = useRouter();
@@ -79,25 +70,7 @@ export default function SystemInfoPage() {
   const [venueName, setVenueName] = useState('');
   const [loadError, setLoadError] = useState('');
   const [autoRefresh, setAutoRefresh] = useState(false);
-  const [copiedDiag, setCopiedDiag] = useState(false);
-  const [diagNotice, setDiagNotice] = useState('');
   const [realtimeProbeSeq, setRealtimeProbeSeq] = useState(0);
-
-  // Latest diagnostics snapshots synced from the lazy SystemDiagnosticsPanels bundle
-  const realtimeProbeRef = useRef({
-    status: 'checking',
-    rttMs: null,
-    detail: 'Testing WebSocket...',
-  });
-  const hardwareCheckupRef = useRef(DEFAULT_CHECKUP_SNAPSHOT);
-
-  const handleRealtimeProbeChange = useCallback((probe) => {
-    realtimeProbeRef.current = probe;
-  }, []);
-
-  const handleHardwareCheckupChange = useCallback((checkup) => {
-    hardwareCheckupRef.current = checkup;
-  }, []);
 
   const runRealtimeProbe = useCallback(() => {
     setRealtimeProbeSeq((n) => n + 1);
@@ -173,70 +146,6 @@ export default function SystemInfoPage() {
     return () => clearInterval(id);
   }, [autoRefresh, staff, fetchInfo]);
 
-  function buildSupportDiagnostics() {
-    const isStandalone =
-      typeof window !== 'undefined' &&
-      (window.matchMedia?.('(display-mode: standalone)').matches || window.navigator?.standalone === true);
-    return {
-      generated_at: new Date().toISOString(),
-      version: info?.version || 'unknown',
-      commit_sha: info?.commit_sha || 'unknown',
-      environment: info?.environment || 'unknown',
-      venue_id: info?.venue?.id || staff?.venue_id || null,
-      venue_name: info?.venue?.name || venueName || null,
-      staff_role: staff?.role || 'unknown',
-      health: info?.health || {},
-      realtime_probe: realtimeProbeRef.current,
-      hardware_checkup: hardwareCheckupRef.current,
-      counts: info?.counts || {},
-      displays: {
-        total: info?.displays?.total || 0,
-        online: info?.displays?.online || 0,
-        offline: info?.displays?.offline || 0,
-      },
-      print_queue: info?.print_queue || {},
-      client: typeof navigator !== 'undefined'
-        ? {
-            online: navigator.onLine,
-            standalone_pwa: isStandalone,
-            viewport: typeof window !== 'undefined' ? `${window.innerWidth}x${window.innerHeight}` : null,
-            user_agent: navigator.userAgent,
-          }
-        : null,
-      recent_log: asArray(info?.recent_log).slice(0, 10).map((entry) => ({
-        action: String(entry?.action || 'Unknown'),
-        created_at: entry?.created_at || null,
-      })),
-    };
-  }
-
-  async function handleCopyDiagnostics() {
-    try {
-      const payload = JSON.stringify(buildSupportDiagnostics(), null, 2);
-      await navigator.clipboard.writeText(payload);
-      setCopiedDiag(true);
-      setTimeout(() => setCopiedDiag(false), 2500);
-    } catch {
-      // Clipboard refused (permission, insecure frame): hand over the file and say so.
-      handleDownloadDiagnostics();
-      setDiagNotice('Copy Was Blocked By This Browser, So The File Was Downloaded Instead.');
-      setTimeout(() => setDiagNotice(''), 6000);
-    }
-  }
-
-  function handleDownloadDiagnostics() {
-    const payload = JSON.stringify(buildSupportDiagnostics(), null, 2);
-    const blob = new Blob([payload], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `commander-diagnostics-venue-${info?.venue?.id || staff?.venue_id || 'unknown'}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  }
-
   return (
     <CommanderLayout title={`System Info | ${venueName || 'Commander'}`} backHref="/commander/dashboard?card=reports">
       <CobaltWorkspace section="reports">
@@ -296,13 +205,8 @@ export default function SystemInfoPage() {
               <SystemInfoDetails
                 info={info}
                 staff={staff}
-                diagNotice={diagNotice}
-                copiedDiag={copiedDiag}
-                handleCopyDiagnostics={handleCopyDiagnostics}
-                handleDownloadDiagnostics={handleDownloadDiagnostics}
+                venueName={venueName}
                 realtimeProbeSeq={realtimeProbeSeq}
-                handleRealtimeProbeChange={handleRealtimeProbeChange}
-                handleHardwareCheckupChange={handleHardwareCheckupChange}
                 fetchInfo={fetchInfo}
               />
             )}

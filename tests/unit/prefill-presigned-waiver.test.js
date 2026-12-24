@@ -9,6 +9,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 import { harness, call, staffHeader, staffRow, installPinLimiter } from './helpers/w2cHarness';
+import { waiverVersionFor } from '../../src/lib/commander/clubWaiver';
+
+const V2 = waiverVersionFor('v2', 'I agree to follow all Club JAQK house rules.');
 
 const logAuditMock = vi.fn(async () => null);
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
@@ -158,7 +161,7 @@ describe('Public pre-fill page API with a pre-signed waiver', () => {
     setupDb();
     const got = await call(publicPrefillHandler, { method: 'GET', query: { venue: String(VENUE_ID) } });
     expect(got.statusCode).toBe(200);
-    expect(got.body.data.waiver).toEqual({ version: 'v2', text: 'I agree to follow all Club JAQK house rules.' });
+    expect(got.body.data.waiver).toEqual({ version: V2, text: 'I agree to follow all Club JAQK house rules.' });
 
     setupDb({ commander_venue_settings: [settingsRow({ waiver_text: '' })] });
     const rules = await call(publicPrefillHandler, { method: 'GET', query: { venue: String(VENUE_ID) } });
@@ -173,10 +176,10 @@ describe('Public pre-fill page API with a pre-signed waiver', () => {
   it('stores signature, version and server sign time on the row and never echoes the signature', async () => {
     const db = setupDb();
     const before = Date.now();
-    const res = await submit({ waiver_accepted: true, waiver_version: 'v2', waiver_signature: SIG, waiver_signed_at: '1999-01-01T00:00:00Z' });
+    const res = await submit({ waiver_accepted: true, waiver_version: V2, waiver_signature: SIG, waiver_signed_at: '1999-01-01T00:00:00Z' });
     expect(res.statusCode).toBe(201);
     expect(res.body.data.waiver_presigned).toBe(true);
-    expect(res.body.data.waiver_version).toBe('v2');
+    expect(res.body.data.waiver_version).toBe(V2);
     expect(JSON.stringify(res.body)).not.toContain('base64');
     const row = db.tables.commander_member_prefills[0];
     // Production's column names exactly: a row under any other name is refused there.
@@ -185,7 +188,7 @@ describe('Public pre-fill page API with a pre-signed waiver', () => {
     expect(row.waiver_accepted).toBe(true);
     expect(row.waiver_signer_name).toBe('Taylor Brooks');
     expect(row.waiver_signature_data).toBe(SIG);
-    expect(row.waiver_version).toBe('v2');
+    expect(row.waiver_version).toBe(V2);
     expect(Date.parse(row.waiver_signed_at)).toBeGreaterThanOrEqual(before - 1000);
     expect(Date.parse(row.expires_at)).toBeGreaterThan(Date.parse(row.waiver_signed_at));
   });
@@ -200,11 +203,11 @@ describe('Public pre-fill page API with a pre-signed waiver', () => {
 
   it('rejects bad waiver input without creating a row', async () => {
     const db = setupDb();
-    expect((await submit({ waiver_accepted: false, waiver_version: 'v2', waiver_signature: SIG })).body.code).toBe('WAIVER_AGREEMENT_REQUIRED');
+    expect((await submit({ waiver_accepted: false, waiver_version: V2, waiver_signature: SIG })).body.code).toBe('WAIVER_AGREEMENT_REQUIRED');
     expect((await submit({ waiver_accepted: true, waiver_signature: SIG })).body.code).toBe('WAIVER_VERSION_REQUIRED');
-    const big = await submit({ waiver_accepted: true, waiver_version: 'v2', waiver_signature: `data:image/png;base64,${'A'.repeat(PREFILL_WAIVER_MAX_DATA_URL)}` });
+    const big = await submit({ waiver_accepted: true, waiver_version: V2, waiver_signature: `data:image/png;base64,${'A'.repeat(PREFILL_WAIVER_MAX_DATA_URL)}` });
     expect(big.statusCode).toBe(413);
-    const notImage = await submit({ waiver_accepted: true, waiver_version: 'v2', waiver_signature: 'data:text/html;base64,PGh0bWw+' });
+    const notImage = await submit({ waiver_accepted: true, waiver_version: V2, waiver_signature: 'data:text/html;base64,PGh0bWw+' });
     expect(notImage.statusCode).toBe(400);
     expect(notImage.body.code).toBe('WAIVER_SIGNATURE_INVALID');
     expect(db.tables.commander_member_prefills).toHaveLength(0);
@@ -215,14 +218,14 @@ describe('Public pre-fill page API with a pre-signed waiver', () => {
     const res = await submit({ waiver_accepted: true, waiver_version: 'v1', waiver_signature: SIG });
     expect(res.statusCode).toBe(409);
     expect(res.body.code).toBe('WAIVER_VERSION_CHANGED');
-    expect(res.body.data.waiver.version).toBe('v2');
+    expect(res.body.data.waiver.version).toBe(V2);
     expect(db.tables.commander_member_prefills).toHaveLength(0);
   });
 
   it('will not store a signature without the full name of the person who signed', async () => {
     const db = setupDb();
     for (const name of [{ first_name: undefined }, { last_name: '  ' }, { first_name: '', last_name: '' }]) {
-      const res = await submit({ waiver_accepted: true, waiver_version: 'v2', waiver_signature: SIG, ...name });
+      const res = await submit({ waiver_accepted: true, waiver_version: V2, waiver_signature: SIG, ...name });
       expect(res.statusCode).toBe(400);
       expect(res.body.code).toBe('WAIVER_SIGNER_REQUIRED');
     }
@@ -231,7 +234,7 @@ describe('Public pre-fill page API with a pre-signed waiver', () => {
 
   it('refuses a waiver for a club that does not collect one', async () => {
     const db = setupDb({ commander_venue_settings: [settingsRow({ require_waiver_on_enroll: false })] });
-    const res = await submit({ waiver_accepted: true, waiver_version: 'v2', waiver_signature: SIG });
+    const res = await submit({ waiver_accepted: true, waiver_version: V2, waiver_signature: SIG });
     expect(res.statusCode).toBe(400);
     expect(res.body.code).toBe('WAIVER_NOT_ENABLED');
     expect(db.tables.commander_member_prefills).toHaveLength(0);
@@ -241,7 +244,7 @@ describe('Public pre-fill page API with a pre-signed waiver', () => {
     setupDb();
     let last;
     for (let i = 0; i < 16; i += 1) {
-      last = await submit({ waiver_accepted: true, waiver_version: 'v2', waiver_signature: SIG });
+      last = await submit({ waiver_accepted: true, waiver_version: V2, waiver_signature: SIG });
     }
     expect(last.statusCode).toBe(429);
   });
@@ -250,7 +253,7 @@ describe('Public pre-fill page API with a pre-signed waiver', () => {
 describe('Desk carry-through (staff loads the code in Add Member)', () => {
   it('returns the signature only to staff of that club holding the code, audits it, and deletes the row', async () => {
     const db = setupDb();
-    const created = await submit({ waiver_accepted: true, waiver_version: 'v2', waiver_signature: SIG });
+    const created = await submit({ waiver_accepted: true, waiver_version: V2, waiver_signature: SIG });
     const { code } = created.body.data;
 
     // Dealer role and another club's staff get nothing back.
@@ -266,9 +269,9 @@ describe('Desk carry-through (staff loads the code in Add Member)', () => {
     expect(res.statusCode).toBe(200);
     const w = res.body.data.waiver;
     expect(w.status).toBe('signed');
-    expect(w.version).toBe('v2');
+    expect(w.version).toBe(V2);
     expect(w.signer_name).toBe('Taylor Brooks');
-    expect(w.current_version).toBe('v2');
+    expect(w.current_version).toBe(V2);
     expect(w.signature).toBe(SIG);
     expect(typeof w.signed_at).toBe('string');
     expect(db.tables.commander_member_prefills).toHaveLength(0);
@@ -282,7 +285,7 @@ describe('Desk carry-through (staff loads the code in Add Member)', () => {
 
     // Add Member keeps it exactly like a desk-pad / counter-iPad signature,
     // and the id-images upload route accepts it as the waiver image.
-    const payload = prefillWaiverToDeskPayload(w, 'v2');
+    const payload = prefillWaiverToDeskPayload(w, V2);
     expect(payload).toEqual({ data: SIG, contentType: 'image/png' });
     expect(isValidIdImagePayload(payload)).toBe(true);
     const normalized = normalizeIdImageInput(payload);
@@ -295,11 +298,11 @@ describe('Desk carry-through (staff loads the code in Add Member)', () => {
 
   it('asks for a fresh signature when the waiver version changed since the player signed', async () => {
     const db = setupDb();
-    const created = await submit({ waiver_accepted: true, waiver_version: 'v2', waiver_signature: SIG });
+    const created = await submit({ waiver_accepted: true, waiver_version: V2, waiver_signature: SIG });
     db.tables.commander_venue_settings[0] = settingsRow({ waiver_version: 'v3', waiver_text: 'New rules.' });
     const res = await call(staffPrefillHandler, { method: 'POST', headers: await staffHeader(CASHIER), body: { code: created.body.data.code } });
     expect(res.statusCode).toBe(200);
-    expect(res.body.data.waiver).toMatchObject({ status: 'stale', version: 'v2', current_version: 'v3' });
+    expect(res.body.data.waiver).toMatchObject({ status: 'stale', version: V2, current_version: waiverVersionFor('v3', 'New rules.') });
     expect(res.body.data.waiver.signature).toBeUndefined();
     expect(res.body.data.email).toBe('lobby@example.com');
     // Even if a stale block were handed to the desk, it is never carried.
@@ -308,7 +311,7 @@ describe('Desk carry-through (staff loads the code in Add Member)', () => {
   });
 
   it('drops the signature when the club stopped requiring a waiver', () => {
-    const row = { waiver_accepted: true, waiver_signer_name: 'Taylor Brooks', waiver_signature_data: SIG, waiver_version: 'v2', waiver_signed_at: new Date().toISOString() };
+    const row = { waiver_accepted: true, waiver_signer_name: 'Taylor Brooks', waiver_signature_data: SIG, waiver_version: V2, waiver_signed_at: new Date().toISOString() };
     const out = deskWaiverFromPrefillRow(row, settingsRow({ require_waiver_on_enroll: false }));
     expect(out.status).toBe('not_required');
     expect(out.signature).toBeUndefined();
@@ -336,7 +339,7 @@ describe('Desk carry-through (staff loads the code in Add Member)', () => {
 
   it('says the waiver could not be checked, and gives no signature, when the club settings do not load', async () => {
     const db = setupDb();
-    const created = await submit({ waiver_accepted: true, waiver_version: 'v2', waiver_signature: SIG });
+    const created = await submit({ waiver_accepted: true, waiver_version: V2, waiver_signature: SIG });
     const from = db.client.from;
     db.client.from = (name) => {
       if (name !== 'commander_venue_settings') return from(name);
@@ -355,8 +358,8 @@ describe('Expiry and deletion', () => {
     const db = setupDb();
     const old = new Date(Date.now() - 60_000).toISOString();
     db.tables.commander_member_prefills.push(
-      { id: 'exp-a', venue_id: VENUE_ID, code: 'EXPD22', email: 'a@example.com', phone: '+15025550100', expires_at: old, consumed_at: null, waiver_accepted: true, waiver_signer_name: 'A B', waiver_signature_data: SIG, waiver_version: 'v2', waiver_signed_at: old },
-      { id: 'exp-b', venue_id: OTHER_VENUE_ID, code: 'EXPD33', email: 'b@example.com', phone: '+15025550101', expires_at: old, consumed_at: null, waiver_accepted: true, waiver_signer_name: 'A B', waiver_signature_data: SIG, waiver_version: 'v2', waiver_signed_at: old },
+      { id: 'exp-a', venue_id: VENUE_ID, code: 'EXPD22', email: 'a@example.com', phone: '+15025550100', expires_at: old, consumed_at: null, waiver_accepted: true, waiver_signer_name: 'A B', waiver_signature_data: SIG, waiver_version: V2, waiver_signed_at: old },
+      { id: 'exp-b', venue_id: OTHER_VENUE_ID, code: 'EXPD33', email: 'b@example.com', phone: '+15025550101', expires_at: old, consumed_at: null, waiver_accepted: true, waiver_signer_name: 'A B', waiver_signature_data: SIG, waiver_version: V2, waiver_signed_at: old },
     );
     const res = await call(staffPrefillHandler, { method: 'POST', headers: await staffHeader(CASHIER), body: { code: 'EXPD22' } });
     expect(res.statusCode).toBe(404);

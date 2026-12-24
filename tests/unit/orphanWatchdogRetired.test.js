@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 const SCRIPT = resolve('.github/scripts/orphan-work-watchdog.sh');
 
 /** A repo with two finished branches and no pull requests; `gh` is a stub. */
-function sweep(retiredFor, { merged = () => '', issue = '' } = {}) {
+function sweep(retiredFor, { merged = () => '', issue = '', stacked = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'orphans-'));
   const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd: join(dir, 'work'), encoding: 'utf8' }).trim();
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', join(dir, 'origin.git')]);
@@ -23,7 +23,7 @@ function sweep(retiredFor, { merged = () => '', issue = '' } = {}) {
   commit('base'); git('push', '-q', 'origin', 'main');
   const tips = {};
   for (const b of ['old-one', 'live-one']) {
-    git('checkout', '-q', '-b', b, 'main'); tips[b] = commit(b); git('push', '-q', 'origin', b);
+    git('checkout', '-q', '-b', b, ...(stacked && tips['old-one'] ? ['old-one'] : ['main'])); tips[b] = commit(b); git('push', '-q', 'origin', b);
   }
   mkdirSync(join(dir, 'bin'));
   writeFileSync(join(dir, 'bin', 'gh'), `#!/usr/bin/env bash
@@ -57,6 +57,12 @@ describe('a branch can be retired from the orphan report', () => {
     const out = sweep(() => '', { merged: (tips) => tips['old-one'] });
     expect(out).not.toContain('branch old-one');
     expect(out).toContain('stranded: branch live-one');
+  });
+
+  it('a branch merged into another that shipped has shipped too', () => {
+    // live-one is built on old-one; only live-one's own pull request was merged.
+    const out = sweep(() => '', { stacked: true, merged: (tips) => tips['live-one'] });
+    expect(out).not.toContain('stranded:');
   });
 
   it('an open report is rewritten, not commented on again', () => {

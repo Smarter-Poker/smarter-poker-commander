@@ -6,6 +6,9 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { harness, call, staffHeader, staffRow, installPinLimiter } from './helpers/w2cHarness';
+import { waiverVersionFor } from '../../src/lib/commander/clubWaiver';
+
+const V2 = waiverVersionFor('v2', 'I agree to follow all Club JAQK house rules.');
 
 process.env.COMMANDER_SMS_HMAC_SECRET = process.env.COMMANDER_SMS_HMAC_SECRET || 'id-security-suite-sms-secret';
 
@@ -312,7 +315,7 @@ describe('1. POST /api/members/pre-check (Duplicate, RG Fail-Closed & Policy)', 
     expect(byId.body.data.duplicate_member.id_number).toBeUndefined();
     expect(JSON.stringify(byId.body)).not.toContain('DL-998877');
     expect(byId.body.data.excluded).toBe(false);
-    expect(byId.body.data.id_security).toMatchObject({ minimum_age: 21, waiver_version: 'v2' });
+    expect(byId.body.data.id_security).toMatchObject({ minimum_age: 21, waiver_version: V2 });
     expect(byId.body.data.house_rules).toContain('valid photo ID');
 
     const byIdFloor = await call(preCheckHandler, {
@@ -356,7 +359,7 @@ describe('2. Lobby / Counter QR Self-Pre-Fill APIs (/api/public/member-prefill &
     expect(okClub.body.data).toEqual({
       venue_id: VENUE_ID,
       venue_name: 'Club JAQK',
-      waiver: { version: 'v2', text: 'I agree to follow all Club JAQK house rules.' },
+      waiver: { version: V2, text: 'I agree to follow all Club JAQK house rules.' },
     });
 
     const disabledClub = await call(publicPrefillHandler, { method: 'GET', query: { venue: String(OTHER_VENUE_ID) } });
@@ -680,7 +683,7 @@ describe('4. POST /api/members/enroll (Age Gate, Expired ID Override, ID Excepti
     });
     expect(okRes.statusCode).toBe(201);
     expect(okRes.body.data.member.waiver_signed_at).toBeTruthy();
-    expect(okRes.body.data.member.waiver_version).toBe('v2');
+    expect(okRes.body.data.member.waiver_version).toBe(V2);
     expect(okRes.body.data.member.waiver_signer_name).toBe('Jordan Vega');
     expect(okRes.body.data.member.id_exception_reason).toBe('Temporary paper renewal permit');
     expect(okRes.body.data.member.id_exception_approved_by).toBe(OWNER.id);
@@ -973,7 +976,7 @@ describe('6. Security Review Hardening Regressions (H1-H7, M1-M8, L1-L3)', () =>
     expect(td1Res.statusCode).toBe(201);
     expect(td1Res.body.data.member.id_type).toBe('id_card');
     expect(capturedRpcMember.waiver_signed_at).toBeTruthy();
-    expect(capturedRpcMember.waiver_version).toBe('v2');
+    expect(capturedRpcMember.waiver_version).toBe(V2);
     expect(capturedRpcMember.waiver_signer_name).toBe('Fresh Applicant');
     expect(td1Res.body.data.member.waiver_signed_at).toBe(capturedRpcMember.waiver_signed_at);
     expect(td1Res.body.data.compliance_patch_warning).toBeUndefined();
@@ -1495,7 +1498,7 @@ describe('7. Forensic Hardening Round 2 (C1, H1-H5, M1-M5, L1-L5, World Hub H1-H
     expect(excRes.statusCode).toBe(201);
     expect(rpcCalls).toHaveLength(1);
     expect(rpcCalls[0].p_member).toMatchObject({
-      waiver_version: 'v2',
+      waiver_version: V2,
       waiver_signer_name: 'Jordan Vega',
       id_exception_reason: 'Temporary paper renewal receipt verified',
       id_exception_approved_by: FLOOR.id,
@@ -1531,7 +1534,7 @@ describe('7. Forensic Hardening Round 2 (C1, H1-H5, M1-M5, L1-L5, World Hub H1-H
     expect(firstCreate.statusCode).toBe(201);
     expect(firstCreate.body.data.member.id_number).toBeUndefined();
     expect(firstCreate.body.data.member.waiver_signed_at).toBeTruthy();
-    expect(firstCreate.body.data.member.waiver_version).toBe('v2');
+    expect(firstCreate.body.data.member.waiver_version).toBe(V2);
     expect(firstCreate.body.data.member.waiver_signer_name).toBe('Idem Cashier');
 
     // Replay with identical Idempotency-Key as CASHIER -> 200 AND MUST STILL NOT LEAK id_number!

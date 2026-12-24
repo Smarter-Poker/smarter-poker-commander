@@ -5,6 +5,7 @@
  * PUT /api/commander/tournaments/[id] - Update tournament
  * DELETE /api/commander/tournaments/[id] - Cancel tournament
  */
+import { withChipsIssued } from '../../../src/lib/commander/chipsIssued';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyTournamentToLeagues } from '../../../src/lib/commander/leagueStandings';
 import { releaseEventTables } from '../../../src/lib/commander/releaseEventTables';
@@ -97,7 +98,7 @@ export default async function handler(req, res) {
 
 async function getTournament(req, res, id) {
   try {
-    const { data: tournament, error } = await getSupabase()
+    const { data: storedTournament, error } = await getSupabase()
       .from('commander_tournaments')
       .select(`
         *,
@@ -119,6 +120,7 @@ async function getTournament(req, res, id) {
       .maybeSingle();
 
     if (error) throw error;
+    const [tournament] = await withChipsIssued(getSupabase(), [storedTournament]);
 
     if (!tournament) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });

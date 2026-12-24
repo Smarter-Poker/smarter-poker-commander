@@ -1,8 +1,10 @@
+import { useCallback, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { Server, Clock, HelpCircle, Layout, Gamepad2, ExternalLink, Copy, Check, Download } from 'lucide-react';
 import { CobaltSection, CobaltMetrics } from '../shared/CobaltWorkspace';
 import { SatinButton } from '../shared/Satin';
+import { buildSupportDiagnostics } from './supportDiagnostics';
 
 const SystemSecurityOpsPanel = dynamic(
   () => import('../ops/SystemSecurityOpsPanel'),
@@ -42,19 +44,73 @@ function safeFormatDate(raw) {
   return d.toLocaleDateString('en-US');
 }
 
+const DEFAULT_CHECKUP_SNAPSHOT = {
+  status: 'pending',
+  readinessScore: 0,
+  passedCount: 0,
+  failedCount: 0,
+  warnedCount: 0,
+  items: [],
+};
+
 /** Populated diagnostics stay deferred until the authenticated system response is ready. */
 export default function SystemInfoDetails({
   info,
   staff,
-  diagNotice,
-  copiedDiag,
-  handleCopyDiagnostics,
-  handleDownloadDiagnostics,
+  venueName,
   realtimeProbeSeq,
-  handleRealtimeProbeChange,
-  handleHardwareCheckupChange,
   fetchInfo,
 }) {
+  const [copiedDiag, setCopiedDiag] = useState(false);
+  const [diagNotice, setDiagNotice] = useState('');
+
+  // Latest diagnostics snapshots synced from the lazy SystemDiagnosticsPanels bundle
+  const realtimeProbeRef = useRef({
+    status: 'checking',
+    rttMs: null,
+    detail: 'Testing WebSocket...',
+  });
+  const hardwareCheckupRef = useRef(DEFAULT_CHECKUP_SNAPSHOT);
+
+  const handleRealtimeProbeChange = useCallback((probe) => {
+    realtimeProbeRef.current = probe;
+  }, []);
+
+  const handleHardwareCheckupChange = useCallback((checkup) => {
+    hardwareCheckupRef.current = checkup;
+  }, []);
+
+  const diagnostics = () => buildSupportDiagnostics({
+    info, staff, venueName, realtimeProbe: realtimeProbeRef.current, hardwareCheckup: hardwareCheckupRef.current,
+  });
+
+  async function handleCopyDiagnostics() {
+    try {
+      const payload = JSON.stringify(diagnostics(), null, 2);
+      await navigator.clipboard.writeText(payload);
+      setCopiedDiag(true);
+      setTimeout(() => setCopiedDiag(false), 2500);
+    } catch {
+      // Clipboard refused (permission, insecure frame): hand over the file and say so.
+      handleDownloadDiagnostics();
+      setDiagNotice('Copy Was Blocked By This Browser, So The File Was Downloaded Instead.');
+      setTimeout(() => setDiagNotice(''), 6000);
+    }
+  }
+
+  function handleDownloadDiagnostics() {
+    const payload = JSON.stringify(diagnostics(), null, 2);
+    const blob = new Blob([payload], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `commander-diagnostics-venue-${info?.venue?.id || staff?.venue_id || 'unknown'}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
   return (
     <>
       {/* P1 #3: Support Diagnostics Export Bar */}

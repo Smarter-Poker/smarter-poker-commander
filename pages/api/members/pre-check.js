@@ -23,8 +23,8 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { coerceDateField } from './index';
+import { enforcedIdSecurity } from '../../../src/lib/commander/clubWaiver';
 import {
-  normalizeIdSecurityConfig,
   computeAgeYears,
   normalizeIdNumberToken,
   buildNormalizedIdNumberPattern,
@@ -127,7 +127,7 @@ export default async function handler(req, res) {
       return res.status(500).json({ success: false, error: 'Could Not Load Club ID Security Policy' });
     }
 
-    const idSecurity = normalizeIdSecurityConfig(settingsRow?.desk_customization?.id_security);
+    const idSecurity = enforcedIdSecurity(settingsRow);
     const houseRules = typeof settingsRow?.house_rules === 'string' ? settingsRow.house_rules : '';
     const { timeZone: venueTz } = await fetchVenueBusinessContext(sb, venueId);
     const venueTodayDateKey = businessDateKey(new Date(), venueTz, 0);

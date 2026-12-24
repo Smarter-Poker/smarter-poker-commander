@@ -18,6 +18,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { harness, call, staffHeader, staffRow, installPinLimiter } from './helpers/w2cHarness';
+import { waiverVersionFor } from '../../src/lib/commander/clubWaiver';
 
 const escposMock = vi.hoisted(() => ({
   isSilentAutoPrintEnabled: vi.fn(() => true),
@@ -697,7 +698,7 @@ describe('5. Commander API Route Hardening (enroll, index, [id], profiles-search
         body: {
           venue_id: VENUE_ID, first_name: 'Jane', last_name: 'Doe', date_of_birth: '1983-02-13', id_number: 'D123-4567-8901',
           email: 'jane@example.com', phone: '7085550199', plan_id: PLAN_MONTHLY_ID, payment_method: 'cash', amount_collected: 25,
-          staff_pin: '4321', operation_id: OP_ID, waiver_accepted: true, waiver_version: 'v3', waiver_signer_name: 'Jane Doe', ...extra,
+          staff_pin: '4321', operation_id: OP_ID, waiver_accepted: true, waiver_version: waiverVersionFor('v3', 'New Terms'), waiver_signer_name: 'Jane Doe', ...extra,
         },
       });
       return { res, sold: db.rpcHandlers.commander_enroll_member_with_payment.mock.calls.length };
@@ -705,7 +706,7 @@ describe('5. Commander API Route Hardening (enroll, index, [id], profiles-search
 
     const old = await enroll(setupBaseDb(seed), { waiver_presigned: true, waiver_version: 'v2' });
     expect(old.res.statusCode).toBe(409);
-    expect(old.res.body).toMatchObject({ success: false, code: 'WAIVER_VERSION_CHANGED', waiver: { current_version: 'v3', current_text: 'New Terms' } });
+    expect(old.res.body).toMatchObject({ success: false, code: 'WAIVER_VERSION_CHANGED', waiver: { current_version: waiverVersionFor('v3', 'New Terms'), current_text: 'New Terms' } });
     expect(old.sold).toBe(0);
 
     const other = await enroll(setupBaseDb(seed), { waiver_presigned: true, waiver_signer_name: 'John Doe' });

@@ -114,15 +114,9 @@ describe('Deferred System Info details', () => {
         recent_log: [null, { id: 7, action: 'room_updated', created_at: 'invalid', performed_by_name: 'Alex' }],
       },
       staff: { venue_id: 72, name: 'Alex', role: 'owner' },
-      copiedDiag: false, diagNotice: '', realtimeProbeSeq: 3,
-      handleCopyDiagnostics: vi.fn(), handleDownloadDiagnostics: vi.fn(),
-      handleRealtimeProbeChange: vi.fn(), handleHardwareCheckupChange: vi.fn(), fetchInfo: vi.fn(),
+      venueName: 'Fixture Room', realtimeProbeSeq: 3, fetchInfo: vi.fn(),
     };
-    const { rerender } = render(h(SystemInfoDetails, props));
-    fireEvent.click(screen.getByRole('button', { name: 'Copy Support Diagnostics' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Download Diagnostics JSON' }));
-    expect(props.handleCopyDiagnostics).toHaveBeenCalledTimes(1);
-    expect(props.handleDownloadDiagnostics).toHaveBeenCalledTimes(1);
+    render(h(SystemInfoDetails, props));
 
     await screen.findByText('Fixture Room');
     expect(screen.getByText('v2.3.4')).toBeTruthy();
@@ -142,13 +136,28 @@ describe('Deferred System Info details', () => {
     expect(diagnostics.props.info).toBe(props.info);
     expect(diagnostics.props.venueId).toBe(72);
     expect(diagnostics.props.realtimeProbeSeq).toBe(3);
-    expect(diagnostics.props.onRealtimeProbeChange).toBe(props.handleRealtimeProbeChange);
-    expect(diagnostics.props.onHardwareCheckupChange).toBe(props.handleHardwareCheckupChange);
     diagnostics.props.onRefreshInfo();
     expect(props.fetchInfo).toHaveBeenCalledWith({ showRefresh: true });
 
-    rerender(h(SystemInfoDetails, { ...props, copiedDiag: true, diagNotice: 'Saved Diagnostics' }));
-    expect(screen.getByRole('button', { name: 'Copied JSON' })).toBeTruthy();
-    expect(screen.getByRole('status').textContent).toBe('Saved Diagnostics');
+    // The copied file carries what the panels last reported.
+    diagnostics.props.onRealtimeProbeChange({ status: 'connected', rttMs: 12 });
+    diagnostics.props.onHardwareCheckupChange({ status: 'done', readinessScore: 90 });
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', { clipboard: { writeText }, userAgent: 'test', onLine: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Copy Support Diagnostics' }));
+    expect(await screen.findByRole('button', { name: 'Copied JSON' })).toBeTruthy();
+    expect(JSON.parse(writeText.mock.calls[0][0])).toMatchObject({
+      version: '2.3.4', venue_id: 72, staff_role: 'owner', realtime_probe: { rttMs: 12 }, hardware_checkup: { readinessScore: 90 },
+      recent_log: [{ action: 'Unknown' }, { action: 'room_updated' }],
+    });
+
+    // A browser that refuses the clipboard gets the file, and is told so.
+    writeText.mockRejectedValueOnce(new Error('denied'));
+    const createObjectURL = vi.fn(() => 'blob:x');
+    Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() });
+    fireEvent.click(screen.getByRole('button', { name: 'Copied JSON' }));
+    expect((await screen.findByRole('status')).textContent).toContain('The File Was Downloaded Instead');
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
   });
 });

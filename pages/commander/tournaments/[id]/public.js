@@ -170,7 +170,8 @@ export function computePublicAverageStackBB(entries, tournament, currentBigBlind
   const fallbackChips =
     Number(t.total_chips_in_play) ||
     (list.length || Number(t.current_entries) || 0) * (Number(t.starting_chips) || 0);
-  const totalChips = summedChips > 0 ? summedChips : fallbackChips;
+  // Chips issued, not the last typed counts, which stand still as players bust.
+  const totalChips = Number(t.total_chips_in_play) || summedChips || fallbackChips;
   const avgStack = remaining > 0
     ? Math.round(totalChips / remaining)
     : Math.round(Number(t.average_stack) || 0);
@@ -651,9 +652,10 @@ export default function TournamentPublic() {
   })();
 
   const totalChipsInPlayPublic = (() => {
+    const issued = Number(t.total_chips_in_play) || 0;
+    if (issued > 0) return issued;
     const summed = activeEntries.reduce((sum, e) => sum + (Number(e?.current_chips) || 0), 0);
-    if (summed > 0) return summed;
-    return Number(t.total_chips_in_play) || (allEntries * (Number(t.starting_chips) || 0));
+    return summed || (allEntries * (Number(t.starting_chips) || 0));
   })();
 
   const lateRegStackOn = isToolOn(publicToolSwitches, 'late_reg_stack');

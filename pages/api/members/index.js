@@ -19,6 +19,7 @@ import { denyUnlessRole, CASHIER_VIEW_ROLES, ID_DOCUMENT_VIEW_ROLES } from '../.
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { memberRowFor, maySeeMemberIdDocuments } from '../../../src/lib/commander/memberPrivacy';
 import { withIdExpired, venueTodayKey } from '../../../src/lib/commander/memberIdExpiry';
+import { enforcedIdSecurity } from '../../../src/lib/commander/clubWaiver';
 import {
   normalizeIdSecurityConfig,
   computeAgeYears,
@@ -480,13 +481,13 @@ async function handleCreate(req, res, staff) {
     // enforce minimum age, expired-ID supervisor gate, waiver acceptance & persistence,
     // and Responsible Gaming self-exclusion on legacy POST /api/members as well.
     const sb = getSupabase();
-    let idSecurity = normalizeIdSecurityConfig(null);
+    let idSecurity = enforcedIdSecurity(null);
     let venueTodayDateKey = businessDateKey(new Date(), undefined, 0);
     let settingsRow = null;
     try {
       const { data, error: settingsErr } = await sb
         .from('commander_venue_settings')
-        .select('desk_customization')
+        .select('desk_customization, house_rules')
         .eq('venue_id', venue_id)
         .maybeSingle();
       if (settingsErr) {
@@ -506,9 +507,7 @@ async function handleCreate(req, res, staff) {
         error: 'Could Not Load Club ID Security Policy. Please Try Again.',
       });
     }
-    if (settingsRow?.desk_customization?.id_security) {
-      idSecurity = normalizeIdSecurityConfig(settingsRow.desk_customization.id_security);
-    }
+    idSecurity = enforcedIdSecurity(settingsRow);
     try {
       const { timeZone: venueTz } = await fetchVenueBusinessContext(sb, venue_id);
       venueTodayDateKey = businessDateKey(new Date(), venueTz, 0);
