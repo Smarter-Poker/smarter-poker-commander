@@ -76,7 +76,7 @@ O4=44444444-0000-4000-8000-000000000004; E4=55555555-0000-4000-8000-000000000004
 online $O4
 set_event "status='running', late_reg_open=false"
 if convert $O4 $E4 '{"amount":120}' >/dev/null 2>&1; then echo 'Expected the default to refuse a running event' >&2; exit 1; fi
-migration='supabase/migrations/20261224070000_commander_late_registration_follows_the_level.sql'
+migration='supabase/migrations/20261224102033_commander_late_registration_follows_the_level.sql'
 "${psql[@]}" -f "$migration"
 proof="$(sed -n '1s/^-- @live-proof: //p' "$migration")"
 [[ "$("${psql[@]}" -c "select $proof")" = t ]]
