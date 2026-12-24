@@ -4,7 +4,7 @@
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-24",
   "tableCount": 172,
-  "rpcCount": 152,
+  "rpcCount": 153,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",

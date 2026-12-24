@@ -218,9 +218,9 @@ describe('member events: where they are written', () => {
 
   it('sales, holds and store redemptions write their events with a per-action dedupe key', async () => {
     const { readFileSync } = await import('node:fs');
-    const cashier = readFileSync('pages/api/cashier.js', 'utf8');
-    expect(cashier).toMatch(/data\.sale_kind === 'renewal' \? 'membership\.renewed' : data\.sale_kind === 'upgrade' \? 'member\.tier_upgraded'/);
-    expect(cashier).toMatch(/dedupeKey: `\$\{type\}:\$\{saved\.id\}`/);
+    const sale = readFileSync('src/lib/commander/membershipSale.js', 'utf8');
+    expect(sale).toMatch(/data\.sale_kind === 'renewal' \? 'membership\.renewed' : data\.sale_kind === 'upgrade' \? 'member\.tier_upgraded'/);
+    expect(sale).toMatch(/dedupeKey: `\$\{type\}:\$\{saved\.id\}`/);
     const lifecycle = readFileSync('pages/api/memberships/lifecycle.js', 'utf8');
     expect(lifecycle).toMatch(/type: 'membership\.held'[\s\S]{0,120}dedupeKey: `membership\.held:\$\{data\.hold\.id\}`/);
     const loyalty = readFileSync('pages/api/memberships/loyalty.js', 'utf8');

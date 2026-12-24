@@ -49,7 +49,11 @@ describe('wiring', () => {
     expect(fs.readFileSync(path.join(root, 'pages/api/time-billing/sessions/[id]/stop.js'), 'utf8')).toMatch(/awardSessionBonus\(/);
     expect(fs.readFileSync(path.join(root, 'pages/api/close-day.js'), 'utf8')).toMatch(/sweepSessionBonuses\(/);
     expect(fs.readFileSync(path.join(root, 'pages/api/members/checkin.js'), 'utf8')).toMatch(/checkBirthday\(/);
-    expect(fs.readFileSync(path.join(root, 'pages/api/cashier.js'), 'utf8')).toMatch(/awardReferral\(/);
+    // The Cashier and Quick Renew share what follows a sale.
+    expect(fs.readFileSync(path.join(root, 'src/lib/commander/membershipSale.js'), 'utf8')).toMatch(/awardReferral\(/);
+    for (const route of ['pages/api/cashier.js', 'pages/api/members/quick-renew.js']) {
+      expect(fs.readFileSync(path.join(root, route), 'utf8')).toMatch(/await afterMembershipSale\(/);
+    }
   });
   it('the database proof runs in CI', () => {
     expect(fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8')).toMatch(/test-reward-loyalty\.sh/);
