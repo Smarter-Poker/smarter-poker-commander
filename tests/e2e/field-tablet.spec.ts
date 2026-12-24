@@ -150,7 +150,7 @@ for (const tablet of TABLETS) {
 
     test('Send To TV on a slow link shows it is sending, ignores a second pick, and lands once', async ({ page, context, baseURL }) => {
       const { writes } = await room(context, baseURL);
-      await page.goto('/commander/displays');
+      await page.goto('/commander/displays?advanced=1');
       const send = page.getByLabel('Send Waitlist Board To TV');
       await expect(send).toBeEnabled({ timeout: 30_000 });
       await send.selectOption('tv-bar');
@@ -161,7 +161,7 @@ for (const tablet of TABLETS) {
 
     test('Send To TV whose connection drops says Not Sent, then works once on retry', async ({ page, context, baseURL }) => {
       const { writes, net } = await room(context, baseURL);
-      await page.goto('/commander/displays');
+      await page.goto('/commander/displays?advanced=1');
       const send = page.getByLabel('Send Waitlist Board To TV');
       await expect(send).toBeEnabled({ timeout: 30_000 });
       net.dropNextWrite = true;
@@ -176,7 +176,7 @@ for (const tablet of TABLETS) {
 
     test('Reset All TVs double-tapped on confirm resets once and lists each TV', async ({ page, context, baseURL }) => {
       const { writes } = await room(context, baseURL);
-      await page.goto('/commander/displays');
+      await page.goto('/commander/displays?advanced=1');
       await page.locator('summary', { hasText: 'Room-Wide TV Controls' }).tap();
       const reset = page.getByRole('button', { name: 'Reset All TVs To Standard' });
       await expect(reset).toBeEnabled({ timeout: 30_000 });

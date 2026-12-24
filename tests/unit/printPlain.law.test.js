@@ -23,21 +23,21 @@ const ROOT = join(__dirname, '..', '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
 const stripComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
 
-/** Top-level blocks of a stylesheet as [prelude, body] pairs. */
+/** Top-level blocks of a stylesheet as [selector, body] pairs. */
 function topLevelBlocks(css) {
   const src = stripComments(css);
   const out = [];
   let depth = 0;
   let start = 0;
-  let prelude = '';
+  let selectorText = '';
   for (let i = 0; i < src.length; i += 1) {
     const c = src[i];
     if (c === '{') {
-      if (depth === 0) { prelude = src.slice(start, i).trim(); start = i + 1; }
+      if (depth === 0) { selectorText = src.slice(start, i).trim(); start = i + 1; }
       depth += 1;
     } else if (c === '}') {
       depth -= 1;
-      if (depth === 0) { out.push([prelude, src.slice(start, i)]); start = i + 1; }
+      if (depth === 0) { out.push([selectorText, src.slice(start, i)]); start = i + 1; }
     } else if (c === ';' && depth === 0) {
       start = i + 1;
     }
@@ -111,6 +111,34 @@ describe('the in-app print sheet', () => {
     expect(css).toMatch(/\[data-page-help\] \{\s*display: none !important;/);
   });
 
+  it('collapses Cashier Station 3D artwork, interactive chrome and scroll clipping so multi-page Transaction Logs print black on white', () => {
+    for (const hiddenSel of [
+      '[data-cashier-station] picture',
+      'img[src*="/images/commander/cashier-station/"]',
+      '[data-cashier-part="hero"] svg',
+      '[data-testid="practice-bar"]',
+      '[data-testid="cashier-toast"]',
+      '[aria-label="Close Cashier Station"]',
+      '[data-cashier-part="tool-heading"]',
+      '[data-cashier-action]',
+      '[data-testid="cashier-log-load-more"]',
+    ]) {
+      expect(css, `print hides ${hiddenSel}`).toContain(hiddenSel);
+    }
+    expect(css).toMatch(/\[class\*="divide-y"\] > \*,\s*\[data-cashier-station\],\s*\[data-cashier-station\] \* \{\s*border-color: #999 !important;/);
+    expect(css).toMatch(/\[data-cashier-part="hero"\] \{\s*min-height: 0 !important;/);
+    expect(css).toContain('grid-template-columns: minmax(0, 1fr) !important;');
+    for (const unclipSel of [
+      '[data-cashier-station] [class*="max-h-"]',
+      '[data-cashier-station] [class*="overflow-"]',
+      '[data-cashier-part="transaction-log"]',
+    ]) {
+      expect(css, `print unclips ${unclipSel}`).toContain(unclipSel);
+    }
+    expect(css).toContain('max-height: none !important;');
+    expect(css).toContain('overflow: visible !important;');
+  });
+
   it('is imported by _app after every satin sheet', () => {
     const app = read('pages/_app.js');
     const imports = [...app.matchAll(/^import '\.\.\/styles\/([^']+\.css)';$/gm)].map((m) => m[1]);
@@ -140,10 +168,10 @@ describe('staff-relief materials paint only on screen', () => {
   for (const sheet of ['styles/commander-staff-relief.css']) {
     it(sheet, () => {
       const offScreen = topLevelBlocks(read(sheet))
-        .filter(([prelude]) => !/^@media screen\b/.test(prelude))
-        .filter(([prelude]) => !/^@media \(forced-colors: active\)/.test(prelude))
+        .filter(([selectorText]) => !/^@media screen\b/.test(selectorText))
+        .filter(([selectorText]) => !/^@media \(forced-colors: active\)/.test(selectorText))
         .filter(([, body]) => PAINT.test(body))
-        .map(([prelude]) => prelude);
+        .map(([selectorText]) => selectorText);
       expect(offScreen).toEqual([]);
     });
   }

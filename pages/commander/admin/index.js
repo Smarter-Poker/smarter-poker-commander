@@ -11,6 +11,7 @@
  *  - Uses useConfirmAction modal confirmation, scoped API key permissions/expiry, Venue Detail drawer,
  *    loading/error guard in VenueSettingsModal, and real-time useCommanderSync.
  */
+import { copyText } from '../../../src/lib/commander/copyText';
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
@@ -209,10 +210,15 @@ function ApiKeysModal({ isOpen, onClose, venues, initialVenueId, requestConfirm,
     return '********...';
   }
 
-  function handleCopyKey(key) {
+  async function handleCopyKey(key) {
     const full = getFullKey(key);
     if (!full) return;
-    navigator.clipboard.writeText(full).catch(() => {});
+    setCopiedKey(null);
+    if (!await copyText(full)) {
+      setError('Could Not Copy API Key. Select It Manually.');
+      return;
+    }
+    setError(null);
     setCopiedKey(key.id);
     setTimeout(() => setCopiedKey(null), 2000);
   }
@@ -1040,7 +1046,7 @@ export default function AdminDashboard() {
         {/* Tabs + Admin Controls */}
         <div className="border-b border-[#445E77] bg-[#0F1D32]">
           <div className="max-w-7xl mx-auto px-4 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex gap-1 overflow-x-auto">
+            <div className="flex flex-wrap gap-2 py-2">
               {TABS.map((tab) => {
                 const Icon = tab.icon;
                 const isActive = activeTab === tab.id;

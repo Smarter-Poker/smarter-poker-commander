@@ -20,7 +20,8 @@ import { join } from 'node:path';
 
 const ROOT = join(__dirname, '..', '..');
 
-const { auditLog, tableSync } = vi.hoisted(() => ({
+const { auditLog, tableSync, tvSync } = vi.hoisted(() => ({
+  tvSync: vi.fn(async () => null),
   auditLog: vi.fn(async () => null),
   tableSync: vi.fn(async () => null),
 }));
@@ -35,6 +36,12 @@ vi.mock('../../src/lib/commander/audit', async (importOriginal) => ({
 vi.mock('../../src/lib/commander/tableTabletAuth', async (importOriginal) => ({
   ...await importOriginal(),
   broadcastTableSync: tableSync,
+}));
+// The same write also signals the wall TVs on their own Realtime channel.
+vi.mock('../../src/lib/commander/dealerRotationSync', async (importOriginal) => ({
+  ...await importOriginal(),
+  broadcastTvDealerRotation: tvSync,
+  broadcastDealerRotationSync: tvSync,
 }));
 
 // ── Shared mock infrastructure ───────────────────────────────────────────────
@@ -145,6 +152,7 @@ afterEach(() => {
 beforeEach(() => {
   auditLog.mockClear();
   tableSync.mockClear();
+  tvSync.mockClear();
   vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('Unexpected external HTTP in handler test'); }));
   mockState.staff = {
     id: '11111111-1111-1111-1111-111111111111',
@@ -333,6 +341,54 @@ describe('pages/api/dealers/rotations.js', () => {
     expect(res.headers['cache-control']).toBe('private, no-store');
   });
 
+  it('GET attaches the dealer from its own read, because dealer_id has no foreign key to embed through', async () => {
+    const { default: handler } = await import('../../pages/api/dealers/rotations.js');
+    const rows = [
+      { id: 'rot-1', dealer_id: 'd-1', dealer_name: 'Alice', table_id: 'tbl-3', table_number: 3, started_at: new Date().toISOString(), ended_at: null, commander_tables: { id: 'tbl-3', table_number: 3 } },
+      { id: 'rot-2', dealer_id: 'd-gone', dealer_name: 'Former Dealer', table_id: 'tbl-4', table_number: 4, started_at: new Date().toISOString(), ended_at: null, commander_tables: { id: 'tbl-4', table_number: 4 } },
+    ];
+    let dealersFail = false;
+    let rotationReads = 0;
+    let dealerCalls = [];
+    mockState.fromImpl = (table) => {
+      if (table === 'commander_dealer_rotations') {
+        return makeV2Builder((calls) => {
+          rotationReads += 1;
+          // What production answers when a query embeds the dealer.
+          if (/commander_dealers|dealer_id\s*\(/.test(String(calls.find((c) => c[0] === 'select')?.[1]))) {
+            return { data: null, error: { code: 'PGRST200', message: "Could not find a relationship between 'commander_dealer_rotations' and 'dealer_id'" } };
+          }
+          return { data: rows, error: null };
+        });
+      }
+      if (table === 'commander_dealers') {
+        return makeV2Builder((calls) => {
+          if (calls.some((c) => c[0] === 'select' && String(c[1]).includes('certified_games'))) dealerCalls = calls;
+          return dealersFail
+            ? { data: null, error: { message: 'read failed' } }
+            : { data: [{ id: 'd-1', name: 'Alice', employee_id: 'E-1', certified_games: ['nlh', 'plo'], current_status: 'dealing' }], error: null };
+        });
+      }
+      return makeV2Builder({ data: [], error: null });
+    };
+
+    const first = mockReqRes({ method: 'GET', query: { venue_id: '42' } });
+    await handler(first.req, first.res);
+    expect(first.res.statusCode).toBe(200);
+    expect(rotationReads).toBe(1);
+    expect(dealerCalls).toContainEqual(['eq', 'venue_id', '42']);
+    const [alice, former] = first.res.body.data.rotations;
+    expect(alice.commander_dealers).toMatchObject({ id: 'd-1', certified_games: ['nlh', 'plo'], current_status: 'dealing' });
+    expect(former.commander_dealers).toBeUndefined();
+    expect(former.dealer_name).toBe('Former Dealer');
+
+    dealersFail = true;
+    const second = mockReqRes({ method: 'GET', query: { venue_id: '42' } });
+    await handler(second.req, second.res);
+    expect(second.res.statusCode).toBe(200);
+    expect(second.res.body.data.rotations.map((r) => r.dealer_name)).toEqual(['Alice', 'Former Dealer']);
+  });
+
   it('P0-44: sends a single atomic assignment that includes the destination and dealer', async () => {
     const { default: handler } = await import('../../pages/api/dealers/rotations.js');
     const assignment = { id: 'rot-new', table_number: 7 };
@@ -351,6 +407,8 @@ describe('pages/api/dealers/rotations.js', () => {
     expect(tableSync).toHaveBeenCalledWith({
       venueId: 42, tableNumber: null, reason: 'dealer_rotation_push', event_type: 'dealer_rotation',
     });
+    expect(tvSync).toHaveBeenCalledOnce();
+    expect(tvSync).toHaveBeenCalledWith({ venueId: 42, reason: 'dealer_rotation_push' });
   });
 
   it('returns a conflict when a pushed-off dealer changed after preview', async () => {
@@ -361,6 +419,7 @@ describe('pages/api/dealers/rotations.js', () => {
     expect(res.statusCode).toBe(409);
     expect(res.body.success).toBe(false);
     expect(tableSync).not.toHaveBeenCalled();
+    expect(tvSync).not.toHaveBeenCalled();
   });
 
   it('P1-24: POST action:"push_string" shifts active dealers forward, sends last dealer to Break, brings longest-resting dealer onto T1', async () => {
@@ -457,6 +516,8 @@ describe('pages/api/dealers/rotations.js', () => {
     expect(tableSync).toHaveBeenCalledWith({
       venueId: 42, tableNumber: null, reason: 'dealer_push_string', event_type: 'dealer_push_string',
     });
+    expect(tvSync).toHaveBeenCalledOnce();
+    expect(tvSync).toHaveBeenCalledWith({ venueId: 42, reason: 'dealer_push_string' });
   });
 });
 

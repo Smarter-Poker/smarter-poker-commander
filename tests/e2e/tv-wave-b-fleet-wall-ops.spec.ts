@@ -189,7 +189,7 @@ test('Displays Hub runs Wall Zones preset, Distance Legibility Simulator, Sponso
   });
 
   await page.setViewportSize({ width: 1440, height: 960 });
-  await page.goto('/commander/displays', { waitUntil: 'domcontentloaded', timeout: 60_000 });
+  await page.goto('/commander/displays?advanced=1', { waitUntil: 'domcontentloaded', timeout: 60_000 });
 
   // Verify Uptime %, Weak Wi-Fi pill, and Live Proof badge
   await expect(page.getByTestId('tv-uptime-badge').first()).toContainText('Uptime 99.2%', { timeout: 25_000 });

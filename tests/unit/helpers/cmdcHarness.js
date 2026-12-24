@@ -2,7 +2,7 @@
  * CMD-C (2026-12-10) additions to the handler harness, kept in their own file
  * so the shared helpers are not changed.
  *
- * - prelude(): the mocks every cmdc test needs are declared in the test file
+ * - mocks: the mocks every cmdc test needs are declared in the test file
  *   (vi.mock is hoisted); this file only holds plain helpers.
  * - raceOnRead(): makes the first read of one table behave as if another
  *   request saved in between: `mutate(rows)` runs right after that first read

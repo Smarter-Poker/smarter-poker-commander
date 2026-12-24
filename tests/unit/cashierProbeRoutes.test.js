@@ -27,6 +27,16 @@ vi.mock('../../src/lib/commander/cageReconciliationCheck', async (orig) => ({
     return recon.report;
   }),
 }));
+const watch = { result: null, calls: 0 };
+vi.mock('../../src/lib/commander/cageExceptionWatchRead', async (orig) => ({
+  ...await orig(),
+  cageExceptionFlagsForLog: vi.fn(async () => { watch.calls += 1; return watch.result; }),
+}));
+const ctr = { result: null, calls: 0 };
+vi.mock('../../src/lib/commander/ctrTracking', async (orig) => ({
+  ...await orig(),
+  runNightlyCtrTracking: vi.fn(async () => { ctr.calls += 1; return ctr.result; }),
+}));
 const db = { inserts: [] };
 vi.mock('../../src/lib/supabaseServerClient', () => ({
   createClient: () => ({
@@ -53,6 +63,10 @@ beforeEach(() => {
   process.env.COMMANDER_STAFF_SESSION_SECRET = 'unit-staff-session-secret';
   probe.report = { ok: true, refused: false, steps: [{ name: 'register', ok: true, ms: 3, detail: '' }], failures: [], elapsed_ms: 3 };
   recon.report = { ok: true, venues_seen: 2, checked: 2, findings: [], errors: [], legs_unavailable: {} };
+  ctr.calls = 0;
+  ctr.result = { ok: true, venues: 2, days_checked: 6, ctrs_recorded: 1, alerts_logged: 0, open_overdue: 0, errors: [] };
+  watch.calls = 0;
+  watch.result = { ok: true, flags: [], errors: [], venues_checked: 2, skipped_for_time: 0 };
 });
 
 for (const [route, jobName] of [
@@ -139,8 +153,8 @@ describe('/api/internal/cashier-probe: outcome and wiring', () => {
     expect(typeof probe.deps.classify).toBe('function');
     expect(typeof probe.deps.summarize).toBe('function');
     expect(Object.keys(probe.deps.invoke).sort()).toEqual([
-      'cancel', 'drawer', 'fillTicket', 'listDrawers', 'listTickets', 'lookupAttempt', 'payPayout', 'postCash', 'recordPayout',
-      'register', 'scan', 'sellMembership', 'sellTime', 'voidCash', 'voidMembership', 'voidPayout', 'voidTime',
+      'addon', 'cancel', 'drawer', 'fillTicket', 'listDrawers', 'listTickets', 'lookupAttempt', 'payPayout', 'postCash', 'rebuy', 'recordPayout',
+      'register', 'scan', 'sellMembership', 'sellTime', 'signReceipt', 'title31', 'verifyReceipt', 'voidCash', 'voidMembership', 'voidPayout', 'voidTime',
     ]);
   });
 
@@ -168,9 +182,60 @@ describe('/api/internal/cashier-probe: outcome and wiring', () => {
 describe('/api/internal/cage-reconciliation: outcome', () => {
   const load = async () => (await import('../../pages/api/internal/cage-reconciliation.js')).default;
 
+  it('records CTRs every night, even when the reconciliation cannot run, and keeps the result on the run record', async () => {
+    const clean = mockRes();
+    await (await load())(ticketReq(), clean);
+    expect(clean.statusCode).toBe(200);
+    expect(clean.body.ctr_tracking).toMatchObject({ ctrs_recorded: 1 });
+    recon.throws = new Error('no database');
+    const broken = mockRes();
+    await (await load())(ticketReq(), broken);
+    expect(broken.statusCode).toBe(500);
+    expect(ctr.calls).toBe(2);
+    expect(db.inserts.at(-1).row.result.ctr_tracking).toMatchObject({ ctrs_recorded: 1 });
+  });
+
+  it('a venue whose cash could not be read for CTRs fails the run', async () => {
+    ctr.result = { ...ctr.result, ok: false, errors: [{ venue_id: 7, error: 'CTR recording: timeout' }] };
+    const res = mockRes();
+    await (await load())(ticketReq(), res);
+    expect(res.statusCode).toBe(500);
+    expect(res.body.failure_code).toBe('VENUE_UNREADABLE');
+    expect(db.inserts.at(-1).row.error).toContain('CTR recording: timeout');
+  });
+
   it('passes the ledger classifier to the check', async () => {
     await (await load())(ticketReq(), mockRes());
     expect(typeof recon.deps.classify).toBe('function');
+  });
+
+  it('hands in the cashier\'s own Title 31 member code, not a copy', async () => {
+    await (await load())(ticketReq(), mockRes());
+    const title31 = await import('../../pages/api/cashier/title31');
+    expect(recon.deps.title31).toEqual({
+      columns: title31.TITLE31_ROW_COLUMNS,
+      resolveLinkedMembers: title31.resolveLinkedMembers,
+      ownerOf: title31.title31OwnerOf,
+      aggregate: title31.aggregateAsOnePlayer,
+      historyLimit: title31.MEMBER_HISTORY_LIMIT,
+    });
+  });
+
+  it('a Title 31 member finding answers 500 naming the member, both totals and the runbook', async () => {
+    const member = 'aaaaaaaa-0000-4000-8000-000000000001';
+    recon.report = {
+      ok: false, venues_seen: 1, checked: 1, errors: [], legs_unavailable: {},
+      findings: [{
+        venue_id: 7, business_date: '2026-12-17', member_id: member, check: 'title31_by_member', reference: 'raw_ledger',
+        figures: { title31_cash_in: 60, raw_cash_in: 0, title31_cash_out: 0, raw_cash_out: 0 },
+        disagreeing: ['title31_cash_in'], direction: { cash_in: 'title31_higher' }, spread: 60,
+      }],
+    };
+    const res = mockRes();
+    await (await load())(ticketReq(), res);
+    expect(res.statusCode).toBe(500);
+    expect(res.body.failure_code).toBe('TITLE31_BY_MEMBER_DISAGREE');
+    expect(db.inserts[0].row.error).toMatch(new RegExp(`venue 7 2026-12-17 member ${member}: title31_cash_in disagree \\(title31_cash_in 60, raw_cash_in 0`));
   });
 
   it('findings answer 500 with each venue-day, the four numbers and the runbook', async () => {
@@ -185,6 +250,39 @@ describe('/api/internal/cage-reconciliation: outcome', () => {
     expect(res.body.findings).toHaveLength(1);
     expect(db.inserts[0].row.error).toMatch(/venue 7 2026-12-17: raw_ledger disagree \(close_day 600, z_report 600, raw_ledger 595\)/);
     expect(db.inserts[0].row.error).toMatch(/docs\/runbooks\/cashier\.md/);
+  });
+
+  it('keeps yesterday\'s cage exception flags on the run record, and they never fail a clean run', async () => {
+    watch.result = {
+      ok: true, errors: [], venues_checked: 1, skipped_for_time: 0,
+      flags: [{ venue_id: 7, business_date: '2026-12-21', staff_id: 's-1', metric: 'quick_voids', metric_name: 'Quick Voids', today: 3, basis: 1, reason: 'Above 2x the 28-day basis', row_ids: ['r1'] }],
+    };
+    const res = mockRes();
+    await (await load())(ticketReq(), res);
+    expect(watch.calls).toBe(1);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.cage_exceptions.flags).toHaveLength(1);
+    expect(db.inserts[0].row.status).toBe('success');
+    expect(JSON.stringify(db.inserts[0].row)).toMatch(/quick_voids/);
+  });
+
+  it('an unreadable exception watch is reported on the record and still never fails the run', async () => {
+    watch.result = { ok: false, flags: [], errors: [{ error: 'Cage Exception Watch Could Not List Venues: down' }], venues_checked: 0, skipped_for_time: 0 };
+    const res = mockRes();
+    await (await load())(ticketReq(), res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.cage_exceptions.ok).toBe(false);
+  });
+
+  it('the flags ride along on a failing run too', async () => {
+    recon.report = {
+      ok: false, venues_seen: 1, checked: 1, errors: [], legs_unavailable: {},
+      findings: [{ venue_id: 7, business_date: '2026-12-17', figures: { close_day: 600, z_report: 600, raw_ledger: 595 }, disagreeing: ['raw_ledger'], reference: 'close_day', spread: 5 }],
+    };
+    const res = mockRes();
+    await (await load())(ticketReq(), res);
+    expect(res.statusCode).toBe(500);
+    expect(res.body.cage_exceptions).toBeDefined();
   });
 
   it('a check that cannot run is a 500, never a pass', async () => {

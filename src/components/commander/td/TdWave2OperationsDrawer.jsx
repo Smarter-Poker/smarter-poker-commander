@@ -300,11 +300,11 @@ export default function TdWave2OperationsDrawer({
         return;
       }
       const d = apiData(json);
-      const affected = Number(d?.affected ?? d?.updated_count ?? d?.count ?? 0);
+      const affected = Number(d?.updatedCount) || 0;
       setNotice(
         affected > 0
           ? `${successLabel} (${affected} Tournament${affected === 1 ? '' : 's'} Updated).`
-          : `${successLabel}.`
+          : 'No Tournament Needed This Change.'
       );
       setPendingRoomAction('');
       onRefreshClock?.();

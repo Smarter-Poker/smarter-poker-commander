@@ -1,17 +1,17 @@
-/** Escape closes the window on top; one key opens Buy-In, Cash-Out, Registration, Add Time or Find Player. */
+/** Escape closes the window on top; one key opens Buy-In, Cash-Out, Registration, Add Time, Membership, Prizes, Lock PIN or Find Player. */
 import { useEffect } from 'react';
 import { isHardwareWedgeBurstActive } from '../../../lib/commander/hardwareWedgeState';
 
 export function useCashierShortcuts({
   showClubFeatures, voidDraft, scanning, showPlayerSearch, showBuyIn, setShowBuyIn, cageOpMode, setCageOpMode,
   showAddTime, setShowAddTime, showMembership, setShowMembership, seatOrTournMode, setSeatOrTournMode,
-  showTournamentCashOut, showCancelRegistration, showDrawers, showPlayerHistory, setShowPlayerHistory,
+  showTournamentCashOut, setShowTournamentCashOut, showCancelRegistration, showDrawers, showPlayerHistory, setShowPlayerHistory,
   showPrintCard, setShowPrintCard, showComplianceDrawer, setShowComplianceDrawer, showChipFillsDrawer,
   showVaultMarkersDrawer, setDualCustodyRequired, receiptPreviewTx, setReceiptPreviewTx, setBuyInAmount,
-  setPayMethod, setSelectedTime, pinStep, setPinStep, pinVerifying, openPlayerSearchRef, closePlayerSearchRef,
-  cancelScanRef,
+  setPayMethod, setSelectedTime, setSelectedTier, pinStep, setPinStep, pinVerifying, pinCached, onLockPin,
+  openPlayerSearchRef, closePlayerSearchRef, cancelScanRef,
 }) {
-  // Keyboard-first cage shortcuts: Esc closes modals; B=Buy-In, O=Cash-Out, R=Tournament Registration, T=Add Time, /=Find Player
+  // Keyboard-first cage shortcuts: Esc closes modals; B=Buy-In, O=Cash-Out, R=Tournament Registration, T=Add Time, M=Membership, P=Tournament Cash Out, L=Lock PIN, /=Find Player
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -63,9 +63,19 @@ export function useCashierShortcuts({
         e.preventDefault();
         setSelectedTime(null);
         setShowAddTime(true);
+      } else if (k === 'm' && showClubFeatures) {
+        e.preventDefault();
+        setSelectedTier?.(null);
+        setShowMembership(true);
+      } else if (k === 'p') {
+        e.preventDefault();
+        setShowTournamentCashOut?.(true);
+      } else if (k === 'l' && pinCached) {
+        e.preventDefault();
+        onLockPin?.();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pinStep, pinVerifying, showComplianceDrawer, receiptPreviewTx, showPrintCard, showPlayerHistory, showPlayerSearch, cageOpMode, showBuyIn, showAddTime, showMembership, seatOrTournMode, showTournamentCashOut, showCancelRegistration, showDrawers, showClubFeatures, scanning, voidDraft, showChipFillsDrawer, showVaultMarkersDrawer]);
+  }, [pinStep, pinVerifying, pinCached, onLockPin, showComplianceDrawer, receiptPreviewTx, showPrintCard, showPlayerHistory, showPlayerSearch, cageOpMode, showBuyIn, showAddTime, showMembership, seatOrTournMode, showTournamentCashOut, setShowTournamentCashOut, showCancelRegistration, showDrawers, showClubFeatures, scanning, voidDraft, showChipFillsDrawer, showVaultMarkersDrawer, setBuyInAmount, setCageOpMode, setDualCustodyRequired, setPayMethod, setPinStep, setReceiptPreviewTx, setSeatOrTournMode, setSelectedTier, setSelectedTime, setShowAddTime, setShowBuyIn, setShowComplianceDrawer, setShowMembership, setShowPlayerHistory, setShowPrintCard, openPlayerSearchRef, closePlayerSearchRef, cancelScanRef]);
 }

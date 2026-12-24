@@ -4,6 +4,8 @@
  * run for real against it, with the real src/lib/commander/auth.js.
  */
 import { vi } from 'vitest';
+import { clearDeviceRevocationCacheForTests } from '../../src/lib/commander/deviceCredential';
+import { clearCommanderStaffCacheForTests } from '../../src/lib/commander/auth';
 
 export function makeRes() {
   const headers = {};
@@ -26,11 +28,18 @@ export function makeRes() {
  */
 export function makeDb() {
   const handlers = {};
+  clearDeviceRevocationCacheForTests();
+  clearCommanderStaffCacheForTests();
   const db = {
     calls: [],
     rpcCalls: [],
     rpcHandler: () => ({ data: null, error: null }),
-    on(table, fn) { handlers[table] = fn; return db; },
+    on(table, fn) {
+      handlers[table] = fn;
+      if (table === 'commander_venue_settings') clearDeviceRevocationCacheForTests();
+      if (table === 'commander_staff' || table === 'commander_subscriptions') clearCommanderStaffCacheForTests();
+      return db;
+    },
     writes(table) { return db.calls.filter((c) => c.table === table && c.op !== 'select'); },
     reads(table) { return db.calls.filter((c) => c.table === table && c.op === 'select'); },
     client: null,

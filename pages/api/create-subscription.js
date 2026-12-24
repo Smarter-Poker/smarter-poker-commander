@@ -4,6 +4,7 @@ import { createClient } from '../../src/lib/supabaseServerClient';
 import Stripe from 'stripe';
 import { checkMemoryRateLimit } from '../../src/lib/commander/rateLimit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
+import { trustedClientAddress } from '../../src/lib/trustedClientAddress';
 import { normalizeThemeChoice, normalizeVenueThemeConfig } from '@smarter-poker/commander-shared/lib/commander/themeMode';
 import {
   parseRewardRules,
@@ -23,6 +24,8 @@ import { callBilling } from '../../src/lib/commander/billingRelay';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { verifyPhoneProof } from '../../src/lib/commander/phoneProof';
 import { ensureVenueSocialPage } from '../../src/lib/commander/clubAccountLink';
+import { invalidateCommanderStaffCache } from '../../src/lib/commander/auth';
+import { clearVenueTimeZoneCache } from '../../src/lib/commander/venueTimeZone';
 // Note: No auth guard - this route is called during REGISTRATION before any session exists.
 // It creates the user account itself, so no pre-existing auth is possible.
 // What it may NOT do is attach a room that already has an owner to the caller:
@@ -257,8 +260,7 @@ export default async function handler(req, res) {
     }
 
     // Rate limit: 3 subscription attempts per minute per IP
-    const fwd = req.headers['x-forwarded-for'];
-    const ip = fwd ? fwd.split(',')[0].trim() : req.socket?.remoteAddress || '0';
+    const ip = trustedClientAddress(req);
     const rl = checkMemoryRateLimit(`sub:${ip}`, 3, 60000);
     if (!rl.allowed) { return res.status(429).json({ error: 'Too Many Requests. Please Try Again Shortly.' }); }
 
@@ -321,6 +323,7 @@ export default async function handler(req, res) {
         if (createdVenue && venueId) {
           console.warn('[Rollback] Deleting orphaned venue:', venueId);
           noteWrite(await getSupabase().from('poker_venues').delete().eq('id', venueId), 'create-subscription:poker_venues.delete');
+          clearVenueTimeZoneCache(venueId);
         } else if (claimedExistingVenue && venueId && userId) {
           console.warn('[Rollback] Reverting claimed existing venue:', venueId);
           noteWrite(await getSupabase().from('poker_venues').update({
@@ -344,6 +347,7 @@ export default async function handler(req, res) {
               zip: existingVenueRollbackSnapshot.zip ?? null,
             } : {}),
           }).eq('id', venueId).eq('claimed_by', userId), 'create-subscription:poker_venues.unclaim');
+          clearVenueTimeZoneCache(venueId);
         }
         if (createdUser && userId) {
           console.warn('[Rollback] Deleting orphaned user:', userId);
@@ -637,6 +641,10 @@ export default async function handler(req, res) {
         createdVenue = true;
       }
 
+      if (venueId) {
+        clearVenueTimeZoneCache(venueId);
+      }
+
       // ─── Free Trial Eligibility Check (Anti-Fraud) ───────────────────
       const { data: pastSubs, error: pastSubsErr } = await getSupabase()
         .from('commander_subscriptions')
@@ -832,6 +840,12 @@ export default async function handler(req, res) {
           .update({ linked_user_id: userId })
           .eq('id', existingStaff.id), 'create-subscription:commander_staff.update');
       }
+
+      invalidateCommanderStaffCache({
+        staffId: existingStaff?.id,
+        userId,
+        venueId,
+      });
 
       // ─── 5.5 Auto-provision tables ─────────────────────────────────
       const tableCount = parseInt(clubInfo.tables) || 0;

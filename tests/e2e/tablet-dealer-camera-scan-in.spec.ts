@@ -164,6 +164,20 @@ test('Dealers desk Test-Scan Badge verifies active roster match and flags unmatc
         }),
       });
     }
+    // The same check a table runs. The page shows this answer and never guesses
+    // from the roster (2026-12-22: a guess said Ready for badges that failed).
+    if (url.includes('/api/commander/dealer/scan-in')) {
+      const sent = route.request().postDataJSON();
+      expect(sent.dry_run).toBe(true);
+      const known = sent.qr_code === `STAFF-${VENUE}-DEALER01`;
+      return route.fulfill({
+        status: known ? 200 : 404,
+        contentType: 'application/json',
+        body: JSON.stringify(known
+          ? { success: true, data: { dry_run: true, verified: true, dealer: { id: 'dlr-abcdef12-0000', name: 'Jane Dealer', role: 'dealer', certified_games: ['nlh', 'plo'] } } }
+          : { success: false, code: 'NOT_FOUND', error: 'This Code Is Not A Staff Badge Or Club Card Here. Print Their Current Badge From Staff.' }),
+      });
+    }
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: {} }) });
   });
 
@@ -183,5 +197,6 @@ test('Dealers desk Test-Scan Badge verifies active roster match and flags unmatc
 
   await dialog.getByLabel('Dealer Badge Code').fill(`STAFF-${VENUE}-UNKNOWN99`);
   await dialog.getByRole('button', { name: 'Verify', exact: true }).click();
-  await expect(dialog.getByText(/Not Matched In Active Dealer Roster/)).toBeVisible();
+  await expect(dialog.getByText(/Not A Staff Badge Or Club Card Here/)).toBeVisible();
+  await expect(dialog.getByText('Jane Dealer')).toHaveCount(0);
 });

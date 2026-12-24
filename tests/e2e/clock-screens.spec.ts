@@ -100,7 +100,7 @@ const refresh = (page: Page) => page.evaluate(() => window.dispatchEvent(new Eve
 test('a room builds a three-screen preset in the Screens strip, previews each moment, undoes and saves it', async ({ page, context, baseURL }) => {
   const state = await room(context, baseURL, {});
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.goto('/commander/displays?filter=clock');
+  await page.goto('/commander/displays?filter=clock&advanced=1');
   const gallery = page.getByRole('region', { name: 'Preset Gallery' });
   await gallery.getByRole('button', { name: 'Phase Four', exact: true }).click();
   await gallery.getByRole('button', { name: 'Customize Preset' }).click();
@@ -298,7 +298,7 @@ for (const template of CLOCK_STARTER_TEMPLATES) {
     state.display = {};
     state.theme = {};
     await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto('/commander/displays?filter=clock');
+    await page.goto('/commander/displays?filter=clock&advanced=1');
     const gallery = page.getByRole('region', { name: 'Preset Gallery' });
     await gallery.getByRole('button', { name: 'Starter Themes' }).click();
     const card = gallery.getByRole('button', { name: template.name, exact: true });

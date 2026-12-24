@@ -263,6 +263,53 @@ test('Ledger tab lists a progressive jackpot drop by name and says earlier drops
   }
 });
 
+test('a bad beat payout links the loser and winner from their scanned cards; a typed name unlinks', async ({ page, baseURL }) => {
+  const state: State = { role: 'owner', empty: true, sent: [] };
+  await fixture(page, baseURL, state);
+  const cards: Record<string, { id: string; first_name: string; last_name: string }> = {
+    'MBR-1001': { id: '11111111-1111-4111-8111-111111111111', first_name: 'Ana', last_name: 'Loser' },
+    'MBR-1002': { id: '22222222-2222-4222-8222-222222222222', first_name: 'Wes', last_name: 'Winner' },
+  };
+  await page.route('**/api/commander/members/scan', (route) => {
+    const code = route.request().postDataJSON()?.qr_code;
+    const member = cards[code];
+    return route.fulfill({ status: member ? 200 : 404, json: member ? { success: true, data: { member } } : { success: false } });
+  });
+  await page.route('**/api/commander/promotions', async (route) => {
+    const req = route.request();
+    if (req.method() !== 'POST') return route.fallback();
+    state.sent.push({ method: 'POST', path: '/promotions', body: req.postDataJSON() });
+    return route.fulfill({ json: { success: true, data: { cage_recorded: true }, message: 'Bad Beat Jackpot Paid' } });
+  });
+  const scan = (code: string) => page.evaluate((c) => {
+    window.dispatchEvent(new CustomEvent('commander-hardware-scan', { cancelable: true, detail: { kind: 'member_card', code: c, raw: c } }));
+  }, code);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto('/commander/promotions');
+  await page.getByRole('button', { name: 'Pay Out BBJ', exact: true }).first().click({ timeout: 60000 });
+  const modal = page.getByRole('dialog', { name: 'Pay Out Bad Beat Jackpot' });
+  await expect(modal).toBeVisible();
+  await expect(modal.getByTestId('bbj-loser-link')).toHaveAttribute('data-linked', 'false');
+
+  await scan('MBR-1001');
+  await expect(modal.getByTestId('bbj-loser-link')).toHaveAttribute('data-linked', 'true');
+  await scan('MBR-1002');
+  await expect(modal.getByTestId('bbj-winner-link')).toHaveAttribute('data-linked', 'true');
+  await expect(modal.getByText('Linked To Their Member Card')).toHaveCount(2);
+  if (process.env.SHOTS_DIR) await page.screenshot({ path: `${process.env.SHOTS_DIR}/bbj-linked.png` });
+
+  // A name typed over the scanned winner is no longer that member.
+  const winnerInput = modal.locator('input[type="text"]').nth(1);
+  await winnerInput.fill('Someone Else');
+  await expect(modal.getByTestId('bbj-winner-link')).toHaveAttribute('data-linked', 'false');
+
+  await modal.getByTestId('confirm-jackpot-payout-btn').click();
+  await expect.poll(() => state.sent.filter((x) => x.body?.action === 'payout_jackpot').length).toBe(1);
+  const sent = state.sent.find((x) => x.body?.action === 'payout_jackpot').body;
+  expect(sent).toMatchObject({ loser_name: 'Ana Loser', loser_member_id: cards['MBR-1001'].id, winner_name: 'Someone Else' });
+  expect(sent.winner_member_id).toBeUndefined();
+});
+
 test('a quick drop sends the amount on screen, once, and shows a ledger warning', async ({ page, baseURL }) => {
   const state: State = { role: 'owner', empty: true, sent: [] };
   await fixture(page, baseURL, state);

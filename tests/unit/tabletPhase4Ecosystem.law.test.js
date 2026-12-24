@@ -114,7 +114,10 @@ describe('Tablet Ecosystem Phase 4 Suite', () => {
   it('dealer/scan-in.js surfaces CROSS_VENUE_BADGE and clocked_in status', () => {
     const src = read('pages/api/dealer/scan-in.js');
     expect(src).toMatch(/CROSS_VENUE_BADGE/);
-    expect(src).toMatch(/commander_time_clock/);
+    // 2026-12-22: the open-shift read moved to the shared follow-up, which also
+    // clocks the dealer in through the time clock's own write.
+    expect(src).toMatch(/finishDealerScan\(/);
+    expect(read('src/lib/commander/staffShift.js')).toMatch(/commander_time_clock/);
     expect(src).toMatch(/clocked_in: clockedIn/);
   });
 

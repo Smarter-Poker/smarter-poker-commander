@@ -47,6 +47,43 @@ psql -Xq -v ON_ERROR_STOP=1 \
   -f supabase/migrations/20261213110100_commander_waitlist_reorder.sql \
   -f tests/fixtures/waitlist-reorder-proof.sql
 
+# One game under two names on the desk: merged into one list, with a main table and its feeders.
+merge_migration="supabase/migrations/20261223023747_commander_waitlist_merge_games.sql"
+psql -Xq -v ON_ERROR_STOP=1 -f "$merge_migration" -f "$merge_migration" -f tests/fixtures/waitlist-game-merge-proof.sql
+[[ $(psql -XAtq -v ON_ERROR_STOP=1 -c "select $(sed -n '1s/^-- @live-proof: //p' "$merge_migration")") == t ]] || {
+  echo "The merge migration's @live-proof is false after installing it" >&2; exit 1;
+}
+
+# A table leaving play frees its dealer, whichever path released it. The failing
+# case first: without the migration the same proof must fail.
+freed_migration="supabase/migrations/20261223070500_commander_dealer_freed_when_table_leaves_play.sql"
+if psql -Xq -v ON_ERROR_STOP=1 -f tests/fixtures/dealer-freed-proof.sql >/dev/null 2>&1; then
+  echo "The dealer proof passed without its migration, so it proves nothing" >&2; exit 1
+fi
+psql -Xq -v ON_ERROR_STOP=1 -f "$freed_migration" -f "$freed_migration" -f tests/fixtures/dealer-freed-proof.sql
+[[ $(psql -XAtq -v ON_ERROR_STOP=1 -c "select $(sed -n '1s/^-- @live-proof: //p' "$freed_migration")") == t ]] || {
+  echo "The dealer migration's @live-proof is false after installing it" >&2; exit 1;
+}
+# A list cannot be split from its running game again (name lock), and a merge can be undone for ten minutes.
+# The merge proof runs again on the replaced merge function, under the new guard.
+undo_migration="supabase/migrations/20261223053130_commander_waitlist_name_lock_and_merge_undo.sql"
+[[ $(psql -XAtq -v ON_ERROR_STOP=1 -c "select $(sed -n '1s/^-- @live-proof: //p' "$undo_migration")") == f ]] || {
+  echo "The name lock migration's @live-proof is true before installing it" >&2; exit 1;
+}
+psql -Xq -v ON_ERROR_STOP=1 -f "$undo_migration" -f "$undo_migration" \
+  -f tests/fixtures/waitlist-game-merge-proof.sql \
+  -f tests/fixtures/waitlist-game-close-proof.sql \
+  -f tests/fixtures/waitlist-name-lock-and-merge-undo-proof.sql
+[[ $(psql -XAtq -v ON_ERROR_STOP=1 -c "select $(sed -n '1s/^-- @live-proof: //p' "$undo_migration")") == t ]] || {
+  echo "The name lock migration's @live-proof is false after installing it" >&2; exit 1;
+}
+# A game renamed everywhere at once (in play or not); one table of a game split out as its own game.
+rename_migration="supabase/migrations/20261223054312_commander_waitlist_rename_and_split.sql"
+psql -Xq -v ON_ERROR_STOP=1 -f "$rename_migration" -f "$rename_migration" -f tests/fixtures/waitlist-game-rename-split-proof.sql
+[[ $(psql -XAtq -v ON_ERROR_STOP=1 -c "select $(sed -n '1s/^-- @live-proof: //p' "$rename_migration")") == t ]] || {
+  echo "The rename and split migration's @live-proof is false after installing it" >&2; exit 1;
+}
+
 # Seed pre-R7 commander_member_invites shape so R7 migration 20261213170000
 # installs in full and its @live-proof predicate transitions cleanly from f -> t.
 psql -Xq -v ON_ERROR_STOP=1 <<'SQL'
@@ -319,6 +356,20 @@ psql -Xq -v ON_ERROR_STOP=1 \
   -f tests/fixtures/tablet-cash-chip-moves-proof.sql \
   -f tests/fixtures/floor-wave3-atomic-proof.sql \
   -f tests/fixtures/floor-break-proof.sql
+# Feeder order: seat time kept across seat changes and table moves inside one game, and a feeder
+# broken into its main game longest seated first. The migration replaces the four latest floor
+# functions (move, table change, tablet seat move, break), so it installs after them and every
+# proof of those functions runs again on the replaced bodies.
+feeder_migration="supabase/migrations/20261223102345_commander_feeder_order_and_feeder_break.sql"
+psql -Xq -v ON_ERROR_STOP=1 -f "$feeder_migration" -f "$feeder_migration" \
+  -f tests/fixtures/feeder-order-proof.sql \
+  -f tests/fixtures/tablet-untimed-move-proof.sql \
+  -f tests/fixtures/tablet-cash-chip-moves-proof.sql \
+  -f tests/fixtures/floor-wave3-atomic-proof.sql \
+  -f tests/fixtures/floor-break-proof.sql
+[[ $(psql -XAtq -v ON_ERROR_STOP=1 -c "select $(sed -n '1s/^-- @live-proof: //p' "$feeder_migration")") == t ]] || {
+  echo "The feeder order migration's @live-proof is false after installing it" >&2; exit 1;
+}
 createdb tabletchips
 psql -Xq -v ON_ERROR_STOP=1 --dbname=tabletchips \
   -f tests/fixtures/tablet-cash-chips-schema.sql \

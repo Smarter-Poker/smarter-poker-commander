@@ -52,6 +52,7 @@ import PageBar from '../../../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, asArray, apiError, apiFailed, readJson } from '../../../../src/lib/commander/apiShape';
+import { ticketIsLive, ticketSummary } from '../../../../src/lib/commander/ticketScan';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS, DEFAULT_PAYMENT_METHOD } from '../../../../src/lib/commander/paymentMethods';
 
 import { ticketNumber, registrationAttempt } from '../../../../src/lib/commander/tournamentTicket';
@@ -63,6 +64,7 @@ import {
     verifyCrossVenueSatelliteVoucher,
 } from '../../../../src/lib/commander/tournamentAnalytics';
 import { computeLiveLateRegMetrics } from '../../../../src/lib/commander/tournamentOperationsWave3';
+import { settlementReceiptFields } from '../../../../src/lib/commander/tournamentBuyInSettlement';
 const FloorDesk = dynamic(() => import('../../../../src/components/commander/td/FloorDesk'), { ssr: false });
 const TdLeagueContextStrip = dynamic(
     () => import('../../../../src/components/commander/leagues/TdLeagueContextStrip'),
@@ -495,11 +497,20 @@ export default function TDRegisterPlayer() {
             const scanRes = await commanderFetch('/api/commander/members/scan', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ qr_code: trimmed, venue_id: vid, record_visit: false })
+                body: JSON.stringify({ qr_code: trimmed, venue_id: vid, record_visit: false, accept_ticket: true })
             });
             const scanJson = await readJson(scanRes);
             if (scanRes.ok && scanJson?.success) {
-                const member = apiData(scanJson).member;
+                const { member, ticket } = apiData(scanJson);
+                // A receipt for this event never starts a second buy-in for someone still in.
+                const sameEvent = ticket && String(ticket.tournament_id) === String(tournamentId);
+                if (ticket && ((sameEvent && ticketIsLive(ticket)) || !member)) {
+                    const live = sameEvent && ticketIsLive(ticket);
+                    setMessage({ type: live ? 'success' : 'error', text: live
+                        ? `${ticketSummary(ticket)}. Already Registered.`
+                        : `${ticket.player_name} Has No Player Card On File. Search By Name To Register Them.` });
+                    return { matched: live, terminal: true };
+                }
                 if (member) {
                     selectPlayer(member);
                     return { matched: true, terminal: true };
@@ -744,6 +755,8 @@ export default function TDRegisterPlayer() {
         alternateNumber = '',
         buyinMethod = '',
         registeredAt,
+        seatTicket = '',
+        settlement = null,
     }) => {
         const cfg = tournament?.settings?.receipts || { player: true, dealer: true, cage: true };
         const copies = resolveConfiguredReceiptCopies('tournament', [
@@ -777,6 +790,8 @@ export default function TDRegisterPlayer() {
             buyin_fee: tournament?.buyin_fee || 0,
             dealer_addon: tournament?.dealer_addon || tournament?.staff_bonus || 0,
             buyin_method: String(buyinMethod || paymentMethod || '').toUpperCase(),
+            // A discount, a voucher, a split payment or a dealer bonus: what the server filed.
+            ...(settlement ? settlementReceiptFields(settlement) : {}),
             starting_chips: tournament?.starting_chips,
             table_number: tableNumber || '',
             seat_number: seatNumber || '',
@@ -785,6 +800,7 @@ export default function TDRegisterPlayer() {
             entry_number: receiptNum,
             staff_name: staff.name || staff.display_name || '',
             receipt_num: receiptNum,
+            seat_ticket: seatTicket || '',
             timestamp
         }));
     };
@@ -882,7 +898,8 @@ export default function TDRegisterPlayer() {
                 seatNumber: result.seatNumber,
                 startingChips: result.startingChips ?? tournament?.starting_chips ?? null,
                 buyinAmount: result.buyinAmount ?? ((Number(tournament?.buyin_amount) || 0) + (Number(tournament?.buyin_fee) || 0)),
-                qrCode: result.qrCode || result.memberNumber || result.entryId || '',
+                qrCode: result.qrCode || result.memberNumber || '',
+                seatTicket: result.seatTicket || '',
                 registeredAt: result.registeredAt || new Date().toISOString(),
             });
             const printRes = await autoPrintReceipt({
@@ -999,9 +1016,11 @@ export default function TDRegisterPlayer() {
                 playerName,
                 playerId,
                 memberNumber: memberNumber || null,
-                qrCode: selectedPlayer.qr_code || selectedPlayer.member_number || entry.id || '',
+                qrCode: selectedPlayer.qr_code || selectedPlayer.member_number || '',
+                seatTicket: resData.seat_ticket || '',
                 startingChips: entry.current_chips ?? tournament?.starting_chips ?? null,
-                buyinAmount: (Number(tournament?.buyin_amount) || 0) + (Number(tournament?.buyin_fee) || 0),
+                buyinAmount: resData.buyin_settlement?.due ?? ((Number(tournament?.buyin_amount) || 0) + (Number(tournament?.buyin_fee) || 0)),
+                settlement: resData.buyin_settlement || null,
                 buyinMethod: paymentMethod,
                 registeredAt: entry.registered_at || new Date().toISOString(),
                 isAlternate,
@@ -1158,6 +1177,7 @@ export default function TDRegisterPlayer() {
                     tableNumber: c.table_number || '',
                     seatNumber: c.seat_number || '',
                     entryId: c.entry_id || c.id || '',
+                    seatTicket: c.seat_ticket || '',
                 }));
                 if (allReceipts.length > 0) {
                     const html = buildBuyinReceiptsHtml(allReceipts, {
@@ -1272,8 +1292,8 @@ export default function TDRegisterPlayer() {
         !floorStats?.late_reg_open;
 
     const registrationClosed = isTournamentEnded || isLateRegClosed || !!loadError || !tournament ||
-        !['scheduled','registration','registering','running'].includes(tournament?.status) ||
-        (tournament?.status === 'running' && Number(tournament.late_registration_levels) === 0 && tournament.late_registration_levels != null);
+        !['scheduled','registration','registering','running','paused'].includes(tournament?.status) ||
+        (['running','paused'].includes(tournament?.status) && Number(tournament.late_registration_levels) === 0 && tournament.late_registration_levels != null);
     return (
         <CommanderLayout title="Commander - Register Player"  backHref={`/commander/td/${tournamentId}`}>
             <SEOHead title="Commander - Register Player" description="Club Commander Poker Room Management Tool." noindex={true} />
@@ -1671,10 +1691,11 @@ export default function TDRegisterPlayer() {
                                     value={searchQuery}
                                     onChange={e => setSearchQuery(e.target.value)}
                                     onKeyDown={handleSearchKeyDown}
-                                    placeholder="Scan Member Card Or Search Name, Phone, Member #..."
+                                    aria-label="Scan Member Card Or Search By Name, Phone Or Member Number"
+                                    placeholder="Scan Member Card Or Search"
                                     style={{
                                         width: '100%', background: '#132240', border: '1px solid #445E77', borderRadius: 10,
-                                        padding: '10px 38px 10px 38px', color: '#F2F7FF', fontSize: 14, fontWeight: 500,
+                                        padding: searchQuery ? '10px 38px' : '10px 12px 10px 38px', color: '#F2F7FF', fontSize: 14, fontWeight: 500,
                                         outline: 'none', boxSizing: 'border-box' }}
                                 />
                                 {searchQuery && (

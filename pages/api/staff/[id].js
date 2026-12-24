@@ -6,7 +6,11 @@
  */
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaffSecondFactor, verifyManagerSession } from '../../../src/lib/commander/auth';
+import {
+  guardStaffSecondFactor,
+  invalidateCommanderStaffCache,
+  verifyManagerSession,
+} from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { isDealerEligibleRole } from '../../../src/lib/commander/staffQrResolver';
@@ -16,6 +20,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { validateNewStaffPin } from '../../../src/lib/commander/staffPinRules';
 import { permissionChangeRefusal } from '../../../src/lib/commander/staffPermissionRules';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { broadcastDealerRotationSync } from '../../../src/lib/commander/dealerRotationSync';
 
 let _supabase = null;
 function getSupabase() {
@@ -102,7 +107,7 @@ async function handlePatch(req, res, id) {
 
     const { data: target, error: fetchError } = await getSupabase()
       .from('commander_staff')
-      .select('id, venue_id, role, permissions, user_id, linked_user_id, display_name, qr_code, member_id')
+      .select('id, venue_id, role, permissions, is_active, user_id, linked_user_id, display_name, qr_code, member_id')
       .eq('id', id)
       .maybeSingle();
 
@@ -175,6 +180,12 @@ async function handlePatch(req, res, id) {
         });
       }
 
+      invalidateCommanderStaffCache({
+        staffId: id,
+        userId: target.user_id || target.linked_user_id,
+        venueId: target.venue_id,
+      });
+
       if (target.member_id) {
         const { data: linkedMem, error: linkedMemErr } = await getSupabase()
           .from('commander_members')
@@ -242,6 +253,41 @@ async function handlePatch(req, res, id) {
         success: false,
         error: { code: 'FORBIDDEN', message: 'Only Owners Can Modify Or Assign Owner Accounts' }
       });
+    }
+
+    // The same refusal DELETE makes: nobody locks themselves out by saving
+    // their own row with Active Status off (2026-12-23).
+    if (is_active === false && String(authResult.staff?.id) === String(id)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'You Cannot Deactivate Your Own Staff Account' }
+      });
+    }
+
+    // A venue always keeps an owner who can sign in: the last active one
+    // cannot be given another role (nobody left could give it back).
+    if (target.role === 'owner' && role && role !== 'owner') {
+      const { data: otherOwners, error: ownersError } = await getSupabase()
+        .from('commander_staff')
+        .select('id')
+        .eq('venue_id', target.venue_id)
+        .eq('role', 'owner')
+        .eq('is_active', true)
+        .neq('id', id)
+        .limit(1);
+      if (ownersError) {
+        console.warn('Commander staff owner check error:', ownersError);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Failed To Update Staff Member' }
+        });
+      }
+      if (!otherOwners?.length) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'LAST_OWNER', message: 'Add Another Owner Before Changing This Role' }
+        });
+      }
     }
 
     // 2026-12-08: a manager could switch any permission on for any row,
@@ -341,6 +387,12 @@ async function handlePatch(req, res, id) {
         error: { code: 'DATABASE_ERROR', message: 'Failed To Update Staff Member' }
       });
     }
+
+    invalidateCommanderStaffCache({
+      staffId: id,
+      userId: staff?.user_id || staff?.linked_user_id || target.user_id || target.linked_user_id,
+      venueId: target.venue_id,
+    });
 
     // Keep commander_dealers & auto-created employee member rows synchronized
     // whenever staff active status, role, or display_name changes.
@@ -462,7 +514,9 @@ async function handlePatch(req, res, id) {
     }
 
     if (authResult.staff) {
-      await logAction(AuditActions.STAFF_UPDATE, {
+      // Switching somebody off is a removal in the log, whichever button did it.
+      const removed = updates.is_active === false && target.is_active !== false;
+      await logAction(removed ? AuditActions.STAFF_REMOVE : AuditActions.STAFF_UPDATE, {
         venueId: target.venue_id,
         staffId: authResult.staff.id,
         targetId: id,
@@ -473,6 +527,9 @@ async function handlePatch(req, res, id) {
       });
     }
 
+    if (updates.is_active === false || updates.role !== undefined) {
+      await broadcastDealerRotationSync({ venueId: target.venue_id, reason: 'staff_roster_changed' });
+    }
     return res.status(200).json({
       success: true,
       data: { staff: sanitizeStaffRow(staff, updatingPin) }
@@ -554,6 +611,12 @@ async function handleDelete(req, res, id) {
       });
     }
 
+    invalidateCommanderStaffCache({
+      staffId: id,
+      userId: staff?.user_id || staff?.linked_user_id,
+      venueId: target.venue_id,
+    });
+
     // Deactivate linked commander_dealers & auto-created employee-only member row
     // so terminated staff can never scan in as dealer via stale roster/badge rows.
     try {
@@ -597,6 +660,7 @@ async function handleDelete(req, res, id) {
       });
     }
 
+    await broadcastDealerRotationSync({ venueId: target.venue_id, reason: 'staff_deactivated' });
     return res.status(200).json({
       success: true,
       data: { staff: sanitizeStaffRow(staff), message: 'Staff Member Deactivated' }

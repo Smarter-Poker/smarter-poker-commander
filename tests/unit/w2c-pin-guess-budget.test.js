@@ -6,6 +6,7 @@
  * (src/lib/commander/pinGuessBudget.js). Real handlers, real auth.js,
  * in-memory database with the database limiter emulated.
  */
+import { randomUUID } from 'node:crypto';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { harness, call, staffHeader, staffRow, installPinLimiter } from './helpers/w2cHarness';
 
@@ -25,7 +26,6 @@ const { openPinGate, KNOWN_CALLER_TIERS } = await import('../../src/lib/commande
 const { default: fills } = await import(process.env.W2C_FILLS || '../../pages/api/cashier/fills.js');
 const { default: vault } = await import(process.env.W2C_VAULT || '../../pages/api/cashier/vault-markers.js');
 const { default: timeClock } = await import(process.env.W2C_TIMECLOCK || '../../pages/api/time-clock.js');
-const { default: kiosk } = await import(process.env.W2C_KIOSK || '../../pages/api/kiosk/buy-time.js');
 const { default: closeDay } = await import(process.env.W2C_CLOSEDAY || '../../pages/api/close-day.js');
 const { default: handoff } = await import(process.env.W2C_HANDOFF || '../../pages/api/shift-handoff.js');
 
@@ -63,18 +63,13 @@ const ROUTES = {
   },
   'cashier/vault-markers drop sign-off': {
     by: CASHIER,
-    send: (pin, h) => call(vault, { method: 'POST', headers: h, body: { venue_id: 12, action: 'reconcile_drop', expected_table_drop_usd: 5000, counted_drop_usd: 1000, manager_pin: pin } }),
+    send: (pin, h) => call(vault, { method: 'POST', headers: h, body: { venue_id: 12, idempotency_key: randomUUID(), action: 'reconcile_drop', expected_table_drop_usd: 5000, counted_drop_usd: 1000, manager_pin: pin } }),
     wrongStatus: 403, rightPin: MANAGER.pin,
   },
   'time-clock punch': {
     by: FLOOR,
     send: (pin, h) => call(timeClock, { method: 'POST', headers: h, body: { venue_id: 12, pin_code: pin } }),
     wrongStatus: 401, rightPin: MANAGER.pin,
-  },
-  'kiosk/buy-time approval': {
-    by: FLOOR,
-    send: (pin, h) => call(kiosk, { method: 'POST', headers: h, body: { member_id: 'mem-1', minutes: 60, amount: 12, payment_method: 'cash', staff_pin: pin, idempotency_key: `k-${pin}` } }),
-    wrongStatus: 403, rightPin: MANAGER.pin,
   },
   'close-day reopen owner PIN': {
     by: MANAGER,

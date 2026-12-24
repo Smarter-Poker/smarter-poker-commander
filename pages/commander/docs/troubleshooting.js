@@ -443,7 +443,8 @@ export default function TroubleshootingPage() {
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#BDD0E2]" />
               <input
                 type="text"
-                placeholder="Search Issues, Symptoms, Or Causes..."
+                aria-label="Search Issues Or Causes"
+                placeholder="Search Issues Or Causes"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="cmd-input w-full pl-10 h-10 text-sm"

@@ -39,6 +39,7 @@ import {
     computeMultiDayEscrowLedger,
     reconcilePhysicalBountyTokens,
 } from '../../../../src/lib/commander/tournamentAnalytics';
+import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
 
 const Wave4TdOperationsPanels = dynamic(
     () => import('../../../../src/components/commander/td/Wave4TdOperationsPanels'),
@@ -168,7 +169,7 @@ export function buildReportCSV(tab, reportData, tournamentId) {
     if (tab === 'registration') {
         const lines = [['Player', 'Status', 'Table', 'Seat', 'Payment', 'Rebuys', 'Add-On', 'Payout', 'Registered'].map(csvCell).join(',')];
         (reportData.entries || []).forEach(e => {
-            const name = e.profiles?.display_name || e.player_name || 'Unknown';
+            const name = entryPlayerName(e, undefined, 'Unknown');
             lines.push([
                 name,
                 e.status || '',
@@ -252,6 +253,7 @@ export function buildReportCSV(tab, reportData, tournamentId) {
             ['Buy-Ins', reportData.expected_in?.buyins?.amount ?? 0, reportData.actual_in?.by_type?.buyin?.amount ?? 0, ''],
             ['Rebuys', reportData.expected_in?.rebuys?.amount ?? 0, reportData.actual_in?.by_type?.rebuy?.amount ?? 0, ''],
             ['Add-Ons', reportData.expected_in?.addons?.amount ?? 0, reportData.actual_in?.by_type?.addon?.amount ?? 0, ''],
+            ['Dealer Bonus', reportData.expected_in?.dealer_bonus ?? 0, reportData.actual_in?.by_type?.dealer_bonus?.amount ?? 0, ''],
             ['Total Cash In', v.cash_in?.expected ?? 0, v.cash_in?.actual ?? 0, v.cash_in?.variance ?? 0],
             ['Total Cash Out', v.cash_out?.expected ?? 0, v.cash_out?.actual ?? 0, v.cash_out?.variance ?? 0],
             ['Bounty Winnings (Paid At Table)', reportData.expected_out?.bounty_winnings ?? 0, 'Paid At Table', '--'],
@@ -320,6 +322,8 @@ export default function TDReports() {
     const [activityFilter, setActivityFilter] = useState('all');
     const [activityLimit, setActivityLimit] = useState(100);
     const [radarEntries, setRadarEntries] = useState([]);
+    const [scorecardData, setScorecardData] = useState(null);
+    const [scorecardVersion, setScorecardVersion] = useState(0);
     const latestRequest = useRef(0);
     const activeReport = useRef({ tournamentId, tab });
     activeReport.current = { tournamentId, tab };
@@ -387,6 +391,23 @@ export default function TDReports() {
         })();
         return () => controller.abort();
     }, [router.isReady, tournamentId, tab]);
+
+    // The owner scorecards sit under every tab but their figures live only in the
+    // drawer reconciliation, so they are read on their own.
+    useEffect(() => {
+        if (!router.isReady || !tournamentId) return;
+        const controller = new AbortController();
+        (async () => {
+            try {
+                const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/reconciliation`, { signal: controller.signal });
+                const json = await readJson(res);
+                if (!controller.signal.aborted) setScorecardData(apiFailed(res, json) ? null : normaliseReport(apiData(json)));
+            } catch {
+                if (!controller.signal.aborted) setScorecardData(null);
+            }
+        })();
+        return () => controller.abort();
+    }, [router.isReady, tournamentId, scorecardVersion]);
 
     const floorCageRadar = useMemo(() => {
         const source = reportData?.entries?.length > 0 ? reportData.entries : radarEntries;
@@ -560,7 +581,7 @@ td.num, th.num { text-align: right; }
         const q = regQuery.trim().toLowerCase();
         if (!q) return list;
         return list.filter(e => {
-            const name = String(e.profiles?.display_name || e.player_name || '').toLowerCase();
+            const name = String(entryPlayerName(e, undefined, '')).toLowerCase();
             const method = String(e.payment_method || '').toLowerCase();
             return name.includes(q) || method.includes(q);
         });
@@ -715,22 +736,23 @@ td.num, th.num { text-align: right; }
                     <Wave5TdOperationsPanels
                         mode="reports"
                         tournamentId={tournamentId}
-                        reportData={reportData}
+                        reportData={scorecardData}
                         radarEntries={radarEntries}
                         onToast={setToast}
+                        onSaved={() => setScorecardVersion((v) => v + 1)}
                     />
 
                     {/* Wave 6: Best-Stack-Forward Forfeiture Audit & Player Satisfaction Pulse Vs. Owner Net P&L */}
                     <Wave6TdOperationsPanels
                         mode="reports"
                         tournamentId={tournamentId}
-                        reportData={reportData}
+                        reportData={scorecardData}
                         radarEntries={radarEntries}
                         onToast={setToast}
                     />
 
                     {/* Tabs */}
-                    <div className="flex gap-1.5 overflow-x-auto pb-1">
+                    <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 pb-1">
                         {REPORT_TABS.map(t => {
                             const Icon = t.icon;
                             return (
@@ -825,7 +847,7 @@ td.num, th.num { text-align: right; }
                                                                 ['active', 'seated'].includes(e.status) ? 'bg-[#0C55C0]' : 'bg-[#0C55C0]'
                                                         }`} />
                                                     <div className="flex-1 min-w-0">
-                                                        <p className="text-sm text-[#F2F7FF] truncate">{e.profiles?.display_name || e.player_name || 'Unknown'}</p>
+                                                        <p className="text-sm text-[#F2F7FF] truncate">{entryPlayerName(e, undefined, 'Unknown')}</p>
                                                         <p className="text-xs text-[#BDD0E2] capitalize">
                                                             T{e.table_number || '?'}-S{e.seat_number || '?'} | {e.payment_method || 'Unknown'} | {e.rebuy_count || 0}R
                                                             {e.addon_taken ? ' +A' : ''}
@@ -1287,6 +1309,9 @@ function ReconciliationSection({ data, onOpenCageWindow, onOpenTaxCompliance }) 
                         expected={expIn.addons?.amount}
                         actual={actIn.by_type?.addon?.amount}
                     />
+                    {(Number(expIn.dealer_bonus) > 0 || Number(actIn.by_type?.dealer_bonus?.amount) > 0) && (
+                        <VarianceRow label="Dealer Bonus" expected={expIn.dealer_bonus} actual={actIn.by_type?.dealer_bonus?.amount} />
+                    )}
                     <VarianceRow label="Total In" expected={expIn.total} actual={actIn.total} />
                 </div>
                 {methods.length > 0 && (

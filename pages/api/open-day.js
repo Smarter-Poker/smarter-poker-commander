@@ -7,6 +7,7 @@ import { createClient } from '../../src/lib/supabaseServerClient';
 import { randomUUID } from 'node:crypto';
 import { guardStaff, guardWriteStaff } from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
+import { isForgottenShift } from '../../src/lib/commander/staffShift';
 import { logAction } from '../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
@@ -486,7 +487,7 @@ async function handleGet(req, res, staff) {
       : null;
 
   // Clocked-in staff with names
-  const openClocks = clockRes.error ? [] : (clockRes.data || []);
+  const openClocks = clockRes.error ? [] : (clockRes.data || []).filter((c) => !isForgottenShift(c));
   let staffMap = {};
   if (openClocks.length > 0) {
     const staffIds = [...new Set(openClocks.map((c) => c.staff_id).filter(Boolean))];

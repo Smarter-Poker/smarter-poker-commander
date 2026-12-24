@@ -11,8 +11,14 @@ import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/r
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { readSnapshotRows } from '../../../src/lib/commander/cageReport';
+import { readSnapshotRows, roundMoney } from '../../../src/lib/commander/cageReport';
+import { PROMO_PAYOUT_PREFIX } from '../../../src/lib/commander/cageTags';
+import { memberTagFor } from '../../../src/lib/commander/cashMemberTag';
+import { businessDateKey, businessDayRange } from '../../../src/lib/commander/businessDate';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 let _supabase = null;
 function getSupabase() {
@@ -44,9 +50,132 @@ export default async function handler(req, res) {
     if (!staff) return;
     if (denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Cashier Records')) return;
 
-    const { session_id, table_number, venue_id: rawVenueId } = req.query || {};
-    if (!session_id && !table_number) {
+    const { session_id, table_number, member_id, venue_id: rawVenueId } = req.query || {};
+    if (!session_id && !table_number && member_id === undefined) {
       return res.status(400).json({ success: false, error: 'Session ID Or Table Number Required' });
+    }
+
+    if (member_id !== undefined && !session_id && !table_number) {
+      const targetVenueId = rawVenueId || staff.venue_id;
+      if (!targetVenueId) {
+        return res.status(400).json({ success: false, error: 'Venue ID Required' });
+      }
+      if (denyCrossVenue(res, staff, { venue_id: targetVenueId }, 'Member Session Totals')) return;
+
+      const rawMemberText = Array.isArray(member_id) ? '' : String(member_id || '').trim();
+      if (!UUID_RE.test(rawMemberText)) {
+        return res.status(400).json({ success: false, code: 'INVALID_MEMBER', error: 'Valid Member ID Required' });
+      }
+      const cleanMemberId = rawMemberText.toLowerCase();
+
+      let memberRes = await getSupabase()
+        .from('commander_members')
+        .select('id, user_id, first_name, last_name, venue_id')
+        .eq('id', cleanMemberId)
+        .maybeSingle();
+      if (memberRes.error && String(memberRes.error.code || '') === '42703') {
+        memberRes = await getSupabase()
+          .from('commander_members')
+          .select('id, first_name, last_name, venue_id')
+          .eq('id', cleanMemberId)
+          .maybeSingle();
+      }
+      if (memberRes.error) throw memberRes.error;
+      const memberRecord = memberRes.data;
+      if (!memberRecord || String(memberRecord.venue_id) !== String(targetVenueId)) {
+        return res.status(404).json({ success: false, code: 'MEMBER_NOT_FOUND', error: 'Member Not Found For This Room' });
+      }
+
+      const activeStatuses = ['active', 'paused', 'meal_break'];
+      let sessRes = await getSupabase()
+        .from('commander_table_sessions')
+        .select('id, venue_id, table_number, seat_number, status, started_at, member_id')
+        .eq('venue_id', targetVenueId)
+        .eq('member_id', memberRecord.id)
+        .in('status', activeStatuses)
+        .order('started_at', { ascending: false })
+        .limit(10);
+      if (sessRes.error) {
+        if (String(sessRes.error.code || '') === '42703') {
+          sessRes = { data: [], error: null };
+        } else {
+          throw sessRes.error;
+        }
+      }
+      const matchedSessions = Array.isArray(sessRes.data) ? sessRes.data : [];
+
+      const activeSession = matchedSessions[0] || null;
+      const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), targetVenueId);
+      const todayKey = businessDateKey(new Date(), timeZone, rolloverHour);
+      const day = businessDayRange(todayKey, timeZone, rolloverHour);
+      const expectedTagLower = `[member:${cleanMemberId}]`;
+
+      const [sessionTxns, taggedTodayTxns] = await Promise.all([
+        activeSession?.id
+          ? readSnapshotRows(() => getSupabase()
+              .from('commander_cash_transactions')
+              .select('id, session_id, type, amount, created_at, payment_method, voided_at, notes')
+              .eq('venue_id', targetVenueId)
+              .eq('session_id', activeSession.id))
+          : Promise.resolve([]),
+        readSnapshotRows(() => getSupabase()
+          .from('commander_cash_transactions')
+          .select('id, session_id, type, amount, created_at, payment_method, voided_at, notes')
+          .eq('venue_id', targetVenueId)
+          .gte('created_at', day.start)
+          .lt('created_at', day.end)
+          .like('notes', `%${memberTagFor(cleanMemberId)}%`)),
+      ]);
+
+      const deduped = [];
+      const seenIds = new Set();
+      for (const t of sessionTxns || []) {
+        if (!t) continue;
+        if (t.id !== undefined && t.id !== null) {
+          const k = String(t.id);
+          if (seenIds.has(k)) continue;
+          seenIds.add(k);
+        }
+        deduped.push(t);
+      }
+      for (const t of taggedTodayTxns || []) {
+        if (!t) continue;
+        if (!String(t.notes || '').toLowerCase().includes(expectedTagLower)) continue;
+        if (t.id !== undefined && t.id !== null) {
+          const k = String(t.id);
+          if (seenIds.has(k)) continue;
+          seenIds.add(k);
+        }
+        deduped.push(t);
+      }
+
+      const validTxns = deduped.filter(
+        (t) => !t.voided_at && t.type !== 'void' && !isTableChipOp(t) && !String(t.notes || '').startsWith(PROMO_PAYOUT_PREFIX),
+      );
+      const buyIns = validTxns.filter((t) => t.type === 'buy_in' || t.type === 'add_on');
+      const cashOuts = validTxns.filter((t) => t.type === 'cash_out');
+      const totalBought = roundMoney(buyIns.reduce((s, t) => s + (parseFloat(t.amount) || 0), 0));
+      const totalCashed = roundMoney(cashOuts.reduce((s, t) => s + (parseFloat(t.amount) || 0), 0));
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          member_id: cleanMemberId,
+          active_session: activeSession
+            ? {
+                session_id: activeSession.id,
+                table_number: activeSession.table_number ?? null,
+                seat_number: activeSession.seat_number ?? null,
+                status: activeSession.status,
+                started_at: activeSession.started_at ?? null,
+              }
+            : null,
+          total_bought: totalBought,
+          total_cashed: totalCashed,
+          net: roundMoney(totalCashed - totalBought),
+          buy_in_count: buyIns.length,
+        },
+      });
     }
 
     if (session_id) {

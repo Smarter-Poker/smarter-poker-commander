@@ -521,7 +521,7 @@ export default function ArenaLedgerPage() {
                       type="text"
                       value={searchTerm}
                       onChange={(e) => setSearchTerm(e.target.value)}
-                      placeholder="Search Player, Table, Notes, Or ID..."
+                      placeholder="Player, Table, Notes Or ID"
                       aria-label="Search Ledger Entries"
                       className="w-full pl-9 pr-8 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
                     />

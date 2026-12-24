@@ -165,7 +165,7 @@ test('High Contrast draws black fields, white numerals and silver frames on a 19
 
 async function openBuilder(page: Page) {
   await page.setViewportSize({ width: 1100, height: 1500 });
-  await page.goto('/commander/displays?filter=clock');
+  await page.goto('/commander/displays?filter=clock&advanced=1');
   const gallery = page.getByRole('region', { name: 'Preset Gallery' });
   // Keyboard only: focus and press, never click.
   await gallery.getByRole('button', { name: /My Presets/ }).focus();

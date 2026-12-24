@@ -14,7 +14,7 @@ import {
   summarizeMysteryBountyPool,
   drawMysteryBountyEnvelope,
 } from '../../../../src/lib/commander/mysteryBounty';
-import { summarizeMysteryBountyVault } from '../../../../src/lib/commander/tournamentAnalytics';
+import { buildMysteryVaultState, isVaultUnlockedByDirector } from '../../../../src/lib/commander/mysteryVaultState';
 import {
   createServerTimer,
   checkExpectedUpdatedAt,
@@ -36,50 +36,25 @@ function getSupabase() {
   return _supabase;
 }
 
-function buildVaultSummary(tournament, settings, config) {
-  const safeSettings = (settings && typeof settings === 'object' && !Array.isArray(settings)) ? settings : {};
-  const safeConfig = (config && typeof config === 'object' && !Array.isArray(config)) ? config : {};
-  const normalizedTiers = normalizeEnvelopeTiers(safeConfig.tiers || []);
-  const vaultTiers = normalizedTiers.map((t) => ({
-    label: t.label,
-    amount: t.amount,
-    total: t.total_count,
-    drawn: t.drawn_count,
-  }));
-  const payingPlaces = Number(tournament?.paying_places) || 0;
-  const playersRemaining = Number(tournament?.players_remaining) || 0;
-  const isItm = Boolean(
-    safeSettings.mystery_bounty_unlocked
-    || safeConfig.unlocked
-    || (payingPlaces > 0 && playersRemaining > 0 && playersRemaining <= payingPlaces)
+/** Locking takes the "Bounties Are Live" announcement down with it. */
+function withoutUnlockAnnouncement(settings) {
+  const isUnlockNote = (m) => String(m?.id || '').startsWith('mb_unlock_');
+  const clock = settings.clock_state;
+  return {
+    mystery_bounty_unlocked: false,
+    ...(isUnlockNote(settings.current_message) ? { current_message: null } : {}),
+    ...(isUnlockNote(clock?.current_message) ? { clock_state: { ...clock, current_message: null } } : {}),
+  };
+}
+
+// An event configured before activation modes existed carries only
+// active_from_level, so its envelope draw is gated by level. The clock feed and
+// the chest payout default to In The Money; Lock Vault answers by that rule.
+function buildVaultSummary(tournament, settings, config, defaultMode = 'level') {
+  return buildMysteryVaultState(
+    { ...tournament, settings: { ...settings, mystery_bounty: config } },
+    { currentLevel: (Number(tournament?.current_level) || 0) + 1, defaultMode }
   );
-  const explicitMode = safeConfig.activation_mode
-    || safeSettings.mystery_bounty_activation_mode
-    || safeSettings.mystery_bounty_activation_gate
-    || safeSettings.mystery_bounty_activation
-    || null;
-  const activationMode = explicitMode
-    ? String(explicitMode).trim().toLowerCase()
-    : 'level';
-  const currentLevel = (Number(tournament?.current_level) || 0) + 1;
-  const activationLevel = Math.max(1, Math.floor(Number(safeConfig.active_from_level ?? safeSettings.mystery_bounty_activation_level) || 1));
-
-  const rawVault = summarizeMysteryBountyVault(vaultTiers, safeConfig.draws || [], {
-    activationMode,
-    activationLevel,
-    currentLevel,
-    isItm,
-    currentDay: Math.max(1, Number(tournament?.current_day) || 1),
-  });
-
-  if (safeSettings.mystery_bounty_unlocked || safeConfig.unlocked) {
-    return {
-      ...rawVault,
-      isActivated: true,
-      activationLabel: 'Active (Unlocked By Tournament Director)',
-    };
-  }
-  return rawVault;
 }
 
 export default async function handler(req, res) {
@@ -432,6 +407,42 @@ export default async function handler(req, res) {
         created_at: nowIso,
         expires_at: new Date(Date.now() + 120 * 1000).toISOString(),
       };
+    } else if (action === 'lock_vault') {
+      const vault = buildVaultSummary(tournament, existingSettings, currentConfig, 'itm');
+      if (vault.openByRule) {
+        // The knockout payout opens on the event's own rule too, so a lock that
+        // only changed the screens would be a lie.
+        timer.flush();
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'VAULT_OPEN_BY_RULE',
+            message: 'The Vault Opened By Its Own Activation Rule. Change The Activation Rule To Close It',
+          },
+          vault,
+        });
+      }
+      if (!isVaultUnlockedByDirector(existingSettings)) {
+        timer.flush();
+        return res.status(200).json({
+          success: true,
+          data: {
+            tournament_id: tournament.id,
+            updated_at: tournament.updated_at || null,
+            mystery_bounty: summarizeMysteryBountyPool(currentConfig),
+            vault,
+            pull_queue: currentPullQueue,
+          },
+        });
+      }
+      nextUnlocked = false;
+      nextConfig = {
+        ...currentConfig,
+        unlocked: false,
+        locked_at: nowIso,
+        locked_by: actorName,
+        updated_at: nowIso,
+      };
     } else {
       timer.flush();
       return res.status(400).json({
@@ -446,6 +457,7 @@ export default async function handler(req, res) {
       mystery_bounty: nextConfig,
       mystery_bounty_pull_queue: nextPullQueue,
       ...(nextUnlocked ? { mystery_bounty_unlocked: true } : {}),
+      ...(action === 'lock_vault' ? withoutUnlockAnnouncement(existingSettings) : {}),
       ...(latestMysteryReveal ? { latest_mystery_reveal: latestMysteryReveal } : {}),
       ...(nextAnnouncement ? {
         current_message: nextAnnouncement,
@@ -542,7 +554,7 @@ export default async function handler(req, res) {
             ? 'mystery_bounty_draw'
             : (action === 'earn_token'
               ? 'mystery_bounty_earn_token'
-              : (action === 'unlock_vault' ? 'mystery_bounty_unlock_vault' : 'mystery_bounty_configure')),
+              : ({ unlock_vault: 'mystery_bounty_unlock_vault', lock_vault: 'mystery_bounty_lock_vault' }[action] || 'mystery_bounty_configure')),
           category: 'tournament',
         },
         {
@@ -569,7 +581,7 @@ export default async function handler(req, res) {
         draw: drawRecord,
         credited,
         mystery_bounty: summarizeMysteryBountyPool(nextConfig),
-        vault: buildVaultSummary(tournament, nextSettings, nextConfig),
+        vault: buildVaultSummary(tournament, nextSettings, nextConfig, action === 'lock_vault' ? 'itm' : undefined),
         pull_queue: nextPullQueue,
       },
     };

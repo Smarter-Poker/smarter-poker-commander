@@ -152,10 +152,14 @@ describe('bucket scoping', () => {
     expect(rateLimit(signed, opts).ok).toBe(false);
   });
 
+  // 2026-12-20 (RATELIMIT-ONE-COUNTER-PER-CAP-1): this fixture used to put the
+  // caller's address FIRST (`${ip}, 10.0.0.1`), which pinned the bug: the
+  // leftmost X-Forwarded-For value is whatever the client typed. The address
+  // the limiter reads is the one the nearest proxy appended, the LAST one.
   it('falls back to IP when unauthenticated', () => {
     const url = '/api/anon-' + Math.random();
     const opts = { max: 1, windowMs: 60_000 };
-    const ipReq = (ip) => ({ headers: { 'x-forwarded-for': `${ip}, 10.0.0.1` }, url });
+    const ipReq = (ip) => ({ headers: { 'x-forwarded-for': `10.0.0.1, ${ip}` }, url });
     expect(rateLimit(ipReq('1.1.1.1'), opts).ok).toBe(true);
     expect(rateLimit(ipReq('2.2.2.2'), opts).ok).toBe(true);
     expect(rateLimit(ipReq('1.1.1.1'), opts).ok).toBe(false);

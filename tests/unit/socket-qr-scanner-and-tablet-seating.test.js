@@ -225,7 +225,7 @@ describe('3. Full-Suite Operational QR Wiring Contracts', () => {
   it('Members page handles QR snap-open, S740 AAMVA PDF417 direct scan, and ?add_from_id=1 handoff', () => {
     const src = read('pages/commander/members.js');
     expect(src).toContain('HARDWARE_SCAN_EVENT');
-    expect(src).toContain('consumePendingAamvaMember');
+    expect(src).toContain('consumePendingIdScan');
     expect(src).toContain('isDriverLicenseScan');
     expect(src).toContain('setShowScanModal(false)');
     expect(src).toContain('/commander/members/${encodeURIComponent(scanned.id)}');

@@ -519,7 +519,7 @@ export default function ObsBridgePanel({
               {loadingDisplays ? (
                 <option value="">Loading Paired Room TVs...</option>
               ) : displays.length === 0 ? (
-                <option value="">No Paired Room TVs Available</option>
+                <option value="">No Paired TVs</option>
               ) : (
                 displays.map((d) => (
                   <option key={d.device_id} value={d.device_id}>

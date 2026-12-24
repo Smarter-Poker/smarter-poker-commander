@@ -277,26 +277,25 @@ export default function CurrencyReportsPanel({ venueId, date = 'today', variant 
       );
       if (!res.ok) {
         const errJson = await readJson(res).catch(() => null);
-        setActionError(apiError(res, errJson, 'FinCEN Batch Export'));
+        setActionError(apiError(res, errJson, 'CTR Worksheet'));
         return;
       }
       const text = await res.text();
-      const isXml = fmt === 'fincen-xml';
-      const blob = new Blob([isXml ? text : `\uFEFF${text}`], {
-        type: isXml ? 'application/xml;charset=utf-8;' : 'text/csv;charset=utf-8;',
+      const blob = new Blob([`\uFEFF${text}`], {
+        type: 'text/csv;charset=utf-8;',
       });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = isXml ? 'fincen-ctr-batch.xml' : 'fincen-ctr-batch.csv';
+      link.download = 'ctr-worksheet.csv';
       link.style.display = 'none';
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
       setTimeout(() => { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }, 1000);
-      setActionNotice(isXml ? 'FinCEN CTR XML Exported' : 'FinCEN CTR CSV Exported');
+      setActionNotice('CTR Worksheet Exported');
     } catch {
-      setActionError('Could Not Export FinCEN CTR Batch');
+      setActionError('Could Not Export The CTR Worksheet');
     } finally {
       setExportingFormat('');
     }
@@ -355,17 +354,7 @@ export default function CurrencyReportsPanel({ venueId, date = 'today', variant 
                 onClick={() => handleFincenExport('fincen-csv')}
               >
                 {exportingFormat === 'fincen-csv' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-                FinCEN CSV
-              </SatinButton>
-              <SatinButton
-                variant="secondary"
-                size="sm"
-                className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
-                disabled={Boolean(exportingFormat)}
-                onClick={() => handleFincenExport('fincen-xml')}
-              >
-                {exportingFormat === 'fincen-xml' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-                FinCEN XML
+                CTR Worksheet
               </SatinButton>
               {hasEscalations && (
                 <SatinButton
@@ -403,13 +392,13 @@ export default function CurrencyReportsPanel({ venueId, date = 'today', variant 
         </h2>
         {loading && <Loader2 className="w-4 h-4 text-[#F2F7FF] animate-spin" />}
       </div>
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
         {[
           ['CTR Required', day?.ctr],
           ['MTL Entries', day?.mtl],
           ['Structuring Reviews', day?.structuring],
         ].map(([label, value]) => (
-          <div key={label} data-currency-count={label} className="bg-[#040D18] rounded-lg p-3 border border-[#445E77]/60">
+          <div key={label} data-currency-count={label} className="flex flex-wrap items-center justify-between gap-2 sm:block bg-[#040D18] rounded-lg p-3 border border-[#445E77]/60">
             <p className="text-xs text-[#BDD0E2] mb-1">{label}</p>
             <p className="text-lg font-bold text-white">{loading ? '...' : (day ? value : 'Unavailable')}</p>
           </div>
@@ -451,17 +440,7 @@ export default function CurrencyReportsPanel({ venueId, date = 'today', variant 
                 onClick={() => handleFincenExport('fincen-csv')}
               >
                 {exportingFormat === 'fincen-csv' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-                FinCEN CSV
-              </SatinButton>
-              <SatinButton
-                variant="secondary"
-                size="sm"
-                className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
-                disabled={Boolean(exportingFormat) || filings.length === 0}
-                onClick={() => handleFincenExport('fincen-xml')}
-              >
-                {exportingFormat === 'fincen-xml' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-                FinCEN XML
+                CTR Worksheet
               </SatinButton>
               {hasEscalations && (
                 <SatinButton

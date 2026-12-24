@@ -400,6 +400,7 @@ test.describe('signed-in staff pages', () => {
           await expect.soft(header.first(), `${path}: approved header visible`).toBeVisible({ timeout: 5_000 });
           if (route === '/commander/cashier') {
             await expect.soft(page.getByRole('button', { name: 'Close Cashier Station', exact: true }), `${path}: station close control`).toBeVisible({ timeout: 5_000 });
+            await expect.soft(page.locator('[data-page-help]'), `${path}: exactly one station "?"`).toHaveCount(1, { timeout: 5_000 });
           } else {
             await expect.soft(page.locator('[data-page-help]'), `${path}: exactly one painted "?"`).toHaveCount(1, { timeout: 5_000 });
           }
@@ -446,6 +447,7 @@ test.describe('signed-in staff pages', () => {
             await expect.soft(header.first(), `${path}: unlocked image header visible`).toBeVisible({ timeout: 5_000 });
             if (route === '/commander/cashier') {
               await expect.soft(page.getByRole('button', { name: 'Close Cashier Station', exact: true }), `${path}: station close control`).toBeVisible({ timeout: 5_000 });
+              await expect.soft(page.locator('[data-page-help]'), `${path}: unlocked cashier station has exactly one "?"`).toHaveCount(1, { timeout: 5_000 });
               await expectRaisedEdge(page.locator('[data-cashier-station]'), path + ': cashier station bevel and lower shadow');
             } else {
               await expect.soft(page.locator('[data-page-help]'), `${path}: unlocked route has exactly one painted "?"`).toHaveCount(1, { timeout: 5_000 });

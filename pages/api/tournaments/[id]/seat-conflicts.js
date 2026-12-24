@@ -22,9 +22,13 @@ import { logAction } from '../../../../src/lib/commander/audit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { claimOpenSeat } from '../../../../src/lib/commander/tournamentSeating';
 import { rowConflict, countCollisions, isUniqueViolation, conflictError } from '../../../../src/lib/commander/dbErrors';
+import { issueTournamentTicket } from '../../../../src/lib/commander/tournamentTicketToken';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
+import { matchEntrySnapshot } from '../../../../src/lib/commander/tournamentTicket';
+import { seatMovePatch, withoutDealerCheck } from '../../../../src/lib/commander/seatMovePatch';
+import { notifySeatTables, tablesOfMoves } from '../../../../src/lib/commander/seatTableSync';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
@@ -195,17 +199,30 @@ export default async function handler(req, res) {
       }
     }
 
+    const { data: targetRows, error: targetErr } = await getSupabase()
+      .from('commander_tournament_entries')
+      .select('id, status, table_number, seat_number, metadata')
+      .eq('tournament_id', tournamentId)
+      .in('id', targets.map(t => t.entry_id));
+    if (targetErr) throw targetErr;
+    const rowById = new Map((targetRows || []).map(r => [String(r.id), r]));
+
     const resolved = [];
     const failed = [];
     for (const t of targets) {
+      const entry = rowById.get(String(t.entry_id));
+      if (!entry || entry.table_number !== t.from_table || entry.seat_number !== t.from_seat || !LIVE_STATUSES.includes(entry.status)) {
+        failed.push({ entry_id: t.entry_id, player_name: t.player_name, code: 'ENTRY_CHANGED', collision: false, error: 'This Player Changed On Another Device' });
+        continue;
+      }
       // Clear the contested seat first so the atomic claim cannot hand the
       // player back the seat they are sitting in.
-      const { error: clearErr } = await getSupabase()
+      // Whoever they are seated next to has not checked them yet.
+      const { data: cleared, error: clearErr } = await matchEntrySnapshot(getSupabase()
         .from('commander_tournament_entries')
-        .update({ table_number: null, seat_number: null })
+        .update({ table_number: null, seat_number: null, status: 'seated', metadata: withoutDealerCheck(entry.metadata) })
         .eq('id', t.entry_id)
-        .eq('tournament_id', tournamentId)
-        .in('status', LIVE_STATUSES);
+        .eq('tournament_id', tournamentId), entry).select('id').maybeSingle();
 
       // One row's failure must not abort the repair sweep: the remaining
       // conflicts still get cleared.
@@ -220,6 +237,11 @@ export default async function handler(req, res) {
         continue;
       }
 
+      if (!cleared) {
+        failed.push({ entry_id: t.entry_id, player_name: t.player_name, code: 'ENTRY_CHANGED', collision: false, error: 'This Player Changed On Another Device' });
+        continue;
+      }
+
       const seat = await claimOpenSeat(getSupabase(), tournamentId, t.entry_id);
       if (!seat) {
         // Put them back rather than leaving a live player with no seat at all.
@@ -229,7 +251,7 @@ export default async function handler(req, res) {
         // the floor believing the player was put back.
         const { error: restoreErr } = await getSupabase()
           .from('commander_tournament_entries')
-          .update({ table_number: t.from_table, seat_number: t.from_seat })
+          .update({ table_number: t.from_table, seat_number: t.from_seat, status: entry.status, metadata: entry.metadata })
           .eq('id', t.entry_id)
           .eq('tournament_id', tournamentId);
 
@@ -245,6 +267,20 @@ export default async function handler(req, res) {
         continue;
       }
 
+      // Where they came from, for the dealer who is about to check them.
+      const patch = seatMovePatch(entry, { table: seat.table_number, seat: seat.seat_number }, {
+        actor: staff.display_name || staff.name || 'Staff',
+        metadata: { move_reason: 'seat_conflict' },
+      });
+      const { error: flagErr } = await getSupabase()
+        .from('commander_tournament_entries')
+        .update({ status: patch.status, metadata: patch.metadata })
+        .eq('id', t.entry_id)
+        .eq('tournament_id', tournamentId)
+        .eq('table_number', seat.table_number)
+        .eq('seat_number', seat.seat_number);
+      if (flagErr) console.error('[seat-conflicts] move details not written', { entryId: t.entry_id, message: flagErr.message });
+
       resolved.push({
         entry_id: t.entry_id,
         player_name: t.player_name,
@@ -255,6 +291,13 @@ export default async function handler(req, res) {
         chips: t.current_chips
       });
     }
+
+    notifySeatTables({
+      venueId: tournament.venue_id,
+      tournamentId,
+      tables: [...tablesOfMoves(resolved), ...targets.map(t => t.from_table)],
+      reason: 'seat_conflict',
+    });
 
     // Queue seat change cards so the moved players get told where to sit.
     let printJobId = null;
@@ -280,6 +323,7 @@ export default async function handler(req, res) {
         to_table: r.to_table,
         to_seat: r.to_seat,
         chips: r.chips,
+        seat_ticket: issueTournamentTicket({ venueId: tournament.venue_id, tournamentId, entryId: r.entry_id }),
         timestamp: new Date().toISOString()
       }));
 

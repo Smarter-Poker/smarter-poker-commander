@@ -253,7 +253,7 @@ export default async function handler(req, res) {
       const actorFallback =
         row.actor_type === 'staff'
           ? 'Staff'
-          : row.actor_type === 'api' || row.actor_type === 'device'
+          : row.actor_type === 'api' || row.metadata?.access === 'device'
             ? 'Table Tablet'
             : 'System';
       unified.push({

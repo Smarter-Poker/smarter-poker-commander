@@ -161,7 +161,18 @@
   .toolArtwork { width: 48px; height: 48px; }
   .toolCard { padding: .8rem; gap: .65rem; }
   .shortcuts { flex-direction: column; }
-  .reportControlActions { margin-left: 0; }
+  .reportControlPanel, .presetsPanel { padding: .75rem; gap: .5rem; }
+  .reportControlPanel { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .reportControlPanel .reportControlMeta { gap: .25rem .45rem; overflow-wrap: anywhere; }
+  .reportControlPanel .reportControlMeta strong { flex: 1 0 calc(100% - 1.5rem); }
+  .reportControlMeta > span[aria-hidden] { display: none; }
+  .reportControlActions { margin-left: 0; min-width: 0; }
+  .reportControlActions button { min-height: 44px; max-width: 100%; padding-inline: 9px; white-space: normal; }
+  .reportControlActions button svg { flex: none; }
+  .presetsHeader { gap: .6rem; }
+  .presetsHeader .reportControlActions { width: 100%; display: grid; grid-template-columns: 2fr 3fr; }
+  .presetsHeader .reportControlActions button { height: 100%; }
+  .presetsHeader .reportControlActions button:only-child { grid-column: 1 / -1; }
 }
 
 @media print {

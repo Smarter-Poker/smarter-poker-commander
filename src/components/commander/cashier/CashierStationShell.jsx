@@ -1,7 +1,10 @@
-import { X } from 'lucide-react';
+import dynamic from 'next/dynamic';
+import { Lock, Printer, RefreshCw, WifiOff, X } from 'lucide-react';
 import { PageHeaderSlotContext } from '@smarter-poker/commander-shared/components/commander/shared/PageHeaderSlot';
-import { SatinButton } from '../shared/Satin';
+import { SatinButton, SatinPanel } from '../shared/Satin';
 import styles from './CobaltCashier.module.css';
+
+const CashierStationHelp = dynamic(() => import('./CashierStationHelp'), { ssr: false });
 
 const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
 const HERO_640 = `${ASSET_PREFIX}/images/commander/cashier-station/hero-cage-desk-640.webp`;
@@ -16,7 +19,32 @@ export function CashierHeaderSlot({ children }) {
   );
 }
 
-export default function CashierStationShell({ onClose, practice = false, children }) {
+export default function CashierStationShell({
+  onClose,
+  practice = false,
+  stationName = 'Station 01',
+  shiftLabel = '',
+  shiftTone = 'active',
+  drawerLabel = '',
+  pinCached = false,
+  verifiedStaff = null,
+  onLockPin = null,
+  thermalConnected = false,
+  isOffline = false,
+  failedPrintTx = null,
+  reprintingLastReceipt = false,
+  onReprintLastReceipt = null,
+  onDismissFailedPrint = null,
+  networkRetryAttempt = null,
+  retryingNetworkAttempt = false,
+  onRetryNetworkAttempt = null,
+  onDismissNetworkRetry = null,
+  children,
+}) {
+  const resolvedStation = String(stationName || '').trim() || 'Station 01';
+  const resolvedShift = shiftLabel || (practice ? 'Practice Shift' : 'Shift Active');
+  const resolvedTone = practice ? 'practice' : shiftTone;
+
   return (
     <div className={styles.stationOuter} data-practice-station={practice || undefined}>
       <section className={styles.stationFrame} aria-labelledby="cashier-station-title" data-cashier-station="">
@@ -33,24 +61,57 @@ export default function CashierStationShell({ onClose, practice = false, childre
               aria-hidden="true"
               width="1120"
               height="486"
-              fetchPriority="high"
+              {...{ fetchpriority: 'high' }}
               decoding="async"
             />
           </picture>
           <div className={styles.stationTopbar}>
             <span className={styles.stationEyebrow}>Room Tools · Cashier</span>
-            {!practice && onClose && (
-              <SatinButton
-                variant="secondary"
-                size="sm"
-                className={styles.stationClose}
-                onClick={onClose}
-                aria-label="Close Cashier Station"
-                title="Close Cashier Station"
-              >
-                <X size={18} aria-hidden="true" />
-              </SatinButton>
-            )}
+            <div className={styles.stationTopActions}>
+              {isOffline && (
+                <span className={styles.hardwarePill} data-tone="offline" data-testid="cashier-offline-pill">
+                  <WifiOff size={11} aria-hidden="true" />
+                  <span>Offline</span>
+                </span>
+              )}
+              {thermalConnected && (
+                <span className={styles.hardwarePill} data-tone="ready" data-testid="cashier-printer-status-pill">
+                  <Printer size={11} aria-hidden="true" />
+                  <span>Printer Ready</span>
+                </span>
+              )}
+              {pinCached && verifiedStaff && onLockPin && (
+                <div className={styles.pinBanner} data-testid="cashier-pin-cached-banner">
+                  <span className={styles.pinBannerLabel}>
+                    <Lock size={11} aria-hidden="true" />
+                    <span>{`PIN Active: ${verifiedStaff.display_name || verifiedStaff.name || 'Staff'}`}</span>
+                  </span>
+                  <SatinButton
+                    variant="danger"
+                    size="sm"
+                    className={styles.pinLockBtn}
+                    onClick={onLockPin}
+                    aria-label="Lock Cached Staff PIN"
+                    title="Lock Cached Staff PIN"
+                  >
+                    Lock PIN
+                  </SatinButton>
+                </div>
+              )}
+              {!practice && <CashierStationHelp />}
+              {!practice && onClose && (
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  className={styles.stationClose}
+                  onClick={onClose}
+                  aria-label="Close Cashier Station"
+                  title="Close Cashier Station"
+                >
+                  <X size={18} aria-hidden="true" />
+                </SatinButton>
+              )}
+            </div>
           </div>
           <div className={styles.stationTitleBlock}>
             <h1 id="cashier-station-title" className={styles.stationTitle}>
@@ -70,13 +131,106 @@ export default function CashierStationShell({ onClose, practice = false, childre
               <span>Cashier Station</span>
             </h1>
             <p className={styles.stationSubtitle}>Cage Operations, Player Accounts &amp; Transactions</p>
-            <span className={styles.stationShift}>
-              <span className={styles.stationShiftId}>Station 01 · </span>
-              <span className={styles.stationShiftActive}>Shift Active</span>
+            <span className={styles.stationShift} data-shift-tone={resolvedTone} data-testid="cashier-station-shift">
+              <span className={styles.stationShiftId}>{`${resolvedStation} · `}</span>
+              <span className={styles.stationShiftActive}>{resolvedShift}</span>
+              {drawerLabel ? <span className={styles.stationShiftDrawer}>{` · ${drawerLabel}`}</span> : null}
             </span>
           </div>
         </header>
         <div className={styles.stationBody} data-cashier-part="content">
+          {(isOffline || networkRetryAttempt) && (
+            <SatinPanel
+              depth="inset"
+              role="alert"
+              data-testid="cashier-network-recovery-banner"
+              className={styles.recoveryBanner}
+            >
+              <div className={styles.recoveryCopy}>
+                <WifiOff size={16} aria-hidden="true" />
+                <div>
+                  <strong>
+                    {isOffline
+                      ? 'Network Connection Offline'
+                      : `Connection Restored · ${networkRetryAttempt?.label || 'Pending Cage Attempt'}`}
+                  </strong>
+                  <span>
+                    {isOffline
+                      ? 'Active Idempotency Keys Are Preserved. Wait For Connectivity Before Submitting Cage Writes.'
+                      : 'Replay Safely With The Original Idempotency Key So The Patron Is Never Charged Twice.'}
+                  </span>
+                </div>
+              </div>
+              {networkRetryAttempt && !isOffline && onRetryNetworkAttempt && (
+                <div className={styles.recoveryActions}>
+                  <SatinButton
+                    variant="primary"
+                    size="sm"
+                    className="px-3 py-1.5"
+                    disabled={retryingNetworkAttempt}
+                    onClick={onRetryNetworkAttempt}
+                    data-testid="cashier-retry-same-attempt-btn"
+                  >
+                    <RefreshCw size={14} className={retryingNetworkAttempt ? 'animate-spin' : ''} aria-hidden="true" />
+                    {retryingNetworkAttempt ? 'Retrying...' : 'Retry Same Attempt'}
+                  </SatinButton>
+                  {onDismissNetworkRetry && (
+                    <SatinButton
+                      variant="ghost"
+                      size="sm"
+                      className="px-2.5 py-1.5"
+                      onClick={onDismissNetworkRetry}
+                      aria-label="Dismiss Network Retry Banner"
+                    >
+                      <X size={15} aria-hidden="true" />
+                    </SatinButton>
+                  )}
+                </div>
+              )}
+            </SatinPanel>
+          )}
+          {failedPrintTx && onReprintLastReceipt && (
+            <SatinPanel
+              depth="inset"
+              role="status"
+              data-testid="cashier-reprint-recovery-banner"
+              className={styles.recoveryBanner}
+            >
+              <div className={styles.recoveryCopy}>
+                <Printer size={16} aria-hidden="true" />
+                <div>
+                  <strong>Thermal Receipt Did Not Auto-Print</strong>
+                  <span>
+                    {`${failedPrintTx.player_name || 'Patron'} Receipt Is Recorded On The Ledger And Ready To Reprint.`}
+                  </span>
+                </div>
+              </div>
+              <div className={styles.recoveryActions}>
+                <SatinButton
+                  variant="primary"
+                  size="sm"
+                  className="px-3 py-1.5"
+                  disabled={reprintingLastReceipt}
+                  onClick={onReprintLastReceipt}
+                  data-testid="cashier-reprint-last-btn"
+                >
+                  <Printer size={14} aria-hidden="true" />
+                  {reprintingLastReceipt ? 'Reprinting...' : 'Reprint Last Receipt'}
+                </SatinButton>
+                {onDismissFailedPrint && (
+                  <SatinButton
+                    variant="ghost"
+                    size="sm"
+                    className="px-2.5 py-1.5"
+                    onClick={onDismissFailedPrint}
+                    aria-label="Dismiss Reprint Notice"
+                  >
+                    <X size={15} aria-hidden="true" />
+                  </SatinButton>
+                )}
+              </div>
+            </SatinPanel>
+          )}
           {children}
         </div>
       </section>

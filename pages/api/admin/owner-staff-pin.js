@@ -1,5 +1,9 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardUser, verifyManagerSession } from '../../../src/lib/commander/auth';
+import {
+  guardUser,
+  invalidateCommanderStaffCache,
+  verifyManagerSession,
+} from '../../../src/lib/commander/auth';
 import { readSessionCookieFromHeader, verifyPinSession } from '../../../src/lib/auth/pinSession.js';
 import { AuditActions, logAction } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -77,6 +81,12 @@ export default async function handler(req, res) {
       .select('id').maybeSingle();
     if (enrollError) return fail(res, 503, 'Could Not Save The Staff PIN');
     if (!enrolled) return fail(res, 409, 'Staff PIN Already Set Or The Owner Profile Changed');
+
+    invalidateCommanderStaffCache({
+      staffId: owner.id,
+      userId: user.id,
+      venueId: currentVenue,
+    });
 
     await logAction(AuditActions.STAFF_UPDATE, {
       venueId: currentVenue, userId: user.id, staffId: owner.id, targetId: owner.id, targetType: 'commander_staff',

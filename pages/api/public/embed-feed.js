@@ -8,11 +8,15 @@
  * tournament schedules/buy-ins, and active promotions.
  */
 // Auth: PUBLIC — read-only live poker room widget feed (strictly zero PII).
+import { lateRegistrationIsOpen } from '../../../src/lib/commander/registrationWindow';
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { applyRateLimit, provenCallerKey } from '../../../src/lib/apiRateLimit';
+import { countedCaller } from '../../../src/lib/requestPace/sharedAddressRoom.mjs';
+import { EMBED_FEED_LIMIT, EMBED_FEED_ROOM_LIMIT } from '../../../src/lib/requestPace/publicRoomBudget.mjs';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { lookupOutcome, sendLookupFailure } from '../../../src/lib/commander/publicLookup';
 import { mergeLiveTablesWithGames } from '../../../src/lib/commander/liveFloorSource';
+import { readRoomGameCatalog, roomGameKey, roomGameTitles } from '../../../src/lib/commander/roomGameNames';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { comparableHandScore, stripPaidTag } from '../../../src/lib/commander/handScore';
 import { businessDateKey, venueTimeZone } from '../../../src/lib/commander/businessDate';
@@ -57,10 +61,6 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
-}
-
-function normalizeStakesKey(stakes) {
-  return String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
 }
 
 function normalizeGameType(gameType) {
@@ -159,7 +159,10 @@ export function sanitizePublicEmbedPayload({
   highHands = [],
   highHandIntervalMinutes = undefined,
   updatedAt = null,
+  gameCatalog = [],
 } = {}) {
+  // One list per game, keyed the way the desk keys its columns, and named the way the desk names them.
+  const gameKey = (gameType, stakes) => roomGameKey({ game_type: gameType, stakes });
   const safeVenue = venue && typeof venue === 'object'
     ? {
         id: venue.id ?? null,
@@ -181,7 +184,7 @@ export function sanitizePublicEmbedPayload({
   for (const w of waitingRows) {
     const gameType = normalizeGameType(w.game_type);
     const stakes = String(w.stakes || '').trim();
-    const key = `${gameType}::${normalizeStakesKey(stakes)}`;
+    const key = gameKey(gameType, stakes);
     const existing = waitlistByKey.get(key) || {
       game_type: gameType,
       stakes,
@@ -218,7 +221,7 @@ export function sanitizePublicEmbedPayload({
     const maxPlayers = Math.max(2, safeNonNegativeInt(g.max_players, 9));
     const currentPlayers = Math.min(maxPlayers, safeNonNegativeInt(g.current_players, 0));
     const openSeats = Math.max(0, maxPlayers - currentPlayers);
-    const key = `${gameType}::${normalizeStakesKey(stakes)}`;
+    const key = gameKey(gameType, stakes);
     const wl = waitlistByKey.get(key);
     const resolvedTableNumber = g.table_number != null
       ? safeNullableNumber(g.table_number)
@@ -250,7 +253,7 @@ export function sanitizePublicEmbedPayload({
   // Group cash games by (game_type, stakes) including interest-only waitlists.
   const groupedMap = new Map();
   for (const g of sanitizedGames) {
-    const key = `${g.game_type}::${normalizeStakesKey(g.stakes)}`;
+    const key = gameKey(g.game_type, g.stakes);
     const group = groupedMap.get(key) || {
       game_type: g.game_type,
       stakes: g.stakes,
@@ -310,6 +313,9 @@ export function sanitizePublicEmbedPayload({
   const waitlistSummary = Array.from(waitlistByKey.values()).sort(
     (a, b) => b.waiting_count - a.waiting_count
   );
+  // `title` is the room's name for the game ("PLO 2/5/10"); game_type and stakes stay as stored for older embeds.
+  const titles = roomGameTitles([...sanitizedGames, ...cashGames, ...waitlistSummary], gameCatalog);
+  for (const row of [...sanitizedGames, ...cashGames, ...waitlistSummary]) row.title = titles.get(gameKey(row.game_type, row.stakes)) || '';
 
   const rawTournaments = Array.isArray(tournaments) ? tournaments : [];
   const sanitizedTournaments = rawTournaments
@@ -327,7 +333,7 @@ export function sanitizePublicEmbedPayload({
       scheduled_start: t.scheduled_start ? String(t.scheduled_start) : null,
       current_entries: safeNonNegativeInt(t.current_entries, 0),
       players_remaining: safeNonNegativeInt(t.players_remaining, 0),
-      late_reg_open: Boolean(t.late_reg_open),
+      late_reg_open: lateRegistrationIsOpen(t),
     }));
 
   const rawPromotions = Array.isArray(promotions) ? promotions : [];
@@ -402,10 +408,51 @@ export function sanitizePublicEmbedPayload({
   };
 }
 
+const MAX_EMBED_FEED_INFLIGHT = 256;
+const _embedFeedInFlight = new Map();
+
+function cloneEmbedOutcome(val) {
+  if (!val || typeof val !== 'object') return val;
+  if (typeof structuredClone === 'function') {
+    try {
+      return structuredClone(val);
+    } catch {
+      // Fall through to JSON clone
+    }
+  }
+  return JSON.parse(JSON.stringify(val));
+}
+
+async function coalesceEmbedFeedBatch(cacheKey, loader) {
+  const key = String(cacheKey);
+  const existing = _embedFeedInFlight.get(key);
+  if (existing) {
+    return cloneEmbedOutcome(await existing);
+  }
+  if (_embedFeedInFlight.size >= MAX_EMBED_FEED_INFLIGHT) {
+    const oldestKey = _embedFeedInFlight.keys().next().value;
+    if (oldestKey !== undefined) _embedFeedInFlight.delete(oldestKey);
+  }
+  const promise = (async () => {
+    try {
+      return await loader();
+    } finally {
+      if (_embedFeedInFlight.get(key) === promise) {
+        _embedFeedInFlight.delete(key);
+      }
+    }
+  })();
+  _embedFeedInFlight.set(key, promise);
+  return cloneEmbedOutcome(await promise);
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   try {
-    if (!applyRateLimit(req, res, LIMITS.read)) return;
+    // Every embed and desk display of a card room reads this feed from one
+    // address (src/lib/requestPace/publicRoomBudget.mjs).
+    const counted = countedCaller(req, { limit: EMBED_FEED_LIMIT, roomLimit: EMBED_FEED_ROOM_LIMIT }, provenCallerKey(req));
+    if (!applyRateLimit(counted.request, res, counted.limit)) return;
 
     if (req.method !== 'GET') {
       res.setHeader('Allow', ['GET']);
@@ -425,183 +472,218 @@ export default async function handler(req, res) {
       });
     }
 
+    const rawFeedType = Array.isArray(req.query.type)
+      ? req.query.type[0]
+      : (req.query.type ?? (Array.isArray(req.query.feed) ? req.query.feed[0] : req.query.feed));
+    const feedType = String(rawFeedType || 'all').trim().toLowerCase().slice(0, 32) || 'all';
+
     const supabase = getSupabase();
-    const lookbackIso = liveFreshCutoffIso();
 
-    const [
-      venueRes,
-      gamesRes,
-      waitlistRes,
-      liveTournamentsRes,
-      upcomingTournamentsRes,
-      promotionsRes,
-      tablesRes,
-      settingsRes,
-      sessionsRes,
-      jackpotsRes,
-      highHandsRes,
-    ] = await Promise.all([
-      supabase
-        .from('poker_venues')
-        .select('id, name, city, state, logo_url, timezone, is_active, is_suppressed, canonical_venue_id')
-        .eq('id', venueId)
-        .maybeSingle(),
-      supabase
-        .from('commander_games')
-        .select('id, table_id, game_type, stakes, status, current_players, max_players, min_buyin, max_buyin, is_must_move')
-        .eq('venue_id', venueId)
-        .in('status', ['waiting', 'running'])
-        .gte('created_at', lookbackIso)
-        .order('created_at', { ascending: false })
-        .limit(100),
-      supabase
-        .from('commander_waitlist')
-        .select('id, game_type, stakes, status, estimated_wait_minutes')
-        .eq('venue_id', venueId)
-        .in('status', ['waiting', 'called'])
-        .gte('created_at', lookbackIso)
-        .limit(500),
-      // Active / in-flight tournaments (including multi-day Day-2 events started >24h ago)
-      supabase
-        .from('commander_tournaments')
-        .select('id, name, tournament_type, variant, status, buyin_amount, buyin_fee, guaranteed_pool, starting_chips, scheduled_start, current_entries, players_remaining, late_reg_open, settings')
-        .eq('venue_id', venueId)
-        .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
-        .is('settings->>test_batch', null)
-        .in('status', ['running', 'paused', 'final_table'])
-        .order('scheduled_start', { ascending: true })
-        .limit(25),
-      // Upcoming / registration tournaments within lookback window
-      supabase
-        .from('commander_tournaments')
-        .select('id, name, tournament_type, variant, status, buyin_amount, buyin_fee, guaranteed_pool, starting_chips, scheduled_start, current_entries, players_remaining, late_reg_open, settings')
-        .eq('venue_id', venueId)
-        .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
-        .is('settings->>test_batch', null)
-        .in('status', ['scheduled', 'registration'])
-        .gte('scheduled_start', lookbackIso)
-        .order('scheduled_start', { ascending: true })
-        .limit(25),
-      supabase
-        .from('commander_promotions')
-        .select('id, name, description, promotion_type, prize_type, prize_value, prize_description, start_date, end_date, start_time, end_time, days_of_week, is_featured, is_active, status, settings')
-        .eq('venue_id', venueId)
-        .eq('status', 'active')
-        .order('is_featured', { ascending: false })
-        .limit(25),
-      supabase
-        .from('commander_tables')
-        .select('id, table_number, status, game_type, stakes, max_seats, mode')
-        .eq('venue_id', venueId)
-        .limit(200),
-      supabase
-        .from('commander_venue_settings')
-        .select('desk_customization')
-        .eq('venue_id', venueId)
-        .maybeSingle(),
-      supabase
-        .from('commander_table_sessions')
-        .select('id, table_number, status')
-        .eq('venue_id', venueId)
-        .in('status', ['active', 'paused', 'meal_break'])
-        .limit(500),
-      supabase
-        .from('commander_progressive_jackpots')
-        .select('id, name, current_amount, seed_amount, status')
-        .eq('venue_id', venueId)
-        .eq('status', 'active')
-        .limit(10),
-      supabase
-        .from('commander_high_hands')
-        .select('id, hand_rank, notes, cards, prize_amount, table_number, created_at, verified_at')
-        .eq('venue_id', venueId)
-        .not('verified_at', 'is', null)
-        .gte('created_at', lookbackIso)
-        .order('created_at', { ascending: false })
-        .limit(20),
-    ]);
+    const coalesced = await coalesceEmbedFeedBatch(`${venueId}:${feedType}`, async () => {
+      const lookbackIso = liveFreshCutoffIso();
+      const batchResults = await Promise.all([
+        supabase
+          .from('poker_venues')
+          .select('id, name, city, state, logo_url, timezone, is_active, is_suppressed, canonical_venue_id')
+          .eq('id', venueId)
+          .maybeSingle(),
+        supabase
+          .from('commander_games')
+          .select('id, table_id, game_type, stakes, status, current_players, max_players, min_buyin, max_buyin, is_must_move')
+          .eq('venue_id', venueId)
+          .in('status', ['waiting', 'running'])
+          .gte('created_at', lookbackIso)
+          .order('created_at', { ascending: false })
+          .limit(100),
+        supabase
+          .from('commander_waitlist')
+          .select('id, game_type, stakes, status, estimated_wait_minutes')
+          .eq('venue_id', venueId)
+          .in('status', ['waiting', 'called'])
+          .gte('created_at', lookbackIso)
+          .limit(500),
+        // Active / in-flight tournaments (including multi-day Day-2 events started >24h ago)
+        supabase
+          .from('commander_tournaments')
+          .select('id, name, tournament_type, variant, status, buyin_amount, buyin_fee, guaranteed_pool, starting_chips, scheduled_start, current_entries, players_remaining, late_reg_open, late_registration_levels, current_level, blind_structure, settings')
+          .eq('venue_id', venueId)
+          .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
+          .is('settings->>test_batch', null)
+          .in('status', ['running', 'paused', 'final_table'])
+          .order('scheduled_start', { ascending: true })
+          .limit(25),
+        // Upcoming / registration tournaments within lookback window
+        supabase
+          .from('commander_tournaments')
+          .select('id, name, tournament_type, variant, status, buyin_amount, buyin_fee, guaranteed_pool, starting_chips, scheduled_start, current_entries, players_remaining, late_reg_open, late_registration_levels, current_level, blind_structure, settings')
+          .eq('venue_id', venueId)
+          .or('broadcast_to_smarter.is.null,broadcast_to_smarter.eq.true')
+          .is('settings->>test_batch', null)
+          .in('status', ['scheduled', 'registration'])
+          .gte('scheduled_start', lookbackIso)
+          .order('scheduled_start', { ascending: true })
+          .limit(25),
+        supabase
+          .from('commander_promotions')
+          .select('id, name, description, promotion_type, prize_type, prize_value, prize_description, start_date, end_date, start_time, end_time, days_of_week, is_featured, is_active, status, settings')
+          .eq('venue_id', venueId)
+          .eq('status', 'active')
+          .order('is_featured', { ascending: false })
+          .limit(25),
+        supabase
+          .from('commander_tables')
+          .select('id, table_number, status, game_type, stakes, max_seats, mode')
+          .eq('venue_id', venueId)
+          .limit(200),
+        supabase
+          .from('commander_venue_settings')
+          .select('table_house_rules:desk_customization->tc_config->table_house_rules')
+          .eq('venue_id', venueId)
+          .maybeSingle(),
+        supabase
+          .from('commander_table_sessions')
+          .select('id, table_number, status')
+          .eq('venue_id', venueId)
+          .in('status', ['active', 'paused', 'meal_break'])
+          .limit(500),
+        supabase
+          .from('commander_progressive_jackpots')
+          .select('id, name, current_amount, seed_amount, status')
+          .eq('venue_id', venueId)
+          .eq('status', 'active')
+          .limit(10),
+        supabase
+          .from('commander_high_hands')
+          .select('id, hand_rank, notes, cards, prize_amount, table_number, created_at, verified_at')
+          .eq('venue_id', venueId)
+          .not('verified_at', 'is', null)
+          .gte('created_at', lookbackIso)
+          .order('created_at', { ascending: false })
+          .limit(20),
+        // The room's own game names (short_code, name, stakes only); a failed read answers [].
+        readRoomGameCatalog(supabase, venueId),
+      ]);
 
-    const { data: venue, error: venueError } = venueRes;
-    const { data: games, error: gamesError } = gamesRes;
-    const { data: waitlist, error: waitlistError } = waitlistRes;
-    const { data: liveTournaments, error: liveTournamentsError } = liveTournamentsRes;
-    const { data: upcomingTournaments, error: upcomingTournamentsError } = upcomingTournamentsRes;
-    const { data: promotions, error: promotionsError } = promotionsRes;
-    const { data: tables, error: tablesError } = tablesRes;
-    const { data: settingsRow, error: settingsError } = settingsRes;
-    const { data: activeSessions, error: sessionsError } = sessionsRes;
-    const { data: jackpots, error: jackpotsError } = jackpotsRes;
-    const { data: highHands, error: highHandsError } = highHandsRes;
+      const [
+        venueRes,
+        gamesRes,
+        waitlistRes,
+        liveTournamentsRes,
+        upcomingTournamentsRes,
+        promotionsRes,
+        tablesRes,
+        settingsRes,
+        sessionsRes,
+        jackpotsRes,
+        highHandsRes,
+        gameCatalog,
+      ] = batchResults;
 
-    const outcome = lookupOutcome({ error: venueError, record: venue, noun: 'Venue' });
-    if (sendLookupFailure(res, outcome)) return;
-    if (!isPublicVenueRow(venue)) {
-      return res.status(404).json({
-        success: false,
-        error: { code: 'NOT_FOUND', message: 'Venue Not Found' },
+      const { data: venue, error: venueError } = venueRes;
+      const { data: games, error: gamesError } = gamesRes;
+      const { data: waitlist, error: waitlistError } = waitlistRes;
+      const { data: liveTournaments, error: liveTournamentsError } = liveTournamentsRes;
+      const { data: upcomingTournaments, error: upcomingTournamentsError } = upcomingTournamentsRes;
+      const { data: promotions, error: promotionsError } = promotionsRes;
+      const { data: tables, error: tablesError } = tablesRes;
+      const { data: settingsRow, error: settingsError } = settingsRes;
+      const { data: activeSessions, error: sessionsError } = sessionsRes;
+      const { data: jackpots, error: jackpotsError } = jackpotsRes;
+      const { data: highHands, error: highHandsError } = highHandsRes;
+
+      const outcome = lookupOutcome({ error: venueError, record: venue, noun: 'Venue' });
+      if (outcome.kind !== 'ok') {
+        return { kind: 'lookup_failure', outcome };
+      }
+      if (!isPublicVenueRow(venue)) {
+        return {
+          status: 404,
+          publicCache: false,
+          payload: {
+            success: false,
+            error: { code: 'NOT_FOUND', message: 'Venue Not Found' },
+          },
+        };
+      }
+
+      const coreErrors = [
+        gamesError,
+        waitlistError,
+        liveTournamentsError,
+        upcomingTournamentsError,
+        promotionsError,
+        tablesError,
+        settingsError,
+        sessionsError,
+        jackpotsError,
+        highHandsError,
+      ].filter(Boolean);
+      if (coreErrors.length > 0) {
+        throw coreErrors[0];
+      }
+
+      const tournamentById = new Map();
+      for (const t of [...(liveTournaments || []), ...(upcomingTournaments || [])]) {
+        if (!isPublicTournamentRow(t)) continue;
+        const pubTournament = stripTournamentInternalFields(t);
+        const key = pubTournament.id != null ? String(pubTournament.id) : `${pubTournament.name || ''}:${pubTournament.scheduled_start || ''}`;
+        if (!tournamentById.has(key)) tournamentById.set(key, pubTournament);
+      }
+      const tournaments = Array.from(tournamentById.values())
+        .sort((a, b) => {
+          const aTime = a.scheduled_start ? Date.parse(a.scheduled_start) : 0;
+          const bTime = b.scheduled_start ? Date.parse(b.scheduled_start) : 0;
+          return (Number.isFinite(aTime) ? aTime : 0) - (Number.isFinite(bTime) ? bTime : 0);
+        })
+        .slice(0, 25);
+
+      const liveGames = mergeLiveTablesWithGames(tables || [], activeSessions || [], games || []);
+
+      const rawTableHouseRules =
+        settingsRow?.table_house_rules ||
+        settingsRow?.desk_customization?.tc_config?.table_house_rules ||
+        {};
+
+      const venueTodayKey = businessDateKey(new Date(), venueTimeZone(venue));
+      const activePromotions = (promotions || []).filter((p) => {
+        if (p.is_active === false) return false;
+        if (p.start_date && String(p.start_date).slice(0, 10) > venueTodayKey) return false;
+        if (p.end_date && String(p.end_date).slice(0, 10) < venueTodayKey) return false;
+        return true;
       });
-    }
 
-    const coreErrors = [
-      gamesError,
-      waitlistError,
-      liveTournamentsError,
-      upcomingTournamentsError,
-      promotionsError,
-      tablesError,
-      settingsError,
-      sessionsError,
-      jackpotsError,
-      highHandsError,
-    ].filter(Boolean);
-    if (coreErrors.length > 0) {
-      throw coreErrors[0];
-    }
+      const payload = sanitizePublicEmbedPayload({
+        venue,
+        games: liveGames,
+        waitlist: waitlist || [],
+        tournaments,
+        promotions: activePromotions,
+        tables: tables || [],
+        tableHouseRules: rawTableHouseRules,
+        jackpots: jackpots || [],
+        highHands: highHands || [],
+        gameCatalog,
+      });
 
-    const tournamentById = new Map();
-    for (const t of [...(liveTournaments || []), ...(upcomingTournaments || [])]) {
-      if (!isPublicTournamentRow(t)) continue;
-      const pubTournament = stripTournamentInternalFields(t);
-      const key = pubTournament.id != null ? String(pubTournament.id) : `${pubTournament.name || ''}:${pubTournament.scheduled_start || ''}`;
-      if (!tournamentById.has(key)) tournamentById.set(key, pubTournament);
-    }
-    const tournaments = Array.from(tournamentById.values())
-      .sort((a, b) => {
-        const aTime = a.scheduled_start ? Date.parse(a.scheduled_start) : 0;
-        const bTime = b.scheduled_start ? Date.parse(b.scheduled_start) : 0;
-        return (Number.isFinite(aTime) ? aTime : 0) - (Number.isFinite(bTime) ? bTime : 0);
-      })
-      .slice(0, 25);
-
-    const liveGames = mergeLiveTablesWithGames(tables || [], activeSessions || [], games || []);
-
-    const rawTableHouseRules = settingsRow?.desk_customization?.tc_config?.table_house_rules || {};
-
-    const venueTodayKey = businessDateKey(new Date(), venueTimeZone(venue));
-    const activePromotions = (promotions || []).filter((p) => {
-      if (p.is_active === false) return false;
-      if (p.start_date && String(p.start_date).slice(0, 10) > venueTodayKey) return false;
-      if (p.end_date && String(p.end_date).slice(0, 10) < venueTodayKey) return false;
-      return true;
+      return {
+        status: 200,
+        publicCache: true,
+        payload: {
+          success: true,
+          data: payload,
+        },
+      };
     });
 
-    const payload = sanitizePublicEmbedPayload({
-      venue,
-      games: liveGames,
-      waitlist: waitlist || [],
-      tournaments,
-      promotions: activePromotions,
-      tables: tables || [],
-      tableHouseRules: rawTableHouseRules,
-      jackpots: jackpots || [],
-      highHands: highHands || [],
-    });
+    if (coalesced.kind === 'lookup_failure') {
+      sendLookupFailure(res, coalesced.outcome);
+      return;
+    }
 
-    res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');
-    return res.status(200).json({
-      success: true,
-      data: payload,
-    });
+    if (coalesced.publicCache) {
+      res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');
+    }
+    return res.status(coalesced.status).json(coalesced.payload);
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[public/embed-feed] API error:', err?.message || err);

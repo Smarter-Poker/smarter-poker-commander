@@ -5,14 +5,20 @@ import { useConfirmationClub } from '../../../lib/commander/clubConfirmation';
  * Uses canonical payment methods from src/lib/commander/paymentMethods.
  */
 import { useState, useEffect } from 'react';
-import { Banknote, DollarSign, Users, Layers, ArrowDownLeft, ArrowUpRight, Lock, CheckCircle2, Loader2, X } from 'lucide-react';
-import { SatinButton, SatinChip, SatinPanel, useDialogFocus } from '../shared/Satin';
+import { Banknote, DollarSign, Users, Layers, ArrowDownLeft, ArrowUpRight, Lock, CheckCircle2, Loader2, ShieldAlert, X } from 'lucide-react';
+import { SatinButton, SatinChip, SatinDialog, SatinPanel } from '../shared/Satin';
 import { SatinInput } from '../shared/SatinForms';
 import dlg from './CashierDialogs.module.css';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { realMemberId } from '../../../lib/commander/cashierFlow';
+import { isMemberIdExpired } from '../../../lib/commander/memberIdExpired';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
+import { useTitle31Watch } from './useTitle31Watch';
+import CashierTitle31Notices from './CashierTitle31Notices';
+
+const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
+const STATION_ART_ROOT = `${ASSET_PREFIX}/images/commander/cashier-station`;
 
 const CASH_OUT_QUICK_AMOUNTS = [100, 200, 300, 500, 1000, 2000];
 const TABLE_CHIP_QUICK_AMOUNTS = [500, 1000, 2000, 5000, 10000, 25000];
@@ -27,6 +33,7 @@ const MODE_CONFIG = {
     quickAmounts: CASH_OUT_QUICK_AMOUNTS,
     defaultMethod: 'cash',
     isTableOp: false,
+    art: 'tool-cash-out-chips.webp',
   },
   chip_fill: {
     title: 'Table Chip Fill',
@@ -37,6 +44,7 @@ const MODE_CONFIG = {
     quickAmounts: TABLE_CHIP_QUICK_AMOUNTS,
     defaultMethod: 'chips',
     isTableOp: true,
+    art: 'daily-cage-drawer.webp',
   },
   table_credit: {
     title: 'Table Chip Credit',
@@ -47,13 +55,17 @@ const MODE_CONFIG = {
     quickAmounts: TABLE_CHIP_QUICK_AMOUNTS,
     defaultMethod: 'chips',
     isTableOp: true,
+    art: 'daily-cage-drawer.webp',
   },
 };
 
 export default function CageOperationModal({
   mode,
   venueId,
+  businessDate = '',
   selectedPlayer,
+  activeSession = null,
+  payoutDualCustodyThreshold = 5000,
   onFindPlayer,
   onClose,
   onSubmit,
@@ -62,11 +74,8 @@ export default function CageOperationModal({
   verifiedStaff = null,
   onLockPin,
 }) {
-  // The page owns Escape: it closes the windows in order.
-  const sheetRef = useDialogFocus({ disableEscape: true });
   const club = useConfirmationClub();
   const cfg = MODE_CONFIG[mode] || MODE_CONFIG.cash_out;
-  const ModeIcon = cfg.Icon;
 
   const [amount, setAmount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState(cfg.defaultMethod);
@@ -80,7 +89,8 @@ export default function CageOperationModal({
     setPaymentMethod(cfg.defaultMethod);
     setNotes('');
     setRunnerName('');
-  }, [mode, cfg.defaultMethod]);
+    setTableNumber(!cfg.isTableOp && activeSession?.table_number ? String(activeSession.table_number) : '');
+  }, [mode, cfg.defaultMethod, cfg.isTableOp, activeSession?.table_number]);
 
   useEffect(() => {
     if (!venueId) return;
@@ -101,7 +111,35 @@ export default function CageOperationModal({
 
   const parsedAmount = parseFloat(amount);
   const parsedTable = parseInt(tableNumber, 10);
-  const canSubmit = Number.isFinite(parsedAmount) && parsedAmount > 0 && (!cfg.isTableOp || (Number.isInteger(parsedTable) && parsedTable > 0));
+  const memberId = realMemberId(selectedPlayer);
+  const { title31Row, title31Unconfirmed, title31UnlinkedTotal } = useTitle31Watch({
+    venueId: !cfg.isTableOp ? venueId : null,
+    businessDate,
+    selectedPlayer: !cfg.isTableOp ? selectedPlayer : null,
+  });
+
+  const cashOutPortion = !cfg.isTableOp && paymentMethod === 'cash' && Number.isFinite(parsedAmount) && parsedAmount > 0
+    ? parsedAmount
+    : 0;
+  const projectedCashOut = cashOutPortion > 0
+    ? Math.round((Number(title31Row?.cash_out || 0) + cashOutPortion) * 100) / 100
+    : 0;
+  const idExpired = Boolean(selectedPlayer && isMemberIdExpired(selectedPlayer));
+  const ctrReached = cashOutPortion > 0 && projectedCashOut >= 10000;
+  const ctrBlockedReason = ctrReached
+    ? (!memberId
+      ? 'Title 31 CTR ($10,000+) Requires A Verified Member Profile Before Cash Payout'
+      : idExpired
+        ? 'Title 31 CTR ($10,000+) Blocked: Member Government ID Is Expired'
+        : '')
+    : '';
+  const mtlReached = !ctrReached && cashOutPortion > 0 && projectedCashOut >= 3000;
+  const needsPayoutDualCustody = !cfg.isTableOp && Number.isFinite(parsedAmount)
+    && parsedAmount >= (Number.isFinite(Number(payoutDualCustodyThreshold)) ? Number(payoutDualCustodyThreshold) : 5000);
+
+  const canSubmit = Number.isFinite(parsedAmount) && parsedAmount > 0
+    && (!cfg.isTableOp || (Number.isInteger(parsedTable) && parsedTable > 0))
+    && !ctrBlockedReason;
 
   const handleConfirm = () => {
     if (!canSubmit || actionLoading) return;
@@ -118,41 +156,76 @@ export default function CageOperationModal({
       // The member card the name above belongs to, by id. Never for a table
       // operation, a walk-up or a waitlist-only row: those have no member card.
       ...(!cfg.isTableOp && realMemberId(selectedPlayer) ? { member_id: realMemberId(selectedPlayer) } : {}),
+      ...(!cfg.isTableOp && activeSession?.session_id ? { session_id: activeSession.session_id } : {}),
       notes: notes.trim() || null,
     });
   };
 
   return (
-    <div className={`fixed inset-0 z-50 ${dlg.scrim}`} onClick={onClose}>
-      <div ref={sheetRef} role="dialog" aria-modal="true" aria-label={cfg.title} tabIndex={-1} className={`cmd-satin-sheet ${dlg.sheet} ${dlg.sheetWide}`} onClick={e => e.stopPropagation()}>
-        <div className={dlg.head}>
-          <div className={dlg.headText}>
-            <span className={dlg.headIcon} aria-hidden="true"><ModeIcon size={21} /></span>
-            <div>
-              <h3 className={dlg.title}>{cfg.title}</h3>
-              <p className={dlg.subtitle}>{cfg.subtitle}</p><p className={`normal-case ${dlg.subtitle}`}>{club.name}</p>
-            </div>
+    <SatinDialog
+      id="cashier-cage-operation"
+      onDismiss={onClose}
+      disableEscape
+      label={cfg.title}
+      className={`fixed inset-0 ${dlg.scrim}`}
+      sheetClassName={`${dlg.sheet} ${dlg.sheetWide}`}
+    >
+      <div className={dlg.head}>
+        <div className={dlg.headText}>
+          <img
+            src={`${STATION_ART_ROOT}/${cfg.art}`}
+            alt=""
+            aria-hidden="true"
+            width="46"
+            height="46"
+            decoding="async"
+            className={dlg.headArt}
+            style={{ mixBlendMode: 'screen' }}
+          />
+          <div>
+            <h3 className={dlg.title}>{cfg.title}</h3>
+            <p className={dlg.subtitle}>{cfg.subtitle}</p><p className={`normal-case ${dlg.subtitle}`}>{club.name}</p>
           </div>
-          <SatinButton variant="secondary" size="lg" onClick={onClose} aria-label="Close Modal" className={dlg.close}>
-            <X size={20} aria-hidden="true" />
-          </SatinButton>
         </div>
+        <SatinButton variant="secondary" size="lg" onClick={onClose} aria-label="Close Modal" className={dlg.close}>
+          <X size={20} aria-hidden="true" />
+        </SatinButton>
+      </div>
 
         <div className={`${dlg.body} ${dlg.split}`}>
           <div className={`${dlg.stack} ${dlg.splitLead}`}>
             {/* Player Strip (Cash-Out) or Table Picker (Fill / Credit) */}
             {!cfg.isTableOp ? (
-              <SatinPanel depth="inset" className={dlg.player}>
-                <span className={dlg.avatar} aria-hidden="true"><Users className="w-5 h-5" /></span>
-                <div className={dlg.playerCopy}>
-                  <span className={dlg.playerName}>
-                    {selectedPlayer?.player_name || 'Walk-Up Player'}
-                  </span>
-                </div>
-                <SatinButton variant="secondary" onClick={onFindPlayer} className={dlg.touch}>
-                  {selectedPlayer ? 'Change Player' : 'Find Player'}
-                </SatinButton>
-              </SatinPanel>
+              <>
+                <SatinPanel depth="inset" className={dlg.player}>
+                  <span className={dlg.avatar} aria-hidden="true"><Users className="w-5 h-5" /></span>
+                  <div className={dlg.playerCopy}>
+                    <span className={dlg.playerName}>
+                      {selectedPlayer?.player_name || 'Walk-Up Player'}
+                    </span>
+                    {activeSession && (activeSession.table_number || activeSession.total_bought_in > 0) && (
+                      <span className={dlg.playerMeta} data-testid="cashier-cashout-active-seat">
+                        {[
+                          activeSession.table_number
+                            ? `Table #${activeSession.table_number}${activeSession.seat_number ? ` · Seat #${activeSession.seat_number}` : ''}`
+                            : '',
+                          activeSession.total_bought_in > 0
+                            ? `Session In: $${Number(activeSession.total_bought_in).toLocaleString()}`
+                            : '',
+                        ].filter(Boolean).join(' · ')}
+                      </span>
+                    )}
+                  </div>
+                  <SatinButton variant="secondary" onClick={onFindPlayer} className={dlg.touch}>
+                    {selectedPlayer ? 'Change Player' : 'Find Player'}
+                  </SatinButton>
+                </SatinPanel>
+                <CashierTitle31Notices
+                  title31Row={title31Row}
+                  title31Unconfirmed={title31Unconfirmed}
+                  title31UnlinkedTotal={title31UnlinkedTotal}
+                />
+              </>
             ) : (
               <div className={dlg.group}>
                 <p className={dlg.label}>
@@ -285,6 +358,46 @@ export default function CageOperationModal({
             />
           </div>
 
+          {ctrBlockedReason && (
+            <div role="alert" data-testid="cashier-ctr-id-block" className={`${dlg.notice} ${dlg.noticeDanger}`}>
+              <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span className={dlg.noticeDangerText}>{ctrBlockedReason}</span>
+            </div>
+          )}
+
+          {ctrReached && !ctrBlockedReason && (
+            <div role="status" data-testid="cashier-ctr-ready-notice" className={`${dlg.notice} ${dlg.noticeDanger}`}>
+              <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <div>
+                <p className={dlg.noticeTitle}>Title 31 CTR Filing Threshold Reached ($10,000+)</p>
+                <p className={dlg.noticeCopy}>
+                  {`Projected 24h Cash Out: $${projectedCashOut.toLocaleString()}. Confirm Patron Government ID And Taxpayer ID Before Paying Out.`}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {mtlReached && (
+            <div role="status" data-testid="cashier-mtl-warning" className={dlg.notice}>
+              <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <div>
+                <p className={dlg.noticeTitle}>Title 31 Multiple Transaction Log ($3,000+) Reached</p>
+                <p className={dlg.noticeCopy}>
+                  {`Projected 24h Cash Out: $${projectedCashOut.toLocaleString()}. Verify Patron Photo ID For The Room Log.`}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {needsPayoutDualCustody && (
+            <div role="status" data-testid="cashier-payout-dual-custody-notice" className={dlg.notice}>
+              <Lock className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span className={dlg.noticeCopy}>
+                {`Dual-Custody Co-Sign Active: Manager Or Owner PIN Required For Cash-Out From $${Number(payoutDualCustodyThreshold || 5000).toLocaleString()}.`}
+              </span>
+            </div>
+          )}
+
           {/* PIN Cached Indicator & Submit */}
           <div className={dlg.submitBlock}>
             {isPinCached && (
@@ -320,7 +433,6 @@ export default function CageOperationModal({
             </SatinButton>
           </div>
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }

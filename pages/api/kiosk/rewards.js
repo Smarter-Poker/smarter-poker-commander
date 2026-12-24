@@ -21,6 +21,7 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { trustedClientAddress } from '../../../src/lib/trustedClientAddress';
 import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
 import { lookupVenueMemberByScan, checkMemberScanEligibility, parseScanPayload } from '../../../src/lib/commander/memberQrLookup';
 import { loadPlayerRewardActivity } from '../../../src/lib/commander/playerRewardActivity';
@@ -179,8 +180,7 @@ export default async function handler(req, res) {
   const token = parseScanPayload(req.body?.qr_code);
   if (!token || token.length > 300) return res.status(400).json({ success: false, error: 'Scan Your Player QR Card' });
   if (action === 'redeem') {
-    const fwd = req.headers['x-forwarded-for'];
-    const ip = fwd ? String(fwd).split(',')[0].trim() : req.socket?.remoteAddress || '0';
+    const ip = trustedClientAddress(req);
     if (!checkMemoryRateLimit(`kiosk-rewards:${ip}`, 15, 60000)?.allowed) {
       return res.status(429).json({ success: false, error: 'Too Many Requests' });
     }

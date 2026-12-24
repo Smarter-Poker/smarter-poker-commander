@@ -9,6 +9,7 @@
  *  - Accurate commander.smarter.poker/commander/login + Email/SSO/Quick-PIN sign-in steps
  *  - Auto-selects iPad vs Android tab from navigator.userAgent; zero emojis (Lucide icons only)
  */
+import { copyText } from '../../src/lib/commander/copyText';
 import { useQrImage } from '../../src/lib/commander/useQrImage';
 import { useState, useEffect } from 'react';
 import Head from 'next/head';
@@ -137,7 +138,7 @@ export default function CommanderInstall() {
   const [installOutcome, setInstallOutcome] = useState('');
   const [selectedStation, setSelectedStation] = useState(STATION_TARGETS[0]);
   const [origin, setOrigin] = useState('https://commander.smarter.poker');
-  const [copiedStation, setCopiedStation] = useState(false);
+  const [stationCopy, setStationCopy] = useState(null);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -194,6 +195,12 @@ export default function CommanderInstall() {
 
   const stationUrl = `${origin}${selectedStation.path}`;
   const qrImageUrl = useQrImage(stationUrl);
+  const copiedStation = stationCopy?.url === stationUrl && stationCopy.ok;
+  useEffect(() => {
+    if (!stationCopy?.ok) return;
+    const timer = setTimeout(() => setStationCopy(null), 2000);
+    return () => clearTimeout(timer);
+  }, [stationCopy]);
 
   const currentSteps = STEPS[tab];
 
@@ -329,7 +336,7 @@ export default function CommanderInstall() {
                 <SatinButton variant={selectedStation.id === station.id ? 'primary' : 'secondary'}
                   type="button"
                   key={station.id}
-                  onClick={() => setSelectedStation(station)}
+                  onClick={() => { setStationCopy(null); setSelectedStation(station); }}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
                     selectedStation.id === station.id
                       ? 'border-[#1054AE] text-white'
@@ -354,14 +361,13 @@ export default function CommanderInstall() {
                 <p className="text-sm font-bold text-white">{selectedStation.label}</p>
                 <p className="text-xs text-[#BDD0E2]">{selectedStation.desc}</p>
                 <p className="text-xs text-[#F2F7FF] font-mono break-all">{stationUrl}</p>
+                {stationCopy?.url === stationUrl && !stationCopy.ok && (
+                  <p role="alert" className="text-sm">Copy Blocked. Select The Station URL Above.</p>
+                )}
                 <div className="flex flex-wrap justify-center sm:justify-start gap-2 pt-1">
                   <SatinButton variant="secondary"
                     type="button"
-                    onClick={() => {
-                      navigator.clipboard.writeText(stationUrl).catch(() => {});
-                      setCopiedStation(true);
-                      setTimeout(() => setCopiedStation(false), 2000);
-                    }}
+                    onClick={async () => setStationCopy({ url: stationUrl, ok: await copyText(stationUrl) })}
                     className="px-3 py-1.5 rounded-lg hover:bg-[#1B3753] text-white text-xs font-semibold inline-flex items-center gap-1.5"
                   >
                     {copiedStation ? <Check className="w-3.5 h-3.5 text-[#F2F7FF]" /> : <Copy className="w-3.5 h-3.5" />}

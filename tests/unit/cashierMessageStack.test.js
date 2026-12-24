@@ -9,7 +9,8 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { MESSAGE_STACK_CAP, SUCCESS_MESSAGE_MS, dismissCashierMessage, expireCashierMessages, isStickyMessage, nextCashierMessageExpiry, pushCashierMessage } from '../../src/lib/commander/cashierFlow';
+import { MESSAGE_STACK_CAP, SUCCESS_MESSAGE_MS, dismissCashierMessage, isStickyMessage, pushCashierMessage } from '../../src/lib/commander/cashierFlow';
+import { expireCashierMessages, nextCashierMessageExpiry } from '../../src/lib/commander/cashierFlowDeferred';
 import { readCashierWindow } from './helpers/cashierSource.js';
 
 const push = (stack, type, text, id, now = 1000) => pushCashierMessage(stack, { type, text }, { id, now });

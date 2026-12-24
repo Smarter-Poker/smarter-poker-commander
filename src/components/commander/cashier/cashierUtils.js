@@ -20,7 +20,7 @@ import { normalizeSdColor } from '../../../lib/commander/sdPaletteRuntime';
  * - Daily Cage Drawer reconciliation calculator
  */
 import { cashTxPaymentMethodLabel } from '../../../lib/commander/paymentMethods';
-import { cashierReceiptReference, cashierTenderFields } from '../../../lib/commander/cashierReceiptDetails';
+import { cashierReceiptReference, cashierTenderFields, splitTenderLegs } from '../../../lib/commander/cashierReceiptDetails';
 import { autoPrintReceipt, printHtml, receiptLogoHtml } from '../../../lib/commander/receiptTemplates';
 import { resolveConfiguredReceiptCopies } from '../../../lib/commander/receiptCopyPolicy';
 import { expectedDrawerCash } from '../../../lib/commander/expectedDrawerCash';
@@ -77,7 +77,7 @@ export function resolveTxType(tx) {
 /** A ledger note as staff should read it: internal ids and kind tags removed. */
 export function displayTxNotes(notes) {
   return String(notes || '')
-    .replace(/\s*\[(MEMBER|IDEM|PAID_BY|SRC):[^\]]*\]/gi, '')
+    .replace(/\s*\[(MEMBER|IDEM|PAID_BY|SRC|COMP_DEDUCTED):[^\]]*\]/gi, '')
     .replace(/^\s*\[(CHIP FILL|TABLE CREDIT|PROMO PAYOUT)\]\s*/i, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
@@ -333,6 +333,16 @@ export function resolveCashierReceiptCopies(options = {}) {
   return resolveConfiguredReceiptCopies('cashier', legacyCopies);
 }
 
+/** How the sale was paid: one method, or both payments of a split with their own amounts. */
+function paymentSummary(tx) {
+  const legs = splitTenderLegs(tx).map((leg) => ({ ...leg, label: cashTxPaymentMethodLabel(leg.method) }));
+  return {
+    legs,
+    label: (legs.length ? 'Split Tender' : cashTxPaymentMethodLabel(tx?.payment_method || 'cash')).toUpperCase(),
+    otherReceipt: legs.map((leg) => leg.id).find((id) => id && id !== tx?.id) || '',
+  };
+}
+
 /**
  * Build 80mm or 58mm thermal receipt HTML for ANY transaction type.
  * Every dynamic value is HTML-escaped to prevent injection.
@@ -350,7 +360,8 @@ export function buildThermalReceiptHtml(tx, options = {}) {
   const playerName = escapeHtml(tx?.player_name || 'Walk-Up');
   const staffName = tx?.staff_name ? escapeHtml(tx.staff_name) : '';
   const authorizerName = tx?.authorized_by ? escapeHtml(tx.authorized_by) : '';
-  const paymentLabel = escapeHtml(cashTxPaymentMethodLabel(tx?.payment_method || 'cash').toUpperCase());
+  const payment = paymentSummary(tx);
+  const paymentLabel = escapeHtml(payment.label);
   const amountNum = parseFloat(tx?.amount) || 0;
   const amountFormatted = escapeHtml(formatCurrency(amountNum));
   const timestamp = escapeHtml(new Date(tx?.created_at || tx?.timestamp || Date.now()).toLocaleString());
@@ -414,6 +425,8 @@ export function buildThermalReceiptHtml(tx, options = {}) {
   <div class="row sm"><span>${type === 'chip_fill' || type === 'table_credit' ? 'Table / Runner:' : 'Player:'}</span><span class="bold">${playerName}</span></div>
   ${extraRows.join('\n  ')}
   ${receiptRef ? `<div class="sm receipt-reference"><span>Receipt #:</span> <strong>${receiptRef}</strong></div>` : ''}
+  ${payment.otherReceipt ? `<div class="sm receipt-reference"><span>Second Receipt #:</span> <strong>${escapeHtml(payment.otherReceipt)}</strong></div>` : ''}
+  ${payment.legs.map(({ label, amount }) => `<div class="row sm"><span>${escapeHtml(label)}:</span><span class="bold">${escapeHtml(formatCurrency(amount))}</span></div>`).join('\n  ')}
   ${tender.map(({ label, amount }) => `<div class="row sm"><span>${label}:</span><span class="bold">${escapeHtml(formatCurrency(amount))}</span></div>`).join('\n  ')}
   <div class="divider"></div>
   <div class="center bold big">${amountFormatted}</div>
@@ -467,7 +480,8 @@ export function buildCashierThermalPayload(tx, options = {}) {
   const meta = getTxDisplayMeta(tx);
   const venueName = options.venueName || tx?.venue_name || 'SMARTER.POKER';
   const playerName = tx?.player_name || 'Walk-Up';
-  const paymentLabel = cashTxPaymentMethodLabel(tx?.payment_method || 'cash').toUpperCase();
+  const payment = paymentSummary(tx);
+  const paymentLabel = payment.label;
   const amountNum = parseFloat(tx?.amount) || 0;
   const timestamp = new Date(tx?.created_at || tx?.timestamp || Date.now()).toLocaleString();
   const receiptRef = cashierReceiptReference(tx);
@@ -495,6 +509,8 @@ export function buildCashierThermalPayload(tx, options = {}) {
   if (tx?.original_transaction_id) lines.push({ label: 'Original Receipt #', value: tx.original_transaction_id });
   if (tx?.void_transaction_id) lines.push({ label: 'Void Transaction #', value: tx.void_transaction_id });
   if (receiptRef) lines.push({ label: 'Receipt #', value: receiptRef });
+  if (payment.otherReceipt) lines.push({ label: 'Second Receipt #', value: payment.otherReceipt });
+  for (const { label, amount } of payment.legs) lines.push({ label, value: formatCurrency(amount) });
   for (const { label, amount } of cashierTenderFields(tx)) lines.push({ label, value: formatCurrency(amount) });
   lines.push({ label: 'Method', value: paymentLabel });
   lines.push({ label: 'Time', value: timestamp });

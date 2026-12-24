@@ -478,6 +478,19 @@ html[data-sd-contrast="high"] .cmd-sd :is(.cmd-satin-btn, .cmd-satin-chip, .cmd-
 .cmd-sd table tbody td {
   box-shadow: inset 0 1px 0 #a0c4e166, inset 0 -1px 0 #010814;
 }
+/* Paper. A surface marked [data-paper-sheet] (a printable slip or sheet) is ink
+   on white: the workspace table finish above must not reach it, on screen or
+   on the printer. Specificity is one attribute above every rule it undoes. */
+.cmd-sd[data-staff-workspace] [data-paper-sheet] table,
+.cmd-sd [data-paper-sheet] table { border-collapse: collapse; border-spacing: 0; }
+.cmd-sd[data-staff-workspace] [data-paper-sheet] table :is(thead, thead th, tbody tr, tbody td),
+.cmd-sd [data-paper-sheet] table :is(thead, thead th, tbody tr, tbody td) {
+  background: #fff;
+  background-image: none;
+  box-shadow: none;
+  color: #000;
+}
+.cmd-sd [data-paper-sheet] table tbody tr:hover { background: #fff; }
 .cmd-sd table tbody td:first-child { border-radius: 7px 0 0 7px; }
 .cmd-sd table tbody td:last-child { border-radius: 0 7px 7px 0; }
 .cmd-sd .cmd-satin-table {
@@ -861,7 +874,8 @@ html[data-tv-cursor-idle="1"] * {
   position: relative;
   overflow: visible;
   box-sizing: border-box;
-  will-change: transform;
+  /* Never will-change here: Chromium then keeps the whole 1080p stage at the TV's full pixel ratio
+     (3866x2160 on a Fire TV) and shrinks it again on every frame that anything moves. */
 }
 
 html[data-tv-display-active="1"] [data-tv-stage-canvas] > [data-tv-orientation] {
@@ -891,6 +905,14 @@ html[data-tv-display-active="1"][data-tv-burn-in-orbit="1"] [data-tv-stage-canva
 html[data-tv-display-active="1"][data-tv-burn-in-orbit="1"] [data-tv-stage-canvas="scaled"] > .h-screen {
   animation: cmd-tv-burnin-orbit 720s ease-in-out infinite;
 }
+
+/* A room TV steps the burn-in orbit instead of gliding: a glide redraws the whole
+   stage on every frame for twelve minutes at a time. */
+html[data-tv-low-power="1"][data-tv-display-active="1"][data-tv-burn-in-orbit="1"] [data-tv-stage-canvas="scaled"] > [data-tv-orientation],
+html[data-tv-low-power="1"][data-tv-display-active="1"][data-tv-burn-in-orbit="1"] [data-tv-stage-canvas="scaled"] > .h-screen {
+  animation-timing-function: step-end;
+}
+html[data-tv-lite="1"][data-tv-display-active="1"][data-tv-burn-in-orbit="1"] [data-tv-stage-canvas="scaled"] > [data-tv-orientation] { will-change: auto; }
 
 /* Low-RAM Fire TV / Silk compositor profile: eliminate GPU-heavy backdrop blurs
    and expensive shadows so 1 GB Fire TV Sticks hold steady frame pacing 24/7. */

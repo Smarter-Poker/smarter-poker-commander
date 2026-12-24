@@ -195,11 +195,15 @@ function isPassportFront(side, idType, parsed) {
     );
 }
 
+const STILL_NO_CAMERA_TITLE = 'Still No Camera';
+const STILL_NO_CAMERA_BODY = 'No Camera Is Connected To This Computer. Plug One In And Try Again, Or Use The ID Scanner Or Enter The Details By Hand.';
+
 export default function IdCaptureModal({
     isOpen,
     onClose,
     onComplete,
     onUseHardwareScanner,
+    onEnterByHand,
     onReleaseFaceReader,
     idType = 'drivers_license',
 }) {
@@ -212,6 +216,7 @@ export default function IdCaptureModal({
     const [stability, setStability] = useState(0);
     const [autoCapture, setAutoCapture] = useState(true);
     const [cameraError, setCameraError] = useState(null);
+    const [checkingCamera, setCheckingCamera] = useState(false);
     const [decodeState, setDecodeState] = useState(null); // null | 'unsupported' | 'not-found' | 'face' | 'ok'
     const [parsed, setParsed] = useState(null);
     const [captured, setCaptured] = useState({ front: false, back: false });
@@ -227,6 +232,9 @@ export default function IdCaptureModal({
     // an interrupted stream must never cancel the mounted frame loops.
     const cameraGenerationRef = useRef(0);
     const cameraPendingRef = useRef(null);
+    // Set by "Try Again" so a second failure says it is still failing. Without
+    // it the same words were redrawn and the button looked dead.
+    const retriedRef = useRef(false);
     const mountedRef = useRef(true);
     const sessionTokenRef = useRef(0);
     const capturingRef = useRef(false);
@@ -330,11 +338,45 @@ export default function IdCaptureModal({
         setPhase('camera');
         setDecodeState(null);
         setCameraError(null);
+        setCheckingCamera(false);
+        retriedRef.current = false;
         setProcessingLabel('Straightening ID...');
         onClose();
     }, [stopCamera, destroyImages, releaseFaceReader, onClose]);
 
+    // "Enter By Hand" hands over to the parent's own form. A parent that has
+    // not supplied one still gets the plain close it always got.
+    const handleEnterByHand = useCallback(() => {
+        handleClose();
+        if (typeof onEnterByHand === 'function') onEnterByHand();
+    }, [handleClose, onEnterByHand]);
+
     // ── camera ──────────────────────────────────────────────────────────────
+
+    // "Try Again" looks at what is plugged in now, and always says what it found.
+    const handleTryAgain = useCallback(async () => {
+        const token = sessionTokenRef.current;
+        retriedRef.current = true;
+        const md = typeof navigator !== 'undefined' ? navigator.mediaDevices : null;
+        if (md && typeof md.enumerateDevices === 'function') {
+            setCheckingCamera(true);
+            let count = null;
+            try {
+                const devices = await md.enumerateDevices();
+                if (Array.isArray(devices)) count = devices.filter((d) => d && d.kind === 'videoinput').length;
+            } catch (_err) {
+                // The browser would not say. Opening the camera will.
+            }
+            if (!mountedRef.current || sessionTokenRef.current !== token) return;
+            setCheckingCamera(false);
+            if (count === 0) {
+                setCameraError({ title: STILL_NO_CAMERA_TITLE, body: STILL_NO_CAMERA_BODY });
+                return;
+            }
+        }
+        // Clearing the error is what restarts the camera effect below.
+        setCameraError(null);
+    }, []);
 
     const startCamera = useCallback(async () => {
         if (cameraPendingRef.current !== null || capturingRef.current || (typeof document !== 'undefined' && document.hidden)) return;
@@ -390,11 +432,12 @@ export default function IdCaptureModal({
 
             if (!stream) {
                 const name = lastError && lastError.name;
+                const retried = retriedRef.current;
                 setCameraError({
-                    title: name === 'NotAllowedError' || name === 'SecurityError' ? 'Camera Access Blocked'
-                        : name === 'NotFoundError' ? 'No Camera Found'
-                            : name === 'NotReadableError' ? 'Camera In Use'
-                                : 'Camera Unavailable',
+                    title: name === 'NotAllowedError' || name === 'SecurityError' ? (retried ? 'Camera Access Still Blocked' : 'Camera Access Blocked')
+                        : name === 'NotFoundError' ? (retried ? STILL_NO_CAMERA_TITLE : 'No Camera Found')
+                            : name === 'NotReadableError' ? (retried ? 'Camera Still In Use' : 'Camera In Use')
+                                : (retried ? 'Camera Still Unavailable' : 'Camera Unavailable'),
                     body: name === 'NotAllowedError' || name === 'SecurityError'
                         ? 'Allow Camera Access In The Browser Settings, Or Use The ID Scanner Field.'
                         : name === 'NotReadableError'
@@ -410,6 +453,7 @@ export default function IdCaptureModal({
                 return;
             }
             streamRef.current = stream;
+            retriedRef.current = false;
             video.srcObject = stream;
             try { await video.play(); } catch (_err) { /* resumes on first gesture */ }
         } finally {
@@ -433,6 +477,8 @@ export default function IdCaptureModal({
             setDecodeState(null);
             setBusy(false);
             setCameraError(null);
+            setCheckingCamera(false);
+            retriedRef.current = false;
             setProcessingLabel('Straightening ID...');
         }
     }, [isOpen, stopCamera, destroyImages, releaseFaceReader]);
@@ -1226,7 +1272,7 @@ export default function IdCaptureModal({
 
                 <div className="p-4 space-y-4">
                     {cameraError && (
-                        <div className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg space-y-2">
+                        <div role="alert" className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg space-y-2">
                             <div className="flex items-center gap-2">
                                 <AlertCircle className="w-4 h-4 text-[#EF4444] flex-shrink-0" />
                                 <p className="text-sm font-medium text-[#EF4444]">{cameraError.title}</p>
@@ -1244,8 +1290,8 @@ export default function IdCaptureModal({
                                         Use USB ID Scanner
                                     </button>
                                 )}
-                                <button onClick={() => setCameraError(null)} className="px-3 py-2 bg-[#132A42] text-[#F2F7FF] rounded-lg text-sm">Try Again</button>
-                                <button onClick={handleClose} className="px-3 py-2 bg-[#132A42] text-[#BDD0E2] rounded-lg text-sm">Enter By Hand</button>
+                                <button onClick={handleTryAgain} disabled={checkingCamera} className="px-3 py-2 bg-[#132A42] text-[#F2F7FF] rounded-lg text-sm disabled:opacity-60">{checkingCamera ? 'Looking For A Camera...' : 'Try Again'}</button>
+                                <button onClick={handleEnterByHand} className="px-3 py-2 bg-[#132A42] text-[#BDD0E2] rounded-lg text-sm">Enter By Hand</button>
                             </div>
                         </div>
                     )}

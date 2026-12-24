@@ -12,6 +12,17 @@ const read = async query => {
   return data;
 };
 
+let _supabase = null;
+function getSupabase() {
+  if (!_supabase) {
+    _supabase = createClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co',
+      requireServiceRoleKey('home-games/host-summary')
+    );
+  }
+  return _supabase;
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
   if (req.method !== 'GET') {
@@ -25,7 +36,7 @@ export default async function handler(req, res) {
     const id = req.query.group_id;
     if (typeof id !== 'string' || !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id))
       return res.status(400).json({error:'Select A Home Game'});
-    const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co', requireServiceRoleKey('home-games/host-summary'));
+    const db = getSupabase();
     const group = await read(db.from('commander_home_groups')
       .select('owner_id,name,state,timezone,club_code,is_active,is_private,created_at,last_activity_at,visibility_override_until,requires_approval')
       .eq('id',id).maybeSingle());
@@ -43,17 +54,23 @@ export default async function handler(req, res) {
     };
     const socialPage = db.from('social_pages').select('slug,is_public,follower_count')
       .eq('linked_entity_type','home_group').eq('linked_entity_id',id).maybeSingle();
-    const [page, members, pending, active, next, accounts] = await Promise.all([
+    const [page, pending, active, next, approvedRes] = await Promise.all([
       read(socialPage),
-      count('approved'), count('pending'),
+      count('pending'),
       read(games().eq('status','in_progress')),
       read(games().in('status',['scheduled','confirmed']).gte('scheduled_date',today)),
       db.from('commander_home_members').select('user_id',{count:'exact'}).eq('group_id',id)
-        .eq('status','approved').not('user_id','is',null),
+        .eq('status','approved'),
     ]);
-    if (accounts.error) throw accounts.error;
+    if (approvedRes.error || approvedRes.count == null) {
+      throw approvedRes.error || new Error('Missing Membership Count');
+    }
+    const approvedRows = Array.isArray(approvedRes.data) ? approvedRes.data : [];
+    const members = approvedRes.count;
     // A capped roster must never produce an invented non-responder count.
-    const roster = accounts.data.length === accounts.count ? new Set(accounts.data.map(m=>m.user_id)) : null;
+    const roster = approvedRows.length === approvedRes.count
+      ? new Set(approvedRows.filter(m => m && m.user_id != null).map(m => m.user_id))
+      : null;
     return res.status(200).json({
       id, owner:group.owner_id === user.id, name:group.name, code:group.club_code, slug:page?.slug || null, zone,
       listing:discoveryState(group,page), approval:group.requires_approval !== false,

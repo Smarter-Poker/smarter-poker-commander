@@ -25,6 +25,7 @@
  * still in the tournament and their stack still counts toward total chips,
  * average stack and the chip counts board. Only the seat goes away.
  */
+import { notifySeatTables } from '../../../../src/lib/commander/seatTableSync';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
@@ -632,7 +633,7 @@ export default async function handler(req, res) {
           }
         : null;
 
-      const { error: uErr } = await getSupabase()
+      const { data: saved, error: uErr } = await getSupabase()
         .from('commander_tournament_entries')
         .update({
           status: 'bagged',
@@ -657,7 +658,9 @@ export default async function handler(req, res) {
         // instead of re-stamping a fresh bag time over the real one. Must
         // match the selection set above or the write silently skips rows the
         // read returned.
-        .in('status', LIVE_SEAT_STATUSES);
+        .in('status', LIVE_SEAT_STATUSES)
+        .select('id')
+        .maybeSingle();
 
       if (uErr) {
         // This write NULLs the seat, so it sits outside both partial unique
@@ -671,6 +674,12 @@ export default async function handler(req, res) {
           action: 'Bag And Tag'
         });
         return { ok: false, errorRow: { ...row, message: row.error } };
+      }
+      if (!saved) {
+        // Bagged or busted by another request since the read. Their bag tag and
+        // chip count belong to that request, so this one prints nothing.
+        const message = `${e.player_name || 'This Player'} Was Already Bagged Or Busted By Another Device`;
+        return { ok: false, errorRow: { entry_id: e.id, player_name: e.player_name, code: 'ENTRY_CHANGED', error: message, message, collision: false } };
       }
 
       return {
@@ -705,6 +714,12 @@ export default async function handler(req, res) {
       }
     }
 
+    if (bagged.length === 0 && errors.every(e => e.code === 'ENTRY_CHANGED')) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'DAY_ALREADY_CLOSED', message: 'Another Device Already Bagged These Players. Reload The Table Map.' }
+      });
+    }
     if (bagged.length === 0) {
       return res.status(500).json({
         success: false,
@@ -804,6 +819,13 @@ export default async function handler(req, res) {
         tablesReleased = (released || []).length;
       }
     }
+
+    notifySeatTables({
+      venueId: tournament.venue_id,
+      tournamentId,
+      tables: bagged.map(b => b.table_number),
+      reason: 'day_bagged',
+    });
 
     // ── Queue the bag tags ──
     let venueName = '';

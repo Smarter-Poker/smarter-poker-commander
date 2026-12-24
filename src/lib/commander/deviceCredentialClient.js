@@ -38,6 +38,9 @@ export {
 
 const TV_STORAGE_KEY = 'commander_tv_credential_v1';
 export const TV_CREDENTIAL_REVOKED_EVENT = 'commander:tv-credential-revoked';
+export const TV_CREDENTIAL_STORED_EVENT = 'commander:tv-credential-stored';
+/** This TV's board was refused and nothing saved can recover it: it needs its pairing code. */
+export const TV_NEEDS_PAIRING_EVENT = 'commander:tv-needs-pairing';
 export const TV_RENEWAL_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** True when a route is a room TV display screen (not the staff displays hub). */
@@ -94,7 +97,11 @@ export function setTvCredential({ token, device_id, venue_id, device_name = '', 
   if (cleanVenue && source !== 'tv_short') {
     clearDeviceCredential(cleanVenue, null);
   }
-  return getTvCredential(cleanId)?.token === token.trim();
+  const kept = getTvCredential(cleanId)?.token === token.trim();
+  if (kept) {
+    try { window.dispatchEvent(new CustomEvent(TV_CREDENTIAL_STORED_EVENT, { detail: { device_id: cleanId } })); } catch { /* CustomEvent unavailable */ }
+  }
+  return kept;
 }
 
 /** Read the stored TV display credential (for `deviceId` or the active TV). */
@@ -238,6 +245,60 @@ export async function renewStoredTvCredential({ deviceId = null, venueId = null,
   } catch { return { renewed: false }; }
 }
 
+let reconnectInFlight = null;
+let reconnectRefusedAt = 0;
+const RECONNECT_REFUSAL_BACKOFF_MS = 60 * 1000;
+
+/**
+ * Recover a paired TV whose stored credential is gone or no longer accepted.
+ * The server keeps a reconnect key in this browser's cookie jar (tvReconnect.js);
+ * presenting it returns a fresh credential for the same registered display.
+ * Resolves { ok: true, display } or { ok: false, refused } (refused: the server
+ * answered that this browser holds no usable pairing, as opposed to a blip).
+ */
+export function reconnectTvCredential({ deviceId = null, fetchImpl = null, force = false } = {}) {
+  if (typeof window === 'undefined') return Promise.resolve({ ok: false, refused: false });
+  if (reconnectInFlight) return reconnectInFlight;
+  if (!force && reconnectRefusedAt && Date.now() - reconnectRefusedAt < RECONNECT_REFUSAL_BACKOFF_MS) {
+    return Promise.resolve({ ok: false, refused: true });
+  }
+  const send = typeof fetchImpl === 'function' ? fetchImpl : (...args) => fetch(...args);
+  reconnectInFlight = (async () => {
+    try {
+      const response = await send('/api/commander/displays/reconnect', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(deviceId ? { device_id: String(deviceId) } : {}),
+      });
+      const json = await response.json().catch(() => null);
+      const data = json?.data;
+      if (response.ok && json?.success && data?.device_credential && data.device_id) {
+        const stored = setTvCredential({
+          token: data.device_credential,
+          device_id: data.device_id,
+          venue_id: data.venue_id,
+          device_name: data.device_name || '',
+          expires_at: data.expires_at || null,
+          source: 'tv_pair',
+        });
+        if (!stored) return { ok: false, refused: false };
+        reconnectRefusedAt = 0;
+        return { ok: true, display: data };
+      }
+      const refused = response.status === 401 || response.status === 404;
+      if (refused) reconnectRefusedAt = Date.now();
+      return { ok: false, refused };
+    } catch {
+      return { ok: false, refused: false };
+    } finally {
+      reconnectInFlight = null;
+    }
+  })();
+  return reconnectInFlight;
+}
+
 function hasDeviceCredentialHeader(headers) {
   if (!headers) return false;
   if (typeof Headers !== 'undefined' && headers instanceof Headers) return headers.has(DEVICE_CREDENTIAL_HEADER);
@@ -263,11 +324,86 @@ function withDeviceCredentialHeader(headers, value) {
 }
 
 /**
+ * True on a wall TV receiver, never a staff desktop or phone. Room TVs run on a
+ * Fire Stick, in the Commander TV app or in the Silk browser. Silk in its
+ * desktop mode reports no Fire TV model, so Silk itself is the marker.
+ */
+export function isTvReceiver() {
+  if (typeof window === 'undefined') return false;
+  try {
+    const ua = window.navigator?.userAgent || '';
+    return Boolean(window.__COMMANDER_NATIVE_TV_KIOSK__) || /CommanderTvKiosk\//i.test(ua) || /\bSilk\//i.test(ua) || /\bAFT[A-Z0-9]+\b/i.test(ua);
+  } catch {
+    return false;
+  }
+}
+
+/** True while the board on screen is loading its data, whatever one refused request says. */
+function boardIsWorking() {
+  const good = Number(window.__commanderTvFeedHealth?.last_good_at) || 0;
+  return good > 0 && Date.now() - good < 60 * 1000;
+}
+
+let receiverUnauthorizedSince = 0;
+let receiverRecoveryBusy = false;
+const RECEIVER_PAIRING_AFTER_MS = 10 * 1000;
+
+/**
+ * The TV pairing screen. `/tv` alone exists only on the Commander origin; this
+ * path answers on both it and the World Hub proxy (smarter.poker).
+ */
+export function tvPairingUrl({ lost = false, deviceId = null } = {}) {
+  if (!lost) return '/commander/tv';
+  return deviceId ? `/commander/tv?lost=1&device_id=${encodeURIComponent(deviceId)}` : '/commander/tv?lost=1';
+}
+
+/**
+ * A wall TV whose screen is being refused and that holds no credential: recover
+ * the saved pairing and reopen its assigned screen, or, when there is nothing to
+ * recover, show the TV's own pairing code instead of an error nobody can act on.
+ * Staff browsers, previews and framed boards are left alone.
+ */
+function recoverUnpairedReceiver() {
+  if (typeof window === 'undefined' || receiverRecoveryBusy || !isTvReceiver() || boardIsWorking()) return;
+  let framed = true;
+  try { framed = window.self !== window.top; } catch { framed = true; }
+  const path = window.location?.pathname || '';
+  const search = window.location?.search || '';
+  if (framed || /[?&]preview=1\b/.test(search) || path.startsWith('/commander/displays/pair')) return;
+  if (!receiverUnauthorizedSince) receiverUnauthorizedSince = Date.now();
+  receiverRecoveryBusy = true;
+  let deviceId = null;
+  try { deviceId = new URLSearchParams(search).get('device_id'); } catch { deviceId = null; }
+  reconnectTvCredential({ deviceId: deviceId || null })
+    .then((recovered) => {
+      if (recovered.ok) {
+        receiverUnauthorizedSince = 0;
+        window.location.replace(tvPairingUrl());
+      } else if (recovered.refused && !boardIsWorking()) {
+        try { window.dispatchEvent(new CustomEvent(TV_NEEDS_PAIRING_EVENT)); } catch { /* CustomEvent unavailable */ }
+        // The server answered that nothing is saved for this TV. Show its code after a short
+        // pause instead of waiting for the board's next poll.
+        const wait = Math.max(0, RECEIVER_PAIRING_AFTER_MS - (Date.now() - receiverUnauthorizedSince));
+        setTimeout(() => {
+          if (!boardIsWorking() && !getTvCredential(deviceId) && !getTvCredential(null)) window.location.replace(tvPairingUrl({ lost: true, deviceId }));
+        }, wait);
+      }
+    })
+    .catch(() => {})
+    .finally(() => { receiverRecoveryBusy = false; });
+}
+
+/**
  * Lazy-loaded by commanderFetch ONLY on TV display routes. When no staff
  * session exists, attaches the stored TV device credential and clears it if revoked.
  */
 export async function fetchWithTvCredential(url, opts, send) {
-  if (typeof window === 'undefined' || !isTvDisplayPathname(window.location?.pathname || '') || getStaffSession()) {
+  if (typeof window === 'undefined' || !isTvDisplayPathname(window.location?.pathname || '')) {
+    return send(url, opts);
+  }
+  // A staff session left on a wall TV outlives nothing: once the server refuses
+  // it, this screen is a TV with no usable sign-in, not a staff browser.
+  if (getStaffSession() && !isTvReceiver()) {
     return send(url, opts);
   }
   let effectiveOpts = opts || {};
@@ -317,6 +453,9 @@ export async function fetchWithTvCredential(url, opts, send) {
     if (isDeviceCredentialRefusal(response.status, body)) {
       const venueId = attachedRoomVenueId;
       if (clearTvCredentialIfCurrent(attachedDeviceId, venueId, attachedToken)) {
+        // The saved pairing may still stand: recover it before announcing a revocation.
+        const recovered = await reconnectTvCredential({ deviceId: attachedDeviceId || null, force: true });
+        if (recovered.ok) return response;
         try {
           window.dispatchEvent(new CustomEvent(TV_CREDENTIAL_REVOKED_EVENT, {
             detail: { device_id: attachedDeviceId, venue_id: venueId, source: attachedSource, code: body?.error?.code || 'DEVICE_CREDENTIAL_REVOKED' },
@@ -325,5 +464,6 @@ export async function fetchWithTvCredential(url, opts, send) {
       }
     }
   }
+  if (!attachedToken && response.status === 401) recoverUnpairedReceiver();
   return response;
 }

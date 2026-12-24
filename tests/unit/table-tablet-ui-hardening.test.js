@@ -178,9 +178,9 @@ describe('3. TabletQrSeatModal.jsx — Unified Cash & Tournament QR scan-in moda
         onClose: () => {},
       })
     );
-    expect(tournHtml).toContain('Scan Player QR - Register, Seat &amp; Verify');
+    expect(tournHtml).toContain('Verify Player');
     expect(tournHtml).toContain('Sunday Main Event');
-    expect(tournHtml).toContain('Register &amp; Seat');
+    expect(tournHtml).not.toContain('Register');
 
     expect(resolveScanInOutcomeLabel('tournament', {})).toBe('Registered & Verified');
     expect(resolveScanInOutcomeLabel('tournament', { already_registered: true })).toBe('Verified Active');
@@ -256,7 +256,7 @@ describe('4. Shared Tablet Components — TabletActionModals, TabletFloorToolsBa
         verifyPinAndSwitch: () => {},
       })
     );
-    expect(html).toContain('Verify Player Active');
+    expect(html).toContain('Receipt Or ID Checked');
     expect(html).toContain('cmd-satin-btn');
     expect(html).toContain('in progress now');
 
@@ -383,8 +383,8 @@ describe('5. pages/commander/tablet/[tableNumber].js — Verification UX, Lazy Q
     expect(src).not.toContain("'#F2F7FF' : '#F2F7FF'");
     expect(src).toContain('useTabletOnlineStatus({\n        onReconnect:');
     expect(src).not.toContain("window.addEventListener('online', reconnect)");
-    expect(src).toContain("role={isPendingVerify ? 'group' : 'button'}");
-    expect(src).toContain('tabIndex={isOccupied || !preview ? 0 : -1}');
+    expect(src).toContain("role={!isOccupied && isTournamentTable ? undefined : isPendingVerify ? 'group' : 'button'}");
+    expect(src).toContain('tabIndex={!isOccupied && isTournamentTable ? undefined : isOccupied || !preview ? 0 : -1}');
     expect(src).toContain("e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)");
   });
 });
@@ -395,9 +395,9 @@ describe('6. pages/commander/dealer/[tableNumber].js — Verification UX, Tourna
   it('implements tournament verification badges, one-tap Verify, non-danger seat styling, and Tournament QR Scan-In', () => {
     expect(src).toContain('Awaiting Verification ({unverifiedCount})');
     expect(src).toContain('Pending Verify');
-    expect(src).toContain('Verify Player Active');
+    expect(src).toContain('Receipt Or ID Checked');
     expect(src).toContain('/entries/${encodeURIComponent(entryId)}/verify');
-    expect(src).toContain('Scan Player QR (Register &amp; Seat)');
+    expect(src).not.toContain('Register &amp; Seat');
     expect(src).toContain('/api/commander/dealer/player-scan-in');
     expect(src).toContain('tournamentPlayerScanMode');
     expect(src).toContain('submitScannedPayloadRef.current');

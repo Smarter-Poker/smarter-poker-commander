@@ -25,6 +25,7 @@ import {
   normalizeTvRotation,
   normalizeTvTextScale,
 } from '../../../src/lib/commander/tvViewportFit';
+import { withoutReconnect } from '../../../src/lib/commander/tvReconnect';
 import { isInternalPairingRow } from '../../../src/lib/commander/tvPairing';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -111,6 +112,7 @@ async function handleGet(req, res, staff) {
       .filter((d) => !isInternalPairingRow(d))
       .map(d => ({
         ...d,
+        config: withoutReconnect(d.config),
         is_online: Boolean(
           d.is_online && d.last_heartbeat && (Date.now() - new Date(d.last_heartbeat).getTime()) < TWO_MINUTES
         )

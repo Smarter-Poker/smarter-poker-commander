@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { SatinPanel, SatinButton } from '../shared/Satin';
 import { modeLabel } from './TvDeviceControls';
 import { DISPLAY_MODE_OPTIONS } from '../../../lib/commander/displayHubOptions';
@@ -43,8 +44,40 @@ export function TvFloorPlan({ devices, tables, focus }) {
   );
 }
 
+// An offline TV needs one of two things: its stick to open Commander TV (it then
+// reconnects by itself), or, when the stick shows a code, that code typed here.
+function ReconnectTv({ dev, name, disabled, reconnect }) {
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const clean = code.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+  const submit = async (e) => {
+    e.preventDefault();
+    if (clean.length !== 6 || busy) return;
+    setBusy(true);
+    try {
+      if (await reconnect(dev, clean)) setCode('');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form onSubmit={submit} className="space-y-2 rounded-lg border border-[#445E77] p-3" data-testid={`reconnect-${dev.device_id}`}>
+      <p className="font-semibold text-[#FFAAAA]">This TV Is Not Connected</p>
+      <p className="text-[#BDD0E2]">Open Commander TV On Its Fire Stick. It Reconnects By Itself. If The TV Shows A Code, Enter It Here.</p>
+      <div className="flex gap-2">
+        <input aria-label={`Code Shown On ${name}`} value={clean} onChange={e => setCode(e.target.value)} disabled={disabled || busy}
+          inputMode="text" autoComplete="off" autoCapitalize="characters" maxLength={6} placeholder="Code On TV"
+          className={`${field} flex-1 font-mono tracking-widest uppercase`} />
+        <SatinButton type="submit" variant="primary" size="md" className="px-4 text-sm shrink-0" disabled={disabled || busy || clean.length !== 6}>
+          {busy ? 'Reconnecting...' : 'Reconnect'}
+        </SatinButton>
+      </div>
+    </form>
+  );
+}
+
 export default function TvFleetCards({ devices, tournaments, active, timeZone, unavailable, busy,
-  manager, editable, formatSeen, focus, identify, diagnose, capture, update, swap, tables }) {
+  manager, editable, formatSeen, focus, identify, diagnose, capture, update, swap, tables, reload, reconnect }) {
   return (
     <ul aria-label="Paired TVs" className="grid gap-3 mb-3 min-[740px]:grid-cols-2 2xl:grid-cols-3 items-start">
       {devices.map(dev => {
@@ -95,12 +128,15 @@ export default function TvFleetCards({ devices, tournaments, active, timeZone, u
               {DISPLAY_MODE_OPTIONS.filter(m => m.value !== 'clock').map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
               {active.map(t => <option key={t.id} value={`clock:${t.id}`}>Clock · {t.name}</option>)}
             </select>}
+            {state === 'Offline' && editable && typeof reconnect === 'function'
+              && <ReconnectTv dev={dev} name={name} disabled={busy || unavailable} reconnect={reconnect} />}
             <div className="grid grid-cols-2 gap-2 xl:flex xl:flex-wrap">
               {state === 'Online' && editable && <>
+                {typeof reload === 'function' && <SatinButton size="md" className="px-3 text-sm" disabled={disabled} onClick={() => reload(dev)}>Reload Screen</SatinButton>}
                 <SatinButton size="md" className="px-3 text-sm" disabled={disabled} onClick={() => identify(dev)}>Identify</SatinButton>
                 <SatinButton size="md" className="px-3 text-sm" disabled={disabled} onClick={() => capture(dev)}>Capture Screen</SatinButton>
               </>}
-              <SatinButton size="md" className="px-3 text-sm" onClick={() => diagnose(dev.device_id)}>{state !== 'Offline' ? 'Diagnostics' : 'Reconnect Help'}</SatinButton>
+              <SatinButton size="md" className="px-3 text-sm" onClick={() => diagnose(dev.device_id)}>Diagnostics</SatinButton>
               <SatinButton size="md" className="px-3 text-sm" onClick={() => focus(dev.device_id)}>Settings</SatinButton>
             </div>
             {editable && <details className="space-y-2">

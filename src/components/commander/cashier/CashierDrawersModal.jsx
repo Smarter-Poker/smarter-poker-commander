@@ -4,15 +4,49 @@
  * The server owns every figure; this window never computes money.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, RefreshCw, Vault, X } from 'lucide-react';
+import { Calculator, ChevronDown, Loader2, RefreshCw, Vault, X } from 'lucide-react';
 import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
 import { SatinInput } from '../shared/SatinForms';
 import StaffPinModal from '../shared/StaffPinModal';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { apiData, apiFailed, asArray, extractErrorMessage, readJson } from '../../../lib/commander/apiShape';
 import { createMoneyAttempts, ATTEMPT_UNKNOWN_TEXT } from '../../../lib/commander/moneyAttempt';
 import { CASHIER_ROLES } from '../../../lib/commander/roleGuard';
 import dlg from './CashierDialogs.module.css';
+
+const DENOM_BILLS = [
+  { key: 'b100', label: '$100 Bills', face: 100 },
+  { key: 'b50', label: '$50 Bills', face: 50 },
+  { key: 'b20', label: '$20 Bills', face: 20 },
+  { key: 'b10', label: '$10 Bills', face: 10 },
+  { key: 'b5', label: '$5 Bills', face: 5 },
+  { key: 'b1', label: '$1 Bills', face: 1 },
+];
+const EMPTY_DENOMS = {
+  b100: '', b50: '', b20: '', b10: '', b5: '', b1: '', coins: '', chips: '',
+};
+function computeDenomBreakdown(denoms) {
+  let cents = 0;
+  let hasAny = false;
+  const payload = {};
+  for (const b of DENOM_BILLS) {
+    const raw = String(denoms[b.key] ?? '').trim();
+    if (raw !== '') hasAny = true;
+    const count = Math.max(0, Math.floor(Number(raw) || 0));
+    payload[b.key] = count;
+    cents += count * b.face * 100;
+  }
+  for (const extra of ['coins', 'chips']) {
+    const raw = String(denoms[extra] ?? '').trim();
+    if (raw !== '') hasAny = true;
+    const val = Math.max(0, Math.round((Number(raw) || 0) * 100));
+    payload[extra] = val / 100;
+    cents += val;
+  }
+  const computedTotal = Math.round(cents) / 100;
+  return { hasAny, computedTotal, payload };
+}
 
 const money = (n) => (Number.isFinite(Number(n)) && n !== null ? Number(n).toLocaleString('en-US', { style: 'currency', currency: 'USD' }) : '-');
 const signed = (n) => `${Number(n) > 0 ? '+' : ''}${money(n)}`;
@@ -30,6 +64,8 @@ export default function CashierDrawersModal({ venueId, onClose, onNotify, onChan
   const [form, setForm] = useState(null);
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
+  const [showDenoms, setShowDenoms] = useState(false);
+  const [denoms, setDenoms] = useState(EMPTY_DENOMS);
   const [refusal, setRefusal] = useState('');
   const [busy, setBusy] = useState(false);
   const [askPin, setAskPin] = useState(false);
@@ -53,7 +89,23 @@ export default function CashierDrawersModal({ venueId, onClose, onNotify, onChan
   }, [venueId]);
   useEffect(() => { load(); return () => { request.current += 1; }; }, [load]);
 
-  const start = (kind, drawer = null) => { setForm({ kind, drawer }); setAmount(''); setNote(''); setRefusal(''); };
+  const start = (kind, drawer = null) => {
+    setForm({ kind, drawer });
+    setAmount('');
+    setNote('');
+    setShowDenoms(false);
+    setDenoms(EMPTY_DENOMS);
+    setRefusal('');
+  };
+  const updateDenom = (key, val) => {
+    setDenoms((prev) => {
+      const next = { ...prev, [key]: val };
+      const { hasAny, computedTotal } = computeDenomBreakdown(next);
+      if (hasAny) setAmount(String(computedTotal));
+      return next;
+    });
+  };
+  const denomState = computeDenomBreakdown(denoms);
   const value = amount.trim() === '' ? NaN : Number(amount);
   const ready = Number.isFinite(value) && value >= 0 && (form?.kind === 'open' || form?.kind === 'close' || value > 0);
 
@@ -61,8 +113,14 @@ export default function CashierDrawersModal({ venueId, onClose, onNotify, onChan
     if (busyRef.current || !form || !ready) return;
     busyRef.current = true; setBusy(true); setRefusal('');
     const { kind, drawer } = form;
-    const body = { venue_id: venueId, action: kind === 'add' || kind === 'drop' ? 'move' : kind, ...(drawer ? { drawer_id: drawer.id } : {}),
-      ...(kind === 'open' ? { opening_cash: value } : kind === 'close' ? { counted_cash: value, note } : { amount: value, direction: kind, note }) };
+    const includeDenoms = (kind === 'open' || kind === 'close') && denomState.hasAny;
+    const body = {
+      venue_id: venueId,
+      action: kind === 'add' || kind === 'drop' ? 'move' : kind,
+      ...(drawer ? { drawer_id: drawer.id } : {}),
+      ...(includeDenoms ? { denominations: denomState.payload } : {}),
+      ...(kind === 'open' ? { opening_cash: value } : kind === 'close' ? { counted_cash: value, note } : { amount: value, direction: kind, note }),
+    };
     try {
       const res = await commanderFetch('/api/commander/cashier/drawers', {
         method: 'POST',
@@ -78,6 +136,7 @@ export default function CashierDrawersModal({ venueId, onClose, onNotify, onChan
         onNotify?.({ type: off === 0 ? 'success' : 'warning', text: off === 0 ? `${answer.staff_name}'s Drawer Closed. ${money(answer.counted_cash)} Counted, Exact` : `${answer.staff_name}'s Drawer Closed. ${money(Math.abs(off))} ${off > 0 ? 'Over' : 'Short'}` });
       } else onNotify?.({ type: 'success', text: kind === 'open' ? `Drawer Open For ${staff?.display_name || 'Cashier'} With ${money(value)}` : kind === 'add' ? `${money(value)} Added To The Drawer` : `${money(value)} Dropped To The Bank` });
       setForm(null);
+      broadcastChange('cashier');
       onChanged?.();
       await load();
     } catch {
@@ -93,6 +152,10 @@ export default function CashierDrawersModal({ venueId, onClose, onNotify, onChan
       const res = await commanderFetch('/api/commander/cashier/drawers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ venue_id: venueId, action: 'reopen', drawer_id: drawer.id }) });
       const json = await readJson(res);
       if (apiFailed(res, json)) setRefusal(extractErrorMessage(json, 'The Drawer Could Not Be Updated. Try Again'));
+      else {
+        broadcastChange('cashier');
+        onChanged?.();
+      }
       await load();
     } catch { setRefusal('The Drawer Could Not Be Updated. Try Again'); } finally { busyRef.current = false; setBusy(false); }
   };
@@ -116,6 +179,71 @@ export default function CashierDrawersModal({ venueId, onClose, onNotify, onChan
               <h3 className={dlg.label}>{copy.title}{form.drawer ? `: ${form.drawer.staff_name}` : ''}</h3>
               <label className={dlg.label} htmlFor="cashier-drawer-amount">{copy.field}</label>
               <SatinInput id="cashier-drawer-amount" inputMode="decimal" type="number" min="0" step="0.01" autoFocus value={amount} onChange={(e) => setAmount(e.target.value)} className={`${dlg.field} ${dlg.fieldLarge}`} />
+              {(form.kind === 'open' || form.kind === 'close') && (
+                <div className={dlg.group}>
+                  <SatinButton
+                    type="button"
+                    variant="ghost"
+                    onClick={() => setShowDenoms((v) => !v)}
+                    data-testid="cashier-drawer-denom-toggle"
+                    className={`${dlg.disclosure} ${showDenoms ? dlg.disclosureOpen : ''}`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Calculator size={15} aria-hidden="true" />
+                      <span>{denomState.hasAny ? `Count Bills & Chips (${money(denomState.computedTotal)})` : 'Count Bills & Chips'}</span>
+                    </span>
+                    <ChevronDown size={16} aria-hidden="true" />
+                  </SatinButton>
+                  {showDenoms && (
+                    <SatinPanel depth="inset" className="p-3 grid grid-cols-2 sm:grid-cols-4 gap-2.5" data-testid="cashier-drawer-denom-grid">
+                      {DENOM_BILLS.map((b) => (
+                        <label key={b.key} className="grid gap-1 text-xs">
+                          <span>{b.label}</span>
+                          <SatinInput
+                            type="number"
+                            min="0"
+                            step="1"
+                            inputMode="numeric"
+                            aria-label={b.label}
+                            placeholder="0"
+                            value={denoms[b.key]}
+                            onChange={(e) => updateDenom(b.key, e.target.value)}
+                            className={dlg.field}
+                          />
+                        </label>
+                      ))}
+                      <label className="grid gap-1 text-xs">
+                        <span>Coins ($)</span>
+                        <SatinInput
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          inputMode="decimal"
+                          aria-label="Coins ($)"
+                          placeholder="0.00"
+                          value={denoms.coins}
+                          onChange={(e) => updateDenom('coins', e.target.value)}
+                          className={dlg.field}
+                        />
+                      </label>
+                      <label className="grid gap-1 text-xs">
+                        <span>Chips ($)</span>
+                        <SatinInput
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          inputMode="decimal"
+                          aria-label="Chips ($)"
+                          placeholder="0.00"
+                          value={denoms.chips}
+                          onChange={(e) => updateDenom('chips', e.target.value)}
+                          className={dlg.field}
+                        />
+                      </label>
+                    </SatinPanel>
+                  )}
+                </div>
+              )}
               {copy.note && <>
                 <label className={dlg.label} htmlFor="cashier-drawer-note">Note (Optional)</label>
                 <SatinInput id="cashier-drawer-note" maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} className={dlg.field} />

@@ -10,7 +10,7 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, extractErrorMessage, readJson } from '../../../lib/commander/apiShape';
 import { getStaffData } from '../../../lib/commander/clientAuth';
 import { hasRole, MANAGER_ROLES } from '../../../lib/commander/roleGuard';
-import { TOURNAMENT_TOOLS, isToolOn } from '../../../lib/commander/tournamentToolSwitches';
+import { TOURNAMENT_TOOLS, isToolOn, storedSwitch } from '../../../lib/commander/tournamentToolSwitches';
 import { toolUsageLabel } from '../../../lib/commander/toolUsage';
 import { primeTournamentToolSwitches } from '../../../hooks/useTournamentToolSwitches';
 import { SatinPanel } from '../shared/Satin';
@@ -71,7 +71,8 @@ export default function TournamentToolsPanel() {
     const nextOn = !isToolOn(switches, key);
     const before = switches;
     const optimistic = { ...switches };
-    if (nextOn) delete optimistic[key]; else optimistic[key] = false;
+    const stored = storedSwitch(key, nextOn);
+    if (stored === null) delete optimistic[key]; else optimistic[key] = stored;
     setSwitches(optimistic);
     setSavingKey(key);
     setStatus(null);

@@ -24,7 +24,7 @@ import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { getVenueId } from '../../../../src/lib/commander/clientAuth';
 import { useCommanderSync, broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
-import { SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinDialog } from '../../../../src/components/commander/shared/Satin';
 import {
   formatTournamentCurrency,
   computeDealerStringRotationAndTokes,
@@ -283,6 +283,33 @@ export default function TDDealers() {
     }
   };
 
+  // Mark or unmark a tournament table as a break table: the dealer pushed out
+  // of it goes on a timed break (src/lib/commander/dealerBreakTable.js).
+  const toggleBreakTable = async (table) => {
+    if (!table?.table_id || busy) return;
+    setBusy(`break-table-${table.table_number}`);
+    try {
+      const res = await commanderFetch('/api/commander/tables/dealer-break-table', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ table_id: table.table_id, break_table: !table.is_break_table })
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, 'Could Not Update Dealer Break Table.') });
+        return;
+      }
+      setToast({ type: 'success', text: apiData(json).message || 'Dealer Break Table Updated.' });
+      await fetchDealers();
+      broadcastChange('tables');
+    } catch (err) {
+      console.warn('[td/dealers] break table failed:', err?.message || err);
+      setToast({ type: 'error', text: 'Could Not Update Dealer Break Table. Check Your Connection.' });
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const nextBreakSync = useMemo(() => computeNextBreakSync(clockInfo), [clockInfo]);
 
   const tokePoolSummary = useMemo(() => {
@@ -348,6 +375,7 @@ export default function TDDealers() {
   const tables = data.tables || [];
   const limit = data.down_time_limit_minutes || 30;
   const manned = tables.filter(t => t.current_dealer).length;
+  const breakTableMinutes = Number(data?.break_table_minutes) || 30;
   const overLimit = data.alerts?.over_limit || [];
 
   return (
@@ -528,6 +556,19 @@ export default function TDDealers() {
                     <p className="text-sm font-bold text-white">
                       Table {t.table_number}
                     </p>
+                    <SatinChip
+                      selected={Boolean(t.is_break_table)}
+                      data-testid={`td-break-table-toggle-${t.table_number}`}
+                      disabled={Boolean(busy)}
+                      onClick={() => toggleBreakTable(t)}
+                      title={t.is_break_table
+                        ? `The Dealer Pushed Out Of This Table Goes On Break For ${breakTableMinutes} Minutes. Tap To Turn Off.`
+                        : `Make This A Dealer Break Table: The Dealer Pushed Out Goes On Break For ${breakTableMinutes} Minutes.`}
+                      className="my-1 min-h-11 px-3 text-xs font-bold inline-flex items-center gap-1.5"
+                    >
+                      <Coffee className="w-3.5 h-3.5 shrink-0" />
+                      {t.is_break_table ? `Dealer Break Table · ${breakTableMinutes}m` : 'Make Dealer Break Table'}
+                    </SatinChip>
                     {d ? (
                       <>
                         <p className="text-sm text-[#F2F7FF] truncate">{d.dealer_name}</p>
@@ -611,6 +652,7 @@ export default function TDDealers() {
                             <span className="truncate">{dealer.name}</span>
                             <span className="text-xs text-[#F2F7FF] flex-shrink-0">
                               On Break {dealer.minutes_on_break != null ? `${Number(dealer.minutes_on_break).toLocaleString()}m` : ''}
+                              {dealer.break_ends_at ? ` Of ${breakTableMinutes}m` : ''}
                             </span>
                           </SatinButton>
                         ))}

@@ -14,6 +14,7 @@ import { denyUnlessRole, MANAGER_ROLES } from '../../src/lib/commander/roleGuard
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { isTwilioConfigured } from '../../src/lib/commander/twilio';
 import { isInternalPairingRow } from '../../src/lib/commander/tvPairing';
 import {
   readDeviceRevocationState,
@@ -197,12 +198,8 @@ export default async function handler(req, res) {
         };
       }
 
-      // Twilio SMS configuration status
-      const twilioConfigured = Boolean(
-        process.env.TWILIO_ACCOUNT_SID &&
-          process.env.TWILIO_AUTH_TOKEN &&
-          (process.env.TWILIO_PHONE_NUMBER || process.env.TWILIO_MESSAGING_SERVICE_SID)
-      );
+      // Twilio SMS configuration status (direct Twilio or World Hub signed relay)
+      const twilioConfigured = isTwilioConfigured();
       healthChecks.sms_provider = {
         status: twilioConfigured ? 'healthy' : 'warning',
         latency_ms: 0,

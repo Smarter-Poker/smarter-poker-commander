@@ -65,7 +65,7 @@ export function smsStatusCallbackUrl() {
     return process.env.TWILIO_STATUS_CALLBACK_URL;
   }
   const base = (process.env.NEXT_PUBLIC_SITE_URL || 'https://smarter.poker').replace(/\/+$/, '');
-  return `${base}/api/webhooks/twilio/sms-status`;
+  return `${base}/api/webhooks/twilio-status`;
 }
 
 /**
@@ -119,7 +119,107 @@ export async function isSmsNumberSuppressed(phone, options = {}) {
 }
 
 /**
- * Send an SMS message
+ * WHERE A TEXT GOES (2026-12-19).
+ *
+ * Club Commander's own Vercel project deliberately holds no Twilio
+ * credentials: the World Hub holds the platform's one Twilio account and runs
+ * the signed `commander-sms` relay (World Hub pages/api/internal/commander-sms.js),
+ * which checks suppression and STOP opt-outs before it texts anyone. Until
+ * this change every Commander sender that went through sendSMS answered
+ * "Twilio not configured" and texted nobody (seat calls, waitlist timeouts,
+ * payouts, break-table moves, end-of-day digests), while only member invites
+ * used the relay. Now:
+ *   'direct' - this process holds Twilio credentials and a sender (World Hub);
+ *   'relay'  - it holds SUPABASE_JWT_SECRET, the one secret both projects hold,
+ *              and signs each text to the World Hub relay (Commander);
+ *   null     - neither, and nothing is sent.
+ */
+export function smsTransport(env = process.env) {
+  const safeEnv = env || {};
+  const clean = value => (typeof value === 'string' ? value.trim() : '');
+  if (clean(safeEnv.TWILIO_ACCOUNT_SID) && clean(safeEnv.TWILIO_AUTH_TOKEN) && twilioSenderOptions({ env: safeEnv })) {
+    return 'direct';
+  }
+  if (clean(safeEnv.SUPABASE_JWT_SECRET)) return 'relay';
+  return null;
+}
+
+export const RELAY_PURPOSE_SMS = 'commander-sms';
+const DEFAULT_HUB_URL = 'https://smarter.poker';
+
+/** The World Hub relay endpoint (COMMANDER_SMS_RELAY_URL wins). */
+export function smsRelayUrl(env = process.env) {
+  const safeEnv = env || {};
+  const explicit = typeof safeEnv.COMMANDER_SMS_RELAY_URL === 'string' ? safeEnv.COMMANDER_SMS_RELAY_URL.trim() : '';
+  if (explicit) return explicit;
+  const base = (typeof safeEnv.NEXT_PUBLIC_HUB_URL === 'string' && safeEnv.NEXT_PUBLIC_HUB_URL.trim()) || DEFAULT_HUB_URL;
+  return `${base.replace(/\/+$/, '')}/api/internal/commander-sms`;
+}
+
+/**
+ * `r1.<ms>.<hmac-sha256(secret, "<purpose>|<ms>|<sha256(body)>")>` - the same
+ * relay ticket as Commander src/lib/relay/relayTicket.js and World Hub
+ * src/lib/relayTicket.js (tests pin one vector).
+ */
+export async function mintSmsRelayTicket(secret, body, now = Date.now()) {
+  const crypto = await import('node:crypto');
+  const ts = Math.floor(Number(now));
+  const digest = crypto.createHash('sha256').update(String(body == null ? '' : body)).digest('hex');
+  const mac = crypto.createHmac('sha256', String(secret)).update(`${RELAY_PURPOSE_SMS}|${ts}|${digest}`).digest('hex');
+  return `r1.${ts}.${mac}`;
+}
+
+async function relaySms(formattedPhone, body, options = {}) {
+  const env = options.env || process.env;
+  const secret = typeof env.SUPABASE_JWT_SECRET === 'string' ? env.SUPABASE_JWT_SECRET.trim() : '';
+  const fetchImpl = options.fetchImpl || globalThis.fetch;
+  if (!secret || typeof fetchImpl !== 'function') {
+    return { success: false, reason: 'Twilio not configured' };
+  }
+  // The relay attaches its own canonical delivery callback; the relay caps a
+  // body at 480 characters.
+  const payload = JSON.stringify({ to: formattedPhone, body: String(body || '').slice(0, 480) });
+  try {
+    const res = await fetchImpl(smsRelayUrl(env), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Relay-Ticket': await mintSmsRelayTicket(secret, payload),
+      },
+      body: JSON.stringify({ payload }),
+      signal: typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(30000) : undefined,
+    });
+    const data = (await res.json().catch(() => ({}))) || {};
+    if (res.ok && data.ok === true && data.sid) {
+      return { success: true, messageId: data.sid, status: data.status || 'queued', transport: 'relay' };
+    }
+    if (data.suppressed === true) {
+      return {
+        success: false,
+        suppressed: true,
+        optedOut: data.optedOut === true,
+        reason: data.error || 'Recipient number is suppressed',
+        relayReason: data.reason || null,
+        code: data.code ?? null,
+        transport: 'relay',
+      };
+    }
+    return {
+      success: false,
+      reason: data.error || `SMS relay answered HTTP ${res.status}`,
+      relayReason: data.reason || null,
+      code: data.code ?? null,
+      transport: 'relay',
+    };
+  } catch (err) {
+    console.warn('SMS relay error:', err?.name || 'Error');
+    return { success: false, reason: 'SMS relay unreachable', transport: 'relay' };
+  }
+}
+
+/**
+ * Send an SMS message: directly through Twilio when this process holds the
+ * account, otherwise through the World Hub's signed relay (smsTransport).
  */
 export async function sendSMS(to, body, options = {}) {
   const formattedPhone = formatPhoneNumber(to);
@@ -138,6 +238,14 @@ export async function sendSMS(to, body, options = {}) {
     };
   }
 
+  const transport = options.client ? 'direct' : smsTransport(options.env || process.env);
+  if (transport === 'relay') {
+    return relaySms(formattedPhone, body, options);
+  }
+  if (transport !== 'direct') {
+    return { success: false, reason: 'Twilio not configured' };
+  }
+
   const sender = twilioSenderOptions(options);
   if (!sender) {
     return { success: false, reason: 'Twilio Sender Not Configured' };
@@ -145,7 +253,6 @@ export async function sendSMS(to, body, options = {}) {
 
   const client = options.client || (await getClient());
   if (!client) {
-    console.debug('[SMS MOCK]', to, body);
     return { success: false, reason: 'Twilio not configured' };
   }
 
@@ -318,6 +425,7 @@ export async function notifyWaitlistForGame(venueId, gameType, stakes, message) 
 }
 
 // Export config check for API use
-export function isTwilioConfigured() {
-  return !!(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && twilioSenderOptions());
+/** True when a text can leave this process: direct Twilio or the World Hub relay. */
+export function isTwilioConfigured(env = process.env) {
+  return smsTransport(env) !== null;
 }

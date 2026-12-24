@@ -16,23 +16,31 @@ const own = (...names) => names.map((name) => DIR + name);
 export const CASHIER_WINDOWS = {
   page: ['pages/commander/cashier.js', ...own(
     'cashierPageBasics.js', 'cashierChipActions.js', 'cashierMemberSales.js', 'cashierVoidAction.js',
-    'useCashierPricing.js', 'usePlayerHistory.js', 'useCustomerDisplayMirror.js', 'useCashierShortcuts.js',
-    'useCashierMoneyAttempts.js', 'useMembershipQuote.js', 'useThermalPrinterLink.js',
+    'useCashierPricing.js', 'useCashierLedger.js', 'useCashierDeepLinks.js', 'useCashierPlayerSearch.js',
+    'usePlayerHistory.js', 'useCustomerDisplayMirror.js', 'useCashierShortcuts.js',
+    'useCashierMoneyAttempts.js', 'cashierMoneyRequest.js', 'useMembershipQuote.js', 'useThermalPrinterLink.js', 'CashierRuntimeEffects.jsx',
     'CashierMessages.jsx', 'CashierCameraView.jsx', 'CashierVoidReasonDialog.jsx', 'CashierStationShell.jsx',
-    'CashierPlayerEntries.jsx', 'CashierUnconfirmed.jsx', 'CashierToolsPanel.jsx', 'CashierPreorderPickupBanner.jsx',
+    'CashierSelectedPlayerCard.jsx', 'CageDrawerLoadingShell.jsx', 'CashierPlayerEntries.jsx', 'CashierUnconfirmed.jsx',
+    'CashierToolsPanel.jsx', 'CashierPreorderPickupBanner.jsx', 'expiredIdStopClient.js', 'useCashierIdExpiredStop.jsx',
   )],
+  secondary: own(
+    'CashierSecondaryModals.jsx', 'CashierDialogParts.jsx', 'CashierTransactionLogPanel.jsx',
+    'CashierAddTimeModal.jsx', 'CashierBuyInModal.jsx', 'CashierMembershipModal.jsx',
+  ),
   registration: own(
     'CashierSeatAndTournamentModal.jsx', 'CashierPlayerLookup.jsx', 'CashierTournamentCard.jsx',
     'CashierTitle31Notices.jsx', 'CashierWalkUpFields.jsx', 'CashierVoucherBanner.jsx', 'CashierCashSeatPicker.jsx',
+    'CashierRegistrationSelectedBanner.jsx', 'useRegistrationCatalogAndSearch.js',
     'cashierRegistrationRules.js', 'cashierScanSignal.js', 'useTitle31Watch.js', 'useSatelliteVoucher.js',
+    'expiredIdStopClient.js',
   ),
   vault: own(
     'CageVaultMarkersDrawer.jsx', 'CageMainVaultTab.jsx', 'CageDropReconciliationTab.jsx',
-    'CagePlayerMarkersTab.jsx', 'cageVaultDisplay.js',
+    'CagePlayerMarkersTab.jsx', 'cageVaultDisplay.js', 'cashierPageBasics.js',
   ),
   compliance: own(
     'CageComplianceDrawer.jsx', 'CageTitle31Tab.jsx', 'CageDenominationCounterTab.jsx',
-    'CagePlayerChipVaultTab.jsx', 'cageComplianceRules.js',
+    'CagePlayerChipVaultTab.jsx', 'cageComplianceRules.js', 'cashierPageBasics.js',
   ),
 };
 

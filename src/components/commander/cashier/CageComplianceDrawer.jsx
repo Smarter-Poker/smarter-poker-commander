@@ -11,6 +11,9 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { ShieldAlert, Calculator, Vault, X, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, apiFailed, readJson } from '../../../lib/commander/apiShape';
+import { ATTEMPT_UNKNOWN_TEXT, createMoneyAttempts } from '../../../lib/commander/moneyAttempt';
+import { sendMoneyAttempt } from '../../../lib/commander/moneyAttemptSend';
+import { generateCashierUuid } from './cashierPageBasics';
 import { downloadCsv, openPrintReport } from '../../../lib/commander/reportExport';
 import { extractErrorMessage, formatCurrency } from './cashierUtils';
 import { HARDWARE_SCAN_EVENT, isMemberCardScan, isStaffBadgeScan } from '../../../lib/commander/hardwareWedge';
@@ -22,7 +25,11 @@ import { CHIP_DENOMINATIONS, BILL_DENOMINATIONS, calculateDenominationTotal, eva
 import CageTitle31Tab from './CageTitle31Tab';
 import CageDenominationCounterTab from './CageDenominationCounterTab';
 import CagePlayerChipVaultTab from './CagePlayerChipVaultTab';
-import { useDialogFocus } from '../shared/Satin';
+import { SatinDialog } from '../shared/Satin';
+import dlg from './CashierDialogs.module.css';
+
+// Outside the component: closing the drawer after a lost answer keeps the key.
+const boxAttempts = createMoneyAttempts(() => `box_${generateCashierUuid()}`);
 
 export default function CageComplianceDrawer({
   venueId,
@@ -34,7 +41,6 @@ export default function CageComplianceDrawer({
   onClose,
   onTitle31Summary,
 }) {
-  const sheetRef = useDialogFocus({ disableEscape: true });
   const [activeTab, setActiveTab] = useState(initialTab);
   const [notice, setNotice] = useState(null);
 
@@ -433,33 +439,34 @@ export default function CageComplianceDrawer({
         vaultStaffBadge ? `Staff Badge: ${vaultStaffBadge.name}` : '',
       ].filter(Boolean).join(' | ');
       const finalNote = [depositNote.trim(), custodyTag].filter(Boolean).join(' - ').slice(0, 300);
-      const idemKey = `box_dep_${venueId}_${depositBoxNumber.trim()}_${Date.now()}`;
       // A deposit into an existing name-only box does not attach the scanned
       // or selected member to it unless the cashier confirmed that box's holder.
       const depositMemberId = cageMemberId({ id: vaultPlayerScan?.id }) || cageMemberId(selectedPlayer) || null;
       const depositBoxKey = depositBoxNumber.trim().toLowerCase();
-      const depositTargetBox = boxes.find((b) => String(b.box_number || '').trim().toLowerCase() === depositBoxKey) || null;
+      const depositTargetBox = boxes.find((b) => String(b.box_number || '').trim().toLowerCase() === depositBoxKey
+        && String(b.status || '').toLowerCase() !== 'closed') || null;
       const depositAttachesMember = Boolean(depositMemberId) && (
         !depositTargetBox || !isNameOnlyRecord(depositTargetBox) || identityConfirmedBoxId === depositTargetBox.id
       );
-      const res = await commanderFetch('/api/commander/cashier/player-boxes', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': idemKey },
-        body: JSON.stringify({
-          venue_id: venueId,
-          action: 'deposit',
-          box_number: depositBoxNumber.trim(),
-          player_name: depositPlayerName.trim(),
-          member_id: depositAttachesMember ? depositMemberId : null,
-          ...(depositTargetBox && isNameOnlyRecord(depositTargetBox) && depositAttachesMember ? { identity_confirmed: true } : {}),
-          amount: amt,
-          note: finalNote,
-          idempotency_key: idemKey,
-        }),
+      const { ok, known, json } = await sendMoneyAttempt(boxAttempts, ['deposit', venueId, depositBoxKey, depositPlayerName.trim(), amt], async (key) => {
+        const res = await commanderFetch('/api/commander/cashier/player-boxes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': key },
+          body: JSON.stringify({
+            venue_id: venueId,
+            action: 'deposit',
+            box_number: depositBoxNumber.trim(),
+            player_name: depositPlayerName.trim(),
+            member_id: depositAttachesMember ? depositMemberId : null,
+            ...(depositTargetBox && isNameOnlyRecord(depositTargetBox) && depositAttachesMember ? { identity_confirmed: true } : {}),
+            amount: amt,
+            note: finalNote,
+          }),
+        });
+        return { res, json: await readJson(res) };
       });
-      const json = await readJson(res);
-      if (apiFailed(res, json)) {
-        setNotice({ type: 'error', text: extractErrorMessage(json, 'Deposit Failed') });
+      if (!ok) {
+        setNotice({ type: 'error', text: known ? extractErrorMessage(json, 'Deposit Failed') : ATTEMPT_UNKNOWN_TEXT });
         return;
       }
       const data = apiData(json);
@@ -495,24 +502,24 @@ export default function CageComplianceDrawer({
         vaultStaffBadge ? `Staff Badge: ${vaultStaffBadge.name}` : '',
       ].filter(Boolean).join(' | ');
       const finalWithdrawNote = [withdrawNote.trim(), custodyTag].filter(Boolean).join(' - ').slice(0, 300);
-      const idemKey = `box_wdr_${venueId}_${box.box_number}_${Date.now()}`;
-      const res = await commanderFetch('/api/commander/cashier/player-boxes', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': idemKey },
-        body: JSON.stringify({
-          venue_id: venueId,
-          action: 'withdraw',
-          box_id: box.id,
-          box_number: box.box_number,
-          ...(nameOnlyBox ? { identity_confirmed: true } : {}),
-          amount: amt,
-          note: finalWithdrawNote,
-          idempotency_key: idemKey,
-        }),
+      const { ok, known, json } = await sendMoneyAttempt(boxAttempts, ['withdraw', venueId, box.id, amt], async (key) => {
+        const res = await commanderFetch('/api/commander/cashier/player-boxes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': key },
+          body: JSON.stringify({
+            venue_id: venueId,
+            action: 'withdraw',
+            box_id: box.id,
+            box_number: box.box_number,
+            ...(nameOnlyBox ? { identity_confirmed: true } : {}),
+            amount: amt,
+            note: finalWithdrawNote,
+          }),
+        });
+        return { res, json: await readJson(res) };
       });
-      const json = await readJson(res);
-      if (apiFailed(res, json)) {
-        setNotice({ type: 'error', text: extractErrorMessage(json, 'Withdrawal Failed') });
+      if (!ok) {
+        setNotice({ type: 'error', text: known ? extractErrorMessage(json, 'Withdrawal Failed') : ATTEMPT_UNKNOWN_TEXT });
         return;
       }
       const data = apiData(json);
@@ -539,21 +546,23 @@ export default function CageComplianceDrawer({
     }
     setVaultBusy(true);
     try {
-      const res = await commanderFetch('/api/commander/cashier/player-boxes', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          venue_id: venueId,
-          action: 'close',
-          box_id: box.id,
-          box_number: box.box_number,
-          ...(nameOnlyBox ? { identity_confirmed: true } : {}),
-          note: 'Box Closed At Cage',
-        }),
+      const { ok, known, json } = await sendMoneyAttempt(boxAttempts, ['close', venueId, box.id, box.updated_at || null], async (key) => {
+        const res = await commanderFetch('/api/commander/cashier/player-boxes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': key },
+          body: JSON.stringify({
+            venue_id: venueId,
+            action: 'close',
+            box_id: box.id,
+            box_number: box.box_number,
+            ...(nameOnlyBox ? { identity_confirmed: true } : {}),
+            note: 'Box Closed At Cage',
+          }),
+        });
+        return { res, json: await readJson(res) };
       });
-      const json = await readJson(res);
-      if (apiFailed(res, json)) {
-        setNotice({ type: 'error', text: extractErrorMessage(json, 'Failed To Close Box') });
+      if (!ok) {
+        setNotice({ type: 'error', text: known ? extractErrorMessage(json, 'Failed To Close Box') : ATTEMPT_UNKNOWN_TEXT });
         return;
       }
       const data = apiData(json);
@@ -605,18 +614,14 @@ export default function CageComplianceDrawer({
   const displayedBoxes = showClosedBoxes ? boxes : activeBoxes;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/75"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Cage Compliance And Tools Drawer"
-      onClick={onClose}
+    <SatinDialog
+      id="cashier-cage-compliance-drawer"
+      onDismiss={onClose}
+      disableEscape
+      label="Cage Compliance And Tools Drawer"
+      className={`fixed inset-0 ${dlg.scrim} ${dlg.scrimDrawer}`}
+      sheetClassName={dlg.sheetDrawer}
     >
-      <div
-        ref={sheetRef} tabIndex={-1}
-        className="w-full max-w-2xl h-full bg-[#040D18] border-l border-[#445E77] flex flex-col overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
         {/* Drawer Header */}
         <div className="px-5 py-4 bg-[#0A1829] border-b border-[#445E77] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -754,7 +759,6 @@ export default function CageComplianceDrawer({
 
           )}
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }

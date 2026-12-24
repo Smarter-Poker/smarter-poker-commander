@@ -14,6 +14,7 @@
  *   - merge_flights        : Consolidate Day 1 multi-flight bagged stacks into Day 2 finale
  *   - link_promo_fund      : Link freeroll to promo/jackpot pool key & optional accrual entry
  */
+import { buildRolloverRows } from '../../../../src/lib/commander/freerollSyncEngine';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../../src/lib/commander/roleGuard';
@@ -43,7 +44,6 @@ import {
 import {
   computePreFlightReadiness,
   computeFreerollRoi,
-  computeRolloverHours,
   computeSeriesTrendMetrics,
   computeMultiFlightBagMerge,
   computeFreerollChop,
@@ -1040,40 +1040,10 @@ async function handleRolloverNext(req, res, supabase, freeroll, guard) {
   if (created?.id && settings.hour_rollover?.enabled && excludedSet) {
     const sourceQuals = await loadAllQualificationsWithAttendance(supabase, freeroll.id);
     const nowIso = new Date().toISOString();
-    const rolloverRows = [];
-
-    for (const q of sourceQuals) {
-      if (q.player_id && excludedSet.has(String(q.player_id))) {
-        excludedBlockedCount += 1;
-        continue;
-      }
-      const rolledHours = computeRolloverHours(
-        q.hours_logged,
-        freeroll.qualification_threshold,
-        settings.hour_rollover
-      );
-      if (rolledHours <= 0) continue;
-
-      const evalRes = evaluateQualification(created, {
-        hours_logged: rolledHours,
-        points_earned: 0,
-      });
-
-      rolloverRows.push({
-        freeroll_id: created.id,
-        player_id: q.player_id || null,
-        player_name: q.player_name || 'Club Player',
-        hours_logged: rolledHours,
-        points_earned: 0,
-        tier_label: evalRes.tierLabel || null,
-        starting_chips: evalRes.startingChips || 0,
-        bonus_chips: evalRes.bonusChips || 0,
-        is_qualified: evalRes.isQualified,
-        qualified_at: evalRes.isQualified ? nowIso : null,
-        notes: `Excess Hour Rollover From ${freeroll.name}`,
-        updated_at: nowIso,
-      });
-    }
+    const { rows: rolloverRows, excludedCount } = buildRolloverRows({
+      created, source: freeroll, qualifications: sourceQuals, config: settings.hour_rollover, excludedSet, nowIso,
+    });
+    excludedBlockedCount = excludedCount;
 
     if (rolloverRows.length > 0) {
       const { error: rollErr } = await supabase
@@ -2730,7 +2700,8 @@ async function handleGenerateWinnerRecap(req, res, supabase, freeroll, guard) {
           content_type: 'text',
           post_type: 'announcement',
           is_approved: false,
-          visibility: 'draft',
+          // Unapproved and for page admins only: the visibility CHECK has no 'draft'.
+          visibility: 'admins',
           metadata: {
             source: 'freeroll_winner_recap',
             freeroll_id: freeroll.id,

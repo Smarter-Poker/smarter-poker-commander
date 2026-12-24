@@ -4,7 +4,7 @@ import { createElement as h } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
-import { checkMoneyAttempt } from '../../src/lib/commander/moneyAttempt';
+import { checkMoneyAttempt } from '../../src/lib/commander/moneyAttemptSend';
 import { playerEntryLines } from '../../src/lib/commander/cancelRegistrationRules';
 import CashierPlayerEntries from '../../src/components/commander/cashier/CashierPlayerEntries';
 import CashierCancelRegistrationModal from '../../src/components/commander/cashier/CashierCancelRegistrationModal';

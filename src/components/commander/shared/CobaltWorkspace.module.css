@@ -66,6 +66,67 @@
   .metric { padding: 13px; }
   .body :global(.cmd-page-bar) { padding: 10px; }
 }
+/* Staff and Reports share the Members key material, a single masthead and
+   one consistent inset between navigation, actions and working sections. */
+@media screen {
+  .operations .navigation { padding: 4px 0 12px; }
+  .operations .back {
+    min-height: 44px;
+    padding: 8px 14px;
+    border: 1px solid var(--sd-line);
+    border-radius: 9px;
+    color: var(--sd-text);
+    background-image: var(--sd-control);
+    box-shadow: var(--sd-key-depth);
+    font-size: 14px;
+  }
+  .operations .back:hover { border-color: var(--sd-blue); }
+  .operations .back:active { box-shadow: inset 0 2px 5px #0008; }
+  .operations .back svg, .operations .sectionHeading svg { color: var(--sd-ice); }
+  .operations .body :global(.cmd-page-bar) { margin-bottom: 12px; }
+  .operations .body :global(.cmd-page-bar) + :is(:global(.pt-3), :global(.py-3), :global(.py-4), :global(.p-4)) { padding-top: 0; }
+  .operations .sectionHeading {
+    padding-bottom: 10px;
+    margin-bottom: 14px;
+    border-bottom: 1px solid var(--sd-line);
+  }
+  .operations .sectionHeading h2 { min-width: 0; overflow-wrap: anywhere; }
+  .operations .metric dt svg { flex: none; color: var(--sd-ice); }
+  .operations .metric { display: flex; flex-direction: column; justify-content: space-between; }
+  .operations .metric dd { letter-spacing: -.015em; }
+  .operations .body :global(.cmd-metric-card) { gap: 4px; }
+  .operations .body :global(.cmd-metric-label) { font-weight: 500; }
+  .operations .body :global(.cmd-metric-value) { font-weight: 750; }
+  .operations .body :global(td) { font-variant-numeric: tabular-nums; }
+  .operations .body :global(tbody tr):is(:hover, :focus-within) { background-color: color-mix(in srgb, var(--sd-blue) 14%, transparent); }
+  /* Wrap finite choices. Data tables keep their own horizontal scroll. */
+  .operations .body :global(.flex.overflow-x-auto):has(> button) {
+    flex-wrap: wrap;
+    overflow: visible;
+    gap: 8px;
+  }
+  .operations .body :global(.flex.overflow-x-auto) > button {
+    min-height: 44px;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+@media screen and (max-width: 639px) {
+  .operations .back { padding-inline: 10px; font-size: 13px; }
+  .operations .body :global(.cmd-page-bar) { padding: 9px; }
+  .operations .body :global(.cmd-page-bar) :global(.cmd-satin-btn) { min-height: 44px; }
+  .operations .body :global(.cmd-page-bar) ~ :global(.px-4),
+  .operations .body :global(.cmd-page-bar) + :global(.p-4) { padding-inline: 0; }
+  .operations .body :global(.cmd-page-bar) ~ :global(.mx-4) { margin-inline: 0; }
+  .operations .body :global(.flex.overflow-x-auto) > button { justify-content: center; flex: 1 0 auto; padding-inline: 10px; }
+  .operations .body :global(.cmd-metric-card) { padding: 12px 8px; }
+  .operations .metrics { margin-bottom: 14px; }
+  .operations .metrics:has(> :nth-child(3):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+  .operations .metrics:has(> :nth-child(3):last-child) .metric { align-items: center; padding: 12px 5px; text-align: center; }
+  .operations .metrics:has(> :nth-child(3):last-child) dt { flex-direction: column; gap: 6px; overflow-wrap: anywhere; }
+  .operations .toolSearch input { font-size: 16px; min-height: 44px; }
+}
 @media print {
   .workspace { max-width: none; color: #000; }
   .navigation { display: none !important; }

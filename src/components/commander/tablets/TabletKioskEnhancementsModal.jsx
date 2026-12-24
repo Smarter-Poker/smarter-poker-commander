@@ -9,6 +9,7 @@
  *   4. Recent Activity: Last 20 tablet pairing, takeover, replacement, rotation & fleet events
  *   5. iPad Kiosk Profile: Web Clip (.mobileconfig) + Supervised ABM/MDM Single-App Mode profile
  */
+import { copyText } from '../../../lib/commander/copyText';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Activity,
@@ -84,7 +85,7 @@ export default function TabletKioskEnhancementsModal({
   const [scheduleDraft, setScheduleDraft] = useState({ ...DEFAULT_DIM_SCHEDULE });
   const [scheduleSaving, setScheduleSaving] = useState(false);
   const [digestSaving, setDigestSaving] = useState(false);
-  const [digestCopied, setDigestCopied] = useState(false);
+  const [digestReport, setDigestReport] = useState(null);
 
   // Phase 5: Pair Entire Pit Wizard
   const [pitStartTable, setPitStartTable] = useState(1);
@@ -103,7 +104,7 @@ export default function TabletKioskEnhancementsModal({
       setDownloadedProfile(false);
       setDownloadedMdmProfile(false);
       setPowerNotice('');
-      setDigestCopied(false);
+      setDigestReport(null);
       if (assetTags && typeof assetTags === 'object') {
         setTagDrafts({ ...assetTags });
       }
@@ -302,12 +303,13 @@ export default function TabletKioskEnhancementsModal({
 
   const handleRecordDigest = async () => {
     setDigestSaving(true);
-    setDigestCopied(false);
+    setDigestReport(null);
+    // Start the clipboard request during the gesture. Neither a denied
+    // clipboard nor a failed log request invalidates the other result.
+    const copy = copyText(healthDigest.summaryText);
+    let recorded = false;
     try {
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(healthDigest.summaryText).catch(() => {});
-      }
-      await commanderFetch('/api/commander/dealer/device-token', {
+      const res = await commanderFetch('/api/commander/dealer/device-token', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -317,8 +319,12 @@ export default function TabletKioskEnhancementsModal({
           counts: healthDigest.counts,
         }),
       });
-      setDigestCopied(true);
+      const json = await res.json();
+      recorded = res.ok && json?.success === true && json.data?.recorded === true;
+    } catch {
+      // Without the receipt, even a lost response is unconfirmed.
     } finally {
+      setDigestReport({ copied: await copy, recorded });
       setDigestSaving(false);
     }
   };
@@ -660,8 +666,14 @@ export default function TabletKioskEnhancementsModal({
                 onClick={handleRecordDigest}
                 style={{ minHeight: 40 }}
               >
-                {digestCopied ? 'Digest Copied & Logged' : digestSaving ? 'Recording...' : 'Record & Copy Digest'}
+                {digestSaving ? 'Recording...' : 'Record & Copy Digest'}
               </SatinButton>
+              {digestReport && (
+                <p role="status" className="mt-2 text-sm">
+                  {digestReport.recorded ? 'Digest Logged.' : 'Log Entry Not Confirmed. Check The Log Before Retrying.'}{' '}
+                  {digestReport.copied ? 'Digest Copied.' : 'Copy Blocked. Select The Digest Above.'}
+                </p>
+              )}
             </SatinPanel>
           </div>
         </div>

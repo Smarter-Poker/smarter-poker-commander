@@ -1575,7 +1575,7 @@ export default function TournamentPublic() {
                   type="text"
                   value={findMySeatQuery}
                   onChange={(e) => setFindMySeatQuery(e.target.value)}
-                  placeholder="Type Your Name Or Seat Code To Find Your Seat..."
+                  placeholder="Name Or Seat Code"
                   aria-label="Find My Seat Instant Lookup"
                   className="w-full pl-9 pr-3 py-2.5 bg-[#0D192E] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
                 />

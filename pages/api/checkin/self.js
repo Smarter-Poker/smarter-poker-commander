@@ -24,7 +24,9 @@
  */
 import { recordMemberVisit } from '../../../src/lib/commander/recordMemberVisit';
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
+import { rateLimit, provenCallerKey } from '../../../src/lib/apiRateLimit';
+import { countedCaller } from '../../../src/lib/requestPace/sharedAddressRoom.mjs';
+import { CHECKIN_LIMIT, CHECKIN_ROOM_LIMIT } from '../../../src/lib/requestPace/publicRoomBudget.mjs';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { signWaitlistSelfToken, getUser } from '../../../src/lib/commander/auth';
 import { mintMobilePassToken, isMobilePassTokenFormat, parseMobilePassTokenUnverified, verifyMobilePassToken } from '../../../src/lib/commander/mobilePassToken';
@@ -106,18 +108,23 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
-    // Rate limit: 15 requests per minute per IP (page polls every 30s). A
-    // limiter that throws refuses the request rather than letting it through.
-    const fwd = req.headers['x-forwarded-for'];
-    const ip = fwd ? String(fwd).split(',')[0].trim() : req.socket?.remoteAddress || '0';
+    // Rate limit (src/lib/requestPace/publicRoomBudget.mjs): a proven caller
+    // (the room's kiosk or staff, the member's own sign-in) at one page's
+    // allowance, counted by who it is; anyone else by address at a room of
+    // members on the house Wi-Fi. A limiter that throws refuses the request
+    // rather than letting it through.
     let rl;
     try {
-      rl = checkMemoryRateLimit(`selfcheckin:${ip}`, 15, 60000);
+      const counted = countedCaller(req, { limit: CHECKIN_LIMIT, roomLimit: CHECKIN_ROOM_LIMIT }, provenCallerKey(req));
+      rl = rateLimit(counted.request, counted.limit);
     } catch (rlErr) {
       console.warn('[api/checkin/self] rate limiter failed:', rlErr?.message || rlErr);
       rl = null;
     }
-    if (!rl || rl.allowed !== true) { return res.status(429).json({ success: false, error: 'Too Many Requests' }); }
+    if (!rl || rl.ok !== true) {
+      if (rl?.retryAfter) res.setHeader('Retry-After', String(rl.retryAfter));
+      return res.status(429).json({ success: false, error: 'Too Many Requests' });
+    }
 
     const { code } = req.body || {};
     if (!code || typeof code !== 'string') {

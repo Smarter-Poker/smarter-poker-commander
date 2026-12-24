@@ -30,6 +30,7 @@ import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 import { auditChipsInPlay } from '../../../../src/lib/commander/tournamentAnalytics';
 import { detectMilestoneQualifiers } from '../../../../src/lib/commander/tournamentOperationsWave3';
 import { openPrintReport } from '../../../../src/lib/commander/reportExport';
+import { milestoneSeatNextStep } from '../../../../src/lib/commander/milestoneSeat';
 
 /** One shape for this screen's answer, whatever the server sent (2026-11-28). */
 function normalise(d) {
@@ -812,7 +813,7 @@ ${unseatedBlock}
       const d = apiData(json);
       setToast({
         type: 'success',
-        text: `Awarded Milestone Seat To ${qualifier.player_name} (${qualifier.current_chips.toLocaleString()} Chips).`,
+        text: `Awarded Milestone Seat To ${qualifier.player_name} (${qualifier.current_chips.toLocaleString()} Chips). ${milestoneSeatNextStep(d)}`,
       });
       openPrintReport({
         title: `Milestone Satellite Seat Voucher: ${qualifier.player_name}`,
@@ -822,7 +823,9 @@ ${unseatedBlock}
           { label: 'Player', value: qualifier.player_name },
           { label: 'Milestone Target', value: `${qualifier.milestone_chips.toLocaleString()} Chips` },
           { label: 'Verified Stack', value: `${qualifier.current_chips.toLocaleString()} Chips` },
-          { label: 'Voucher Code', value: d.voucher_code || d.ticket?.voucher_code || 'AWARDED' },
+          { label: 'Voucher Code', value: d.voucher?.voucher_code || 'See The Tournament Director' },
+          { label: 'Target Event', value: d.voucher?.target_event_name || 'Target Event' },
+          { label: 'Entry', value: milestoneSeatNextStep(d) },
         ],
         sections: [],
         notice: 'Milestone Chip Threshold Verified. Chips Removed From Play And Target Seat Awarded.',

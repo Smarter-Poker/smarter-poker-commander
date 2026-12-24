@@ -22,6 +22,7 @@ vi.mock('@supabase/auth-helpers-nextjs', () => ({
 
 const { default: auditHandler } = await import('../../pages/api/print-jobs/audit.js');
 const { default: printJobHandler } = await import('../../pages/api/print-jobs/[id].js');
+const { buildTournamentPayoutDueReceipt } = await import('../../src/lib/commander/tournamentPayoutReceipts');
 const {
   default: cloudprntHandler,
   hashCloudPrntToken,
@@ -189,23 +190,31 @@ describe('/api/print-jobs/cloudprnt (Star Micronics CloudPRNT Protocol)', () => 
     expect(poll.statusCode).toBe(200);
     expect(poll.body).toEqual({
       jobReady: true,
-      jobToken: 'cp-job-1',
+      jobToken: expect.stringMatching(/^cp-job-1\.[a-f\d]{24}$/),
       mediaTypes: ['text/plain'],
     });
+    const { jobToken } = poll.body;
+
+    // A bare job id is not a claim.
+    const bare = await call(cloudprntHandler, {
+      method: 'GET',
+      query: { venue_id: '42', token: VALID_TOKEN, jobToken: 'cp-job-1' },
+    });
+    expect(bare.statusCode).toBe(409);
 
     const fetchJob = await call(cloudprntHandler, {
       method: 'GET',
-      query: { venue_id: '42', token: VALID_TOKEN, jobToken: 'cp-job-1' },
+      query: { venue_id: '42', token: VALID_TOKEN, jobToken },
     });
     expect(fetchJob.statusCode).toBe(200);
     expect(fetchJob.headers['content-type']).toContain('text/plain');
     expect(String(fetchJob.body)).toContain('PHIL IVEY'.slice(0, 4));
-    expect(String(fetchJob.body)).toContain('TABLE: 5');
+    expect(String(fetchJob.body)).toContain('Table: 5');
     expect(harness.db.tables.commander_print_jobs[0].status).toBe('printing');
 
     const ack = await call(cloudprntHandler, {
       method: 'DELETE',
-      query: { venue_id: '42', token: VALID_TOKEN, jobToken: 'cp-job-1', code: '200 OK' },
+      query: { venue_id: '42', token: VALID_TOKEN, jobToken, code: '200 OK' },
     });
     expect(ack.statusCode).toBe(200);
     expect(ack.body.status).toBe('printed');
@@ -217,6 +226,56 @@ describe('/api/print-jobs/cloudprnt (Star Micronics CloudPRNT Protocol)', () => 
     });
     expect(pollEmpty.statusCode).toBe(200);
     expect(pollEmpty.body).toEqual({ jobReady: false });
+  });
+
+  // 2026-12-24: only bounty vouchers were protected; everything else could be
+  // printed twice, printed after it was voided, or put back in the queue.
+  it('two printers cannot print one job, and a voided job neither prints nor comes back', async () => {
+    const send = (method, jobToken, code) => call(cloudprntHandler, { method, query: { venue_id: '42', token: VALID_TOKEN, jobToken, code } });
+    const job = harness.db.tables.commander_print_jobs[0];
+    const tokens = [(await send('POST')).body.jobToken, (await send('POST')).body.jobToken];
+    const replies = await Promise.all(tokens.map((t) => send('GET', t)));
+    expect(replies.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+    const loser = tokens[replies.findIndex((r) => r.statusCode === 409)];
+    expect((await send('DELETE', loser, '500')).statusCode).toBe(409);
+    expect(job.status).toBe('printing');
+
+    Object.assign(job, { status: 'voided' });
+    const winner = tokens[replies.findIndex((r) => r.statusCode === 200)];
+    expect((await send('GET', winner)).statusCode).toBe(409);
+    expect((await send('DELETE', winner, '500')).statusCode).toBe(409);
+    expect((await send('DELETE', winner, '200 OK')).statusCode).toBe(409);
+    expect(job.status).toBe('voided');
+  });
+
+  it('a Payout Due slip that is no longer current is voided, and the next job prints', async () => {
+    const jobs = harness.db.tables.commander_print_jobs;
+    jobs.unshift({
+      id: 'stale-slip', venue_id: 42, tournament_id: 't-9', status: 'queued', source: 'tournament_bust_payout', job_type: 'payout',
+      created_at: '2020-01-01T00:00:00Z', payload: { receipts: [], tournament_bust_payout: { entry_id: 'gone' } },
+    });
+    harness.db.tables.commander_tournament_entries = [];
+    const poll = await call(cloudprntHandler, { method: 'POST', query: { venue_id: '42', token: VALID_TOKEN } });
+    expect(poll.body.jobToken).toMatch(/^cp-job-1\./);
+    expect(jobs[0].status).toBe('voided');
+  });
+
+  it('prints everything the paper receipt prints, with nothing cut off', () => {
+    const at = '2026-12-24T01:00:00.000Z';
+    for (const [receipt, wanted] of [
+      [buildTournamentPayoutDueReceipt({
+        venueName: 'Test Club', tournamentName: 'Nightly', playerName: 'Alex Winner', position: 2, amount: 1250,
+        recordedAt: at, reference: 'b66e88d7-6d3b-4191-abd1-be833adcad94', totalInvested: 230,
+      }), ['Alex Winner', '1,250']],
+      [{ receipt_kind: 'bag_tag', venue_name: 'Test Club', tournament_name: 'Nightly', player_name: 'Alex Bagger', chip_count: 87500, chips: 87500, timestamp: at }, ['Alex Bagger', '87,500']],
+      [{ receipt_kind: 'buyin', venue_name: 'Test Club', tournament_name: 'Holiday Deep Stack', player_name: 'Alex Buyer', buyin_amount: 200, buyin_fee: 30, total: 230, timestamp: at }, ['Holiday Deep Stack', 'Alex Buyer', '230']],
+    ]) {
+      const job = { id: 'x', source: 'reprint', job_type: receipt.receipt_kind === 'buyin' ? 'buyin' : 'custom', payload: { receipts: [receipt] } };
+      const text = formatPrintJobForCloudPrntText(job);
+      for (const part of wanted) expect(text.toUpperCase(), receipt.receipt_kind).toContain(part.toUpperCase());
+      expect(text).toContain('*** REPRINT ***');
+      expect(text.split('\n').every((line) => line.length <= 42)).toBe(true);
+    }
   });
 
   it('formats CloudPRNT plain-text receipts cleanly even for empty payload jobs', () => {
@@ -354,5 +413,16 @@ describe('Mystery bounty player voucher', () => {
     expect(copy.body).toContain('*** REPRINT ***');
     expect(copy.body).toContain('Award: CAD 250.00');
     expect(copy.body).toContain(ref);
+  });
+});
+
+describe('automatic printing on the Print Station', () => {
+  it('one job that throws is reported and never stops the jobs behind it', async () => {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync('pages/commander/print-station.js', 'utf8');
+    const auto = src.slice(src.indexOf('  // Auto Print\n'), src.indexOf('const toggleAutoPrint'));
+    expect(auto).toMatch(/try \{\s*ok = await printJob\(job, \{ silent: true \}\);\s*\} catch/);
+    expect(auto).toContain('Automatic Print Failed For');
+    expect(auto).toMatch(/\.finally\(\(\) => \{ autoBusyRef\.current = false; \}\)/);
   });
 });

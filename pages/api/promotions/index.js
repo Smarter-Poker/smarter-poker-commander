@@ -14,6 +14,8 @@ import { businessDateKey, venueTimeZone } from '../../../src/lib/commander/busin
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { normalizePromotionFields } from '../../../src/lib/commander/promotionFields';
 import { recordPromoPayout } from '../../../src/lib/commander/cageTags';
+import { splitPayoutKey } from '../../../src/lib/commander/splitPayoutKey';
+import { refusePromoPayoutIfIdExpired } from '../../../src/lib/commander/promoPayoutIdStop';
 import { recomputePromotionTotals } from '../../../src/lib/commander/promotionTotals';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { annotateRunningNow, onlyRunningWindowed } from '../../../src/lib/commander/promotionSchedule';
@@ -585,6 +587,28 @@ async function handleJackpotMutation(req, res, staff) {
           }
         }
 
+        const loserShare = Math.round((totalPayout * loserPct) / 100);
+        const winnerShare = Math.round((totalPayout * winnerPct) / 100);
+        const tableShareTotal = Math.max(0, totalPayout - loserShare - winnerShare);
+        const perSeatShare = Math.floor(tableShareTotal / tableSeats);
+
+        // Expired-ID stop on each named share paid in cash (promoPayoutIdStop.js),
+        // before dual custody and any write. The payout's cage key carries the
+        // time it is paid, so no row for it exists yet: a repeat of this request
+        // is answered by idem before this point.
+        const idStop = await refusePromoPayoutIfIdExpired(getSupabase(), req, res, {
+          venueId: existing.venue_id, actorStaff: staff, route: 'bad_beat_jackpot_payout',
+          winners: [
+            { memberId: body.loser_member_id || body.member_id || null, playerId: body.loser_id || body.player_id || null, amount: loserShare },
+            { memberId: body.winner_member_id || null, playerId: body.winner_id || null, amount: winnerShare },
+          ],
+          recordedKey: null,
+        });
+        if (!idStop.ok) {
+          await idem.fail();
+          return;
+        }
+
         // Dual-Custody Second-Staff PIN Check when payout meets/exceeds venue threshold
         const dualCustody = await enforcePromoDualCustody(getSupabase(), req, res, {
           venueId: existing.venue_id,
@@ -614,11 +638,6 @@ async function handleJackpotMutation(req, res, staff) {
             return;
           }
         }
-
-        const loserShare = Math.round((totalPayout * loserPct) / 100);
-        const winnerShare = Math.round((totalPayout * winnerPct) / 100);
-        const tableShareTotal = Math.max(0, totalPayout - loserShare - winnerShare);
-        const perSeatShare = Math.floor(tableShareTotal / tableSeats);
 
         const { data: updated, error } = await getSupabase()
           .from('commander_progressive_jackpots')
@@ -679,18 +698,32 @@ async function handleJackpotMutation(req, res, staff) {
           }
         }
 
-        // The jackpot is paid out of the cage: one cage row for the payout so
-        // the drawer reconciles (QA 2026-12-07: BBJ payouts left no cage row).
+        // The jackpot is paid out of the cage (QA 2026-12-07: BBJ payouts left
+        // no cage row) as one cash row per recipient (2026-12-23): the loser's
+        // and the winner's shares tagged to their members, so their Title 31
+        // cash out sees them, and the table share. They sum to the payout.
         const cageSourceKey = `bbj:${jackpot_id}:${payoutStamp}`;
-        const cagePayout = await recordPromoPayout(getSupabase(), {
-          venueId: existing.venue_id,
-          amount: totalPayout,
-          playerName: String(body.loser_name || body.winner_name || 'Bad Beat Jackpot').trim(),
-          label: `Bad Beat Jackpot${body.table_number ? ` Table ${body.table_number}` : ''}`,
-          sourceKey: cageSourceKey,
-          staffId: staff.id || null,
-          tableNumber: body.table_number,
-        });
+        const cageParts = [
+          { part: 'loser', amount: loserShare, label: 'Loser Share', playerName: String(body.loser_name || 'Bad Beat Loser').trim(), memberId: body.loser_member_id || body.member_id || null, playerId: body.loser_id || body.player_id || null },
+          { part: 'winner', amount: winnerShare, label: 'Winner Share', playerName: String(body.winner_name || 'Bad Beat Winner').trim(), memberId: body.winner_member_id || null, playerId: body.winner_id || null },
+          { part: 'table', amount: tableShareTotal, label: `Table Share (${tableSeats} Seats)`, playerName: 'Bad Beat Table Share' },
+        ].filter((p) => p.amount > 0);
+        const cageResults = [];
+        for (const p of cageParts) {
+          cageResults.push(await recordPromoPayout(getSupabase(), {
+            venueId: existing.venue_id,
+            amount: p.amount,
+            playerName: p.playerName,
+            label: `Bad Beat Jackpot${body.table_number ? ` Table ${body.table_number}` : ''} ${p.label}`,
+            sourceKey: splitPayoutKey(cageSourceKey, p.part),
+            staffId: staff.id || null,
+            tableNumber: body.table_number,
+            memberId: p.memberId || null,
+            playerId: p.playerId || null,
+          }));
+        }
+        // Every share is in the cage (a part already written is a retry's duplicate).
+        const cagePayout = { recorded: cageResults.length > 0 && cageResults.every((r) => r.recorded || r.duplicate) };
 
         const split = {
           total_payout: totalPayout,

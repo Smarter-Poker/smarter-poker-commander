@@ -19,7 +19,7 @@ import CommanderLayout from '../../../../src/components/commander/shared/Command
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import ConnectionPill from '../../../../src/components/commander/shared/ConnectionPill';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
-import { Trophy, LayoutGrid, Users, Monitor, Loader2, RefreshCw, X, ArrowRightLeft, AlertTriangle, Printer, UserX, DollarSign, FileText, Shuffle, Coins, Scale, CheckCircle2, Wrench, Star, ListOrdered, GitMerge, Radar, UserPlus, Shield, Plus } from 'lucide-react';
+import { Trophy, LayoutGrid, Users, Monitor, Loader2, RefreshCw, X, ArrowRightLeft, AlertTriangle, Printer, UserX, DollarSign, FileText, Shuffle, Coins, Scale, CheckCircle2, Wrench, Star, ListOrdered, GitMerge, Radar, Shield, Plus } from 'lucide-react';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { buildThermalReceiptsForJob, printSeatChangeCards } from '../../../../src/lib/commander/receiptTemplates';
@@ -36,7 +36,9 @@ import { useDirectorFloorSafety } from '../../../../src/hooks/useDirectorFloorSa
 import DirectorSeatingRecovery from '../../../../src/components/commander/tournaments/DirectorSeatingRecovery';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../../../src/lib/commander/apiShape';
-import { calculateOverlayRadar, pickNextAlternateToSeat } from '../../../../src/lib/commander/tournamentMath';
+import { calculateOverlayRadar } from '../../../../src/lib/commander/tournamentMath';
+import { alternatesWaitingNotice } from '../../../../src/lib/commander/alternatesNotice';
+import AlternatesDesk from '../../../../src/components/commander/td/AlternatesDesk';
 import { computeTableBreakingOrder } from '../../../../src/lib/commander/tournamentAnalytics';
 import { buildKeepApartAvoidancePlan } from '../../../../src/lib/commander/tournamentOperationsWave3';
 import { floorOperationKey, finishFloorOperation } from '../../../../src/lib/commander/floorOperationKey';
@@ -157,7 +159,6 @@ export default function TDTablesMap() {
   const [lastBreakReceipts, setLastBreakReceipts] = useState(null);
   const [flightModalOpen, setFlightModalOpen] = useState(false);
   const [floorFetchedAtMs, setFloorFetchedAtMs] = useState(0);
-  const [seatingAlternate, setSeatingAlternate] = useState(false);
   const [verifyingTableNum, setVerifyingTableNum] = useState(null);
 
   // ── Toast notification state ──
@@ -986,10 +987,7 @@ export default function TDTablesMap() {
             if (elimData.auto_break?.executed) {
               printAutoBreakReceipts(elimData.auto_break);
             }
-            if (elimData.promoted_alternate) {
-              const pa = elimData.promoted_alternate;
-              setToast({ type: 'success', text: `Alternate ${pa.player_name || 'Player'} Seated At Table ${pa.table_number}, Seat ${pa.seat_number}` });
-            }
+            if (elimData.alternates_waiting) setToast({ type: 'success', text: alternatesWaitingNotice(elimData.alternates_waiting) });
           } else {
             setToast({ type: 'error', text: extractErrorMessage(elimJson?.error, 'Elimination Failed.') });
           }
@@ -1100,62 +1098,6 @@ export default function TDTablesMap() {
       elapsedMinutes,
     });
   }, [floor, floorFetchedAtMs]);
-
-  const nextAlternate = useMemo(
-    () => pickNextAlternateToSeat(floor?.entries || []),
-    [floor?.entries]
-  );
-
-  const waitingAlternatesCount = useMemo(() => {
-    const statCount = Number(floor?.stats?.players_alternate) || 0;
-    if (statCount > 0) return statCount;
-    return (floor?.entries || []).filter(
-      (e) => e?.status === 'alternate' || e?.status === 'waitlist'
-    ).length;
-  }, [floor?.stats?.players_alternate, floor?.entries]);
-
-  const handleQuickSeatNextAlternate = async () => {
-    if (!nextAlternate?.id || seatingAlternate) return;
-    setSeatingAlternate(true);
-    try {
-      const isCashWaitlist = nextAlternate.status === 'waitlist';
-      const url = isCashWaitlist
-        ? `/api/commander/tournaments/${tournamentId}/convert-waitlist`
-        : `/api/commander/tournaments/${tournamentId}/entries/${nextAlternate.id}/promote`;
-      const body = isCashWaitlist
-        ? { waitlist_ids: [nextAlternate.id] }
-        : {};
-      const res = await safety.write(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      const json = await readJson(res);
-      if (res.ok && json?.success) {
-        const d = apiData(json);
-        const seatedEntry = d.entry || asArray(d.converted)[0] || null;
-        const seatText = seatedEntry?.table_number && seatedEntry?.seat_number
-          ? ` At Table ${seatedEntry.table_number}, Seat ${seatedEntry.seat_number}`
-          : '';
-        setToast({
-          type: 'success',
-          text: d.message || `${nextAlternate.player_name} Seated${seatText}.`,
-        });
-        await fetchFloor();
-        broadcastChange('tournaments');
-      } else {
-        setToast({
-          type: 'error',
-          text: extractErrorMessage(json?.error, 'Failed To Seat Next Alternate.'),
-        });
-      }
-    } catch (err) {
-      console.warn(err);
-      setToast({ type: 'error', text: 'Failed To Seat Next Alternate. Check Console.' });
-    } finally {
-      setSeatingAlternate(false);
-    }
-  };
 
   if (safety.offline || safety.uncertain || (loadError && safety.snapshot)) {
     return (
@@ -1375,8 +1317,8 @@ export default function TDTablesMap() {
           <PhotoKey art="commander-floor-calls" title="Release Tables" detail="Empty Tables Only" onClick={() => setTask({mode:'release'})} />
         </div>
         {room.failed && <p role="status">Room List Unavailable. Showing Active Tables Only.</p>}
-        {/* Live Guarantee Overlay Radar & Alternates Waiting Summary Bar */}
-        {(overlayRadar.status !== 'no_guarantee' || waitingAlternatesCount > 0) && (
+        {/* Live Guarantee Overlay Radar */}
+        {overlayRadar.status !== 'no_guarantee' && (
           <div className="mx-4 mt-3 flex flex-wrap items-center gap-2.5">
             {overlayRadar.status !== 'no_guarantee' && (() => {
               const pillTheme =
@@ -1420,30 +1362,22 @@ export default function TDTablesMap() {
                 </div>
               );
             })()}
+          </div>
+        )}
 
-            {waitingAlternatesCount > 0 && nextAlternate && (
-              <div className="flex-1 min-w-[240px] px-3.5 py-2 rounded-xl bg-[#0A1829] border border-[#1054AE]/50 flex items-center justify-between gap-2.5">
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider truncate">
-                    {waitingAlternatesCount} Alternate{waitingAlternatesCount === 1 ? '' : 's'} Waiting
-                  </p>
-                  <p className="text-xs text-[#F2F7FF] truncate">
-                    #{nextAlternate.position} Next: {nextAlternate.player_name}
-                  </p>
-                </div>
-                <SatinButton variant="primary"
-                  type="button"
-                  onClick={handleQuickSeatNextAlternate}
-                  disabled={seatingAlternate}
-                  className="min-h-[44px] sm:min-h-[40px] px-3 rounded-lg text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 disabled:opacity-50 flex-shrink-0"
-                >
-                  {seatingAlternate
-                    ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    : <UserPlus className="w-3.5 h-3.5" />}
-                  Seat Next Alternate
-                </SatinButton>
-              </div>
-            )}
+        {floor?.tournament && (
+          <div className="mx-4 mt-3">
+            <AlternatesDesk
+              tournament={floor.tournament}
+              alternates={floor.alternates || []}
+              room={room}
+              write={safety.write}
+              onToast={setToast}
+              onSeated={async (entry) => {
+                if (entry) broadcastChange('tournaments');
+                await fetchFloor();
+              }}
+            />
           </div>
         )}
 
@@ -1886,13 +1820,12 @@ export default function TDTablesMap() {
             </div>
           )}
 
-          {/* Wave 5: Multi-Room Zone Break Planner, Alternate Seat-Hold Queue, Conflict Guard & Find My Seat */}
+          {/* Wave 5: Multi-Room Zone Break Planner, Conflict Guard & Find My Seat */}
           <Wave5TdOperationsPanels
             mode="tables"
             tournamentId={tournamentId}
             tournament={floor?.tournament || {}}
             tables={tables}
-            alternates={floor?.alternates || []}
             wave5TablesData={floor}
             onToast={setToast}
           />

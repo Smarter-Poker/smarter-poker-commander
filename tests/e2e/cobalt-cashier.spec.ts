@@ -471,3 +471,104 @@ for (const width of [1440, 390]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
   });
 }
+
+test('station hero wires live station/shift/drawer badges, embedded PageHelp, operational alert pills, manager Save Opening Bank, and 1-tap Lock PIN', async ({ page, context, baseURL }) => {
+  let savedBank = 500;
+  const patches: Array<Record<string, unknown>> = [];
+  await cashierRoom(context, baseURL, { type: 'club' });
+  await context.addInitScript(() => {
+    localStorage.setItem('commander_station_name', 'Cage Window 2');
+  });
+  await context.route((url) => /\/api\/(commander\/)?cashier$/.test(url.pathname), async (route) => {
+    if (route.request().method() === 'PATCH') {
+      const body = route.request().postDataJSON();
+      patches.push(body);
+      savedBank = Number(body.opening_bank) || 0;
+      return route.fulfill({ json: { success: true, data: { business_date: '2026-12-18', opening_bank: savedBank } } });
+    }
+    return route.fulfill({
+      json: {
+        success: true,
+        business_date: '2026-12-18',
+        day_closed: false,
+        room_open: true,
+        total_count: 0,
+        data: [],
+        summary: { opening_bank: savedBank, net_cash_flow: 0, expected_cash_drawer: savedBank },
+      },
+    });
+  });
+  await context.route((url) => url.pathname.endsWith('/cashier/drawers'), (route) =>
+    route.fulfill({
+      json: {
+        success: true,
+        data: {
+          business_date: '2026-12-18',
+          can_manage: true,
+          drawers: [{ id: 'd-maya', staff_id: 'staff-1', staff_name: 'Maya', status: 'open', mine: true, opening_cash: 300, expected_cash: 450 }],
+          room: { opening_bank: savedBank, expected_cash: savedBank, main_bank: 50 },
+        },
+      },
+    })
+  );
+  await context.route((url) => url.pathname.endsWith('/cashier/chip-preorder'), (route) =>
+    route.fulfill({ json: { success: true, data: { orders: [], summary: { requested_count: 1, racked_count: 1, total_value: 400 } } } })
+  );
+  await context.route((url) => url.pathname.endsWith('/cashier/fills'), (route) =>
+    route.fulfill({ json: { success: true, data: { tickets: [{ id: 'f1', status: 'requested', amount: 500 }], all_count: 1 } } })
+  );
+  await context.route((url) => url.pathname.endsWith('/cashier/title31'), (route) =>
+    route.fulfill({ json: { success: true, data: { ctr_count: 1, mtl_count: 0 } } })
+  );
+  await context.route((url) => url.pathname.endsWith('/staff/verify-pin'), (route) =>
+    route.fulfill({
+      json: {
+        success: true,
+        data: { valid: true, staff: { id: 'mgr-1', display_name: 'Jordan', role: 'manager', venue_id: VENUE_ID, sig: 'signed-mgr' } },
+      },
+    })
+  );
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/commander/cashier', { waitUntil: 'domcontentloaded' });
+  await settle(page);
+  await unlockIfGated(page);
+
+  await expect(page.getByTestId('cashier-station-shift')).toHaveText('Cage Window 2 · Shift Active · My Drawer');
+  await expect(page.getByTestId('cashier-drawer-custody-btn')).toContainText('My Drawer · $450');
+
+  // Embedded PageHelp "?" opens tutorial and closes on Escape
+  await page.getByRole('button', { name: 'Help For Cashier Station', exact: true }).click();
+  await expect(page.locator('.cmd-tutorial-panel[role="dialog"]')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.cmd-tutorial-panel[role="dialog"]')).toBeHidden();
+
+  // Above-the-fold operational alert pills appear while More Cashier Tools is collapsed
+  const alertBar = page.getByTestId('cashier-operational-alerts');
+  await expect(alertBar).toBeVisible();
+  await expect(alertBar.getByRole('button', { name: '2 Chip Pre-Orders Waiting' })).toBeVisible();
+  await expect(alertBar.getByRole('button', { name: '1 Active Chip Fill' })).toBeVisible();
+  await expect(alertBar.getByRole('button', { name: '1 Title 31 Alert' })).toBeVisible();
+
+  // Manager Save Opening Bank + walk-away cached PIN lock on landing hero
+  await page.getByRole('button', { name: 'Daily Cage Drawer' }).click();
+  await page.getByLabel('Opening Bank').fill('1500');
+  await expect(page.getByText('Draft On This Device Only, Not Saved')).toBeVisible();
+  await page.getByRole('button', { name: 'Save Opening Bank', exact: true }).click();
+  const pinDialog = page.getByRole('dialog', { name: 'Enter Employee PIN' });
+  await expect(pinDialog).toBeVisible();
+  for (const digit of ['1', '2', '3', '4']) {
+    await pinDialog.getByRole('button', { name: digit, exact: true }).click();
+  }
+  await pinDialog.getByRole('button', { name: 'Confirm PIN', exact: true }).click();
+
+  await expect.poll(() => patches.length).toBe(1);
+  expect(patches[0]).toMatchObject({ action: 'set_opening_bank', opening_bank: 1500 });
+  await expect(page.getByText('Recorded At Open Day')).toBeVisible();
+
+  // Terminal fixture staff is manager/owner, so manager PIN is cached and surfaces walk-away Lock PIN on hero
+  const pinBanner = page.getByTestId('cashier-pin-cached-banner');
+  await expect(pinBanner).toContainText('PIN Active: Jordan');
+  await pinBanner.getByRole('button', { name: 'Lock Cached Staff PIN' }).click();
+  await expect(pinBanner).toHaveCount(0);
+});

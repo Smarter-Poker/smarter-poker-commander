@@ -84,42 +84,28 @@ function sendReply(res, useTwiml, statusCode, replyText, jsonData = {}) {
   });
 }
 
+/**
+ * Saves the choice and returns whether it now holds. The player is told only
+ * what this returns: until 2026-12-23 every write failed (it sent an
+ * updated_at column the table never had), the failure was logged, and the
+ * reply said "Opted Out" to people who still received texts.
+ */
 async function persistSmsOptStatus(supabase, e164, isActive) {
-  if (!supabase || typeof supabase.from !== 'function' || !e164) return;
-  const emailKey = `sms:${e164}`;
-  const nowIso = new Date().toISOString();
-  const payload = { email: emailKey, is_active: Boolean(isActive), updated_at: nowIso };
-  const table = supabase.from('newsletter_subscribers');
-  if (!table) return;
-  if (typeof table.upsert === 'function') {
-    const { error } = await table.upsert(payload, { onConflict: 'email' });
-    if (!error) return;
+  const { data, error } = await supabase
+    .from('newsletter_subscribers')
+    .upsert(
+      { email: `sms:${e164}`, is_active: isActive, unsubscribed_at: isActive ? null : new Date().toISOString() },
+      { onConflict: 'email' }
+    )
+    .select('is_active');
+  if (error) {
+    console.error('[freerolls/sms-reply] SMS choice was not saved:', error.message || error);
+    return false;
   }
-  if (typeof table.select === 'function') {
-    const { data: existing, error: existingErr } = await table.select('id').eq('email', emailKey).limit(1);
-    if (existingErr) {
-      console.warn('[freerolls/sms-reply] newsletter_subscribers lookup warning:', existingErr.message);
-    }
-    if (Array.isArray(existing) && existing.length > 0) {
-      const updRef = supabase.from('newsletter_subscribers');
-      if (updRef && typeof updRef.update === 'function') {
-        const { error: updErr } = await updRef
-          .update({ is_active: Boolean(isActive), updated_at: nowIso })
-          .eq('email', emailKey);
-        if (updErr) {
-          console.warn('[freerolls/sms-reply] newsletter_subscribers update warning:', updErr.message);
-        }
-        return;
-      }
-    }
-  }
-  const insRef = supabase.from('newsletter_subscribers');
-  if (insRef && typeof insRef.insert === 'function') {
-    const { error: insErr } = await insRef.insert(payload);
-    if (insErr) {
-      console.warn('[freerolls/sms-reply] newsletter_subscribers insert warning:', insErr.message);
-    }
-  }
+  // The database drops the row, without an error, for a number that is
+  // suppressed platform-wide: it gets no texts, so STOP holds and START does not.
+  if (!data?.length) return !isActive;
+  return data[0].is_active === isActive;
 }
 
 // Auth: PUBLIC (Twilio HMAC-SHA1 signature or authenticated staff bearer)
@@ -215,10 +201,15 @@ export default async function handler(req, res) {
 
     if (parsed.command === 'stop') {
       const e164 = formatSmsPhoneE164(fromRaw) || (digits.length === 10 ? `+1${digits}` : `+${digits}`);
-      try {
-        await persistSmsOptStatus(getSupabase(), e164, false);
-      } catch (optErr) {
-        console.warn('[freerolls/sms-reply] STOP opt-out persist warning:', optErr?.message || optErr);
+      if (!(await persistSmsOptStatus(getSupabase(), e164, false))) {
+        // Twilio shows the player only a 200 reply.
+        return sendReply(
+          res,
+          useTwiml,
+          useTwiml ? 200 : 503,
+          'We Could Not Save Your Opt Out. Please Reply STOP Again Or Tell The Front Desk.',
+          { command: 'stop', opted_out: false }
+        );
       }
       return sendReply(
         res,
@@ -231,10 +222,14 @@ export default async function handler(req, res) {
 
     if (parsed.command === 'start') {
       const e164 = formatSmsPhoneE164(fromRaw) || (digits.length === 10 ? `+1${digits}` : `+${digits}`);
-      try {
-        await persistSmsOptStatus(getSupabase(), e164, true);
-      } catch (optErr) {
-        console.warn('[freerolls/sms-reply] START re-subscribe persist warning:', optErr?.message || optErr);
+      if (!(await persistSmsOptStatus(getSupabase(), e164, true))) {
+        return sendReply(
+          res,
+          useTwiml,
+          useTwiml ? 200 : 503,
+          'We Could Not Turn Free Roll SMS Alerts Back On. Please See The Front Desk.',
+          { command: 'start', resubscribed: false }
+        );
       }
       return sendReply(
         res,

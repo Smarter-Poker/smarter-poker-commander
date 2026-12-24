@@ -6,7 +6,8 @@
  * The rules now live in one pure module; every transition is pinned here.
  */
 import { describe, expect, it } from 'vitest';
-import { CASHIER_FLOWS, CLUB_FEATURE_FLOWS, DEFAULT_SCAN_MODE, IDLE_LOOKUP, LOOKUP_OUTCOMES, SCAN_MODES, canOpenFlow, flowNeedsClubFeatures, flowSurface, isCashierFlow, normalizeScanMode, parseCashierDeepLink, settleLookup, startLookup, unpromptedScanFlow, withoutClubOnlyTarget } from '../../src/lib/commander/cashierFlow';
+import { CASHIER_FLOWS, CLUB_FEATURE_FLOWS, DEFAULT_SCAN_MODE, IDLE_LOOKUP, LOOKUP_OUTCOMES, SCAN_MODES, canOpenFlow, flowNeedsClubFeatures, flowSurface, isCashierFlow, normalizeScanMode, settleLookup, startLookup, unpromptedScanFlow, withoutClubOnlyTarget } from '../../src/lib/commander/cashierFlow';
+import { parseCashierDeepLink } from '../../src/lib/commander/cashierFlowDeferred';
 
 const CLUB = { showClubFeatures: true };
 const NO_CLUB = { showClubFeatures: false };

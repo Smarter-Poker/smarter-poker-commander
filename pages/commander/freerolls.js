@@ -1582,7 +1582,7 @@ export default function FreerollsManagement() {
                 aria-label="Search Free Rolls"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Search Free Rolls By Name Or Qualification Type..."
+                placeholder="Name Or Qualification"
                 className="w-full pl-9 pr-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm placeholder-[#8FA6BE] focus:border-[#2D53D3] focus:outline-none"
               />
             </div>

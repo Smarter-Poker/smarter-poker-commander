@@ -10,6 +10,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { broadcastDealerRotationSync } from '../../../src/lib/commander/dealerRotationSync';
 
 let _supabase = null;
 function getSupabase() {
@@ -155,6 +156,7 @@ export default async function handler(req, res) {
         changes: updates,
         message: updates.is_active === false ? `Dealer Archived: ${data.name}` : `Dealer Updated: ${data.name}`,
       });
+      await broadcastDealerRotationSync({ venueId: existing.venue_id, reason: 'dealer_updated' });
       return res.status(200).json({ success: true, data: { dealer: data } });
     }
 
@@ -196,6 +198,7 @@ export default async function handler(req, res) {
         changes: { deleted: true },
         message: `Dealer Deleted: ${existing.name || id}`,
       });
+      await broadcastDealerRotationSync({ venueId: existing.venue_id, reason: 'dealer_deleted' });
       return res.status(200).json({ success: true, data: { deleted: true } });
     }
   } catch (err) {

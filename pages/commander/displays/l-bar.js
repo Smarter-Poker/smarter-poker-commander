@@ -342,6 +342,7 @@ export default function SportsLBarDisplay() {
 
       <div
         data-tv-lbar-root="1"
+        data-lbar-preview={isPreview || undefined}
         data-bg-mode={bgMode}
         className="w-screen h-screen flex flex-col overflow-hidden select-none font-sans"
         style={{

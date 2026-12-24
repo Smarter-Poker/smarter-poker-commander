@@ -154,3 +154,24 @@ it('the flyer names the game time as the room wrote it, on a daylight saving dat
   expect(flyerWhen({ scheduled_date: '2026-12-18', start_time: '19:00:00' })).toBe('Fri, Dec 18, 7:00 PM');
   for (const game of [null, {}, { scheduled_date: '2026-12-18' }, { scheduled_date: 'soon', start_time: 'late' }]) expect(flyerWhen(game, 'America/Chicago')).toBe('');
 });
+
+it('every tool on the host dashboard and every Settings related page opens for a host, or is not offered', async () => {
+  const redirects = read('next.config.js');
+  expect(redirects).toMatch(/source: '\/commander\/tournament-clocks',\s*destination: '\/commander\/displays/);
+  const host = read('src/components/commander/dashboard/HomeHost.jsx');
+  const tools = [...host.slice(host.indexOf('const tools = ['), host.indexOf('];', host.indexOf('const tools = ['))).matchAll(/\['([^']+)','([^']+)'\]/g)];
+  expect(tools.length).toBeGreaterThan(4);
+  for (const [, label, path] of tools) {
+    expect(homeHostCanOpen('/commander/' + path), label).toBe(true);
+    // An address that only sends the reader on is judged by where it lands:
+    // Blind Clocks pointed at one that ended on the locked TV Displays page.
+    const lands = new RegExp("source: '/commander/" + path + "',\\s*destination: '([^'?]+)").exec(redirects)?.[1];
+    if (lands) expect(homeHostCanOpen(lands), label + ' lands on ' + lands).toBe(true);
+  }
+  const { relatedPages, RELATED_PAGES } = await import('../../src/components/commander/settings/SettingsMorePanel');
+  expect(relatedPages(true).length).toBeGreaterThan(3);
+  expect(relatedPages(true).every((item) => homeHostCanOpen(item.href))).toBe(true);
+  expect(relatedPages(true).map((item) => item.label)).not.toContain('Time Billing');
+  expect(relatedPages(false)).toBe(RELATED_PAGES);
+  expect(read('pages/commander/settings.js')).toMatch(/<SettingsMorePanel homeHost=\{isPersonalHomeHost\(staff, tierKnown, currentTier\)\}/);
+});

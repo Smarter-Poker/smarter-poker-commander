@@ -19,6 +19,7 @@ import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { ensureVenueSocialPage } from '../../../../src/lib/commander/clubAccountLink';
+import { invalidateCommanderStaffCache } from '../../../../src/lib/commander/auth';
 
 const MAX_RAW_BODY_BYTES = 1024 * 1024; // 1 MB
 
@@ -175,18 +176,6 @@ export default async function handler(req, res) {
     // Dispatch verified event; ANY DB failure throws -> HTTP 500 so Stripe retries
     try {
       switch (event.type) {
-        case 'payment_intent.succeeded':
-          await handlePaymentSuccess(event.data.object);
-          break;
-
-        case 'payment_intent.payment_failed':
-          await handlePaymentFailed(event.data.object);
-          break;
-
-        case 'charge.refunded':
-          await handleRefund(event.data.object);
-          break;
-
         case 'checkout.session.completed':
           await handleCheckoutCompleted(event.data.object);
           break;
@@ -214,61 +203,6 @@ export default async function handler(req, res) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[stripe-webhook] unhandled error:', err?.message || err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
-  }
-}
-
-async function handlePaymentSuccess(paymentIntent) {
-  const { id, metadata } = paymentIntent;
-  if (!metadata?.escrow_id) return;
-
-  const { error } = await getSupabase()
-    .from('commander_escrow_transactions')
-    .update({
-      status: 'held',
-      held_at: new Date().toISOString(),
-      payment_reference: id,
-    })
-    .eq('id', metadata.escrow_id)
-    .in('status', ['pending', 'failed']);
-
-  if (error) {
-    throw error;
-  }
-}
-
-async function handlePaymentFailed(paymentIntent) {
-  const { metadata, last_payment_error } = paymentIntent;
-  if (!metadata?.escrow_id) return;
-
-  const { error } = await getSupabase()
-    .from('commander_escrow_transactions')
-    .update({
-      status: 'failed',
-      notes: last_payment_error?.message || 'Payment Failed',
-    })
-    .eq('id', metadata.escrow_id)
-    .eq('status', 'pending');
-
-  if (error) {
-    throw error;
-  }
-}
-
-async function handleRefund(charge) {
-  const { metadata } = charge;
-  if (!metadata?.escrow_id) return;
-
-  const { error } = await getSupabase()
-    .from('commander_escrow_transactions')
-    .update({
-      status: 'refunded',
-      refunded_at: new Date().toISOString(),
-    })
-    .eq('id', metadata.escrow_id)
-    .neq('status', 'refunded');
-
-  if (error) {
-    throw error;
   }
 }
 
@@ -300,16 +234,79 @@ async function handleCheckoutCompleted(session) {
   if (error) {
     throw error;
   }
+  invalidateCommanderStaffCache({ userId: metadata.user_id, venueId: metadata.venue_id });
+}
+
+async function resolveSubscriptionVenueContext(subscription) {
+  const { id, metadata } = subscription || {};
+  let venueId = metadata?.venue_id ?? null;
+  let tier = metadata?.tier || null;
+  let ownerId = metadata?.user_id || null;
+
+  if (!venueId && id) {
+    const { data: existingSub, error: lookupErr } = await getSupabase()
+      .from('commander_subscriptions')
+      .select('venue_id, tier, owner_id')
+      .eq('stripe_subscription_id', id)
+      .maybeSingle();
+
+    if (lookupErr) {
+      throw lookupErr;
+    }
+    if (existingSub) {
+      venueId = existingSub.venue_id ?? null;
+      if (!tier && existingSub.tier) tier = existingSub.tier;
+      if (!ownerId && existingSub.owner_id) ownerId = existingSub.owner_id;
+    }
+  }
+
+  if (!venueId && ownerId) {
+    const { data: claimedVenue, error: claimedErr } = await getSupabase()
+      .from('poker_venues')
+      .select('id, commander_tier')
+      .eq('claimed_by', ownerId)
+      .limit(1)
+      .maybeSingle();
+
+    if (claimedErr) {
+      throw claimedErr;
+    }
+    if (claimedVenue) {
+      venueId = claimedVenue.id ?? null;
+      if (!tier && claimedVenue.commander_tier && claimedVenue.commander_tier !== 'free') {
+        tier = claimedVenue.commander_tier;
+      }
+    }
+  }
+
+  if (venueId && !ownerId && !metadata?.venue_id) {
+    const { data: venueOwnerRow, error: venueOwnerErr } = await getSupabase()
+      .from('poker_venues')
+      .select('claimed_by')
+      .eq('id', venueId)
+      .maybeSingle();
+
+    if (venueOwnerErr) {
+      throw venueOwnerErr;
+    }
+    if (venueOwnerRow?.claimed_by) {
+      ownerId = venueOwnerRow.claimed_by;
+    }
+  }
+
+  return { venueId, tier, ownerId };
 }
 
 async function handleSubscriptionUpdate(subscription) {
-  const { id, customer, status, metadata } = subscription;
-  if (!metadata?.venue_id) return;
+  const { id, customer, status } = subscription;
+  const { venueId, tier: baseTier, ownerId } = await resolveSubscriptionVenueContext(subscription);
+  if (!venueId) return;
 
+  const effectivePaidTier = baseTier || 'home_game';
   const tierMap = {
-    active: metadata.tier || 'home_game',
-    trialing: metadata.tier || 'home_game',
-    past_due: metadata.tier || 'home_game',
+    active: effectivePaidTier,
+    trialing: effectivePaidTier,
+    past_due: effectivePaidTier,
     canceled: 'free',
     unpaid: 'free',
   };
@@ -324,7 +321,7 @@ async function handleSubscriptionUpdate(subscription) {
       commander_tier: resolvedTier,
       commander_enabled: status === 'active' || status === 'trialing',
     })
-    .eq('id', metadata.venue_id);
+    .eq('id', venueId);
 
   if (venueError) {
     throw venueError;
@@ -332,7 +329,7 @@ async function handleSubscriptionUpdate(subscription) {
 
   if (status === 'active' || status === 'trialing') {
     try {
-      const socialRes = await ensureVenueSocialPage(getSupabase(), { venueId: Number(metadata.venue_id) });
+      const socialRes = await ensureVenueSocialPage(getSupabase(), { venueId: Number(venueId) });
       if (socialRes && !socialRes.ok && socialRes.error) {
         console.warn('[stripe-webhook] venue social page ensure warning:', socialRes.error.message || socialRes.error);
       }
@@ -344,12 +341,14 @@ async function handleSubscriptionUpdate(subscription) {
   // Update commander_subscriptions WITHOUT restricting to active-only statuses
   // so reactivations from unpaid/incomplete/canceled -> active always apply.
   const subPayload = {
-    tier: resolvedTier === 'free' ? metadata.tier || 'home_game' : resolvedTier,
+    tier: resolvedTier === 'free' ? effectivePaidTier : resolvedTier,
     status,
     updated_at: nowIso,
     ...(id ? { stripe_subscription_id: id } : {}),
     ...(customer ? { stripe_customer_id: customer } : {}),
   };
+
+  const invalidationSelector = ownerId ? { userId: ownerId, venueId } : { venueId };
 
   if (id) {
     const { data: updatedBySubId, error: bySubIdErr } = await getSupabase()
@@ -362,6 +361,7 @@ async function handleSubscriptionUpdate(subscription) {
       throw bySubIdErr;
     }
     if (updatedBySubId && updatedBySubId.length > 0) {
+      invalidateCommanderStaffCache(invalidationSelector);
       return;
     }
   }
@@ -370,16 +370,18 @@ async function handleSubscriptionUpdate(subscription) {
   const { error: subError } = await getSupabase()
     .from('commander_subscriptions')
     .update(subPayload)
-    .eq('venue_id', metadata.venue_id);
+    .eq('venue_id', venueId);
 
   if (subError) {
     throw subError;
   }
+  invalidateCommanderStaffCache(invalidationSelector);
 }
 
 async function handleSubscriptionCancelled(subscription) {
-  const { id, metadata } = subscription;
-  if (!metadata?.venue_id) return;
+  const { id } = subscription;
+  const { venueId, ownerId } = await resolveSubscriptionVenueContext(subscription);
+  if (!venueId) return;
 
   const { error: venueError } = await getSupabase()
     .from('poker_venues')
@@ -387,7 +389,7 @@ async function handleSubscriptionCancelled(subscription) {
       commander_tier: 'free',
       commander_enabled: false,
     })
-    .eq('id', metadata.venue_id);
+    .eq('id', venueId);
 
   if (venueError) {
     throw venueError;
@@ -397,6 +399,8 @@ async function handleSubscriptionCancelled(subscription) {
     status: 'canceled',
     updated_at: new Date().toISOString(),
   };
+
+  const invalidationSelector = ownerId ? { userId: ownerId, venueId } : { venueId };
 
   if (id) {
     const { data: updatedBySubId, error: bySubIdErr } = await getSupabase()
@@ -409,6 +413,7 @@ async function handleSubscriptionCancelled(subscription) {
       throw bySubIdErr;
     }
     if (updatedBySubId && updatedBySubId.length > 0) {
+      invalidateCommanderStaffCache(invalidationSelector);
       return;
     }
   }
@@ -416,11 +421,12 @@ async function handleSubscriptionCancelled(subscription) {
   const { error: subError } = await getSupabase()
     .from('commander_subscriptions')
     .update(cancelPayload)
-    .eq('venue_id', metadata.venue_id);
+    .eq('venue_id', venueId);
 
   if (subError) {
     throw subError;
   }
+  invalidateCommanderStaffCache(invalidationSelector);
 }
 
 // Disable default body parser - we need raw body for signature verification

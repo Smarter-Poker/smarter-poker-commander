@@ -351,6 +351,7 @@ const DEFAULT_SETTINGS = {
   runner_sla_alert_minutes: 5,
   urgent_call_phone_alerts: true,
   urgent_call_sms_fallback: false,
+  feeder_move_text_enabled: false,
   urgent_call_owner_delegation: true,
   floor_role_permissions: DEFAULT_FLOOR_ROLE_PERMISSIONS,
   theme_config: DEFAULT_THEME_CONFIG,
@@ -599,6 +600,7 @@ export default function CommanderSettingsPage() {
       runner_sla_alert_minutes: storedOrDefault(d, 'runner_sla_alert_minutes'),
       urgent_call_phone_alerts: d.urgent_call_phone_alerts !== false,
       urgent_call_sms_fallback: d.urgent_call_sms_fallback === true,
+      feeder_move_text_enabled: d.feeder_move_text_enabled === true,
       urgent_call_owner_delegation: d.urgent_call_owner_delegation !== false,
       floor_role_permissions: hydrateFloorRolePermissions(d.floor_role_permissions),
       theme_config: isPlainObject(d.theme_config)
@@ -1780,7 +1782,7 @@ export default function CommanderSettingsPage() {
 </div>
 <div role="tabpanel" id="settings-panel-more" aria-labelledby="settings-tab-more" hidden={currentTab.id !== 'more'} className="space-y-5">
   {currentTab.id === 'more' && (
-    <SettingsMorePanel router={router} linkGridClass={s.linkGrid} linkTileClass={s.linkTile} />
+    <SettingsMorePanel homeHost={isPersonalHomeHost(staff, tierKnown, currentTier)} router={router} linkGridClass={s.linkGrid} linkTileClass={s.linkTile} />
   )}
 </div>
 {canManageSettings && settingsLoaded && isDirty && (

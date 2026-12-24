@@ -9,7 +9,8 @@ import { isTabletTheme, tabletTheme } from '../../src/lib/commander/tabletTheme'
 import crypto from 'node:crypto';
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff, guardManager } from '../../src/lib/commander/auth';
-import { guardStaffOrTvRead } from '../../src/lib/commander/deviceCredential';
+import { mergeRolesError } from '../../src/lib/commander/waitlistMergeRoles';
+import { guardStaffOrTvRead, invalidateDeviceRevocationCache } from '../../src/lib/commander/deviceCredential';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { normalizeSdColors, normalizeSdDeep, DESK_COLOR_KEYS } from '../../src/lib/commander/sdPalette';
@@ -17,6 +18,7 @@ import { isValidTimeZone } from '../../src/lib/commander/businessDate';
 import { clearVenueTimeZoneCache, clearVenueRolloverCache } from '../../src/lib/commander/venueTimeZone';
 import { normalizeDualApprovalThresholds } from '../../src/lib/commander/auditChain';
 import { emailConfigured } from '../../src/lib/commander/emailSender';
+import { isTwilioConfigured, sendSMS } from '../../src/lib/commander/twilio';
 import { normalizeScheduledReports } from '../../src/lib/commander/scheduledReportsConfig';
 import { logAction, AuditActions } from '../../src/lib/commander/audit';
 import { hasRole, MANAGER_ROLES, WAITLIST_ROLES } from '../../src/lib/commander/roleGuard';
@@ -56,6 +58,7 @@ import {
   validateVenuePosPrintSettings,
 } from '../../src/lib/commander/posSettingsSchema';
 import { sanitizePaSchedule } from '../../src/lib/commander/paScheduler';
+import { isFeederOrder } from '../../src/lib/commander/feederOrder';
 
 export { ALLOWED_VENUE_PROFILE_FIELDS };
 // The canonical venue type is read-only here. It controls the cashier's club
@@ -214,6 +217,8 @@ const EXTENDED_CONFIG_KEYS = [
   'pa_eq_preset',
   'pa_schedule',
   'shot_clock_couple_pause',
+  // Text a feeder player when a main seat opens for them (desk move alert); OFF unless saved on.
+  'feeder_move_text_enabled',
   // High-value manual card-time addition threshold requiring Manager PIN
   'manual_time_manager_threshold_minutes',
 ];
@@ -364,7 +369,6 @@ export function validateTabletOps(raw) {
     return 'Tablet Operations Settings Must Be An Object';
   }
   const boolFields = [
-    ['allow_freeroll_tablet_walkup_reg', 'Allow Freeroll Tablet Walk-Up Registration'],
     ['auto_print_seat_ticket', 'Auto-Print Seat Ticket'],
     ['floor_alert_unverified_seats', 'Unverified Tournament Seat Alerts'],
   ];
@@ -568,14 +572,6 @@ export function quietHoursSelfOnlyUpdate(updates) {
     return { mode: 'map', keys: Object.keys(updates.staff_quiet_hours), map: updates.staff_quiet_hours };
   }
   return null;
-}
-
-function isTwilioConfigured() {
-  return Boolean(
-    process.env.TWILIO_ACCOUNT_SID &&
-      process.env.TWILIO_AUTH_TOKEN &&
-      (process.env.TWILIO_PHONE_NUMBER || process.env.TWILIO_MESSAGING_SERVICE_SID)
-  );
 }
 
 function settingLabel(key) {
@@ -901,6 +897,9 @@ function validateSettingsPayload(updates) {
     }
   }
 
+  if (updates.feeder_move_text_enabled !== undefined && typeof updates.feeder_move_text_enabled !== 'boolean') {
+    return 'Feeder Move Texts Must Be On Or Off';
+  }
   if (updates.shot_clock_couple_pause !== undefined && typeof updates.shot_clock_couple_pause !== 'boolean') {
     return 'Shot Clock Couple Pause Must Be True Or False';
   }
@@ -959,6 +958,15 @@ function validateSettingsPayload(updates) {
     if (updates.desk_customization && updates.desk_customization.desk_stations !== undefined) {
       const stationsErr = validateDeskStations(updates.desk_customization.desk_stations);
       if (stationsErr) return stationsErr;
+    }
+    // Who may merge waitlist games: only role names the role guard knows.
+    if (updates.desk_customization && updates.desk_customization.mergeRoles !== undefined) {
+      const mergeRolesErr = mergeRolesError(updates.desk_customization.mergeRoles);
+      if (mergeRolesErr) return mergeRolesErr;
+    }
+    // Feeder list order: the database reads this value on every seat move (commander_seat_time_after_move).
+    if (updates.desk_customization && !isFeederOrder(updates.desk_customization.feederOrder)) {
+      return 'Feeder Order Must Be Original Or Reseat';
     }
   }
 
@@ -1086,6 +1094,7 @@ function hydrateExtendedSettings(row) {
       : 'standard',
     pa_schedule: sanitizePaSchedule(ext.pa_schedule ?? custom.pa_schedule),
     shot_clock_couple_pause: Boolean(ext.shot_clock_couple_pause ?? custom.shot_clock_couple_pause ?? false),
+    feeder_move_text_enabled: ext.feeder_move_text_enabled === true,
     staff_theme_prefs: (custom.staff_theme_prefs && typeof custom.staff_theme_prefs === 'object' && !Array.isArray(custom.staff_theme_prefs))
       ? custom.staff_theme_prefs
       : {},
@@ -1344,6 +1353,7 @@ export default async function handler(req, res) {
             return res.status(500).json({ success: false, error: 'Failed To Rotate CloudPRNT Token' });
           }
           clearVenueSettingsCache(staff.venue_id);
+          invalidateDeviceRevocationCache(staff.venue_id);
           const origin = String(process.env.COMMANDER_PUBLIC_ORIGIN || 'https://commander.smarter.poker').replace(/\/+$/, '');
           return res.status(200).json({
             success: true,
@@ -1394,6 +1404,7 @@ export default async function handler(req, res) {
             return res.status(500).json({ success: false, error: 'Failed To Rotate Stream Deck Token' });
           }
           clearVenueSettingsCache(staff.venue_id);
+          invalidateDeviceRevocationCache(staff.venue_id);
           const origin = String(process.env.COMMANDER_PUBLIC_ORIGIN || 'https://commander.smarter.poker').replace(/\/+$/, '');
           return res.status(200).json({
             success: true,
@@ -1424,22 +1435,19 @@ export default async function handler(req, res) {
             ? `+1${cleaned}`
             : `+${cleaned}`;
 
-        const twilioMod = await import('twilio');
-        const twilioFactory = twilioMod.default || twilioMod;
-        const client = twilioFactory(process.env.TWILIO_ACCOUNT_SID, process.env.TWILIO_AUTH_TOKEN);
-        const msgParams = {
+        const sent = await sendSMS(
           to,
-          body: 'Club Commander Test SMS: Your room SMS notifications are configured and working.',
-        };
-        if (process.env.TWILIO_MESSAGING_SERVICE_SID) {
-          msgParams.messagingServiceSid = process.env.TWILIO_MESSAGING_SERVICE_SID;
-        } else {
-          msgParams.from = process.env.TWILIO_PHONE_NUMBER;
+          'Club Commander Test SMS: Your room SMS notifications are configured and working.',
+        );
+        if (!sent?.success) {
+          return res.status(502).json({
+            success: false,
+            error: sent?.reason || 'Failed To Send Test SMS',
+          });
         }
-        const sent = await client.messages.create(msgParams);
         return res.status(200).json({
           success: true,
-          data: { sid: sent?.sid || null, to },
+          data: { sid: sent?.messageId || null, to },
           message: 'Test SMS Sent Successfully',
         });
       }
@@ -1619,9 +1627,6 @@ export default async function handler(req, res) {
             if (incomingTabletOps.table_background !== undefined) {
               normalizedIncomingTabletOps.table_background = tabletBackground(incomingTabletOps.table_background);
             }
-            if (incomingTabletOps.allow_freeroll_tablet_walkup_reg !== undefined) {
-              normalizedIncomingTabletOps.allow_freeroll_tablet_walkup_reg = Boolean(incomingTabletOps.allow_freeroll_tablet_walkup_reg);
-            }
             if (incomingTabletOps.auto_print_seat_ticket !== undefined) {
               normalizedIncomingTabletOps.auto_print_seat_ticket = Boolean(incomingTabletOps.auto_print_seat_ticket);
             }
@@ -1799,6 +1804,10 @@ export default async function handler(req, res) {
             }
             if (extKey === 'pa_schedule') {
               nextTcConfig[extKey] = sanitizePaSchedule(updates[extKey]);
+              continue;
+            }
+            if (extKey === 'feeder_move_text_enabled') {
+              nextTcConfig[extKey] = updates[extKey] === true;
               continue;
             }
             if (extKey === 'shot_clock_couple_pause') {
@@ -2064,8 +2073,8 @@ export default async function handler(req, res) {
                 ? { about: vData?.about ?? null, tagline: vData?.tagline ?? null }
                 : {}),
             }).catch(() => {});
-            if (venuePatch.timezone) {
-              clearVenueTimeZoneCache();
+            if ('timezone' in venuePatch || 'state' in venuePatch) {
+              clearVenueTimeZoneCache(staff.venue_id);
             }
           }
         }

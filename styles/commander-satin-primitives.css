@@ -161,12 +161,15 @@ button:where(.cmd-satin-btn[data-variant="card"]) { font-size: 100%; line-height
   background-image: var(--sd-control);
   box-shadow: var(--sd-row-depth);
 }
+.cmd-satin-chip.cmd-satin-badge { cursor: default; }
+.cmd-satin-chip.cmd-satin-badge,
 .cmd-satin-chip.cmd-satin-chip[aria-pressed="true"] {
   /* Outranks the shared selected-control rule, which squares the corners. */
   border-radius: 999px;
   background-image: var(--sd-cobalt);
   color: #fff;
 }
+.cmd-satin-chip.cmd-satin-badge[data-tone="danger"],
 .cmd-satin-chip.cmd-satin-chip[aria-pressed="true"][data-tone="danger"] {
   border-color: #a26370;
   background-image: var(--sd-danger-key);

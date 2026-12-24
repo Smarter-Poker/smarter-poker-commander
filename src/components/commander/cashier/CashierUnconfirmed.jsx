@@ -7,9 +7,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ListOrdered, Loader2, RefreshCw, X } from 'lucide-react';
 import { SatinButton, SatinPanel } from '../shared/Satin';
-import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { apiData, apiFailed, readJson } from '../../../lib/commander/apiShape';
-import { checkMoneyAttempt } from '../../../lib/commander/moneyAttempt';
+import { checkMoneyAttempt } from '../../../lib/commander/moneyAttemptSend';
+import { askWhetherRecorded } from './cashierMoneyRequest';
 import styles from './CobaltCashier.module.css';
 
 export default function CashierUnconfirmed({ venueId, attempt, onRecorded, onDismiss, onOpenLog }) {
@@ -24,12 +23,7 @@ export default function CashierUnconfirmed({ venueId, attempt, onRecorded, onDis
     const result = await checkMoneyAttempt({
       waits,
       cancelled: () => mine !== run.current,
-      lookup: async () => {
-        const res = await commanderFetch(`/api/commander/cashier?venue_id=${encodeURIComponent(venueId)}&attempt_key=${encodeURIComponent(attempt.key)}`, {});
-        const json = await readJson(res);
-        if (apiFailed(res, json)) return undefined;
-        return apiData(json).recorded;
-      },
+      lookup: () => askWhetherRecorded(venueId, attempt.key),
     });
     if (result === 'cancelled') return;
     if (result === 'recorded') recordedRef.current?.(attempt);

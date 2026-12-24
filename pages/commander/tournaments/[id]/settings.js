@@ -1595,7 +1595,7 @@ export default function TournamentSettings() {
               </div>
 
               {/* Visual Blind Structure Editor (Structure Analytics Bar + Apply BBA + +5 Auto-Extend + Duration Scaler + Color-Up Tags) */}
-              <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3">
+              <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 max-md:[&_button]:min-h-11 max-md:[&_td_button]:min-w-11 max-md:[&_td_button]:shrink-0">
                 <BlindStructureEditor
                   structure={levels}
                   onChange={(next) => setLevels(withSequentialLevels(next))}
