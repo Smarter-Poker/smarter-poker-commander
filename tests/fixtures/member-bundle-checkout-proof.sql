@@ -192,7 +192,7 @@ BEGIN
   PERFORM pg_temp.check((SELECT count(*) FROM commander_cash_transactions WHERE idempotency_key LIKE '%' || op::text) = 1, 'plain enrollment keeps one ledger row');
 END $$;
 
--- 4b. The cage's rules since 2026-12-14 (migration 20261224143000).
+-- 4b. The cage's rules since 2026-12-14 (migration 20261224143100).
 DO $$
 DECLARE
   main text := '30000000-0000-4000-8000-000000000001';
