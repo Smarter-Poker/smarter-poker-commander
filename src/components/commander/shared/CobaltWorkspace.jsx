@@ -34,7 +34,7 @@ export default function CobaltWorkspace({ section = 'staff', children, className
   };
 
   return (
-    <div className={`${styles.workspace} ${className}`} data-cobalt-workspace={section} {...props}>
+    <div className={`${styles.workspace} ${styles.operations} ${className}`} data-cobalt-workspace={section} {...props}>
       {navigation && workspace && (
         <div className={styles.navigation} data-cobalt-navigation="" onKeyDown={(event) => { if (open && event.key === 'Escape') { event.preventDefault(); closeTools(); } }}>
           <nav className={styles.trail} aria-label="Workspace Navigation">

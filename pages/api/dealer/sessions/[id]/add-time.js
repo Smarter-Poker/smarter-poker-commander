@@ -3,8 +3,7 @@
  * POST /api/commander/dealer/sessions/[id]/add-time
  * 
  * Adds additional minutes to an active session's countdown.
- * Can be triggered by dealer when player purchases more time,
- * or by the front desk/kiosk.
+ * Front desk and floor only: a dealer or a paired table tablet is refused.
  * 
  * Body: { minutes: 60 }
  */
@@ -16,6 +15,7 @@ import { denyCrossVenue } from '../../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
 import {
   resolveTableTabletCaller,
+  denyTableAddTime,
   isTournamentTableRow,
   broadcastTableSync,
 } from '../../../../../src/lib/commander/tableTabletAuth';
@@ -47,6 +47,7 @@ export default async function handler(req, res) {
     const supabase = getSupabase();
     const caller = await resolveTableTabletCaller(req, res, supabase, { allowDevice: false });
     if (!caller.ok) return;
+    if (denyTableAddTime(req, res, caller)) return;
 
     const { id } = req.query;
     const { minutes } = req.body || {};

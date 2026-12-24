@@ -18,12 +18,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, AlertTriangle, Camera, PenTool, Loader2, RotateCcw } from 'lucide-react';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinBadge, SatinChip } from '../../src/components/commander/shared/Satin';
 import { apiData } from '../../src/lib/commander/apiShape';
 import useWakeLock from '../../src/hooks/useWakeLock';
 import { qrImageUrl } from '../../src/lib/commander/qrSymbol';
 import { SUPPORTED_LANGS, LANG_LABELS, getCommanderLang, setCommanderLang } from '../../src/lib/commander/i18n';
 import { deskT } from '../../src/lib/commander/deskDisplayI18n';
+import { DESK_DISPLAY_POLL_MS } from '../../src/lib/requestPace/publicRoomBudget.mjs';
 import {
   createDeskDisplayChannel,
   sanitizeDeskSnapshot,
@@ -35,7 +36,8 @@ import {
 
 const TOKEN_KEY = 'commander_desk_display_token';
 const DEVICE_API = '/api/commander/desk-display/device';
-const STATUS_POLL_MS = 30000;
+// The public feed's cap is computed from this pace (publicRoomBudget.mjs).
+const STATUS_POLL_MS = DESK_DISPLAY_POLL_MS;
 const COMPLETE_TO_IDLE_MS = 120000;
 const MIN_STROKE_PX = 40;
 const BLUE = '#2D53D3';
@@ -559,9 +561,9 @@ export default function DeskDisplayPage() {
                   className="px-4 py-3 rounded-2xl bg-[#0A1829] border border-[#445E77] flex items-center justify-between gap-3 flex-wrap"
                 >
                   <span className="text-lg font-bold text-[#F2F7FF] truncate">{item.name || 'Tournament'}</span>
-                  <SatinChip selected={true} tone={badge.tone} className="min-h-[34px] px-3 py-1 text-sm font-bold pointer-events-none">
+                  <SatinBadge tone={badge.tone} className="min-h-[34px] px-3 py-1 text-sm font-bold pointer-events-none">
                     {badge.label}
-                  </SatinChip>
+                  </SatinBadge>
                 </div>
               );
             })}

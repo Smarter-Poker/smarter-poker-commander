@@ -17,7 +17,7 @@ import { TOURNAMENT_TOOL_KEYS } from './tournamentToolSwitches';
 
 export const TOOL_USE_ACTION = 'tool_use';
 export const TOOL_SEEN_ACTION = 'tool_seen';
-export const ACTION_TOOLS = Object.freeze(['shot_clock_fleet', 'final_table_rollback', 'restart_gate', 'floor_pa_deck', 'keep_apart']);
+export const ACTION_TOOLS = Object.freeze(['shot_clock_fleet', 'final_table_rollback', 'restart_gate', 'floor_pa_deck', 'keep_apart', 'player_reminders']);
 export const SEEN_TOOLS = Object.freeze(TOURNAMENT_TOOL_KEYS.filter((k) => !ACTION_TOOLS.includes(k)));
 
 export function isSeenTool(key) {

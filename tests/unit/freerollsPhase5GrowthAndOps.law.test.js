@@ -800,7 +800,7 @@ describe('Phase 5 Operations: Feeder Ladder, Alternate Call-Up Countdown & Winne
     expect(recap.next_event_teaser).toContain('Next Month $10K Freeroll');
     expect(res.body.data.social_draft_id).toBeTruthy();
     expect(mockDb.tables.social_page_posts).toHaveLength(1);
-    expect(mockDb.tables.social_page_posts[0].visibility).toBe('draft');
+    expect(mockDb.tables.social_page_posts[0].visibility).toBe('admins');
   });
 });
 

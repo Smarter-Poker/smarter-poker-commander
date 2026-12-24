@@ -3,7 +3,9 @@
 # membership functions, the installed cashier drawer migrations, the sandbox
 # provisioning and extension SQL, the real
 # cage route handlers and the probe itself (tests/postgres/cashierProbe.test.js).
-# Proves every operation and its undo leave the books exactly as they were,
+# Proves every operation and its undo leave the books exactly as they were
+# (the paid rebuy and add-on through their real routes and functions, retried
+# with one key; seeding adoption on the probe's own entry),
 # one row per retried key, one closed drawer per business day, cleanup after a
 # crash at every point, that the nightly reconciliation agrees, and that what is
 # not the probe's is never touched.
@@ -43,7 +45,16 @@ awk '/FUNCTION public.commander_member_cash_tag\(/{f=1} f{print} f&&/^\$(functio
 awk '/FUNCTION (auth.role|public.fn_caller_is_engine|public.fn_commander_desk_patch)\(/{f=1} f{print} f&&/^\$function\$;/{f=0}' \
   tests/fixtures/commander-room-opening-owner-preimages.sql > "$scratch/desk.sql"
 grep -q fn_commander_desk_patch "$scratch/desk.sql" || { echo 'fn_commander_desk_patch not found in its fixture' >&2; exit 1; }
-"${psql[@]}" -f "$scratch/tag.sql" -f "$scratch/desk.sql"
+# The paid rebuy and add-on (the cash row, its member tag and the key replay)
+# and seeding adoption, exactly as their migrations define them (2026-12-22).
+fn_from() { awk -v name="FUNCTION public.$1(" 'index($0, name){f=1} f{print} f&&/^\$function\$;/{exit}' "$2"; }
+fn_from commander_txn_tournament_rebuy supabase/migrations/20261218024235_commander_cash_rows_carry_member.sql > "$scratch/rebuy.sql"
+fn_from commander_txn_tournament_addon supabase/migrations/20261218024235_commander_cash_rows_carry_member.sql > "$scratch/addon.sql"
+fn_from commander_adopt_live_entry supabase/migrations/20261218160712_commander_seeding_adopts_live_entry.sql > "$scratch/adopt.sql"
+for f in rebuy addon adopt; do
+  grep -q '^\$function\$;' "$scratch/$f.sql" || { echo "$f function not found in its migration" >&2; exit 1; }
+done
+"${psql[@]}" -f "$scratch/tag.sql" -f "$scratch/desk.sql" -f "$scratch/rebuy.sql" -f "$scratch/addon.sql" -f "$scratch/adopt.sql"
 
 # The extension refuses to run where there is no cashier sandbox, and writes nothing.
 if "${psql[@]}" -f scripts/sandbox/extend-cashier-sandbox.sql >/dev/null 2>&1; then

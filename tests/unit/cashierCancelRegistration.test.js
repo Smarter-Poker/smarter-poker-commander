@@ -128,7 +128,7 @@ describe('rules', () => {
     expect(cancelRegistrationNotice(john, { already_cancelled: true })).toBe('John Smith Was Already Cancelled');
     expect(cancelRegistrationNotice(john, { refund: { refunded_amount: 0 } })).toBe('John Smith Cancelled. No Buy-In Was On Record');
     expect(cancelRegistrationNotice(john, {}, { started: true })).toContain('Not Refunded');
-    expect(cancelRegistrationNotice(john, { refund: { refunded_amount: 50.5 }, promoted_alternate: { player_name: 'Al' } })).toBe('John Smith Cancelled. Return $50.50 To The Player. Al Moved Up From The Alternates');
+    expect(cancelRegistrationNotice(john, { refund: { refunded_amount: 50.5 }, alternates_waiting: { count: 2, next_player_name: 'Al' } })).toBe('John Smith Cancelled. Return $50.50 To The Player. 2 Alternates Waiting, Al Is Next. The Tournament Director Seats Them');
   });
   it('the cashier page opens it and keeps keys and unprompted scans out while it is open', () => {
     const src = readCashierWindow('page');

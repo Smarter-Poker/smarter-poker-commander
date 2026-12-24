@@ -25,6 +25,7 @@ import {
 } from '../../../src/lib/commander/webPushSender';
 import { isBrowserPushEndpoint } from '../../../src/lib/commander/pushEndpoint';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { pushDeviceToken } from '../../../src/lib/commander/pushDeviceToken';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -322,6 +323,7 @@ export default async function handler(req, res) {
             user_id: target.userId,
             venue_id: venueId,
             endpoint,
+            device_token: pushDeviceToken(endpoint),
             subscription_data: subData,
             platform: typeof body.platform === 'string' && body.platform.trim() ? body.platform.trim().slice(0, 32) : 'web',
             device_name: 'Commander Self-Test Browser',

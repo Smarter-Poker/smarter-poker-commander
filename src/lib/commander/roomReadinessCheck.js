@@ -62,7 +62,7 @@ function extractConfig(row) {
 export function evaluateRoomReadiness({
   tournament = null,
   displays = [],
-  tablets = [],
+  tablets = null,
   nowMs = Date.now(),
 } = {}) {
   const safeDisplays = Array.isArray(displays) ? displays : [];
@@ -152,10 +152,9 @@ export function evaluateRoomReadiness({
   };
 
   // 3. Table Tablets check
-  const explicitTablets = Array.isArray(tablets) ? tablets : [];
-  const pairedTablets = explicitTablets.length > 0
-    ? explicitTablets
-    : safeDisplays.filter(isTabletDisplay);
+  // A caller that names the event's tablets gets exactly those, even when there
+  // are none; the whole room is judged only when nobody named any.
+  const pairedTablets = Array.isArray(tablets) ? tablets : safeDisplays.filter(isTabletDisplay);
   const onlineTablets = pairedTablets.filter((t) => isHeartbeatFresh(t, nowMs));
   const tabletsPassed = pairedTablets.length === 0 || onlineTablets.length === pairedTablets.length;
   const tableTabletsCheck = {
@@ -254,5 +253,11 @@ export function evaluateRoomReadiness({
     totalCount,
     checks,
     paHealth,
+    devices: {
+      tablets_paired: pairedTablets.length,
+      tablets_online: onlineTablets.length,
+      room_tvs: tvList.length,
+      room_tvs_online: onlineTvs.length,
+    },
   };
 }

@@ -17,7 +17,6 @@ import { resetCmdh, routePath } from './helpers/cmdhHarness';
 
 process.env.COMMANDER_SMS_HMAC_SECRET = 'cmdh-sms-secret';
 process.env.TWILIO_ACCOUNT_SID = '';
-process.env.PRELUDE_API_KEY = '';
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
@@ -27,7 +26,7 @@ vi.mock('../../src/lib/commander/rateLimit', () => ({ checkMemoryRateLimit: () =
 vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 503, json: async () => ({}) })));
 
 const { default: createSubscription } = await import(routePath('pages/api/create-subscription.js'));
-const { default: verifySms } = await import(routePath('pages/api/commander/verify-sms.js'));
+const { default: verifySms } = await import(routePath('pages/api/verify-sms.js'));
 const { signPhoneProof, verifyPhoneProof } = await import('../../src/lib/commander/phoneProof');
 
 beforeEach(() => {

@@ -2,8 +2,9 @@
  * Cash Game Transactions API
  * GET /api/commander/cashier?venue_id=X - List transactions (optional: table_number, session_id, type, date)
  * POST /api/commander/cashier - Record buy_in, cash_out, add_on, time_purchase, membership, chip_fill, table_credit, or void
- * PATCH /api/commander/cashier - Mark a transaction as voided (atomic double-void protection)
+ * PATCH /api/commander/cashier - Mark a transaction as voided (atomic double-void protection) or set_opening_bank
  */
+import crypto from 'crypto';
 import { createClient } from '../../src/lib/supabaseServerClient';
 import * as commanderAuth from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
@@ -13,14 +14,16 @@ import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey } from '../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../src/lib/commander/venueTimeZone';
-import { denyUnlessRole, CASHIER_ROLES, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
+import { denyUnlessRole, CASHIER_ROLES, CASHIER_VIEW_ROLES, MANAGER_ROLES } from '../../src/lib/commander/roleGuard';
 import { readSnapshotRows } from '../../src/lib/commander/cageReport';
 import {
   readCashierStaffAttribution, readCashierTenderDetails, readCashierVoidReference, readPreviousCreditDealer,
 } from '../../src/lib/commander/cashierReceiptDetails.server';
 import { PROMO_PAYOUT_PREFIX } from '../../src/lib/commander/cageTags';
 import { resolveMemberCashTag, placeMemberTag, stripMemberTags, noteRoomBesideTag, noteBody } from '../../src/lib/commander/cashMemberTag';
-import { refuseIfDayClosed, transactionDayIsClosed, CLOSED_DAY_VOID_MESSAGE } from '../../src/lib/commander/closedDayGuard';
+import { isDayClosedForWrites, refuseIfDayClosed, transactionDayIsClosed, CLOSED_DAY_VOID_MESSAGE } from '../../src/lib/commander/closedDayGuard';
+import { DESK_CONFLICT_BODY, DESK_VERSION_COLUMNS, patchDeskKeyIfUnchanged } from '../../src/lib/commander/deskCustomizationWrite';
+import { hasRecordedRoomOpening } from '../../src/lib/commander/roomOpening';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { normalizePromoCode } from '../../src/lib/commander/membershipLifecycle';
 import { awardReferral } from '../../src/lib/commander/loyaltyAwards';
@@ -29,11 +32,29 @@ import {
   DEFAULT_DUAL_CUSTODY_THRESHOLD,
   refuseWithoutDualCustody as sharedRefuseWithoutDualCustody,
 } from '../../src/lib/commander/dualCustody';
-import { broadcastTableSync } from '../../src/lib/commander/tableTabletAuth';
+import {
+  DEFAULT_PAYOUT_DUAL_CUSTODY_THRESHOLD,
+  INFLOW_RG_TYPES,
+  attachCompDeductedTag,
+  buildDailySummary,
+  enforceCashierMemberInflowGuard,
+  guardCashierMemberInflow,
+  handleSplitTenderPost,
+  notifyPrepaidActiveTables,
+  refuseHighDollarCashOut,
+  resolvePayoutDualCustodyThreshold,
+  stripForgedCompTags,
+} from '../../src/lib/commander/cashier/cashierInflowGuards';
+import {
+  isSessionPayment, redeemMemberComp, undoCompRedemption, voidLedgerRow, voidSessionPayment,
+} from '../../src/lib/commander/cashier/cashierCompLedger';
 import {
   MEMBER_HISTORY_COLUMNS, memberTagFor, normalizeMemberId, resolveLinkedMembers,
   exactNamePattern, ledgerNameKey, memberNamesToMatch, readOptionalPlayerName,
 } from './cashier/title31';
+import { cageDownNote, stripCageDownMarkers } from '../../src/lib/commander/cashier/cageDownSlip';
+import { openCageDownRow } from '../../src/lib/commander/cashier/cageDownGuards.server';
+import { gateCashierRowOnExpiredId } from '../../src/lib/commander/expiredIdStop';
 
 const { guardStaff, guardCageSecondFactor } = commanderAuth;
 
@@ -154,108 +175,7 @@ export function summarizeCashierDay(rawTransactions) {
   return buildDailySummary((rawTransactions || []).map(normalizeRow));
 }
 
-function buildDailySummary(transactions) {
-  const active = transactions.filter(t => !t.voided_at && t.type !== 'void');
-  const voided = transactions.filter(t => !!t.voided_at && t.type !== 'void');
-
-  const buyInsOnly = active.filter(t => t.type === 'buy_in' || t.type === 'add_on');
-  const timeSales = active.filter(t => t.type === 'time_purchase');
-  const memberships = active.filter(t => t.type === 'membership');
-  const cashOuts = active.filter(t => t.type === 'cash_out');
-  const chipFills = active.filter(t => t.type === 'chip_fill');
-  const tableCredits = active.filter(t => t.type === 'table_credit');
-  const promoPayouts = active.filter(t => t.type === 'promo_payout');
-
-  const sum = (list) => roundMoney(list.reduce((s, t) => s + (parseFloat(t.amount) || 0), 0));
-
-  const buyInsOnlyTotal = sum(buyInsOnly);
-  const timeSalesTotal = sum(timeSales);
-  const membershipsTotal = sum(memberships);
-  const totalCashOuts = sum(cashOuts);
-  const totalChipFills = sum(chipFills);
-  const totalTableCredits = sum(tableCredits);
-
-  // Backwards-compatible total_buy_ins includes buy_in + add_on + time_purchase + membership
-  const allMoneyIn = [...buyInsOnly, ...timeSales, ...memberships];
-  const totalMoneyIn = sum(allMoneyIn);
-
-  let cashIn = 0;
-  let cardIn = 0;
-  let compIn = 0;
-  let chipsIn = 0;
-  let otherIn = 0;
-  for (const t of allMoneyIn) {
-    const amt = parseFloat(t.amount) || 0;
-    const method = String(t.payment_method || 'cash').toLowerCase();
-    if (method === 'cash') cashIn += amt;
-    else if (method === 'card' || method === 'credit') cardIn += amt;
-    else if (method === 'comp') compIn += amt;
-    else if (method === 'chips') chipsIn += amt;
-    else otherIn += amt;
-  }
-
-  let cashOutPaidCash = 0;
-  let cashOutOther = 0;
-  for (const t of cashOuts) {
-    const amt = parseFloat(t.amount) || 0;
-    const method = String(t.payment_method || 'cash').toLowerCase();
-    if (method === 'cash') cashOutPaidCash += amt;
-    else cashOutOther += amt;
-  }
-
-  // Promotion prizes (high hand, bad beat, drawing) paid in cash leave the
-  // drawer too; they are not player chip cash-outs, so they are kept apart.
-  let promoPayoutCash = 0;
-  for (const t of promoPayouts) {
-    if (String(t.payment_method || 'cash').toLowerCase() === 'cash') promoPayoutCash += parseFloat(t.amount) || 0;
-  }
-
-  cashIn = roundMoney(cashIn);
-  cashOutPaidCash = roundMoney(cashOutPaidCash);
-  promoPayoutCash = roundMoney(promoPayoutCash);
-  const expectedCashDrawer = roundMoney(cashIn - cashOutPaidCash - promoPayoutCash);
-
-  return {
-    total_buy_ins: totalMoneyIn,
-    buy_ins_only: buyInsOnlyTotal,
-    buy_ins_only_count: buyInsOnly.length,
-    total_cash_outs: totalCashOuts,
-    buy_in_count: allMoneyIn.length,
-    cash_out_count: cashOuts.length,
-    total_time_sales: timeSalesTotal,
-    time_sale_count: timeSales.length,
-    total_memberships: membershipsTotal,
-    membership_count: memberships.length,
-    total_chip_fills: totalChipFills,
-    chip_fill_count: chipFills.length,
-    total_table_credits: totalTableCredits,
-    table_credit_count: tableCredits.length,
-    total_promo_payouts: sum(promoPayouts),
-    promo_payout_count: promoPayouts.length,
-    net_drop: roundMoney(totalMoneyIn - totalCashOuts),
-    net_chip_drop: roundMoney(buyInsOnlyTotal - totalCashOuts),
-    net_table_chips: roundMoney(totalTableCredits - totalChipFills),
-    void_count: voided.length,
-    void_total: sum(voided),
-    // Net cash flow of the day (cash in, less cash paid out and cash promo
-    // payouts). expected_cash_drawer is set from it once the day's opening bank
-    // is known, below: it means bank + net flow here, as in every other cage
-    // summary (cageReport.buildCageZReport, shift handoff, close day).
-    net_cash_flow: expectedCashDrawer,
-    expected_cash_drawer: expectedCashDrawer,
-    by_payment_method: {
-      cash_in: cashIn,
-      cash_out: cashOutPaidCash,
-      promo_payout_cash: promoPayoutCash,
-      cash_net: expectedCashDrawer,
-      card_in: roundMoney(cardIn),
-      comp_in: roundMoney(compIn),
-      chips_in: roundMoney(chipsIn),
-      other_in: roundMoney(otherIn),
-      cash_out_other: roundMoney(cashOutOther),
-    },
-  };
-}
+export { DEFAULT_PAYOUT_DUAL_CUSTODY_THRESHOLD, resolvePayoutDualCustodyThreshold };
 
 // Auth: STAFF - requires valid staff session (Owner JWT or PIN terminal)
 export default async function handler(req, res) {
@@ -300,13 +220,24 @@ async function handleGet(req, res, staff) {
     if (req.query?.attempt_key !== undefined) {
       const attemptKey = readCashierIdempotencyKey({ body: { idempotency_key: req.query.attempt_key } });
       if (!attemptKey) return res.status(400).json({ success: false, error: 'Invalid Attempt Key' });
-      const { data: row, error: attemptErr } = await getSupabase()
+      const storedKey = storedCashierIdempotencyKey(venue_id, attemptKey);
+      let { data: row, error: attemptErr } = await getSupabase()
         .from('commander_cash_transactions')
         .select('id, type, amount, created_at, voided_at')
         .eq('venue_id', venue_id)
-        .eq('idempotency_key', storedCashierIdempotencyKey(venue_id, attemptKey))
+        .eq('idempotency_key', storedKey)
         .maybeSingle();
       if (attemptErr) throw attemptErr;
+      if (!row) {
+        const splitRes = await getSupabase()
+          .from('commander_cash_transactions')
+          .select('id, type, amount, created_at, voided_at')
+          .eq('venue_id', venue_id)
+          .eq('idempotency_key', `${storedKey}:split:0`)
+          .maybeSingle();
+        if (splitRes.error) throw splitRes.error;
+        row = splitRes.data;
+      }
       return res.status(200).json({ success: true, data: { recorded: Boolean(row), transaction: row || null } });
     }
 
@@ -464,16 +395,33 @@ async function handleGet(req, res, staff) {
 
     // The opening bank recorded at Open Day for the day being reconciled, so the
     // drawer bar starts from it instead of $0 (QA 2026-12-07).
+    let dayClosed = false;
+    let roomOpen = null;
     if (dayKey) {
-      const { data: settingsRow, error: settingsErr } = await getSupabase()
-        .from('commander_venue_settings')
-        .select('desk_customization')
-        .eq('venue_id', venue_id)
-        .maybeSingle();
-      if (settingsErr) console.warn('[cashier] opening bank lookup failed:', settingsErr.message || settingsErr);
+      const [settingsRes, closeRes] = await Promise.all([
+        getSupabase()
+          .from('commander_venue_settings')
+          .select('desk_customization, room_open')
+          .eq('venue_id', venue_id)
+          .maybeSingle(),
+        getSupabase()
+          .from('commander_day_closes')
+          .select('id')
+          .eq('venue_id', venue_id)
+          .eq('close_date', dayKey)
+          .maybeSingle(),
+      ]);
+      if (settingsRes.error) console.warn('[cashier] opening bank lookup failed:', settingsRes.error.message || settingsRes.error);
+      if (closeRes.error) console.warn('[cashier] day close lookup failed:', closeRes.error.message || closeRes.error);
+      const settingsRow = settingsRes.error ? null : settingsRes.data;
+      const closeRow = closeRes.error ? null : closeRes.data;
       const rec = settingsRow?.desk_customization?.tc_config?.last_open_day;
       const bank = rec && rec.business_date === dayKey ? Number(rec.opening_bank) : NaN;
       summary.opening_bank = Number.isFinite(bank) && bank >= 0 ? roundMoney(bank) : null;
+      roomOpen = settingsRow?.room_open ?? null;
+      dayClosed = (closeRes.error || settingsRes.error)
+        ? false
+        : isDayClosedForWrites({ closeRow, roomOpen });
     }
     // One meaning for expected_cash_drawer across Commander: the opening bank
     // plus the net flow (2026-12-17). It used to be the net flow alone here,
@@ -488,6 +436,8 @@ async function handleGet(req, res, staff) {
       total_count: allTransactions.length,
       business_date: dayKey,
       business_today: todayKey,
+      day_closed: dayClosed,
+      room_open: roomOpen,
       summary,
       ...(pagingRequested && !reportRead ? {
         page: {
@@ -556,6 +506,13 @@ export async function handlePost(req, res, staff, operation) {
 
     if (denyCrossVenue(res, staff, { venue_id }, 'Cashier Transaction')) return;
 
+    // Cage Down slip rows (2026-12-22): a manager enters paper rows written
+    // while the cage was offline. Same write path; the slip decides the key,
+    // the marker and the real time (src/lib/commander/cashier/cageDownSlip.js).
+    const cageDown = operation === 'cage_down';
+    const cageDownEntry = cageDown ? await openCageDownRow(getSupabase(), res, { req, venueId: venue_id, actorStaff, denyUnlessRole, MANAGER_ROLES }) : null;
+    if (cageDown && !cageDownEntry) return;
+
     const membershipSale = operation === 'membership';
     if (membershipSale !== (type === 'membership')) {
       return res.status(409).json({ success: false, error: 'Refresh The Cashier To Process A Membership Sale' });
@@ -563,7 +520,7 @@ export async function handlePost(req, res, staff, operation) {
 
     // No cage writes into a business day that Close Day has filed (O-6).
     // The prepaid RPC checks the filed day after looking up a committed retry.
-    if (!membershipSale && !req.body?.prepaid_card && await refuseIfDayClosed(getSupabase(), res, venue_id)) return;
+    if (!membershipSale && !req.body?.prepaid_card && !cageDown && await refuseIfDayClosed(getSupabase(), res, venue_id)) return;
 
     if (!VALID_TYPES.includes(type)) {
       return res.status(400).json({ success: false, error: 'Invalid Transaction Type' });
@@ -573,7 +530,7 @@ export async function handlePost(req, res, staff, operation) {
       return res.status(400).json({ success: false, error: 'Valid Table Number Required' });
     }
 
-    const clientIdempotencyKey = readCashierIdempotencyKey(req);
+    const clientIdempotencyKey = cageDown ? cageDownEntry.clientKey : readCashierIdempotencyKey(req);
     if (!clientIdempotencyKey) {
       return res.status(400).json({
         success: false,
@@ -623,10 +580,15 @@ export async function handlePost(req, res, staff, operation) {
       what: type === 'chip_fill' ? 'A Chip Fill' : 'A Table Credit',
     })) return;
 
+    if (type === 'cash_out' && await refuseHighDollarCashOut(getSupabase(), res, {
+      venueId: venue_id, amount: parsedAmount, actorStaff,
+    })) return;
+
     const defaultMethod = isTableChipOp ? 'chips' : 'cash';
     const normalizedMethod = normalizeCashTxPaymentMethod(payment_method, defaultMethod);
 
-    let notes = typeof rawNotes === 'string' && rawNotes.trim() ? rawNotes.trim() : null;
+    // Only the slip path writes a [CAGE DOWN ...] marker.
+    let notes = cageDown ? cageDownNote(cageDownEntry, stripForgedCompTags(rawNotes)) : stripCageDownMarkers(stripForgedCompTags(rawNotes));
     if (type === 'chip_fill') {
       const prefix = '[CHIP FILL]';
       if (!notes) notes = `${prefix} Table #${parsedTableNumber}`;
@@ -703,7 +665,23 @@ export async function handlePost(req, res, staff, operation) {
       processed_by: actorStaff.id,
       notes,
       idempotency_key: idempotencyKey,
+      ...(cageDown ? { created_at: cageDownEntry.occurredAt } : {}),
     };
+
+    // Expired-ID stop for Title 31 cash (2026-12-22, expiredIdStop.js), before any write.
+    const idStopMemberId = linkedMemberId
+      || (membershipSale ? req.body?.member_id : null)
+      || (req.body?.prepaid_card ? req.body.prepaid_card.member_id : null);
+    // A cage-down row records money that already moved: an expired ID flags it, never stops it.
+    const idGate = await gateCashierRowOnExpiredId(getSupabase(), {
+      req, venueId: venue_id, memberId: idStopMemberId, type, notes: baseRow.notes, amount: baseRow.amount,
+      approvingStaff: actorStaff, recordedKey: idempotencyKey, afterTheFact: cageDown, maxNotesLength: MAX_NOTES_LENGTH,
+      paymentMethods: Array.isArray(req.body?.split_tender)
+        ? req.body.split_tender.map((leg) => normalizeCashTxPaymentMethod(leg?.method)) : [normalizedMethod],
+    });
+    if (idGate.refuse) return res.status(idGate.refuse.status).json(idGate.refuse.body);
+    baseRow.notes = idGate.notes;
+    const cageDownIdFlag = idGate.flag;
 
     if (membershipSale) {
       const { member_id, plan_id, operation_id, promo_code, apply_credit } = req.body || {};
@@ -714,7 +692,11 @@ export async function handlePost(req, res, staff, operation) {
           promoCode === null || (apply_credit !== undefined && typeof apply_credit !== 'boolean')) {
         return res.status(400).json({ success: false, error: 'Invalid Membership Purchase' });
       }
+      if (await enforceCashierMemberInflowGuard(getSupabase(), res, {
+        venueId: venue_id, memberId: member_id, amount: baseRow.amount, excludeIdempotencyKeys: [idempotencyKey],
+      })) return;
       const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venue_id);
+      res.beginPosting?.();
       // Promo and unused-term credit are sent only when the desk used the quote,
       // so the older desk screen keeps its exact original call.
       const result = await getSupabase().rpc('commander_purchase_membership', {
@@ -735,6 +717,9 @@ export async function handlePost(req, res, staff, operation) {
           !Number.isInteger(minutes) || minutes < 1 || minutes > 100000 || parsedAmount <= 0) {
         return res.status(400).json({ success: false, error: 'Invalid Prepaid Card Purchase' });
       }
+      if (await enforceCashierMemberInflowGuard(getSupabase(), res, {
+        venueId: venue_id, memberId: member_id, amount: baseRow.amount, excludeIdempotencyKeys: [idempotencyKey],
+      })) return;
       const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(),venue_id);
       const result = await getSupabase().rpc('commander_purchase_card_time', {
         p_venue: venue_id, p_member: member_id, p_minutes: minutes, p_price: baseRow.amount, p_method: normalizedMethod,
@@ -742,6 +727,91 @@ export async function handlePost(req, res, staff, operation) {
         p_day: businessDateKey(new Date(), timeZone, rolloverHour),
       });
       return respondPrepaid(req,res,result,actorStaff,'cashier_time_purchase',member_id);
+    }
+
+    const computeSessionTotals = async () => {
+      if (!boundSessionId) return null;
+      const { data: txns, error: txnsErr } = await getSupabase()
+        .from('commander_cash_transactions')
+        .select('type, amount, voided_at, notes')
+        .eq('session_id', boundSessionId)
+        .eq('venue_id', venue_id);
+      if (txnsErr) {
+        console.error('[cashier] Session totals lookup error:', txnsErr.message || txnsErr);
+        return null;
+      }
+      if (!txns) return null;
+      const active = txns.map(normalizeRow).filter((t) => !t.voided_at && t.type !== 'void');
+      const ins = roundMoney(
+        active
+          .filter((t) => ['buy_in', 'add_on', 'time_purchase', 'membership'].includes(t.type))
+          .reduce((s, t) => s + (parseFloat(t.amount) || 0), 0),
+      );
+      const outs = roundMoney(
+        active
+          .filter((t) => t.type === 'cash_out')
+          .reduce((s, t) => s + (parseFloat(t.amount) || 0), 0),
+      );
+      return { total_bought: ins, total_cashed: outs, net: roundMoney(outs - ins) };
+    };
+
+    if (req.body?.split_tender !== undefined && req.body?.split_tender !== null) {
+      return await handleSplitTenderPost(getSupabase(), req, res, {
+        rawSplitTender: req.body.split_tender,
+        baseRow,
+        parsedAmount,
+        parsedChipCount,
+        maxTxnAmount: MAX_TXN_AMOUNT,
+        linkedMemberId,
+        actorStaff,
+        normalizeRow,
+        computeSessionTotals,
+      });
+    }
+
+    const isDirectCompBuyIn = (type === 'buy_in' || type === 'add_on') && normalizedMethod === 'comp';
+    if (isDirectCompBuyIn || (INFLOW_RG_TYPES.has(type) && (linkedMemberId || req.body?.user_id))) {
+      const { data: existingIdem, error: idemLookupErr } = await getSupabase()
+        .from('commander_cash_transactions')
+        .select('*')
+        .eq('venue_id', venue_id)
+        .eq('idempotency_key', idempotencyKey)
+        .maybeSingle();
+      if (idemLookupErr) throw idemLookupErr;
+      if (existingIdem && existingIdem.idempotency_key === idempotencyKey) {
+        return replayIdempotentCashierWrite(res, {
+          idempotencyKey, venue_id, type, amount: baseRow.amount, player_name, actorStaff,
+          original: existingIdem, tableNumber: baseRow.table_number,
+        });
+      }
+    }
+
+    if (isDirectCompBuyIn && !linkedMemberId) {
+      return res.status(400).json({
+        success: false,
+        code: 'COMP_REQUIRES_MEMBER',
+        error: 'Select A Member Card Before Redeeming Comps',
+      });
+    }
+
+    // A cage-down row (money already moved) is recorded and flagged, not refused (guardCashierMemberInflow).
+    let cageDownRgFlag = null;
+    if (INFLOW_RG_TYPES.has(type) && (linkedMemberId || req.body?.user_id)) {
+      const rg = await guardCashierMemberInflow(getSupabase(), res, {
+        venueId: venue_id, memberId: linkedMemberId, userId: req.body?.user_id, amount: baseRow.amount, excludeIdempotencyKeys: [idempotencyKey],
+      }, { afterTheFact: cageDown });
+      if (rg.answered) return;
+      cageDownRgFlag = rg.flag;
+    }
+
+    let redemption = null;
+    if (isDirectCompBuyIn) {
+      baseRow.id = crypto.randomUUID();
+      redemption = await redeemMemberComp(getSupabase(), {
+        venueId: venue_id, memberId: linkedMemberId, amount: baseRow.amount, txId: baseRow.id, actor: actorStaff,
+      });
+      if (!redemption.ok) return res.status(redemption.status).json(redemption.body);
+      baseRow.notes = attachCompDeductedTag(baseRow.notes, redemption.deductedAmount);
     }
     if (type === 'table_credit') {
       // A retry keeps the original dealer snapshot, even if another push has since occurred.
@@ -787,18 +857,18 @@ export async function handlePost(req, res, staff, operation) {
         .maybeSingle();
     }
 
-    if (isUniqueViolation(insertResult.error)) {
-      return replayIdempotentCashierWrite(res, {
-        idempotencyKey,
-        venue_id,
-        type,
-        amount: roundMoney(parsedAmount),
-        player_name, actorStaff, tableNumber: baseRow.table_number,
-      });
-    }
-
-    if (insertResult.error) throw insertResult.error;
-    if (!insertResult.data) {
+    if (insertResult.error || !insertResult.data) {
+      await undoCompRedemption(getSupabase(), { venueId: venue_id, redemption, actor: actorStaff });
+      if (isUniqueViolation(insertResult.error)) {
+        return replayIdempotentCashierWrite(res, {
+          idempotencyKey,
+          venue_id,
+          type,
+          amount: roundMoney(parsedAmount),
+          player_name, actorStaff, tableNumber: baseRow.table_number,
+        });
+      }
+      if (insertResult.error) throw insertResult.error;
       return res.status(500).json({ success: false, error: 'Failed To Record Transaction' });
     }
 
@@ -816,40 +886,22 @@ export async function handlePost(req, res, staff, operation) {
         method: normalizedMethod,
         table_number: baseRow.table_number,
         ...(linkedMemberId ? { member_id: linkedMemberId } : {}),
+        ...(cageDown ? { cage_down: { serial: cageDownEntry.serial, row: cageDownEntry.row, occurred_at: cageDownEntry.occurredAt, ...(cageDownRgFlag ? { rg_flag: cageDownRgFlag } : {}), ...(cageDownIdFlag ? { id_flag: cageDownIdFlag } : {}) } } : {}),
       },
       req,
     });
 
-    // Updated player totals for this session - EXCLUDE voided and table-chip rows
-    let playerTotals = null;
-    if (boundSessionId) {
-      const { data: txns, error: txnsErr } = await getSupabase()
-        .from('commander_cash_transactions')
-        .select('type, amount, voided_at, notes')
-        .eq('session_id', boundSessionId)
-        .eq('venue_id', venue_id);
-
-      if (txnsErr) {
-        console.error('[cashier] Session totals lookup error:', txnsErr.message || txnsErr);
-      } else if (txns) {
-        const active = txns.map(normalizeRow).filter(t => !t.voided_at && t.type !== 'void');
-        const ins = roundMoney(
-          active
-            .filter(t => ['buy_in', 'add_on', 'time_purchase', 'membership'].includes(t.type))
-            .reduce((s, t) => s + (parseFloat(t.amount) || 0), 0)
-        );
-        const outs = roundMoney(
-          active
-            .filter(t => t.type === 'cash_out')
-            .reduce((s, t) => s + (parseFloat(t.amount) || 0), 0)
-        );
-        playerTotals = { total_bought: ins, total_cashed: outs, net: roundMoney(outs - ins) };
-      }
-    }
+    const playerTotals = await computeSessionTotals();
 
     return res.status(201).json({
-      success: true, data: { ...saved, ...await readCashierStaffAttribution(getSupabase(), saved, actorStaff) },
+      success: true,
+      data: {
+        ...saved, ...await readCashierStaffAttribution(getSupabase(), saved, actorStaff),
+        ...(redemption ? { comp_balance_after: redemption.newBalance } : {}),
+      },
       player_totals: playerTotals,
+      ...(cageDownRgFlag ? { rg_flag: cageDownRgFlag } : {}),
+      ...(cageDownIdFlag ? { id_flag: cageDownIdFlag } : {}),
     });
   } catch (err) {
     console.warn('Cashier POST error:', err);
@@ -932,53 +984,7 @@ async function respondPrepaid(req,res,{data,error},actor,action,fallbackMemberId
       venueId:saved.venue_id,staffId:actor.id,targetId:saved.id,targetType:'commander_cash_transactions',
       targetName:saved.player_name,metadata:{amount:saved.amount,method:saved.payment_method},req,
     });
-    if (prepaidMemberId) {
-      try {
-        const { data: activeSessions, error: sessErr } = await getSupabase()
-          .from('commander_table_sessions')
-          .select('table_number')
-          .eq('venue_id', saved.venue_id)
-          .eq('member_id', prepaidMemberId)
-          .in('status', ['active', 'paused', 'meal_break'])
-          .limit(3);
-        if (sessErr) {
-          console.warn('[cashier] active table session lookup warning:', sessErr.message || sessErr);
-        } else if (Array.isArray(activeSessions) && activeSessions.length > 0) {
-          const notifiedTables = new Set();
-          const broadcastPromises = [];
-          for (const s of activeSessions) {
-            if (s?.table_number !== null && s?.table_number !== undefined && !notifiedTables.has(String(s.table_number))) {
-              notifiedTables.add(String(s.table_number));
-              broadcastPromises.push(
-                Promise.resolve(
-                  broadcastTableSync({
-                    venueId: saved.venue_id,
-                    tableNumber: s.table_number,
-                    reason: 'member_card_time_updated',
-                  }),
-                ),
-              );
-            }
-          }
-          if (broadcastPromises.length > 0) {
-            let syncTimer;
-            try {
-              await Promise.race([
-                Promise.allSettled(broadcastPromises),
-                new Promise((resolve) => {
-                  syncTimer = setTimeout(resolve, 800);
-                  if (syncTimer && typeof syncTimer.unref === 'function') syncTimer.unref();
-                }),
-              ]);
-            } finally {
-              if (syncTimer) clearTimeout(syncTimer);
-            }
-          }
-        }
-      } catch (syncErr) {
-        console.warn('[cashier] table sync notification warning:', syncErr?.message || syncErr);
-      }
-    }
+    await notifyPrepaidActiveTables(getSupabase(), saved.venue_id, prepaidMemberId);
   }
   const receipt = { ...saved, ...await readCashierStaffAttribution(getSupabase(), saved, actor) };
   if (action === 'cashier_void') receipt.void_transaction_id = await readSettledVoidReference(saved);
@@ -991,7 +997,7 @@ async function respondPrepaid(req,res,{data,error},actor,action,fallbackMemberId
 async function respondMembership(req, res, { data, error }, actor, action) {
   if (error) {
     if (error.code === '22023') {
-      return res.status(409).json({ success: false, code: 'MEMBERSHIP_NOT_POSTED', error: error.message });
+      return res.status(409).json({ success: false, code: 'MEMBERSHIP_NOT_POSTED', not_posted: true, error: error.message });
     }
     if (error.code === '23505') {
       return res.status(409).json({ success: false, error: 'Membership Receipt Key Conflict. Review The Original Receipt.' });
@@ -1047,6 +1053,105 @@ export async function handlePatch(req, res, staff, operation) {
     // Cage money asks for the second factor when the role's policy row is ON
     // (all Commander rows installed OFF; 2026-12-11, security lane X3).
     if (!(await guardCageSecondFactor(req, res, staff))) return undefined;
+    if (!operation && req.body?.action === 'set_opening_bank') {
+      const venue_id = req.body?.venue_id || staff.venue_id;
+      if (!venue_id) {
+        return res.status(400).json({ success: false, error: 'Venue ID Required' });
+      }
+      if (denyCrossVenue(res, staff, { venue_id }, 'Opening Bank')) return;
+
+      const resolvedActor = await resolveVerifiedActor(req, staff);
+      if (resolvedActor.error) {
+        return res.status(resolvedActor.error.status).json({ success: false, error: resolvedActor.error.message });
+      }
+      const actorStaff = resolvedActor.staff;
+      if (denyUnlessRole(res, actorStaff, MANAGER_ROLES, 'Opening Bank')) return;
+
+      if (await refuseIfDayClosed(getSupabase(), res, venue_id)) return;
+
+      const rawBank = req.body?.opening_bank;
+      const validBankType = typeof rawBank === 'number' || (typeof rawBank === 'string' && rawBank.trim() !== '');
+      const parsedBank = validBankType ? Number(rawBank) : NaN;
+      if (!Number.isFinite(parsedBank) || parsedBank < 0 || parsedBank > 10000000) {
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_OPENING_BANK',
+          error: 'Opening Bank Must Be Between $0 And $10,000,000',
+        });
+      }
+      const nextBank = roundMoney(parsedBank);
+
+      const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venue_id);
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const todayKey = businessDateKey(now, timeZone, rolloverHour);
+      if (req.body?.business_date !== undefined && req.body?.business_date !== null && req.body?.business_date !== ''
+        && String(req.body.business_date).trim() !== todayKey) {
+        return res.status(409).json({
+          success: false,
+          code: 'BUSINESS_DATE_CHANGED',
+          error: 'Business Day Changed, Refresh Before Saving Opening Bank',
+        });
+      }
+
+      const { data: settingsRow, error: settingsErr } = await getSupabase()
+        .from('commander_venue_settings')
+        .select(DESK_VERSION_COLUMNS)
+        .eq('venue_id', venue_id)
+        .maybeSingle();
+      if (settingsErr) throw settingsErr;
+
+      const rawExisting = settingsRow?.desk_customization?.tc_config?.last_open_day;
+      const existingRec = rawExisting && typeof rawExisting === 'object' && !Array.isArray(rawExisting)
+        ? rawExisting
+        : null;
+      const validExistingOpen = existingRec
+        && hasRecordedRoomOpening(
+          { desk_customization: { tc_config: { last_open_day: { ...existingRec, opening_bank: nextBank } } } },
+          now.getTime(),
+        );
+      const nextRec = existingRec?.business_date === todayKey
+        ? {
+            ...existingRec,
+            opened_at: validExistingOpen ? existingRec.opened_at : nowIso,
+            opening_bank: nextBank,
+            bank_updated_at: nowIso,
+            bank_updated_by: actorStaff.id || null,
+            bank_updated_by_name: actorStaff.display_name || 'Manager',
+          }
+        : {
+            operation_id: crypto.randomUUID(),
+            opened_at: nowIso,
+            business_date: todayKey,
+            opening_bank: nextBank,
+            opened_by: actorStaff.id || null,
+            opened_by_name: actorStaff.display_name || 'Manager',
+          };
+
+      const saved = await patchDeskKeyIfUnchanged(getSupabase(), {
+        venueId: venue_id,
+        readRow: settingsRow,
+        path: ['tc_config', 'last_open_day'],
+        value: nextRec,
+        updatedBy: actorStaff.id || null,
+      });
+      if (saved.conflict) {
+        return res.status(409).json(DESK_CONFLICT_BODY);
+      }
+      if (saved.error) throw saved.error;
+
+      await logAction({ action: 'cashier_opening_bank_set', category: 'cashier' }, {
+        venueId: venue_id,
+        staffId: actorStaff.id,
+        metadata: { business_date: todayKey, opening_bank: nextBank },
+        req,
+      });
+
+      return res.status(200).json({
+        success: true,
+        data: { business_date: todayKey, opening_bank: nextBank },
+      });
+    }
     const { transaction_id, void_reason: rawVoidReason } = req.body || {};
     if (!transaction_id) {
       return res.status(400).json({ success: false, error: 'Transaction ID Required' });
@@ -1061,7 +1166,7 @@ export async function handlePatch(req, res, staff, operation) {
 
     const { data: existing, error: fetchErr } = await getSupabase()
       .from('commander_cash_transactions')
-      .select('id, voided_at, venue_id, type, created_at, amount, session_id, notes, prepaid_receipt_id, prepaid_void_receipt_id')
+      .select('id, voided_at, venue_id, type, created_at, amount, session_id, notes, idempotency_key, prepaid_receipt_id, prepaid_void_receipt_id')
       .eq('id', transaction_id)
       .maybeSingle();
 
@@ -1136,24 +1241,10 @@ export async function handlePatch(req, res, staff, operation) {
       return respondPrepaid(req,res,result,actorStaff,'cashier_void');
     }
 
-    // Conditional `.is('voided_at', null)` closes concurrent double-void races
-    const { data, error } = await getSupabase()
-      .from('commander_cash_transactions')
-      .update({
-        voided_at: new Date().toISOString(),
-        voided_by: actorStaff.id,
-        void_reason: void_reason,
-      })
-      .eq('id', transaction_id)
-      .eq('venue_id', existing.venue_id)
-      .is('voided_at', null)
-      .select()
-      .maybeSingle();
-
-    if (error) throw error;
-    if (!data) {
-      return res.status(409).json({ success: false, error: 'Transaction Already Voided' });
-    }
+    // What the sale took goes back with it, or nothing is voided.
+    const voidRow = isSessionPayment(existing) ? voidSessionPayment : voidLedgerRow;
+    const voided = await voidRow(getSupabase(), { row: existing, actor: actorStaff, reason: void_reason });
+    if (!voided.ok) return res.status(voided.status).json(voided.body);
 
     await logAction({ action: 'cashier_void', category: 'cashier' }, {
       venueId: existing.venue_id,
@@ -1165,7 +1256,8 @@ export async function handlePatch(req, res, staff, operation) {
     });
 
     return res.status(200).json({
-      success: true, data: { ...normalizeRow(data), ...await readCashierStaffAttribution(getSupabase(), data, actorStaff) },
+      success: true, data: { ...normalizeRow(voided.transaction), ...await readCashierStaffAttribution(getSupabase(), voided.transaction, actorStaff) },
+      ...voided.extras,
     });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }

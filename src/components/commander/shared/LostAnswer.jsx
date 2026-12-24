@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Loader2, RefreshCw } from 'lucide-react';
 import { SatinButton, SatinPanel } from './Satin';
-import { checkMoneyAttempt } from '../../../lib/commander/moneyAttempt';
+import { checkMoneyAttempt } from '../../../lib/commander/moneyAttemptSend';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiFailed, readJson } from '../../../lib/commander/apiShape';
 

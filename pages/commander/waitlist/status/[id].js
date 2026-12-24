@@ -120,7 +120,9 @@ const Coins = (p) => <SvgIcon {...p}><circle cx="8" cy="8" r="6" /><path d="M18.
 const Sparkles = (p) => <SvgIcon {...p}><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" /></SvgIcon>;
 const ChevronRight = (p) => <SvgIcon {...p}><path d="m9 18 6-6-6-6" /></SvgIcon>;
 
-function formatGameHeader(gameType, stakes) {
+// The room's own name for the game when the server sent one (the desk's rule); the code and stakes otherwise.
+function formatGameHeader(gameType, stakes, gameTitle) {
+  if (String(gameTitle || '').trim()) return String(gameTitle).trim();
   const g = String(gameType || 'Cash Game').toUpperCase();
   const rawStakes = String(stakes || '').trim();
   const formattedStakes = rawStakes && !rawStakes.includes('$') && rawStakes.includes('/')
@@ -285,7 +287,7 @@ function PersonalStatus({ router, id }) {
         try {
           if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
             new Notification('Your Seat Is Ready!', {
-              body: `${formatGameHeader(nextEntry.game_type, nextEntry.stakes)} · ${callDestination(nextEntry, readStoredLang(), i18nRef.current)}`
+              body: `${formatGameHeader(nextEntry.game_type, nextEntry.stakes, nextEntry.game_title)} · ${callDestination(nextEntry, readStoredLang(), i18nRef.current)}`
             });
           }
         } catch { /* notification unsupported */ }
@@ -309,11 +311,25 @@ function PersonalStatus({ router, id }) {
     setLoading(true);
     prevStatusRef.current = null;
     fetchStatus(ctrl.signal);
-    const poll = setInterval(() => fetchStatus(ctrl.signal), 15000);
+    const poll = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      fetchStatus(ctrl.signal);
+    }, 15000);
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        fetchStatus(ctrl.signal);
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
     return () => {
       statusRead.current++;
       ctrl.abort();
       clearInterval(poll);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
     };
   }, [router.isReady, id, fetchStatus]);
 
@@ -549,7 +565,7 @@ function PersonalStatus({ router, id }) {
   const estWait = typeof entry?.estimated_wait_minutes === 'number' && entry.estimated_wait_minutes > 0
     ? entry.estimated_wait_minutes
     : null;
-  const gameHeader = formatGameHeader(entry?.game_type, entry?.stakes);
+  const gameHeader = formatGameHeader(entry?.game_type, entry?.stakes, entry?.game_title);
   const liveStack = resolveLiveStack(entry);
   const isTournamentSeat = Boolean(entry?.tournament_id || entry?.tournament_name);
   const passCode = getMemberCardQrPayload(entry);
@@ -752,7 +768,10 @@ function PersonalStatus({ router, id }) {
                 </SatinButton>}
               </div>}
 
-              {selfKey && !entry?.checked_in_at && (
+              {selfKey && !entry?.checked_in_at && entry?.gps_checkin_available === false && (
+                <p className="text-sm font-semibold text-center text-[#F2F7FF]">{t(lang, 'checkInAtFrontDesk', 'Check In With The Front Desk When You Arrive')}</p>
+              )}
+              {selfKey && !entry?.checked_in_at && entry?.gps_checkin_available !== false && (
                 <SatinButton variant="primary"
                   type="button"
                   onClick={handleImHere}

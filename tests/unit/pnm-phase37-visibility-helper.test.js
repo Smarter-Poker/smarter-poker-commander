@@ -55,7 +55,8 @@ describe('Phase 37: publicVisibility.js shared helper', () => {
     ]) {
       const src = read(rel);
       expect(src).toContain('publicVisibility');
-      expect(src).toContain('LIMITS.read');
+      // embed-feed reads at its card-room cap (publicRoomBudget.mjs), one reader's allowance = LIMITS.read.
+      expect(src).toMatch(/LIMITS\.read|EMBED_FEED_LIMIT/);
     }
   });
 });

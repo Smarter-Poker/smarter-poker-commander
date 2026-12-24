@@ -43,7 +43,11 @@ describe('desk ID lookup', () => {
   });
   it('refuses duplicate identities, conflicting IDs and insufficient information for a namesake', async () => {
     harness.db.tables.commander_members.push({ ...member, id: 'duplicate' });
-    expect((await lookup()).statusCode).toBe(409);
+    const several = await lookup();
+    expect(several.statusCode).toBe(409);
+    // Staff choose from the records, which never carry the ID number or birth date.
+    expect(several.body.data.candidates.map(row => row.id).sort()).toEqual(['duplicate', 'm-dana']);
+    expect(JSON.stringify(several.body)).not.toMatch(/54.?321|1990-06-23|id_number|date_of_birth/);
     harness.db.tables.commander_members.pop();
     expect((await lookup({ ...scanned, id_number: 'DOTHER' })).statusCode).toBe(409);
     expect((await lookup({ first_name: 'Dana', last_name: 'Smith' })).statusCode).toBe(409);

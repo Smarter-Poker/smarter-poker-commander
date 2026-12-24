@@ -206,7 +206,7 @@ export default function PinEntry() {
                   type="button"
                   onClick={() => setShowPin((v) => !v)}
                   aria-label={showPin ? 'Hide PIN' : 'Show PIN'}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#9FB3C8] hover:text-white"
+                  className="absolute right-0 top-1/2 -translate-y-1/2 h-11 w-11 inline-grid place-items-center text-[#9FB3C8] hover:text-white"
                 >
                   {showPin ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                 </button>
@@ -295,12 +295,12 @@ export default function PinEntry() {
           <div className="mt-6 pt-4 border-t border-[#445E77] flex items-center justify-between text-sm">
             <button type="button" aria-label="Go Back"
               onClick={() => returnToPreviousPage(router, '/commander/dashboard')}
-              className="inline-flex items-center gap-1.5 text-[#BDD0E2] hover:text-white transition-colors"
+              className="inline-flex min-h-11 items-center gap-1.5 text-[#BDD0E2] hover:text-white transition-colors"
             >
               <ArrowLeft className="w-4 h-4" />
               Back
             </button>
-            <Link href="/commander/login" className="text-[#F2F7FF] hover:underline">
+            <Link href="/commander/login" className="inline-flex min-h-11 items-center text-[#F2F7FF] hover:underline">
               Switch Account
             </Link>
           </div>

@@ -21,6 +21,9 @@ import {
   acceptTvCredentialRenewal,
   tvCredentialHeaders,
   getTvCredential,
+  reconnectTvCredential,
+  isTvReceiver,
+  tvPairingUrl,
   isDeviceCredentialRefusal,
   TV_CREDENTIAL_REVOKED_EVENT,
 } from '../lib/commander/deviceCredentialClient';
@@ -54,6 +57,8 @@ import {
 const HEARTBEAT_INTERVAL_MS = 45000;
 const FORCE_RELOAD_RETRY_MS = 5000;
 const FORCE_RELOAD_MAX_DEFER_MS = 10 * 60 * 1000;
+// Consecutive sync cycles a screen may stay refused with no saved pairing before it shows its pairing code.
+const LOST_PAIRING_CYCLES = 2;
 
 const SCREEN_TO_PATH = {
   waitlist: '/commander/displays/waitlist',
@@ -173,6 +178,22 @@ export function nextRotationScreen(playlist, currentScreen) {
   const index = screens.indexOf(current);
   const next = screens[(index + 1) % screens.length];
   return next === current ? null : next;
+}
+
+let rotationSlot = { key: '', startedAt: 0 };
+
+/**
+ * How long the display on screen still has in a rotation. Its time runs from when that display
+ * came up, not from the last page load: the live clock is two pages, and a clock whose event cannot
+ * load moves between them every 15 seconds, which used to restart the wait and hold the TV there.
+ */
+export function rotationTimeLeft(key, totalMs, nowMs = Date.now()) {
+  if (rotationSlot.key !== key || nowMs < rotationSlot.startedAt) rotationSlot = { key, startedAt: nowMs };
+  return Math.max(1000, totalMs - (nowMs - rotationSlot.startedAt));
+}
+
+export function clearRotationSlot() {
+  rotationSlot = { key: '', startedAt: 0 };
 }
 
 const MAX_CLAIMED_STAGGER_KEYS = 64;
@@ -320,6 +341,9 @@ export default function useDisplayHeartbeat({
   const lastSeenRepairNonceRef = useRef(undefined);
   const forceReloadRetryRef = useRef(null);
   const syncNowRef = useRef(null);
+  const refreshStoredTvRef = useRef(null);
+  const unauthorizedRef = useRef(false);
+  const lostPairingCyclesRef = useRef(0);
 
   useEffect(() => {
     if (disabled || isPreview || !deviceId || deviceConfigRef.current) return;
@@ -359,13 +383,14 @@ export default function useDisplayHeartbeat({
       refresh();
       if (!isPreview && !disabled) {
         const pairTarget = source === 'tv_short'
-          ? '/tv?reset=1'
+          ? '/commander/tv?reset=1'
           : (effectiveVenueId
               ? `/commander/displays/pair?unpaired=1&venue=${encodeURIComponent(effectiveVenueId)}`
               : '/commander/displays/pair?unpaired=1');
         router.replace(pairTarget).catch(() => {});
       }
     };
+    refreshStoredTvRef.current = refresh;
     refresh();
     window.addEventListener(TV_CREDENTIAL_REVOKED_EVENT, onRevoked);
     return () => window.removeEventListener(TV_CREDENTIAL_REVOKED_EVENT, onRevoked);
@@ -444,8 +469,30 @@ export default function useDisplayHeartbeat({
     const syncDevice = async () => {
       if (cancelled) return;
 
-      const resolvedVenue = effectiveVenueId || deviceConfigRef.current?.venue_id;
+      let resolvedVenue = effectiveVenueId || deviceConfigRef.current?.venue_id;
       let credHeaders = tvCredentialHeaders(deviceId, resolvedVenue);
+      // No usable credential: recover this screen's saved pairing before anything is sent.
+      // A leftover staff session only counts while the server still accepts it.
+      if (!credHeaders[DEVICE_CREDENTIAL_HEADER] && (!getStaffSession() || unauthorizedRef.current)) {
+        const recovered = await reconnectTvCredential({ deviceId });
+        if (cancelled) return;
+        if (recovered.ok) {
+          unauthorizedRef.current = false;
+          lostPairingCyclesRef.current = 0;
+          setCredentialRevoked(false);
+          resolvedVenue = recovered.display.venue_id || resolvedVenue;
+          credHeaders = tvCredentialHeaders(deviceId, resolvedVenue);
+          refreshStoredTvRef.current?.();
+        } else if (recovered.refused && unauthorizedRef.current) {
+          lostPairingCyclesRef.current += 1;
+          const framed = (() => { try { return window.self !== window.top; } catch { return true; } })();
+          if (lostPairingCyclesRef.current >= LOST_PAIRING_CYCLES && !framed) {
+            // Show this screen's own pairing code instead of an error nobody can act on.
+            router.replace(tvPairingUrl({ lost: true, deviceId })).catch(() => {});
+            return;
+          }
+        }
+      }
       const attachedTv = getTvCredential(deviceId);
       const credentialSource = attachedTv?.token && attachedTv.token === credHeaders[DEVICE_CREDENTIAL_HEADER]
         ? (attachedTv.source === 'tv_short' ? 'tv_short' : 'tv_pair') : 'tv_short';
@@ -480,10 +527,20 @@ export default function useDisplayHeartbeat({
           }
           return true;
         }
+        if (response.status === 401 && !credHeaders[DEVICE_CREDENTIAL_HEADER]) unauthorizedRef.current = true;
+        if (response.ok) { unauthorizedRef.current = false; lostPairingCyclesRef.current = 0; }
         if (response.status !== 401 || !useDirectDeviceFetch) return false;
         const errJson = await response.clone().json().catch(() => null);
         if (!isDeviceCredentialRefusal(response.status, errJson)) return false;
         if (!clearTvCredentialIfCurrent(deviceId, resolvedVenue, credHeaders[DEVICE_CREDENTIAL_HEADER])) return false;
+        // The stored credential was refused. The saved pairing may still stand: ask for a
+        // fresh one before treating this screen as unpaired.
+        const recovered = await reconnectTvCredential({ deviceId, force: true });
+        if (recovered.ok) {
+          refreshStoredTvRef.current?.();
+          if (!cancelled) setTimeout(() => { syncNowRef.current?.(); }, 0);
+          return true;
+        }
         if (typeof window !== 'undefined') {
           try {
             window.dispatchEvent(new CustomEvent(TV_CREDENTIAL_REVOKED_EVENT, {
@@ -500,7 +557,9 @@ export default function useDisplayHeartbeat({
       };
 
       // 1. Send heartbeat with live fleet telemetry (rendered_screen, build_sha, viewport, orientation, Fire TV state)
-      if (effectiveVenueId) {
+      // Opening a TV's link on a staff computer must not report that TV as connected:
+      // a check-in without the TV's own credential counts only from a Fire TV receiver.
+      if (effectiveVenueId && (credHeaders[DEVICE_CREDENTIAL_HEADER] || isTvReceiver())) {
         try {
           const buildSha = await resolveAppVersion(controller.signal);
           const viewport = typeof window !== 'undefined' && window.innerWidth > 0 && window.innerHeight > 0
@@ -570,6 +629,9 @@ export default function useDisplayHeartbeat({
               ...(tvTele && typeof tvTele.announcer_voice === 'string' && tvTele.announcer_voice ? { announcer_voice: tvTele.announcer_voice } : {}),
               ...(tvTele && typeof tvTele.last_announcement_at === 'string' && tvTele.last_announcement_at ? { last_announcement_at: tvTele.last_announcement_at } : {}),
               ...(tvTele && Number.isFinite(tvTele.fps) ? { fps: tvTele.fps } : {}),
+              ...(tvTele && Number.isFinite(tvTele.frame_gap_ms) ? { frame_gap_ms: tvTele.frame_gap_ms } : {}),
+              ...(tvTele && tvTele.motion ? { motion: tvTele.motion } : {}),
+              ...(tvTele && tvTele.gpu ? { gpu: tvTele.gpu } : {}),
               ...(tvTele && Number.isFinite(tvTele.heap_mb) ? { heap_mb: tvTele.heap_mb } : {}),
               ...(tvTele && Number.isFinite(tvTele.ws_reconnects) ? { ws_reconnects: tvTele.ws_reconnects } : {}),
               ...(Number.isFinite(api_p95_ms) ? { api_p95_ms } : {}),
@@ -815,7 +877,11 @@ export default function useDisplayHeartbeat({
   // Otherwise, applies initial stagger once and prefetches the next board's read-only JSON
   // endpoints 5 seconds prior to rotation so rotation renders with 0ms data delay on cycle 1.
   useEffect(() => {
-    if (disabled || isPreview || !deviceId || rotationMode !== 'rotation') return undefined;
+    if (disabled || isPreview || !deviceId) return undefined;
+    if (rotationMode !== 'rotation') {
+      if (rotationMode) clearRotationSlot();
+      return undefined;
+    }
     const screensList = playlist ? playlist.split(',') : [];
     if (screensList.length < 2) return undefined;
     const streamOverlayExtra = rotationStreamOverlayKey ? JSON.parse(rotationStreamOverlayKey) : null;
@@ -872,7 +938,7 @@ export default function useDisplayHeartbeat({
       rotationTournament,
       streamOverlayExtra
     );
-    const totalMs = intervalSec * 1000;
+    const totalMs = rotationTimeLeft([deviceId, playlist, intervalSec, currentScreen].join('|'), intervalSec * 1000);
     const prefetchDelayMs = Math.max(0, totalMs - 5000);
     const prefetchController = new AbortController();
 

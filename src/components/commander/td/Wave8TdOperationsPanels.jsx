@@ -1,13 +1,13 @@
 /**
  * Wave 8 Enterprise Operations Suite (TD Console):
  *  - `clock` mode:
- *      1. 5-Minute Pre-Flight Go-Live Readiness Gate
- *      2. Cryptographic Multi-Table / Final-Table Redraw (seed + audit hash)
+ *      1. Pre-Flight Readiness Gate (the room readiness check)
+ *      2. Full Redraw (POST /seat-draw, the same draw the Tables page runs)
  *      3. Guarantee Overlay Velocity & Early-Warning Forecast
  *      4. Interactive 2D Room Floorplan (active tables, next-to-break, imbalance delta, floor calls)
  *      5. TDA Floor Ruling & Penalty Log (1-orbit / 2-orbit / warning dispatch)
- *      6. Live Alternates Queue & Auto-Callout + Early-Bird & Bubble Protection + ISP-Outage Clock Continuity
- *      7. Live Media & Blog Reporting Console, Mystery Bounty Podium Reveal, Last-Longer Tracker & Signed Webhooks
+ *      6. Early-Bird & Bubble Protection + Offline Notice
+ *      7. Live Media & Blog Reporting Console, Mystery Bounty Podium Reveal
  *  - `reports` / `results` mode:
  *      1. 1-Click Hendon Mob / GPI CSV Export
  *      2. IRS Form 5754 Staking / Action-Swap Tax-Split Calculator
@@ -33,39 +33,29 @@ import {
   Layers,
   LayoutGrid,
   Megaphone,
-  Radio,
   RefreshCw,
   Send,
   ShieldCheck,
   Shuffle,
   Sparkles,
   TrendingDown,
-  Trophy,
   Users,
-  Webhook,
 } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
+import { useConfirmAction } from '../shared/ConfirmModal';
+import { buildFloorplan, buildPreflight } from '../../../lib/commander/tdClockPanels';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiFailed, asArray, asObject, readJson } from '../../../lib/commander/apiShape';
 import {
-  TOURNAMENT_WEBHOOK_EVENTS,
   WAVE8_FX_CURRENCIES,
   buildHendonMobResultsExport,
   buildLiveMediaUpdateEntry,
-  buildRoomFloorplanTableState,
-  buildTournamentWebhookEvent,
   computeForm5754StakingSplit,
   computeGuaranteeOverlayVelocity,
-  computeMysteryBountyPodiumState,
-  computeOfflineClockContinuity,
   computeTournamentStaffTokePool,
-  evaluateAlternatesQueue,
   evaluateEarlyBirdAndBubbleProtection,
-  evaluateLastLongerSidePromo,
   evaluateSatelliteSeatBridge,
   evaluateTdaPenaltyAndRuling,
-  evaluateTournamentPreflightReadiness,
-  generateCryptographicTableRedraw,
   formatTournamentCurrencyAndFx,
 } from '../../../lib/commander/tournamentOperationsWave8';
 
@@ -105,6 +95,8 @@ function Wave8ClockEnterpriseSuite({
   wave6Telemetry = null,
   wave7Telemetry = null,
   wave8Telemetry = null,
+  mysteryVault = null,
+  readiness = null,
   isOnline = true,
   onToast,
   onRefresh,
@@ -118,9 +110,9 @@ function Wave8ClockEnterpriseSuite({
   const [open, setOpen] = useState(false);
   const [busyAction, setBusyAction] = useState('');
 
-  // Cryptographic Redraw state
-  const [redrawSeed, setRedrawSeed] = useState('');
-  const [redrawReceipt, setRedrawReceipt] = useState(null);
+  // Seats handed out by the last redraw run from here
+  const [redrawSeats, setRedrawSeats] = useState([]);
+  const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
   // TDA Penalty dispatch state
   const [penaltyPlayer, setPenaltyPlayer] = useState('');
@@ -136,71 +128,28 @@ function Wave8ClockEnterpriseSuite({
   // Mystery Bounty Podium reveal state
   const [bountyWinner, setBountyWinner] = useState('');
   const [bountyAmount, setBountyAmount] = useState(500);
-  const [lastReveal, setLastReveal] = useState(null);
 
-  // Last-Longer state
-  const [lastLongerName, setLastLongerName] = useState('Club Last Longer');
-  const [lastLongerPrize, setLastLongerPrize] = useState(500);
-
-  // Signed Webhook state
-  const [webhookEvent, setWebhookEvent] = useState(TOURNAMENT_WEBHOOK_EVENTS[0] || 'level_changed');
-
-  // Offline continuity clock anchor (latched on outage until user clicks Reconcile Clock)
-  const [outageStartedAtMs, setOutageStartedAtMs] = useState(0);
+  // Set while the connection is down, and until the page has read the clock again
+  const [clockIsStale, setClockIsStale] = useState(!isOnline);
   const [nowMs, setNowMs] = useState(0);
 
   useEffect(() => {
-    if (!isOnline) {
-      setOutageStartedAtMs((prev) => (prev > 0 ? prev : Date.now()));
-    }
+    if (!isOnline) setClockIsStale(true);
   }, [isOnline]);
 
   useEffect(() => {
-    if (!open && isOnline && outageStartedAtMs === 0) return undefined;
+    if (!open) return undefined;
     setNowMs(Date.now());
     const id = setInterval(() => setNowMs(Date.now()), 5000);
     return () => clearInterval(id);
-  }, [open, isOnline, outageStartedAtMs]);
+  }, [open]);
 
-  const liveTables = useMemo(() => asArray(safeFloor.tables), [safeFloor.tables]);
   const liveEntries = useMemo(
     () => asArray(safeFloor.entries || safeW6.entries),
     [safeFloor.entries, safeW6.entries]
   );
-  const activePlayers = useMemo(() => liveEntries.filter((e) => {
-    const st = String(e?.status || 'active').toLowerCase();
-    return st !== 'eliminated' && st !== 'busted';
-  }), [liveEntries]);
-
-  // 1. 5-Minute Pre-Flight Readiness Gate (prefer server-authoritative wave8Telemetry)
-  const preflight = useMemo(() => {
-    const serverPreflight = safeW8.preflight_readiness;
-    if (serverPreflight && typeof serverPreflight === 'object' && Array.isArray(serverPreflight.checks)) {
-      return serverPreflight;
-    }
-    const blindStructure = asArray(safeTournament.blind_structure);
-    const tablesAssigned = liveTables.length;
-    const tabletsOnline = liveTables.filter((t) => t?.tablet_online !== false).length;
-    const printersHealthy = Number(safeW6.printers_healthy ?? safeFloor.stats?.printers_healthy ?? 1) || 0;
-    const wallTvPaired = Boolean(safeW6.wall_tv_paired ?? safeTournament.clock_display_paired ?? true);
-    return evaluateTournamentPreflightReadiness({
-      blind_structure: blindStructure,
-      tables_assigned: tablesAssigned,
-      tablets_online: tabletsOnline,
-      printers_healthy: printersHealthy,
-      wall_tv_paired: wallTvPaired,
-      buyin_amount: Number(safeTournament.buyin_amount) || 0,
-      starting_chips: Number(safeTournament.starting_chips) || 0,
-    });
-  }, [safeW8.preflight_readiness, safeTournament, liveTables, safeW6, safeFloor.stats]);
-
-  // 2. Cryptographic Redraw Preview
-  const redrawPreview = useMemo(() => generateCryptographicTableRedraw(activePlayers, liveTables, {
-    table_max: Number(safeTournament.max_players_per_table || safeTournament.table_max || 9) || 9,
-    seed: redrawSeed.trim() || undefined,
-  }), [activePlayers, liveTables, safeTournament.max_players_per_table, safeTournament.table_max, redrawSeed]);
-
-  const effectiveRedrawReceipt = redrawReceipt || (safeW8.last_redraw && typeof safeW8.last_redraw === 'object' ? safeW8.last_redraw : null);
+  // 1. Pre-Flight Readiness Gate: the room readiness check, or nothing until it is read
+  const preflight = useMemo(() => buildPreflight(readiness), [readiness]);
 
   // 3. Guarantee Overlay Velocity (prefer server-authoritative wave8Telemetry)
   const overlayVelocity = useMemo(() => {
@@ -225,25 +174,8 @@ function Wave8ClockEnterpriseSuite({
     });
   }, [safeW8.overlay_velocity, safeTournament, liveEntries.length, safeFloor.stats]);
 
-  // 4. 2D Room Floorplan (prefer server-authoritative wave8Telemetry)
-  const floorplan = useMemo(() => {
-    const serverFloorplan = safeW8.floorplan;
-    if (serverFloorplan && typeof serverFloorplan === 'object' && Array.isArray(serverFloorplan.tables)) {
-      return serverFloorplan;
-    }
-    const normalizedTables = liveTables.map((tb, idx) => ({
-      table_number: Number(tb.table_number ?? tb.number ?? idx + 1) || idx + 1,
-      zone: tb.zone || 'Main',
-      seated_count: Number(tb.player_count ?? tb.occupied_seats ?? asArray(tb.players).length) || 0,
-      dealer_name: tb.dealer_name || '',
-      has_floor_call: Boolean(tb.has_floor_call),
-      chip_race_pending: Boolean(tb.chip_race_pending),
-    }));
-    return buildRoomFloorplanTableState(normalizedTables, {
-      next_to_break_table: Number(safeFloor.stats?.next_to_break_table ?? safeTournament.next_to_break_table ?? 0) || 0,
-      table_max: Number(safeTournament.max_players_per_table || 9) || 9,
-    });
-  }, [safeW8.floorplan, liveTables, safeFloor.stats, safeTournament.next_to_break_table, safeTournament.max_players_per_table]);
+  // 4. 2D Room Floorplan, from the tables the floor view reports
+  const floorplan = useMemo(() => buildFloorplan(safeFloor, safeW7.floor_walk_queue), [safeFloor, safeW7.floor_walk_queue]);
 
   // 5. TDA Floor Ruling & Penalty Log (prefer server-authoritative wave8Telemetry)
   const tdaLog = useMemo(() => {
@@ -255,24 +187,6 @@ function Wave8ClockEnterpriseSuite({
       table_players: Number(safeTournament.max_players_per_table || 9) || 9,
     });
   }, [safeW8.tda_rulings, safeW7.active_penalties, safeFloor.penalties, safeTournament.max_players_per_table]);
-
-  // 6a. Live Alternates Queue (prefer server-authoritative wave8Telemetry)
-  const alternatesQueue = useMemo(() => {
-    const serverAlts = safeW8.alternates_queue;
-    if (serverAlts && typeof serverAlts === 'object' && serverAlts.waiting_count != null) {
-      return {
-        ...serverAlts,
-        next_to_call: asArray(serverAlts.next_to_call),
-      };
-    }
-    const rawAlts = asArray(safeFloor.alternates || safeW6.alternates);
-    const totalOpenSeats = floorplan.tables.reduce((sum, tb) => sum + tb.open_seats, 0);
-    return evaluateAlternatesQueue(rawAlts, {
-      now_ms: nowMs,
-      callout_window_seconds: 300,
-      open_seats: totalOpenSeats,
-    });
-  }, [safeW8.alternates_queue, safeFloor.alternates, safeW6.alternates, floorplan.tables, nowMs]);
 
   // 6b. Early-Bird & Bubble Protection summary
   const earlyBirdSummary = useMemo(() => {
@@ -287,61 +201,6 @@ function Wave8ClockEnterpriseSuite({
       refund_vouchers_triggered: evaluated.filter((x) => x.refund_voucher_triggered).length,
     };
   }, [liveEntries, safeTournament, safeFloor.stats]);
-
-  // 6c. ISP-Outage Deterministic Clock Continuity
-  const offlineSnapshot = useMemo(() => {
-    const fallbackCaptured = Number(safeTournament.clock_updated_at_ms || Date.parse(safeTournament.updated_at || '') || 0) || 0;
-    const capturedAtMs = outageStartedAtMs > 0
-      ? outageStartedAtMs
-      : (isOnline ? 0 : fallbackCaptured);
-    return {
-      captured_at_ms: capturedAtMs,
-      status: safeTournament.status || 'paused',
-      current_level: Number(safeTournament.current_level) || 1,
-      time_remaining_seconds: Number(safeTournament.time_remaining_seconds ?? safeTournament.seconds_remaining ?? 0) || 0,
-      blind_structure: asArray(safeTournament.blind_structure),
-    };
-  }, [outageStartedAtMs, isOnline, safeTournament]);
-
-  const offlineContinuity = useMemo(
-    () => computeOfflineClockContinuity(offlineSnapshot, nowMs),
-    [offlineSnapshot, nowMs]
-  );
-
-  // 7b. Mystery Bounty Podium State (prefer server-authoritative wave8Telemetry)
-  const bountyPodium = useMemo(() => {
-    const serverPodium = safeW8.mystery_bounty_podium;
-    if (serverPodium && typeof serverPodium === 'object' && serverPodium.remaining_envelopes != null) {
-      return serverPodium;
-    }
-    return computeMysteryBountyPodiumState(
-      asArray(safeTournament.mystery_bounty_envelopes || safeFloor.mystery_bounty_envelopes),
-      lastReveal || safeTournament.last_mystery_bounty_reveal || null
-    );
-  }, [safeW8.mystery_bounty_podium, safeTournament.mystery_bounty_envelopes, safeFloor.mystery_bounty_envelopes, safeTournament.last_mystery_bounty_reveal, lastReveal]);
-
-  // 7c. Official Last-Longer Tracker (prefer server-authoritative wave8Telemetry)
-  const lastLonger = useMemo(() => {
-    const serverLastLonger = safeW8.last_longer;
-    if (serverLastLonger && typeof serverLastLonger === 'object' && serverLastLonger.enrolled_count != null) {
-      return serverLastLonger;
-    }
-    return evaluateLastLongerSidePromo(
-      { name: lastLongerName, prize_amount: lastLongerPrize },
-      liveEntries
-    );
-  }, [safeW8.last_longer, lastLongerName, lastLongerPrize, liveEntries]);
-
-  // 7d. Signed Webhook Preview
-  const webhookPreview = useMemo(
-    () => buildTournamentWebhookEvent(
-      webhookEvent,
-      { id: tournamentId, name: safeTournament.name || 'Tournament', venue_id: safeTournament.venue_id || '' },
-      { current_level: Number(safeTournament.current_level) || 1, players_remaining: floorplan.total_seated },
-      { timestamp: new Date(nowMs).toISOString() }
-    ),
-    [webhookEvent, tournamentId, safeTournament.name, safeTournament.venue_id, safeTournament.current_level, floorplan.total_seated, nowMs]
-  );
 
   const postClockAction = async (key, payload, successText, onSuccess) => {
     if (!tournamentId || busyAction) return;
@@ -367,20 +226,49 @@ function Wave8ClockEnterpriseSuite({
     }
   };
 
-  const handleCryptographicRedraw = () => {
-    const tableMax = Number(safeTournament.max_players_per_table || safeTournament.table_max || 9) || 9;
-    postClockAction(
-      'redraw',
-      {
-        action: 'redraw_tables',
-        players: activePlayers,
-        tables: liveTables,
-        table_max: tableMax,
-        seed: redrawPreview.seed,
-      },
-      `Published ${redrawPreview.stage_label} (${redrawPreview.player_count} Players · Audit ${redrawPreview.audit_hash.slice(0, 10)}).`,
-      (json) => setRedrawReceipt(apiData(json)?.last_redraw || redrawPreview)
-    );
+  const handleFullRedraw = async () => {
+    if (!tournamentId || busyAction) return;
+    const confirmed = await requestConfirm({
+      title: 'Redraw Every Seat?',
+      message: `All ${floorplan.total_seated} Seated Players Get A New Random Seat Across The Tables Assigned To This Event. Locked Seats Stay.`,
+      confirmLabel: 'Redraw Seats',
+      cancelLabel: 'Cancel',
+      variant: 'warning',
+    });
+    if (!confirmed) return;
+    setBusyAction('redraw');
+    try {
+      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/seat-draw`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ redraw_all: true }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        onToast?.({ type: 'error', text: extractErr(json, 'The Redraw Failed.') });
+      } else {
+        setRedrawSeats(asArray(apiData(json).assignments));
+        onToast?.({ type: 'success', text: apiData(json).message || 'Full Redraw Complete.' });
+      }
+    } catch {
+      onToast?.({ type: 'error', text: 'Connection Lost. Check The Table Map Before Running The Redraw Again.' });
+    } finally {
+      setBusyAction('');
+      onRefresh?.();
+    }
+  };
+
+  // The server clock never stops for an outage, so there is nothing to repair:
+  // the page only has to read it again.
+  const handleRefreshClock = async () => {
+    if (busyAction) return;
+    setBusyAction('refresh_clock');
+    try {
+      await onRefresh?.();
+      setClockIsStale(false);
+    } finally {
+      setBusyAction('');
+    }
   };
 
   const handleDispatchPenalty = (penaltyType) => {
@@ -442,52 +330,7 @@ function Wave8ClockEnterpriseSuite({
       'bounty',
       { action: 'mystery_bounty_reveal', ...revealPayload },
       `Triggered Mystery Bounty Podium Reveal: ${trimmedWinner} (${formatMoney(revealPayload.amount)}).`,
-      () => {
-        setLastReveal(revealPayload);
-        setBountyWinner('');
-      }
-    );
-  };
-
-  const handleUpdateLastLonger = () => {
-    postClockAction(
-      'last_longer',
-      {
-        action: 'update_last_longer',
-        promo: {
-          name: lastLongerName.trim() || 'Club Last Longer',
-          prize_amount: Math.max(0, Number(lastLongerPrize) || 0),
-        },
-        entries: liveEntries,
-      },
-      `Updated Last-Longer Tracker (${lastLonger.remaining_count} Surviving).`
-    );
-  };
-
-  const handleReconcileOutageClock = () => {
-    postClockAction(
-      'reconcile_clock',
-      {
-        action: 'reconcile_outage_clock',
-        snapshot: offlineSnapshot,
-      },
-      `Reconciled Outage Clock To Level ${offlineContinuity.current_level} (${offlineContinuity.time_remaining_seconds}s Remaining).`,
-      () => {
-        setOutageStartedAtMs(0);
-      }
-    );
-  };
-
-  const handleEmitWebhook = () => {
-    postClockAction(
-      'webhook',
-      {
-        action: 'emit_webhook',
-        event: webhookPreview.event,
-        signature: webhookPreview.signature,
-        payload: webhookPreview.body,
-      },
-      `Dispatched Signed Webhook (${webhookPreview.event}).`
+      () => setBountyWinner('')
     );
   };
 
@@ -507,11 +350,11 @@ function Wave8ClockEnterpriseSuite({
           <span
             className="px-2 py-0.5 rounded text-[10px] font-bold uppercase"
             style={{
-              background: preflight.all_green ? '#1054AE' : '#EF4444',
+              background: preflight && !preflight.all_green ? '#EF4444' : '#1054AE',
               color: '#F2F7FF',
             }}
           >
-            Pre-Flight {preflight.passed_count}/{preflight.total_checks}
+            {preflight ? `Pre-Flight ${preflight.passed_count}/${preflight.total_checks}` : 'Pre-Flight Not Read'}
           </span>
           {overlayVelocity.projected_overlay > 0 && (
             <span
@@ -533,58 +376,59 @@ function Wave8ClockEnterpriseSuite({
         </SatinButton>
       </div>
 
-      {/* ISP-Outage Deterministic Clock Continuity Reconcile Banner (Latched until user reconciles) */}
-      {(!isOnline || outageStartedAtMs > 0 || offlineContinuity.needs_reconcile) && (
+      <ConfirmDialog />
+
+      {/* Offline notice */}
+      {(!isOnline || clockIsStale) && (
         <div
           className="rounded-lg p-2.5 flex items-center justify-between gap-2 flex-wrap"
           style={{ background: '#0A1829', border: '1px solid #EF4444' }}
-          data-testid="wave8-offline-clock-continuity"
+          data-testid="wave8-offline-clock-notice"
         >
           <div className="flex items-center gap-2">
             <Clock className="w-4 h-4 text-[#EF4444] shrink-0" />
             <div className="text-xs">
-              <p className="font-bold text-[#F2F7FF]">
-                ISP-Outage Deterministic Clock Continuity · Level {offlineContinuity.current_level}
-              </p>
-              <p className="text-[11px] text-[#BDD0E2]">
-                Elapsed Offline {offlineContinuity.elapsed_offline_seconds}s · Levels Advanced {offlineContinuity.levels_advanced_offline} · Remaining {offlineContinuity.time_remaining_seconds}s
-              </p>
+              <p className="font-bold text-[#F2F7FF]">{isOnline ? 'Connection Restored' : 'This Screen Is Offline'}</p>
+              <p className="text-[11px] text-[#BDD0E2]">The Tournament Clock Keeps Running On The Server.</p>
             </div>
           </div>
           <SatinButton
             size="sm"
             variant="primary"
-            disabled={!isOnline || busyAction === 'reconcile_clock'}
-            onClick={handleReconcileOutageClock}
-            data-testid="wave8-reconcile-clock-btn"
+            disabled={!isOnline || busyAction === 'refresh_clock'}
+            onClick={handleRefreshClock}
+            data-testid="wave8-refresh-clock-btn"
           >
-            <RefreshCw className={`w-3 h-3 ${busyAction === 'reconcile_clock' ? 'animate-spin' : ''}`} />
-            {busyAction === 'reconcile_clock' ? 'Reconciling...' : 'Reconcile Clock'}
+            <RefreshCw className={`w-3 h-3 ${busyAction === 'refresh_clock' ? 'animate-spin' : ''}`} />
+            Refresh Clock
           </SatinButton>
         </div>
       )}
 
       {open && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-          {/* 1. 5-Minute Pre-Flight Go-Live Readiness Gate */}
+          {/* 1. Pre-Flight Readiness Gate */}
           <div
             className="rounded-lg p-3 space-y-2"
-            style={{ background: '#0A1829', border: `1px solid ${preflight.blocker_count > 0 ? '#EF4444' : '#445E77'}` }}
+            style={{ background: '#0A1829', border: `1px solid ${preflight?.blocker_count > 0 ? '#EF4444' : '#445E77'}` }}
             data-testid="wave8-preflight-gate"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-bold uppercase tracking-wider text-[#F2F7FF] flex items-center gap-1.5">
-                <ShieldCheck className="w-3.5 h-3.5" /> 5-Minute Pre-Flight Readiness Gate
+                <ShieldCheck className="w-3.5 h-3.5" /> Pre-Flight Readiness Gate
               </span>
-              <span
-                className="px-2 py-0.5 rounded text-[10px] font-bold uppercase"
-                style={{ background: preflight.ready_to_start ? '#1054AE' : '#EF4444', color: '#F2F7FF' }}
-              >
-                {preflight.all_green ? 'All Green' : preflight.ready_to_start ? 'Ready (Warnings)' : `${preflight.blocker_count} Blocker`}
-              </span>
+              {preflight && (
+                <span
+                  className="px-2 py-0.5 rounded text-[10px] font-bold uppercase"
+                  style={{ background: preflight.ready_to_start ? '#1054AE' : '#EF4444', color: '#F2F7FF' }}
+                >
+                  {preflight.all_green ? 'All Green' : preflight.ready_to_start ? 'Ready (Warnings)' : `${preflight.blocker_count} Blocker${preflight.blocker_count === 1 ? '' : 's'}`}
+                </span>
+              )}
             </div>
+            {!preflight && <p className="text-xs text-[#BDD0E2]">The Room Readiness Check Has Not Been Read Yet.</p>}
             <div className="space-y-1">
-              {preflight.checks.map((chk) => (
+              {asArray(preflight?.checks).map((chk) => (
                 <div key={chk.id} className="flex items-start justify-between gap-2 text-xs">
                   <span className="text-[#F2F7FF] flex items-center gap-1.5">
                     {chk.passed
@@ -592,50 +436,44 @@ function Wave8ClockEnterpriseSuite({
                       : <AlertTriangle className="w-3.5 h-3.5 text-[#EF4444] shrink-0" />}
                     {chk.label}
                   </span>
-                  <span className="text-[10px] font-bold uppercase text-[#BDD0E2] shrink-0">
-                    {chk.passed ? 'Pass' : 'Check'}
-                  </span>
+                  <span className="text-[10px] text-[#BDD0E2] text-right">{chk.detail}</span>
                 </div>
               ))}
             </div>
           </div>
 
-          {/* 2. Cryptographic Multi-Table / Final-Table Redraw */}
+          {/* 2. Full Redraw */}
           <div
             className="rounded-lg p-3 space-y-2"
             style={{ background: '#0A1829', border: '1px solid #445E77' }}
-            data-testid="wave8-crypto-redraw"
+            data-testid="wave8-full-redraw"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-bold uppercase tracking-wider text-[#F2F7FF] flex items-center gap-1.5">
-                <Shuffle className="w-3.5 h-3.5" /> Cryptographic Table Redraw
+                <Shuffle className="w-3.5 h-3.5" /> Full Seat Redraw
               </span>
-              <span className="text-[11px] text-[#BDD0E2]">
-                {redrawPreview.stage_label} · {redrawPreview.player_count} Players
-              </span>
+              <span className="text-[11px] text-[#BDD0E2]">{floorplan.total_seated} Seated</span>
             </div>
-            <input
-              type="text"
-              aria-label="Redraw Cryptographic Seed"
-              value={redrawSeed}
-              onChange={(e) => setRedrawSeed(e.target.value)}
-              placeholder={`Seed (Default: ${redrawPreview.seed})`}
-              className="w-full px-2.5 py-1.5 rounded-lg text-xs font-mono text-[#F2F7FF]"
-              style={{ background: '#0D192E', border: '1px solid #445E77' }}
-            />
-            <p className="text-[11px] font-mono text-[#BDD0E2] truncate" title={effectiveRedrawReceipt?.audit_hash || redrawPreview.audit_hash}>
-              Audit Hash: {effectiveRedrawReceipt?.audit_hash || redrawPreview.audit_hash}
-            </p>
+            {redrawSeats.length > 0 && (
+              <ul className="max-h-36 overflow-y-auto space-y-0.5 text-[11px] text-[#F2F7FF]">
+                {redrawSeats.map((a) => (
+                  <li key={a.entry_id} className="flex justify-between gap-2">
+                    <span className="truncate">{a.player_name}</span>
+                    <span className="shrink-0">Table {a.table_number}, Seat {a.seat_number}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
             <SatinButton
               size="sm"
               variant="primary"
-              disabled={busyAction === 'redraw' || !isOnline || redrawPreview.player_count === 0}
-              onClick={handleCryptographicRedraw}
+              disabled={Boolean(busyAction) || !isOnline || floorplan.total_seated === 0}
+              onClick={handleFullRedraw}
               className="w-full"
               data-testid="wave8-redraw-btn"
             >
               <Shuffle className="w-3.5 h-3.5" />
-              {busyAction === 'redraw' ? 'Publishing Redraw...' : `Execute ${redrawPreview.stage_label}`}
+              {busyAction === 'redraw' ? 'Redrawing...' : 'Redraw All Seats'}
             </SatinButton>
           </div>
 
@@ -706,14 +544,11 @@ function Wave8ClockEnterpriseSuite({
                     className="rounded-md p-1.5 text-center space-y-0.5"
                     style={{
                       background: '#0D192E',
-                      border: `1px solid ${tb.has_floor_call || tb.is_next_to_break ? '#EF4444' : '#445E77'}`,
+                      border: `1px solid ${tb.has_floor_call ? '#EF4444' : '#445E77'}`,
                     }}
                   >
                     <p className="text-[11px] font-bold text-[#F2F7FF]">T{tb.table_number}</p>
-                    <p className="text-[10px] text-[#BDD0E2]">{tb.seated_count}/{floorplan.table_max}</p>
-                    {tb.is_next_to_break && (
-                      <span className="block text-[9px] font-bold uppercase text-[#EF4444]">Next Break</span>
-                    )}
+                    <p className="text-[10px] text-[#BDD0E2]">{tb.seated_count}/{tb.max_seats}</p>
                     {tb.has_floor_call && (
                       <span className="block text-[9px] font-bold uppercase text-[#EF4444]">Floor Call</span>
                     )}
@@ -791,7 +626,7 @@ function Wave8ClockEnterpriseSuite({
             </div>
           </div>
 
-          {/* 6. Alternates Queue & Early-Bird / Bubble Protection */}
+          {/* 6. Early-Bird / Bubble Protection */}
           <div
             className="rounded-lg p-3 space-y-2"
             style={{ background: '#0A1829', border: '1px solid #445E77' }}
@@ -799,15 +634,9 @@ function Wave8ClockEnterpriseSuite({
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-bold uppercase tracking-wider text-[#F2F7FF] flex items-center gap-1.5">
-                <Users className="w-3.5 h-3.5" /> Alternates &amp; Bubble Protection
-              </span>
-              <span className="text-[11px] text-[#BDD0E2]">
-                {alternatesQueue.waiting_count} Waiting · {alternatesQueue.called_active_count} Called
+                <Users className="w-3.5 h-3.5" /> Early-Bird &amp; Bubble Protection
               </span>
             </div>
-            <p className="text-xs text-[#BDD0E2]">
-              Open Seats: {alternatesQueue.open_seats} · Next Auto-Callout: {alternatesQueue.next_to_call.length} · No-Shows: {alternatesQueue.expired_no_show_count}
-            </p>
             <p className="text-xs text-[#F2F7FF]">
               Early-Bird Eligible: {earlyBirdSummary.early_bird_count} · Bubble Protected: {earlyBirdSummary.bubble_protected_count} · Refund Vouchers: {earlyBirdSummary.refund_vouchers_triggered}
             </p>
@@ -860,11 +689,11 @@ function Wave8ClockEnterpriseSuite({
             </SatinButton>
           </div>
 
-          {/* 7b. Mystery Bounty Podium Reveal, Last-Longer & Signed Webhooks */}
+          {/* 7b. Mystery Bounty Podium Reveal */}
           <div
             className="rounded-lg p-3 space-y-2.5"
             style={{ background: '#0A1829', border: '1px solid #445E77' }}
-            data-testid="wave8-bounty-lastlonger-webhooks"
+            data-testid="wave8-bounty-reveal"
           >
             {/* Mystery Bounty Reveal */}
             <div className="space-y-1.5">
@@ -872,9 +701,11 @@ function Wave8ClockEnterpriseSuite({
                 <span className="text-[11px] font-bold uppercase tracking-wider text-[#F2F7FF] flex items-center gap-1.5">
                   <Award className="w-3.5 h-3.5" /> Mystery Bounty Podium
                 </span>
-                <span className="text-[11px] text-[#BDD0E2]">
-                  {bountyPodium.remaining_envelopes} Left · Top {formatMoney(bountyPodium.top_remaining_bounty)}
-                </span>
+                {mysteryVault && (
+                  <span className="text-[11px] text-[#BDD0E2]">
+                    {mysteryVault.totalRemainingEnvelopes} Left · Top {formatMoney(mysteryVault.topRemainingBounty)}
+                  </span>
+                )}
               </div>
               <div className="grid grid-cols-3 gap-1.5">
                 <input
@@ -901,55 +732,6 @@ function Wave8ClockEnterpriseSuite({
               </SatinButton>
             </div>
 
-            {/* Official Last-Longer + Signed Webhooks */}
-            <div className="pt-2 border-t border-[#445E77] grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <p className="text-[11px] font-bold uppercase text-[#F2F7FF] flex items-center gap-1">
-                  <Trophy className="w-3 h-3" /> Last-Longer ({lastLonger.remaining_count}/{lastLonger.enrolled_count})
-                </p>
-                <div className="flex gap-1">
-                  <input
-                    type="text"
-                    aria-label="Last Longer Promo Name"
-                    value={lastLongerName}
-                    onChange={(e) => setLastLongerName(e.target.value)}
-                    className="w-full px-2 py-1 rounded text-[11px] text-[#F2F7FF]"
-                    style={{ background: '#0D192E', border: '1px solid #445E77' }}
-                  />
-                  <input
-                    type="number"
-                    min="0"
-                    aria-label="Last Longer Prize"
-                    value={lastLongerPrize}
-                    onChange={(e) => setLastLongerPrize(Math.max(0, Number(e.target.value) || 0))}
-                    className="w-16 px-1.5 py-1 rounded text-[11px] text-[#F2F7FF]"
-                    style={{ background: '#0D192E', border: '1px solid #445E77' }}
-                  />
-                </div>
-                <SatinButton size="sm" variant="secondary" disabled={busyAction === 'last_longer' || !isOnline} onClick={handleUpdateLastLonger} className="w-full">
-                  Sync Last-Longer
-                </SatinButton>
-              </div>
-              <div className="space-y-1">
-                <p className="text-[11px] font-bold uppercase text-[#F2F7FF] flex items-center gap-1">
-                  <Webhook className="w-3 h-3" /> Signed Webhooks
-                </p>
-                <select
-                  aria-label="Webhook Event Type"
-                  value={webhookEvent}
-                  onChange={(e) => setWebhookEvent(e.target.value)}
-                  className="w-full px-2 py-1 rounded text-[11px] font-bold text-[#F2F7FF]"
-                  style={{ background: '#0D192E', border: '1px solid #445E77' }}
-                >
-                  {TOURNAMENT_WEBHOOK_EVENTS.map((ev) => (
-                    <option key={ev} value={ev}>{ev}</option>
-                  ))}
-                </select>
-                <SatinButton size="sm" variant="secondary" disabled={busyAction === 'webhook' || !isOnline} onClick={handleEmitWebhook} className="w-full">
-                  <Radio className="w-3 h-3" /> Emit Webhook
-                </SatinButton>
-              </div>
-            </div>
           </div>
         </div>
       )}

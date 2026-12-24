@@ -211,6 +211,9 @@ test.describe('Close Day', () => {
 
       await page.getByRole('button', { name: 'Blind Count Mode' }).click();
       await expect(page.getByText('System Expected Cage Balance Is Hidden')).toBeVisible();
+      const banner = page.getByTestId('close-day-cage-reconciliation-banner');
+      await expect(banner).toContainText('Expected Cash Drawer: Hidden');
+      await expect(banner).toContainText('Net Drop: Hidden');
       await expect(page.getByText('$1,300.00'), 'the expected cash is hidden until the count is in').toHaveCount(0);
       await expect(page.getByRole('button', { name: 'Submit Blind Count To Continue' })).toBeDisabled();
       await page.getByLabel('$100 Bill Count').fill('12');
@@ -295,6 +298,48 @@ test.describe('Close Day', () => {
     expect(sent[1].key, 'the retry is the same close').toBe(sent[0].key);
     expect(sent[1].body.override_owner_pin).toBeUndefined();
     expect(room.closes).toHaveLength(1);
+  });
+
+  test('an amendment whose answer was lost goes out again as the same amendment, with the owner PIN', async ({ page, context, baseURL }) => {
+    const room = newRoom();
+    room.role = 'owner';
+    room.closes = [{ key: 'x', id: 'close-1', close_date: DAY, closed_by_name: 'Morgan Day', totals: { adjustments: [] } }];
+    await start(page, context, baseURL, '/commander/close-day', room);
+    await toSignOff(page);
+    room.next = ['lost', { status: 200, body: { success: true, data: { close: room.closes[0], room_open: false } } }];
+    await fastPin(page, '1234');
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('lost-answer')).toHaveAttribute('data-state', 'not_recorded', { timeout: 30_000 });
+    await page.getByRole('button', { name: 'Confirm Close & Lock Room' }).click();
+    await expect(page.getByRole('heading', { name: 'Business Day Closed' })).toBeVisible();
+    const sent = closesSent(room);
+    expect(sent.map((s) => s.body.override_owner_pin)).toEqual(['1234', '1234']);
+    expect(sent[1].key).toBe(sent[0].key);
+  });
+
+  test('a lost close is never turned into an amendment of the close another device filed', async ({ page, context, baseURL }) => {
+    const room = newRoom();
+    room.role = 'owner';
+    await start(page, context, baseURL, '/commander/close-day', room);
+    await toSignOff(page);
+    room.next = ['lost'];
+    await fastPin(page, '1234');
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('lost-answer')).toHaveAttribute('data-state', 'not_recorded', { timeout: 30_000 });
+    room.closes = [{ key: 'theirs', id: 'close-1', close_date: DAY, closed_by_name: 'Sam Second', totals: { adjustments: [] } }];
+    await page.getByRole('button', { name: 'Refresh Room Status' }).click();
+    await expect(page.getByRole('heading', { name: 'Owner Override Sign-Off' })).toBeVisible();
+    await page.getByRole('button', { name: 'Confirm Close & Lock Room' }).click();
+    await expect(page.locator('main').getByText('Business Day Already Closed And Period Locked. Submit A Manager Adjusting Entry Instead.')).toBeVisible();
+    expect(closesSent(room)[1].body.override_owner_pin).toBeUndefined();
+    // Told it is locked, the owner may amend it knowingly: a new press.
+    room.next = [{ status: 200, body: { success: true, data: { close: room.closes[0], room_open: false } } }];
+    await fastPin(page, '1234');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { name: 'Business Day Closed' })).toBeVisible();
+    const sent = closesSent(room);
+    expect(sent[2].body.override_owner_pin).toBe('1234');
+    expect(sent[2].key).not.toBe(sent[1].key);
   });
 
   test('a close that never arrived says so, and the next press files it', async ({ page, context, baseURL }) => {
@@ -453,15 +498,21 @@ test.describe('Close Day', () => {
     const room = newRoom();
     room.openDrawer = true;
     await start(page, context, baseURL, '/commander/close-day', room);
-    await page.getByRole('button', { name: 'Open Cashier' }).click();
+    await page.getByRole('button', { name: 'Open Cashier', exact: true }).click();
     await expect.poll(() => onPage(page)).toBe('/commander/cashier');
     room.openDrawer = false;
     await page.goto('/commander/close-day', { waitUntil: 'domcontentloaded' });
     await settle(page);
     await unlockIfGated(page);
     await page.getByRole('button', { name: /^Next: Z-Report/ }).click();
+    await page.getByTestId('close-day-open-cashier-btn').click();
+    await expect.poll(() => onPage(page)).toBe('/commander/cashier');
+    await page.goto('/commander/close-day', { waitUntil: 'domcontentloaded' });
+    await settle(page);
+    await unlockIfGated(page);
+    await page.getByRole('button', { name: /^Next: Z-Report/ }).click();
     const labels = await page.locator('main button:visible').evaluateAll((nodes) => nodes.map((n) => (n.getAttribute('aria-label') || n.textContent || '').trim()));
-    for (const label of [...new Set(labels)].filter((l) => l && !/^Back To|^Next/.test(l))) {
+    for (const label of [...new Set(labels)].filter((l) => l && !/^Back To|^Next|^Open Cashier Station$/.test(l))) {
       const key = page.getByRole('button', { name: label, exact: true }).first();
       if (!(await key.isVisible().catch(() => false)) || !(await key.isEnabled())) continue;
       await key.click();
@@ -567,12 +618,30 @@ test.describe('Shift Handoff', () => {
     expect(posts(room)).toHaveLength(2);
     expect(posts(room)[1].key).toBe(posts(room)[0].key);
     expect(room.handoffs).toHaveLength(1);
-    // The same words tomorrow are a new handoff.
+    // The same words again are a new handoff.
     await page.getByRole('button', { name: 'Back To Menu' }).click();
     await openCreate(page);
     await notes.fill('Short A Dealer');
     await page.getByRole('button', { name: 'Submit Handoff' }).click();
     await expect.poll(() => room.handoffs.length).toBe(2);
+  });
+
+  test('a refused retry does not end a handoff whose first answer was lost', async ({ page, context, baseURL }) => {
+    const room = newRoom();
+    await start(page, context, baseURL, '/commander/shift-handoff', room);
+    await openCreate(page);
+    await page.getByLabel('Floor Notes *').fill('Short A Dealer');
+    room.lookupsDown = true;
+    room.next = ['recorded-then-lost', { status: 403, body: { success: false, error: { code: 'FORBIDDEN', message: 'Supervisor Access Required' } } }];
+    const submit = page.getByRole('button', { name: 'Submit Handoff' });
+    await submit.click();
+    await expect(page.getByTestId('lost-answer')).toBeVisible();
+    await submit.click();
+    await expect(page.getByText('Supervisor Access Required')).toBeVisible();
+    await submit.click();
+    await expect(page.getByText('Shift Handoff Submitted')).toBeVisible();
+    expect(new Set(posts(room).map((s) => s.key)).size).toBe(1);
+    expect(room.handoffs).toHaveLength(1);
   });
 
   test('a sign-off whose answer is lost is found, and the page says who signed', async ({ page, context, baseURL }) => {

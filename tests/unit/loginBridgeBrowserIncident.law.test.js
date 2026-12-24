@@ -235,9 +235,9 @@ describe('the CI browser pass keeps its evidence on failure', () => {
   });
 
   it('Playwright retains traces, screenshots and video on failure and retries in CI', () => {
-    expect(config).toMatch(/trace: 'retain-on-failure'/);
+    expect(config).toMatch(/trace: SIGNED_IN \? 'off' : 'retain-on-failure'/);
     expect(config).toMatch(/screenshot: 'only-on-failure'/);
-    expect(config).toMatch(/video: 'retain-on-failure'/);
+    expect(config).toMatch(/video: SIGNED_IN \? 'off' : 'retain-on-failure'/);
     expect(config).toMatch(/retries: process\.env\.CI \? 2 : 0/);
   });
 });

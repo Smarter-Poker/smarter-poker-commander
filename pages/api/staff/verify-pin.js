@@ -41,6 +41,7 @@ import {
   parseScanPayload,
 } from '../../../src/lib/commander/memberQrLookup';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { trustedClientAddress } from '../../../src/lib/trustedClientAddress';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { redactErrorForLog } from '../../../src/lib/commander/logRedaction';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -78,10 +79,10 @@ const KNOWN_IP_CEILING_LOCKOUT_MINUTES = 2;
 
 const VENUE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
-function getClientIp(req) {
-  const fwd = req.headers['x-forwarded-for'];
-  return fwd ? fwd.split(',')[0].trim() : req.socket?.remoteAddress || '0';
-}
+// The caller's address comes from trustedClientAddress (x-real-ip, else
+// the RIGHTMOST X-Forwarded-For hop). Until 2026-12-20 this file kept its own
+// copy that read the LEFTMOST value, which the caller writes, so a guesser
+// got a fresh per-address burst counter with every request.
 
 /** { ok: true } | { ok: false, retry, reason } | { unavailable: true } */
 async function checkRateBucket({ identifier, identifierType = 'ip', maxRequests, windowMinutes = WINDOW_MINUTES, lockoutMinutes }) {
@@ -109,7 +110,7 @@ async function checkRateBucket({ identifier, identifierType = 'ip', maxRequests,
 }
 
 async function checkCallerBurstRate(req, venueId, caller) {
-  const ip = getClientIp(req);
+  const ip = trustedClientAddress(req);
   const vid = String(venueId);
   if (caller && (caller.kind === 'device' || caller.kind === 'staff')) {
     const termKey = `term:${caller.kind}:${caller.id}:${vid}`;

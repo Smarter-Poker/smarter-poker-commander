@@ -27,7 +27,7 @@ function component(src, name) {
 }
 
 describe('cashier dialogs use the satin primitives', () => {
-  const secondary = read(`${DIR}CashierSecondaryModals.jsx`);
+  const secondary = readCashierWindow('secondary');
   const dialogs = {
     CashierPinSubmitButton: component(secondary, 'CashierPinSubmitButton'),
     CashierSuccessOverlay: component(secondary, 'CashierSuccessOverlay'),
@@ -51,24 +51,61 @@ describe('cashier dialogs use the satin primitives', () => {
     }
   });
 
-  it('every full sheet is the satin sheet, and the scrim is never the painted face', () => {
-    for (const name of ['CashierAddTimeModal', 'CashierPinKeypad', 'CashierPlayerSearchModal', 'CashierBuyInModal', 'CashierMembershipModal', 'CageOperationModal', 'PlayerHistoryModal', 'CashierSuccessOverlay']) {
-      expect(dialogs[name], name).toMatch(/className=\{`cmd-satin-sheet \$\{dlg\.sheet\}/);
-      expect(dialogs[name], name).toMatch(/className=\{`fixed inset-0 z-(?:50|\[60\]) \$\{dlg\.scrim\}/);
+  it('every full sheet is a registered SatinDialog, and the scrim is never the painted face', () => {
+    const dialogIds = {
+      CashierAddTimeModal: 'cashier-add-time',
+      CashierPinKeypad: 'cashier-pin-keypad',
+      CashierPlayerSearchModal: 'cashier-player-search',
+      CashierBuyInModal: 'cashier-buy-in',
+      CashierMembershipModal: 'cashier-membership',
+      CageOperationModal: 'cashier-cage-operation',
+      PlayerHistoryModal: 'cashier-player-history',
+    };
+    for (const [name, id] of Object.entries(dialogIds)) {
+      expect(dialogs[name], `${name} SatinDialog id`).toMatch(new RegExp(`<SatinDialog[\\s\\S]*?\\bid="${id}"`));
+      expect(dialogs[name], `${name} fixed inset-0 scrim`).toMatch(/className=\{`fixed inset-0 \$\{dlg\.scrim\}/);
+      expect(dialogs[name], `${name} sheetClassName`).toMatch(/sheetClassName=\{`\$\{dlg\.sheet\}/);
     }
+    expect(dialogs.CashierSuccessOverlay).toMatch(/className=\{`cmd-satin-sheet \$\{dlg\.sheet\}/);
+    expect(dialogs.CashierSuccessOverlay).toMatch(/className=\{`cmd-satin-scrim fixed inset-0 z-\[99999\] \$\{dlg\.scrim\}/);
     expect(dialogs.CashierSeatAndTournamentModal).toMatch(/<SatinDialog\s+id="cashier-seat-and-tournament"[\s\S]*?sheetClassName=\{`\$\{dlg\.sheet\} \$\{dlg\.sheetWide\}`\}/);
+    expect(read(`${DIR}PrintMemberCardModal.jsx`)).toMatch(/<SatinDialog[\s\S]*?\bid="cashier-print-member-card"[\s\S]*?className=\{`fixed inset-0 \$\{dlg\.scrim\} \$\{dlg\.scrimCover\}`\}/);
+    expect(read(`${DIR}ThermalReceiptModal.jsx`)).toMatch(/<SatinDialog[\s\S]*?\bid="cashier-receipt-preview"[\s\S]*?sheetClassName=\{`\$\{dlg\.sheet\} \$\{dlg\.sheetNarrow\}`\}/);
+    expect(read(`${DIR}CageComplianceDrawer.jsx`)).toMatch(/<SatinDialog[\s\S]*?\bid="cashier-cage-compliance-drawer"[\s\S]*?disableEscape[\s\S]*?className=\{`fixed inset-0 \$\{dlg\.scrim\} \$\{dlg\.scrimDrawer\}`\}[\s\S]*?sheetClassName=\{dlg\.sheetDrawer\}/);
+    expect(read(`${DIR}CageVaultMarkersDrawer.jsx`)).toMatch(/<SatinDialog[\s\S]*?\bid="cashier-cage-vault-markers-drawer"[\s\S]*?className=\{`fixed inset-0 \$\{dlg\.scrim\} \$\{dlg\.scrimDrawer\}`\}[\s\S]*?sheetClassName=\{dlg\.sheetDrawer\}/);
+    expect(read(`${DIR}ChipFillRunnerDrawer.jsx`)).toMatch(/<SatinDialog[\s\S]*?\bid="cashier-chip-fill-runner-drawer"[\s\S]*?className=\{`fixed inset-0 \$\{dlg\.scrim\} \$\{dlg\.scrimDrawer\}`\}[\s\S]*?sheetClassName=\{`\$\{dlg\.sheetDrawer\} \$\{dlg\.sheetDrawerNarrow\}`\}/);
   });
 
-  it('keeps the layer the cashier page relies on: dialogs at z-50, keypad and success above at z-60, lookups covering what they open over', () => {
+  it('keeps the layer and focus contracts the cashier page relies on: fixed inset-0 scrims, focusSheet on keypad, lookups covering what they open over, and success overlay rendered after keypad', () => {
     for (const name of ['CashierAddTimeModal', 'CashierBuyInModal', 'CashierMembershipModal', 'CageOperationModal']) {
-      expect(dialogs[name], name).toContain('className={`fixed inset-0 z-50 ${dlg.scrim}`} onClick={onClose}');
+      expect(dialogs[name], name).toContain('className={`fixed inset-0 ${dlg.scrim}`}');
+      expect(dialogs[name], `${name} disableEscape`).toMatch(/<SatinDialog[\s\S]*?\bdisableEscape\b/);
     }
-    expect(dialogs.CashierPinKeypad).toContain('fixed inset-0 z-[60] ');
-    expect(dialogs.CashierSuccessOverlay).toContain('fixed inset-0 z-[60] ');
+    expect(dialogs.CashierPinKeypad).toMatch(/<SatinDialog[\s\S]*?\bid="cashier-pin-keypad"[\s\S]*?\bdisableEscape\b[\s\S]*?\bfocusSheet\b/);
+    expect(dialogs.CashierPinKeypad).toContain('className={`fixed inset-0 ${dlg.scrim} ${dlg.scrimKeypad}`}');
     // Find Player opens over a still-mounted Cash-Out; History over Update Membership.
-    expect(dialogs.CashierPlayerSearchModal).toContain('fixed inset-0 z-50 ${dlg.scrim} ${dlg.scrimCover}');
-    expect(dialogs.PlayerHistoryModal).toContain('fixed inset-0 z-50 ${dlg.scrim} ${dlg.scrimCover}');
+    expect(dialogs.CashierPlayerSearchModal).toContain('className={`fixed inset-0 ${dlg.scrim} ${dlg.scrimCover}`}');
+    expect(dialogs.PlayerHistoryModal).toContain('className={`fixed inset-0 ${dlg.scrim} ${dlg.scrimCover}`}');
     expect(CSS).toMatch(/\.scrimCover \{ background: var\(--sd-ink, #040d18\);/);
+    expect(CSS).toMatch(/\.scrimCover\.scrimCover \{ background: var\(--sd-ink, #040d18\);/);
+    // Success overlay renders AFTER CashierPinKeypad so voiding inside an open modal displays above it.
+    const host = component(secondary, 'CashierSecondaryModals');
+    expect(host.indexOf('<CashierSuccessOverlay')).toBeGreaterThan(host.indexOf('<CashierPinKeypad'));
+  });
+
+  it('exposes Transaction Log filters and formula-safe Shift CSV export while preserving the divide-y row contract', () => {
+    const logPanel = component(secondary, 'CashierTransactionLogPanel');
+    expect(logPanel).toContain('data-cashier-part="transaction-log"');
+    expect(logPanel).toContain('aria-label="Filter By Transaction Type"');
+    expect(logPanel).toContain('aria-label="Filter By Payment Method"');
+    expect(logPanel).toContain('aria-label="Filter Transactions"');
+    expect(logPanel).toContain('placeholder="Filter By Player, Table, Or Note"');
+    expect(logPanel).toContain('Export Shift CSV');
+    expect(logPanel).toContain('report=daily');
+    expect(logPanel).toContain('cashier-shift-ledger-');
+    expect(secondary).toContain('[=+\\-@]');
+    expect(logPanel).toContain('divide-y');
+    expect(logPanel).toContain('data-testid="cashier-log-load-more"');
   });
 });
 

@@ -115,6 +115,42 @@ describe('closing the day', () => {
     expect(closes()).toHaveLength(1);
   });
 
+  it('a close whose room could not be closed answers a readable 500, and the retry closes the room and ends the visits', async () => {
+    harness.db.tables.commander_player_sessions = [{ id: 'v1', venue_id: 12, player_id: 'p1', check_in_at: new Date(Date.now() - 3_600_000).toISOString(), check_out_at: null }];
+    const from = harness.db.client.from;
+    let broken = true;
+    harness.db.client.from = (name) => {
+      const q = from(name);
+      if (name === 'commander_venue_settings' && broken) q.upsert = async () => ({ data: null, error: { message: 'timeout' } });
+      return q;
+    };
+    const first = await press();
+    expect(first.statusCode).toBe(500);
+    expect(first.body.error.code).toBe('SERVER_ERROR');
+    expect(closes()).toHaveLength(1);
+    expect(room().room_open).toBe(true);
+    broken = false;
+    expect((await asked(closeDay, KEY)).body.data.recorded).toBe(false);
+    expect((await press()).statusCode).toBe(200);
+    expect(room().room_open).toBe(false);
+    expect(T('commander_player_sessions')[0].check_out_at).toBeTruthy();
+    expect(closes()).toHaveLength(1);
+    expect(audits('close_day')).toHaveLength(1);
+  });
+
+  it('two amendments: the retry of one is itself, and never undoes the later one', async () => {
+    const owner = staffRow('own-a', 12, 'owner', { display_name: 'Olive Owner', pin: '9053' });
+    harness.db.tables.commander_staff.push(owner);
+    await press();
+    const amend = (counted, key) => press({ counted_cash: counted, variance_reason: 'Recounted', override_owner_pin: '9053' }, { key, staff: owner });
+    expect((await amend(490, OTHER_KEY)).statusCode).toBe(200);
+    expect((await amend(490, OTHER_KEY)).body.replayed).toBe(true);
+    expect(audits('amend_close_day')).toHaveLength(1);
+    // The first close, sent again late and without an owner PIN, is refused: the amendment stands.
+    expect((await press()).statusCode).toBe(409);
+    expect(closes()[0].totals.actual_cash_count).toBe(490);
+  });
+
   it('a room an owner reopened afterwards is left open by a late retry, and the answer says so', async () => {
     await press();
     Object.assign(room(), { room_open: true, updated_at: new Date(Date.now() + 60_000).toISOString() });

@@ -45,6 +45,7 @@ import { floorAttentionRows, floorFeeds } from '../../src/lib/commander/floorAtt
 import useLastGoodData from '../../src/lib/commander/useLastGoodData';
 import FloorDataStatus from '../../src/components/commander/shared/FloorDataStatus';
 import { floorOperationKey, finishFloorOperation } from '../../src/lib/commander/floorOperationKey';
+import { alternatesWaitingNotice } from '../../src/lib/commander/alternatesNotice';
 import {
     useFloorWriteRecovery,
     FloorWriteRecoveryBanner,
@@ -52,6 +53,7 @@ import {
 } from '../../src/lib/commander/floorReconnectRecovery';
 import { supabase } from '../../src/lib/supabase';
 import { HARDWARE_SCAN_EVENT, classifyHardwareScan, isStaffBadgeScan } from '../../src/lib/commander/hardwareWedge';
+import { cameraFailureText, hardwareSeatScan } from '../../src/lib/commander/seatScanInput';
 import { formatTableMoveSlip, autoPrintReceipt } from '../../src/lib/commander/receiptTemplates';
 import {
     DEVICE_CREDENTIAL_HEADER,
@@ -445,8 +447,6 @@ export default function TableTabletsPage() {
             if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
         };
     }, []);
-    const [addTimeModal, setAddTimeModal] = useState(null); // { tableNumber, seatNumber, playerName }
-    const [addTimeMinutes, setAddTimeMinutes] = useState('60');
     const [crossTableMoveFor, setCrossTableMoveFor] = useState(null); // { seat, player_name, tableNumber, isTourn, entryId, tournId }
     const [highHandModal, setHighHandModal] = useState(false);
     const [hhPlayerName, setHhPlayerName] = useState('');
@@ -513,7 +513,6 @@ export default function TableTabletsPage() {
     const [offlineQueueItems, setOfflineQueueItems] = useState([]);
     const [retryingOfflineQueue, setRetryingOfflineQueue] = useState(false);
     const [unclockedDealerPrompt, setUnclockedDealerPrompt] = useState(null);
-    const [clockingInDealer, setClockingInDealer] = useState(false);
     const [outgoingNextFlash, setOutgoingNextFlash] = useState(null);
     const [assetTags, setAssetTags] = useState({});
     const [dimSchedule, setDimSchedule] = useState(null);
@@ -563,6 +562,15 @@ export default function TableTabletsPage() {
     const scannerGenRef = useRef(0);
     const seatScannerTimeoutRef = useRef(null);
     const handleSeatScanRef = useRef(null);
+    // What the seat scan window shows: the camera's own state, the last refusal
+    // and whether a scan is being checked. All of it stays inside the window.
+    const [seatCamera, setSeatCamera] = useState({ state: 'starting', message: '' });
+    const seatCameraFailedRef = useRef(false);
+    const [seatScanError, setSeatScanError] = useState('');
+    const [seatScanBusy, setSeatScanBusy] = useState(false);
+    const seatScanSessionRef = useRef(0);
+    // A refused card still held to the camera must not resubmit itself.
+    const seatRefusedCodeRef = useRef({ code: '', lastSeen: 0 });
     const [movingPlayer, setMovingPlayer] = useState(null); // { seat, player_name, tableNumber }
     // Shot Clock (tournament per-hand decision timer)
     const [shotClockCollapsed, setShotClockCollapsed] = useState(false);
@@ -949,6 +957,7 @@ export default function TableTabletsPage() {
                     }
 
                     // Fetch tournament entries - one floor-view call per unique tournament_id
+                    const tournamentsRead = new Set();
                     const uniqueTournaments = [...new Set(tournTbls.map(t => t.tournament_id).filter(Boolean))];
                     await Promise.all(uniqueTournaments.map(async (tid) => {
                         try {
@@ -971,6 +980,7 @@ export default function TableTabletsPage() {
                                         wave8_telemetry: fPayload?.wave8_telemetry || fPayload.tournament?.wave8_telemetry || null,
                                     }
                                     : (fPayload?.wave8_telemetry ? { wave8_telemetry: fPayload.wave8_telemetry } : fPayload.tournament);
+                                tournamentsRead.add(tid);
                                 fPayload.tables.forEach(ft => {
                                     if (!Array.isArray(ft?.players)) return;
                                     tournamentEntriesByTable[`${tid}:${ft.table_number}`] = {
@@ -999,7 +1009,7 @@ export default function TableTabletsPage() {
                                 ...t,
                                 _tournamentData: tData.tournament,
                                 _tournamentStats: tData.stats,
-                                seats: tData.players.map(p => {
+                                seats: tData.players.filter(p => p.seat_paid !== false).map(p => {
                                     const entryStatus = p.status || 'active';
                                     const verified = typeof p.verified === 'boolean'
                                         ? p.verified
@@ -1026,6 +1036,12 @@ export default function TableTabletsPage() {
                                     };
                                 })
                             };
+                        }
+
+                        // The floor view lists only tables with players, so a table
+                        // it answered for and left out has nobody seated yet.
+                        if (isTournamentTable(t) && tournamentsRead.has(t.tournament_id)) {
+                            return { ...t, seats: [] };
                         }
 
                         // A missing roster is not an empty table. Keep the floor tools
@@ -1098,7 +1114,7 @@ export default function TableTabletsPage() {
                     if (r.table_number && !r.ended_at) {
                         map[r.table_number] = {
                             name: r.dealer_name || r.commander_dealers?.name || 'Dealer',
-                            avatar_url: r.commander_dealers?.photo_url || null,
+                            avatar_url: r.dealer_photo_url || null,
                             dealer_id: r.dealer_id || r.commander_dealers?.id || null
                         };
                     }
@@ -2699,27 +2715,6 @@ export default function TableTabletsPage() {
         setHhBusy(false);
     };
 
-    const openAddTimeModal = (modal) => {
-        setAddTimeModal(modal ? { ...modal, seat: showPlayerMenu } : null);
-    };
-
-    const submitAddTimeModal = async () => {
-        if (!addTimeModal) return;
-        const mins = parseInt(addTimeMinutes, 10);
-        if (!mins || isNaN(mins) || mins <= 0) {
-            setToast({ type: 'error', text: 'Enter A Valid Number Of Minutes' });
-            return;
-        }
-        const json = await callSessionAction(addTimeModal.tableNumber, addTimeModal.seatNumber, 'add_time', { minutes: mins });
-        if (json.success) {
-            setToast({ type: 'success', text: `Added ${mins} Min For ${apiData(json).player_name || addTimeModal.playerName}` });
-            setAddTimeModal(null);
-            fetchAll();
-        } else {
-            setToast({ type: 'error', text: json.error || 'Failed To Add Time' });
-        }
-    };
-
     const updateCashChipCount = async (menu, chipCount) => {
         const saved = await saveCashChipCount(commanderFetch, {
             venueId, tableNumber: menu.tableNumber,
@@ -2733,7 +2728,7 @@ export default function TableTabletsPage() {
     // ── Player action handlers (for fullscreen mode) ──
     const callSessionAction = async (tableNumber, seatNumber, action, extra = {}) => {
         // These are the menu snapshots, never the current occupant at this position.
-        const selected = [showPlayerMenu, movingPlayer?.seat, crossTableMoveFor?.seat, addTimeModal?.seat]
+        const selected = [showPlayerMenu, movingPlayer?.seat, crossTableMoveFor?.seat]
             .find((seat) => Number(seat?.tableNumber) === Number(tableNumber) && Number(seat?.number) === Number(seatNumber));
         const player = selected?.taken;
         if (!(player?.is_untimed_seat ? player.occupancy_id : player?.session_id)) {
@@ -2815,7 +2810,7 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
             if (json.success) {
                 // 2026-08-20 fix: eliminate answers { success, data: {...} }. These
                 // four fields were read off the top level, so finish position and
-                // payout never rendered, and auto_break / promoted_alternate - the
+                // payout never rendered, and auto_break / alternates_waiting - the
                 // two things the floor MUST see - were discarded entirely.
                 const d = json.data || {};
                 const pos = d.finishPosition ? ` - Finished ${formatOrdinal(d.finishPosition)}` : '';
@@ -2823,9 +2818,7 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                 setToast({ type: 'success', text: `${playerName} Eliminated${pos}${payout}` });
                 setLastBustedEntry({ tournament_id: tournamentId, entry_id: entryId, player_name: playerName });
                 const noticeLines = [];
-                if (d.promoted_alternate) {
-                    noticeLines.push(`Alternate ${d.promoted_alternate.player_name} Was Seated At Table ${d.promoted_alternate.table_number}, Seat ${d.promoted_alternate.seat_number}.`);
-                }
+                if (d.alternates_waiting) noticeLines.push(alternatesWaitingNotice(d.alternates_waiting));
                 if (d.auto_break && d.auto_break.executed) {
                     const ab = d.auto_break;
                     const moved = Number(ab.players_moved || 0);
@@ -3184,6 +3177,10 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
 
     const closeSeatScanner = useCallback(() => {
         stopSeatScannerMedia();
+        seatScanSessionRef.current += 1;
+        seatSubmitRef.current = false;
+        setSeatScanBusy(false);
+        setSeatScanError('');
         setSeatScanner(null);
     }, [stopSeatScannerMedia]);
 
@@ -3197,11 +3194,23 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
             await handleDealerScan(trimmedCode, { fromCamera: true, tableNumberOverride: tableNumber });
             return;
         }
-        // Previously this cleared playerActionLoading at the end without ever
-        // setting it, so seat-in showed no busy state and could re-enable
-        // buttons belonging to a different in-flight action.
+        // The window stays open until the server answers. It used to close first,
+        // so a refusal was a four second toast behind nothing.
+        const session = seatScanSessionRef.current;
+        const stillOpen = () => seatScanSessionRef.current === session;
+        const refuse = (message) => {
+            if (!stillOpen()) {
+                setToast({ type: 'error', text: message });
+                return;
+            }
+            seatRefusedCodeRef.current = { code: trimmedCode, lastSeen: Date.now() };
+            setSeatScanError(message);
+            if (!seatCameraFailedRef.current) startSeatScannerCamera(tableNumber, seatNumber, seatCameraFacing);
+        };
+        stopSeatScannerMedia();
+        setSeatScanError('');
+        setSeatScanBusy(true);
         setPlayerActionLoading(true);
-        closeSeatScanner();
         try {
             const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                 method: 'POST',
@@ -3212,31 +3221,37 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                 const payload = apiData(json);
                 const targetTable = tables.find(t => (t.table_number || t.number) === tableNumber);
                 const isTournScan = payload.mode === 'tournament' || (targetTable && isTournamentTable(targetTable));
+                const seatedAt = payload.seat_number || seatNumber;
+                if (stillOpen()) closeSeatScanner();
                 setToast({
                     type: 'success',
                     text: isTournScan
-                        ? `${payload.player_name} Seated & Verified At S${seatNumber}`
-                        : `${payload.player_name} Seated At S${seatNumber}`,
+                        ? `${payload.player_name} Verified At S${seatedAt}`
+                        : `${payload.player_name} Seated At S${seatedAt}`,
                 });
                 broadcastChange('tables');
                 if (isTournScan) broadcastChange('tournaments');
                 fetchAll();
             } else {
-                setToast({ type: 'error', text: apiError(json, 'Could Not Seat Player') });
+                refuse(apiError(json, 'Could Not Seat Player'));
             }
         } catch {
-            setToast({ type: 'error', text: 'Network Error' });
+            refuse('Network Error. Check The Seat, Then Scan Again.');
         } finally {
-            // Release the scan guard so a declined/failed scan can be retried.
-            seatSubmitRef.current = false;
             setPlayerActionLoading(false);
+            if (stillOpen()) {
+                seatSubmitRef.current = false;
+                setSeatScanBusy(false);
+            }
         }
     };
     handleSeatScanRef.current = handleSeatScan;
 
-    const startSeatScannerCamera = useCallback((tableNumber, seatNumber, facingMode) => {
+    const startSeatScannerCamera = useCallback((tableNumber, seatNumber, facingMode, { retry = false } = {}) => {
         stopSeatScannerMedia();
         const gen = scannerGenRef.current;
+        seatCameraFailedRef.current = false;
+        setSeatCamera({ state: 'starting', message: '' });
         // Wait for the modal + video element to mount before acquiring camera
         seatScannerTimeoutRef.current = setTimeout(async () => {
             seatScannerTimeoutRef.current = null;
@@ -3249,6 +3264,7 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                     return;
                 }
                 seatScannerStreamRef.current = stream;
+                setSeatCamera({ state: 'live', message: '' });
                 const seatScanStartMs = Date.now();
                 // Poll for video element mount (up to 2s)
                 let attempts = 0;
@@ -3296,9 +3312,15 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                                             recordCameraScanMetric({ engine: 'native', decodeMs: Math.max(0, Math.round(t1 - t0)) });
                                         }
                                         if (seatSubmitRef.current) return;
-                                        seatSubmitRef.current = true;
-                                        handleSeatScanRef.current?.(decoded.value, tableNumber, seatNumber);
-                                        return;
+                                        const refused = seatRefusedCodeRef.current;
+                                        const seenAt = Date.now();
+                                        if (refused.code === String(decoded.value).trim() && seenAt - refused.lastSeen < 1500) {
+                                            refused.lastSeen = seenAt;
+                                        } else {
+                                            seatSubmitRef.current = true;
+                                            handleSeatScanRef.current?.(decoded.value, tableNumber, seatNumber);
+                                            return;
+                                        }
                                     }
                                 } catch (e) { console.warn('[table-tablets.js]', e); }
                             }
@@ -3312,13 +3334,21 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                 waitForVideo();
             } catch (err) {
                 if (scannerGenRef.current !== gen) return;
-                setToast({ type: 'error', text: formatCameraError(err, { manualHint: 'Enter Member Number Or QR Below.' }) });
+                seatCameraFailedRef.current = true;
+                setSeatCamera({
+                    state: 'error',
+                    message: cameraFailureText(formatCameraError(err, { manualHint: 'Scan Or Type The Code Below.' }), retry),
+                });
             }
         }, 300);
     }, [stopSeatScannerMedia]);
 
     const openSeatScanner = (tableNumber, seatNumber) => {
         seatSubmitRef.current = false; // fresh scan session
+        seatScanSessionRef.current += 1;
+        seatRefusedCodeRef.current = { code: '', lastSeen: 0 };
+        setSeatScanBusy(false);
+        setSeatScanError('');
         setManualSeatCode('');
         const targetTable = tables.find(t => (t.table_number || t.number) === tableNumber);
         setSeatScanner({
@@ -3337,17 +3367,32 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
         startSeatScannerCamera(seatScanner.tableNumber, seatScanner.seatNumber, nextFacing);
     }, [seatScanner, seatCameraFacing, startSeatScannerCamera]);
 
+    const retrySeatCamera = useCallback(() => {
+        if (!seatScanner) return;
+        startSeatScannerCamera(seatScanner.tableNumber, seatScanner.seatNumber, seatCameraFacing, { retry: true });
+    }, [seatScanner, seatCameraFacing, startSeatScannerCamera]);
+
+    // The + on an open seat in the table list: open that table and the scan for
+    // that exact seat together. The rest of the card still just opens the table.
+    const openSeatFromList = (event, table, seatNumber) => {
+        event.preventDefault();
+        event.stopPropagation();
+        haptic('light');
+        openTableFullscreen(table);
+        openSeatScanner(table.table_number || table.number, seatNumber);
+    };
+
     // USB / Bluetooth hardware wedge listener while Seat Scanner modal is open
     useEffect(() => {
         if (!seatScanner || typeof window === 'undefined') return undefined;
         const onHardwareScan = (event) => {
-            const parsed = event?.detail;
-            if (!parsed || (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id' && parsed.kind !== 'staff_badge' && parsed.kind !== 'raw_scan')) return;
-            const code = String(parsed.code || parsed.raw || '').trim();
-            if (!code || seatSubmitRef.current) return;
+            const scan = hardwareSeatScan(event?.detail);
+            if (!scan) return;
             event.preventDefault();
+            if (seatSubmitRef.current) return;
+            if (scan.refusal) { setSeatScanError(scan.refusal); return; }
             seatSubmitRef.current = true;
-            handleSeatScanRef.current?.(code, seatScanner.tableNumber, seatScanner.seatNumber);
+            handleSeatScanRef.current?.(scan.code, seatScanner.tableNumber, seatScanner.seatNumber);
         };
         window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
         return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
@@ -3393,7 +3438,7 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
         if (!Number.isInteger(lockedNum) || lockedNum < 1 || !venueId || typeof window === 'undefined') return undefined;
         const anyModalOpen = Boolean(
             showPinModal || scanningTable || seatScanner || quickPairMode !== null
-            || showPlayerMenu || highHandModal || addTimeModal || crossTableMoveFor
+            || showPlayerMenu || highHandModal || crossTableMoveFor
         );
         if (anyModalOpen) return undefined;
         const onHardwareScan = async (event) => {
@@ -3455,7 +3500,7 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
             window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
             nfcStop();
         };
-    }, [lockedTable, venueId, showPinModal, scanningTable, seatScanner, quickPairMode, showPlayerMenu, highHandModal, addTimeModal, crossTableMoveFor, fetchAll]);
+    }, [lockedTable, venueId, showPinModal, scanningTable, seatScanner, quickPairMode, showPlayerMenu, highHandModal, crossTableMoveFor, fetchAll]);
 
     // Idle / closed-table screen saver: dims OLED/LCD if locked table has 0 seated
     // players and no active game for 15+ minutes; tap anywhere to wake immediately.
@@ -3571,8 +3616,8 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                             </div>
                         )}
                         {!table._seatsUnavailable && isFullscreen && !lockedTable && (
-                            <SatinButton className="tt-center-camera" variant="secondary" size="sm" onClick={() => openSeatScanner(tNum, seatArr.find(s => !s.taken)?.number || 1)}>
-                                Open Camera
+                            <SatinButton className="tt-center-camera" variant="secondary" size="sm" onClick={() => openSeatScanner(tNum, isTourn ? null : seatArr.find(s => !s.taken)?.number || 1)}>
+                                {isTourn ? 'Verify Player' : 'Open Camera'}
                             </SatinButton>
                         )}
                         {!isTourn && table.table_purpose === 'must_move' && (
@@ -3654,6 +3699,10 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                         const membershipRequired = !isTourn && seat.taken?.membership_required === true;
                         const memberActive = membershipRequired && seat.taken?.membership_valid === true;
 
+                        // An open tournament seat is sold at the cage; nobody is added from the table.
+                        const seatForSale = isOccupied || !isTourn;
+                        const seatOpensFromList = !isFullscreen && !isOccupied && !isTourn && !movingPlayer;
+                        const seatActs = seatOpensFromList || (isFullscreen && (seatForSale || Boolean(movingPlayer)));
                         const leftPct = parseFloat(pos.left);
                         const badgeTransform = 'translate(-50%, -50%)';
                         const badgeDirection = 'column';
@@ -3675,15 +3724,18 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                                 className={seatClass(leftPct)} data-seat={seat.number}
                                 data-empty={!isOccupied ? 'true' : undefined}
                                 {...playerPress(`${tNum}:${seat.number}`, () => { haptic('light'); setShowPlayerMenu({ ...seat, tableNumber: tNum }); }, !isFullscreen || !isOccupied || Boolean(movingPlayer))}
-                                role={isFullscreen ? 'button' : undefined}
-                                tabIndex={isFullscreen ? 0 : undefined}
-                                aria-haspopup={isOccupied && isFullscreen ? 'dialog' : undefined}
-                                aria-label={isFullscreen ? `Seat ${seat.number} ${fullName || 'Open Seat'}${isOccupied ? ', Hold For Player Menu' : ''}` : undefined}
+                                role={seatActs ? 'button' : undefined}
+                                tabIndex={seatActs ? 0 : undefined}
+                                aria-haspopup={(isOccupied && isFullscreen) || seatOpensFromList ? 'dialog' : undefined}
+                                aria-label={seatOpensFromList ? `Table ${tNum} Seat ${seat.number} Open - Scan A Player In` : isFullscreen ? `Seat ${seat.number} ${fullName || 'Open Seat'}${isOccupied ? ', Hold For Player Menu' : ''}` : undefined}
                                 onKeyDown={isFullscreen ? (e) => {
                                     if (e.target !== e.currentTarget || !['Enter', ' '].includes(e.key)) return;
                                     e.preventDefault();
                                     if (isOccupied) setShowPlayerMenu({ ...seat, tableNumber: tNum });
-                                    else openSeatScanner(tNum, seat.number);
+                                    else if (seatForSale) openSeatScanner(tNum, seat.number);
+                                } : seatOpensFromList ? (e) => {
+                                    if (e.target !== e.currentTarget || !['Enter', ' '].includes(e.key)) return;
+                                    openSeatFromList(e, table, seat.number);
                                 } : undefined}
                                 onClick={isFullscreen ? () => {
                                     haptic('light');
@@ -3718,12 +3770,12 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                                     }
                                     if (movingPlayer && isOccupied) { setToast({ type: 'error', text: 'Seat Occupied - Pick An Empty Seat' }); return; }
                                     if (isOccupied) setShowPlayerMenu({ ...seat, tableNumber: tNum });
-                                    else openSeatScanner(tNum, seat.number);
-                                } : undefined}
+                                    else if (seatForSale) openSeatScanner(tNum, seat.number);
+                                } : seatOpensFromList ? (e) => openSeatFromList(e, table, seat.number) : undefined}
                                 style={{
                                     position: 'absolute', top: pos.top, left: pos.left,
                                     transform: badgeTransform, zIndex: 2,
-                                    cursor: isFullscreen ? 'pointer' : 'default',
+                                    cursor: seatActs ? 'pointer' : 'default',
                                     display: 'flex', flexDirection: badgeDirection, alignItems: 'center', gap: sp(8, 3),
                                     background: 'rgba(36,37,38,0.9)',
                                     borderRadius: sp(12, 6),
@@ -3748,7 +3800,7 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                                     overflow: 'visible' }}>
                                     {isOccupied ? (
                                         <SeatPortrait player={seat.taken} seat={seat.number} />
-                                    ) : (
+                                    ) : seatForSale && (
                                         <span className="tt-open-plus" aria-hidden="true">+</span>
                                     )}
                                     {/* Missed Blinds Sticker - overlays top-right of avatar without clipping */}
@@ -3888,7 +3940,7 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                                         </div>
                                     )}
                                     {!isOccupied && isFullscreen && (
-                                        <div className="ca-seat__meta tt-open-hint" style={{ fontSize: sp(10, 8) }}>{movingPlayer ? 'Tap To Confirm' : 'Tap To Seat'}</div>
+                                        <div className="ca-seat__meta tt-open-hint" style={{ fontSize: sp(10, 8) }}>{movingPlayer ? 'Tap To Confirm' : isTourn ? 'Sold At The Cage' : 'Tap To Seat'}</div>
                                     )}
                                     {timerText && (
                                         <div className="ca-seat__meta tt-cash-time" data-urgent={timerUrgent} style={{
@@ -4120,7 +4172,7 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                 />
             )}
 
-            {(showPlayerMenu || tournamentNotice || restoreConfirm || seatScanner || addTimeModal || crossTableMoveFor || highHandModal || scanningTable || showPinModal) && (
+            {(showPlayerMenu || tournamentNotice || restoreConfirm || seatScanner || crossTableMoveFor || highHandModal || scanningTable || showPinModal) && (
                 <TableTabletModals
                     haptic={haptic}
                     tables={tables}
@@ -4148,8 +4200,6 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                     lastBustedEntry={lastBustedEntry}
                     chipCountInput={chipCountInput}
                     setChipCountInput={setChipCountInput}
-                    setAddTimeMinutes={setAddTimeMinutes}
-                    setAddTimeModal={openAddTimeModal}
                     tournamentNotice={tournamentNotice}
                     setTournamentNotice={setTournamentNotice}
                     restoreConfirm={restoreConfirm}
@@ -4162,10 +4212,11 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                     setManualSeatCode={setManualSeatCode}
                     handleSeatScan={handleSeatScan}
                     seatSubmitRef={seatSubmitRef}
+                    seatCamera={seatCamera}
+                    onRetrySeatCamera={retrySeatCamera}
+                    seatScanError={seatScanError}
+                    seatScanBusy={seatScanBusy}
                     closeSeatScanner={closeSeatScanner}
-                    addTimeModal={addTimeModal}
-                    addTimeMinutes={addTimeMinutes}
-                    submitAddTimeModal={submitAddTimeModal}
                     crossTableMoveFor={crossTableMoveFor}
                     moveTournamentPlayer={moveTournamentPlayer}
                     highHandModal={highHandModal}
@@ -4476,42 +4527,12 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                             boxShadow: '0 10px 28px rgba(0, 0, 0, 0.6)',
                         }}
                     >
-                        <span>{unclockedDealerPrompt.dealer_name} Is Not Clocked In Yet.</span>
-                        <SatinButton
-                            variant="primary"
-                            size="sm"
-                            disabled={clockingInDealer}
-                            data-testid="unclocked-dealer-clock-in-btn"
-                            onClick={async () => {
-                                if (clockingInDealer || !venueId) return;
-                                setClockingInDealer(true);
-                                try {
-                                    const res = await commanderFetch('/api/commander/time-clock', {
-                                        method: 'POST',
-                                        headers: { 'Content-Type': 'application/json' },
-                                        body: JSON.stringify({
-                                            venue_id: venueId,
-                                            staff_id: unclockedDealerPrompt.staff_id,
-                                            action: 'clock_in',
-                                        }),
-                                    });
-                                    const json = await parseApiResponse(res);
-                                    if (res.ok && json.success) {
-                                        setToast({ type: 'success', text: `${unclockedDealerPrompt.dealer_name} Clocked In` });
-                                        setUnclockedDealerPrompt(null);
-                                    } else {
-                                        setToast({ type: 'error', text: apiError(json, 'Could Not Clock In Dealer') });
-                                    }
-                                } catch {
-                                    setToast({ type: 'error', text: 'Network Error Clocking In Dealer' });
-                                } finally {
-                                    setClockingInDealer(false);
-                                }
-                            }}
-                            style={{ minHeight: 36 }}
-                        >
-                            {clockingInDealer ? 'Clocking In...' : 'Clock In Now'}
-                        </SatinButton>
+                        {/* A clock-in takes the badge and then the PIN at the Time Clock
+                            (owner rule 2026-12-22), so the table tablet says where to go
+                            and never opens a shift by itself. */}
+                        <span data-testid="unclocked-dealer-instruction">
+                            {unclockedDealerPrompt.dealer_name} Is Not Clocked In Yet. Clock In At The Time Clock: Scan Badge, Then Enter PIN.
+                        </span>
                         <SatinButton variant="ghost" size="sm" onClick={() => setUnclockedDealerPrompt(null)} style={{ minHeight: 36 }}>
                             Dismiss
                         </SatinButton>

@@ -82,7 +82,11 @@ import { requireServiceRoleKey } from '../../../../../../src/lib/commander/servi
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../../../src/lib/commander/roleGuard';
 import { readCashierStaffAttribution } from '../../../../../../src/lib/commander/cashierReceiptDetails.server';
 import { resolveApprovingStaff, refuseWithoutDualCustody } from '../../../../../../src/lib/commander/dualCustody';
-import { resolveMemberCashTag, placeMemberTag, stripMemberTags } from '../../../../../../src/lib/commander/cashMemberTag';
+import { resolveMemberCashTag, placeMemberTag, stripMemberTags, memberTagOf } from '../../../../../../src/lib/commander/cashMemberTag';
+import {
+  checkExpiredIdStop, readIdExpiredOverrideReason, recordExpiredIdOverride, withIdExpiredOverrideMarker, OVERRIDE_NOT_RECORDED,
+} from '../../../../../../src/lib/commander/expiredIdStop';
+import { entryPlayerName } from '../../../../../../src/lib/commander/tournamentTicket';
 
 let _supabase = null;
 /**
@@ -171,7 +175,7 @@ function payKeyPrefix(entryId) {
 
 /** The name the cage knows this player by, and the ledger stores. */
 function entryName(entry) {
-  return entry?.profiles?.display_name || entry?.player_name || 'Unknown Player';
+  return entryPlayerName(entry, undefined, 'Unknown Player');
 }
 
 // Auth: STAFF - requires valid staff session
@@ -528,6 +532,32 @@ async function payEntry(req, res, { tournament, entry }, staff) {
     });
   }
 
+  // Expired-ID stop for Title 31 cash (2026-12-22, expiredIdStop.js), before
+  // any write (the void of a prior row included).
+  let idExpiredOverride = null;
+  {
+    const overrideReason = readIdExpiredOverrideReason(req.body);
+    const approving = overrideReason.supplied ? await resolveApprovingStaff(req, staff) : { staff };
+    if (approving.error) {
+      return res.status(approving.error.status).json({ success: false, error: { code: 'MANAGER_APPROVAL_REQUIRED', message: approving.error.message } });
+    }
+    const idStop = await checkExpiredIdStop(getSupabase(), {
+      venueId: tournament.venue_id, memberId: memberTagOf(payoutMember.memberTag), type: 'cash_out',
+      paymentMethods: [paymentMethod], body: req.body, approvingStaff: approving.staff,
+      // A recorded payout was already answered (ALREADY_PAID, loadPayRows) above.
+      recordedKey: null,
+    });
+    if (!idStop.ok) return res.status(idStop.status).json({ success: false, error: { code: idStop.code, message: idStop.message } });
+    if (idStop.override) {
+      if (!(await recordExpiredIdOverride(idStop.override, {
+        venueId: tournament.venue_id, amount, type: 'cash_out', operationKey: payKeyPrefix(entry.id), route: 'tournament_payout', req,
+      }))) {
+        return res.status(OVERRIDE_NOT_RECORDED.status).json({ success: false, error: { code: OVERRIDE_NOT_RECORDED.code, message: OVERRIDE_NOT_RECORDED.message } });
+      }
+      idExpiredOverride = idStop.override;
+    }
+  }
+
   // Re-pay: the prior row is voided FIRST so the drawer never shows two live
   // payouts for one place, not even for the moment between the two writes.
   let voidedPrior = null;
@@ -571,7 +601,8 @@ async function payEntry(req, res, { tournament, entry }, staff) {
   // The entry id in the notes is what reconciliation.js parses (ENTRY_ID_IN_NOTES)
   // to link a ledger row back to an entry. The format is load-bearing.
   // The confirmed member tag is placed on the row inside payoutNotes.
-  const notes = payoutNotes({ entry, tournament, playerName, place, staffNote, memberTag: payoutMember.memberTag });
+  let notes = payoutNotes({ entry, tournament, playerName, place, staffNote, memberTag: payoutMember.memberTag });
+  if (idExpiredOverride) notes = withIdExpiredOverrideMarker(notes);
 
   const { data: inserted, error: insertErr } = await getSupabase()
     .from('commander_cash_transactions')

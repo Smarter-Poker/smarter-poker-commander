@@ -25,6 +25,7 @@ import {
   Clock,
 } from 'lucide-react';
 import { SatinButton, SatinChip, SatinPanel } from '../../src/components/commander/shared/Satin';
+import { SatinInput } from '../../src/components/commander/shared/SatinForms';
 import { formatHoursMinutes, formatDeltaMinutes } from '../../src/lib/commander/cardTimeSlip';
 import { apiData, readJson } from '../../src/lib/commander/apiShape';
 import {
@@ -35,6 +36,9 @@ import {
 } from '../../src/lib/commander/hardwareWedge';
 import { formatClientDateTime } from '../../src/hooks/useClientNow';
 import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAuth';
+
+const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
+const STATION_ART_ROOT = `${ASSET_PREFIX}/images/commander/cashier-station`;
 
 const KIND_LABELS = {
   hh: 'High Hand Payout',
@@ -403,7 +407,7 @@ export default function VerifyReceiptPage() {
   const isPoints = result?.amount_unit === 'points';
 
   return (
-    <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] overflow-x-hidden">
+    <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] overflow-x-clip">
       <SEOHead
         title="Verify Receipt | Club Commander"
         description="Verify Tamper-Evident Signed Poker Room Payout Slips And Comp Vouchers Against The Live Audit Ledger."
@@ -411,31 +415,54 @@ export default function VerifyReceiptPage() {
       />
 
       <header
-        className="bg-[#0A1829] border-b border-[#445E77] sticky z-30"
-        style={{ top: 'var(--app-header-height, 0px)' }}
+        className="border-b border-[#2F4A64] sticky z-30"
+        style={{
+          top: 'calc(var(--app-header-height, 0px) + var(--approved-header-safe-top, 0px))',
+          backgroundImage: 'var(--sd-navy)',
+          boxShadow: 'var(--sd-panel-depth)',
+        }}
       >
         <div className="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <h1 className="text-lg sm:text-xl font-bold text-[#F2F7FF] flex items-center gap-2">
-              <ShieldCheck className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" aria-hidden="true" />
-              <span className="truncate">Receipt Verification</span>
-            </h1>
-            <p className="text-xs text-[#BDD0E2]">
-              Tamper-Evident Payout Slip And Comp Voucher Authenticity Check
-            </p>
-          </div>
-          {tokenInput.trim() && (
-            <SatinButton
-              variant="secondary"
-              size="sm"
-              onClick={() => verifyToken(tokenInput)}
-              disabled={loading}
-              className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl border border-[#46627D] flex items-center justify-center shrink-0"
+              style={{ backgroundImage: 'var(--sd-cobalt)', boxShadow: 'var(--sd-key-depth)' }}
             >
-              <RefreshCw className={`w-4 h-4 text-[#F2F7FF] ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-              <span>Re-Verify</span>
-            </SatinButton>
-          )}
+              <ShieldCheck className="w-5 h-5 text-[#FFFFFF]" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-lg sm:text-xl font-extrabold text-[#F2F7FF] leading-tight">
+                Receipt Verification
+              </h1>
+              <p className="text-xs text-[#BDD0E2] leading-snug">
+                Tamper-Evident Payout Slip And Comp Voucher Authenticity Check
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <img
+              src={`${STATION_ART_ROOT}/daily-cage-drawer.webp`}
+              alt=""
+              aria-hidden="true"
+              width="44"
+              height="44"
+              decoding="async"
+              className="hidden sm:block w-11 h-11 object-contain"
+              style={{ mixBlendMode: 'screen' }}
+            />
+            {tokenInput.trim() && (
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                onClick={() => verifyToken(tokenInput)}
+                disabled={loading}
+                className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
+              >
+                <RefreshCw className={`w-4 h-4 text-[#F2F7FF] ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                <span>Re-Verify</span>
+              </SatinButton>
+            )}
+          </div>
         </div>
       </header>
 
@@ -465,17 +492,17 @@ export default function VerifyReceiptPage() {
                 : 'Signed Verification Token'}
             </label>
             <div className="flex flex-col sm:flex-row gap-2.5">
-              <input
+              <SatinInput
                 id="receipt-token-input"
                 type="text"
                 value={tokenInput}
                 onChange={(e) => setTokenInput(e.target.value)}
                 placeholder={
                   lookupMode === 'card_time'
-                    ? 'Enter Card Time Receipt UUID From Slip'
-                    : 'Paste Signed Token Or Card Time Receipt UUID'
+                    ? 'Receipt ID From Slip'
+                    : 'Paste Token Or ID'
                 }
-                className="flex-1 min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#132A42] border border-[#445E77] text-sm font-mono text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
+                className="flex-1 min-h-[44px] px-3.5 py-2.5 text-sm font-mono"
               />
               <SatinButton
                 type="submit"
@@ -506,16 +533,18 @@ export default function VerifyReceiptPage() {
             depth="raised"
             role="alert"
             data-testid="verify-receipt-error"
-            className="rounded-2xl p-5 border border-[#DC2626] bg-[#2A0A0A] space-y-2"
+            className="rounded-2xl p-5"
           >
-            <div className="flex items-center gap-2.5">
-              <ShieldAlert className="w-6 h-6 text-[#FCA5A5] flex-shrink-0" aria-hidden="true" />
-              <h2 className="text-base font-bold text-[#FCA5A5]">Verification Failed</h2>
+            <div className="rounded-xl p-4 bg-[#2A0A0A] border border-[#DC2626] space-y-2">
+              <div className="flex items-center gap-2.5">
+                <ShieldAlert className="w-6 h-6 text-[#FCA5A5] flex-shrink-0" aria-hidden="true" />
+                <h2 className="text-base font-bold text-[#FCA5A5]">Verification Failed</h2>
+              </div>
+              <p className="text-sm text-[#F2F7FF]">{errorMsg}</p>
+              <p className="text-xs text-[#BDD0E2]">
+                This Receipt Signature Could Not Be Authenticated. Do Not Honor Altered Or Unverified Slips.
+              </p>
             </div>
-            <p className="text-sm text-[#F2F7FF]">{errorMsg}</p>
-            <p className="text-xs text-[#BDD0E2]">
-              This Receipt Signature Could Not Be Authenticated. Do Not Honor Altered Or Unverified Slips.
-            </p>
           </SatinPanel>
         )}
 
@@ -523,9 +552,7 @@ export default function VerifyReceiptPage() {
           <SatinPanel
             depth="raised"
             data-testid="verify-card-time-result"
-            className={`rounded-2xl p-5 sm:p-6 space-y-5 border ${
-              result.reversed ? 'border-[#DC2626]' : 'border-[#1054AE]'
-            }`}
+            className="rounded-2xl p-5 sm:p-6 space-y-5"
           >
             <div
               className={`rounded-xl p-4 border flex items-start justify-between gap-3 ${
@@ -653,9 +680,7 @@ export default function VerifyReceiptPage() {
           <SatinPanel
             depth="raised"
             data-testid="verify-receipt-result"
-            className={`rounded-2xl p-5 sm:p-6 space-y-5 border ${
-              isAuthentic ? 'border-[#1054AE]' : 'border-[#DC2626]'
-            }`}
+            className="rounded-2xl p-5 sm:p-6 space-y-5"
           >
             <div
               className={`rounded-xl p-4 border flex items-start gap-3 ${
@@ -809,12 +834,43 @@ export default function VerifyReceiptPage() {
         )}
 
         {!loading && !errorMsg && !result && (
-          <SatinPanel depth="inset" className="rounded-2xl p-6 text-center space-y-2">
-            <ShieldCheck className="w-8 h-8 text-[#F2F7FF] mx-auto" aria-hidden="true" />
-            <h2 className="text-base font-bold text-[#F2F7FF]">Scan Or Enter A Signed Receipt QR</h2>
-            <p className="text-xs text-[#BDD0E2] max-w-md mx-auto">
-              Every Supported Payout Slip And Comp Voucher Carries An HMAC-Signed Verification Link Confirmed Against Live Room Records.
-            </p>
+          <SatinPanel depth="raised" className="rounded-2xl overflow-hidden text-center">
+            <div className="relative h-24 sm:h-32 overflow-hidden border-b border-[#2F4A64] bg-[#040D18]">
+              <img
+                src={`${STATION_ART_ROOT}/hero-cage-desk-640.webp`}
+                alt=""
+                aria-hidden="true"
+                width="640"
+                height="278"
+                decoding="async"
+                className="w-full h-full object-cover object-center opacity-50"
+              />
+              <div
+                aria-hidden="true"
+                className="absolute inset-0"
+                style={{
+                  background: 'linear-gradient(180deg, rgba(4, 13, 24, 0.25) 0%, rgba(10, 24, 41, 0.9) 100%)',
+                }}
+              />
+              <div className="absolute inset-0 flex items-center justify-center">
+                <img
+                  src={`${STATION_ART_ROOT}/daily-cage-drawer.webp`}
+                  alt=""
+                  aria-hidden="true"
+                  width="68"
+                  height="68"
+                  decoding="async"
+                  className="w-16 h-16 object-contain"
+                  style={{ mixBlendMode: 'screen' }}
+                />
+              </div>
+            </div>
+            <div className="p-6 space-y-2">
+              <h2 className="text-base font-bold text-[#F2F7FF]">Scan Or Enter A Signed Receipt QR</h2>
+              <p className="text-xs text-[#BDD0E2] max-w-md mx-auto">
+                Every Supported Payout Slip And Comp Voucher Carries An HMAC-Signed Verification Link Confirmed Against Live Room Records.
+              </p>
+            </div>
           </SatinPanel>
         )}
       </main>

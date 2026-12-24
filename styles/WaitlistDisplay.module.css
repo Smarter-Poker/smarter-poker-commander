@@ -10,7 +10,7 @@
   --blue: linear-gradient(#ffffff28, #00000012 32%, #0007), var(--header-color);
   --glass: linear-gradient(#ffffff08, #0007), linear-gradient(var(--card-bg), var(--card-bg));
   --band: linear-gradient(#ffffff0c, #0004), var(--board-bg);
-  --gold: #fed778;
+  --next-rim: #dce8f5;
   --hairline: #93abc069;
   container-type: size;
   display: flex;
@@ -80,11 +80,27 @@
   display: grid;
   flex: 1 1 0%;
   min-height: 0;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  margin: var(--gap) var(--gutter);
+}
+/* One sheet per page, stacked. The solid face hides the sheets behind it, and each keeps its own layer, so
+   turning a page redraws nothing and cannot hold up the announcements. The 4px rim holds the cards' shadows. */
+.page {
+  grid-area: 1 / 1;
+  z-index: 0;
+  display: grid;
+  min-width: 0;
+  min-height: 0;
   grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
   grid-auto-rows: minmax(0, 1fr);
-  margin: var(--gap) var(--gutter);
   gap: var(--gap);
+  margin: -4px;
+  padding: 4px;
+  overflow: hidden;
+  background: var(--board-bg);
+  transform: translateZ(0);
 }
+.page[data-queue-page="shown"] { z-index: 1; }
 .card, .stat, .announcements, .joinActions {
   min-width: 0;
   overflow: hidden;
@@ -191,8 +207,8 @@
   height: calc(var(--row-height) + var(--next-extra));
   color: #fff;
   background: linear-gradient(95deg, #12284b, #0a2451, #0a2145, #0b1932);
-  border-block: 1px solid var(--gold);
-  box-shadow: inset 4px 0 #e6ae54;
+  border-block: 1px solid var(--next-rim);
+  box-shadow: inset 4px 0 #dce8f5, inset 0 1px 0 #ffffff4d;
   font-size: min(calc(var(--player-size) * 1.17), calc(var(--player-size) + var(--next-extra) * .65));
 }
 .players [data-next-up] .number {
@@ -208,12 +224,28 @@
   content: ''; position: absolute; z-index: -1;
   width: min(68%, calc(49 * var(--u)), calc(var(--row-height) + var(--next-extra) - 5px));
   aspect-ratio: 1; border-radius: 50%;
-  background: linear-gradient(135deg, #fff4cd, #ffda79, #d69938, #ffdd8b);
-  border: 1px solid var(--gold);
-  box-shadow: inset 0 0 0 2px #ffe9a4, inset 0 0 0 3px #7c561865;
+  background: linear-gradient(135deg, #ffffff, #d5e0ec 36%, #93a3b5 68%, #e9f1fa);
+  border: 1px solid var(--next-rim);
+  box-shadow: inset 0 0 0 2px #f4f8fc, inset 0 0 0 3px #3b4c6070, 0 1px 3px #000a;
 }
-.nextLabel { color: var(--gold); display: flex; align-items: center; gap: .4em; flex: none; font-size: min(4.15cqw, max(18px, 19 * var(--u))); letter-spacing: .045em; white-space: nowrap; }
+.nextLabel { color: var(--next-rim); display: flex; align-items: center; gap: .4em; flex: none; font-size: min(4.15cqw, max(18px, 19 * var(--u))); letter-spacing: .045em; white-space: nowrap; }
 .nextLabel svg { height: 1.1em; width: 1.1em; }
+/* Feeder list: the movable players on the feeder tables of this game, by time seated, under its waiting list.
+   The heading is the column-label band; the rows are waiting-list rows with their table and seat at the end. */
+.players .feederHead {
+  justify-content: space-between;
+  padding-left: var(--inset);
+  font-size: min(5.6cqw, calc(22 * var(--u)));
+  letter-spacing: .03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: #091b35;
+  background: linear-gradient(#fff, #ebf0f9 6%, #c1cde0 42%, #aabacf 72%, #c5d4e5 95%, #ecf6ff);
+  border-block: 1px solid #7d91aa;
+}
+.feederHead span { font-family: 'CommanderTvTabular', 'Inter', sans-serif; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
+.feederRow { background: linear-gradient(95deg, #0c2040, #0a1c3a 60%, #091730); }
+.feederSeat { flex: none; color: var(--accent); font-size: min(5cqw, max(18px, calc(21 * var(--u)))); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .empty { grid-column: 1 / -1; align-self: center; text-align: center; color: var(--ink); }
 .empty svg { display: inline; color: var(--accent); }
 
@@ -279,3 +311,7 @@
   .tickerViewport { overflow-x: auto; }
   .tickerTrack { padding-inline-start: .5em; }
 }
+
+/* Room TVs (Fire TV, Silk): a rounded cut around the whole board redraws the full screen through a mask
+   on every ticker frame. See TournamentClockBoard.module.css. */
+:global(html[data-tv-low-power="1"]) .board { clip-path: none; }

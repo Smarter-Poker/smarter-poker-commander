@@ -54,6 +54,7 @@ import {
   computeTournamentStaffTokePool,
   formatTournamentCurrencyAndFx,
 } from '../../../../src/lib/commander/tournamentOperationsWave8';
+import { isReportable } from '../../../../src/lib/commander/w2gRules';
 
 let _supabase = null;
 function getSupabase() {
@@ -207,7 +208,7 @@ export default async function handler(req, res) {
           gross_payout: grossPayout,
           buyin_cost: buyinCost,
           net_profit: netProfit,
-          w2g_required: netProfit > 5000,
+          w2g_required: isReportable('tournament_win', netProfit),
           threshold: 5000,
         };
       })

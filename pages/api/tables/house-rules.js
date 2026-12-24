@@ -108,12 +108,13 @@ async function writeHouseRulesAudit(supabase, { venueId, staff, caller, tableNum
       venue_id: venueId,
       staff_id: staffId,
       user_id: userId,
-      actor_type: caller?.access === 'device' ? 'device' : 'staff',
+      actor_type: caller?.access === 'device' ? 'system' : 'staff',
       action: 'table_house_rules_updated',
       action_category: 'table',
       target_type: 'table_house_rules',
       target_id: String(tableNumber),
       metadata: {
+        access: caller?.access === 'device' ? 'device' : 'staff',
         table_number: tableNumber,
         active_rules: activeRules,
         ...(toggledRule ? { toggled_rule: toggledRule } : {}),
@@ -145,6 +146,8 @@ export default async function handler(req, res) {
     const supabase = getSupabase();
     const caller = await resolveTableTabletCaller(req, res, supabase, {
       allowDevice: req.method === 'GET',
+      // Live Tables on a paired room TV shows each table's rules.
+      allowKiosk: req.method === 'GET',
     });
     if (!caller.ok) return;
 

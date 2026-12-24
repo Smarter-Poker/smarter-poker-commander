@@ -1133,7 +1133,7 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
       templateId: 'championship-mspt',
     });
     const payloadEn = buildBuyinThermalPayload(
-      { ...sample, verification_url: '/commander/verify-receipt?t=v1.abc.def' },
+      { ...sample, seat_ticket: '', verification_url: '/commander/verify-receipt?t=v1.abc.def' },
       'CUSTOMER COPY',
       { templateId: 'championship-mspt', lang: 'en', isReprint: true }
     );
@@ -1145,7 +1145,7 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
     expect(payloadEn.qrCaption).toBe('Scan To Verify Receipt');
 
     const payloadEs = buildBuyinThermalPayload(
-      { ...sample, verification_url: '/commander/verify-receipt?t=v1.abc.def' },
+      { ...sample, seat_ticket: '', verification_url: '/commander/verify-receipt?t=v1.abc.def' },
       'CUSTOMER COPY',
       { templateId: 'championship-mspt', lang: 'es', isReprint: true }
     );
@@ -1154,6 +1154,14 @@ describe('Phase 6: Forensic Hardening & Permanent Anti-Regression Suite', () => 
     expect(payloadEs.reprintBanner).toBe('*** REIMPRESIÓN ***');
     expect(payloadEs.signatureCaption).toBe('Iniciales / Firma De Piso');
     expect(payloadEs.qrCaption).toBe('Escanear Para Verificar Recibo');
+
+    // Thermal paper has room for one QR: the seat ticket takes it when present.
+    const seatEs = buildBuyinThermalPayload(
+      { ...sample, verification_url: '/commander/verify-receipt?t=v1.abc.def' },
+      'CUSTOMER COPY',
+      { lang: 'es' }
+    );
+    expect(seatEs.qrCaption).toBe('Escanea En Tu Mesa Para Sentarte');
   });
 
   it('renders Phase 5 casino fields and honors 58mm (32 cols) vs 80mm (42 cols) in buildEscPosReceipt', () => {

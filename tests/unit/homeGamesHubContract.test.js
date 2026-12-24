@@ -82,10 +82,10 @@ function seed() {
     ],
     commander_home_games: [
       { id: GAME, group_id: GROUP, host_id: HOST, title: 'Thursday Cash', scheduled_date: TOMORROW, start_time: '19:00',
-        status: 'scheduled', max_players: 9, min_players: 2, address: '1 Main St', game_type: 'nlhe', stakes: '1/2',
+        status: 'scheduled', rsvp_yes: 1, max_players: 9, min_players: 2, address: '1 Main St', game_type: 'nlhe', stakes: '1/2',
         commander_home_groups: { id: GROUP, name: 'Contract Check Game', owner_id: HOST } },
       { id: PAST_GAME, group_id: GROUP, host_id: HOST, title: 'Last Week', scheduled_date: day(-7), start_time: '19:00',
-        status: 'completed', max_players: 9, game_type: 'nlhe' },
+        status: 'completed', rsvp_yes: 1, max_players: 9, game_type: 'nlhe' },
     ],
     commander_home_rsvps: [
       { id: RSVP_PENDING, game_id: GAME, user_id: PENDING, response: 'yes', is_confirmed: false, bringing_guests: 0, profiles: profile(PENDING, 'Pending') },
@@ -417,7 +417,7 @@ describe('the contract covers every Commander Home Games route', () => {
 
   it('every contract route maps to a Commander handler under the rewrite', () => {
     for (const r of contract.routes) {
-      const commanderPath = r.hub_path.replace(contract.hub_prefix, contract.commander_prefix);
+      const commanderPath = r.hub_path.replace(/^\/api\/commander\//, '/api/');
       const file = `pages${commanderPath.replace(/:(\w+)/g, '[$1]')}`;
       const candidates = [`${file}.js`, `${file}/index.js`];
       expect(candidates, r.id).toContain(r.handler);
@@ -445,6 +445,11 @@ describe('the contract covers every Commander Home Games route', () => {
 
   const hubDir = [process.env.WORLD_HUB_DIR, join(ROOT, '../smarter-poker-world-hub'), join(ROOT, '../../smarter-poker-world-hub')]
     .find((d) => d && existsSync(join(d, 'pages/hub/commander/home-games')));
+  it.skipIf(!hubDir)('uses the same contract as the World Hub checkout', () => {
+    const peer = join(hubDir, '__tests__/contracts/home-games-hub-contract.json');
+    expect(readFileSync(peer, 'utf8')).toBe(readFileSync(CONTRACT_PATH, 'utf8'));
+  });
+
   it.skipIf(!hubDir)('no World Hub call site reaches a Commander Home Games route or method missing from the contract', () => {
     const problems = [];
     const seen = new Set();
@@ -452,7 +457,7 @@ describe('the contract covers every Commander Home Games route', () => {
       for (const p of walk(join(hubDir, root))) {
         const file = relative(hubDir, p);
         if (file.startsWith('pages/api/')) continue; // the Hub's own forwarding routes, not call sites
-        for (const c of scanHubCalls(readFileSync(p, 'utf8'), contract.hub_prefix)) {
+        for (const c of contract.hub_prefixes.flatMap((prefix) => scanHubCalls(readFileSync(p, 'utf8'), prefix))) {
           const k = classifyCall(c, file);
           if (k.kind === 'missing') problems.push(`${file}:${c.line} ${c.method} ${c.path}`);
           for (const r of k.routes || []) seen.add(`${typeof r === 'string' ? r : r.id}|${file}`);

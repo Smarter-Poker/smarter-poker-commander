@@ -4,6 +4,7 @@
  * GET /api/commander/promotions/[id]/awards - List awards for promotion
  * POST /api/commander/promotions/[id]/awards - Create award
  */
+import { awardPaysCageCash, refusePromoPayoutIfIdExpired } from '../../../../src/lib/commander/promoPayoutIdStop';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
@@ -206,6 +207,19 @@ async function createAward(req, res, promotionId, staff) {
 
     let dualCustodyApprover = null;
     if (mark_paid) {
+      // Expired-ID stop on a cash prize paid now (promoPayoutIdStop.js). The
+      // award row is created by this request, so no cage row for it can exist
+      // yet: a repeat of this request is answered by idem before this point.
+      const idStop = await refusePromoPayoutIfIdExpired(getSupabase(), req, res, {
+        venueId: promotion.venue_id, actorStaff: staff, route: 'promotion_award_payout',
+        winners: awardPaysCageCash(promotion.promotion_type, promotion.prize_type)
+          ? [{ memberId: member_id || null, playerId: player_id || null, amount: numericPrize }] : [],
+        recordedKey: null,
+      });
+      if (!idStop.ok) {
+        await idem.fail();
+        return;
+      }
       const dual = await enforcePromoDualCustody(getSupabase(), req, res, {
         venueId: promotion.venue_id,
         amount: numericPrize,
@@ -274,8 +288,7 @@ async function createAward(req, res, promotionId, staff) {
     let roomAlert = null;
 
     if (mark_paid && insertedAward) {
-      const shouldRecordCage = !['high_hand', 'bad_beat'].includes(promotion.promotion_type)
-        && (!promotion.prize_type || promotion.prize_type === 'cash');
+      const shouldRecordCage = awardPaysCageCash(promotion.promotion_type, promotion.prize_type);
       const resolvedPlayerId = eligibility.verdict?.resolved_user_id
         || await resolveMemberUserId(getSupabase(), promotion.venue_id, member_id || null, player_id || null)
         || player_id

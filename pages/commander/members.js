@@ -19,8 +19,6 @@ import {
   Printer, Copy, Activity, CreditCard, ShieldCheck, Award,
 } from 'lucide-react';
 import { parseAamva, looksLikeAamva } from '@smarter-poker/commander-shared/lib/idscan/aamva.mjs';
-import { decodePdf417FromCandidates } from '@smarter-poker/commander-shared/lib/idscan/pdf417.mjs';
-import { readLicenceFace, hasFaceReader } from '@smarter-poker/commander-shared/lib/idscan/licenceFace.mjs';
 import {
   DEFAULT_BAUD_RATE,
   isWebSerialSupported,
@@ -30,16 +28,16 @@ import {
 } from '@smarter-poker/commander-shared/lib/idscan/serialScanner.mjs';
 import {
   isWebUsbSupported,
-  renderM280FrameToCanvases,
-  decodeM280FlatbedFrame,
   getSharedFlatbedScanner,
 } from '@smarter-poker/commander-shared/lib/idscan/m280Flatbed.mjs';
 import { applyFlatbedAutoTrigger } from '../../src/lib/commander/flatbedAutoTrigger';
 import { recordScannerTelemetryEvent, scanClockNow } from '../../src/lib/commander/scannerHealthTelemetry';
-import {
-  encodeEphemeralIdCanvas,
-  encodeIdPortraitPhoto,
-} from '@smarter-poker/commander-shared/lib/idscan/ephemeralIdImage.mjs';
+import { readFlatbedId } from '../../src/lib/commander/flatbedIdScan';
+import { readIdSecurityFromSettings } from '../../src/lib/commander/idSecurityConfig';
+import { saveMemberIdEntry } from '../../src/lib/commander/memberIdSave';
+import { countVideoInputs } from '../../src/lib/commander/memberIdScannerEntry';
+const IdMatchChooserDialog = dynamic(() => import('../../src/components/commander/members/IdMatchChooserDialog'), { ssr: false });
+const MemberIdScannerModal = dynamic(() => import('../../src/components/commander/members/MemberIdScannerModal'), { ssr: false });
 const AddMemberModal = dynamic(() => import('../../src/components/commander/members/AddMemberModal'), { ssr: false });
 import ScanMemberModal from '../../src/components/commander/members/ScanMemberModal';
 const BulkBonusDialog = dynamic(() => import('../../src/components/commander/members/BulkBonusDialog'), { ssr: false });
@@ -72,6 +70,7 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { apiData, apiError, asArray, readJson } from '../../src/lib/commander/apiShape';
+import { ticketSummary } from '../../src/lib/commander/ticketScan';
 import { collectMemberExport, readMemberPage } from '../../src/lib/commander/memberDirectory';
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import { earnedTierCells, earnedTierFilterOptions, indexMemberTiers } from '../../src/lib/commander/earnedTierTools';
@@ -85,7 +84,7 @@ import {
   isWorldHubProfileScan,
 } from '../../src/lib/commander/hardwareWedge';
 import {
-  consumePendingAamvaMember,
+  consumePendingIdScan,
   consumePendingWorldHubProfile,
   playScanTone,
 } from '../../src/lib/commander/scanFeedback';
@@ -276,6 +275,15 @@ export default function MembersPage() {
   const showScanModalRef = useRef(false);
   showScanModalRef.current = showScanModal;
   const idLookupBusyRef = useRef(false);
+  // More than one record could match a scanned ID: staff choose.
+  const [idMatchChoice, setIdMatchChoice] = useState(null); // { candidates, scannedName, addNew }
+  // Plugged-in scanner / by-hand ID window for the member open in the panel.
+  const [idScannerMember, setIdScannerMember] = useState(null);
+  const [idScannerNoCamera, setIdScannerNoCamera] = useState(false);
+  const idWindowOpenRef = useRef(false);
+  idWindowOpenRef.current = Boolean(idScannerMember || idMatchChoice);
+  // The club's own age rule, from Settings. Null until read: never guess it.
+  const [minimumAge, setMinimumAge] = useState(null);
 
   useEffect(() => { showAddModalRef.current = showAddModal; }, [showAddModal]);
 
@@ -539,10 +547,36 @@ export default function MembersPage() {
     if (idLookupBusyRef.current) return false;
     idLookupBusyRef.current = true;
     try {
+      const scannedName = `${fields.first_name || ''} ${fields.last_name || ''}`.trim();
+      const openAddMember = () => {
+        setIdMatchChoice(null);
+        setSelectedMember(null);
+        setShowScanModal(false);
+        setOpenAddWithScanner(false);
+        setPendingScannedId({
+          fields,
+          meta,
+          source: 'scanner',
+          ...(idImages ? { idImages } : {}),
+          ...(extra?.portraitPhotoUrl ? { portraitPhotoUrl: extra.portraitPhotoUrl } : {}),
+          ...(extra?.portraitQuality ? { portraitQuality: extra.portraitQuality } : {}),
+          ...(extra?.flatbedSide ? { flatbedSide: extra.flatbedSide } : {}),
+        });
+        setShowAddModal(true);
+        setToast({
+          type: 'success',
+          text: scannedName ? `New ID Scanned: ${scannedName}` : 'New ID Scanned - Review Member Details',
+        });
+      };
       let match;
       try {
         match = await identifyScannedMember(venueId, fields);
       } catch (err) {
+        if (err?.candidates?.length) {
+          setShowScanModal(false);
+          setIdMatchChoice({ candidates: err.candidates, scannedName, addNew: openAddMember });
+          return true;
+        }
         setToast({ type: 'error', text: err?.message || ID_LOOKUP_FAILED });
         return false;
       }
@@ -553,24 +587,7 @@ export default function MembersPage() {
         return true;
       }
 
-      setSelectedMember(null);
-      setShowScanModal(false);
-      setOpenAddWithScanner(false);
-      setPendingScannedId({
-        fields,
-        meta,
-        source: 'scanner',
-        ...(idImages ? { idImages } : {}),
-        ...(extra?.portraitPhotoUrl ? { portraitPhotoUrl: extra.portraitPhotoUrl } : {}),
-        ...(extra?.portraitQuality ? { portraitQuality: extra.portraitQuality } : {}),
-        ...(extra?.flatbedSide ? { flatbedSide: extra.flatbedSide } : {}),
-      });
-      setShowAddModal(true);
-      const scannedName = `${fields.first_name || ''} ${fields.last_name || ''}`.trim();
-      setToast({
-        type: 'success',
-        text: scannedName ? `New ID Scanned: ${scannedName}` : 'New ID Scanned - Review Member Details',
-      });
+      openAddMember();
       return true;
     } finally {
       idLookupBusyRef.current = false;
@@ -604,7 +621,6 @@ export default function MembersPage() {
     if (!flatbed || flatbedDecodingRef.current) return;
     flatbedDecodingRef.current = true;
     setFlatbedDecoding(true);
-    let rgbaSnapshot = null;
     const scanStartedAt = scanClockNow();
     const logFlatbed = (ev) => recordScannerTelemetryEvent({
       scanner_type: 'eseek_m280',
@@ -612,28 +628,20 @@ export default function MembersPage() {
       ...ev,
     });
     try {
-      const frame = await flatbed.captureRawFrame();
-      if (!frame || !frame.ok) {
-        if (frame && !frame.busy && frame.error) {
-          setToast({ type: 'error', text: frame.error });
-          logFlatbed({ hardware_error: true, error_code: frame.error });
-        }
-        return;
-      }
-      rgbaSnapshot = frame.rgba ? new Uint8ClampedArray(frame.rgba) : null;
       try {
         await Promise.all([
           import('../../src/lib/idscan/registerPdf417Fallback'),
           import('../../src/lib/idscan/registerFaceReader'),
         ]);
       } catch { /* native BarcodeDetector may still succeed */ }
-      const decoded = await decodeM280FlatbedFrame(frame, {
-        decodePdf417FromCandidates,
-        parseAamva,
-        readLicenceFace,
-        hasFaceReader,
-      });
-      if (!decoded.ok) {
+      const scan = await readFlatbedId(flatbed);
+      if (scan.reason === 'busy') return;
+      if (scan.reason === 'hardware') {
+        setToast({ type: 'error', text: scan.error });
+        logFlatbed({ hardware_error: true, error_code: scan.error });
+        return;
+      }
+      if (!scan.ok) {
         logFlatbed({ success: false, method: 'barcode', error_code: 'no_id_detected' });
         setToast({
           type: 'error',
@@ -641,57 +649,15 @@ export default function MembersPage() {
         });
         return;
       }
-      let flatbedImages = null;
-      let portraitPhotoUrl = null;
-      const isBackMrzIdCard = Boolean(
-        (decoded.detectedSide === 'back' && decoded.mode === 'mrz')
-        || (decoded.fields?.id_type === 'id_card' && (decoded.mode === 'mrz' || decoded.meta?.source === 'mrz'))
-      );
-      const detectedSide = isBackMrzIdCard
-        ? 'back'
-        : (decoded.detectedSide || ((decoded.via === 'face' || decoded.mode === 'face') ? 'front' : 'back'));
-      const sideKey = (!isBackMrzIdCard && (detectedSide === 'front' || detectedSide === 'passport' || decoded.via === 'face' || decoded.mode === 'face'))
-        ? 'front'
-        : 'back';
-      if (rgbaSnapshot && frame.width > 0 && frame.height > 0) {
-        const rendered = renderM280FrameToCanvases(
-          rgbaSnapshot,
-          frame.width,
-          frame.height,
-          frame.info,
-        );
-        if (rendered) {
-          try {
-            const frontCanvas = (sideKey === 'front' && decoded.orientation === 'rotated180' && rendered.rotated180Canvas)
-              ? rendered.rotated180Canvas
-              : rendered.croppedCanvas;
-            const encoded = encodeEphemeralIdCanvas(frontCanvas);
-            if (encoded) {
-              flatbedImages = { [sideKey]: encoded };
-            }
-            if (sideKey === 'front') {
-              portraitPhotoUrl = encodeIdPortraitPhoto(frontCanvas);
-            }
-          } finally {
-            rendered.dispose();
-          }
-        }
-      }
-      logFlatbed({
-        success: true,
-        method: (decoded.mode === 'mrz' || decoded.meta?.source === 'mrz') ? 'mrz' : (sideKey === 'front' ? 'ocr' : 'barcode'),
-      });
-      await handleScannedIdFields(decoded.fields, decoded.meta || {}, flatbedImages, {
-        portraitPhotoUrl,
-        portraitQuality: decoded.portraitQuality || null,
-        flatbedSide: sideKey,
+      logFlatbed({ success: true, method: scan.method });
+      await handleScannedIdFields(scan.fields, scan.meta, scan.images, {
+        portraitPhotoUrl: scan.portraitPhotoUrl,
+        portraitQuality: scan.portraitQuality,
+        flatbedSide: scan.sideKey,
       });
     } finally {
       flatbedDecodingRef.current = false;
       setFlatbedDecoding(false);
-      if (rgbaSnapshot) {
-        try { rgbaSnapshot.fill(0); } catch (_err) { /* ignore */ }
-      }
     }
   }, [handleScannedIdFields]);
 
@@ -849,7 +815,7 @@ export default function MembersPage() {
       const res = await commanderFetch('/api/commander/members/scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ qr_code: raw, venue_id: venueId }),
+        body: JSON.stringify({ qr_code: raw, venue_id: venueId, accept_ticket: true }),
       });
       const json = await readJson(res).catch(() => null);
       // Only fall back to the local offline cache when the backend is genuinely unreachable
@@ -864,6 +830,10 @@ export default function MembersPage() {
         return;
       }
       const payload = apiData(json);
+      if (payload.ticket && !payload.member) {
+        setToast({ type: 'success', text: ticketSummary(payload.ticket) });
+        return;
+      }
       const scanned = payload.member;
       const milestonesAwarded = asArray(payload.milestones_awarded);
       // Mirror check-in welcome & digital pass QR to any paired counter Desk Display (best-effort, zero first-load impact)
@@ -949,14 +919,20 @@ export default function MembersPage() {
   }, [venueId, fetchMembers, router]);
 
   // Consume ephemeral AAMVA walk-in handoff when navigated via ?add_from_id=1 from another page
+  const addFromIdHandledRef = useRef(false);
   useEffect(() => {
-    if (!staff || !router.isReady || String(router.query?.add_from_id || '') !== '1') return;
-    const fields = consumePendingAamvaMember(staff);
-    if (fields && canCreateMember) {
+    if (!staff || !router.isReady) return;
+    if (String(router.query?.add_from_id || '') !== '1') { addFromIdHandledRef.current = false; return; }
+    if (addFromIdHandledRef.current) return; // the scan is handed over once; a re-run is not a timeout
+    addFromIdHandledRef.current = true;
+    const waitingScan = consumePendingIdScan(staff);
+    if (!waitingScan || !canCreateMember) {
+      setToast({ type: 'error', text: waitingScan ? 'Member Enrollment Is Not Available For Your Role' : 'That Scan Timed Out. Scan The ID Again.' });
+    } else {
       setSelectedMember(null);
       setShowScanModal(false);
       setOpenAddWithScanner(false);
-      setPendingScannedId({ fields, meta: {}, source: 'scanner' });
+      setPendingScannedId(waitingScan);
       setShowAddModal(true);
     }
     router.replace('/commander/members', undefined, { shallow: true }).catch(() => {});
@@ -1058,7 +1034,7 @@ export default function MembersPage() {
     if (!venueId) return undefined;
     const onHardwareScan = async (event) => {
       if (event?.defaultPrevented) return;
-      if (showAddModalRef.current || showScanModalRef.current) return;
+      if (showAddModalRef.current || showScanModalRef.current || idWindowOpenRef.current) return;
       const parsed = event?.detail;
       if (!parsed) return;
       if (isDriverLicenseScan(parsed) && parsed.raw) {
@@ -1343,6 +1319,7 @@ export default function MembersPage() {
         const settingsData = apiData(json);
         if (active && settingsData && Object.keys(settingsData).length > 0) {
           setCardPrintPrefs(hydrateMemberCardPrefsFromSettings(settingsData));
+          setMinimumAge(readIdSecurityFromSettings(settingsData).minimum_age);
         }
       })
       .catch(() => {});
@@ -1591,6 +1568,31 @@ export default function MembersPage() {
     if (!updatedMember?.id) return;
     setSelectedMember((prev) => (prev && prev.id === updatedMember.id ? { ...prev, ...updatedMember } : updatedMember));
     handleMemberSynced(updatedMember);
+  };
+
+  const handleOpenIdScanner = async (m) => {
+    if (!m?.id) return;
+    const cameras = await countVideoInputs();
+    setIdScannerNoCamera(cameras === 0);
+    setIdScannerMember(m);
+  };
+
+  const handleSaveScannedId = async (patch, { idImages, portraitPhotoUrl } = {}) => {
+    const target = idScannerMember;
+    if (!target?.id) return { ok: false, error: 'This Member Is No Longer Open. Open The Member And Scan Again.' };
+    const outcome = await saveMemberIdEntry(target.id, patch, {
+      idImages,
+      photoUrl: target.photo_url ? null : portraitPhotoUrl,
+    });
+    if (Object.keys(outcome.memberPatch).length > 0) {
+      handleMemberUpdated({ ...target, ...outcome.memberPatch });
+      broadcastChange('members');
+    }
+    if (outcome.ok) {
+      setIdScannerMember(null);
+      setToast({ type: 'success', text: outcome.imagesSaved ? 'ID And Pictures Saved To Club Database' : 'ID Details Saved To Club Database' });
+    }
+    return outcome;
   };
 
   const toggleSort = (col) => {
@@ -2029,7 +2031,8 @@ export default function MembersPage() {
                     value={searchInput}
                     onChange={(e) => setSearchInput(e.target.value)}
                     onKeyDown={handleSearchKeyDown}
-                    placeholder="Search By Name, Number, Phone, Email, Or Scan QR Code..."
+                    aria-label="Search By Name, Number, Phone, Email, Or Scan QR Code"
+                    placeholder="Search By Name"
                     className="w-full pl-10 pr-4 py-2.5 bg-[#0A1829] border border-[#445E77] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none placeholder-[#9FB3C8]"
                   />
                 </div>
@@ -2566,8 +2569,31 @@ export default function MembersPage() {
             return lookupOfflineQr(venueId, rawCode);
           }}
         />
+        {idMatchChoice && (
+          <IdMatchChooserDialog
+            candidates={idMatchChoice.candidates}
+            scannedName={idMatchChoice.scannedName}
+            onChoose={(m) => { setIdMatchChoice(null); openMemberDetail(m); }}
+            onAddNew={canCreateMember ? idMatchChoice.addNew : undefined}
+            onClose={() => setIdMatchChoice(null)}
+          />
+        )}
+        {idScannerMember && (
+          <MemberIdScannerModal
+            isOpen
+            onClose={() => setIdScannerMember(null)}
+            onSave={handleSaveScannedId}
+            onCheckCamera={() => countVideoInputs()}
+            openedBecauseNoCamera={idScannerNoCamera}
+            currentIdType={idScannerMember.id_type || ''}
+            hasIdNumberOnFile={Boolean(idScannerMember.id_number || idScannerMember.id_number_masked || idScannerMember.has_id_on_file)}
+            memberName={`${idScannerMember.first_name || ''} ${idScannerMember.last_name || ''}`.trim()}
+            minimumAge={minimumAge}
+          />
+        )}
         {selectedMember && (
           <MemberDetailPanel
+            onOpenIdScanner={canCreateMember ? handleOpenIdScanner : undefined}
             member={selectedMember}
             venueName={venueName}
             canResendInvite={hasRole(staff, CASHIER_VIEW_ROLES)}

@@ -31,6 +31,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 export const FLOOR_AUDIT_ACTION_TYPES = Object.freeze([
   'all',
+  'dealer_scan',
   'dealer_swap',
   'dealer_undo_push',
   'dealer_push_string',
@@ -45,6 +46,7 @@ export const FLOOR_AUDIT_ACTION_TYPES = Object.freeze([
 
 export const FLOOR_AUDIT_ACTION_LABELS = Object.freeze({
   all: 'All Floor Actions',
+  dealer_scan: 'Dealer Badge Scan',
   dealer_swap: 'Dealer Swap',
   dealer_undo_push: 'Dealer Undo Push',
   dealer_push_string: 'Dealer Push String',
@@ -76,6 +78,7 @@ const FLOOR_CATEGORIES = new Set([
 ]);
 
 const ACTION_MATCHERS = [
+  { type: 'dealer_scan', re: /^dealer_scan_(?:in|refused)$/i },
   { type: 'dealer_swap', re: /dealer[_-]?swap|swap[_-]?dealer/i },
   { type: 'dealer_undo_push', re: /dealer[_-]?undo[_-]?push|undo[_-]?push|push[_-]?undo/i },
   { type: 'dealer_push_string', re: /dealer[_-]?push|push[_-]?string|rotation[_-]?push|dealer[_-]?assign|dealer[_-]?rotate/i },
@@ -147,6 +150,7 @@ function summarizeMetadata(meta) {
   if (meta.reason) parts.push(`Reason: ${String(meta.reason)}`);
   if (meta.note) parts.push(String(meta.note));
   if (meta.resolution_note) parts.push(`Resolution: ${String(meta.resolution_note)}`);
+  if (meta.dealer_name) parts.push(`Dealer: ${String(meta.dealer_name)}`);
   if (meta.player_name) parts.push(`Player: ${String(meta.player_name)}`);
   if (meta.from_table && meta.to_table) parts.push(`Table ${meta.from_table} -> Table ${meta.to_table}`);
   if (meta.seat_number) parts.push(`Seat ${meta.seat_number}`);

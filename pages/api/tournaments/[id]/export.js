@@ -35,6 +35,7 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { businessDateKey, venueTimeZone } from '../../../../src/lib/commander/businessDate';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
+import { entryPlayerName } from '../../../../src/lib/commander/tournamentTicket';
 
 let _supabase = null;
 function getSupabase() {
@@ -326,7 +327,7 @@ function buildStructurePlayed(tournament) {
 /** The complete event packet. Pure: everything is already loaded. */
 function buildPacket({ tournament, venue, entries, reconciliation, taxEvents }) {
   const live = entries.filter(e => e.status !== 'cancelled');
-  const nameOf = (e) => e?.profiles?.display_name || e?.player_name || 'Player';
+  const nameOf = (e) => entryPlayerName(e);
   const mystery = tournament.tournament_type === 'mystery_bounty';
   const bounties = mystery || hasBounties(tournament);
 

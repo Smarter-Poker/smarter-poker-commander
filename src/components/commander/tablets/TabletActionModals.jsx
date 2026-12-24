@@ -141,7 +141,7 @@ export default function TabletActionModals({
                     style={{ width: '100%', minHeight: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, fontWeight: 800 }}
                   >
                     {isVerifying ? <Loader2 size={17} className="animate-spin" /> : <CheckCircle2 size={17} />}
-                    {isVerifying ? 'Verifying...' : 'Verify Player Active'}
+                    {isVerifying ? 'Verifying...' : 'Receipt Or ID Checked'}
                   </SatinButton>
                 </div>
               )}
@@ -154,7 +154,7 @@ export default function TabletActionModals({
                     aria-pressed={modalTimer?.kind === preset.kind}
                     type="button"
                     disabled={preview}
-                    onClick={() => startSeatTimer(activeSeatModal.number, preset, activeSeatModal.player?.player_name)}
+                    onClick={() => startSeatTimer(activeSeatModal.number, preset, activeSeatModal.player)}
                     style={{
                       minHeight: 44, padding: '12px 8px', borderRadius: 12, cursor: 'pointer',
                       border: `2px solid ${modalTimer?.kind === preset.kind ? '#1054AE' : '#445E77'}`,

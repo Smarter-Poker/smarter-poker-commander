@@ -10,6 +10,7 @@
  * - Tabs: Overview, Sessions (member_id filtered), Transactions (Cashier), Comps, Tournaments, Notes
  * NO EMOJIS (per /no-emoji-commander)
  */
+import { copyText } from '../../../src/lib/commander/copyText';
 import { membershipPlanStatus } from '../../../src/lib/commander/memberDefaults';
 import useClubBranding from '../../../src/lib/commander/useClubBranding';
 import '../../../src/lib/idscan/registerPdf417Fallback';
@@ -33,6 +34,8 @@ import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/us
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffSession } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
+import { countVideoInputs, cameraCaptureSupported, chooseIdEntryMode } from '../../../src/lib/commander/memberIdScannerEntry';
+import { idImageMemberPatch, saveMemberIdEntry } from '../../../src/lib/commander/memberIdSave';
 import { hasRole, CASHIER_VIEW_ROLES, ID_DOCUMENT_VIEW_ROLES, PRINT_QUEUE_ROLES, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import {
   DEFAULT_ID_SECURITY,
@@ -104,6 +107,18 @@ const MemberFreerollHistoryCard = dynamic(
 );
 const IdCaptureModal = dynamic(
   () => import('@smarter-poker/commander-shared/components/commander/members/IdCaptureModal'),
+  { ssr: false },
+);
+// The plugged-in ID scanner / by-hand window. The camera capture above cannot
+// help a desk computer with no camera; this is where its dead ends now lead.
+const MemberIdScannerModal = dynamic(
+  () => import('../../../src/components/commander/members/MemberIdScannerModal'),
+  { ssr: false },
+);
+
+// An ID scanned with no window open finds its member, or starts Add Member.
+const MemberPageIdScan = dynamic(
+  () => import('../../../src/components/commander/members/MemberPageIdScan'),
   { ssr: false },
 );
 
@@ -398,11 +413,17 @@ function MemberProfileView({ id, staffSession }) {
   const [idImageSides, setIdImageSides] = useState({ front: false, back: false, waiver: false });
   const [idImagesReloadKey, setIdImagesReloadKey] = useState(0);
   const [showIdCapture, setShowIdCapture] = useState(false);
+  // Plugged-in ID scanner / by-hand window (no camera needed).
+  const [showIdScannerEntry, setShowIdScannerEntry] = useState(false);
+  const [idEntryNoCamera, setIdEntryNoCamera] = useState(false);
+  const [idCameraAvailable, setIdCameraAvailable] = useState(false);
   const [showIdViewPin, setShowIdViewPin] = useState(false);
   const [idViewPin, setIdViewPin] = useState('');
   const [idViewPinError, setIdViewPinError] = useState('');
   const [idViewPinLoading, setIdViewPinLoading] = useState(false);
   const [idViewSecondsLeft, setIdViewSecondsLeft] = useState(0);
+  // The club's own age rule, from Settings. Null until read: never guess it.
+  const [minimumAge, setMinimumAge] = useState(null);
   const [requireFrontAndBack, setRequireFrontAndBack] = useState(DEFAULT_ID_SECURITY.require_front_and_back !== false);
   const frontIdCanvasRef = useRef(null);
   const backIdCanvasRef = useRef(null);
@@ -447,6 +468,7 @@ function MemberProfileView({ id, staffSession }) {
   useEffect(() => {
     clearIdImageViewer();
     setShowIdCapture(false);
+    setShowIdScannerEntry(false);
     setIdImagesError('');
   }, [id, clearIdImageViewer]);
 
@@ -563,6 +585,7 @@ function MemberProfileView({ id, staffSession }) {
       if (apiData(profile.json).id_security) {
         const normalizedPolicy = normalizeIdSecurityConfig(apiData(profile.json).id_security);
         setRequireFrontAndBack(normalizedPolicy.require_front_and_back !== false);
+        setMinimumAge(normalizedPolicy.minimum_age);
       }
 
       const errors = {};
@@ -627,6 +650,7 @@ function MemberProfileView({ id, staffSession }) {
     setShowAddTime(false);
     setShowIdImages(false);
     setShowIdCapture(false);
+    setShowIdScannerEntry(false);
     setLoadError(null);
   }, [id]);
 
@@ -764,6 +788,82 @@ function MemberProfileView({ id, staffSession }) {
     }
   }, [canViewClubIdImages, activeMemberId, idViewPinLoading, idViewPin, viewerDisplayName]);
 
+  // "Scan / Update ID" opens the camera capture only when this computer can
+  // actually run it. With no camera (a desk Mac with a USB ID scanner) the
+  // camera capture can only say "No Camera Found", so the plugged-in scanner /
+  // by-hand window opens instead.
+  const openIdScannerEntry = useCallback(({ noCamera = false, cameraAvailable = false } = {}) => {
+    setShowIdCapture(false);
+    setIdEntryNoCamera(Boolean(noCamera));
+    setIdCameraAvailable(Boolean(cameraAvailable));
+    setShowIdScannerEntry(true);
+  }, []);
+
+  const openIdEntry = useCallback(async () => {
+    const count = await countVideoInputs();
+    if (!mounted.current) return;
+    if (chooseIdEntryMode(count, { captureSupported: cameraCaptureSupported() }) === 'scanner') {
+      openIdScannerEntry({ noCamera: true, cameraAvailable: false });
+      return;
+    }
+    setShowIdScannerEntry(false);
+    setShowIdCapture(true);
+  }, [openIdScannerEntry]);
+
+  // The camera capture's "Enter By Hand" (and its close button) only close it.
+  // If it closed because there is no camera, staff land on the scanner /
+  // by-hand window instead of on nothing.
+  const handleIdCaptureClosed = useCallback(async () => {
+    setShowIdCapture(false);
+    const count = await countVideoInputs();
+    if (!mounted.current) return;
+    if (count === 0) openIdScannerEntry({ noCamera: true, cameraAvailable: false });
+  }, [openIdScannerEntry]);
+
+  const handleCheckIdCamera = useCallback(async () => {
+    const count = await countVideoInputs();
+    if (mounted.current) setIdCameraAvailable(typeof count === 'number' && count > 0 && cameraCaptureSupported());
+    return count;
+  }, []);
+
+  // A camera plugged in while the scanner window is open is noticed by itself.
+  useEffect(() => {
+    if (!showIdScannerEntry) return undefined;
+    const md = typeof navigator !== 'undefined' ? navigator.mediaDevices : null;
+    if (!md || typeof md.addEventListener !== 'function') return undefined;
+    const onChange = () => { handleCheckIdCamera(); };
+    md.addEventListener('devicechange', onChange);
+    return () => md.removeEventListener('devicechange', onChange);
+  }, [showIdScannerEntry, handleCheckIdCamera]);
+
+  // Save an ID read by the plugged-in scanner or typed by hand, with any
+  // pictures the flatbed took. Answers { ok, error } so the window can show
+  // exactly why a save was refused.
+  const memberHasPhoto = Boolean(member?.photo_url);
+  const handleSaveIdDetails = useCallback(async (patch, { idImages, portraitPhotoUrl } = {}) => {
+    const targetMemberId = member?.id;
+    if (!targetMemberId) return { ok: false, error: 'This Member Is Still Loading. Try Again In A Moment.' };
+    const outcome = await saveMemberIdEntry(targetMemberId, patch, {
+      idImages,
+      photoUrl: memberHasPhoto ? null : portraitPhotoUrl,
+    });
+    if (!mounted.current || activeMemberIdRef.current !== targetMemberId) return outcome;
+    if (Object.keys(outcome.memberPatch).length > 0) {
+      setMember((prev) => (prev ? { ...prev, ...outcome.memberPatch } : prev));
+      broadcastChange('members');
+    }
+    if (outcome.imagesSaved) setIdImagesReloadKey((k) => k + 1);
+    if (outcome.ok) {
+      setIdImagesError('');
+      setShowIdScannerEntry(false);
+      setToast({
+        type: 'success',
+        text: outcome.imagesSaved ? 'ID And Pictures Saved To Club Database' : 'ID Details Saved To Club Database',
+      });
+    }
+    return outcome;
+  }, [member?.id, memberHasPhoto]);
+
   const handleRequestIdCapture = useCallback(() => {
     if (!canCaptureClubIdImages) return;
     setShowIdViewPin(false);
@@ -774,7 +874,7 @@ function MemberProfileView({ id, staffSession }) {
       requestConfirm(
         'Replace Existing Stored ID Images?',
         () => {
-          setShowIdCapture(true);
+          openIdEntry();
         },
         {
           confirmLabel: 'Confirm Replace',
@@ -784,8 +884,8 @@ function MemberProfileView({ id, staffSession }) {
       );
       return;
     }
-    setShowIdCapture(true);
-  }, [canCaptureClubIdImages, activeHasFrontId, activeHasBackId, activeIdCapturedAt, requestConfirm]);
+    openIdEntry();
+  }, [canCaptureClubIdImages, activeHasFrontId, activeHasBackId, activeIdCapturedAt, requestConfirm, openIdEntry]);
 
   // Fetch and render private Club ID Images onto ephemeral watermarked canvases via createImageBitmap
   // (zero object URLs, zero download links) and collapse canvases on hide/unmount/tab change.
@@ -1003,31 +1103,7 @@ function MemberProfileView({ id, staffSession }) {
       }
       const payload = apiData(json);
       const metaSource = payload.member && typeof payload.member === 'object' ? payload.member : payload;
-      const imageMetaPatch = {};
-      if (metaSource.id_front_storage_path !== undefined) {
-        imageMetaPatch.id_front_storage_path = metaSource.id_front_storage_path;
-      }
-      if (metaSource.id_back_storage_path !== undefined) {
-        imageMetaPatch.id_back_storage_path = metaSource.id_back_storage_path;
-      }
-      if (metaSource.waiver_signature_storage_path !== undefined) {
-        imageMetaPatch.waiver_signature_storage_path = metaSource.waiver_signature_storage_path;
-      }
-      if (metaSource.id_images_captured_at !== undefined) {
-        imageMetaPatch.id_images_captured_at = metaSource.id_images_captured_at;
-      }
-      if (metaSource.has_front !== undefined) {
-        imageMetaPatch.has_id_front = Boolean(metaSource.has_front);
-      }
-      if (metaSource.has_back !== undefined) {
-        imageMetaPatch.has_id_back = Boolean(metaSource.has_back);
-      }
-      if (metaSource.has_waiver !== undefined) {
-        imageMetaPatch.has_waiver_signature = Boolean(metaSource.has_waiver);
-      }
-      if (metaSource.has_front || metaSource.has_back) {
-        imageMetaPatch.has_id_on_file = true;
-      }
+      const imageMetaPatch = idImageMemberPatch(metaSource);
 
       let updatedDetailsPatch = {};
       let detailsWarning = '';
@@ -1461,6 +1537,7 @@ function MemberProfileView({ id, staffSession }) {
               setCardPrintPrefs(mod.hydrateMemberCardPrefsFromSettings(json.data));
               const normalizedIdSec = readIdSecurityFromSettings(json.data);
               setRequireFrontAndBack(normalizedIdSec.require_front_and_back !== false);
+              setMinimumAge(normalizedIdSec.minimum_age);
             }
           })
           .catch(() => {});
@@ -1598,12 +1675,10 @@ function MemberProfileView({ id, staffSession }) {
         setToast({ type: 'error', text: json?.error || 'Could Not Generate Digital Member Pass' });
         return;
       }
-      if (navigator?.clipboard?.writeText) {
-        await navigator.clipboard.writeText(passUrl);
-        setToast({ type: 'success', text: 'Signed Digital Member Pass Link Copied - Send To Player Phone' });
-      } else {
-        setToast({ type: 'success', text: `Digital Pass URL: ${passUrl}` });
-      }
+      const copied = await copyText(passUrl);
+      setToast(copied
+        ? { type: 'success', text: 'Signed Digital Member Pass Link Copied - Send To Player Phone' }
+        : { type: 'error', text: 'Pass Generated. Could Not Copy Link. Use The Member QR Code.' });
     } catch {
       setToast({ type: 'error', text: 'Could Not Generate Digital Member Pass' });
     }
@@ -3344,9 +3419,34 @@ function MemberProfileView({ id, staffSession }) {
         <IdCaptureModal
           isOpen={showIdCapture}
           idType={m?.id_type || 'drivers_license'}
-          onClose={() => setShowIdCapture(false)}
+          onClose={handleIdCaptureClosed}
           onComplete={handleIdCaptureComplete}
+          onUseHardwareScanner={() => openIdScannerEntry({ noCamera: false, cameraAvailable: false })}
+          onEnterByHand={() => openIdScannerEntry({ noCamera: false, cameraAvailable: false })}
           onReleaseFaceReader={releaseFaceReader}
+        />
+
+        <MemberIdScannerModal
+          isOpen={showIdScannerEntry}
+          onClose={() => setShowIdScannerEntry(false)}
+          onSave={handleSaveIdDetails}
+          onCheckCamera={handleCheckIdCamera}
+          onUseCamera={() => { setShowIdScannerEntry(false); setShowIdCapture(true); }}
+          cameraAvailable={idCameraAvailable}
+          openedBecauseNoCamera={idEntryNoCamera}
+          currentIdType={m?.id_type || ''}
+          hasIdNumberOnFile={Boolean(m?.id_number || m?.id_number_masked || m?.has_id_on_file)}
+          memberName={m ? `${m.first_name || ''} ${m.last_name || ''}`.trim() : ''}
+          minimumAge={minimumAge}
+        />
+
+        <MemberPageIdScan
+          venueId={venueId}
+          staff={staffSession}
+          memberId={m?.id || ''}
+          enabled={canCaptureClubIdImages}
+          windowOpen={showIdCapture || showIdScannerEntry}
+          onNotice={setToast}
         />
 
         <ConfirmDialog />

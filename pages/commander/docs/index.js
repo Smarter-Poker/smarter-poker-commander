@@ -166,7 +166,8 @@ export default function DocumentationIndexPage() {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search All Guides (Waitlist, PIN, Twilio, Exports, Clock)..."
+                aria-label="Search All Guides"
+                placeholder="Search All Guides"
                 className="cmd-input w-full pl-10 h-11 text-sm"
               />
             </div>

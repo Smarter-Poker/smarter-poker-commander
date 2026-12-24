@@ -96,7 +96,7 @@ describe('Cashier Tournament Registration dialog', () => {
   });
 
   it('a typed or scanned card number selects the player without closing the dialog', async () => {
-    routeFetch({ tournaments: [{ id: 'tr-1', name: 'Nightly', status: 'registering', buyin_amount: 100 }] });
+    routeFetch({ tournaments: [{ id: 'tr-1', name: 'Nightly', status: 'registration', buyin_amount: 100 }] });
     const { onSelectPlayer, onClose, onChangeMode } = renderModal();
     await screen.findByText('Nightly');
     const input = screen.getByPlaceholderText('Scan QR Code Or Card Number...');
@@ -110,7 +110,7 @@ describe('Cashier Tournament Registration dialog', () => {
   });
 
   it('a hardware scanner replaces an already selected player in place', async () => {
-    routeFetch({ tournaments: [{ id: 'tr-1', name: 'Nightly', status: 'registering', buyin_amount: 100 }] });
+    routeFetch({ tournaments: [{ id: 'tr-1', name: 'Nightly', status: 'registration', buyin_amount: 100 }] });
     const { onSelectPlayer, onClose } = renderModal({
       selectedPlayer: { id: 'm-0', player_name: 'Grace Hopper', member_number: '0999', qr_code: 'CMD-0999' },
     });
@@ -179,7 +179,7 @@ describe('Cashier audit repairs', () => {
     renderModal();
     await screen.findByText('Running Now');
     const listCall = fetchMock.mock.calls.find(([url]) => String(url).startsWith('/api/commander/tournaments?'));
-    expect(String(listCall[0])).toContain('status=scheduled,registration,running&limit=500');
+    expect(String(listCall[0])).toContain('status=scheduled,registration,running,paused&limit=500');
     const names = ['Running Now', 'Tonight', 'Next Week'].map(name => screen.getByText(name));
     expect(names[0].compareDocumentPosition(names[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(names[1].compareDocumentPosition(names[2]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

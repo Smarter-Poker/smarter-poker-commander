@@ -114,9 +114,9 @@
 .stripText .leader { border-right: 0; }
 .payoutViewport { flex: 1; min-height: 0; container-type: size; font-size: 1cqw; overflow: auto; scrollbar-width: none; padding: 0 7%; }
 .payoutList { display: flex; flex-direction: column; }
-/* Keep ten complete rows even when staff actions take extra header height.
-   A custom layout sets --clock-list-rows when a list shares its rail with more tiles. */
-.payoutRow { display: flex; align-items: center; justify-content: space-between; padding: .07em .25em; border-bottom: 1px solid #9cacbf9c; font-size: min(1.79em, calc((100cqh / var(--clock-list-rows, 10) - 1.2px) / 1.26)); line-height: 1.12; font-variant-numeric: tabular-nums; }
+/* --clock-list-rows complete rows always fit, even when staff actions take extra header height; the rest scroll.
+   The board sets it, and --clock-row-size (the payout type, fitted to its widest row). */
+.payoutRow { display: flex; align-items: center; justify-content: space-between; padding: .07em .25em; border-bottom: 1px solid #9cacbf9c; font-size: min(var(--clock-row-size, 1.79em), calc((100cqh / var(--clock-list-rows, 10) - 1.2px) / 1.26)); line-height: 1.12; font-variant-numeric: tabular-nums; }
 .payoutRow > span { color: var(--clock-text); font-weight: 750; }
 /* Use the same payout track for the mystery section unless its own tile is placed. */
 .mysteryDivider { padding: .3em .1em; margin: .25em 0; text-align: center; text-transform: uppercase; letter-spacing: .04em;
@@ -124,14 +124,20 @@
 .mysteryList { container-type: size; }
 .mysteryList.payouts h2 { flex: none; font-size: min(7.5cqw, 18cqh); overflow-wrap: anywhere; }
 .mysteryList .payoutViewport { font-size: 4cqw; }
-.payoutRow[data-clock-mystery-prize] { gap: .3em; white-space: nowrap; font-size: min(1.79em, 9.25cqw, calc((100cqh / var(--clock-list-rows, 10) - 1.2px) / 1.26)); }
-.payoutScroll { transform: translate3d(0,0,0); will-change: transform; backface-visibility: hidden; }
+.payoutRow[data-clock-mystery-prize] { gap: .3em; white-space: nowrap; font-size: min(var(--clock-row-size, 1.79em), 9.25cqw, calc((100cqh / var(--clock-list-rows, 10) - 1.2px) / 1.26)); }
+.payoutScroll { transform: translate3d(0,0,0); backface-visibility: hidden; }
 .bottom { display: flex; gap: .6%; height: auto; min-height: 5.15cqw; flex: none; padding: 0 .95%; }
 .leaders { flex: 1; min-width: 0; display: flex; align-items: stretch; }
+/* No will-change on the moving lists: it keeps them oversized (see data-tv-stage-canvas). The
+   running animation already gives each its own layer. */
+/* The moving list is cut by its own straight-edged viewport. A rounded cut around it makes the
+   graphics chip redraw the strip through a mask on every frame. */
+.bottom > .leaders, .gridBoard > .leaders { overflow: visible; }
+.leaders > h2 { border-start-start-radius: 7px; border-end-start-radius: 7px; }
 .leaders h2 { display: flex; flex-direction: column; align-items: center; gap: .12em; justify-content: center; flex-shrink: 0; font-size: 2cqw; padding: .3em .65em; border-right: 1px solid #e5f0ff; font-style: normal; white-space: nowrap; }
 .leaders h2 small { font-size: .8em; }
 .leaderViewport { display: flex; align-items: center; min-width: 0; overflow: auto; scrollbar-width: none; }
-.leaderScroll { display: flex; width: max-content; transform: translate3d(0,0,0); will-change: transform; backface-visibility: hidden; }
+.leaderScroll { display: flex; width: max-content; transform: translate3d(0,0,0); backface-visibility: hidden; }
 .leaderGroup { display: flex; flex: none; align-items: center; }
 .leader { display: inline-flex; align-items: center; gap: .5em; white-space: nowrap; font-size: 2cqw; padding: 0 .7em; border-right: 1px solid #7f97b0; }
 .leader > span { color: #bdd0e2; }
@@ -155,7 +161,6 @@
   margin-inline: 0; text-align: center; font-size: min(18px, 1.25cqw);
 }
 .previewFooter { border-top: 1px solid #aebdcd; background: linear-gradient(180deg, #ffffff0c, #0006); display: flex; justify-content: space-between; padding: .5% 1%; font-size: 1.25cqw; }
-@media (prefers-reduced-motion: reduce) { .payoutScroll, .leaderScroll { will-change: auto; } }
 /* Clock Builder Phase 6: accessibility. Values match CLOCK_HIGH_CONTRAST in clockAccessibility.js. */
 /* A state the clock shows by colour also carries a shape (CLOCK_STATE_CUES). */
 .cueIcon { display: inline-block; width: 1em; height: 1em; flex: none; vertical-align: -.14em; margin-inline-end: .35em; }
@@ -191,7 +196,7 @@
 .frame[data-clock-contrast="high"] [data-tv-bottom-bar] { background: #000000 !important; border-top-color: #f4f8fc !important; box-shadow: inset 0 1px 0 #ffffffb3; }
 .frame[data-clock-contrast="high"] :is([data-tv-bottom-bar], [data-tv-bottom-bar] span, [data-tv-bottom-bar] svg) { color: #ffffff; }
 /* Larger Text: lists, strips and bands a step larger; the stat and text tiles grow through the board's own fitter. */
-.main[data-clock-large-text] .payoutRow { font-size: min(2.24em, calc((100cqh / var(--clock-list-rows, 10) - 1.2px) / 1.26)); }
+.main[data-clock-large-text] .payoutRow { font-size: min(var(--clock-row-size, 2.24em), calc((100cqh / var(--clock-list-rows, 10) - 1.2px) / 1.26)); }
 .main[data-clock-large-text] .compact > span { font-size: 2.05cqw; }
 .main[data-clock-large-text] .compact > strong { font-size: 3.3cqw; }
 .main[data-clock-large-text] :is(.payouts h2, .note h2) { font-size: 2.2cqw; }
@@ -206,3 +211,18 @@
 .bottom[data-clock-large-text] .leaders h2 { font-size: 2.4cqw; }
 
 .resultLink svg { display: block; width: 26vmin; height: auto; }
+
+/* Room TVs (Fire TV, Silk): a rounded cut around the whole board made every ticker frame redraw the
+   full screen through a mask (about 1 frame a second on a Fire TV Stick). Room TVs show square outer corners. */
+:global(html[data-tv-low-power="1"]) .frame { clip-path: none; border-radius: 0; }
+
+/* A change inside one tile (the countdown, every second) is laid out and painted inside that tile. */
+.timeFrame, .compact, .payouts, .leaders, .blindsFrame, .stat { contain: layout style; }
+/* A TV that measured itself too slow (tvFrameRate.js) draws plain faces: same tiles, same frame, no shadows. */
+:global(html[data-tv-lite="1"]) .frame, :global(html[data-tv-lite="1"]) .frame *, :global(html[data-tv-lite="1"]) .frame *::before, :global(html[data-tv-lite="1"]) .frame *::after {
+  box-shadow: none !important; text-shadow: none !important; filter: none !important; }
+:global(html[data-tv-lite="1"]) .frame { border-image: none; }
+:global(html[data-tv-lite="1"]) :is(.stat, .timeFrame, .blindsFrame, .compact, .payouts, .leaders, .qr, .note, .media):not([data-clock-finish="high_contrast"]) {
+  background: linear-gradient(180deg, #0004, #000a), var(--clock-tile-base, var(--clock-bg)); border: 2px solid #aebdcd; }
+:global(html[data-tv-lite="1"]) .finish[data-clock-finish="black_chrome"] { background: #05080c; }
+/* Title bands and the progress bar keep their own faces: they are drawn once, and the accent alone can equal the words. */

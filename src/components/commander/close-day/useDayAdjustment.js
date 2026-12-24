@@ -67,10 +67,10 @@ export function useDayAdjustment({ venueId, setToast, attemptUrl, refresh }) {
       });
       const json = await readJson(res);
       const refused = apiFailed(res, json);
-      if (!attempts.settle(res.status, !refused)) { answerLost(); return; }
+      if (!attempts.settle(res.status, !refused, key)) { answerLost(); return; }
       if (refused) { setAdjustmentError(extractErrorMessage(json, 'Could Not Record Adjusting Entry')); return; }
       recorded();
-    } catch { answerLost(); }
+    } catch { attempts.unanswered(key); answerLost(); }
     finally { setSavingAdjustment(false); }
   };
 

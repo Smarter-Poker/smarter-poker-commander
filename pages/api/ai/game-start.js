@@ -15,6 +15,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { dealersInPool } from '../../../src/lib/commander/dealerPool';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -99,13 +100,14 @@ export default async function handler(req, res) {
       // 3. Available dealers
       const { data: dealers, error: dealersErr } = await getSupabase()
         .from('commander_dealers')
-        .select('id, current_status')
+        .select('id, employee_id, current_status')
         .eq('venue_id', venue_id)
         .limit(100);
       if (dealersErr) console.warn('[ai/game-start] dealers query warning:', dealersErr.message);
+      const dealerPool = await dealersInPool(getSupabase(), venue_id, dealers || []);
 
-      const availableDealers = (dealers || []).filter(d => d.current_status === 'available' || d.current_status === 'on_break').length;
-      const busyDealers = (dealers || []).filter(d => d.current_status === 'dealing' || d.current_status === 'assigned').length;
+      const availableDealers = dealerPool.filter(d => d.current_status === 'available' || d.current_status === 'on_break').length;
+      const busyDealers = dealerPool.filter(d => d.current_status === 'dealing' || d.current_status === 'assigned').length;
 
       // 4. Historical demand (same day-of-week, next 2 hours)
       const twoWeeksAgo = new Date(now - 14 * 86400000).toISOString();

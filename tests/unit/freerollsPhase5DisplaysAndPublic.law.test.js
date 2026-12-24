@@ -152,10 +152,11 @@ describe('Free Rolls Phase 5 - Waitlist 2x Badges & Floor Cmd+K Formatting', () 
         status: 'qualifying',
         qualification_type: 'cash_hours',
         qualification_game_types: ['nlh', 'plo'],
+        venue_time_zone: 'America/New_York',
         settings: { off_peak_multiplier: 2, off_peak_schedule: 'Mon-Thu 10:00-14:00' },
       },
     ];
-    const inWindowIso = '2026-12-14T11:30:00Z';
+    const inWindowIso = '2026-12-14T16:30:00Z'; // 11:30 AM in New York
     expect(resolveWaitlistFreerollBadge('NLH $1/$2', offPeakFreerolls, inWindowIso)).toBe('2x Freeroll Hours Active');
     expect(resolveWaitlistFreerollBadge('LHE $4/$8', offPeakFreerolls, inWindowIso)).toBe('');
 

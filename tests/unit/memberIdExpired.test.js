@@ -38,7 +38,7 @@ describe('the cashier carries the server answer and shows it', () => {
     expect(page.match(/typeof (?:member|m)\.id_expired === 'boolean'/g)?.length).toBe(3);
   });
   it('the player card marks an expired ID with the shared rule', () => {
-    expect(page).toContain("import { isMemberIdExpired } from '../../src/lib/commander/memberIdExpired'");
+    expect(page).toContain("import { isMemberIdExpired } from '../../../lib/commander/memberIdExpired'");
     expect(page).toContain('isMemberIdExpired(selectedPlayer) && <span');
     expect(page).toContain('data-testid="cashier-id-expired"');
   });

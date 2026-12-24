@@ -174,7 +174,7 @@ describe('SMS safeguards with Messaging Service configuration', () => {
     expect(result).toEqual({ success: true, messageId: 'SM_SDK_FIXTURE', status: 'queued' });
     expect(provider.create).toHaveBeenCalledWith({
       to: '+12025550108', body: 'Fixture notification', messagingServiceSid: 'MG_SERVICE_FIXTURE',
-      statusCallback: 'https://smarter.poker/api/webhooks/twilio/sms-status',
+      statusCallback: 'https://smarter.poker/api/webhooks/twilio-status',
     });
     expect(restProvider).not.toHaveBeenCalled();
   });

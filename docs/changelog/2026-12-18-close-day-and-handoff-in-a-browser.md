@@ -67,11 +67,36 @@ Both pages were walked end to end in Chrome and in Safari's engine, at 390 and
 - The reopen window is a form, so Enter submits it. Its Cancel keeps its own Enter.
 - The sign-off pad is busy while any window has the keyboard.
 
+## Brought up to today's main (2026-12-24)
+Main had since split the handoff page into parts, rebuilt both pages in satin and changed what a
+retry means. Its way is kept; the fix was moved into its parts. Read again end to end, four more
+faults were found:
+
+1. **A refused retry ended the key of a send that was never answered.** Lost, then refused (a
+   session that ran out, a room not clear), then pressed again: the third press carried a new key,
+   so a handoff or an adjusting entry was recorded twice. Why: main taught `moneyAttempt.js` on
+   2026-12-23 to keep such a key, but only when the page says the send got no answer, and these
+   pages did not say it. Each now does, by the key itself.
+2. **An owner's amendment whose answer was lost could not be sent again.** The retry left the owner
+   PIN out, because a repeat was always taken for a first close. The page now remembers what the
+   press was when first sent. A lost first close is still never turned into an amendment of the
+   close another device filed: it is told the day is locked, and amending is a new press.
+3. **A failure after the close was written escaped the route's own error answer** (`return` without
+   `await` inside its `try`). It now answers a readable 500, and the retry finishes the close. Open
+   player visits end before the room is marked closed, so a retry finishes those too.
+4. **The blind count was not blind.** The cage banner added to Close Day on main showed the net drop
+   and the expected cash while the count was being taken. Both read Hidden until it is submitted.
+
+A close's key now includes the business day, so the same count tomorrow is tomorrow's close. A
+handoff's unanswered key is kept four hours: long enough for any retry, gone by the next shift.
+
 ## The guard
 - `tests/unit/closeDayAndHandoffLostAnswer.test.js`: real routes. 10 of its 12
-  tests fail on the old routes.
+  tests failed on the old routes. Two more hold the failed room close and the amendment.
+- `tests/unit/dayAdjustmentOneKey.test.js`: lost, refused, accepted is one entry.
 - `tests/e2e/close-day-and-handoff.spec.ts`: Chrome in the browser shards, Safari's
-  engine next to the Cashier in the device job.
+  engine next to the Cashier in the device job. It also holds the lost amendment, the other
+  device's close, the refused handoff retry and the hidden banner.
 
 ## Known
 The Time Clock and the Dealer Tablet also have a pad on the page itself, and the

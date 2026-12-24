@@ -1,11 +1,13 @@
 /**
  * Time Clock API - Staff Clock-In / Clock-Out, Breaks & Manager Corrections
  * GET:   List time clock entries (today + overnight open shifts, or week/pay_period/custom range) + overtime rollup
- * POST:  Clock-In, Clock-Out, Start Break, or End Break via 4-Digit PIN or QR Code
+ * POST:  Clock-In (badge scan, then the same person's 4-Digit PIN), Clock-Out, Start Break,
+ *        or End Break (PIN or badge alone)
  * PATCH: Manager Force Clock-Out or Timecard Edit (audit logged)
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
+import { trustedClientAddress } from '../../src/lib/trustedClientAddress';
 import { guardStaff, verifyManagerSession } from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { openPinGate } from '../../src/lib/commander/pinGuessBudget';
@@ -22,6 +24,7 @@ import { fetchVenueBusinessContext } from '../../src/lib/commander/venueTimeZone
 import { readAllPages } from '../../src/lib/commander/pagedRead';
 import { hasRole, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
 import { isEnterableStaffPin, STAFF_PIN_ENTRY_MESSAGE } from '../../src/lib/commander/staffPinRules';
+import { FORGOTTEN_SHIFT_MESSAGE, insertClockIn, isForgottenShift } from '../../src/lib/commander/staffShift';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import {
   assertCardMatchesVenue,
@@ -108,6 +111,16 @@ function breaksUnavailable(res) {
   return res.status(501).json({ success: false, error: BREAKS_UNAVAILABLE_MESSAGE, code: 'BREAKS_UNAVAILABLE' });
 }
 
+/**
+ * Clocking in takes two things from the same person: their badge, then their
+ * PIN (owner rule 2026-12-22). A PIN alone used to open a shift, so anyone who
+ * knew a PIN could put its owner on the clock from anywhere. Clocking out and
+ * breaks still take a PIN or a badge alone.
+ */
+export const CLOCK_IN_BADGE_REQUIRED_MESSAGE = 'Scan Your Badge First, Then Enter Your PIN To Clock In';
+export const CLOCK_IN_PIN_REQUIRED_MESSAGE = 'Enter Your 4-Digit PIN To Clock In';
+export const CLOCK_IN_PIN_MISMATCH_MESSAGE = 'That PIN Does Not Match This Badge';
+
 async function safeUpdateEntry(sb, id, venueId, primaryPayload, fallbackPayload) {
   const first = await sb
     .from('commander_time_clock')
@@ -144,9 +157,7 @@ async function safeUpdateEntry(sb, id, venueId, primaryPayload, fallbackPayload)
 }
 
 function getRateKey(req, venueId) {
-  const fwd = req.headers['x-forwarded-for'];
-  const ip = fwd ? fwd.split(',')[0].trim() : req.socket?.remoteAddress || '0';
-  return `${ip}:${venueId}`;
+  return `${trustedClientAddress(req)}:${venueId}`;
 }
 
 async function checkPinRateLimit(req, venueId) {
@@ -259,6 +270,9 @@ async function handleGet(req, res, authStaff) {
     }
 
     const rangeStartIso = startBounds.start;
+    // Overtime is weekly, so the week the range opens in is read from its
+    // Sunday. Those earlier shifts only fill the 40 hours; they are not listed.
+    const weekStartIso = businessDayRange(startOfWeekKey(startKey, 0) || startKey, timeZone, rolloverHour)?.start || rangeStartIso;
     const rangeEndIso = new Date(new Date(endBounds.end).getTime() - 1).toISOString();
 
     const rangeRead = readAllPages(() => {
@@ -266,7 +280,7 @@ async function handleGet(req, res, authStaff) {
         .from('commander_time_clock')
         .select('*')
         .eq('venue_id', venue_id)
-        .gte('clock_in', rangeStartIso)
+        .gte('clock_in', weekStartIso)
         .lte('clock_in', rangeEndIso);
       if (!canViewAllStaff) q = q.eq('staff_id', selfStaffId);
       return q;
@@ -293,8 +307,10 @@ async function handleGet(req, res, authStaff) {
     for (const row of openResult.rows || []) {
       mergedMap.set(row.id, row);
     }
+    const rangeStartMs = Date.parse(rangeStartIso);
+    const earlierThisWeek = (rangeResult.rows || []).filter((row) => Date.parse(row.clock_in) < rangeStartMs);
     for (const row of rangeResult.rows || []) {
-      mergedMap.set(row.id, row);
+      if (Date.parse(row.clock_in) >= rangeStartMs) mergedMap.set(row.id, row);
     }
     const mergedRows = [...mergedMap.values()].sort(
       (a, b) => new Date(b.clock_in).getTime() - new Date(a.clock_in).getTime()
@@ -332,13 +348,13 @@ async function handleGet(req, res, authStaff) {
         break_start: meta.break_start,
         break_minutes: meta.break_minutes,
         clean_notes: meta.clean_notes,
-        is_overnight: Boolean(!row.clock_out && clockInDayKey && clockInDayKey < todayKey),
+        is_forgotten: isForgottenShift(row),
+        is_overnight: Boolean(!row.clock_out && !isForgottenShift(row) && clockInDayKey && clockInDayKey < todayKey),
       };
     });
 
     // Per-employee rollup + weekly >40h overtime computation
     const byStaffMap = new Map();
-    const staffWeekHours = new Map(); // `${staff_id}:${weekStart}` -> hours
 
     for (const entry of entries) {
       const sid = String(entry.staff_id);
@@ -358,23 +374,30 @@ async function handleGet(req, res, authStaff) {
       const agg = byStaffMap.get(sid);
       agg.shifts += 1;
       agg.break_minutes += entry.break_minutes || 0;
-      if (!entry.clock_out) agg.on_shift = true;
+      if (!entry.clock_out && !entry.is_forgotten) agg.on_shift = true;
 
       const hrs = parseFloat(entry.hours_worked || 0) || 0;
       if (hrs > 0) {
         agg.total_hours += hrs;
-        const dayK = businessDateKey(new Date(entry.clock_in), timeZone, rolloverHour) || todayKey;
-        const wk = startOfWeekKey(dayK, 0) || dayK;
-        const wkKey = `${sid}:${wk}`;
-        staffWeekHours.set(wkKey, (staffWeekHours.get(wkKey) || 0) + hrs);
       }
     }
 
-    // Calculate regular vs overtime (>40h/week)
+    // Regular vs overtime: hours past 40 in a Sunday week, in the order worked.
+    // Only the overtime falling on a listed shift is reported.
     const overtimeByStaff = new Map();
-    for (const [wkKey, hrs] of staffWeekHours.entries()) {
-      const sid = wkKey.split(':')[0];
-      const ot = Math.max(0, hrs - 40);
+    const staffWeekHours = new Map(); // `${staff_id}:${weekStart}` -> hours so far
+    const weekShifts = [...entries, ...earlierThisWeek]
+      .sort((a, b) => Date.parse(a.clock_in) - Date.parse(b.clock_in));
+    for (const shift of weekShifts) {
+      const hrs = parseFloat(shift.hours_worked || 0) || 0;
+      if (hrs <= 0) continue;
+      const sid = String(shift.staff_id);
+      const dayK = businessDateKey(new Date(shift.clock_in), timeZone, rolloverHour) || todayKey;
+      const wkKey = `${sid}:${startOfWeekKey(dayK, 0) || dayK}`;
+      const before = staffWeekHours.get(wkKey) || 0;
+      staffWeekHours.set(wkKey, before + hrs);
+      if (!mergedMap.has(shift.id)) continue;
+      const ot = Math.max(0, before + hrs - 40) - Math.max(0, before - 40);
       overtimeByStaff.set(sid, (overtimeByStaff.get(sid) || 0) + ot);
     }
 
@@ -394,8 +417,8 @@ async function handleGet(req, res, authStaff) {
       };
     }).sort((a, b) => b.total_hours - a.total_hours);
 
-    const onShift = entries.filter((e) => !e.clock_out);
-    const onBreak = entries.filter((e) => e.on_break);
+    const onShift = entries.filter((e) => !e.clock_out && !e.is_forgotten);
+    const onBreak = entries.filter((e) => e.on_break && !e.is_forgotten);
 
     return res.status(200).json({
       success: true,
@@ -406,6 +429,7 @@ async function handleGet(req, res, authStaff) {
           total_entries: entries.length,
           on_shift: onShift.length,
           on_break: onBreak.length,
+          forgotten: entries.filter((e) => e.is_forgotten).length,
           total_hours: Math.round(totalHours * 100) / 100,
           regular_hours: Math.round(Math.max(0, totalHours - totalOvertime) * 100) / 100,
           overtime_hours: Math.round(totalOvertime * 100) / 100,
@@ -420,53 +444,84 @@ async function handleGet(req, res, authStaff) {
   }
 }
 
+/**
+ * Check a PIN and answer whose it is. Sends the refusal itself and returns
+ * null when the PIN is malformed, rate limited, out of guesses or unknown.
+ * `expectedStaffId` is the badge holder: a real PIN that belongs to someone
+ * else is refused in the same words and spends a guess, so a badge cannot be
+ * used to find out whose PIN is whose.
+ */
+async function verifyPunchPin(req, res, venue_id, pin_code, authStaff, expectedStaffId = null) {
+  const sb = getSupabase();
+  const cleanPin = String(pin_code).trim();
+  if (!isEnterableStaffPin(cleanPin)) {
+    res.status(400).json({ success: false, error: STAFF_PIN_ENTRY_MESSAGE });
+    return null;
+  }
+
+  const rl = await checkPinRateLimit(req, venue_id);
+  if (!rl.ok) {
+    res.setHeader('Retry-After', rl.retry);
+    res.status(429).json({ success: false, error: `Too Many PIN Attempts. Try Again In ${rl.retry}s.` });
+    return null;
+  }
+
+  // 2026-12-08 (wave 2): the per-address limiter above failed open and only
+  // slowed a guesser to 8 PINs a minute, so a signed-in session could walk
+  // all 10,000 PINs here and learn every staff member's. Wrong PINs now
+  // draw on the session's guess budget (src/lib/commander/pinGuessBudget.js).
+  const gate = await openPinGate(sb, { staff: authStaff, venueId: venue_id, tag: 'time-clock' });
+  if (gate.refusal) {
+    if (gate.refusal.retryAfter) res.setHeader('Retry-After', gate.refusal.retryAfter);
+    res.status(gate.refusal.status).json({ success: false, error: gate.refusal.message, code: gate.refusal.code });
+    return null;
+  }
+
+  const { data: matchedStaffId, error: rpcError } = await sb
+    .rpc('fn_verify_staff_pin', { p_venue_id: String(venue_id), p_pin: cleanPin });
+
+  if (rpcError) {
+    console.error('[time-clock] PIN check failed:', rpcError.message || rpcError);
+    res.status(503).json({ success: false, error: 'PIN Check Is Temporarily Unavailable. Try Again Shortly.' });
+    return null;
+  }
+  const wrongPerson = Boolean(expectedStaffId && matchedStaffId && String(matchedStaffId) !== String(expectedStaffId));
+  if (!matchedStaffId || wrongPerson) {
+    const down = await gate.fail();
+    if (down) {
+      res.setHeader('Retry-After', down.retryAfter);
+      res.status(down.status).json({ success: false, error: down.message, code: down.code });
+      return null;
+    }
+    res.status(401).json(expectedStaffId
+      ? { success: false, code: 'PIN_BADGE_MISMATCH', error: CLOCK_IN_PIN_MISMATCH_MESSAGE }
+      : { success: false, error: 'Invalid 4-Digit PIN' });
+    return null;
+  }
+  return matchedStaffId;
+}
+
+/**
+ * Who is punching. A badge names the person; a PIN sent with it must be that
+ * person's own. Returns the staff row with `verified.badge` / `verified.pin`
+ * saying which of the two were proven, or null after sending a refusal.
+ */
 async function resolveStaffForPunch(req, res, venue_id, qr_code, pin_code, authStaff) {
   const sb = getSupabase();
 
-  // 1. 4-Digit PIN punch (Table Captain wall-tablet primary flow)
+  // Badge and PIN together: the badge says who, the PIN proves it is them.
+  if (qr_code && pin_code) {
+    const badgeStaff = await resolveStaffByBadge(res, venue_id, qr_code);
+    if (!badgeStaff) return null;
+    const matched = await verifyPunchPin(req, res, venue_id, pin_code, authStaff, badgeStaff.id);
+    if (!matched) return null;
+    return { ...badgeStaff, verified: { badge: true, pin: true } };
+  }
+
+  // 1. 4-Digit PIN punch (clock out and breaks; never opens a shift alone)
   if (pin_code) {
-    const cleanPin = String(pin_code).trim();
-    if (!isEnterableStaffPin(cleanPin)) {
-      res.status(400).json({ success: false, error: STAFF_PIN_ENTRY_MESSAGE });
-      return null;
-    }
-
-    const rl = await checkPinRateLimit(req, venue_id);
-    if (!rl.ok) {
-      res.setHeader('Retry-After', rl.retry);
-      res.status(429).json({ success: false, error: `Too Many PIN Attempts. Try Again In ${rl.retry}s.` });
-      return null;
-    }
-
-    // 2026-12-08 (wave 2): the per-address limiter above failed open and only
-    // slowed a guesser to 8 PINs a minute, so a signed-in session could walk
-    // all 10,000 PINs here and learn every staff member's. Wrong PINs now
-    // draw on the session's guess budget (src/lib/commander/pinGuessBudget.js).
-    const gate = await openPinGate(sb, { staff: authStaff, venueId: venue_id, tag: 'time-clock' });
-    if (gate.refusal) {
-      if (gate.refusal.retryAfter) res.setHeader('Retry-After', gate.refusal.retryAfter);
-      res.status(gate.refusal.status).json({ success: false, error: gate.refusal.message, code: gate.refusal.code });
-      return null;
-    }
-
-    const { data: matchedStaffId, error: rpcError } = await sb
-      .rpc('fn_verify_staff_pin', { p_venue_id: String(venue_id), p_pin: cleanPin });
-
-    if (rpcError) {
-      console.error('[time-clock] PIN check failed:', rpcError.message || rpcError);
-      res.status(503).json({ success: false, error: 'PIN Check Is Temporarily Unavailable. Try Again Shortly.' });
-      return null;
-    }
-    if (!matchedStaffId) {
-      const down = await gate.fail();
-      if (down) {
-        res.setHeader('Retry-After', down.retryAfter);
-        res.status(down.status).json({ success: false, error: down.message, code: down.code });
-        return null;
-      }
-      res.status(401).json({ success: false, error: 'Invalid 4-Digit PIN' });
-      return null;
-    }
+    const matchedStaffId = await verifyPunchPin(req, res, venue_id, pin_code, authStaff);
+    if (!matchedStaffId) return null;
 
     const { data: staffRow, error: staffRowErr } = await sb
       .from('commander_staff')
@@ -486,10 +541,19 @@ async function resolveStaffForPunch(req, res, venue_id, qr_code, pin_code, authS
       res.status(404).json({ success: false, error: 'No Active Staff Member Found For This PIN' });
       return null;
     }
-    return staffRow;
+    return { ...staffRow, verified: { badge: false, pin: true } };
   }
 
-  // 2. QR Code punch (case-insensitive, URL-safe, cross-club fail-closed)
+  // 2. Badge punch
+  const badgeOnly = await resolveStaffByBadge(res, venue_id, qr_code);
+  return badgeOnly ? { ...badgeOnly, verified: { badge: true, pin: false } } : null;
+}
+
+/** The staff member a badge or club card belongs to; sends the refusal and returns null otherwise. */
+async function resolveStaffByBadge(res, venue_id, qr_code) {
+  const sb = getSupabase();
+
+  // QR Code punch (case-insensitive, URL-safe, cross-club fail-closed)
   const cleanQr = parseScanPayload(qr_code);
   if (!cleanQr) {
     res.status(400).json({ success: false, error: 'QR Code Is Required' });
@@ -619,11 +683,13 @@ async function handlePost(req, res, authStaff) {
       .eq('venue_id', venue_id)
       .is('clock_out', null)
       .order('clock_in', { ascending: false })
-      .limit(1);
+      .limit(10);
     if (openShiftsErr) throw openShiftsErr;
 
-    const openShift = openShifts?.[0] || null;
     const now = new Date();
+    // Closing a forgotten shift with this punch would pay for every hour since.
+    const openShift = (openShifts || []).find((row) => !isForgottenShift(row, now.getTime())) || null;
+    const forgottenShift = (openShifts || []).some((row) => isForgottenShift(row, now.getTime()));
     const nowIso = now.toISOString();
 
     // ── Break Start ──
@@ -757,6 +823,14 @@ async function handlePost(req, res, authStaff) {
       });
     }
 
+    if (action === 'clock_out' && !openShift && forgottenShift) {
+      return res.status(409).json({
+        success: false,
+        code: 'FORGOTTEN_SHIFT',
+        error: `${staffName}'s Last Shift Was Never Clocked Out. Ask A Manager To Enter The Time.`,
+      });
+    }
+
     if (action === 'clock_out' && !openShift) {
       return res.status(400).json({
         success: false,
@@ -771,16 +845,24 @@ async function handlePost(req, res, authStaff) {
       });
     }
 
-    // ── Clock In ──
-    const { data: entry, error } = await sb
-      .from('commander_time_clock')
-      .insert({
-        venue_id,
-        staff_id: staffId,
-        clock_in: nowIso,
-      })
-      .select()
-      .maybeSingle();
+    // ── Clock In ── badge first, then that person's PIN. Neither alone opens a shift.
+    if (!staff.verified?.badge) {
+      return res.status(409).json({
+        success: false,
+        code: 'BADGE_REQUIRED',
+        error: CLOCK_IN_BADGE_REQUIRED_MESSAGE,
+      });
+    }
+    if (!staff.verified?.pin) {
+      return res.status(409).json({
+        success: false,
+        code: 'PIN_REQUIRED',
+        error: CLOCK_IN_PIN_REQUIRED_MESSAGE,
+        data: { staff_name: staffName, staff_role: staff.role },
+      });
+    }
+
+    const { data: entry, error } = await insertClockIn(sb, { venueId: venue_id, staffId, clockInIso: nowIso });
 
     if (error) throw error;
 
@@ -791,6 +873,7 @@ async function handlePost(req, res, authStaff) {
         staff_name: staffName,
         staff_role: staff.role,
         clock_in: entry.clock_in,
+        forgotten_shift: forgottenShift,
         entry,
       },
     });
@@ -878,6 +961,9 @@ async function handlePatch(req, res) {
     let nextBreakStart = meta.break_start;
     const nextCleanNotes = notes !== undefined ? String(notes || '').trim() : meta.clean_notes;
 
+    if (action === 'force_clock_out' && isForgottenShift(existing)) {
+      return res.status(409).json({ success: false, code: 'FORGOTTEN_SHIFT', error: FORGOTTEN_SHIFT_MESSAGE });
+    }
     if (action === 'force_clock_out') {
       nextClockOut = new Date().toISOString();
       if (meta.on_break && meta.break_start) {

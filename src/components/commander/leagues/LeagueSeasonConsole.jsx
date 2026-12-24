@@ -786,6 +786,8 @@ function PlayersTab({ league, staff, cfg, board, act, busy, view, isManager, con
   const [members, setMembers] = useState(null);
   const [adjustments, setAdjustments] = useState([]);
   const [rosterRequests, setRosterRequests] = useState([]);
+  // What failed to load, by view. A failed read is never shown as an empty list.
+  const [loadErrors, setLoadErrors] = useState({});
   const [name, setName] = useState('');
   const [team, setTeam] = useState('');
   const [csv, setCsv] = useState('');
@@ -798,9 +800,12 @@ function PlayersTab({ league, staff, cfg, board, act, busy, view, isManager, con
   const [bulkReceipts, setBulkReceipts] = useState(null);
   const [voidEdit, setVoidEdit] = useState({ id: null, reason: '' });
   const load = useCallback(() => {
-    view('members').then(d => setMembers(asArray(d.members))).catch(() => setMembers([]));
-    view('adjustments').then(d => setAdjustments(asArray(d.adjustments))).catch(() => setAdjustments([]));
-    view('roster_requests').then(d => setRosterRequests(asArray(d.requests))).catch(() => setRosterRequests([]));
+    const loadView = (name, show) => view(name)
+      .then(d => { show(d); setLoadErrors(prev => ({ ...prev, [name]: null })); })
+      .catch(err => setLoadErrors(prev => ({ ...prev, [name]: err?.message || 'Could Not Load' })));
+    loadView('members', d => setMembers(asArray(d.members)));
+    loadView('adjustments', d => setAdjustments(asArray(d.adjustments)));
+    loadView('roster_requests', d => setRosterRequests(asArray(d.requests)));
   }, [view]);
   useEffect(() => { load(); }, [load]);
   const parsed = useMemo(() => parseStandingsCsv(csv), [csv]);
@@ -881,7 +886,9 @@ function PlayersTab({ league, staff, cfg, board, act, busy, view, isManager, con
         {bulkReceipts && (
           <p className="text-[11px] text-[#F2F7FF]">{asArray(bulkReceipts.receipts).length} Dues Recorded At The Cage{asArray(bulkReceipts.skipped).length ? ` · Skipped: ${bulkReceipts.skipped.map(x => `${x.player_name} (${x.reason})`).join(', ')}` : ''}</p>
         )}
-        {!members ? <Loader2 className="w-4 h-4 animate-spin text-[#F2F7FF]" aria-label="Loading" /> : members.length === 0 ? (
+        {loadErrors.adjustments && <p role="alert" className="text-xs text-[#F87171]">Adjustments: {loadErrors.adjustments}</p>}
+        {loadErrors.members && <p role="alert" className="text-xs text-[#F87171]">Roster: {loadErrors.members}</p>}
+        {!members ? !loadErrors.members && <Loader2 className="w-4 h-4 animate-spin text-[#F2F7FF]" aria-label="Loading" /> : members.length === 0 ? (
           <p className="text-[11px] text-[#9FB3C8]">No Enrolled Players Yet. Players Who Join In The App Appear Here.</p>
         ) : (
           <div className="space-y-1">
@@ -933,7 +940,13 @@ function PlayersTab({ league, staff, cfg, board, act, busy, view, isManager, con
         <p className="text-xs font-semibold text-[#BDD0E2] uppercase">
           Team Captain Roster Requests ({rosterRequests.filter(r => !r.status || r.status === 'pending').length} Pending)
         </p>
-        {rosterRequests.length === 0 ? (
+        {loadErrors.roster_requests && (
+          <div className="flex items-center gap-2 flex-wrap">
+            <p role="alert" className="text-xs text-[#F87171]">Roster Requests: {loadErrors.roster_requests}</p>
+            <SatinButton size="sm" onClick={load}>Try Again</SatinButton>
+          </div>
+        )}
+        {rosterRequests.length === 0 ? !loadErrors.roster_requests && (
           <p className="text-[11px] text-[#9FB3C8]">No Team Captain Roster Requests Yet.</p>
         ) : (
           <div className="space-y-1.5">
@@ -1450,6 +1463,9 @@ function SeasonTab({ league, cfg, board, revision, act, busy, view, isManager, c
               <span className="text-xs font-semibold text-[#F2F7FF]">
                 {Number(finaleResult.registered_count || 0)} Registered · {Number(finaleResult.print_jobs_queued || 0)} Print Jobs Queued
               </span>
+            )}
+            {finaleResult?.print_error && (
+              <span role="alert" className="text-xs font-semibold text-[#F87171]">{finaleResult.print_error}</span>
             )}
           </div>
         </SatinPanel>

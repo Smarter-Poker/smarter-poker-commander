@@ -5,6 +5,7 @@
  * POST /api/commander/tournaments/[id]/entries - Register player
  * DELETE /api/commander/tournaments/[id]/entries - Unregister player
  */
+import { isInProgress, registrationRefusal } from '../../../../src/lib/commander/registrationWindow';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 // 2026-07-25 audit fix: POST and DELETE support both staff sessions (PIN & owner)
 // and authenticated players (self-registration / self-unregister); GET redacts PII
@@ -12,18 +13,20 @@ import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { verifyStaffSession, getUser, guardCageSecondFactor } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
-import { claimOpenSeat, promoteNextAlternate } from '../../../../src/lib/commander/tournamentSeating';
+import { claimOpenSeat } from '../../../../src/lib/commander/tournamentSeating';
+import { alternatesWaiting, joinAlternatesIfFloorFull, readAlternates } from '../../../../src/lib/commander/alternateQueue';
 import { seatConflictResponse, isUniqueViolation, conflictError } from '../../../../src/lib/commander/dbErrors';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { businessDayStartISO } from '../../../../src/lib/commander/businessDate';
 import { isPublicTournamentRow } from '../../../../src/lib/commander/publicVisibility';
 import { fetchVenueBusinessContext } from '../../../../src/lib/commander/venueTimeZone';
 import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../../src/lib/commander/selfExclusionGuard';
-import { displayPlayLevelNumber } from '../../../../src/lib/parseBlindStructure';
 import { isPreStart, readEntryRefund, sumRows, voidCageRows, UNREGISTER_REFUND_REASON } from '../../../../src/lib/commander/tournamentRefunds';
 import { transactionDayIsClosed } from '../../../../src/lib/commander/closedDayGuard';
 import { logAction } from '../../../../src/lib/commander/audit';
 import { resolveAuditActor } from '../../../../src/lib/commander/auditActor';
+import { releaseVoucher } from '../../../../src/lib/commander/crossVenueVouchers';
+import { notifySeatTables } from '../../../../src/lib/commander/seatTableSync';
 import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
 import { resolveApprovingStaff, refuseWithoutDualCustody } from '../../../../src/lib/commander/dualCustody';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
@@ -271,31 +274,9 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
     }
 
-    // Check if registration is allowed
-    // 'registration' is the value commander_tournaments_status_check actually
-    // allows; 'registering' is not and never matched a row, so a tournament
-    // whose registration had been OPENED was the one state in which nobody
-    // could register. Same fix as register.js:210 - this copy was missed.
-    if (!['scheduled', 'registration', 'registering', 'running', 'paused', 'break'].includes(tournament.status)) {
-      return res.status(400).json({ success: false, error: { code: 'REGISTRATION_CLOSED', message: 'Registration Is Closed For This Tournament' } });
-    }
-
-    const isInProgressStatus = ['running', 'paused', 'break'].includes(tournament.status);
-    // Check late registration flag and display play-level number (skipping is_break rows)
-    if (isInProgressStatus) {
-      if (
-        tournament.late_reg_open === false
-        || (['paused', 'break'].includes(tournament.status) && tournament.late_reg_open !== true)
-      ) {
-        return res.status(400).json({ success: false, error: { code: 'LATE_REG_CLOSED', message: 'Late Registration Period Has Ended' } });
-      }
-      if (tournament.late_registration_levels != null) {
-        const playLevel = displayPlayLevelNumber(tournament.blind_structure, tournament.current_level);
-        if (playLevel > Number(tournament.late_registration_levels)) {
-          return res.status(400).json({ success: false, error: { code: 'LATE_REG_CLOSED', message: 'Late Registration Period Has Ended' } });
-        }
-      }
-    }
+    const refusal = registrationRefusal(tournament);
+    if (refusal) return res.status(400).json({ success: false, error: refusal });
+    const isInProgressStatus = isInProgress(tournament);
 
     // Check physical capacity (only count people taking up a chair).
     // 2026-08-20: a full field no longer hard-rejects. The player joins the
@@ -322,6 +303,13 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
         }
         registerAsAlternate = true;
       }
+    }
+    // Anyone already waiting is ahead of a new buy-in, even if a chair just opened.
+    if (!registerAsAlternate && (await readAlternates(getSupabase(), tournamentId)).length > 0) {
+      if (req.body?.as_alternate === false) {
+        return res.status(400).json({ success: false, error: { code: 'TOURNAMENT_FULL', message: 'Alternates Are Waiting For Seats' } });
+      }
+      registerAsAlternate = true;
     }
 
     // 2026-07-25 audit fix: staff callers may register anyone; Bearer users only themselves
@@ -436,9 +424,14 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
     const assignedTable = isStaffCaller ? table_number : null;
     const assignedSeat = isStaffCaller ? seat_number : null;
 
+    // 'active' means a dealer checked the player, so nobody starts there. A chair
+    // makes them 'seated'. A player's own sign-up has paid nothing yet: it stays
+    // 'registered' with no chair and no chips, which is the one state the cage
+    // can take the buy-in for (isUnpaidSelfRegistration), and that seats them.
     const initialStatus = registerAsAlternate
       ? 'alternate'
-      : (isInProgressStatus ? 'active' : 'registered');
+      : (isInProgressStatus && assignedTable && assignedSeat ? 'seated' : 'registered');
+    const unpaidLateSignUp = !isStaffCaller && isInProgressStatus;
 
     // Phase 6: Apply active paid-plan tournament house-fee discount (NEVER reduces buyin_amount / prize pool).
     // Security: only staff callers may supply an explicit member_id; self-registering players always resolve via their own playerId.
@@ -460,7 +453,7 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
         table_number: assignedTable,
         seat_number: assignedSeat,
         status: initialStatus,
-        current_chips: registerAsAlternate ? 0 : tournament.starting_chips,
+        current_chips: registerAsAlternate || unpaidLateSignUp ? 0 : tournament.starting_chips,
         ...(feeDiscount.applied_tournament_discount_pct > 0 ? {
           applied_tournament_discount_pct: feeDiscount.applied_tournament_discount_pct,
           applied_tournament_discount_amount: feeDiscount.applied_tournament_discount_amount,
@@ -494,15 +487,14 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
       throw error;
     }
 
-    // 2026-08-20: random seat draw for late registrants. When the tournament
-    // is running and no seat was given, seat the player at a random open seat
-    // on the least-occupied table (matching the staff register route).
+    // 2026-08-20: seat for a late registrant the staff entered. When the
+    // tournament is running and no seat was given, take an open seat on the
+    // least-occupied table (matching the staff register route).
     let seatAssignment = null;
-    if (!registerAsAlternate && isInProgressStatus && entry && !entry.table_number) {
+    if (isStaffCaller && !registerAsAlternate && isInProgressStatus && entry && !entry.table_number) {
       try {
-        // Atomic claim so a self-registering late entry cannot be handed the
-        // same seat as a concurrent alternate promotion.
-        const seat = await claimOpenSeat(getSupabase(), tournamentId, entry.id, 'active');
+        // Atomic claim so two entries are never handed the same seat.
+        const seat = await claimOpenSeat(getSupabase(), tournamentId, entry.id, 'registered');
         if (seat) {
           seatAssignment = seat;
           const { data: seatedEntry, error: seatedEntryErr } = await getSupabase()
@@ -517,9 +509,12 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
             entry.table_number = seatedEntry.table_number;
             entry.seat_number = seatedEntry.seat_number;
           }
+        } else if (await joinAlternatesIfFloorFull(getSupabase(), tournament, entry)) {
+          registerAsAlternate = true;
+          entry.status = 'alternate';
         }
       } catch (seatErr) {
-        console.warn('[entries.js] Auto-seat failed (entry stays active):', seatErr.message);
+        console.warn('[entries.js] Auto-seat failed (entry stays registered):', seatErr.message);
       }
     }
 
@@ -548,6 +543,13 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
       }
     }
 
+    notifySeatTables({
+      venueId: tournament.venue_id,
+      tournamentId,
+      tables: [entry?.table_number],
+      reason: 'entry_registered',
+    });
+
     return res.status(201).json({
       success: true,
       data: {
@@ -559,7 +561,9 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
           ? 'Field Is Full. You Are On The Alternates List And Will Be Seated As Seats Open.'
           : seatAssignment
             ? `Registered And Seated At Table ${seatAssignment.table_number}, Seat ${seatAssignment.seat_number}.`
-            : 'Registered.'
+            : unpaidLateSignUp
+              ? 'Registered. Pay At The Cage To Get Your Seat.'
+              : 'Registered.'
       }
     });
   } catch (error) {
@@ -770,6 +774,13 @@ export async function unregisterPlayer(req, res, tournamentId, auth = {}) {
       });
     }
 
+    // Cancelled before the start with the buy-in handed back: a seat voucher is
+    // handed back the same way, so the player can use it again.
+    const seatVoucher = entry.metadata?.cross_venue_settlement?.voucher_code;
+    if (seatVoucher && isPreStart(tournament.status) && !keepBuyIn) {
+      await releaseVoucher(getSupabase(), { tournament: { id: tournamentId, venue_id: tournament.venue_id }, voucherCode: seatVoucher, entryId: entry.id });
+    }
+
     // Reverse any tournament entry comp awarded for this cancelled entry so
     // repeated register -> cancel -> register cycles cannot farm comps.
     try {
@@ -786,48 +797,11 @@ export async function unregisterPlayer(req, res, tournamentId, auth = {}) {
       console.warn('[entries.js] Tournament comp reversal skipped:', compVoidErr?.message || compVoidErr);
     }
 
-    // A cancellation can free a spot in a previously full field. Promote the
-    // longest-waiting alternate: before the start there are no tables yet, so
-    // they simply become 'registered' and get a seat at the draw; during a
-    // running tournament they are seated at a random open seat immediately.
-    let promotedAlternate = null;
-    try {
-      if (['scheduled', 'registering', 'registration'].includes(tournament.status)) {
-        const { data: alternates, error: alternatesErr } = await getSupabase()
-          .from('commander_tournament_entries')
-          .select('id, player_name, registered_at, created_at')
-          .eq('tournament_id', tournamentId)
-          .eq('status', 'alternate')
-          .order('registered_at', { ascending: true, nullsFirst: false })
-          .order('created_at', { ascending: true })
-          .limit(1);
-        if (alternatesErr) throw alternatesErr;
-        const next = alternates && alternates[0];
-        if (next) {
-          const { data: flipped, error: flippedErr } = await getSupabase()
-            .from('commander_tournament_entries')
-            .update({ status: 'registered' })
-            .eq('id', next.id)
-            .eq('status', 'alternate')
-            .select()
-            .maybeSingle();
-          if (flippedErr) throw flippedErr;
-          if (flipped) promotedAlternate = flipped;
-        }
-      } else if (tournament.status === 'running') {
-        const { data: fullTournament, error: fullTournamentErr } = await getSupabase()
-          .from('commander_tournaments')
-          .select('*')
-          .eq('id', tournamentId)
-          .maybeSingle();
-        if (fullTournamentErr) throw fullTournamentErr;
-        if (fullTournament) {
-          promotedAlternate = await promoteNextAlternate(getSupabase(), fullTournament);
-        }
-      }
-    } catch (altErr) {
-      console.warn('[entries.js] Alternate promotion after cancel failed:', altErr.message);
-    }
+    // A cancellation opens a place. The Tournament Director fills it from the
+    // alternates list (owner ruling 2026-12-23); nobody moves up by themselves.
+    const waiting = entry.status !== 'alternate' && auth.staff
+      ? await alternatesWaiting(getSupabase(), tournamentId)
+      : undefined;
 
     const staffActor = auth.staff || linkedStaff;
     if (staffActor) {
@@ -852,19 +826,11 @@ export async function unregisterPlayer(req, res, tournamentId, auth = {}) {
       broadcastTableSync({ venueId: tournament.venue_id, tournamentId, tableNumber: vacatedTable, reason: 'cage_unregister' });
     }
 
-    const promoted = promotedAlternate ? {
-      id: promotedAlternate.id,
-      entry_id: promotedAlternate.id,
-      player_name: promotedAlternate.player_name,
-      table_number: promotedAlternate.table_number,
-      seat_number: promotedAlternate.seat_number
-    } : undefined;
     return res.status(200).json({
       success: true,
       message: 'Player Unregistered',
       refund,
-      promoted_alternate: promoted,
-      data: { message: 'Registration Cancelled', refund, buy_in_kept: keepBuyIn, promoted_alternate: promoted },
+      data: { message: 'Registration Cancelled', refund, buy_in_kept: keepBuyIn, alternates_waiting: waiting },
     });
   } catch (error) {
       try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }

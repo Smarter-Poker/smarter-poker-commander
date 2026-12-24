@@ -199,3 +199,14 @@
   .root .config { padding:8px; }
   .root .config > div { padding:10px; }
 }
+
+@media screen and (max-width: 379px) {
+  .root .nav { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .root .nav button, .root .nav button:first-child {
+    flex-direction: row;
+    font-size: .8125rem;
+    gap: 6px;
+    padding: 6px 4px;
+  }
+  .root .metrics .stat:last-child:nth-child(odd) { grid-column: 1 / -1; }
+}

@@ -17,12 +17,13 @@
  *    with the jackpot's name. Drops made before that change wrote no row; the
  *    report says from which day they are itemized (itemized_since) rather
  *    than inventing them.
- * A progressive payout also wrote a cage row (promo-payout:bbj:...). Its
- * ledger row names that cage row (Cage Ref), so the money is counted once:
- * from the cage row (which knows about a void), or from the ledger row when
- * the cage row was never written.
+ * A progressive payout also wrote cage rows (promo-payout:bbj:..., one per
+ * recipient since 2026-12-23). Its ledger row names them (Cage Ref), so the
+ * money is counted once: from the cage rows (which know about a void), and
+ * from the ledger row for any part with no cage row.
  */
 import { cageKeyFromNotes, jackpotIdFromPoolKey } from './progressiveJackpotLedger';
+import { splitPayoutBase } from './splitPayoutKey';
 import { extractProofPhotoTag } from './handScore';
 
 /**
@@ -288,12 +289,18 @@ export function buildPromotionsLedger({
   const sumProgressive = (types) => round2(progressive.filter((e) => types.includes(e.entry_type)).reduce((s, e) => s + (Number(e.amount_cents) || 0), 0) / 100);
   const progressiveDrops = sumProgressive(['drop']);
   const progressiveAdjust = sumProgressive(['adjust', 'reset']);
-  // A progressive payout's money is its cage row when that row exists (in
-  // any state, since a voided one gave the money back); else its own amount.
-  const cageKeys = new Set(payouts.map((p) => String(p.idempotency_key || '').replace(/^promo-payout:/, '')));
+  // A progressive payout's money is its cage rows (in any state, since a
+  // voided one gave the money back): one row, or one per recipient for a bad
+  // beat jackpot (`<key>:loser|winner|table`, since 2026-12-23). Whatever part
+  // of the payout has no cage row is counted from its own amount.
+  const cageCents = new Map();
+  for (const p of payouts) {
+    const base = splitPayoutBase(String(p.idempotency_key || '').replace(/^promo-payout:/, ''));
+    cageCents.set(base, (cageCents.get(base) || 0) + Math.round((Number(p.amount) || 0) * 100));
+  }
   const progressivePaidWithoutCage = round2(progressive
-    .filter((e) => e.entry_type === 'payout' && !cageKeys.has(cageKeyFromNotes(e.notes)))
-    .reduce((s, e) => s + (Number(e.amount_cents) || 0), 0) / 100);
+    .filter((e) => e.entry_type === 'payout')
+    .reduce((s, e) => s + Math.max(0, (Number(e.amount_cents) || 0) - (cageCents.get(cageKeyFromNotes(e.notes)) || 0)), 0) / 100);
   const awardsPaid = awards.filter((a) => a.paid_at && a.status === 'paid' && inRange(a.paid_at, startIso, endIso));
   const awardsVoided = awards.filter((a) => a.status === 'void' && inRange(a.metadata?.updated_at || a.created_at, startIso, endIso));
   const heldProgressive = round2(jackpots.filter((j) => String(j.status || 'active').toLowerCase() === 'active').reduce((s, j) => s + (Number(j.current_amount) || 0), 0));

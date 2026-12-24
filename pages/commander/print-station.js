@@ -104,6 +104,7 @@ import {
 import { generateQrSvg } from '../../src/lib/commander/qrSvg';
 import { routeThermalPrintJobWithFailover } from '../../src/lib/commander/tournamentOperationsWave6';
 import { evaluatePrinterFleetHealth } from '../../src/lib/commander/tournamentOperationsWave8';
+import { isReportable } from '../../src/lib/commander/w2gRules';
 
 const PrintStationPosControls = dynamic(
   () => import('../../src/components/commander/print/PrintStationPosControls'),
@@ -458,7 +459,7 @@ export function buildPayoutComplianceSlipHtml(data = {}) {
   const grossPayout = Number(data.gross_payout ?? data.payout_amount ?? 0);
   const totalBuyin = Number(data.buyin_amount ?? data.wager ?? 0);
   const netProfit = Math.max(0, grossPayout - totalBuyin);
-  const w2gRequired = netProfit > 5000;
+  const w2gRequired = isReportable('tournament_win', netProfit);
   const withheld = Number(data.federal_withheld || 0);
   const netDisbursement = Math.max(0, grossPayout - withheld);
   const stamp = data.timestamp ? new Date(data.timestamp) : new Date();
@@ -1440,13 +1441,24 @@ export default function PrintStation() {
         }
         if (attemptedRef.current.has(job.id)) continue;
         attemptedRef.current.add(job.id);
-        const ok = await printJob(job, { silent: true });
+        // One job that fails must not stop the ones behind it. A throw here
+        // used to leave autoBusyRef set, so nothing printed by itself again
+        // until the page was reloaded, with nothing on the screen (2026-12-24).
+        let ok;
+        try {
+          ok = await printJob(job, { silent: true });
+        } catch (err) {
+          console.error('[print-station] automatic print failed', job.id, err?.message || err);
+          if (mountedRef.current) {
+            setToast({ type: 'error', text: `Automatic Print Failed For ${job.title || 'A Print Job'}. Print It From The Queue` });
+          }
+          continue;
+        }
         if (ok === 'manual') continue;
         if (!ok) break;
         await new Promise(resolve => setTimeout(resolve, 900));
       }
-      autoBusyRef.current = false;
-    })();
+    })().finally(() => { autoBusyRef.current = false; });
   }, [autoPrint, followMeHold, popupBlocked, queued, printJob]);
 
   const toggleAutoPrint = () => {
@@ -3290,7 +3302,7 @@ export default function PrintStation() {
                         Router-Connected Star TSP100III (Port 9100): Keep Club Commander Desktop Running To Scan Your Router And Print Directly From This Browser.
                       </p>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0 sm:shrink-0">
                       <SatinButton
                         variant="primary"
                         size="sm"
@@ -3904,7 +3916,7 @@ export default function PrintStation() {
           const buyinVal = Number(payoutSlipForm.buyin_amount || 0);
           const withheldVal = Number(payoutSlipForm.federal_withheld || 0);
           const netVal = Math.max(0, grossVal - buyinVal);
-          const w2gFlag = netVal > 5000;
+          const w2gFlag = isReportable('tournament_win', netVal);
           return (
               <form onSubmit={(e) => handlePrintTournamentThermalSlip('payout_w2g_slip', e)} className="space-y-4">
                 <div className="flex items-center justify-between">
@@ -4232,7 +4244,7 @@ export default function PrintStation() {
           const grossVal = Number(expressPassForm.gross_payout || 0);
           const buyinVal = Number(expressPassForm.buyin_amount || 0);
           const netVal = Math.max(0, grossVal - buyinVal);
-          const w2gFlag = netVal > 5000;
+          const w2gFlag = isReportable('tournament_win', netVal);
           const previewCode = expressPassForm.pass_code.trim() || 'PAY-PREVIEW';
           let previewQrUrl = '';
           try {

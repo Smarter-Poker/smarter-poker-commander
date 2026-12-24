@@ -115,6 +115,7 @@ describe('floor sandbox workflow (in-memory room)', () => {
       'Open a must-move feeder on Sandbox Table 2', 'Assign Sandbox Dealer One to table 1', 'Advance the dealer rotation',
       'Create, claim and resolve a floor call', 'Must-move Sandbox Seat One from the feeder to the main game',
       'Unseat the sandbox card', 'Verify table tablet QR scan-in and unseat (tablet_qr_and_verify)',
+      'Verify dealer badge scan-in (dealer_scan_check)',
       'Close both games and release the tables', 'Return the dealers',
       'Verify the sandbox is back at its starting state',
     ]);
@@ -139,6 +140,24 @@ describe('floor sandbox workflow (in-memory room)', () => {
     expect(room.state.writes).toContain('DELETE /api/commander/dealer/device-token');
     expect(room.state.writes).toContain('POST /api/commander/tables/maintenance');
     expect(room.state.writes).toContain('PATCH /api/commander/tables/maintenance');
+  });
+
+  it('fails when a manager badge is refused at a table, the 2026-12-22 fault', async () => {
+    const room = createSandboxRoom({ venueId: VENUE, badgeRefused: true });
+    await expect(runFloorSandbox({ api: room.api, venueId: VENUE, runTag: 'unit-badge' }))
+      .rejects.toThrow(/Check a sandbox staff badge at the table: HTTP 422/);
+  });
+
+  it('fails when a code that belongs to nobody is accepted as a dealer', async () => {
+    const room = createSandboxRoom({ venueId: VENUE, acceptsAnyCode: true });
+    await expect(runFloorSandbox({ api: room.api, venueId: VENUE, runTag: 'unit-nobody' }))
+      .rejects.toThrow(/An unknown code was not refused as a dealer: HTTP 200/);
+  });
+
+  it('fails when a refused dealer scan leaves no record', async () => {
+    const room = createSandboxRoom({ venueId: VENUE, refusalNotRecorded: true });
+    await expect(runFloorSandbox({ api: room.api, venueId: VENUE, runTag: 'unit-unrecorded' }))
+      .rejects.toThrow(/A refused dealer scan was not recorded in the audit trail/);
   });
 
   it('completes tablet_qr_and_verify cleanly on Texas zero-balance sandbox rooms without writing timed sessions', async () => {

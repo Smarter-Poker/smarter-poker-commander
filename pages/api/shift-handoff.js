@@ -877,7 +877,7 @@ async function acknowledgeHandoff(req, res, staff) {
     // SH-P0-4: a duplicate Acknowledge is a 409 Conflict, checked after the PIN
     // so the one who signed can be told so.
     if (target.status !== 'pending') {
-      return answerSignedHandoff(res, supabase, target.venue_id, handoff_id, verifiedIncomingId);
+      return await answerSignedHandoff(res, supabase, target.venue_id, handoff_id, verifiedIncomingId);
     }
 
     const { data: handoff, error } = await supabase
@@ -897,7 +897,7 @@ async function acknowledgeHandoff(req, res, staff) {
     if (error) throw error;
 
     // Atomic race protection: if another terminal acknowledged simultaneously, return 409 (never fake 200!)
-    if (!handoff) return answerSignedHandoff(res, supabase, target.venue_id, handoff_id, verifiedIncomingId);
+    if (!handoff) return await answerSignedHandoff(res, supabase, target.venue_id, handoff_id, verifiedIncomingId);
 
     await recordStaffAction({
       staff,

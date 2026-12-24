@@ -16,6 +16,7 @@ import { canAccessRoute, normalizeTier } from './tierConfig';
 import { canRoleAccessRoute } from './roleAccess';
 import {
   readDeviceRevocationState,
+  invalidateDeviceRevocationCache,
   isDeviceCredentialRevoked,
   parseHeartbeatDeviceId,
   DEVICE_CREDENTIAL_TTL_MS,
@@ -131,6 +132,7 @@ export async function dismissFloorAttentionAlerts(sb, venueId, alertIds, staff =
       .insert({ venue_id: venueId, desk_customization: nextDesk });
     if (insErr) throw insErr;
   }
+  invalidateDeviceRevocationCache(venueId);
 
   return { dismissed: cleanIds.length, total_dismissed: Object.keys(pruned).length };
 }

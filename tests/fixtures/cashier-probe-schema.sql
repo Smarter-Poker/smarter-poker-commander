@@ -15,9 +15,11 @@ ALTER TABLE public.commander_members
   ALTER COLUMN id SET DEFAULT gen_random_uuid(),
   ADD COLUMN qr_code text, ADD COLUMN member_type text, ADD COLUMN membership_active boolean,
   ADD COLUMN membership_expires_at timestamptz, ADD COLUMN comp_balance numeric DEFAULT 0,
-  ADD COLUMN test_batch text, ADD COLUMN user_id uuid;
+  ADD COLUMN test_batch text, ADD COLUMN user_id uuid,
+  -- Read by the expired-ID stop on every Title 31 cash write (production: text, date).
+  ADD COLUMN id_type text, ADD COLUMN id_expiry date;
 ALTER TABLE public.commander_venue_settings
-  ADD COLUMN desk_customization jsonb DEFAULT '{}', ADD COLUMN sms_notifications_enabled boolean,
+  ADD COLUMN desk_customization jsonb DEFAULT '{}', ADD COLUMN club_logo_url text, ADD COLUMN sms_notifications_enabled boolean,
   ADD COLUMN push_notifications_enabled boolean, ADD COLUMN hard_stop_enabled boolean,
   ADD COLUMN updated_at timestamptz, ADD COLUMN updated_by uuid;
 ALTER TABLE public.commander_day_closes ADD COLUMN id uuid DEFAULT gen_random_uuid(), ADD COLUMN totals jsonb;
@@ -50,7 +52,11 @@ CREATE TABLE public.commander_tournaments (
   tournament_type text, buyin_amount numeric, buyin_fee numeric, starting_chips integer, scheduled_start timestamptz,
   status text, settings jsonb, parent_tournament_id uuid, rebuy_amount numeric, addon_amount numeric, bounty_amount numeric,
   guaranteed_pool numeric, actual_prizepool numeric, payout_structure jsonb, paying_places integer, final_payouts jsonb,
-  leaderboard_id uuid, actual_start timestamptz, ended_at timestamptz
+  leaderboard_id uuid, actual_start timestamptz, ended_at timestamptz,
+  -- What the rebuy and add-on routes read (cashierProbeCharges.mjs, 2026-12-22).
+  allows_rebuys boolean DEFAULT false, rebuy_chips integer, max_rebuys integer, rebuy_end_level integer,
+  current_level integer DEFAULT 0, blind_structure jsonb, allows_addon boolean DEFAULT false, addon_chips integer,
+  addon_at_break integer
 );
 CREATE TABLE public.profiles (id uuid PRIMARY KEY, display_name text);
 -- The columns and the payout_status CHECK the payout and pay routes use, as in production.
@@ -59,14 +65,17 @@ CREATE TABLE public.commander_tournament_entries (
   status text, metadata jsonb, player_id uuid REFERENCES public.profiles, player_name text, finish_position integer,
   rebuy_count integer DEFAULT 0, addon_taken boolean DEFAULT false, total_invested numeric, bounty_winnings numeric NOT NULL DEFAULT 0,
   payout_amount numeric, payout_position integer, payout_status text CHECK (payout_status IN ('paid','unpaid','voided')),
-  paid_at timestamptz, paid_by uuid
+  paid_at timestamptz, paid_by uuid,
+  -- What commander_txn_tournament_rebuy / _addon and commander_adopt_live_entry write.
+  current_chips integer, table_number integer, seat_number integer
 );
 CREATE TABLE public.commander_member_comp_log (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), venue_id integer, type text, amount numeric, created_at timestamptz DEFAULT now()
 );
 CREATE TABLE public.commander_audit_logs (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), venue_id integer, staff_id uuid, user_id uuid, actor_type text, action text,
-  action_category text, target_type text, target_id text, metadata jsonb, created_at timestamptz DEFAULT now()
+  action_category text, target_type text, target_id text, metadata jsonb, chain_seq bigint, entry_hash text,
+  created_at timestamptz DEFAULT now()
 );
 CREATE TABLE public.commander_staff (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), venue_id integer REFERENCES public.poker_venues, role text,
@@ -74,6 +83,80 @@ CREATE TABLE public.commander_staff (
 );
 CREATE TABLE public.commander_games (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), venue_id integer);
 CREATE TABLE public.commander_subscriptions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), venue_id integer);
+CREATE TABLE public.commander_self_exclusions (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  player_id uuid,
+  member_id uuid,
+  venue_id integer,
+  exclusion_type text NOT NULL DEFAULT 'self_exclusion',
+  exclusion_status text DEFAULT 'active',
+  scope text NOT NULL DEFAULT 'venue',
+  reason text,
+  duration_days integer,
+  expires_at timestamptz,
+  lifted_at timestamptz,
+  lifted_by uuid,
+  acknowledged boolean DEFAULT false,
+  created_at timestamptz DEFAULT now()
+);
+CREATE TABLE public.commander_spending_limits (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  player_id uuid,
+  member_id uuid,
+  daily_limit numeric,
+  weekly_limit numeric,
+  monthly_limit numeric,
+  session_limit numeric,
+  loss_limit numeric,
+  session_duration_limit integer,
+  time_limit_hours numeric,
+  enabled boolean DEFAULT true,
+  alerts_enabled boolean DEFAULT true,
+  cooling_off_enabled boolean DEFAULT false,
+  created_at timestamptz DEFAULT now(),
+  updated_at timestamptz DEFAULT now()
+);
+CREATE TABLE public.commander_floor_calls (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  venue_id integer NOT NULL REFERENCES public.poker_venues,
+  table_number integer NOT NULL DEFAULT 0,
+  reason text NOT NULL,
+  description text,
+  priority text DEFAULT 'normal',
+  status text DEFAULT 'pending',
+  called_by text,
+  responded_by uuid,
+  responded_at timestamptz,
+  resolved_at timestamptz,
+  resolution text,
+  urgent_alert_stage smallint NOT NULL DEFAULT 0,
+  created_at timestamptz DEFAULT now()
+);
+CREATE TABLE public.commander_player_boxes (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  venue_id integer NOT NULL REFERENCES public.poker_venues,
+  member_id uuid,
+  box_number text NOT NULL,
+  holder_name text NOT NULL,
+  deposit_balance_cents bigint NOT NULL DEFAULT 0,
+  status text NOT NULL DEFAULT 'active',
+  opened_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (venue_id, box_number)
+);
+CREATE TABLE public.commander_activity_log (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  venue_id integer,
+  table_number integer,
+  member_id uuid,
+  actor_id uuid,
+  actor_name text,
+  event_type text NOT NULL,
+  message text NOT NULL,
+  detail text,
+  metadata jsonb,
+  created_at timestamptz DEFAULT now()
+);
 GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
 REVOKE ALL ON public.commander_card_time_receipts, public.commander_cashier_memberships FROM service_role;
 GRANT SELECT ON public.commander_card_time_receipts TO service_role;

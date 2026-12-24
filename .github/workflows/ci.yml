@@ -320,12 +320,15 @@ jobs:
           bash scripts/ci/test-tournament-operations.sh
           bash scripts/ci/test-tournament-prereg-atomic.sh
           bash scripts/ci/test-cash-rows-carry-member.sh
+          bash scripts/ci/test-prereg-buyin-legs.sh
+          bash scripts/ci/test-player-visit-close.sh
           bash scripts/ci/test-seeding-adopts-live-entry.sh
           bash scripts/ci/test-cashier-drawers.sh
           bash scripts/ci/test-mystery-chests.sh
           bash scripts/ci/test-home-announcements.sh
           bash scripts/ci/test-r5-rg-rls-and-indexes.sh
           bash scripts/ci/test-cashier-settlement.sh
+          bash scripts/ci/test-session-settlement.sh
           bash scripts/ci/test-cashier-probe.sh
           bash scripts/ci/test-membership-lifecycle.sh
           bash scripts/ci/test-reward-loyalty.sh
@@ -471,7 +474,7 @@ jobs:
       - name: Install
         run: npm install --legacy-peer-deps
       - name: Install Chromium and WebKit
-        run: npx playwright install --with-deps chromium webkit
+        run: bash scripts/ci/install-playwright-browsers.sh chromium webkit
       - name: Download shared Next.js production build
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:

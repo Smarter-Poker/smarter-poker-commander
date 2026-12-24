@@ -539,7 +539,9 @@ export default async function handler(req, res) {
         }
       }
 
-      // Award XP for joining waitlist (5 XP) - non-blocking
+      // Award XP for joining waitlist (5 XP) - non-blocking. Only a visit that is
+      // already open earns it: joining a list, often from home, is not arriving,
+      // and the session it used to open was read as play and never closed.
       if (effectivePlayerId) {
         try {
           const XP_FOR_WAITLIST_JOIN = 5;
@@ -565,16 +567,6 @@ export default async function handler(req, res) {
               })
               .eq('id', existingSession.id);
             if (updSessErr) console.warn('Waitlist XP session update warning:', updSessErr?.message || updSessErr);
-          } else {
-            const { error: insSessErr } = await getSupabase()
-              .from('commander_player_sessions')
-              .insert({
-                venue_id,
-                player_id: effectivePlayerId,
-                check_in_at: new Date().toISOString(),
-                metadata: { xp_earned: XP_FOR_WAITLIST_JOIN }
-              });
-            if (insSessErr) console.warn('Waitlist XP session insert warning:', insSessErr?.message || insSessErr);
           }
         } catch { /* XP tracking non-critical */ }
       }

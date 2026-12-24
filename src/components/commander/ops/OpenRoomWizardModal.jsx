@@ -167,7 +167,7 @@ export function evaluateDealerReadiness({
 
   for (const d of rawDealers) {
     if (!d || typeof d !== 'object') continue;
-    if (d.is_active === false) continue;
+    if (d.is_active === false || d.in_rotation_pool === false) continue;
     const status = String(d.current_status || 'available').trim().toLowerCase();
     if (INACTIVE_DEALER_STATUSES.has(status)) continue;
     const id = String(d.id || d.dealer_id || '').trim();

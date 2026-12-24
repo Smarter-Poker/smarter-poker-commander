@@ -656,6 +656,7 @@ export default function MemberDetailPanel({
     onUpdate,
     onPrepareIdCapture,
     onReleaseFaceReader,
+    onOpenIdScanner = null,
     onNavigate,
     onPrintCard,
     onReplaceLostCard = null,
@@ -2444,6 +2445,8 @@ export default function MemberDetailPanel({
                 idType={activeMember.id_type || 'drivers_license'}
                 onClose={() => setShowIdCapture(false)}
                 onComplete={handleIdCaptureComplete}
+                onUseHardwareScanner={typeof onOpenIdScanner === 'function' ? () => onOpenIdScanner(activeMember) : undefined}
+                onEnterByHand={typeof onOpenIdScanner === 'function' ? () => onOpenIdScanner(activeMember) : startEdit}
                 onReleaseFaceReader={onReleaseFaceReader}
             />
         </div>

@@ -98,8 +98,7 @@ describe('Phase 36: tournament entries security & public PNM feed hardening', ()
     const entriesSrc = read('pages/api/tournaments/[id]/entries.js');
     expect(entriesSrc).toContain('memberId: isStaffCaller ? (req.body?.member_id || null) : null');
     expect(entriesSrc).toContain("if (!applyRateLimit(req, res, LIMITS.read)) return;");
-    expect(entriesSrc).toContain("['scheduled', 'registration', 'registering', 'running', 'paused', 'break']");
-    expect(entriesSrc).toContain('tournament.late_reg_open === false');
+    expect(entriesSrc).toContain('registrationRefusal(tournament)');
     expect(entriesSrc).toMatch(/tournament\.settings\?\.is_test_data === true|isPublicTournamentRow/);
     expect(entriesSrc).toMatch(/tournament\.poker_venues\.is_suppressed === true|isPublicTournamentRow/);
   });

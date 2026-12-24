@@ -181,7 +181,7 @@ async function installDisplaysHubFixtures(context: BrowserContext, baseURL: stri
 
 test('Displays hub fleet telemetry, force reload, emergency override, portrait toggle, audio toggles, slides, and embed snippet', async ({ page, context, baseURL }) => {
   const { writes } = await installDisplaysHubFixtures(context, baseURL);
-  await page.goto('/commander/displays');
+  await page.goto('/commander/displays?advanced=1');
 
   // Fleet telemetry badges + resolution
   await expect(page.getByRole('paragraph').filter({ hasText: 'Main Rail TV' }).first()).toBeVisible({ timeout: 60000 });
@@ -365,7 +365,7 @@ const slideVideo = Buffer.from('GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYEC
 
 test('Slide editor previews local video, persists drag order and plays it on Promotions TV', async ({ page, context, baseURL }) => {
   const { writes } = await installDisplaysHubFixtures(context, baseURL);
-  await page.goto('/commander/displays');
+  await page.goto('/commander/displays?advanced=1');
   const editor = page.locator('#display-slides');
   const add = editor.getByRole('button', { name: 'Add Custom Slide' });
   const save = editor.getByRole('button', { name: 'Save Custom Slide' });

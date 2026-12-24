@@ -57,6 +57,7 @@ import {
   computeLivePaceDriftAndOverflow,
   evaluateBubbleProtectionAndVipAlerts,
 } from '../../../lib/commander/tournamentAnalytics';
+import { cashGamesForBustOffer, liveCashGamesUrl } from '../../../lib/commander/bustCashGames';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
 
 const TENDER_OPTIONS = CASH_TX_PAYMENT_METHOD_OPTIONS;
@@ -877,7 +878,7 @@ export function TdPayoutsWave4Section({
                 value={t.type}
                 onChange={(e) => setTenders((prev) => prev.map((row, i) => (i === idx ? { ...row, type: e.target.value } : row)))}
                 aria-label={`Payout Tender Method ${idx + 1}`}
-                className="col-span-4 px-2.5 py-2 rounded-lg bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
+                className="col-span-6 sm:col-span-4 min-w-0 max-sm:min-h-11 px-2.5 py-2 rounded-lg bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
               >
                 {TENDER_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -891,7 +892,7 @@ export function TdPayoutsWave4Section({
                 onChange={(e) => setTenders((prev) => prev.map((row, i) => (i === idx ? { ...row, amount: e.target.value } : row)))}
                 placeholder="Amount ($)"
                 aria-label={`Payout Tender Amount ${idx + 1}`}
-                className="col-span-4 px-2.5 py-2 rounded-lg bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
+                className="col-span-6 sm:col-span-4 min-w-0 max-sm:min-h-11 px-2.5 py-2 rounded-lg bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
               />
               <input
                 type="text"
@@ -899,7 +900,7 @@ export function TdPayoutsWave4Section({
                 onChange={(e) => setTenders((prev) => prev.map((row, i) => (i === idx ? { ...row, reference: e.target.value } : row)))}
                 placeholder="Check / Wire Ref"
                 aria-label={`Payout Tender Reference ${idx + 1}`}
-                className="col-span-3 px-2.5 py-2 rounded-lg bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
+                className="col-span-9 sm:col-span-3 min-w-0 max-sm:min-h-11 px-2.5 py-2 rounded-lg bg-[#0D192E] border border-[#1E3A5F] text-xs text-[#F2F7FF]"
               />
               <SatinButton
                 size="sm"
@@ -907,7 +908,7 @@ export function TdPayoutsWave4Section({
                 disabled={tenders.length <= 1}
                 onClick={() => setTenders((prev) => prev.filter((_, i) => i !== idx))}
                 aria-label="Remove Tender Line"
-                className="col-span-1 px-0 py-2 flex items-center justify-center"
+                className="col-span-3 sm:col-span-1 min-w-0 max-sm:min-h-11 px-0 py-2 flex items-center justify-center"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </SatinButton>
@@ -1769,20 +1770,22 @@ export function TdPlayersBustCashBridgeDialog({
   onToast,
 }) {
   const [cashGames, setCashGames] = useState([]);
+  const [cashGamesFailed, setCashGamesFailed] = useState(false);
   const [joiningGameKey, setJoiningGameKey] = useState(null);
 
   useEffect(() => {
     const vid = venueId || tournament?.venue_id;
     if (!open || !vid) return undefined;
     const ctrl = new AbortController();
-    commanderFetch(`/api/commander/games?venue_id=${encodeURIComponent(vid)}`, { signal: ctrl.signal })
-      .then((r) => (r.ok ? readJson(r) : null))
-      .then((j) => {
-        if (ctrl.signal.aborted || !j?.success) return;
-        const d = apiData(j);
-        setCashGames(asArray(d.games || d));
+    commanderFetch(liveCashGamesUrl(vid), { signal: ctrl.signal })
+      .then(async (r) => {
+        const j = await readJson(r);
+        if (ctrl.signal.aborted) return;
+        const failed = apiFailed(r, j);
+        setCashGamesFailed(failed);
+        if (!failed) setCashGames(cashGamesForBustOffer(asArray(apiData(j).games)));
       })
-      .catch(() => {});
+      .catch(() => { if (!ctrl.signal.aborted) setCashGamesFailed(true); });
     return () => ctrl.abort();
   }, [open, venueId, tournament?.venue_id]);
 
@@ -1920,7 +1923,7 @@ export function TdPlayersBustCashBridgeDialog({
         </div>
         {asArray(offer.recommended_cash_games).length === 0 ? (
           <p className="text-xs text-[#A9BDD1] p-2.5 rounded-lg bg-[#0A1829] border border-[#1E3A5F]">
-            No Live Cash Games Currently Running
+            {cashGamesFailed ? 'Could Not Load Live Cash Games' : 'No Live Cash Games Currently Running'}
           </p>
         ) : asArray(offer.recommended_cash_games).map((g, idx) => {
           const key = `${g.game_type}-${g.stakes}`;

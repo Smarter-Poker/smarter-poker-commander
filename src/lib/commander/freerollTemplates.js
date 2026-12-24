@@ -704,7 +704,7 @@ export function evaluateQualification(freeroll, entry = {}) {
     isQualified = hits >= minHits;
     progressPercent = Math.min(100, Math.round((hits / minHits) * 100));
   } else if (qType === 'vip_tier' || qType === 'new_player') {
-    isQualified = Boolean(entry.is_qualified || entry.custom_value || hours >= threshold);
+    isQualified = Boolean(entry.is_qualified || entry.custom_value || (threshold > 0 && hours >= threshold));
     progressPercent = isQualified ? 100 : threshold > 0 ? Math.min(100, Math.round((hours / threshold) * 100)) : 0;
   } else {
     // custom

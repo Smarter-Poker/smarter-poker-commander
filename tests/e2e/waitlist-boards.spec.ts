@@ -22,6 +22,20 @@ const unlinkedTable = { ...tables[5], id: 'table-independent', current_game_id: 
 const chainMain = { id: mainTable.current_game_id, table_number: 7 };
 const chainFeeder = { id: tables[5].current_game_id, table_number: 6, is_must_move: true, parent_game_id: chainMain.id, move_target_game_id: chainMain.id };
 
+// Game name and stakes are drop-downs; a name or stakes on neither list goes in through its custom entry.
+async function nameGame(scope: Page | Locator, name: string, stakes: string) {
+  for (const [list, own, value] of [['Game Name', 'Custom Game Name', name], ['Stakes', 'Custom Stakes', stakes]]) {
+    const select = scope.getByLabel(list, { exact: true });
+    await expect(select).toBeVisible();
+    const offered = await select.locator('option').evaluateAll(all => all.map(option => (option as HTMLOptionElement).value));
+    if (offered.includes(value)) await select.selectOption(value);
+    else {
+      await select.selectOption('::custom');
+      await scope.getByLabel(own, { exact: true }).fill(value);
+    }
+  }
+}
+
 function entry(id: string, player_name: string, game: string, position: number, status = 'waiting') {
   const [game_type, stakes] = game.split(' ');
   const now = new Date().toISOString();
@@ -312,7 +326,8 @@ for (const [width, height] of [[1920, 1080], [768, 1024], [390, 844]]) {
     await page.getByRole('button', { name: /^Next (waitlist )?page$/i }).click();
     await expect(firstCard).toBeHidden();
     await expect(call).toContainText('Alex J.');
-    await expect(page.getByText(/^next up$/i)).toHaveCount(0);
+    // Other pages wait behind the one on show, out of sight and out of the reading order.
+    await expect(page.locator('[data-queue-page="shown"]').getByText(/^next up$/i)).toHaveCount(0);
     expect((await bounds(qr)).y).toBeCloseTo(q.y, 0);
     expect(state.writes).toEqual([]);
     expect(state.errors).toEqual([]);
@@ -354,6 +369,56 @@ test('the announcements enter from the right and travel left without moving deal
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect.poll(() => ticker.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0);
   await expect(ticker.getByLabel('Room Announcement', { exact: true })).toContainText(notice);
+});
+
+test('turning the page of queues draws nothing new and never disturbs the announcements', async ({ page, context, baseURL }) => {
+  await page.setViewportSize({ width: 960, height: 540 });
+  const labels = [...games, 'NLH 10/20', 'PLO 5/10', 'STUD 5/10'];
+  await room(page, context, baseURL, labels.flatMap((label, game) => Array.from({ length: 10 }, (_, i) => entry(`turn-${game}-${i}`, `Guest${i + 1} Surname`, label, i + 1))), notice);
+  await page.route('**/api/commander/settings*', route => route.fulfill({ json: { success: true, data: {
+    venue_profile: { id: venueId, name: 'Fixture Poker Room', public_waitlist_available: true },
+    show_player_names_on_display: false, desk_customization: { gameTypes: labels, tickerMessage: notice },
+  } } }));
+  await page.goto('/commander/displays/waitlist?venue_id=' + venueId);
+  const queues = page.getByRole('region', { name: 'Game Queues' });
+  await expect(page.getByText(/^Page 1\/\d+$/)).toBeVisible();
+  await expect(queues.getByRole('article', { name: labels[0], exact: true })).toBeVisible();
+  // Let the first measurement and the fonts settle, so only page turns are watched.
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(1500);
+  const count = await queues.locator('[data-queue-page]').count();
+  expect(count).toBeGreaterThan(2);
+  const turned = await page.evaluate(async () => {
+    const board = document.querySelector('[aria-label="Game Queues"]')!;
+    const lane = document.querySelector('[aria-label="Room Announcements"]')!;
+    const motion = lane.getAnimations({ subtree: true })[0];
+    let rebuilt = 0;
+    const watch = new MutationObserver(list => { rebuilt += list.filter(m => m.type !== 'attributes').length; });
+    watch.observe(board, { childList: true, characterData: true, attributes: true, subtree: true });
+    const shown = () => board.querySelector('[data-queue-page="shown"] article')!.getAttribute('aria-label');
+    const seen = [shown()];
+    const times = [Number(motion.currentTime)];
+    for (let i = 0; i < 3; i += 1) {
+      window.dispatchEvent(new CustomEvent('commander-tv-remote-nav', { detail: { direction: 'next' } }));
+      await new Promise(resolve => setTimeout(resolve, 300));
+      seen.push(shown());
+      times.push(Number(motion.currentTime));
+    }
+    watch.disconnect();
+    const now = lane.getAnimations({ subtree: true });
+    return { seen, times, rebuilt, same: now.length === 1 && now[0] === motion, state: motion.playState,
+      layers: [...board.querySelectorAll('[data-queue-page]')].map(sheet => getComputedStyle(sheet).transform) };
+  });
+  expect(new Set(turned.seen).size).toBeGreaterThan(1);
+  expect(turned.rebuilt).toBe(0);
+  expect(turned.same).toBe(true);
+  expect(turned.state).toBe('running');
+  for (let i = 1; i < turned.times.length; i += 1) expect(turned.times[i] - turned.times[i - 1]).toBeGreaterThan(200);
+  // Each sheet keeps its own layer; without one, every turn repaints the board.
+  expect(turned.layers.every(value => value !== 'none')).toBe(true);
+  // Only the sheet on show can be read or reached.
+  await expect(queues.locator('[data-queue-page="shown"]')).toHaveCount(1);
+  await expect(queues.locator('[data-queue-page="waiting"]:not([inert])')).toHaveCount(0);
 });
 
 test('a public room without an open mobile option has a first-party room-view QR', async ({ page, context, baseURL }) => {
@@ -1300,7 +1365,7 @@ for (const width of [390, 1440]) {
 test('interest lists retain free-form stakes on reload, signup and rename and avoid equivalent duplicates', async ({ page, context, baseURL }) => {
   const entries: ReturnType<typeof entry>[] = [];
   const state = await room(page, context, baseURL, entries);
-  let gameTypes = [...games, 'Mixed::Pot Limit'];
+  let gameTypes = [...games];
   const saves: string[][] = [];
   await page.route(/\/api\/commander\/settings(?:\?|$)/, async route => {
     const request = route.request();
@@ -1324,16 +1389,20 @@ test('interest lists retain free-form stakes on reload, signup and rename and av
     if (!exists) { gameTypes = [...gameTypes, label]; saves.push([...gameTypes]); }
     return route.fulfill({ json: { success: true, data: { game_types: gameTypes, already_open: exists } } });
   });
-  await page.route('**/waitlist/added', route => {
-    if (route.request().method() !== 'PATCH') return route.fallback();
-    Object.assign(entries[0], route.request().postDataJSON());
-    return route.fulfill({ json: { success: true, data: entries[0] } });
+  // A rename is one signed request for the list and everyone on it.
+  await page.route('**/waitlist/rename-game', route => {
+    const body = route.request().postDataJSON();
+    expect(body).toMatchObject({ game_type: 'BIG O', stakes: 'Spread Limit', staff_pin: '4091' });
+    const label = body.new_game_type + '::' + body.new_stakes;
+    gameTypes = gameTypes.map(game => (game === 'BIG O::Spread Limit' ? label : game));
+    saves.push([...gameTypes]);
+    Object.assign(entries[0], { game_type: body.new_game_type, stakes: body.new_stakes });
+    return route.fulfill({ json: { success: true, data: { game_types: gameTypes, label, stakes: body.new_stakes, renamed_waiting: 1, renamed_tables: 0 } } });
   });
   await page.goto('/commander/waitlist/desk');
   const addInterest = async (game: string, stakes: string) => {
     await page.getByRole('button', { name: 'Add Game', exact: true }).click();
-    await page.getByPlaceholder('NLH, PLO, Etc.').fill(game);
-    await page.getByPlaceholder('$1/$3, $2/$5, Etc.').fill(stakes);
+    await nameGame(page.locator('.wl-game-sheet'), game, stakes);
     await expect(page.locator('.wl-dialogs').getByRole('button', { name: 'Add Game', exact: true })).toBeDisabled();
     await page.getByLabel('Staff PIN', { exact: true }).fill('4091');
     await page.locator('.wl-dialogs').getByRole('button', { name: 'Add Game', exact: true }).click();
@@ -1349,9 +1418,9 @@ test('interest lists retain free-form stakes on reload, signup and rename and av
   await form.getByRole('button', { name: 'Add To Waitlist', exact: true }).click();
   await expect.poll(() => state.writes[0]?.body).toMatchObject({ game_type: 'BIG O', stakes: 'Spread Limit' });
   await page.getByRole('button', { name: 'Edit BIG O Spread Limit', exact: true }).click();
-  await expect(page.getByPlaceholder('$1/$3, $2/$5, Etc.')).toHaveValue('Spread Limit');
-  await page.getByPlaceholder('NLH, PLO, Etc.').fill('Mixed');
-  await page.getByPlaceholder('$1/$3, $2/$5, Etc.').fill('Pot Limit');
+  await expect(page.locator('.wl-game-sheet').getByLabel('Stakes', { exact: true })).toHaveValue('Spread Limit');
+  await nameGame(page.locator('.wl-game-sheet'), 'Mixed', 'Pot Limit');
+  await page.locator('.wl-game-sheet').getByLabel('Staff PIN', { exact: true }).fill('4091');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Close Edit Game Modal' })).toHaveCount(0);
   expect(gameTypes).toEqual([...games, 'MIXED::Pot Limit']);
@@ -1374,8 +1443,7 @@ test('desk includes concurrent interest games returned by the signed add operati
   });
   await page.goto('/commander/waitlist/desk');
   await page.getByRole('button', { name: 'Add Game', exact: true }).click();
-  await page.getByPlaceholder('NLH, PLO, Etc.').fill('Omaha');
-  await page.getByPlaceholder('$1/$3, $2/$5, Etc.').fill('3/6');
+  await nameGame(page.locator('.wl-game-sheet'), 'Omaha', '3/6');
   await page.getByLabel('Staff PIN', { exact: true }).fill('4091');
   const add = page.locator('.wl-dialogs').getByRole('button', { name: 'Add Game', exact: true });
   await add.click();
@@ -1399,8 +1467,7 @@ test('desk validates a table start and retains its signed operation through an u
   });
   await page.goto('/commander/waitlist/desk');
   await page.getByRole('button', { name: 'Add Game', exact: true }).click();
-  await page.getByPlaceholder('NLH, PLO, Etc.').fill('Omaha');
-  await page.getByPlaceholder('$1/$3, $2/$5, Etc.').fill('3/6');
+  await nameGame(page.locator('.wl-game-sheet'), 'Omaha', '3/6');
   const table = page.getByPlaceholder('Table Number', { exact: true });
   await table.fill('1.5');
   const add = page.locator('.wl-dialogs').getByRole('button', { name: 'Add Game', exact: true });
@@ -1637,7 +1704,7 @@ test('ten waiting names use the approved readable type and keep hold and call me
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 for (const palette of ['saved-black','standard-navy']) {
-test('Silver Split fills the board with three cash queues and a gold Next Up per game '+palette,async ({page,context,baseURL})=>{
+test('Silver Split fills the board with three cash queues and a silver Next Up per game '+palette,async ({page,context,baseURL})=>{
   await page.setViewportSize({width:960,height:540});
   const labels=['NLH 1/2','NLH 2/5','PLO 1/2'];
   const names=[['Sophia Z.','Ethan B.','Isabella F.'],['Liam O.'],['Ava S.','Noah P.']];
@@ -1671,10 +1738,13 @@ test('Silver Split fills the board with three cash queues and a gold Next Up per
     await expect(card.getByText(/^next up$/i)).toHaveCount(1);
     const next = rows.first().getByText(/^next up$/i);
     await expect(next).toBeVisible();
-    await expect(next).toHaveCSS('color', 'rgb(254, 215, 120)');
-    const medal = await rows.first().getByText('1', { exact: true })
-      .evaluate(rank => getComputedStyle(rank, '::before').backgroundImage);
-    expect(medal).toMatch(/rgb\(255, 218, 121\).*rgb\(214, 153, 56\)/);
+    await expect(next).toHaveCSS('color', 'rgb(220, 232, 245)');
+    // Owner's ruling: no yellow or gold anywhere. Every colour on the row stays neutral or cool.
+    const warm = await rows.first().evaluate((row) => [row, ...row.querySelectorAll('*')]
+      .flatMap((el) => [getComputedStyle(el), getComputedStyle(el, '::before')])
+      .flatMap((s) => [s.color, s.backgroundColor, s.backgroundImage, s.boxShadow, s.borderTopColor, s.borderBottomColor].join(' ').match(/rgba?\([^)]+\)/g) || [])
+      .filter((c) => { const [r, , b] = c.match(/[\d.]+/g)!.map(Number); return r > b + 12; }));
+    expect([...new Set(warm)]).toEqual([]);
     for (let i = 0; i < names[g].length; i++) {
       await expect(rows.nth(i).getByText(String(i + 1), { exact: true })).toBeVisible();
       await expect(rows.nth(i).getByText(names[g][i], { exact: true })).toBeVisible();
@@ -2043,7 +2113,8 @@ test('desk centers title and wait metrics between matching controls', async ({ p
     expect(sizes.offset).toBeLessThan(1);
     expect(sizes.clear).toBe(true);
     expect(sizes.left).toEqual(sizes.right);
-    expect(sizes.left).toMatchObject({ width: 32, height: 36, icon: [18, 18] });
+    // Keys take the 44px touch height on a phone.
+    expect(sizes.left).toMatchObject(width < 640 ? { width: 44, height: 44, icon: [18, 18] } : { width: 32, height: 36, icon: [18, 18] });
     expect(sizes.ratio).toBeCloseTo(0.75, 2);
   }
 });
@@ -2163,7 +2234,7 @@ test('desk excludes batch markers from player notes, hover text and search', asy
   await expect(board.locator('[title*="commander-test-week" i]')).toHaveCount(0);
   await expect(board.getByTitle('Ask for Alex', { exact: true })).toBeVisible();
   await board.locator('.wl-card').first().screenshot({ path: test.info().outputPath('notes.png') });
-  const search = page.getByPlaceholder('Search All Games By Name Or Phone');
+  const search = page.getByLabel('Search Waitlist Players', { exact: true });
   await search.fill('Alex');
   await expect(board).toContainText('Fixture Two');
   await expect(page.getByText(/Fixture One/)).toHaveCount(0);

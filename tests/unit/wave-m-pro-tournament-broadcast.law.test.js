@@ -375,17 +375,15 @@ describe('Wave M.1 — Tournament Pro Math (Overlay Radar, Chip Vault Inventory 
     }
 
     const playersSrc = read('pages/commander/td/[tournamentId]/players.js');
-    expect(playersSrc).toContain('pickNextAlternateToSeat');
-    expect(playersSrc).toContain('Auto-Seat Next Alternate');
-    expect(playersSrc).toContain('Seat Next Alternate');
+    expect(playersSrc).toContain('<AlternatesDesk');
 
     const tablesSrc = read('pages/commander/td/[tournamentId]/tables.js');
     expect(tablesSrc).toContain('calculateOverlayRadar');
-    expect(tablesSrc).toContain('pickNextAlternateToSeat');
-    expect(tablesSrc).toContain('Seat Next Alternate');
+    expect(tablesSrc).toContain('<AlternatesDesk');
 
     const tdIndexSrc = read('pages/commander/td/[tournamentId]/index.js');
     expect(tdIndexSrc).toContain('calculateOverlayRadar');
+    expect(tdIndexSrc).toContain('<AlternatesDesk');
   });
 });
 

@@ -23,7 +23,7 @@ import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { estimateWaitMinutes, venueMinutesPerPosition } from '../../../src/lib/commander/waitEstimate';
 import { expireRemoteHolds, loadRemoteHoldMinutes } from '../../../src/lib/commander/remoteHold';
 import { WAITLIST_FULL_MESSAGE } from '../../../src/lib/commander/venueSettings';
-import { readWaitlistPages } from '../../../src/lib/commander/readWaitlistPages';
+import { nextWaitlistPosition, normalizeStakes } from '../../../src/lib/commander/waitlistPosition';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { resolveAnonKey, SUPABASE_URL_FALLBACK } from '../../../src/lib/supabaseKeys';
 
@@ -74,10 +74,6 @@ export function normalizePublicJoinGames(body = {}) {
     const gt = String(body.game_type || '').trim().toLowerCase();
     const st = String(body.stakes || '').trim();
     return gt && st ? [{ game_type: gt, stakes: st }] : [];
-}
-
-function normalizeStakes(stakes) {
-    return String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
 }
 
 export default async function handler(req, res) {
@@ -261,19 +257,14 @@ export default async function handler(req, res) {
                   continue;
               }
 
-              const { data: sameGameRows, error: sameGameErr } = await readWaitlistPages(() => getSupabase()
-                  .from('commander_waitlist')
-                  .select('id, position, stakes')
-                  .eq('venue_id', venue_id)
-                  .ilike('game_type', game_type)
-                  .in('status', ['waiting', 'called']));
+              const { position, error: sameGameErr } = await nextWaitlistPosition(getSupabase(), {
+                  venueId: venue_id, gameType: game_type, stakes,
+              });
               if (sameGameErr) {
                   console.warn('Public waitlist position scan failed:', sameGameErr?.message || sameGameErr);
                   failedGames.push({ game_type, stakes, code: DATABASE_ERROR.code });
                   continue;
               }
-              const position = sameGameRows.reduce((max, row) =>
-                  normalizeStakes(row.stakes) === normTargetStakes ? Math.max(max, Number(row.position) || 0) : max, 0) + 1;
               const estimated_wait_minutes = estimateWaitMinutes(
                   position,
                   await venueMinutesPerPosition(getSupabase(), venue_id, { gameType: game_type })

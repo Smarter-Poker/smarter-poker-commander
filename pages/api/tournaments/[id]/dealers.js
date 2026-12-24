@@ -31,9 +31,18 @@ import { logAction } from '../../../../src/lib/commander/audit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
+import { dealersInPool } from '../../../../src/lib/commander/dealerPool';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { computeDealerStringRotationAndTokes } from '../../../../src/lib/commander/tournamentAnalytics';
+import { broadcastDealerRotationSync } from '../../../../src/lib/commander/dealerRotationSync';
+import { pickIncomingDealer } from '../../../../src/lib/commander/dealerString';
+import {
+  BREAK_TABLE_BREAK_MINUTES,
+  isBreakTable,
+  sendRelievedDealerToBreak,
+  settleBreakTableBreaks,
+} from '../../../../src/lib/commander/dealerBreakTable';
 
 let _supabase = null;
 function getSupabase() {
@@ -133,7 +142,7 @@ function resolveDealerStringRoster(tournament, rotations = []) {
 async function fetchTournamentTables(supabase, tournamentId) {
   const { data, error } = await supabase
     .from('commander_tables')
-    .select('id, table_number, table_name, status, mode')
+    .select('id, table_number, table_name, status, mode, features')
     .eq('tournament_id', tournamentId)
     .order('table_number', { ascending: true });
 
@@ -190,6 +199,48 @@ async function fetchActiveRotations(supabase, venueId, tables) {
  * duration is recoverable from the row itself instead of a subtraction nobody
  * can see. Returns the rows that were ended.
  */
+/**
+ * Rested dealers who can open a table, longest rested first: active, in the
+ * dealer pool, not dealing anywhere in the room and not off duty.
+ */
+async function readRestedDealers(supabase, venueId) {
+  try {
+    const [rosterRes, openRes] = await Promise.all([
+      supabase
+        .from('commander_dealers')
+        .select('id, name, current_status, break_started_at, is_active')
+        .eq('venue_id', venueId)
+        .eq('is_active', true)
+        .limit(500),
+      supabase
+        .from('commander_dealer_rotations')
+        .select('dealer_id')
+        .eq('venue_id', venueId)
+        .is('ended_at', null)
+        .limit(500),
+    ]);
+    if (rosterRes.error) throw rosterRes.error;
+    if (openRes.error) throw openRes.error;
+    const timedBreaks = await settleBreakTableBreaks(supabase, venueId);
+    const pool = (await dealersInPool(supabase, venueId, rosterRes.data || []))
+      .map((d) => (timedBreaks.has(String(d.id)) ? { ...d, break_ends_at: timedBreaks.get(String(d.id)) } : d));
+    const dealingIds = new Set((openRes.data || []).map((r) => String(r.dealer_id)));
+    const picked = [];
+    for (;;) {
+      const next = pickIncomingDealer({
+        dealers: pool.filter((d) => !picked.some((p) => String(p.id) === String(d.id))),
+        dealingIds,
+      });
+      if (!next) break;
+      picked.push(next);
+    }
+    return picked;
+  } catch (err) {
+    console.warn('[tournaments/dealers] rested dealer read failed:', err?.message || err);
+    return [];
+  }
+}
+
 async function endRotations(supabase, rotations) {
   const endedAt = new Date().toISOString();
   const results = [];
@@ -270,6 +321,8 @@ async function getDealers(req, res, tournament) {
   const supabase = getSupabase();
   const tables = await fetchTournamentTables(supabase, tournament.id);
   const rotations = await fetchActiveRotations(supabase, tournament.venue_id, tables);
+  // Dealers whose break-table break is over come back before the roster is read.
+  const timedBreaks = await settleBreakTableBreaks(supabase, tournament.venue_id);
 
   // Whole roster, so the screen can offer who to bring in.
   const { data: roster, error: rosterErr } = await supabase
@@ -305,6 +358,7 @@ async function getDealers(req, res, tournament) {
       table_number: t.table_number,
       table_name: t.table_name || `Table ${t.table_number}`,
       status: t.status || null,
+      is_break_table: isBreakTable(t),
       current_dealer: current
         ? {
           rotation_id: current.id,
@@ -335,7 +389,8 @@ async function getDealers(req, res, tournament) {
     .filter(d => !assignedDealerIds.has(d.id) && d.current_status === 'on_break')
     .map(d => ({
       id: d.id, name: d.name, employee_id: d.employee_id,
-      minutes_on_break: minutesSince(d.break_started_at)
+      minutes_on_break: minutesSince(d.break_started_at),
+      ...(timedBreaks.has(String(d.id)) ? { break_ends_at: timedBreaks.get(String(d.id)) } : {})
     }));
 
   const clockState = (tournament.settings || {}).clock_state || {};
@@ -362,6 +417,7 @@ async function getDealers(req, res, tournament) {
         on_break: !!clockState.on_break
       },
       down_time_limit_minutes: downTimeLimit,
+      break_table_minutes: BREAK_TABLE_BREAK_MINUTES,
       tables: shaped,
       available_dealers: available,
       on_break_dealers: onBreak,
@@ -438,7 +494,7 @@ async function pushDealers(req, res, tournament, staff) {
     if (seedRoster.length === 0) {
       const { data: venueDealers, error: vdErr } = await supabase
         .from('commander_dealers')
-        .select('id, name')
+        .select('id, name, employee_id')
         .eq('venue_id', tournament.venue_id)
         .eq('is_active', true)
         .order('name', { ascending: true })
@@ -446,7 +502,8 @@ async function pushDealers(req, res, tournament, staff) {
       if (vdErr) {
         console.warn('[tournaments/dealers] venue dealer roster fallback warning:', vdErr.message || vdErr);
       } else if (Array.isArray(venueDealers) && venueDealers.length > 0) {
-        seedRoster = venueDealers.map((d, idx) => ({
+        const stringPool = await dealersInPool(supabase, tournament.venue_id, venueDealers);
+        seedRoster = stringPool.map((d, idx) => ({
           dealer_id: d.id || `dealer-${idx + 1}`,
           dealer_name: d.name || `Dealer ${idx + 1}`,
           downs_dealt: 0,
@@ -657,6 +714,7 @@ async function pushDealers(req, res, tournament, staff) {
       metadata: { table_number: table.table_number, dealer_id: current.dealer_id, dealer_name: current.dealer_name },
       req
     });
+    await broadcastDealerRotationSync({ venueId: tournament.venue_id, reason: `tournament_dealer_${action}` });
     return res.status(200).json({
       success: true,
       data: {
@@ -700,6 +758,9 @@ async function pushDealers(req, res, tournament, staff) {
   const startedAt = new Date().toISOString();
   const inserts = [];
   const moves = [];
+  // Dealers relieved at a break table by this push; they go on a timed break
+  // once the new rotations are written (src/lib/commander/dealerBreakTable.js).
+  const relievedAtBreakTables = [];
 
   if (action === 'push_table') {
     const tableNumber = parseInt(req.body?.table_number, 10);
@@ -799,10 +860,14 @@ async function pushDealers(req, res, tournament, staff) {
       table_number: table.table_number,
       started_at: startedAt
     });
+    const relievesBreakTable = Boolean(onTarget?.dealer_id)
+      && String(onTarget.dealer_id) !== String(dealer.id) && isBreakTable(table);
+    if (relievesBreakTable) relievedAtBreakTables.push(onTarget);
     moves.push({
       table_number: table.table_number,
       dealer_name: dealer.name || dealerName || 'Dealer',
-      replaced: onTarget?.dealer_name || null
+      replaced: onTarget?.dealer_name || null,
+      ...(relievesBreakTable ? { replaced_to_break_minutes: BREAK_TABLE_BREAK_MINUTES } : {})
     });
   } else {
     // push_all: everyone advances one table in ascending table order, and the
@@ -830,11 +895,39 @@ async function pushDealers(req, res, tournament, staff) {
       });
     }
 
+    // A dealer leaving a break table goes on break instead of to the next
+    // table, and a rested dealer opens the next table when there is one.
+    const rested = tables.some((t) => isBreakTable(t) && byTable.get(t.id))
+      ? await readRestedDealers(supabase, tournament.venue_id)
+      : [];
+
     await endRotations(supabase, rotations);
 
     tables.forEach((t, i) => {
-      const from = byTable.get(tables[(i - 1 + n) % n].id);
+      const behind = tables[(i - 1 + n) % n];
+      const from = byTable.get(behind.id);
       if (!from) return;
+      if (isBreakTable(behind)) {
+        if (from.dealer_id) relievedAtBreakTables.push(from);
+        const fresh = rested.shift();
+        // Nobody rested: the table stays open so the floor sees the hole.
+        if (!fresh) return;
+        inserts.push({
+          venue_id: tournament.venue_id,
+          dealer_id: fresh.id,
+          dealer_name: fresh.name || 'Dealer',
+          table_id: t.id,
+          table_number: t.table_number,
+          started_at: startedAt
+        });
+        moves.push({
+          table_number: t.table_number,
+          dealer_name: fresh.name || 'Dealer',
+          from_break_or_deck: true,
+          sent_to_break: from.dealer_name || 'Dealer'
+        });
+        return;
+      }
       inserts.push({
         venue_id: tournament.venue_id,
         dealer_id: from.dealer_id,
@@ -851,16 +944,16 @@ async function pushDealers(req, res, tournament, staff) {
     });
   }
 
-  if (inserts.length === 0) {
+  if (inserts.length === 0 && relievedAtBreakTables.length === 0) {
     return res.status(400).json({
       success: false,
       error: { code: 'NOTHING_TO_PUSH', message: 'There Was Nothing To Push.' }
     });
   }
 
-  const { error: insertErr } = await supabase
-    .from('commander_dealer_rotations')
-    .insert(inserts);
+  const { error: insertErr } = inserts.length > 0
+    ? await supabase.from('commander_dealer_rotations').insert(inserts)
+    : { error: null };
 
   if (insertErr) {
     console.error('[tournaments/dealers] rotation insert failed', {
@@ -890,24 +983,46 @@ async function pushDealers(req, res, tournament, staff) {
     }
   }
 
+  const sentToBreak = [];
+  for (const relieved of relievedAtBreakTables) {
+    const rest = await sendRelievedDealerToBreak(supabase, {
+      venueId: tournament.venue_id,
+      dealerId: relieved.dealer_id,
+      rotationId: relieved.id,
+    });
+    if (rest.onBreak) {
+      sentToBreak.push({
+        dealer_id: relieved.dealer_id,
+        dealer_name: relieved.dealer_name || 'Dealer',
+        from_table_number: relieved.table_number,
+        break_minutes: BREAK_TABLE_BREAK_MINUTES,
+        break_ends_at: rest.break_ends_at,
+      });
+    }
+  }
+
   await logAction({ action: 'push_tournament_dealers', category: 'tournament' }, {
     venueId: tournament.venue_id,
     staffId: staff.id,
     targetId: tournament.id,
     targetType: 'commander_tournaments',
     targetName: tournament.name || 'Tournament',
-    metadata: { tournament_id: tournament.id, action, forced: force || undefined, moves },
+    metadata: { tournament_id: tournament.id, action, forced: force || undefined, moves, sent_to_break: sentToBreak.length ? sentToBreak : undefined },
     req
   });
+  await broadcastDealerRotationSync({ venueId: tournament.venue_id, reason: 'tournament_dealer_push' });
 
   return res.status(200).json({
     success: true,
     data: {
       moves,
+      sent_to_break: sentToBreak,
       forced_during_break: (force && clockState.on_break) || undefined,
-      message: action === 'push_all'
+      message: `${action === 'push_all'
         ? `${moves.length.toLocaleString()} Dealer${moves.length === 1 ? '' : 's'} Pushed One Table.`
-        : `${moves[0].dealer_name} Is Now On Table ${moves[0].table_number}.`
+        : `${moves[0].dealer_name} Is Now On Table ${moves[0].table_number}.`}${sentToBreak.length > 0
+        ? ` ${sentToBreak.map((d) => d.dealer_name).join(', ')} On Break For ${BREAK_TABLE_BREAK_MINUTES} Minutes.`
+        : ''}`
     }
   });
 }

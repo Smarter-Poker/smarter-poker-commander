@@ -7,13 +7,14 @@
  * Persisted in real `commander_floor_calls` table with structured type mapping so
  * unified floor queues and runner alerts stay 100% synchronized.
  *
- * Auth: STAFF (`guardStaff` + venue scoping)
+ * Auth: STAFF (`guardStaff` + venue scoping); PATCH also needs a floor dispatch role (transitionFloorCall)
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { FLOOR_CALL_STATUSES, transitionFloorCall } from '../../../src/lib/commander/floorCallTransition';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
@@ -35,7 +36,7 @@ export const FLOOR_REQUEST_TYPES = Object.freeze({
 });
 
 const VALID_PRIORITIES = new Set(['urgent', 'high', 'normal', 'low']);
-const VALID_STATUSES = new Set(['pending', 'acknowledged', 'en_route', 'resolved', 'cancelled']);
+const VALID_STATUSES = new Set(FLOOR_CALL_STATUSES);
 
 export function mapFloorCallToRequest(row) {
   if (!row) return null;
@@ -243,58 +244,16 @@ export default async function handler(req, res) {
       });
     }
 
-    const { data: existing, error: fetchErr } = await supabase
-      .from('commander_floor_calls')
-      .select('id, venue_id, responded_at, responded_by')
-      .eq('id', id)
-      .maybeSingle();
-
-    if (fetchErr) {
-      console.error('[floor/requests] Lookup error:', fetchErr.message || fetchErr);
+    const typed = typeof body.resolution === 'string' ? body.resolution.trim().slice(0, 200) : '';
+    const moved = await transitionFloorCall(supabase, {
+      staff, id, status: nextStatus, resolution: typed || (nextStatus === 'resolved' ? 'Completed' : null),
+    });
+    if (moved.foreign) return denyCrossVenue(res, staff, moved.foreign, 'Floor Request');
+    if (moved.refusal) {
       timer.flush();
-      return res.status(500).json({
+      return res.status(moved.refusal.status).json({
         success: false,
-        error: { code: 'DATABASE_ERROR', message: 'Failed To Load Floor Request' },
-      });
-    }
-    if (!existing) {
-      timer.flush();
-      return res.status(404).json({
-        success: false,
-        error: { code: 'NOT_FOUND', message: 'Floor Request Not Found' },
-      });
-    }
-    if (denyCrossVenue(res, staff, existing, 'Floor Request')) return;
-
-    const nowIso = new Date().toISOString();
-    const actorId = staff.id || staff.user_id || staff.linked_user_id || null;
-    const updates = { status: nextStatus };
-
-    if (nextStatus === 'acknowledged' || nextStatus === 'en_route') {
-      if (actorId) updates.responded_by = actorId;
-      if (!existing.responded_at) updates.responded_at = nowIso;
-    } else if (nextStatus === 'resolved' || nextStatus === 'cancelled') {
-      updates.resolution = typeof body.resolution === 'string' && body.resolution.trim()
-        ? body.resolution.trim().slice(0, 200)
-        : (nextStatus === 'resolved' ? 'Completed' : 'Cancelled');
-      if (actorId && !existing.responded_by) updates.responded_by = actorId;
-      if (!existing.responded_at) updates.responded_at = nowIso;
-    }
-
-    const { data: updated, error: updErr } = await supabase
-      .from('commander_floor_calls')
-      .update(updates)
-      .eq('id', id)
-      .eq('venue_id', existing.venue_id)
-      .select('id, venue_id, table_number, reason, description, priority, status, called_by, responded_by, responded_at, resolution, created_at')
-      .maybeSingle();
-
-    if (updErr || !updated) {
-      console.error('[floor/requests] Update error:', updErr?.message || updErr);
-      timer.flush();
-      return res.status(500).json({
-        success: false,
-        error: { code: 'DATABASE_ERROR', message: 'Failed To Update Floor Request' },
+        error: { code: moved.refusal.code, message: moved.refusal.message },
       });
     }
 
@@ -302,7 +261,7 @@ export default async function handler(req, res) {
     return res.status(200).json({
       success: true,
       data: {
-        request: mapFloorCallToRequest(updated),
+        request: mapFloorCallToRequest(moved.call),
       },
       message: 'Floor Request Updated',
     });

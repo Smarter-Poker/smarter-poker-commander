@@ -11,6 +11,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDayRange } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { broadcastDealerRotationSync } from '../../../src/lib/commander/dealerRotationSync';
 
 let _supabase = null;
 function getSupabase() {
@@ -256,6 +257,7 @@ async function handleCreate(req, res) {
       .eq('venue_id', venue_id);
     if (statusErr) console.warn('[schedule] dealer status update warning:', statusErr?.message || statusErr);
 
+    await broadcastDealerRotationSync({ venueId: venue_id, reason: 'dealer_schedule_assign' });
     return res.status(201).json({
       success: true,
       data: { rotation },

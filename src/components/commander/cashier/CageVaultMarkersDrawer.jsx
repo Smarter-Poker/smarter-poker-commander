@@ -12,6 +12,9 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Vault, Scale, CreditCard, X, RefreshCw, AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, asObject, apiFailed, readJson } from '../../../lib/commander/apiShape';
+import { ATTEMPT_UNKNOWN_TEXT, createMoneyAttempts } from '../../../lib/commander/moneyAttempt';
+import { sendMoneyAttempt } from '../../../lib/commander/moneyAttemptSend';
+import { generateCashierUuid } from './cashierPageBasics';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import {
   CHIPS_PER_RACK,
@@ -28,7 +31,11 @@ import { cageMemberId, isNameOnlyRecord, markerExposure } from './cageMemberIden
 import CageMainVaultTab from './CageMainVaultTab';
 import CageDropReconciliationTab from './CageDropReconciliationTab';
 import CagePlayerMarkersTab from './CagePlayerMarkersTab';
-import { useDialogFocus } from '../shared/Satin';
+import { SatinDialog } from '../shared/Satin';
+import dlg from './CashierDialogs.module.css';
+
+// Outside the component: closing the drawer after a lost answer keeps the key.
+const vaultAttempts = createMoneyAttempts(() => `vault_${generateCashierUuid()}`);
 
 const TABS = [
   { key: 'vault', label: 'Main Vault', Icon: Vault },
@@ -52,7 +59,6 @@ export default function CageVaultMarkersDrawer({
   onClose,
   onNotify,
 }) {
-  const sheetRef = useDialogFocus({ onDismiss: onClose });
   const [activeTab, setActiveTab] = useState(
     TABS.some((t) => t.key === initialTab) ? initialTab : 'vault'
   );
@@ -322,31 +328,33 @@ export default function CageVaultMarkersDrawer({
 
     setSavingDrop(true);
     try {
-      const res = await commanderFetch('/api/commander/cashier/vault-markers', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'reconcile_drop',
-          venue_id: venueId,
-          table_number: dropTableNumber ? parseInt(dropTableNumber, 10) : null,
-          shift_label: dropShiftLabel.trim() || 'Main Shift',
-          expected_table_drop_usd: Number(expectedDrop) || 0,
-          counted_drop_usd: Number(countedDrop) || 0,
-          table_openers_usd: Number(tableOpeners) || 0,
-          table_closers_usd: Number(tableClosers) || 0,
-          fills_usd: Number(fillsUsd) || 0,
-          credits_usd: Number(creditsUsd) || 0,
-          tolerance_usd:
-            toleranceUsd === '' ? DEFAULT_DROP_TOLERANCE_USD : Number(toleranceUsd),
-          note: dropNote.trim() || undefined,
-          ...(liveDropPreview.requiresManagerSignoff
-            ? { manager_pin: dropManagerPin.trim() }
-            : {}),
-        }),
+      const { ok, known, json } = await sendMoneyAttempt(vaultAttempts, ['drop', venueId, dropTableNumber, dropShiftLabel.trim(), expectedDrop, countedDrop], async (key) => {
+        const res = await commanderFetch('/api/commander/cashier/vault-markers', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': key },
+          body: JSON.stringify({
+            action: 'reconcile_drop',
+            venue_id: venueId,
+            table_number: dropTableNumber ? parseInt(dropTableNumber, 10) : null,
+            shift_label: dropShiftLabel.trim() || 'Main Shift',
+            expected_table_drop_usd: Number(expectedDrop) || 0,
+            counted_drop_usd: Number(countedDrop) || 0,
+            table_openers_usd: Number(tableOpeners) || 0,
+            table_closers_usd: Number(tableClosers) || 0,
+            fills_usd: Number(fillsUsd) || 0,
+            credits_usd: Number(creditsUsd) || 0,
+            tolerance_usd:
+              toleranceUsd === '' ? DEFAULT_DROP_TOLERANCE_USD : Number(toleranceUsd),
+            note: dropNote.trim() || undefined,
+            ...(liveDropPreview.requiresManagerSignoff
+              ? { manager_pin: dropManagerPin.trim() }
+              : {}),
+          }),
+        });
+        return { res, json: await readJson(res) };
       });
-      const json = await readJson(res);
-      if (apiFailed(res, json)) {
-        notify('error', extractErrorMessage(json, 'Failed To Record Drop Reconciliation'));
+      if (!ok) {
+        notify('error', known ? extractErrorMessage(json, 'Failed To Record Drop Reconciliation') : ATTEMPT_UNKNOWN_TEXT);
         return;
       }
       applyServerSnapshot(apiData(json));
@@ -393,25 +401,27 @@ export default function CageVaultMarkersDrawer({
 
     setIssuingMarker(true);
     try {
-      const res = await commanderFetch('/api/commander/cashier/vault-markers', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'issue_marker',
-          venue_id: venueId,
-          member_id: markerMemberId || null,
-          player_name: markerPlayerName.trim(),
-          member_limit_usd: Number(markerLimitUsd) || 0,
-          requested_amount_usd: Number(markerRequestUsd) || 0,
-          note: markerNote.trim() || undefined,
-          ...(liveMarkerEval.requiresManagerPin
-            ? { manager_pin: markerManagerPin.trim() }
-            : {}),
-        }),
+      const { ok, known, json } = await sendMoneyAttempt(vaultAttempts, ['marker', venueId, markerMemberId || null, markerPlayerName.trim(), Number(markerRequestUsd) || 0], async (key) => {
+        const res = await commanderFetch('/api/commander/cashier/vault-markers', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': key },
+          body: JSON.stringify({
+            action: 'issue_marker',
+            venue_id: venueId,
+            member_id: markerMemberId || null,
+            player_name: markerPlayerName.trim(),
+            member_limit_usd: Number(markerLimitUsd) || 0,
+            requested_amount_usd: Number(markerRequestUsd) || 0,
+            note: markerNote.trim() || undefined,
+            ...(liveMarkerEval.requiresManagerPin
+              ? { manager_pin: markerManagerPin.trim() }
+              : {}),
+          }),
+        });
+        return { res, json: await readJson(res) };
       });
-      const json = await readJson(res);
-      if (apiFailed(res, json)) {
-        notify('error', extractErrorMessage(json, 'Failed To Issue Player Marker'));
+      if (!ok) {
+        notify('error', known ? extractErrorMessage(json, 'Failed To Issue Player Marker') : ATTEMPT_UNKNOWN_TEXT);
         return;
       }
       applyServerSnapshot(apiData(json));
@@ -448,22 +458,24 @@ export default function CageVaultMarkersDrawer({
 
     setRepayingId(marker.id);
     try {
-      const res = await commanderFetch('/api/commander/cashier/vault-markers', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'repay_marker',
-          venue_id: venueId,
-          marker_id: marker.id,
-          ...(nameOnly ? { identity_confirmed: true } : {}),
-          amount_usd: parsed,
-          payment_method: repayMethod,
-          note: repayNote.trim() || undefined,
-        }),
+      const { ok, known, json } = await sendMoneyAttempt(vaultAttempts, ['repay', venueId, marker.id, parsed, repayMethod], async (key) => {
+        const res = await commanderFetch('/api/commander/cashier/vault-markers', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': key },
+          body: JSON.stringify({
+            action: 'repay_marker',
+            venue_id: venueId,
+            marker_id: marker.id,
+            ...(nameOnly ? { identity_confirmed: true } : {}),
+            amount_usd: parsed,
+            payment_method: repayMethod,
+            note: repayNote.trim() || undefined,
+          }),
+        });
+        return { res, json: await readJson(res) };
       });
-      const json = await readJson(res);
-      if (apiFailed(res, json)) {
-        notify('error', extractErrorMessage(json, 'Failed To Record Marker Repayment'));
+      if (!ok) {
+        notify('error', known ? extractErrorMessage(json, 'Failed To Record Marker Repayment') : ATTEMPT_UNKNOWN_TEXT);
         return;
       }
       applyServerSnapshot(apiData(json));
@@ -481,18 +493,13 @@ export default function CageVaultMarkersDrawer({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/75 flex justify-end"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Cage Vault And Player Markers"
-      onClick={onClose}
+    <SatinDialog
+      id="cashier-cage-vault-markers-drawer"
+      onDismiss={onClose}
+      label="Cage Vault And Player Markers"
+      className={`fixed inset-0 ${dlg.scrim} ${dlg.scrimDrawer}`}
+      sheetClassName={dlg.sheetDrawer}
     >
-      <div
-        ref={sheetRef} tabIndex={-1}
-        className="w-full max-w-2xl bg-[#040D18] border-l-2 border-[#445E77] h-full flex flex-col text-[#F2F7FF] overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
         {/* Header */}
         <div className="px-4 py-3.5 bg-[#0A1829] border-b border-[#445E77] flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -650,7 +657,6 @@ export default function CageVaultMarkersDrawer({
             </>
           )}
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }

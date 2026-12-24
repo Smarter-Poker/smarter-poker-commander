@@ -25,6 +25,7 @@ import { getToken, getVenueId } from '../../../src/lib/commander/clientAuth';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { getCommanderLang, setCommanderLang, t as translate } from '../../../src/lib/commander/i18n';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
+import { CHECKIN_PAGE_POLL_MS } from '../../../src/lib/requestPace/publicRoomBudget.mjs';
 
 function formatCountdown(seconds) {
   if (seconds === null || seconds === undefined || seconds < 0) return '--:--';
@@ -170,7 +171,7 @@ export default function PlayerCheckIn() {
     if (!router.isReady || !code) return;
     const ctrl = new AbortController();
     fetchMember(ctrl.signal);
-    const poll = setInterval(() => fetchMember(ctrl.signal), 30000);
+    const poll = setInterval(() => fetchMember(ctrl.signal), CHECKIN_PAGE_POLL_MS);
     // Refresh immediately when player unlocks/wakes their phone so an expired CMDV2 pass
     // never stays on screen for up to 30 seconds after mobile Safari suspends timers.
     const onWake = () => {
@@ -523,7 +524,7 @@ export default function PlayerCheckIn() {
                   ? 'Scan At Front Desk, Cashier, Or Table Tablet. Dynamic Signature Blocks Screenshot Sharing.'
                   : 'Scan At Front Desk, Cashier, Or Table Tablet.'}
               </p>
-              <div className="mt-3 flex items-center justify-center gap-2">
+              <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
                 <SatinButton
                   type="button"
                   variant="secondary"

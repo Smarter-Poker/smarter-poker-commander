@@ -1,9 +1,9 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "projectRef": "kuklfnapbkmacvwxktbh",
-  "generatedAt": "2026-12-06",
-  "source": "select conrelid::regclass, pg_get_constraintdef(oid) from pg_constraint where contype = 'c' and conrelid::regclass::text like 'commander_%' (enum-style IN-list checks only)",
-  "note": "Allowed literal values for CHECK-constrained text columns. A write outside these lists is rejected by Postgres. Regenerate from the live database when a migration changes a CHECK; never add a value here that the database does not accept.",
+  "generatedAt": "2026-12-23",
+  "source": "scripts/ci/commander-constraints.sql through scripts/generate-commander-constraint-manifest.mjs",
+  "note": "Generated from the live database. tables: values each CHECK-constrained column accepts. required: NOT NULL columns with no default. Regenerate when a migration changes a constraint; never edit by hand.",
   "tables": {
     "commander_staff": {
       "role": [
@@ -31,16 +31,6 @@
         "running",
         "breaking",
         "closed"
-      ],
-      "game_type": [
-        "nlh",
-        "plo",
-        "plo5",
-        "mixed",
-        "limit",
-        "stud",
-        "razz",
-        "other"
       ]
     },
     "commander_waitlist": {
@@ -135,13 +125,20 @@
       "tournament_type": [
         "freezeout",
         "rebuy",
+        "reentry",
         "bounty",
+        "pko",
+        "mystery_bounty",
         "satellite",
+        "survivor",
         "shootout",
         "turbo",
         "hyper",
-        "pko",
-        "deepstack"
+        "deepstack",
+        "plo",
+        "mixed",
+        "freeroll",
+        "high_roller"
       ]
     },
     "commander_tournament_entries": {
@@ -532,21 +529,19 @@
         "employee",
         "admin"
       ],
-      "membership_tier": [
-        "standard",
-        "gold",
-        "platinum",
-        "vip",
-        "daily",
-        "weekly",
-        "monthly",
-        "yearly"
-      ],
       "membership_status": [
         "active",
         "suspended",
         "expired",
-        "banned"
+        "banned",
+        "self_excluded"
+      ],
+      "earned_tier": [
+        "Standard",
+        "Gold",
+        "Platinum",
+        "VIP",
+        "Tier5"
       ]
     },
     "commander_floor_calls": {
@@ -623,14 +618,6 @@
         "open"
       ]
     },
-    "commander_home_seats": {
-      "status": [
-        "empty",
-        "reserved",
-        "seated",
-        "away"
-      ]
-    },
     "commander_escrow_transactions": {
       "status": [
         "pending",
@@ -672,6 +659,1011 @@
         "declined",
         "no_show"
       ]
+    },
+    "commander_accounting_connections": {
+      "provider": [
+        "quickbooks",
+        "xero"
+      ]
+    },
+    "commander_accounting_posts": {
+      "provider": [
+        "quickbooks",
+        "xero"
+      ],
+      "status": [
+        "pending",
+        "posted",
+        "failed"
+      ]
+    },
+    "commander_card_time_receipts": {
+      "kind": [
+        "manual",
+        "reversal",
+        "adjustment",
+        "balance_change"
+      ]
+    },
+    "commander_cashier_drawers": {
+      "status": [
+        "open",
+        "counting",
+        "closed"
+      ]
+    },
+    "commander_freeroll_hour_disputes": {
+      "status": [
+        "pending",
+        "approved",
+        "rejected"
+      ]
+    },
+    "commander_freeroll_rsvp_nonces": {
+      "action_status": [
+        "confirmed",
+        "declined"
+      ]
+    },
+    "commander_host_alerts": {
+      "kind": [
+        "arrival",
+        "tier_up"
+      ],
+      "tier": [
+        "Standard",
+        "Gold",
+        "Platinum",
+        "VIP",
+        "Tier5"
+      ]
+    },
+    "commander_league_roster_requests": {
+      "request_type": [
+        "add_player",
+        "substitute_player",
+        "remove_player"
+      ],
+      "status": [
+        "pending",
+        "approved",
+        "rejected"
+      ]
+    },
+    "commander_league_sponsor_events": {
+      "event_type": [
+        "impression",
+        "click"
+      ],
+      "surface": [
+        "hub",
+        "embed",
+        "tv",
+        "pass",
+        "og"
+      ]
+    },
+    "commander_member_events": {
+      "event_type": [
+        "member.tier_upgraded",
+        "membership.renewed",
+        "membership.expired",
+        "membership.held",
+        "reward.adjustment_created",
+        "reward.redeemed",
+        "membership.gift_issued",
+        "membership.gift_redeemed"
+      ]
+    },
+    "commander_member_message_log": {
+      "kind": [
+        "almost_next_tier",
+        "tier_up",
+        "expiry_7",
+        "expiry_3",
+        "expiry_1",
+        "expiry_grace"
+      ],
+      "status": [
+        "claimed",
+        "sent",
+        "retry",
+        "skipped"
+      ]
+    },
+    "commander_membership_gift_passes": {
+      "status": [
+        "issued",
+        "redeemed",
+        "voided"
+      ]
+    },
+    "commander_membership_plans": {
+      "price_change_policy": [
+        "grandfather_existing",
+        "apply_at_next_renewal"
+      ]
+    },
+    "commander_membership_promo_codes": {
+      "kind": [
+        "percent",
+        "amount",
+        "price"
+      ]
+    },
+    "commander_rate_limits": {
+      "identifier_type": [
+        "user",
+        "ip",
+        "api_key",
+        "venue"
+      ]
+    },
+    "commander_reward_point_adjustments": {
+      "floor_tier": [
+        "Standard",
+        "Gold",
+        "Platinum",
+        "VIP",
+        "Tier5"
+      ]
+    },
+    "commander_reward_redemptions": {
+      "channel": [
+        "desk",
+        "kiosk"
+      ]
+    },
+    "commander_reward_season_archives": {
+      "final_tier": [
+        "Standard",
+        "Gold",
+        "Platinum",
+        "VIP",
+        "Tier5"
+      ],
+      "soft_landing_tier": [
+        "Standard",
+        "Gold",
+        "Platinum",
+        "VIP",
+        "Tier5"
+      ]
+    },
+    "commander_table_seats": {
+      "away_status": [
+        "paused",
+        "meal_break"
+      ]
+    },
+    "commander_venue_reward_rules": {
+      "changed_via": [
+        "",
+        "rules",
+        "loyalty",
+        "restore"
+      ],
+      "reset_cadence": [
+        "lifetime",
+        "annual",
+        "quarterly",
+        "monthly"
+      ],
+      "soft_landing_mode": [
+        "none",
+        "drop_one_tier",
+        "carryover_pct"
+      ]
+    },
+    "profiles": {
+      "kyc_provider": [
+        "persona",
+        "veriff",
+        "jumio",
+        "onfido",
+        "stub"
+      ],
+      "kyc_status": [
+        "NONE",
+        "PENDING",
+        "APPROVED",
+        "REJECTED",
+        "EXPIRED"
+      ]
+    },
+    "social_page_followers": {
+      "role": [
+        "follower",
+        "member",
+        "moderator",
+        "admin",
+        "owner"
+      ]
+    },
+    "social_page_posts": {
+      "content_type": [
+        "text",
+        "image",
+        "video",
+        "link",
+        "event",
+        "announcement",
+        "poll"
+      ],
+      "visibility": [
+        "public",
+        "members",
+        "admins"
+      ]
+    },
+    "social_pages": {
+      "page_type": [
+        "venue",
+        "group",
+        "brand",
+        "community",
+        "club",
+        "home_game",
+        "charity"
+      ]
+    },
+    "staff_second_factor_policy": {
+      "scope": [
+        "wh_platform_admin",
+        "ca_platform_admin",
+        "ca_club_owner",
+        "ca_club_co_owner",
+        "ca_club_admin",
+        "commander_owner",
+        "commander_manager",
+        "commander_cashier"
+      ]
+    },
+    "tables": {
+      "bomb_pot_button_policy": [
+        "regular",
+        "separate"
+      ],
+      "bomb_pot_trigger_mode": [
+        "every_n_hands",
+        "once_per_orbit",
+        "timed",
+        "bomb_pot_only"
+      ],
+      "game_type": [
+        "cash",
+        "tournament"
+      ],
+      "kill_mode": [
+        "off",
+        "half",
+        "full"
+      ],
+      "lifecycle": [
+        "opening",
+        "live",
+        "breaking",
+        "closed"
+      ],
+      "role": [
+        "main",
+        "feeder"
+      ],
+      "status": [
+        "waiting",
+        "active",
+        "running",
+        "paused",
+        "closed"
+      ]
+    },
+    "diamond_transactions": {
+      "issuance_class": [
+        "purchased",
+        "promotional",
+        "earned",
+        "transferred",
+        "seeded",
+        "refund",
+        "spend",
+        "bridge",
+        "deletion",
+        "admin",
+        "arena",
+        "house",
+        "unknown"
+      ]
+    },
+    "vip_subscriptions": {
+      "status": [
+        "active",
+        "trialing",
+        "past_due",
+        "unpaid",
+        "incomplete",
+        "paused",
+        "canceled",
+        "incomplete_expired"
+      ],
+      "tier": [
+        "monthly",
+        "yearly",
+        "lifetime"
+      ]
     }
+  },
+  "required": {
+    "commander_accounting_connections": [
+      "provider",
+      "venue_id"
+    ],
+    "commander_accounting_posts": [
+      "business_date",
+      "idempotency_key",
+      "provider",
+      "venue_id"
+    ],
+    "commander_activity_log": [
+      "event_type",
+      "message"
+    ],
+    "commander_admin_pins": [
+      "pin_hash",
+      "user_id"
+    ],
+    "commander_analytics_daily": [
+      "date"
+    ],
+    "commander_api_keys": [
+      "key_hash",
+      "key_prefix",
+      "name"
+    ],
+    "commander_audit_chain_anchors": [
+      "anchor_date",
+      "venue_key",
+      "verified"
+    ],
+    "commander_audit_chain_checkpoints": [
+      "chain_seq",
+      "entry_hash",
+      "venue_key"
+    ],
+    "commander_audit_logs": [
+      "action",
+      "action_category",
+      "actor_type"
+    ],
+    "commander_card_time_receipts": [
+      "after_minutes",
+      "before_minutes",
+      "kind",
+      "member_id",
+      "reason",
+      "venue_id"
+    ],
+    "commander_cash_transactions": [
+      "amount",
+      "player_name",
+      "type",
+      "venue_id"
+    ],
+    "commander_cashier_drawer_moves": [
+      "amount",
+      "drawer_id",
+      "idempotency_key",
+      "staff_id",
+      "venue_id"
+    ],
+    "commander_cashier_drawers": [
+      "business_date",
+      "idempotency_key",
+      "opened_by",
+      "opening_cash",
+      "staff_id",
+      "staff_name",
+      "venue_id"
+    ],
+    "commander_clock_presets": [
+      "name"
+    ],
+    "commander_club_announcements": [
+      "message"
+    ],
+    "commander_comp_rates": [
+      "comp_value",
+      "name",
+      "rate_type"
+    ],
+    "commander_comp_redemptions": [
+      "comp_amount",
+      "redemption_type"
+    ],
+    "commander_comp_transactions": [
+      "amount",
+      "transaction_type"
+    ],
+    "commander_ctr_filings": [
+      "business_date",
+      "player_key",
+      "player_name",
+      "venue_id"
+    ],
+    "commander_day_closes": [
+      "venue_id"
+    ],
+    "commander_dealer_marketplace": [
+      "name"
+    ],
+    "commander_dealers": [
+      "name"
+    ],
+    "commander_display_takeovers": [
+      "expires_at",
+      "message",
+      "title",
+      "venue_id"
+    ],
+    "commander_equipment_rentals": [
+      "name"
+    ],
+    "commander_escrow_transactions": [
+      "amount",
+      "player_id"
+    ],
+    "commander_export_jobs": [
+      "export_type"
+    ],
+    "commander_floor_calls": [
+      "reason",
+      "table_number",
+      "venue_id"
+    ],
+    "commander_floor_operation_receipts": [
+      "intent",
+      "operation",
+      "request_id",
+      "venue_id"
+    ],
+    "commander_freeroll_attendance": [
+      "qualification_id"
+    ],
+    "commander_freeroll_club_templates": [
+      "name",
+      "venue_id"
+    ],
+    "commander_freeroll_hour_disputes": [
+      "claimed_minutes",
+      "freeroll_id",
+      "player_id",
+      "session_date",
+      "venue_id"
+    ],
+    "commander_freeroll_rsvp_nonces": [
+      "action_status",
+      "expires_at",
+      "freeroll_id",
+      "jti",
+      "player_id",
+      "venue_id"
+    ],
+    "commander_freeroll_snapshots": [
+      "freeroll_id",
+      "venue_id"
+    ],
+    "commander_freeroll_templates": [
+      "name",
+      "venue_id"
+    ],
+    "commander_freerolls": [
+      "name"
+    ],
+    "commander_game_types": [
+      "name",
+      "short_code",
+      "stakes"
+    ],
+    "commander_games": [
+      "game_type"
+    ],
+    "commander_guest_pass_uses": [
+      "guest_name",
+      "member_id",
+      "month_key",
+      "operation_id",
+      "plan_tier",
+      "used_by",
+      "venue_id"
+    ],
+    "commander_high_hands": [
+      "hand_rank",
+      "venue_id"
+    ],
+    "commander_home_game_reviews": [
+      "game_id",
+      "rating",
+      "reviewer_id"
+    ],
+    "commander_home_games": [
+      "group_id",
+      "scheduled_date",
+      "start_time"
+    ],
+    "commander_home_groups": [
+      "name"
+    ],
+    "commander_home_members": [
+      "group_id"
+    ],
+    "commander_home_posts": [
+      "author_id",
+      "content",
+      "group_id"
+    ],
+    "commander_home_rsvps": [
+      "game_id",
+      "response",
+      "user_id"
+    ],
+    "commander_host_alerts": [
+      "business_date",
+      "kind",
+      "member_id",
+      "tier",
+      "venue_id"
+    ],
+    "commander_incidents": [
+      "description",
+      "incident_type"
+    ],
+    "commander_jackpot_ledger": [
+      "amount_cents",
+      "balance_after_cents",
+      "entry_type",
+      "pool_key",
+      "venue_id"
+    ],
+    "commander_leaderboards": [
+      "end_date",
+      "leaderboard_type",
+      "name",
+      "start_date"
+    ],
+    "commander_leads": [
+      "email"
+    ],
+    "commander_league_adjustments": [
+      "league_id",
+      "player_key",
+      "reason",
+      "venue_id"
+    ],
+    "commander_league_audit_log": [
+      "action",
+      "league_id",
+      "summary",
+      "venue_id"
+    ],
+    "commander_league_board_snapshots": [
+      "league_id",
+      "venue_id"
+    ],
+    "commander_league_event_overrides": [
+      "league_id",
+      "tournament_id",
+      "venue_id"
+    ],
+    "commander_league_event_results": [
+      "league_id",
+      "player_key",
+      "tournament_id",
+      "venue_id"
+    ],
+    "commander_league_memberships": [
+      "league_id",
+      "player_key",
+      "venue_id"
+    ],
+    "commander_league_notification_prefs": [
+      "league_id",
+      "user_id"
+    ],
+    "commander_league_roster_requests": [
+      "captain_name",
+      "captain_user_id",
+      "league_id",
+      "request_type",
+      "target_player_name",
+      "team_name",
+      "venue_id"
+    ],
+    "commander_league_sponsor_events": [
+      "event_type",
+      "league_id",
+      "venue_id"
+    ],
+    "commander_league_templates": [
+      "name",
+      "venue_id"
+    ],
+    "commander_leagues": [
+      "name"
+    ],
+    "commander_member_comp_log": [
+      "amount",
+      "member_id",
+      "venue_id"
+    ],
+    "commander_member_events": [
+      "event_type",
+      "venue_id"
+    ],
+    "commander_member_invites": [
+      "email",
+      "member_id",
+      "token_hash",
+      "venue_id"
+    ],
+    "commander_member_message_log": [
+      "dedupe_key",
+      "kind",
+      "member_id",
+      "venue_id"
+    ],
+    "commander_member_prefills": [
+      "code",
+      "email",
+      "expires_at",
+      "phone",
+      "venue_id"
+    ],
+    "commander_members": [
+      "first_name",
+      "last_name",
+      "member_number",
+      "venue_id"
+    ],
+    "commander_membership_gift_passes": [
+      "gift_code",
+      "operation_id",
+      "plan_id",
+      "plan_name",
+      "plan_tier",
+      "venue_id"
+    ],
+    "commander_membership_holds": [
+      "created_by",
+      "days",
+      "ends_at",
+      "expires_after",
+      "expires_before",
+      "member_id",
+      "operation_id",
+      "venue_id"
+    ],
+    "commander_membership_plans": [
+      "name",
+      "tier",
+      "venue_id"
+    ],
+    "commander_membership_promo_codes": [
+      "code",
+      "kind",
+      "value",
+      "venue_id"
+    ],
+    "commander_membership_promo_redemptions": [
+      "discount",
+      "member_id",
+      "promo_code_id",
+      "transaction_id",
+      "venue_id"
+    ],
+    "commander_mystery_chest_draws": [
+      "player_name",
+      "table_number",
+      "tournament_id",
+      "victim_id",
+      "winner_id"
+    ],
+    "commander_notification_log": [
+      "notification_type"
+    ],
+    "commander_notifications": [
+      "channel",
+      "message",
+      "notification_type"
+    ],
+    "commander_onboarding_leads": [
+      "city",
+      "contact_name",
+      "email",
+      "state",
+      "venue_name"
+    ],
+    "commander_pilot_venues": [
+      "pilot_start_date"
+    ],
+    "commander_player_boxes": [
+      "box_number",
+      "holder_name",
+      "venue_id"
+    ],
+    "commander_player_reputation": [
+      "player_id",
+      "reviewer_id"
+    ],
+    "commander_player_reputation_scores": [
+      "player_id"
+    ],
+    "commander_print_jobs": [
+      "job_type",
+      "venue_id"
+    ],
+    "commander_progressive_jackpots": [
+      "name"
+    ],
+    "commander_promotion_awards": [
+      "award_type",
+      "prize_value"
+    ],
+    "commander_promotions": [
+      "name",
+      "promotion_type"
+    ],
+    "commander_push_subscriptions": [
+      "device_token"
+    ],
+    "commander_rate_limits": [
+      "endpoint",
+      "identifier",
+      "identifier_type"
+    ],
+    "commander_reward_point_adjustments": [
+      "member_id",
+      "venue_id"
+    ],
+    "commander_reward_redemptions": [
+      "cadence_bucket",
+      "cost_points",
+      "created_by",
+      "item_id",
+      "item_name",
+      "member_id",
+      "operation_id",
+      "venue_id"
+    ],
+    "commander_reward_season_archives": [
+      "cadence_bucket",
+      "member_id",
+      "venue_id"
+    ],
+    "commander_reward_seat_intervals": [
+      "member_id",
+      "seat_number",
+      "started_at",
+      "table_number",
+      "venue_id"
+    ],
+    "commander_reward_store_items": [
+      "cost_points",
+      "name",
+      "venue_id"
+    ],
+    "commander_reward_tier_events": [
+      "member_id",
+      "new_tier",
+      "new_tier_label",
+      "previous_tier",
+      "venue_id"
+    ],
+    "commander_room_presets": [
+      "name"
+    ],
+    "commander_satellite_tickets": [
+      "holder_name",
+      "ticket_value_cents",
+      "venue_id"
+    ],
+    "commander_seat_preferences": [
+      "player_id"
+    ],
+    "commander_seats": [
+      "seat_number"
+    ],
+    "commander_self_exclusions": [
+      "exclusion_type",
+      "scope"
+    ],
+    "commander_service_requests": [
+      "request_type"
+    ],
+    "commander_shift_handoffs": [
+      "outgoing_staff_id",
+      "outgoing_staff_name"
+    ],
+    "commander_staff": [
+      "role"
+    ],
+    "commander_staff_shifts": [
+      "shift_date",
+      "staff_id",
+      "venue_id"
+    ],
+    "commander_subscriptions": [
+      "billing_email",
+      "monthly_price",
+      "tier"
+    ],
+    "commander_system_log": [
+      "action"
+    ],
+    "commander_table_ratings": [
+      "action_level",
+      "friendliness",
+      "pace",
+      "table_number",
+      "venue_id"
+    ],
+    "commander_table_seats": [
+      "seat_number",
+      "table_number",
+      "venue_id"
+    ],
+    "commander_table_sessions": [
+      "seat_number",
+      "table_number"
+    ],
+    "commander_tables": [
+      "table_number"
+    ],
+    "commander_tax_events": [
+      "event_type",
+      "gross_amount"
+    ],
+    "commander_time_clock": [
+      "staff_id",
+      "venue_id"
+    ],
+    "commander_tournament_chip_history": [
+      "chips",
+      "entry_id",
+      "tournament_id"
+    ],
+    "commander_tournament_leaderboards": [
+      "name",
+      "season_end",
+      "season_start",
+      "venue_id"
+    ],
+    "commander_tournament_points": [
+      "tournament_id"
+    ],
+    "commander_tournament_templates": [
+      "name",
+      "venue_id"
+    ],
+    "commander_tournaments": [
+      "buyin_amount",
+      "name",
+      "scheduled_start",
+      "starting_chips",
+      "tournament_type"
+    ],
+    "commander_venue_photos": [
+      "url"
+    ],
+    "commander_venue_posts": [
+      "content"
+    ],
+    "commander_venue_reviews": [
+      "overall_rating"
+    ],
+    "commander_venue_reward_rule_versions": [
+      "snapshot",
+      "venue_id"
+    ],
+    "commander_venue_reward_rules": [
+      "venue_id"
+    ],
+    "commander_venue_settings": [
+      "venue_id"
+    ],
+    "commander_waitlist": [
+      "game_type",
+      "position"
+    ],
+    "commander_waitlist_closed_games": [
+      "game_key",
+      "venue_id"
+    ],
+    "commander_waitlist_groups": [
+      "game_type"
+    ],
+    "cron_execution_log": [
+      "job_name"
+    ],
+    "newsletter_subscribers": [
+      "email"
+    ],
+    "notifications": [
+      "title",
+      "type",
+      "user_id"
+    ],
+    "page_followers": [
+      "page_id",
+      "page_type"
+    ],
+    "poker_near_me_favorites": [
+      "user_id",
+      "venue_id"
+    ],
+    "poker_venues": [
+      "city",
+      "name",
+      "state"
+    ],
+    "profiles": [
+      "id"
+    ],
+    "qr_code_scans": [
+      "venue_id"
+    ],
+    "sms_delivery_receipts": [
+      "sid",
+      "status"
+    ],
+    "social_pages": [
+      "name",
+      "page_type"
+    ],
+    "social_stories": [
+      "author_id"
+    ],
+    "sso_bridge_tokens": [
+      "expires_at",
+      "token_hash",
+      "user_id"
+    ],
+    "staff_claim_tokens": [
+      "staff_id",
+      "token",
+      "venue_id"
+    ],
+    "staff_second_factor_policy": [
+      "enforce",
+      "note",
+      "scope"
+    ],
+    "tables": [
+      "name"
+    ],
+    "club_arena_audit_logs": [
+      "action_type",
+      "table_id"
+    ],
+    "club_arena_messages": [
+      "message",
+      "player_name",
+      "table_id"
+    ],
+    "diamond_transactions": [
+      "amount",
+      "type",
+      "user_id"
+    ],
+    "premium_feature_access": [
+      "expires_at",
+      "feature_key",
+      "user_id"
+    ],
+    "social_messages": [
+      "content"
+    ],
+    "vip_feature_dismissals": [
+      "feature_key",
+      "user_id"
+    ]
   }
 }
